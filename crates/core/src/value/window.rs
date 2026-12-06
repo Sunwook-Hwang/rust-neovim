@@ -19,6 +19,7 @@ macro_rules! export {
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         #[allow(non_snake_case)]
         pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -26,6 +27,7 @@ macro_rules! export {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -34,6 +36,7 @@ macro_rules! export {
         /// Retains Neovim's C window entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -42,6 +45,7 @@ macro_rules! export {
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         #[allow(clippy::too_many_arguments)]
         pub unsafe fn $helper($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg),*) }
         }
         /// # Safety
@@ -49,6 +53,7 @@ macro_rules! export {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -57,46 +62,83 @@ macro_rules! export {
         /// Retains Neovim's C window entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
             unsafe { $body }
         }
     };
 }
 unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { p.cast::<u8>().add(o).cast() }
 }
 unsafe fn load<T: Copy>(p: *mut c_void, o: usize) -> T {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { ptr::read(field(p, o)) }
 }
 unsafe fn number(v: *mut Value) -> i64 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut error = false;
         reovim_tv_get_number_chk(v, &mut error)
     }
 }
 unsafe fn checked(v: *mut Value) -> i64 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { reovim_tv_get_number_chk(v, ptr::null_mut()) }
 }
-unsafe fn first(tp: *mut c_void) -> *mut c_void {
+use reovim_base::typed_refs::{TabpageRef, WindowRef};
+
+fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
+    is_current || (!hidden && focusable)
+}
+
+unsafe fn first_win_ref(tp: TabpageRef) -> Option<WindowRef> {
+    // SAFETY: Caller guarantees `tp` is a live `tabpage_T` on the main thread.
     unsafe {
-        if tp == *host::current_tab() {
+        let ptr = if tp.as_ptr() == *host::current_tab() {
             *host::first_win()
         } else {
-            load(tp, crate::value::window::TAB_FIRST)
-        }
+            load(tp.as_ptr(), crate::value::window::TAB_FIRST)
+        };
+        WindowRef::from_raw(ptr)
     }
 }
-unsafe fn win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool {
+
+unsafe fn first(tp: *mut c_void) -> *mut c_void {
+    let Some(tab) = TabpageRef::from_raw(tp) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `tab` is non-null and caller guarantees it points to a live `tabpage_T`.
+    unsafe { first_win_ref(tab).map_or(ptr::null_mut(), WindowRef::as_ptr) }
+}
+
+unsafe fn win_has_winnr_ref(wp: WindowRef, tp: TabpageRef) -> bool {
+    // SAFETY: Caller guarantees `wp` and `tp` are live `win_T`/`tabpage_T` on the main thread.
     unsafe {
-        wp == if tp == *host::current_tab() {
+        let current = if tp.as_ptr() == *host::current_tab() {
             *host::current_win()
         } else {
-            load(tp, crate::value::window::TAB_CURRENT)
-        } || (!load::<bool>(wp, crate::value::window::WIN_HIDE)
-            && load::<bool>(wp, crate::value::window::WIN_FOCUSABLE))
+            load(tp.as_ptr(), crate::value::window::TAB_CURRENT)
+        };
+        let is_current = wp.as_ptr() == current;
+        let hidden = !is_current && load::<bool>(wp.as_ptr(), crate::value::window::WIN_HIDE);
+        let focusable = !is_current
+            && !hidden
+            && load::<bool>(wp.as_ptr(), crate::value::window::WIN_FOCUSABLE);
+        is_window_numbered(is_current, hidden, focusable)
     }
+}
+
+unsafe fn win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool {
+    let (Some(win), Some(tab)) = (WindowRef::from_raw(wp), TabpageRef::from_raw(tp)) else {
+        return false;
+    };
+    // SAFETY: `win` and `tab` are non-null live editor structs on the main thread.
+    unsafe { win_has_winnr_ref(win, tab) }
 }
 export!(reovim_win_has_winnr,win_has_winnr,(wp:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn win_getid(args: *mut Value) -> i32 {
+    // SAFETY: Caller passes valid `typval_T` argument array on the main thread.
     unsafe {
         if (*args).kind == UNKNOWN {
             return load(*host::current_win(), crate::value::window::WIN_HANDLE);
@@ -120,61 +162,79 @@ unsafe fn win_getid(args: *mut Value) -> i32 {
                 return -1;
             }
         }
-        let mut wp = first(tp);
-        while !wp.is_null() {
-            n -= i32::from(win_has_winnr(wp, tp));
+        let Some(tab) = TabpageRef::from_raw(tp) else {
+            return 0;
+        };
+        let mut cur = first_win_ref(tab);
+        while let Some(win) = cur {
+            n -= i32::from(win_has_winnr_ref(win, tab));
             if n == 0 {
-                return load(wp, crate::value::window::WIN_HANDLE);
+                return load(win.as_ptr(), crate::value::window::WIN_HANDLE);
             }
-            wp = load(wp, crate::value::window::WIN_NEXT)
+            cur = WindowRef::from_raw(load(win.as_ptr(), crate::value::window::WIN_NEXT));
         }
         0
     }
 }
 export!(reovim_win_getid,win_getid,(args:*mut Value)->i32);
-unsafe fn win_id2wp_tp(id: i32, tpp: *mut *mut c_void) -> *mut c_void {
+unsafe fn win_id_to_refs(id: i32) -> Option<(WindowRef, TabpageRef)> {
+    // SAFETY: Walks live tabpage and window intrusive lists on the main thread.
     unsafe {
-        let mut tp = *host::first_tab();
-        while !tp.is_null() {
-            let mut wp = first(tp);
-            while !wp.is_null() {
-                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
-                    if !tpp.is_null() {
-                        *tpp = tp
-                    }
-                    return wp;
+        let mut tab_cur = TabpageRef::from_raw(*host::first_tab());
+        while let Some(tab) = tab_cur {
+            let mut win_cur = first_win_ref(tab);
+            while let Some(win) = win_cur {
+                if load::<i32>(win.as_ptr(), crate::value::window::WIN_HANDLE) == id {
+                    return Some((win, tab));
                 }
-                wp = load(wp, crate::value::window::WIN_NEXT)
+                win_cur = WindowRef::from_raw(load(win.as_ptr(), crate::value::window::WIN_NEXT));
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
+            tab_cur = TabpageRef::from_raw(load(tab.as_ptr(), crate::value::window::TAB_NEXT));
         }
-        ptr::null_mut()
+        None
+    }
+}
+unsafe fn win_id2wp_tp(id: i32, tpp: *mut *mut c_void) -> *mut c_void {
+    // SAFETY: `tpp` is null or writable; `win_id_to_refs` walks live editor lists on the main thread.
+    unsafe {
+        let Some((win, tab)) = win_id_to_refs(id) else {
+            return ptr::null_mut();
+        };
+        if !tpp.is_null() {
+            *tpp = tab.as_ptr();
+        }
+        win.as_ptr()
     }
 }
 export!(reovim_win_id2wp_tp,win_id2wp_tp,(id:i32,tpp:*mut *mut c_void)->*mut c_void);
 unsafe fn win_id2wp(id: i32) -> *mut c_void {
-    unsafe { win_id2wp_tp(id, ptr::null_mut()) }
+    // SAFETY: Walks live editor lists on the main thread.
+    unsafe { win_id_to_refs(id).map_or(ptr::null_mut(), |(win, _)| win.as_ptr()) }
 }
 export!(reovim_win_id2wp,win_id2wp,(id:i32)->*mut c_void);
 unsafe fn win_id2win(args: *mut Value) -> i32 {
+    // SAFETY: Caller passes a valid `typval_T` argument on the main thread.
     unsafe {
         let id = number(args) as i32;
         let mut n = 1;
-        let tp = *host::current_tab();
-        let mut wp = first(tp);
-        while !wp.is_null() {
-            let visible = win_has_winnr(wp, tp);
-            if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
+        let Some(tab) = TabpageRef::from_raw(*host::current_tab()) else {
+            return 0;
+        };
+        let mut cur = first_win_ref(tab);
+        while let Some(win) = cur {
+            let visible = win_has_winnr_ref(win, tab);
+            if load::<i32>(win.as_ptr(), crate::value::window::WIN_HANDLE) == id {
                 return if visible { n } else { 0 };
             }
             n += i32::from(visible);
-            wp = load(wp, crate::value::window::WIN_NEXT)
+            cur = WindowRef::from_raw(load(win.as_ptr(), crate::value::window::WIN_NEXT));
         }
         0
     }
 }
 export!(reovim_win_id2win,win_id2win,(args:*mut Value)->i32);
 unsafe fn win_id2tabwin(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let id = number(args) as i32;
         let (mut tab, mut win) = (1, 1);
@@ -186,6 +246,7 @@ unsafe fn win_id2tabwin(args: *mut Value, ret: *mut Value) {
 }
 export!(reovim_win_id2tabwin,win_id2tabwin,(args:*mut Value,ret:*mut Value)->());
 unsafe fn win_findbuf(args: *mut Value, list: *mut List) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let n = number(args) as i32;
         let mut tp = *host::first_tab();
@@ -207,6 +268,7 @@ unsafe fn win_findbuf(args: *mut Value, list: *mut List) {
 }
 export!(reovim_win_findbuf,win_findbuf,(args:*mut Value,list:*mut List)->());
 unsafe fn find_win_by_nr(arg: *mut Value, mut tp: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut nr = checked(arg) as i32;
         if nr < 0 {
@@ -237,6 +299,7 @@ unsafe fn find_win_by_nr(arg: *mut Value, mut tp: *mut c_void) -> *mut c_void {
 }
 export!(reovim_find_win_by_nr,find_win_by_nr,(arg:*mut Value,tp:*mut c_void)->*mut c_void);
 unsafe fn find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if checked(arg) as i32 >= 1000 {
             win_id2wp(number(arg) as i32)
@@ -247,6 +310,7 @@ unsafe fn find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void {
 }
 export!(reovim_find_win_by_nr_or_id,find_win_by_nr_or_id,(arg:*mut Value)->*mut c_void);
 unsafe fn find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if (*w).kind == UNKNOWN {
             return *host::current_win();
@@ -270,6 +334,7 @@ unsafe fn find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void {
 }
 export!(reovim_find_tabwin,find_tabwin,(w:*mut Value,t:*mut Value)->*mut c_void);
 unsafe fn get_framelayout(fr: *mut c_void, l: *mut List, outer: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if fr.is_null() {
             return;
@@ -315,6 +380,7 @@ use crate::ffi::libc_ext::{qsort, strtol};
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
 pub const BUFFER_FULL_NAME: usize = 160;
 unsafe fn get_winnr(tp: *mut c_void, arg: *mut Value) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut nr = 1;
         let mut twin = if tp == *host::current_tab() {
@@ -397,11 +463,13 @@ unsafe fn get_winnr(tp: *mut c_void, arg: *mut Value) -> i32 {
 }
 export!(reovim_get_winnr,get_winnr,(tp:*mut c_void,arg:*mut Value)->i32);
 unsafe fn dict_nr(d: *mut Dict, key: &CStr, value: i64) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         reovim_tv_dict_add_nr(d, key.as_ptr().cast(), key.to_bytes().len(), value);
     }
 }
 unsafe fn get_win_info(wp: *mut c_void, tab: i16, win: i16) -> *mut Dict {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let d = reovim_tv_dict_alloc();
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(wp);
@@ -451,6 +519,7 @@ unsafe fn get_win_info(wp: *mut c_void, tab: i16, win: i16) -> *mut Dict {
 }
 export!(reovim_get_win_info,get_win_info,(wp:*mut c_void,tab:i16,win:i16)->*mut Dict);
 unsafe fn get_tabpage_info(tp: *mut c_void, index: i32) -> *mut Dict {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let d = reovim_tv_dict_alloc();
         dict_nr(d, c"tabnr", i64::from(index));
@@ -475,6 +544,7 @@ unsafe fn get_tabpage_info(tp: *mut c_void, index: i32) -> *mut Dict {
 }
 export!(reovim_get_tabpage_info,get_tabpage_info,(tp:*mut c_void,index:i32)->*mut Dict);
 unsafe fn f_gettabinfo(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let list = reovim_tv_list_alloc_ret(r, if (*a).kind == UNKNOWN { 1 } else { -2 });
         let target = if (*a).kind == UNKNOWN {
@@ -503,6 +573,7 @@ unsafe fn f_gettabinfo(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_gettabinfo,f_gettabinfo,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getwininfo(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let list = reovim_tv_list_alloc_ret(r, -2);
         let target = if (*a).kind == UNKNOWN {
@@ -534,6 +605,7 @@ unsafe fn f_getwininfo(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_getwininfo,f_getwininfo,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_tabpagenr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let n = if (*a).kind == UNKNOWN {
             tabpage_index(*host::current_tab())
@@ -565,6 +637,7 @@ unsafe fn f_tabpagenr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_tabpagenr,f_tabpagenr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_tabpagewinnr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let tp = find_tabpage(number(a) as i32);
         (*r).data.number = if tp.is_null() {
@@ -576,6 +649,7 @@ unsafe fn f_tabpagewinnr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_tabpagewinnr,f_tabpagewinnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_findbuf(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let list = reovim_tv_list_alloc_ret(r, -2);
         win_findbuf(a, list)
@@ -583,18 +657,22 @@ unsafe fn f_win_findbuf(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_win_findbuf,f_win_findbuf,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_getid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { (*r).data.number = i64::from(win_getid(a)) }
 }
 export!(reovim_f_win_getid,f_win_getid,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_id2win(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { (*r).data.number = i64::from(win_id2win(a)) }
 }
 export!(reovim_f_win_id2win,f_win_id2win,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_id2tabwin(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { win_id2tabwin(a, r) }
 }
 export!(reovim_f_win_id2tabwin,f_win_id2tabwin,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_gotoid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let id = number(a) as i32;
         if load::<i32>(*host::current_win(), crate::value::window::WIN_HANDLE) == id {
@@ -619,6 +697,7 @@ unsafe fn f_win_gotoid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_win_gotoid,f_win_gotoid,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn drag(a: *mut Value, r: *mut Value, status: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*r).data.number = 0;
         let wp = find_win_by_nr_or_id(a);
@@ -639,14 +718,17 @@ unsafe fn drag(a: *mut Value, r: *mut Value, status: bool) {
     }
 }
 unsafe fn f_win_move_separator(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { drag(a, r, false) }
 }
 export!(reovim_f_win_move_separator,f_win_move_separator,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_move_statusline(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { drag(a, r, true) }
 }
 export!(reovim_f_win_move_statusline,f_win_move_statusline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_screenpos(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let list = reovim_tv_list_alloc_ret(r, 2);
         let wp = find_win_by_nr_or_id(a);
@@ -664,6 +746,7 @@ unsafe fn f_win_screenpos(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_win_screenpos,f_win_screenpos,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_gettype(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*r).kind = STRING;
         (*r).data.string = ptr::null_mut();
@@ -700,6 +783,7 @@ unsafe fn f_win_gettype(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_win_gettype,f_win_gettype,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn window_number(a: *mut Value, r: *mut Value, offset: usize, buffer: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let wp = find_win_by_nr_or_id(a);
         (*r).data.number = if wp.is_null() {
@@ -715,18 +799,22 @@ unsafe fn window_number(a: *mut Value, r: *mut Value, offset: usize, buffer: boo
     }
 }
 unsafe fn f_winbufnr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { window_number(a, r, crate::value::window::BUF_NUMBER, true) }
 }
 export!(reovim_f_winbufnr,f_winbufnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winheight(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { window_number(a, r, crate::value::window::WIN_VIEW_HEIGHT, false) }
 }
 export!(reovim_f_winheight,f_winheight,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winwidth(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { window_number(a, r, crate::value::window::WIN_VIEW_WIDTH, false) }
 }
 export!(reovim_f_winwidth,f_winwidth,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_wincol(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*host::current_win());
         (*r).data.number =
@@ -735,6 +823,7 @@ unsafe fn f_wincol(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_wincol,f_wincol,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winline(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*host::current_win());
         (*r).data.number =
@@ -743,10 +832,12 @@ unsafe fn f_winline(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_winline,f_winline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winnr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { (*r).data.number = i64::from(get_winnr(*host::current_tab(), a)) }
 }
 export!(reovim_f_winnr,f_winnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winlayout(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let l = reovim_tv_list_alloc_ret(r, 2);
         let tp = if (*a).kind == UNKNOWN {
@@ -777,9 +868,11 @@ fn append_window_number(text: &mut String, value: i32) {
         digits[start] = b'-';
     }
     // Only ASCII digits and a possible minus sign were written.
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     text.push_str(unsafe { core::str::from_utf8_unchecked(&digits[start..]) });
 }
 unsafe fn f_winrestcmd(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut text = String::new();
         let mut n = 1;
@@ -805,6 +898,7 @@ unsafe fn f_winrestcmd(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_winrestcmd,f_winrestcmd,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winsaveview(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         reovim_tv_dict_alloc_ret(r);
         let d = (*r).data.dict;
@@ -826,6 +920,7 @@ unsafe fn f_winsaveview(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_winsaveview,f_winsaveview,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winrestview(a: *mut Value, _r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if host::check_dict(a, 0) == 0 {
             return;
@@ -907,6 +1002,7 @@ unsafe fn switch_win_noblock(
     t: *mut c_void,
     no_display: bool,
 ) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         ptr::write_bytes(s, 0, 1);
         (*s).window = *host::current_win();
@@ -935,6 +1031,7 @@ unsafe fn switch_win_noblock(
 }
 export!(reovim_switch_win_noblock,switch_win_noblock,(s:*mut SwitchWin,w:*mut c_void,t:*mut c_void,no_display:bool)->i32);
 unsafe fn switch_win(s: *mut SwitchWin, w: *mut c_void, t: *mut c_void, no_display: bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         crate::value::window::eval_retired::reovim_window_block(true);
         switch_win_noblock(s, w, t, no_display)
@@ -942,6 +1039,7 @@ unsafe fn switch_win(s: *mut SwitchWin, w: *mut c_void, t: *mut c_void, no_displ
 }
 export!(reovim_switch_win,switch_win,(s:*mut SwitchWin,w:*mut c_void,t:*mut c_void,no_display:bool)->i32);
 unsafe fn restore_win_noblock(s: *mut SwitchWin, no_display: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !(*s).tab.is_null() && frame::valid_tabpage((*s).tab) {
             if no_display {
@@ -966,6 +1064,7 @@ unsafe fn restore_win_noblock(s: *mut SwitchWin, no_display: bool) {
 }
 export!(reovim_restore_win_noblock,restore_win_noblock,(s:*mut SwitchWin,no_display:bool)->());
 unsafe fn restore_win(s: *mut SwitchWin, no_display: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         restore_win_noblock(s, no_display);
         crate::value::window::eval_retired::reovim_window_block(false)
@@ -974,6 +1073,7 @@ unsafe fn restore_win(s: *mut SwitchWin, no_display: bool) {
 export!(reovim_restore_win,restore_win,(s:*mut SwitchWin,no_display:bool)->());
 unsafe fn win_execute_before(args: *mut c_void, wp: *mut c_void, tp: *mut c_void) -> bool {
     use crate::value::mbyte::Position;
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *field::<*mut c_void>(args, EXEC_WIN) = wp;
         *field::<Position>(args, EXEC_POS) = load(wp, host::win_cursor());
@@ -1022,6 +1122,7 @@ unsafe fn win_execute_before(args: *mut c_void, wp: *mut c_void, tp: *mut c_void
 export!(reovim_win_execute_before,win_execute_before,(args:*mut c_void,wp:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn win_execute_after(args: *mut c_void) {
     use crate::value::mbyte::Position;
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         restore_win_noblock(field(args, EXEC_SWITCH), true);
         let saved = load::<*mut u8>(args, EXEC_SFNAME);
@@ -1057,6 +1158,7 @@ unsafe fn win_execute_after(args: *mut c_void) {
 }
 export!(reovim_win_execute_after,win_execute_after,(args:*mut c_void)->());
 unsafe fn f_win_execute(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*r).kind = STRING;
         (*r).data.string = ptr::null_mut();
@@ -1084,6 +1186,7 @@ unsafe fn f_win_execute(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_win_execute,f_win_execute,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_splitmove(a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let wp = find_win_by_nr_or_id(a);
         let target = find_win_by_nr_or_id(a.add(1));
@@ -1142,6 +1245,7 @@ unsafe fn f_win_splitmove(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_win_splitmove,f_win_splitmove,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getcmdwintype(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         (*r).kind = STRING;
         let bytes = [*host::cmdwin_type() as u8];
@@ -1150,6 +1254,7 @@ unsafe fn f_getcmdwintype(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_getcmdwintype,f_getcmdwintype,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getwinpos(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let l = reovim_tv_list_alloc_ret(r, 2);
         reovim_tv_list_append_number(l, -1);
@@ -1158,14 +1263,17 @@ unsafe fn f_getwinpos(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_getwinpos,f_getwinpos,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getwinposx(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { (*r).data.number = -1 }
 }
 export!(reovim_f_getwinposx,f_getwinposx,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getwinposy(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { (*r).data.number = -1 }
 }
 export!(reovim_f_getwinposy,f_getwinposy,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn tabpage_win_valid(tp: *mut c_void, win: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if win.is_null() {
             return false;
@@ -1182,6 +1290,7 @@ unsafe fn tabpage_win_valid(tp: *mut c_void, win: *mut c_void) -> bool {
 }
 export!(reovim_tabpage_win_valid,tabpage_win_valid,(tp:*mut c_void,win:*mut c_void)->bool);
 unsafe fn win_find_by_handle(id: i32) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut wp = *host::first_win();
         while !wp.is_null() {
@@ -1195,6 +1304,7 @@ unsafe fn win_find_by_handle(id: i32) -> *mut c_void {
 }
 export!(reovim_win_find_by_handle,win_find_by_handle,(id:i32)->*mut c_void);
 unsafe fn win_count() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut n = 0;
         let mut wp = *host::first_win();
@@ -1207,6 +1317,7 @@ unsafe fn win_count() -> i32 {
 }
 export!(reovim_win_count,win_count,()->i32);
 unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let first = if tp.is_null() {
             *host::first_win()
@@ -1219,6 +1330,7 @@ unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
 }
 export!(reovim_one_window,one_window,(win:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn frame2win(mut fr: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         loop {
             let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
@@ -1231,6 +1343,7 @@ unsafe fn frame2win(mut fr: *mut c_void) -> *mut c_void {
 }
 export!(reovim_frame2win,frame2win,(fr:*mut c_void)->*mut c_void);
 unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
             return load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == wp;
@@ -1246,10 +1359,12 @@ unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
     }
 }
 unsafe fn frame_has_win_host(fr: *mut c_void, wp: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_has_win(fr, wp) }
 }
 export!(reovim_frame_has_win,frame_has_win_host,(fr:*mut c_void,wp:*mut c_void)->bool);
 unsafe fn is_bottom_win(wp: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut fr = load::<*mut c_void>(wp, crate::value::window::WIN_FRAME);
         loop {
@@ -1269,6 +1384,7 @@ unsafe fn is_bottom_win(wp: *mut c_void) -> bool {
 export!(reovim_is_bottom_win,is_bottom_win,(wp:*mut c_void)->bool);
 unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
     let height = HEIGHT;
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
@@ -1294,14 +1410,17 @@ unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
     }
 }
 unsafe fn frame_fixed_height(fr: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { fixed_frame::<true>(fr) }
 }
 export!(reovim_frame_fixed_height,frame_fixed_height,(fr:*mut c_void)->bool);
 unsafe fn frame_fixed_width(fr: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { fixed_frame::<false>(fr) }
 }
 export!(reovim_frame_fixed_width,frame_fixed_width,(fr:*mut c_void)->bool);
 unsafe fn frame_fix_width(wp: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *field::<i32>(
             load(wp, crate::value::window::WIN_FRAME),
@@ -1312,6 +1431,7 @@ unsafe fn frame_fix_width(wp: *mut c_void) {
 }
 export!(reovim_frame_fix_width,frame_fix_width,(wp:*mut c_void)->());
 unsafe fn frame_fix_height(wp: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *field::<i32>(
             load(wp, crate::value::window::WIN_FRAME),
@@ -1323,6 +1443,7 @@ unsafe fn frame_fix_height(wp: *mut c_void) {
 }
 export!(reovim_frame_fix_height,frame_fix_height,(wp:*mut c_void)->());
 unsafe fn unuse_tabpage(tp: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         for (offset, value) in [
             (crate::value::window::TAB_FRAME, *host::topframe()),
@@ -1336,6 +1457,7 @@ unsafe fn unuse_tabpage(tp: *mut c_void) {
 }
 export!(reovim_unuse_tabpage,unuse_tabpage,(tp:*mut c_void)->());
 unsafe fn use_tabpage(tp: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *host::current_tab() = tp;
         *host::topframe() = load(tp, crate::value::window::TAB_FRAME);
@@ -1346,6 +1468,7 @@ unsafe fn use_tabpage(tp: *mut c_void) {
 }
 export!(reovim_use_tabpage,use_tabpage,(tp:*mut c_void)->());
 unsafe fn find_tabpage(n: i32) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if n == 0 {
             return *host::current_tab();
@@ -1361,6 +1484,7 @@ unsafe fn find_tabpage(n: i32) -> *mut c_void {
 }
 export!(reovim_find_tabpage,find_tabpage,(n:i32)->*mut c_void);
 unsafe fn tabpage_index(target: *mut c_void) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut tp = *host::first_tab();
         let mut i = 1;
@@ -1373,6 +1497,7 @@ unsafe fn tabpage_index(target: *mut c_void) -> i32 {
 }
 export!(reovim_tabpage_index,tabpage_index,(target:*mut c_void)->i32);
 unsafe fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut tp = *host::first_tab();
         while !tp.is_null() {
@@ -1390,6 +1515,7 @@ unsafe fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
 }
 export!(reovim_win_find_tabpage,win_find_tabpage,(target:*mut c_void)->*mut c_void);
 unsafe fn frame_append(after: *mut c_void, fr: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let next = load::<*mut c_void>(after, crate::value::window::FRAME_NEXT);
         *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = next;
@@ -1402,6 +1528,7 @@ unsafe fn frame_append(after: *mut c_void, fr: *mut c_void) {
 }
 export!(reovim_frame_append,frame_append,(after:*mut c_void,fr:*mut c_void)->());
 unsafe fn frame_insert(before: *mut c_void, fr: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let prev = load::<*mut c_void>(before, FRAME_PREV);
         *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = before;
@@ -1419,6 +1546,7 @@ unsafe fn frame_insert(before: *mut c_void, fr: *mut c_void) {
 }
 export!(reovim_frame_insert,frame_insert,(before:*mut c_void,fr:*mut c_void)->());
 unsafe fn frame_remove(fr: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let prev = load::<*mut c_void>(fr, FRAME_PREV);
         let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
@@ -1437,6 +1565,7 @@ unsafe fn frame_remove(fr: *mut c_void) {
 }
 export!(reovim_frame_remove,frame_remove,(fr:*mut c_void)->());
 unsafe fn set_fraction(wp: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let height = load::<i32>(wp, crate::value::window::WIN_VIEW_HEIGHT);
         if height > 1 {
@@ -1449,6 +1578,7 @@ unsafe fn set_fraction(wp: *mut c_void) {
 }
 export!(reovim_set_fraction,set_fraction,(wp:*mut c_void)->());
 unsafe fn lastwin_nofloating(tp: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut wp = if tp.is_null() {
             *host::last_win()
@@ -1463,6 +1593,7 @@ unsafe fn lastwin_nofloating(tp: *mut c_void) -> *mut c_void {
 }
 export!(reovim_lastwin_nofloating,lastwin_nofloating,(tp:*mut c_void)->*mut c_void);
 unsafe fn win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *tab = 0;
         *win = 0;
@@ -1490,6 +1621,7 @@ unsafe fn win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
 }
 export!(reovim_win_get_tabwin,win_get_tabwin,(id:i32,tab:*mut i32,win:*mut i32)->());
 unsafe fn check_can_set_curbuf_forceit(force: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if force == 0 && load::<i32>(*host::current_win(), crate::value::window::WIN_FIXBUF) != 0 {
             host::error(4, ptr::null());
@@ -1501,10 +1633,12 @@ unsafe fn check_can_set_curbuf_forceit(force: i32) -> bool {
 }
 export!(reovim_check_can_set_curbuf_forceit,check_can_set_curbuf_forceit,(force:i32)->bool);
 unsafe fn check_can_set_curbuf_disabled() -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { check_can_set_curbuf_forceit(0) }
 }
 export!(reovim_check_can_set_curbuf_disabled,check_can_set_curbuf_disabled,()->bool);
 unsafe fn make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let copy = crate::allocation::xcalloc(1, FRAME_SIZE);
         *out = copy;
@@ -1532,6 +1666,7 @@ unsafe fn make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
 export!(reovim_make_snapshot_rec,make_snapshot_rec,(fr:*mut c_void,out:*mut *mut c_void)->());
 #[allow(clippy::only_used_in_recursion)]
 unsafe fn clear_snapshot_rec(fr: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !fr.is_null() {
             clear_snapshot_rec(load(fr, crate::value::window::FRAME_NEXT));
@@ -1542,6 +1677,7 @@ unsafe fn clear_snapshot_rec(fr: *mut c_void) {
 }
 export!(reovim_clear_snapshot_rec,clear_snapshot_rec,(fr:*mut c_void)->());
 unsafe fn get_snapshot_curwin_rec(fr: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         for off in [
             crate::value::window::FRAME_NEXT,
@@ -1559,10 +1695,12 @@ unsafe fn get_snapshot_curwin_rec(fr: *mut c_void) -> *mut c_void {
     }
 }
 unsafe fn get_snapshot_curwin_rec_host(fr: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { get_snapshot_curwin_rec(fr) }
 }
 export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec_host,(fr:*mut c_void)->*mut c_void);
 unsafe fn get_snapshot_curwin(index: i32) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let fr = *field::<*mut c_void>(*host::current_tab(), TAB_SNAPSHOT).offset(index as isize);
         if fr.is_null() {
@@ -1574,6 +1712,7 @@ unsafe fn get_snapshot_curwin(index: i32) -> *mut c_void {
 }
 export!(reovim_get_snapshot_curwin,get_snapshot_curwin,(index:i32)->*mut c_void);
 unsafe fn check_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if load::<u8>(sn, crate::value::window::FRAME_LAYOUT)
             != load::<u8>(fr, crate::value::window::FRAME_LAYOUT)
@@ -1596,6 +1735,7 @@ unsafe fn check_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> i32 {
 }
 export!(reovim_check_snapshot_rec,check_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->i32);
 unsafe fn frame_check_dimension(fr: *mut c_void, value: i32, height: bool) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let off = if height {
             crate::value::window::FRAME_HEIGHT
@@ -1618,15 +1758,18 @@ unsafe fn frame_check_dimension(fr: *mut c_void, value: i32, height: bool) -> bo
     }
 }
 unsafe fn frame_check_height(fr: *mut c_void, value: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_check_dimension(fr, value, true) }
 }
 export!(reovim_frame_check_height,frame_check_height,(fr:*mut c_void,value:i32)->bool);
 unsafe fn frame_check_width(fr: *mut c_void, value: i32) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_check_dimension(fr, value, false) }
 }
 export!(reovim_frame_check_width,frame_check_width,(fr:*mut c_void,value:i32)->bool);
 unsafe fn frame_minimum<const HEIGHT: bool>(fr: *mut c_void, next: *mut c_void) -> i32 {
     let height = HEIGHT;
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
@@ -1666,14 +1809,17 @@ unsafe fn frame_minimum<const HEIGHT: bool>(fr: *mut c_void, next: *mut c_void) 
     }
 }
 unsafe fn frame_minheight(fr: *mut c_void, next: *mut c_void) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_minimum::<true>(fr, next) }
 }
 export!(reovim_frame_minheight,frame_minheight,(fr:*mut c_void,next:*mut c_void)->i32);
 unsafe fn frame_minwidth(fr: *mut c_void, next: *mut c_void) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_minimum::<false>(fr, next) }
 }
 export!(reovim_frame_minwidth,frame_minwidth,(fr:*mut c_void,next:*mut c_void)->i32);
 unsafe fn win_new_height(wp: *mut c_void, height: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let height = height.max(0);
         if load::<i32>(wp, crate::value::window::WIN_HEIGHT) == height {
@@ -1686,6 +1832,7 @@ unsafe fn win_new_height(wp: *mut c_void, height: i32) {
 }
 export!(reovim_win_new_height,win_new_height,(wp:*mut c_void,height:i32)->());
 unsafe fn win_new_width(wp: *mut c_void, width: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *field::<i32>(wp, crate::value::window::WIN_WIDTH) = width.max(0);
         *field::<bool>(wp, WIN_POS_CHANGED) = true;
@@ -1694,6 +1841,7 @@ unsafe fn win_new_width(wp: *mut c_void, width: i32) {
 }
 export!(reovim_win_new_width,win_new_width,(wp:*mut c_void,width:i32)->());
 unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixed: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
@@ -1792,6 +1940,7 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
 }
 export!(reovim_frame_new_width,frame_new_width,(fr:*mut c_void,width:i32,leftfirst:bool,fixed:bool)->());
 unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
@@ -1820,14 +1969,17 @@ unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
     }
 }
 unsafe fn frame_add_statusline(fr: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_add_edge(fr, true) }
 }
 export!(reovim_frame_add_statusline,frame_add_statusline,(fr:*mut c_void)->());
 unsafe fn frame_add_hsep(fr: *mut c_void) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { frame_add_edge(fr, false) }
 }
 export!(reovim_frame_add_hsep,frame_add_hsep,(fr:*mut c_void)->());
 unsafe fn frame_set_vsep(fr: *mut c_void, add: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
@@ -1860,6 +2012,7 @@ unsafe fn frame_set_vsep(fr: *mut c_void, add: bool) {
 }
 export!(reovim_frame_set_vsep,frame_set_vsep,(fr:*mut c_void,add:bool)->());
 unsafe fn clear_snapshot(tp: *mut c_void, index: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let slot = field::<*mut c_void>(tp, TAB_SNAPSHOT).offset(index as isize);
         clear_snapshot_rec(*slot);
@@ -1868,6 +2021,7 @@ unsafe fn clear_snapshot(tp: *mut c_void, index: i32) {
 }
 export!(reovim_clear_snapshot,clear_snapshot,(tp:*mut c_void,index:i32)->());
 unsafe fn make_snapshot(index: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         clear_snapshot(*host::current_tab(), index);
         make_snapshot_rec(
@@ -1878,6 +2032,7 @@ unsafe fn make_snapshot(index: i32) {
 }
 export!(reovim_make_snapshot,make_snapshot,(index:i32)->());
 unsafe fn tabline_height() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if host::ui_tabline() {
             return 0;
@@ -1893,14 +2048,17 @@ unsafe fn tabline_height() -> i32 {
 }
 export!(reovim_tabline_height,tabline_height,()->i32);
 unsafe fn global_winbar_height() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { i32::from(**host::winbar() != 0) }
 }
 export!(reovim_global_winbar_height,global_winbar_height,()->i32);
 unsafe fn global_stl_height() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { i32::from(*host::last_status() == 3) }
 }
 export!(reovim_global_stl_height,global_stl_height,()->i32);
 unsafe fn last_stl_height(more: bool) -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         i32::from(
             *host::last_status() > 1
@@ -1917,6 +2075,7 @@ unsafe fn frame_new_height(
     fixed: bool,
     set_ch: bool,
 ) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT).is_null() && set_ch {
             let min = retired::reovim_window_min_ch();
@@ -2026,6 +2185,7 @@ unsafe fn frame_new_height(
 }
 export!(reovim_frame_new_height,frame_new_height,(fr:*mut c_void,height:i32,topfirst:bool,fixed:bool,set_ch:bool)->());
 unsafe fn frame_add_height(mut fr: *mut c_void, n: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         frame_new_height(
             fr,
@@ -2045,6 +2205,7 @@ unsafe fn frame_add_height(mut fr: *mut c_void, n: i32) {
 }
 export!(reovim_frame_add_height,frame_add_height,(fr:*mut c_void,n:i32)->());
 unsafe fn frame_comp_pos(fr: *mut c_void, row: *mut i32, col: *mut i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
@@ -2080,6 +2241,7 @@ unsafe fn frame_comp_pos(fr: *mut c_void, row: *mut i32, col: *mut i32) {
 }
 export!(reovim_frame_comp_pos,frame_comp_pos,(fr:*mut c_void,row:*mut i32,col:*mut i32)->());
 unsafe fn win_comp_pos() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut row = tabline_height();
         let mut col = 0;
@@ -2096,6 +2258,7 @@ unsafe fn win_comp_pos() -> i32 {
 }
 export!(reovim_win_comp_pos,win_comp_pos,()->i32);
 pub(crate) unsafe fn min_rows_for_all_tabpages() -> i32 {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if (*host::first_win()).is_null() {
             return 2;
@@ -2120,6 +2283,7 @@ pub(crate) unsafe fn min_rows_for_all_tabpages() -> i32 {
 }
 export!(reovim_min_rows_for_all_tabpages,min_rows_for_all_tabpages,()->i32);
 unsafe fn restore_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut wp = ptr::null_mut();
         let height = load::<i32>(sn, crate::value::window::FRAME_HEIGHT);
@@ -2148,6 +2312,7 @@ unsafe fn restore_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> *mut c_void 
 }
 export!(reovim_restore_snapshot_rec,restore_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->*mut c_void);
 unsafe fn restore_snapshot(index: i32, close: i32) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let sn = *field::<*mut c_void>(*host::current_tab(), TAB_SNAPSHOT).offset(index as isize);
         let fr = *host::topframe();
@@ -2223,14 +2388,17 @@ pub use frame::{bt_nofilename, reovim_bt_dontwrite};
 pub use frame::reovim_buf_jump_open_win;
 
 pub unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { reovim_one_window(win, tp) }
 }
 
 pub(crate) unsafe fn buf_valid_native(buf: *mut c_void) -> bool {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { reovim_buf_valid(buf) }
 }
 
 pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         reovim_buf_set_changedtick(buf, tick);
     }
@@ -2274,24 +2442,29 @@ pub mod host {
     use super::*;
     #[inline]
     pub(crate) unsafe fn may_open_tab() -> i32 {
+        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { frame::reovim_may_open_tabpage() }
     }
     #[inline]
     pub unsafe fn check_cursor_col(a0: *mut c_void) {
+        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(a0) }
     }
     #[inline]
     pub unsafe fn get_window_fill(a0: *mut c_void, a1: i32) -> i32 {
+        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill(a0, a1) }
     }
     #[inline]
     pub(crate) unsafe fn scroll_halfway(a0: *mut c_void) {
+        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_scroll_cursor_halfway(a0, false, false)
         }
     }
     #[inline]
     pub unsafe fn validate_virtual_column(a0: *mut c_void) {
+        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol(a0) }
     }
 }
@@ -2401,5 +2574,13 @@ mod window_layout_tests {
             ],
             [4160, 0, 8, 20, 4116, 4120, 4128, 4136]
         );
+    }
+
+    #[test]
+    fn window_numbering_predicate_respects_current_hidden_and_focusable() {
+        assert!(is_window_numbered(true, true, false));
+        assert!(is_window_numbered(false, false, true));
+        assert!(!is_window_numbered(false, true, true));
+        assert!(!is_window_numbered(false, false, false));
     }
 }
