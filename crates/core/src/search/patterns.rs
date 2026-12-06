@@ -2760,11 +2760,8 @@ unsafe fn do_search(
                         offset_len = 2;
                     }
                     if (*slot).offset.amount != 0 || (*slot).offset.line {
-                        offset_len += format_offset(
-                            offset.as_mut_ptr().add(offset_len),
-                            40 - offset_len,
-                            (*slot).offset.amount,
-                        ) as usize;
+                        offset_len +=
+                            format_signed_offset(&mut offset[offset_len..], (*slot).offset.amount);
                     }
                 }
                 let (p, len) = if *search == 0 {
@@ -3705,14 +3702,49 @@ unsafe fn time_limit(msec: i64) -> u64 {
 use crate::message::reovim_msg_putchar as message_char;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline as goto_cmdline;
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
+fn format_i32_padded(dst: &mut [u8], value: i32, width: usize, suffix: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut tmp = [0u8; 16];
+    let mut start = tmp.len();
+    let mut mag = value.unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        start -= 1;
+        tmp[start] = b'-';
+    }
+    let digits = &tmp[start..];
+    let mut pos = 0usize;
+    let pad = width.saturating_sub(digits.len()).min(max_len - pos);
+    dst[pos..pos + pad].fill(b' ');
+    pos += pad;
+    let take_digits = digits.len().min(max_len - pos);
+    dst[pos..pos + take_digits].copy_from_slice(&digits[..take_digits]);
+    pos += take_digits;
+    let take_suffix = suffix.len().min(max_len - pos);
+    dst[pos..pos + take_suffix].copy_from_slice(&suffix[..take_suffix]);
+    pos += take_suffix;
+    dst[pos] = 0;
+    pos
+}
+
 #[inline]
 unsafe fn path_numbers(count: i32, lnum: i32) {
-    // SAFETY: `buf` is a 64-byte stack buffer formatted with fixed `%3d`/`%4d` C format strings.
+    // SAFETY: `buf` is a NUL-terminated 64-byte stack buffer passed to main-thread message APIs.
     unsafe {
         let mut buf = [0u8; 64];
-        snprintf(buf.as_mut_ptr(), buf.len(), c"%3d: ".as_ptr().cast(), count);
+        format_i32_padded(&mut buf, count, 3, b": ");
         crate::message::reovim_msg_puts(buf.as_ptr());
-        snprintf(buf.as_mut_ptr(), buf.len(), c"%4d".as_ptr().cast(), lnum);
+        format_i32_padded(&mut buf, lnum, 4, b"");
         crate::message::reovim_msg_puts_hl(buf.as_ptr(), 12, false);
         crate::message::reovim_msg_puts(c" ".as_ptr().cast());
     }
@@ -3793,17 +3825,29 @@ unsafe fn command_ui(step: i32, text: *mut u8) {
         }
     }
 }
-#[inline]
-unsafe fn format_offset(out: *mut u8, len: usize, value: i64) -> i32 {
-    // SAFETY: Caller provides writable `out` of `len` bytes for `%+lld` formatting.
-    unsafe {
-        snprintf(
-            out,
-            len,
-            c"%+lld".as_ptr().cast(),
-            value as core::ffi::c_longlong,
-        )
+fn format_signed_offset(dst: &mut [u8], value: i64) -> usize {
+    if dst.is_empty() {
+        return 0;
     }
+    let max_len = dst.len() - 1;
+    let mut tmp = [0u8; 24];
+    let mut start = tmp.len();
+    let mut mag = value.unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    start -= 1;
+    tmp[start] = if value < 0 { b'-' } else { b'+' };
+    let formatted = &tmp[start..];
+    let take = formatted.len().min(max_len);
+    dst[..take].copy_from_slice(&formatted[..take]);
+    dst[take] = 0;
+    take
 }
 #[inline]
 unsafe fn composing_first(c: i32) -> bool {
@@ -3939,5 +3983,24 @@ mod tests {
             b"foo"
         ));
         assert!(line_has_rawstring_close(b"hello)\"", 0, None, b""));
+    }
+
+    #[test]
+    fn format_signed_offset_and_path_numbers_match_printf_width_and_signs() {
+        use super::{format_i32_padded, format_signed_offset};
+        let mut buf = [0xffu8; 32];
+        assert_eq!(format_signed_offset(&mut buf, 0), 2);
+        assert_eq!(&buf[..3], b"+0\0");
+        assert_eq!(format_signed_offset(&mut buf, 42), 3);
+        assert_eq!(&buf[..4], b"+42\0");
+        assert_eq!(format_signed_offset(&mut buf, -7), 2);
+        assert_eq!(&buf[..3], b"-7\0");
+        assert_eq!(format_signed_offset(&mut buf, i64::MIN), 20);
+        assert_eq!(&buf[..21], b"-9223372036854775808\0");
+
+        let n = format_i32_padded(&mut buf, 1, 3, b": ");
+        assert_eq!(&buf[..n + 1], b"  1: \0");
+        let n = format_i32_padded(&mut buf, 42, 4, b"");
+        assert_eq!(&buf[..n + 1], b"  42\0");
     }
 }
