@@ -3971,63 +3971,7 @@ fn parse_cinkeys_bytes(raw: &[u8], mut resolve_special: impl FnMut(&[u8]) -> i32
             false
         };
 
-        let mut parsed_kind: Option<IndentKeyKind> = None;
-        if i + 1 < len && raw[i] == b'^' && (b'?'..=b'_').contains(&raw[i + 1]) {
-            parsed_kind = Some(IndentKeyKind::Key(i32::from(raw[i + 1] ^ 0x40)));
-            i += 2;
-        } else if i < len && raw[i] == b'o' {
-            parsed_kind = Some(IndentKeyKind::Key(KEY_OPEN_FORW));
-            i += 1;
-        } else if i < len && raw[i] == b'O' {
-            parsed_kind = Some(IndentKeyKind::Key(KEY_OPEN_BACK));
-            i += 1;
-        } else if i < len && raw[i] == b'e' {
-            parsed_kind = Some(IndentKeyKind::Else);
-            i += 1;
-        } else if i < len && raw[i] == b':' {
-            parsed_kind = Some(IndentKeyKind::Colon);
-            i += 1;
-        } else if i < len && raw[i] == b'<' {
-            let code = if i + 1 < len && b"<>!*oOe0:".contains(&raw[i + 1]) {
-                i32::from(raw[i + 1])
-            } else if i + 1 < len {
-                resolve_special(&raw[i + 1..])
-            } else {
-                0
-            };
-            if code != 0 {
-                parsed_kind = Some(IndentKeyKind::Key(code));
-            }
-            while i < len && raw[i] != b'>' {
-                i += 1;
-            }
-            while i < len && raw[i] == b'>' {
-                i += 1;
-            }
-        } else if i + 1 < len && raw[i] == b'=' && raw[i + 1] != b',' {
-            i += 1;
-            let icase = i < len && raw[i] == b'~';
-            if icase {
-                i += 1;
-            }
-            let start = i;
-            while i < len && raw[i] != b',' {
-                i += 1;
-            }
-            if i > start {
-                let word = &raw[start..i];
-                parsed_kind = Some(IndentKeyKind::Word {
-                    text: word.into(),
-                    icase,
-                    last_byte: word[word.len() - 1],
-                });
-            }
-        } else if i < len {
-            parsed_kind = Some(IndentKeyKind::Key(i32::from(raw[i])));
-            i += 1;
-        }
-
-        if let Some(kind) = parsed_kind {
+        let mut push_item = |kind: IndentKeyKind| {
             for stage in 0..3 {
                 if !item_matches_stage(when, stage) {
                     continue;
@@ -4068,6 +4012,67 @@ fn parse_cinkeys_bytes(raw: &[u8], mut resolve_special: impl FnMut(&[u8]) -> i32
                 only_empty,
                 kind,
             });
+        };
+
+        if i + 1 < len && raw[i] == b'^' && (b'?'..=b'_').contains(&raw[i + 1]) {
+            push_item(IndentKeyKind::Key(i32::from(raw[i + 1] ^ 0x40)));
+            i += 2;
+        } else if i < len && raw[i] == b'o' {
+            push_item(IndentKeyKind::Key(KEY_OPEN_FORW));
+            i += 1;
+        } else if i < len && raw[i] == b'O' {
+            push_item(IndentKeyKind::Key(KEY_OPEN_BACK));
+            i += 1;
+        } else if i < len && raw[i] == b'e' {
+            push_item(IndentKeyKind::Else);
+            i += 1;
+        } else if i < len && raw[i] == b':' {
+            push_item(IndentKeyKind::Colon);
+            i += 1;
+        } else if i < len && raw[i] == b'<' {
+            // Neovim checks BOTH the single-char pseudo-names (`<>!*oOe0:`) AND
+            // `get_special_key_code(look + 1)` independently (so e.g. `*<enter>`
+            // matches both literal `'e'` and `<CR>`).
+            if i + 1 < len {
+                let literal = if b"<>!*oOe0:".contains(&raw[i + 1]) {
+                    let code = i32::from(raw[i + 1]);
+                    push_item(IndentKeyKind::Key(code));
+                    Some(code)
+                } else {
+                    None
+                };
+                let special = resolve_special(&raw[i + 1..]);
+                if special != 0 && literal != Some(special) {
+                    push_item(IndentKeyKind::Key(special));
+                }
+            }
+            while i < len && raw[i] != b'>' {
+                i += 1;
+            }
+            while i < len && raw[i] == b'>' {
+                i += 1;
+            }
+        } else if i + 1 < len && raw[i] == b'=' && raw[i + 1] != b',' {
+            i += 1;
+            let icase = i < len && raw[i] == b'~';
+            if icase {
+                i += 1;
+            }
+            let start = i;
+            while i < len && raw[i] != b',' {
+                i += 1;
+            }
+            if i > start {
+                let word = &raw[start..i];
+                push_item(IndentKeyKind::Word {
+                    text: word.into(),
+                    icase,
+                    last_byte: word[word.len() - 1],
+                });
+            }
+        } else if i < len {
+            push_item(IndentKeyKind::Key(i32::from(raw[i])));
+            i += 1;
         }
 
         // Skip over ", " separator (matches `reovim_skip_to_option_part`).
@@ -4303,6 +4308,25 @@ mod cinkeys_tests {
         assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'E')), 0);
         assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'}')), 0);
         assert_eq!(parsed.ascii_mask[2] & (1u128 << u32::from(b'x')), 0);
+    }
+
+    #[test]
+    fn angle_special_key_checks_both_literal_and_special_code() {
+        // Matches Neovim `in_cinkeys()`: `*<enter>` matches both literal `'e'` and `<CR>` (13).
+        let parsed = parse_cinkeys_bytes(b"*<enter>,<end>,<e>,<>>", |tail| {
+            if tail.starts_with(b"enter>") {
+                13
+            } else if tail.starts_with(b"end>") {
+                -25000
+            } else {
+                0
+            }
+        });
+        assert_ne!(parsed.ascii_mask[0] & (1u128 << u32::from(b'e')), 0);
+        assert_ne!(parsed.ascii_mask[0] & (1u128 << 13), 0);
+        assert!(parsed.has_other[2]);
+        assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'e')), 0);
+        assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'>')), 0);
     }
 }
 
