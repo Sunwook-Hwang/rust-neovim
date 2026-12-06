@@ -1,9 +1,5 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
-use crate::{
-    allocation::reovim_xstrdup,
-    os_shell::utfc_ptr2len,
-    text::{case_compare::strcasecmp, reovim_text_skipwhite},
-};
+use crate::{allocation::reovim_xstrdup, os_shell::utfc_ptr2len, text::reovim_text_skipwhite};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -20,10 +16,6 @@ pub(crate) fn ids() -> *const i32 {
 #[inline(always)]
 pub(crate) fn dollar() -> *mut u8 {
     super::ex_docmd_retired::dollar_command.get().cast()
-}
-#[inline(always)]
-pub(crate) fn byte_lengths() -> *const u8 {
-    ((&raw const crate::value::mbyte::retired::utf8len_tab).cast::<[u8; 256]>()).cast()
 }
 pub(super) unsafe fn field<T>(e: *mut c_void, i: usize) -> *mut T {
     unsafe { e.cast::<u8>().add(*self::offsets().add(i)).cast() }
@@ -44,28 +36,112 @@ unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
 fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
+/// Finds the offset immediately after the first `|` or `\n` command separator.
+pub(crate) fn find_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
+    bytes
+        .iter()
+        .position(|&b| matches!(b, b'|' | b'\n'))
+        .map(|pos| pos + 1)
+}
+
+/// If `bytes` begins with optional spaces/tabs followed by `|` or `\n`,
+/// returns the offset immediately after that separator.
+pub(crate) fn check_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
+    let i = bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    match bytes.get(i) {
+        Some(b'|' | b'\n') => Some(i + 1),
+        _ => None,
+    }
+}
+
+/// Matches `input` against an Ex command name prefix of at least `min` bytes,
+/// ensuring the match is not followed by an ASCII letter. On match, returns
+/// the offset in `input` after skipping trailing spaces/tabs.
+pub(crate) fn checkforcmd_match(input: &[u8], cmd: &[u8], min: i32) -> Option<usize> {
+    let matched = input
+        .iter()
+        .zip(cmd.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let next = input.get(matched).copied().unwrap_or(0);
+    if matched as i32 >= min && !next.is_ascii_alphabetic() {
+        let rest = &input[matched..];
+        let ws = rest
+            .iter()
+            .position(|&b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(rest.len());
+        Some(matched + ws)
+    } else {
+        None
+    }
+}
+
+/// Special single-letter Ex commands recognized before general lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OneLetterCmd {
+    Mark,
+    Substitute,
+}
+
+/// Detects Neovim's special single-letter Ex commands (`:k` and `:s` variants).
+pub(crate) fn match_one_letter_cmd(bytes: &[u8]) -> Option<OneLetterCmd> {
+    let b = |idx: usize| bytes.get(idx).copied().unwrap_or(0);
+    if b(0) == b'k' && (b(1) != b'e' || (b(1) == b'e' && b(2) != b'e')) {
+        return Some(OneLetterCmd::Mark);
+    }
+    if b(0) == b's'
+        && ((b(1) == b'c'
+            && (b(2) == 0
+                || (!matches!(b(2), b's' | b'r')
+                    && (b(3) == 0 || (b(3) != b'i' && b(4) != b'p')))))
+            || b(1) == b'g'
+            || (b(1) == b'i' && !matches!(b(2), b'm' | b'l' | b'g'))
+            || b(1) == b'I'
+            || (b(1) == b'r' && b(2) != b'e'))
+    {
+        return Some(OneLetterCmd::Substitute);
+    }
+    None
+}
+
+/// Parses a `++bad=<val>` option value (`keep`, `drop`, or a single-byte character).
+pub(crate) fn parse_bad_opt(bytes: &[u8]) -> Option<i32> {
+    if bytes.eq_ignore_ascii_case(b"keep") {
+        Some(-1)
+    } else if bytes.eq_ignore_ascii_case(b"drop") {
+        Some(-2)
+    } else if bytes.len() == 1 && crate::value::mbyte::retired::utf8len_tab[bytes[0] as usize] == 1
+    {
+        Some(i32::from(bytes[0]))
+    } else {
+        None
+    }
+}
+
 /// # Safety
 /// Input is readable through NUL; output points within the same allocation or is null.
-pub unsafe extern "C" fn reovim_cmd_find_nextcmd(mut p: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `p` is readable through NUL; `offset <= bytes.len()`.
     unsafe {
-        while !matches!(*p, b'|' | b'\n') {
-            if *p == 0 {
-                return ptr::null_mut();
-            }
-            p = p.add(1);
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        match find_nextcmd_offset(bytes) {
+            Some(offset) => p.add(offset).cast_mut(),
+            None => ptr::null_mut(),
         }
-        p.add(1).cast_mut()
     }
 }
 /// # Safety
 /// Input is readable through NUL.
 pub unsafe extern "C" fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `p` is readable through NUL; `offset <= bytes.len()`.
     unsafe {
-        let s = reovim_text_skipwhite(p);
-        if matches!(*s, b'|' | b'\n') {
-            s.add(1)
-        } else {
-            ptr::null_mut()
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        match check_nextcmd_offset(bytes) {
+            Some(offset) => p.add(offset),
+            None => ptr::null_mut(),
         }
     }
 }
@@ -76,16 +152,12 @@ pub unsafe extern "C" fn reovim_cmd_checkforcmd(
     cmd: *const u8,
     min: i32,
 ) -> bool {
+    // SAFETY: Caller guarantees `pp`, `*pp`, and `cmd` are valid NUL-terminated pointers; `offset <= input.len()`.
     unsafe {
-        let mut i = 0;
-        while *cmd.add(i) != 0 {
-            if *cmd.add(i) != *(*pp).add(i) {
-                break;
-            }
-            i += 1;
-        }
-        if i as i32 >= min && !(*(*pp).add(i)).is_ascii_alphabetic() {
-            *pp = reovim_text_skipwhite((*pp).add(i));
+        let input = CStr::from_ptr((*pp).cast()).to_bytes();
+        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
+        if let Some(offset) = checkforcmd_match(input, cmd_bytes, min) {
+            *pp = (*pp).add(offset);
             true
         } else {
             false
@@ -95,25 +167,20 @@ pub unsafe extern "C" fn reovim_cmd_checkforcmd(
 /// # Safety
 /// Command and output index are valid; host provides Native command IDs.
 pub unsafe extern "C" fn reovim_cmd_one_letter(p: *const u8, index: *mut i32) -> i32 {
+    // SAFETY: Caller guarantees `p` is NUL-terminated and `index` is writable; host IDs table has >= 2 entries.
     unsafe {
-        if *p == b'k' && (*p.add(1) != b'e' || (*p.add(1) == b'e' && *p.add(2) != b'e')) {
-            *index = *self::ids();
-            return 1;
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        match match_one_letter_cmd(bytes) {
+            Some(OneLetterCmd::Mark) => {
+                *index = *self::ids();
+                1
+            }
+            Some(OneLetterCmd::Substitute) => {
+                *index = *self::ids().add(1);
+                1
+            }
+            None => 0,
         }
-        if *p == b's'
-            && ((*p.add(1) == b'c'
-                && (*p.add(2) == 0
-                    || (!matches!(*p.add(2), b's' | b'r')
-                        && (*p.add(3) == 0 || (*p.add(3) != b'i' && *p.add(4) != b'p')))))
-                || *p.add(1) == b'g'
-                || (*p.add(1) == b'i' && !matches!(*p.add(2), b'm' | b'l' | b'g'))
-                || *p.add(1) == b'I'
-                || (*p.add(1) == b'r' && *p.add(2) != b'e'))
-        {
-            *index = *self::ids().add(1);
-            return 1;
-        }
-        0
     }
 }
 /// # Safety
@@ -254,14 +321,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(e: *mut c_void) {
 /// # Safety
 /// Input is terminated and command fields use Native offsets.
 pub unsafe extern "C" fn reovim_cmd_get_bad_opt(p: *const u8, e: *mut c_void) -> i32 {
+    // SAFETY: Caller guarantees `p` is NUL-terminated and `e` is a valid `exarg_T` pointer.
     unsafe {
-        let value = if strcasecmp(p, c"keep".as_ptr().cast()) == 0 {
-            -1
-        } else if strcasecmp(p, c"drop".as_ptr().cast()) == 0 {
-            -2
-        } else if *self::byte_lengths().add(*p as usize) == 1 && *p.add(1) == 0 {
-            i32::from(*p)
-        } else {
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        let Some(value) = parse_bad_opt(bytes) else {
             return 0;
         };
         *field::<i32>(e, 11) = value;
@@ -370,5 +433,65 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
             return 0;
         }
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        OneLetterCmd, check_nextcmd_offset, checkforcmd_match, find_nextcmd_offset,
+        match_one_letter_cmd, parse_bad_opt,
+    };
+
+    #[test]
+    fn find_and_check_nextcmd_offsets() {
+        assert_eq!(find_nextcmd_offset(b"echo 1 | echo 2"), Some(8));
+        assert_eq!(find_nextcmd_offset(b"echo 1\necho 2"), Some(7));
+        assert_eq!(find_nextcmd_offset(b"echo 1"), None);
+
+        assert_eq!(check_nextcmd_offset(b" \t|next"), Some(3));
+        assert_eq!(check_nextcmd_offset(b"\nnext"), Some(1));
+        assert_eq!(check_nextcmd_offset(b"  foo|bar"), None);
+        assert_eq!(check_nextcmd_offset(b"   "), None);
+    }
+
+    #[test]
+    fn checkforcmd_matches_abbreviations_and_skips_whitespace() {
+        assert_eq!(checkforcmd_match(b"sil! foo", b"silent", 3), Some(3));
+        assert_eq!(checkforcmd_match(b"silent \t foo", b"silent", 3), Some(9));
+        assert_eq!(checkforcmd_match(b"sil", b"silent", 3), Some(3));
+        assert_eq!(checkforcmd_match(b"si foo", b"silent", 3), None);
+        assert_eq!(checkforcmd_match(b"silentx foo", b"silent", 3), None);
+    }
+
+    #[test]
+    fn match_one_letter_cmd_distinguishes_k_and_s_exceptions() {
+        assert_eq!(match_one_letter_cmd(b"ka"), Some(OneLetterCmd::Mark));
+        assert_eq!(match_one_letter_cmd(b"ke"), Some(OneLetterCmd::Mark));
+        assert_eq!(match_one_letter_cmd(b"keepalt"), None);
+
+        assert_eq!(match_one_letter_cmd(b"sc"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"scg"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"scriptnames"), None);
+        assert_eq!(match_one_letter_cmd(b"scs"), None);
+        assert_eq!(match_one_letter_cmd(b"sg"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"si"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"silent"), None);
+        assert_eq!(match_one_letter_cmd(b"sI"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"sr"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"srewind"), None);
+        assert_eq!(match_one_letter_cmd(b""), None);
+    }
+
+    #[test]
+    fn parse_bad_opt_accepts_keep_drop_and_single_byte() {
+        assert_eq!(parse_bad_opt(b"keep"), Some(-1));
+        assert_eq!(parse_bad_opt(b"KeEp"), Some(-1));
+        assert_eq!(parse_bad_opt(b"drop"), Some(-2));
+        assert_eq!(parse_bad_opt(b"DROP"), Some(-2));
+        assert_eq!(parse_bad_opt(b"?"), Some(i32::from(b'?')));
+        assert_eq!(parse_bad_opt(b""), None);
+        assert_eq!(parse_bad_opt(b"??"), None);
+        assert_eq!(parse_bad_opt(&[0xC3]), None);
     }
 }

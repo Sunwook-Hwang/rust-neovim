@@ -46,8 +46,6 @@ pub struct StringMatch {
     pub string: *mut u8,
     pub score: i32,
 }
-/// `offsetof(buf_T, b_chartab)`.
-pub const BUFFER_CHARTAB: usize = 5592;
 #[inline(always)]
 fn property() -> crate::unicode::Property {
     crate::value::mbyte::retired::reovim_unicode_property
@@ -161,9 +159,11 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(previous: i32, character
         if matches!(character,48..=57|65..=90|97..=122)
             || crate::unicode::reovim_isword(
                 character,
-                (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
-                    .byte_add(BUFFER_CHARTAB)
-                    .cast(),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                )
+                .field(reovim_state::typed_refs::buf::CHARTAB)
+                .cast(),
                 property(),
             )
         {
@@ -406,19 +406,26 @@ unsafe fn match_rows<const POSITIONS: bool>(
     m: usize,
     positions: *mut u32,
 ) -> f64 {
-    unsafe {
-        let rows = if POSITIONS { n } else { n.min(2) };
-        let need = m * rows * 2;
-        // Reuse one growable DP block across candidates; the DP never calls back into
-        // the editor, so the thread-local is not re-entered while borrowed.
-        DP_SCRATCH.with_borrow_mut(|scratch| {
-            if scratch.len() < need {
-                FUZZY_PER_CALL_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                scratch.resize(need, 0.0);
-            }
-            match_rows_in::<POSITIONS>(state, n, m, rows, positions, scratch.as_mut_ptr())
-        })
-    }
+    let rows = if POSITIONS { n } else { n.min(2) };
+    let need = m * rows * 2;
+    let positions_slice = if POSITIONS {
+        // SAFETY: When `POSITIONS` is true, caller provides `n` writable `u32` slots.
+        Some(unsafe { core::slice::from_raw_parts_mut(positions, n) })
+    } else {
+        None
+    };
+    // Reuse one growable DP block across candidates; the DP never calls back into
+    // the editor, so the thread-local is not re-entered while borrowed.
+    DP_SCRATCH.with_borrow_mut(|scratch| {
+        if scratch.len() < need {
+            FUZZY_PER_CALL_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            scratch.resize(need, 0.0);
+        }
+        // SAFETY: `state` is a valid initialized `MatchState` for `n` needle and `m` haystack items.
+        unsafe {
+            match_rows_in::<POSITIONS>(state, n, m, rows, positions_slice, &mut scratch[..need])
+        }
+    })
 }
 
 thread_local! {
@@ -430,53 +437,62 @@ thread_local! {
 
 const NEEDLE_CACHE_ENTRIES: usize = 16;
 
+fn backtrack_positions(d: &[f64], scores: &[f64], n: usize, m: usize, positions: &mut [u32]) {
+    let mut required = false;
+    let mut j = m as isize - 1;
+    for i in (0..n).rev() {
+        while j >= 0 {
+            let column = j as usize;
+            let end = d[i * m + column];
+            let best = scores[i * m + column];
+            if end != f64::NEG_INFINITY && (required || end == best) {
+                required = i != 0 && column != 0 && best == d[(i - 1) * m + column - 1] + 1.0;
+                positions[i] = column as u32;
+                j -= 1;
+                break;
+            }
+            j -= 1;
+        }
+    }
+}
+
 unsafe fn match_rows_in<const POSITIONS: bool>(
     state: *const MatchState,
     n: usize,
     m: usize,
     rows: usize,
-    positions: *mut u32,
-    block: *mut f64,
+    positions: Option<&mut [u32]>,
+    block: &mut [f64],
 ) -> f64 {
-    // SAFETY: `block` holds at least `m * rows * 2` f64 slots owned by the caller.
+    let (d, scores) = block.split_at_mut(m * rows);
+    // SAFETY: `d` and `scores` each hold `m * rows` writable `f64` slots for `state`.
     unsafe {
-        let d = block;
-        let scores = block.add(m * rows);
-        reovim_match_row(state, 0, d, scores, d, scores);
+        reovim_match_row(
+            state,
+            0,
+            d.as_mut_ptr(),
+            scores.as_mut_ptr(),
+            d.as_ptr(),
+            scores.as_ptr(),
+        );
         for i in 1..n {
             let current = if POSITIONS { i } else { i & 1 };
             let previous = if POSITIONS { i - 1 } else { (i - 1) & 1 };
             reovim_match_row(
                 state,
                 i as i32,
-                d.add(current * m),
-                scores.add(current * m),
-                d.add(previous * m),
-                scores.add(previous * m),
+                d.as_mut_ptr().add(current * m),
+                scores.as_mut_ptr().add(current * m),
+                d.as_ptr().add(previous * m),
+                scores.as_ptr().add(previous * m),
             );
         }
-        if POSITIONS {
-            let mut required = false;
-            let mut j = m as isize - 1;
-            for i in (0..n).rev() {
-                while j >= 0 {
-                    let column = j as usize;
-                    let end = *d.add(i * m + column);
-                    let best = *scores.add(i * m + column);
-                    if end != f64::NEG_INFINITY && (required || end == best) {
-                        required =
-                            i != 0 && column != 0 && best == *d.add((i - 1) * m + column - 1) + 1.0;
-                        *positions.add(i) = column as u32;
-                        j -= 1;
-                        break;
-                    }
-                    j -= 1;
-                }
-            }
-        }
-        let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
-        *scores.add(last * m + m - 1)
     }
+    if POSITIONS && let Some(pos) = positions {
+        backtrack_positions(d, scores, n, m, pos);
+    }
+    let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
+    scores[last * m + m - 1]
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -730,25 +746,36 @@ pub struct Item {
     pub allocated: bool,
     pub start: i32,
 }
-unsafe fn has_prefix(text: *const u8, pattern: *const u8, length: usize) -> bool {
-    unsafe {
-        for i in 0..length {
-            if *text.add(i) != *pattern.add(i) {
-                return false;
-            }
-        }
-        true
+fn compare_fuzzy_items(
+    score_a: i32,
+    index_a: i32,
+    exact_a: bool,
+    score_b: i32,
+    index_b: i32,
+    exact_b: bool,
+) -> core::cmp::Ordering {
+    if score_a != score_b {
+        return score_b.cmp(&score_a);
     }
+    exact_b.cmp(&exact_a).then_with(|| index_a.cmp(&index_b))
 }
+
 unsafe fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Ordering {
-    unsafe {
-        if a.score != b.score {
-            return b.score.cmp(&a.score);
-        }
-        let exact_a = a.start >= 0 && has_prefix(a.text.add(a.start as usize), a.pattern, length);
-        let exact_b = b.start >= 0 && has_prefix(b.text.add(b.start as usize), a.pattern, length);
-        exact_b.cmp(&exact_a).then_with(|| a.index.cmp(&b.index))
-    }
+    // SAFETY: `a.pattern` has `length` readable bytes, and when `start >= 0`, `text.add(start)`
+    // points within a live NUL-terminated string.
+    let (exact_a, exact_b) = unsafe {
+        let pattern = core::slice::from_raw_parts(a.pattern, length);
+        let exact_a = a.start >= 0
+            && CStr::from_ptr(a.text.add(a.start as usize).cast())
+                .to_bytes()
+                .starts_with(pattern);
+        let exact_b = b.start >= 0
+            && CStr::from_ptr(b.text.add(b.start as usize).cast())
+                .to_bytes()
+                .starts_with(pattern);
+        (exact_a, exact_b)
+    };
+    compare_fuzzy_items(a.score, a.index, exact_a, b.score, b.index, exact_b)
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -1246,3 +1273,72 @@ crate::foundations::layout!(
         bonus
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backtrack_positions_recovers_consecutive_match() {
+        // 2-char needle matched at columns 1, 2 in a 4-char haystack.
+        let neg = f64::NEG_INFINITY;
+        let d = [
+            neg, 0.8, neg, neg, // row 0: match at col 1
+            neg, neg, 1.8, neg, // row 1: consecutive match at col 2 (0.8 + 1.0)
+        ];
+        let scores = [
+            neg, 0.8, 0.79, 0.78, // row 0 best
+            neg, neg, 1.8, 1.795, // row 1 best
+        ];
+        let mut positions = [0u32; 2];
+        backtrack_positions(&d, &scores, 2, 4, &mut positions);
+        assert_eq!(positions, [1, 2]);
+    }
+
+    #[test]
+    fn backtrack_positions_prefers_best_non_consecutive_match() {
+        let neg = f64::NEG_INFINITY;
+        let d = [
+            0.9, neg, 0.2, neg, // row 0: match at col 0 or col 2
+            neg, neg, neg, 1.5, // row 1: match at col 3 (not consecutive with col 2)
+        ];
+        let scores = [
+            0.9, 0.89, 0.88, 0.87, // row 0 best stays 0.9 from col 0
+            neg, neg, neg, 1.5, // row 1 best at col 3
+        ];
+        let mut positions = [0u32; 2];
+        backtrack_positions(&d, &scores, 2, 4, &mut positions);
+        assert_eq!(positions, [0, 3]);
+    }
+
+    #[test]
+    fn compare_fuzzy_items_orders_by_score_then_exact_then_index() {
+        use core::cmp::Ordering;
+        assert_eq!(
+            compare_fuzzy_items(100, 1, false, 50, 0, true),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_fuzzy_items(50, 0, true, 100, 1, false),
+            Ordering::Greater
+        );
+        // Same score: exact prefix match wins.
+        assert_eq!(
+            compare_fuzzy_items(80, 5, true, 80, 1, false),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_fuzzy_items(80, 1, false, 80, 5, true),
+            Ordering::Greater
+        );
+        // Same score and exactness: lower index wins.
+        assert_eq!(
+            compare_fuzzy_items(80, 1, true, 80, 5, true),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_fuzzy_items(80, 3, false, 80, 3, false),
+            Ordering::Equal
+        );
+    }
+}

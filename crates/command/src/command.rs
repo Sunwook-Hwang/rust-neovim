@@ -1,32 +1,37 @@
 //! Ex range scanning keeps the parser's byte rules and optional completion context.
-use crate::text::reovim_text_skipwhite;
+use core::ffi::CStr;
 
-#[inline(always)]
-unsafe fn colon_white(mut p: *const u8, leading: bool) -> *mut u8 {
-    // SAFETY: whitespace and colon probes remain inside the terminated input.
-    unsafe {
-        if leading {
-            p = reovim_text_skipwhite(p);
-        }
-        while *p == b':' {
-            p = reovim_text_skipwhite(p.add(1));
-        }
-        p.cast_mut()
+#[inline]
+fn skip_white_offset(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
     }
+    i
 }
-/// # Safety
-/// p is readable through NUL.
-pub unsafe extern "C" fn reovim_ex_colon_white(p: *const u8, leading: bool) -> *mut u8 {
-    // SAFETY: the host supplies a terminated command line.
-    unsafe { colon_white(p, leading) }
+
+/// Skips optional leading spaces/tabs and any sequence of `:` followed by spaces/tabs.
+pub(crate) fn skip_colon_white(bytes: &[u8], leading: bool) -> usize {
+    let mut i = if leading {
+        skip_white_offset(bytes, 0)
+    } else {
+        0
+    };
+    while i < bytes.len() && bytes[i] == b':' {
+        i = skip_white_offset(bytes, i + 1);
+    }
+    i
 }
-/// # Safety
-/// p is terminated; ctx is null or a writable, disjoint completion context.
-pub unsafe extern "C" fn reovim_ex_range(mut p: *const u8, ctx: *mut i32, nothing: i32) -> *mut u8 {
-    // SAFETY: escaped and delimiter probes stop on NUL; output updates retain C's order.
-    unsafe {
-        while matches!(
-            *p,
+
+/// Scans an Ex command range prefix and trailing `:`/`*` separators.
+///
+/// Returns `(end_offset, incomplete_range)` where `incomplete_range` is `true` if
+/// an unterminated mark (`'`) or search pattern (`/` or `?`) reaches end-of-input.
+pub(crate) fn skip_ex_range(bytes: &[u8]) -> (usize, bool) {
+    let mut i = 0;
+    let mut incomplete = false;
+    while i < bytes.len()
+        && matches!(
+            bytes[i],
             b' ' | b'\t' | b'0'
                 ..=b'9'
                     | b'.'
@@ -40,46 +45,75 @@ pub unsafe extern "C" fn reovim_ex_range(mut p: *const u8, ctx: *mut i32, nothin
                     | b','
                     | b';'
                     | b'\\'
-        ) {
-            match *p {
-                b'\\' => {
-                    if matches!(*p.add(1), b'?' | b'/' | b'&') {
-                        p = p.add(1);
-                    } else {
-                        break;
-                    }
+        )
+    {
+        match bytes[i] {
+            b'\\' => {
+                if matches!(bytes.get(i + 1), Some(b'?' | b'/' | b'&')) {
+                    i += 1;
+                } else {
+                    break;
                 }
-                b'\'' => {
-                    p = p.add(1);
-                    if *p == 0 && !ctx.is_null() {
-                        *ctx = nothing;
-                    }
-                }
-                b'/' | b'?' => {
-                    let delim = *p;
-                    p = p.add(1);
-                    while *p != 0 && *p != delim {
-                        let escape = *p == b'\\';
-                        p = p.add(1);
-                        if escape && *p != 0 {
-                            p = p.add(1);
-                        }
-                    }
-                    if *p == 0 && !ctx.is_null() {
-                        *ctx = nothing;
-                    }
-                }
-                _ => {}
             }
-            if *p != 0 {
-                p = p.add(1);
+            b'\'' => {
+                i += 1;
+                if i == bytes.len() {
+                    incomplete = true;
+                }
             }
+            b'/' | b'?' => {
+                let delim = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != delim {
+                    let escape = bytes[i] == b'\\';
+                    i += 1;
+                    if escape && i < bytes.len() {
+                        i += 1;
+                    }
+                }
+                if i == bytes.len() {
+                    incomplete = true;
+                }
+            }
+            _ => {}
         }
-        p = colon_white(p, false);
-        if *p == b'*' {
-            p = reovim_text_skipwhite(p.add(1));
+        if i < bytes.len() {
+            i += 1;
         }
-        p.cast_mut()
+    }
+    i += skip_colon_white(&bytes[i..], false);
+    if bytes.get(i) == Some(&b'*') {
+        i = skip_white_offset(bytes, i + 1);
+    }
+    (i, incomplete)
+}
+
+#[inline(always)]
+unsafe fn colon_white(p: *const u8, leading: bool) -> *mut u8 {
+    // SAFETY: Caller guarantees `p` is NUL-terminated; `offset <= bytes.len()`.
+    unsafe {
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        let offset = skip_colon_white(bytes, leading);
+        p.add(offset).cast_mut()
+    }
+}
+/// # Safety
+/// p is readable through NUL.
+pub unsafe extern "C" fn reovim_ex_colon_white(p: *const u8, leading: bool) -> *mut u8 {
+    // SAFETY: the host supplies a terminated command line.
+    unsafe { colon_white(p, leading) }
+}
+/// # Safety
+/// p is terminated; ctx is null or a writable, disjoint completion context.
+pub unsafe extern "C" fn reovim_ex_range(p: *const u8, ctx: *mut i32, nothing: i32) -> *mut u8 {
+    // SAFETY: Caller guarantees `p` is NUL-terminated and `ctx` is null or writable; `offset <= bytes.len()`.
+    unsafe {
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        let (offset, incomplete) = skip_ex_range(bytes);
+        if incomplete && !ctx.is_null() {
+            *ctx = nothing;
+        }
+        p.add(offset).cast_mut()
     }
 }
 
@@ -157,3 +191,27 @@ pub mod substitute_controller;
 
 pub mod ex_cmds_retired;
 pub mod ex_docmd_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{skip_colon_white, skip_ex_range};
+
+    #[test]
+    fn skip_colon_white_respects_leading_flag() {
+        assert_eq!(skip_colon_white(b"  : \t:cmd", true), 6);
+        assert_eq!(skip_colon_white(b"  :cmd", false), 0);
+        assert_eq!(skip_colon_white(b":::  cmd", false), 5);
+        assert_eq!(skip_colon_white(b"", true), 0);
+    }
+
+    #[test]
+    fn skip_ex_range_scans_lines_marks_searches_and_escapes() {
+        assert_eq!(skip_ex_range(b"1,5s/a/b/"), (3, false));
+        assert_eq!(skip_ex_range(b"'<,'>:  *  write"), (11, false));
+        assert_eq!(skip_ex_range(b"/foo\\/bar/,?baz?d"), (16, false));
+        assert_eq!(skip_ex_range(b"\\/cmd"), (2, false));
+        assert_eq!(skip_ex_range(b"\\xcmd"), (0, false));
+        assert_eq!(skip_ex_range(b"'"), (1, true));
+        assert_eq!(skip_ex_range(b"/unterminated\\"), (14, true));
+    }
+}

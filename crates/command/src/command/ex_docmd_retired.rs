@@ -2041,7 +2041,6 @@ pub(crate) mod parser_native {
         unsafe { super::mark_get(win, buf, fmp, flags, name) }
     }
     pub(crate) const MARK_NUMBER_OFFSET: usize = 12;
-    pub(crate) const BUFFER_HANDLE_OFFSET: usize = 0;
     pub(crate) unsafe fn skip_regexp(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
         unsafe { super::skip_regexp(startp, delim, magic) }
     }

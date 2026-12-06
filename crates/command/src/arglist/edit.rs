@@ -3,7 +3,7 @@ use super::index::{delete_range, reovim_arglist_check_indices};
 use super::{Host, current_list, entry};
 use crate::allocation::reovim_xfree;
 use crate::garray::{GArray, clear, reovim_ga_append_via_ptr, reovim_ga_init};
-use crate::options::{field, load, reovim_magic_isset};
+use crate::options::{field, reovim_magic_isset};
 use crate::regex::{Match, reovim_vim_regcomp, reovim_vim_regexec_string};
 use crate::text::reovim_text_skipwhite;
 use crate::value::expression::text::reovim_rem_backslash;
@@ -149,10 +149,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
             {
                 return 0;
             }
-            text = load(
+            text = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUF_FNAME,
-            );
+            )
+            .read(reovim_state::typed_refs::buf::FNAME);
             escaped = false;
         }
         let mut g = MaybeUninit::uninit();

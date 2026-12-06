@@ -50,7 +50,6 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::ffi::libc_ext::atoi;
 
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
-use crate::ffi::libc_ext::strncasecmp;
 
 // Verified offsets and constants (from C build headers).
 use crate::options::ids::K_OPT_BACKGROUND;
@@ -87,7 +86,6 @@ const EXPAND_NOTHING: i32 = 0;
 const EXPAND_HIGHLIGHT: i32 = 13;
 const HLATTRS_DICT_SIZE: usize = 24;
 
-const BUF_FNAME: usize = 176;
 const SCTX_SID: usize = 0;
 const SCTX_LNUM: usize = 8;
 const XP_PATTERN: usize = 0;
@@ -2992,77 +2990,56 @@ pub static color_name_table: [ColorName; 708] = [
 
 // Lookup tables and safe helpers previously owned by `highlight_group.c`.
 
-static hl_name_table: [SyncConstPtr; 18] = [
-    SyncConstPtr(s(c"bold")),
-    SyncConstPtr(s(c"standout")),
-    SyncConstPtr(s(c"underline")),
-    SyncConstPtr(s(c"undercurl")),
-    SyncConstPtr(s(c"underdouble")),
-    SyncConstPtr(s(c"underdotted")),
-    SyncConstPtr(s(c"underdashed")),
-    SyncConstPtr(s(c"italic")),
-    SyncConstPtr(s(c"reverse")),
-    SyncConstPtr(s(c"inverse")),
-    SyncConstPtr(s(c"strikethrough")),
-    SyncConstPtr(s(c"altfont")),
-    SyncConstPtr(s(c"dim")),
-    SyncConstPtr(s(c"blink")),
-    SyncConstPtr(s(c"conceal")),
-    SyncConstPtr(s(c"overline")),
-    SyncConstPtr(s(c"nocombine")),
-    SyncConstPtr(s(c"NONE")),
+pub(super) const HL_ATTR_ENTRIES: [(&[u8], i32); 18] = [
+    (b"bold", HL_BOLD),
+    (b"standout", HL_STANDOUT),
+    (b"underline", HL_UNDERLINE),
+    (b"undercurl", HL_UNDERCURL),
+    (b"underdouble", HL_UNDERDOUBLE),
+    (b"underdotted", HL_UNDERDOTTED),
+    (b"underdashed", HL_UNDERDASHED),
+    (b"italic", HL_ITALIC),
+    (b"reverse", HL_INVERSE),
+    (b"inverse", HL_INVERSE),
+    (b"strikethrough", HL_STRIKETHROUGH),
+    (b"altfont", HL_ALTFONT),
+    (b"dim", HL_DIM),
+    (b"blink", HL_BLINK),
+    (b"conceal", HL_CONCEALED),
+    (b"overline", HL_OVERLINE),
+    (b"nocombine", HL_NOCOMBINE),
+    (b"NONE", 0),
 ];
 
-static hl_attr_table: [i32; 18] = [
-    HL_BOLD,
-    HL_STANDOUT,
-    HL_UNDERLINE,
-    HL_UNDERCURL,
-    HL_UNDERDOUBLE,
-    HL_UNDERDOTTED,
-    HL_UNDERDASHED,
-    HL_ITALIC,
-    HL_INVERSE,
-    HL_INVERSE,
-    HL_STRIKETHROUGH,
-    HL_ALTFONT,
-    HL_DIM,
-    HL_BLINK,
-    HL_CONCEALED,
-    HL_OVERLINE,
-    HL_NOCOMBINE,
-    0,
-];
-
-static color_names: [SyncConstPtr; 28] = [
-    SyncConstPtr(s(c"Black")),
-    SyncConstPtr(s(c"DarkBlue")),
-    SyncConstPtr(s(c"DarkGreen")),
-    SyncConstPtr(s(c"DarkCyan")),
-    SyncConstPtr(s(c"DarkRed")),
-    SyncConstPtr(s(c"DarkMagenta")),
-    SyncConstPtr(s(c"Brown")),
-    SyncConstPtr(s(c"DarkYellow")),
-    SyncConstPtr(s(c"Gray")),
-    SyncConstPtr(s(c"Grey")),
-    SyncConstPtr(s(c"LightGray")),
-    SyncConstPtr(s(c"LightGrey")),
-    SyncConstPtr(s(c"DarkGray")),
-    SyncConstPtr(s(c"DarkGrey")),
-    SyncConstPtr(s(c"Blue")),
-    SyncConstPtr(s(c"LightBlue")),
-    SyncConstPtr(s(c"Green")),
-    SyncConstPtr(s(c"LightGreen")),
-    SyncConstPtr(s(c"Cyan")),
-    SyncConstPtr(s(c"LightCyan")),
-    SyncConstPtr(s(c"Red")),
-    SyncConstPtr(s(c"LightRed")),
-    SyncConstPtr(s(c"Magenta")),
-    SyncConstPtr(s(c"LightMagenta")),
-    SyncConstPtr(s(c"Yellow")),
-    SyncConstPtr(s(c"LightYellow")),
-    SyncConstPtr(s(c"White")),
-    SyncConstPtr(s(c"NONE")),
+pub(super) const CTERM_COLOR_NAMES: [&[u8]; 28] = [
+    b"Black",
+    b"DarkBlue",
+    b"DarkGreen",
+    b"DarkCyan",
+    b"DarkRed",
+    b"DarkMagenta",
+    b"Brown",
+    b"DarkYellow",
+    b"Gray",
+    b"Grey",
+    b"LightGray",
+    b"LightGrey",
+    b"DarkGray",
+    b"DarkGrey",
+    b"Blue",
+    b"LightBlue",
+    b"Green",
+    b"LightGreen",
+    b"Cyan",
+    b"LightCyan",
+    b"Red",
+    b"LightRed",
+    b"Magenta",
+    b"LightMagenta",
+    b"Yellow",
+    b"LightYellow",
+    b"White",
+    b"NONE",
 ];
 
 static color_numbers_16: [i32; 28] = [
@@ -3305,14 +3282,6 @@ pub(super) mod host_fns {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn color_names() -> *const *const u8 {
-        super::color_names.as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn color_names_count() -> usize {
-        super::color_names.len()
-    }
-    #[inline(always)]
     pub(crate) unsafe fn lookup_name(a0: *const u8) -> i32 {
         // SAFETY: Caller passes a valid NUL-terminated uppercase group name.
         unsafe { reovim_highlight_lookup(a0) }
@@ -3332,20 +3301,20 @@ pub(super) mod host_fns {
         (&raw const globals_retired::t_colors).cast()
     }
     #[inline(always)]
-    pub(crate) fn numbers_8() -> *const i32 {
-        color_numbers_8.as_ptr()
+    pub(crate) fn numbers_8() -> &'static [i32] {
+        &color_numbers_8
     }
     #[inline(always)]
-    pub(crate) fn numbers_16() -> *const i32 {
-        color_numbers_16.as_ptr()
+    pub(crate) fn numbers_16() -> &'static [i32] {
+        &color_numbers_16
     }
     #[inline(always)]
-    pub(crate) fn numbers_88() -> *const i32 {
-        color_numbers_88.as_ptr()
+    pub(crate) fn numbers_88() -> &'static [i32] {
+        &color_numbers_88
     }
     #[inline(always)]
-    pub(crate) fn numbers_256() -> *const i32 {
-        color_numbers_256.as_ptr()
+    pub(crate) fn numbers_256() -> &'static [i32] {
+        &color_numbers_256
     }
     #[inline(always)]
     pub(crate) fn color_scratch() -> *mut u8 {
@@ -3400,10 +3369,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn updating_screen() -> *const bool {
         (&raw const globals_retired::updating_screen).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_name() -> usize {
-        BUF_FNAME
     }
     #[inline(always)]
     pub(crate) fn had_both() -> bool {
@@ -3521,14 +3486,6 @@ pub(super) mod host_fns {
         (&raw const globals_retired::Columns).cast()
     }
     #[inline(always)]
-    pub(crate) fn attribute_flags() -> *const i32 {
-        hl_attr_table.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn attribute_names() -> *const *const u8 {
-        hl_name_table.as_ptr().cast()
-    }
-    #[inline(always)]
     pub(crate) fn get_fields() -> [usize; 4] {
         [32, 33, 16, 8]
     }
@@ -3569,15 +3526,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn script_id() -> usize {
         SCTX_SID
-    }
-    #[inline(always)]
-    pub(crate) fn attribute_count() -> usize {
-        hl_attr_table.len()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn compare_n(a0: *const u8, a1: *const u8, a2: usize) -> i32 {
-        // SAFETY: Caller passes valid readable byte pointers for up to `a2` bytes.
-        unsafe { strncasecmp(a0, a1, a2) }
     }
     #[inline(always)]
     pub(crate) unsafe fn parse_integer(a0: *const u8) -> i32 {

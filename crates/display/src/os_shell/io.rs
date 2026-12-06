@@ -53,10 +53,13 @@ pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     }
 }
 unsafe fn cursor() -> *mut i32 {
+    // SAFETY: `current_win()` points to a live `win_T` and `Position::line` is its first `i32` field.
     unsafe {
-        (*crate::value::window::host::current_win())
-            .byte_add(crate::value::window::host::win_cursor())
-            .cast()
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::value::window::host::current_win(),
+        )
+        .field(reovim_state::typed_refs::win::CURSOR)
+        .cast()
     }
 }
 unsafe fn append(data: *mut u8, len: i32) {
@@ -82,10 +85,8 @@ pub(super) unsafe extern "C" fn reovim_write_output(
         while at < size {
             let c = *data.add(at);
             let cr = c == b'\r'
-                && (*current)
-                    .byte_add(crate::value::window::BUFFER_BINARY)
-                    .cast::<i32>()
-                    .read()
+                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
+                    .read(reovim_state::typed_refs::buf::BINARY)
                     == 0;
             if cr || c == b'\n' {
                 let skip = if cr && at + 1 < size && *data.add(at + 1) == b'\n' {
@@ -112,10 +113,8 @@ pub(super) unsafe extern "C" fn reovim_write_output(
             } else {
                 0
             };
-            (*current)
-                .byte_add(crate::value::window::BUFFER_NOEOL_LINE)
-                .cast::<i32>()
-                .write(lnum);
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
+                .write(reovim_state::typed_refs::buf::NOEOL_LINE, lnum);
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         start

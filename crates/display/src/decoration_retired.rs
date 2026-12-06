@@ -51,10 +51,10 @@ unsafe fn push_slot<T>(v: *mut NativeVec<T>) -> *mut T {
 }
 /// `buf_meta_total(buf, index)`: `b_marktree` is an inline `MarkTree[1]`.
 unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
+    // SAFETY: Caller passes a live `buf_T` pointer; `buf::MARKTREE` is a verified offset.
     unsafe {
-        let tree = buffer
-            .cast::<u8>()
-            .add(12504)
+        let tree = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .field(reovim_state::typed_refs::buf::MARKTREE)
             .cast::<crate::marktree::Tree>();
         (*tree).meta[index]
     }

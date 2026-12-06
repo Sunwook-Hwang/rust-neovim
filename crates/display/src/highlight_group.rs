@@ -360,20 +360,26 @@ pub unsafe extern "C" fn reovim_highlight_attr_set_all() {
         }
     }
 }
+fn find_cterm_color_index(name: &[u8]) -> Option<usize> {
+    retired::CTERM_COLOR_NAMES
+        .iter()
+        .rposition(|entry| entry.eq_ignore_ascii_case(name))
+}
+
 /// # Safety
 /// Name is NUL-terminated; host references native color names and terminal lookup.
 pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8) -> i32 {
-    unsafe {
-        let first = (*name).to_ascii_uppercase();
-        for i in (0..host::color_names_count()).rev() {
-            let color = *host::color_names().add(i);
-            if first == *color && retired::strcasecmp(name.add(1), color.add(1)) == 0 {
-                let mut bold = -1;
-                return reovim_lookup_color(i as i32, false, &mut bold);
-            }
-        }
-        -1
-    }
+    // SAFETY: Caller passes a valid NUL-terminated color name and `terminal_colors()` points to initialized `t_colors`.
+    let (name_bytes, terminal_colors) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(name.cast()).to_bytes(),
+            *host::terminal_colors(),
+        )
+    };
+    let Some(i) = find_cterm_color_index(name_bytes) else {
+        return -1;
+    };
+    lookup_color_safe(i, false, terminal_colors).0
 }
 #[inline]
 fn cmp_ascii_ignore_case(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
@@ -386,42 +392,48 @@ fn cmp_ascii_ignore_case(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
     a.len().cmp(&b.len())
 }
 
+fn parse_hex_rgb(bytes: &[u8]) -> Option<i32> {
+    let hex = bytes.strip_prefix(b"#")?;
+    if hex.len() != 6 {
+        return None;
+    }
+    let mut value = 0i32;
+    for &c in hex {
+        let digit = match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            b'A'..=b'F' => c - b'A' + 10,
+            _ => return None,
+        };
+        value = value * 16 + i32::from(digit);
+    }
+    Some(value)
+}
+
+fn resolve_special_or_hex_color(name: &[u8], normal_fg: i32, normal_bg: i32) -> Option<(i32, i32)> {
+    if let Some(rgb) = parse_hex_rgb(name) {
+        return Some((rgb, -2));
+    }
+    if name.eq_ignore_ascii_case(b"bg") || name.eq_ignore_ascii_case(b"background") {
+        return Some((normal_bg, -4));
+    }
+    if name.eq_ignore_ascii_case(b"fg") || name.eq_ignore_ascii_case(b"foreground") {
+        return Some((normal_fg, -3));
+    }
+    None
+}
+
 /// # Safety
 /// Name is NUL-terminated, index is writable and host references native colors.
 pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated name, writable `index`, and live host globals.
     unsafe {
-        // Preserve short-circuit reads for short strings.
-        if *name == b'#' {
-            let mut value = 0;
-            let mut valid = true;
-            for i in 1..=6 {
-                let c = *name.add(i);
-                let digit = match c {
-                    b'0'..=b'9' => c - b'0',
-                    b'a'..=b'f' => c - b'a' + 10,
-                    b'A'..=b'F' => c - b'A' + 10,
-                    _ => {
-                        valid = false;
-                        break;
-                    }
-                };
-                value = value * 16 + digit as i32;
-            }
-            if valid && *name.add(7) == 0 {
-                *index = -2;
-                return value;
-            }
-        }
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if name_bytes.eq_ignore_ascii_case(b"bg") || name_bytes.eq_ignore_ascii_case(b"background")
+        if let Some((color, color_idx)) =
+            resolve_special_or_hex_color(name_bytes, *host::normal_fg(), *host::normal_bg())
         {
-            *index = -4;
-            return *host::normal_bg();
-        }
-        if name_bytes.eq_ignore_ascii_case(b"fg") || name_bytes.eq_ignore_ascii_case(b"foreground")
-        {
-            *index = -3;
-            return *host::normal_fg();
+            *index = color_idx;
+            return color;
         }
         let mut low = 0;
         let mut high = COLORS_COUNT - 1;
@@ -498,27 +510,40 @@ pub unsafe extern "C" fn reovim_get_highlight_name_ext(
         (*group(index)).name
     }
 }
+fn lookup_color_safe(index: usize, foreground: bool, terminal_colors: i32) -> (i32, Option<i32>) {
+    let Some(&base) = host::numbers_16().get(index) else {
+        return (-1, None);
+    };
+    if base < 0 {
+        return (-1, None);
+    }
+    let mut color = base;
+    let mut bold = None;
+    match terminal_colors {
+        8 => {
+            color = host::numbers_8().get(index).copied().unwrap_or(base);
+            if foreground {
+                bold = Some(i32::from(color & 8 != 0));
+            }
+            color &= 7;
+        }
+        16 => color = host::numbers_8().get(index).copied().unwrap_or(base),
+        88 => color = host::numbers_88().get(index).copied().unwrap_or(base),
+        colors if colors >= 256 => color = host::numbers_256().get(index).copied().unwrap_or(base),
+        _ => (),
+    }
+    (color, bold)
+}
+
 /// # Safety
 /// Index is within the native terminal color tables; bold is writable.
 pub unsafe extern "C" fn reovim_lookup_color(index: i32, foreground: bool, bold: *mut i32) -> i32 {
+    // SAFETY: `terminal_colors()` points to initialized global `t_colors` and `bold` is writable when set.
     unsafe {
-        let index = index as usize;
-        let mut color = *host::numbers_16().add(index);
-        if color < 0 {
-            return -1;
-        }
-        match *host::terminal_colors() {
-            8 => {
-                color = *host::numbers_8().add(index);
-                if foreground {
-                    *bold = i32::from(color & 8 != 0);
-                }
-                color &= 7;
-            }
-            16 => color = *host::numbers_8().add(index),
-            88 => color = *host::numbers_88().add(index),
-            colors if colors >= 256 => color = *host::numbers_256().add(index),
-            _ => (),
+        let (color, bold_flag) =
+            lookup_color_safe(index as usize, foreground, *host::terminal_colors());
+        if let Some(flag) = bold_flag {
+            *bold = flag;
         }
         color
     }
@@ -861,10 +886,8 @@ unsafe fn load_colors(name: *mut u8) -> i32 {
         host::set_loading_colors(true);
         let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
         let buffer = *crate::value::window::host::current_buf();
-        let file = *buffer
-            .cast::<u8>()
-            .add(host::buffer_name())
-            .cast::<*mut u8>();
+        let file = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .read(reovim_state::typed_refs::buf::FNAME);
         host::colors_autocmd(true, name, file, buffer);
         // Preserve snprintf truncation if a callback changes the caller's name bytes.
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
@@ -879,10 +902,8 @@ unsafe fn load_colors(name: *mut u8) -> i32 {
         let result = host::source_colors(pattern.as_mut_ptr());
         if result == 1 {
             let buffer = *crate::value::window::host::current_buf();
-            let file = *buffer
-                .cast::<u8>()
-                .add(host::buffer_name())
-                .cast::<*mut u8>();
+            let file = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::FNAME);
             host::colors_autocmd(false, name, file, buffer);
         }
         host::set_loading_colors(false);
@@ -1302,7 +1323,85 @@ pub unsafe extern "C" fn reovim_highlight_list() {
         list_highlight();
     }
 }
+#[derive(Debug, PartialEq, Eq)]
+struct HighlightCmdContext {
+    pattern_offset: usize,
+    expand_nothing: bool,
+    include_default: bool,
+    include_link: i32,
+    list_highlights: bool,
+}
+
+fn trim_leading_ws(mut s: &[u8]) -> &[u8] {
+    while let Some((&b, rest)) = s.split_first() {
+        if matches!(b, b' ' | b'\t') {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn split_first_word(s: &[u8]) -> (&[u8], &[u8]) {
+    let end = s
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(s.len());
+    (&s[..end], &s[end..])
+}
+
+fn is_ascii_prefix(word: &[u8], token: &[u8]) -> bool {
+    token.len() <= word.len() && word.starts_with(token)
+}
+
+fn compute_highlight_cmd_context(arg: &[u8]) -> HighlightCmdContext {
+    let mut ctx = HighlightCmdContext {
+        pattern_offset: 0,
+        expand_nothing: false,
+        include_default: true,
+        include_link: 2,
+        list_highlights: false,
+    };
+    if arg.is_empty() {
+        return ctx;
+    }
+    let mut cur = arg;
+    let (mut word, mut after_word) = split_first_word(cur);
+    if after_word.is_empty() {
+        return ctx;
+    }
+    ctx.include_default = false;
+    if is_ascii_prefix(b"default", word) {
+        cur = trim_leading_ws(after_word);
+        ctx.pattern_offset = arg.len() - cur.len();
+        (word, after_word) = split_first_word(cur);
+    }
+    if after_word.is_empty() {
+        return ctx;
+    }
+    ctx.include_link = 0;
+    if cur.starts_with(b"Ni") {
+        ctx.list_highlights = true;
+    }
+    if is_ascii_prefix(b"link", word) || is_ascii_prefix(b"clear", word) {
+        cur = trim_leading_ws(after_word);
+        ctx.pattern_offset = arg.len() - cur.len();
+        (_, after_word) = split_first_word(cur);
+        if !after_word.is_empty() {
+            cur = trim_leading_ws(after_word);
+            ctx.pattern_offset = arg.len() - cur.len();
+            (_, after_word) = split_first_word(cur);
+        }
+    }
+    if !after_word.is_empty() {
+        ctx.expand_nothing = true;
+    }
+    ctx
+}
+
 unsafe fn skip_white(mut p: *const u8) -> *const u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe {
         while matches!(*p, b' ' | b'\t') {
             p = p.add(1);
@@ -1311,6 +1410,7 @@ unsafe fn skip_white(mut p: *const u8) -> *const u8 {
     }
 }
 unsafe fn skip_to_white(mut p: *const u8) -> *const u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe {
         while *p != 0 && !matches!(*p, b' ' | b'\t') {
             p = p.add(1);
@@ -1319,54 +1419,32 @@ unsafe fn skip_to_white(mut p: *const u8) -> *const u8 {
     }
 }
 unsafe fn is_prefix(word: &[u8], p: *const u8, end: *const u8) -> bool {
-    unsafe {
-        let length = end.offset_from(p) as usize;
-        length <= word.len() && word.starts_with(core::slice::from_raw_parts(p, length))
-    }
+    // SAFETY: `p..end` is a valid byte range within a single allocation.
+    let token = unsafe { core::slice::from_raw_parts(p, end.offset_from(p) as usize) };
+    is_ascii_prefix(word, token)
 }
 /// # Safety
 /// Completion state follows native expand_T layout; arg is a terminated command string.
 pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(completion: *mut u8, arg: *const u8) {
+    // SAFETY: `arg` is a valid NUL-terminated command string.
+    let arg_bytes = unsafe { core::ffi::CStr::from_ptr(arg.cast()) }.to_bytes();
+    let ctx = compute_highlight_cmd_context(arg_bytes);
+    // SAFETY: `completion` follows native `expand_T` layout and `ctx.pattern_offset <= arg_bytes.len()`.
     unsafe {
         let context = completion.add(host::completion_context()).cast::<i32>();
         let pattern = completion
             .add(host::completion_pattern())
             .cast::<*const u8>();
-        *context = host::expand_highlight();
-        *pattern = arg;
-        *host::include_link().cast_mut() = 2;
-        *host::include_default().cast_mut() = 1;
-        if *arg == 0 {
-            return;
-        }
-        let mut arg = arg;
-        let mut p = skip_to_white(arg);
-        if *p == 0 {
-            return;
-        }
-        *host::include_default().cast_mut() = 0;
-        if is_prefix(b"default", arg, p) {
-            arg = skip_white(p);
-            *pattern = arg;
-            p = skip_to_white(arg);
-        }
-        if *p == 0 {
-            return;
-        }
-        *host::include_link().cast_mut() = 0;
-        if *arg.add(1) == b'i' && *arg == b'N' {
+        *context = if ctx.expand_nothing {
+            host::expand_nothing()
+        } else {
+            host::expand_highlight()
+        };
+        *pattern = arg.add(ctx.pattern_offset);
+        *host::include_link().cast_mut() = ctx.include_link;
+        *host::include_default().cast_mut() = i32::from(ctx.include_default);
+        if ctx.list_highlights {
             list_highlight();
-        }
-        if is_prefix(b"link", arg, p) || is_prefix(b"clear", arg, p) {
-            *pattern = skip_white(p);
-            p = skip_to_white(*pattern);
-            if *p != 0 {
-                *pattern = skip_white(p);
-                p = skip_to_white(*pattern);
-            }
-        }
-        if *p != 0 {
-            *context = host::expand_nothing();
         }
     }
 }
@@ -1416,17 +1494,62 @@ unsafe fn list_header(did_header: bool, output_length: i32, id: i32, force_newli
         newline
     }
 }
-unsafe fn append_listing(buffer: &mut [u8; 100], text: &[u8]) {
+fn append_listing(buffer: &mut [u8; 100], text: &[u8]) {
     let used = buffer.iter().position(|&c| c == 0).unwrap_or(99);
     let length = text.len().min(99 - used);
     buffer[used..used + length].copy_from_slice(&text[..length]);
     buffer[used + length] = 0;
 }
+
+fn format_attr_list(mut mask: i32, buffer: &mut [u8; 100]) {
+    for &(name, flag) in &retired::HL_ATTR_ENTRIES {
+        if flag == 0 {
+            break;
+        }
+        if ((flag & 0x38) != 0 && (mask & 0x38) == flag)
+            || ((flag & 0x38) == 0 && (mask & flag) != 0)
+        {
+            if buffer[0] != 0 {
+                append_listing(buffer, b",");
+            }
+            append_listing(buffer, name);
+            if (flag & 0x38) == 0 {
+                mask &= !flag;
+            }
+        }
+    }
+}
+
+fn parse_attr_list(mut input: &[u8]) -> Option<i32> {
+    let mut attr = 0;
+    while !input.is_empty() {
+        let mut matched = false;
+        for &(name, flag) in retired::HL_ATTR_ENTRIES.iter().rev() {
+            if input.len() >= name.len() && input[..name.len()].eq_ignore_ascii_case(name) {
+                if flag & 0x38 != 0 {
+                    attr &= !0x38;
+                }
+                attr |= flag;
+                input = &input[name.len()..];
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            return None;
+        }
+        if let Some(rest) = input.strip_prefix(b",") {
+            input = rest;
+        }
+    }
+    Some(attr)
+}
+
 unsafe fn list_argument(
     id: i32,
     did_header: bool,
     kind: i32,
-    mut integer: i32,
+    integer: i32,
     text: *const u8,
     name: *const u8,
 ) -> bool {
@@ -1444,26 +1567,7 @@ unsafe fn list_argument(
         } else if kind == 2 {
             value = text;
         } else {
-            let mut i = 0;
-            while *host::attribute_flags().add(i) != 0 {
-                let flag = *host::attribute_flags().add(i);
-                if ((flag & 0x38) != 0 && (integer & 0x38) == flag)
-                    || ((flag & 0x38) == 0 && (integer & flag) != 0)
-                {
-                    if buffer[0] != 0 {
-                        append_listing(&mut buffer, b",");
-                    }
-                    append_listing(
-                        &mut buffer,
-                        core::ffi::CStr::from_ptr((*host::attribute_names().add(i)).cast())
-                            .to_bytes(),
-                    );
-                    if (flag & 0x38) == 0 {
-                        integer &= !flag;
-                    }
-                }
-                i += 1;
-            }
+            format_attr_list(integer, &mut buffer);
         }
         let name_length = core::ffi::CStr::from_ptr(name.cast()).count_bytes() as i32;
         list_header(
@@ -1996,36 +2100,11 @@ unsafe fn highlight_command(mut line: *const u8, force: bool, init: bool) {
                 let arg = argument.as_ptr();
                 match key_bytes {
                     b"TERM" | b"CTERM" | b"GUI" => {
-                        let mut attr = 0;
-                        let mut offset = 0;
-                        while argument[offset] != 0 {
-                            let mut matched = false;
-                            for i in (0..host::attribute_count()).rev() {
-                                let name = *host::attribute_names().add(i);
-                                let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-                                if host::compare_n(arg.add(offset), name, length) == 0 {
-                                    let flag = *host::attribute_flags().add(i);
-                                    if flag & 0x38 != 0 {
-                                        attr &= !0x38;
-                                    }
-                                    attr |= flag;
-                                    offset += length;
-                                    matched = true;
-                                    break;
-                                }
-                            }
-                            if !matched {
-                                command_error(9, arg);
-                                error = true;
-                                break;
-                            }
-                            if argument[offset] == b',' {
-                                offset += 1;
-                            }
-                        }
-                        if error {
+                        let Some(attr) = parse_attr_list(&argument[..argument_length]) else {
+                            command_error(9, arg);
+                            error = true;
                             break;
-                        }
+                        };
                         let g = group(index);
                         if key[0] == b'C' {
                             if !init || (*g).set & 2 == 0 {
@@ -2074,18 +2153,8 @@ unsafe fn highlight_command(mut line: *const u8, force: bool, init: bool) {
                                     break;
                                 }
                             } else {
-                                let first = argument[0].to_ascii_uppercase();
-                                let mut found = None;
-                                for i in (0..host::color_names_count()).rev() {
-                                    let name = *host::color_names().add(i);
-                                    if first == *name
-                                        && retired::strcasecmp(arg.add(1), name.add(1)) == 0
-                                    {
-                                        found = Some(i);
-                                        break;
-                                    }
-                                }
-                                let Some(i) = found else {
+                                let Some(i) = find_cterm_color_index(&argument[..argument_length])
+                                else {
                                     command_error(12, key_start);
                                     error = true;
                                     break;
@@ -2270,5 +2339,143 @@ pub unsafe fn init_highlight(both: bool, reset: bool) {
 }
 
 pub unsafe fn name_to_color(name: *const u8, index: *mut i32) -> i32 {
+    // SAFETY: Caller satisfies `reovim_name_to_color` contract.
     unsafe { reovim_name_to_color(name, index) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_hex_rgb_accepts_six_digit_hex_only() {
+        assert_eq!(parse_hex_rgb(b"#000000"), Some(0x000000));
+        assert_eq!(parse_hex_rgb(b"#ff80aB"), Some(0xff80ab));
+        assert_eq!(parse_hex_rgb(b"#FFFFFF"), Some(0xffffff));
+        assert_eq!(parse_hex_rgb(b"#12345"), None);
+        assert_eq!(parse_hex_rgb(b"#1234567"), None);
+        assert_eq!(parse_hex_rgb(b"#12345g"), None);
+        assert_eq!(parse_hex_rgb(b"123456"), None);
+        assert_eq!(parse_hex_rgb(b""), None);
+    }
+
+    #[test]
+    fn resolve_special_or_hex_color_handles_hex_fg_bg_and_unknown() {
+        assert_eq!(
+            resolve_special_or_hex_color(b"#1a2b3c", 0x111111, 0x222222),
+            Some((0x1a2b3c, -2))
+        );
+        assert_eq!(
+            resolve_special_or_hex_color(b"FG", 0x111111, 0x222222),
+            Some((0x111111, -3))
+        );
+        assert_eq!(
+            resolve_special_or_hex_color(b"foreground", 0x111111, 0x222222),
+            Some((0x111111, -3))
+        );
+        assert_eq!(
+            resolve_special_or_hex_color(b"bg", 0x111111, 0x222222),
+            Some((0x222222, -4))
+        );
+        assert_eq!(
+            resolve_special_or_hex_color(b"Background", 0x111111, 0x222222),
+            Some((0x222222, -4))
+        );
+        assert_eq!(
+            resolve_special_or_hex_color(b"Red", 0x111111, 0x222222),
+            None
+        );
+    }
+
+    #[test]
+    fn find_cterm_color_index_matches_case_insensitively() {
+        assert_eq!(find_cterm_color_index(b"Black"), Some(0));
+        assert_eq!(find_cterm_color_index(b"darkblue"), Some(1));
+        assert_eq!(find_cterm_color_index(b"LIGHTRED"), Some(21));
+        assert_eq!(find_cterm_color_index(b"none"), Some(27));
+        assert_eq!(find_cterm_color_index(b""), None);
+        assert_eq!(find_cterm_color_index(b"Chartreuse"), None);
+    }
+
+    #[test]
+    fn parse_and_format_attr_list_roundtrip() {
+        let mask = parse_attr_list(b"bold,italic,undercurl").unwrap();
+        assert_eq!(mask, 2 | 4 | 16);
+        let mut buf = [0u8; 100];
+        format_attr_list(mask, &mut buf);
+        let len = buf.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&buf[..len], b"bold,undercurl,italic");
+
+        // Later underline style replaces earlier underline style bits (0x38).
+        assert_eq!(parse_attr_list(b"underline,underdashed"), Some(40));
+        // Case-insensitive + NONE.
+        assert_eq!(parse_attr_list(b"NONE"), Some(0));
+        assert_eq!(parse_attr_list(b"BOLD,Reverse"), Some(2 | 1));
+        // Invalid attribute fails.
+        assert_eq!(parse_attr_list(b"bold,unknown"), None);
+    }
+
+    #[test]
+    fn compute_highlight_cmd_context_tracks_default_link_clear_and_extra_args() {
+        assert_eq!(
+            compute_highlight_cmd_context(b""),
+            HighlightCmdContext {
+                pattern_offset: 0,
+                expand_nothing: false,
+                include_default: true,
+                include_link: 2,
+                list_highlights: false,
+            }
+        );
+        assert_eq!(
+            compute_highlight_cmd_context(b"def"),
+            HighlightCmdContext {
+                pattern_offset: 0,
+                expand_nothing: false,
+                include_default: true,
+                include_link: 2,
+                list_highlights: false,
+            }
+        );
+        assert_eq!(
+            compute_highlight_cmd_context(b"default link Foo Bar"),
+            HighlightCmdContext {
+                pattern_offset: 17,
+                expand_nothing: false,
+                include_default: false,
+                include_link: 0,
+                list_highlights: false,
+            }
+        );
+        assert_eq!(
+            compute_highlight_cmd_context(b"default link Foo Bar extra"),
+            HighlightCmdContext {
+                pattern_offset: 17,
+                expand_nothing: true,
+                include_default: false,
+                include_link: 0,
+                list_highlights: false,
+            }
+        );
+        assert_eq!(
+            compute_highlight_cmd_context(b"clear Group"),
+            HighlightCmdContext {
+                pattern_offset: 6,
+                expand_nothing: false,
+                include_default: false,
+                include_link: 0,
+                list_highlights: false,
+            }
+        );
+        assert_eq!(
+            compute_highlight_cmd_context(b"Ni "),
+            HighlightCmdContext {
+                pattern_offset: 0,
+                expand_nothing: true,
+                include_default: false,
+                include_link: 0,
+                list_highlights: true,
+            }
+        );
+    }
 }

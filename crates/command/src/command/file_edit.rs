@@ -427,13 +427,13 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
             crate::command::ex_docmd_retired::check_arg_idx(*super::ranges::window());
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
-                let tab_first_off = crate::value::window::TAB_FIRST;
                 let mut tab = *super::ranges::first_tab();
                 while !tab.is_null() {
                     let mut window = if tab == *super::ranges::tab() {
                         *super::ranges::first_window()
                     } else {
-                        *tab.cast::<u8>().add(tab_first_off).cast::<*mut c_void>()
+                        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                            .read(reovim_state::typed_refs::tab::FIRST)
                     };
                     while !window.is_null() {
                         if *field::<*mut c_void>(window, 5) == *super::ranges::buffer() {

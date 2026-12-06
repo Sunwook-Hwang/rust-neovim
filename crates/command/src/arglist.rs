@@ -345,7 +345,8 @@ pub mod retired {
             adjust_slashes: Some(slash_adjust),
             #[cfg(not(windows))]
             adjust_slashes: None,
-            win_index_invalid: crate::value::window::WIN_ARG_INDEX + core::mem::size_of::<i32>(),
+            win_index_invalid: reovim_state::typed_refs::win::ARG_INDEX.offset()
+                + core::mem::size_of::<i32>(),
             no_match,
             full_compare: path_full_compare,
         })

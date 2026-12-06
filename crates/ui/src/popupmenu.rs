@@ -125,9 +125,85 @@ pub fn dump_pum_width_stats() {
     }
 }
 
+static PUM_ARRAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[inline]
+fn bump_pum_array_gen() -> u64 {
+    PUM_ARRAY_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+#[inline]
+fn current_pum_array_gen() -> u64 {
+    PUM_ARRAY_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[inline]
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// Computes a content-based fingerprint over popup menu item strings (`text`, `kind`, `extra`).
+///
+/// Distinguishes null vs non-null fields and length-prefixes every string so heap ABA reuse
+/// or in-place mutation at the same array or string address cannot alias a prior item list.
+///
+/// # Safety
+/// Every non-null `text`, `kind`, and `extra` pointer in `items` must point to a valid
+/// NUL-terminated C string.
+fn fnv1a_opt_bytes(mut hash: u64, bytes: Option<&[u8]>) -> u64 {
+    match bytes {
+        None => fnv1a_update(hash, &[0]),
+        Some(b) => {
+            hash = fnv1a_update(hash, &[1]);
+            hash = fnv1a_update(hash, &(b.len() as u64).to_le_bytes());
+            fnv1a_update(hash, b)
+        }
+    }
+}
+
+#[cfg(test)]
+type PumItemSlices<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, Option<&'a [u8]>);
+
+#[cfg(test)]
+fn pum_slices_fingerprint(items: &[PumItemSlices<'_>]) -> u64 {
+    let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &(items.len() as u64).to_le_bytes());
+    for &(text, kind, extra) in items {
+        hash = fnv1a_opt_bytes(hash, text);
+        hash = fnv1a_opt_bytes(hash, kind);
+        hash = fnv1a_opt_bytes(hash, extra);
+    }
+    hash
+}
+
+unsafe fn pum_items_fingerprint(items: &[PopupItem]) -> u64 {
+    let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &(items.len() as u64).to_le_bytes());
+    // SAFETY: caller guarantees every non-null item string pointer is a valid NUL-terminated C string.
+    unsafe {
+        for item in items {
+            for ptr in [item.text, item.kind, item.extra] {
+                let bytes = if ptr.is_null() {
+                    None
+                } else {
+                    Some(core::ffi::CStr::from_ptr(ptr.cast()).to_bytes())
+                };
+                hash = fnv1a_opt_bytes(hash, bytes);
+            }
+        }
+    }
+    hash
+}
+
 struct PumSizeCache {
-    last_array: usize,
+    generation: u64,
     last_size: i32,
+    fingerprint: u64,
     opts: Option<crate::unicode::DisplayWidthKey>,
     base_width: i32,
     kind_width: i32,
@@ -138,8 +214,9 @@ struct PumSizeCache {
 impl PumSizeCache {
     fn new() -> Self {
         Self {
-            last_array: 0,
+            generation: 0,
             last_size: 0,
+            fingerprint: 0,
             opts: None,
             base_width: 0,
             kind_width: 0,
@@ -149,9 +226,53 @@ impl PumSizeCache {
     }
 
     fn clear_session(&mut self) {
-        self.last_array = 0;
+        self.generation = 0;
         self.last_size = 0;
+        self.fingerprint = 0;
         self.non_ascii.clear();
+    }
+
+    fn lookup(
+        &mut self,
+        changed: bool,
+        opts_key: crate::unicode::DisplayWidthKey,
+        generation: u64,
+        size: i32,
+        fingerprint: u64,
+    ) -> Option<(i32, i32, i32)> {
+        if self.opts != Some(opts_key) {
+            self.non_ascii.clear();
+            self.generation = 0;
+            self.last_size = 0;
+            self.fingerprint = 0;
+            self.opts = Some(opts_key);
+        }
+        if !changed
+            && generation != 0
+            && self.generation == generation
+            && self.last_size == size
+            && self.fingerprint == fingerprint
+        {
+            return Some((self.base_width, self.kind_width, self.extra_width));
+        }
+        None
+    }
+
+    fn store(
+        &mut self,
+        generation: u64,
+        size: i32,
+        fingerprint: u64,
+        base_width: i32,
+        kind_width: i32,
+        extra_width: i32,
+    ) {
+        self.generation = generation;
+        self.last_size = size;
+        self.fingerprint = fingerprint;
+        self.base_width = base_width;
+        self.kind_width = kind_width;
+        self.extra_width = extra_width;
     }
 }
 
@@ -212,13 +333,6 @@ unsafe fn cached_item_width(
     }
 }
 
-unsafe fn compute_size() {
-    // SAFETY: delegates to `compute_size_cached` on the editor main thread.
-    unsafe {
-        compute_size_cached(true);
-    }
-}
-
 unsafe fn compute_size_cached(changed: bool) {
     // SAFETY: runs on the editor main thread with valid `pum_state()` and `grid_host()`.
     unsafe {
@@ -226,7 +340,7 @@ unsafe fn compute_size_cached(changed: bool) {
         (*state).base_width = 0;
         (*state).kind_width = 0;
         (*state).extra_width = 0;
-        if (*state).size <= 0 {
+        if (*state).size <= 0 || (*state).array.is_null() {
             return;
         }
         // Width/property/grapheme callbacks only inspect tables; no editor callbacks
@@ -238,20 +352,19 @@ unsafe fn compute_size_cached(changed: bool) {
             & crate::unicode::DY_FLAG_UHEX)
             != 0;
         let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
-        let array_addr = (*state).array as usize;
         let size = (*state).size;
+        let generation = if changed {
+            bump_pum_array_gen()
+        } else {
+            current_pum_array_gen()
+        };
+        let items = core::slice::from_raw_parts((*state).array, size as usize);
+        let fingerprint = pum_items_fingerprint(items);
 
         let (base, kind, extra) = PUM_SIZE_CACHE.with_borrow_mut(|cache| {
-            if cache.opts != Some(opts_key) {
-                cache.non_ascii.clear();
-                cache.last_array = 0;
-                cache.last_size = 0;
-                cache.opts = Some(opts_key);
+            if let Some(cached) = cache.lookup(changed, opts_key, generation, size, fingerprint) {
+                return cached;
             }
-            if !changed && cache.last_array == array_addr && cache.last_size == size {
-                return (cache.base_width, cache.kind_width, cache.extra_width);
-            }
-            let items = core::slice::from_raw_parts((*state).array, size as usize);
             let (mut base, mut kind, mut extra) = (0, 0, 0);
             for item in items {
                 if !item.text.is_null() {
@@ -264,11 +377,7 @@ unsafe fn compute_size_cached(changed: bool) {
                     extra = extra.max(cached_item_width(item.extra, &widths, cache) + 1);
                 }
             }
-            cache.last_array = array_addr;
-            cache.last_size = size;
-            cache.base_width = base;
-            cache.kind_width = kind;
-            cache.extra_width = extra;
+            cache.store(generation, size, fingerprint, base, kind, extra);
             (base, kind, extra)
         });
         (*state).base_width = base;
@@ -770,7 +879,9 @@ unsafe fn check_clear() {
     }
 }
 unsafe fn undisplay(immediate: bool) {
+    // SAFETY: runs on the editor main thread with valid `pum_state()` and globals.
     unsafe {
+        bump_pum_array_gen();
         PUM_SIZE_CACHE.with_borrow_mut(|cache| cache.clear_session());
         (*pum_state()).visible = false;
         (*pum_state()).array = ptr::null_mut();
@@ -1479,7 +1590,7 @@ unsafe fn show_menu(
             entry = (*entry).next;
         }
         (*state).array = array;
-        compute_size();
+        compute_size_cached(true);
         (*state).scrollbar = 0;
         (*state).height = (*state).size;
         (*state).rightleft = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -2532,7 +2643,7 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_pum_compute_size, () -> (), {compute_size()});
+export!(reovim_pum_compute_size, () -> (), {compute_size_cached(true)});
 export!(reovim_pum_compute_vertical_placement, (size:i32,target:*mut c_void,cursor:i32,above:i32,below:i32,border:i32) -> (), {vertical(size,target,cursor,above,below,border)});
 export!(reovim_pum_set_width_aligned, (width:i32,available:i32) -> bool, {aligned_width(width,available)});
 export!(reovim_pum_compute_horizontal_placement, (target:*mut c_void,cursor:i32,border:i32) -> (), {horizontal(target,cursor,border)});
@@ -2644,5 +2755,86 @@ unsafe fn pum_buffer_set_lines(
             arena.cast(),
             err,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_display_width_key() -> crate::unicode::DisplayWidthKey {
+        crate::unicode::DisplayWidthKey {
+            emoji: false,
+            ambiguous: false,
+            arabic_shaping: false,
+            uhex: false,
+            chartab_gen: 0,
+            cellwidths_gen: 0,
+        }
+    }
+
+    #[test]
+    fn pum_size_cache_misses_on_same_address_aba_reuse() {
+        let mut text0 = *b"foo\0\0\0";
+        let saved_addr = text0.as_ptr() as usize;
+        let opts = dummy_display_width_key();
+        let gen1 = bump_pum_array_gen();
+
+        let fp1 = pum_slices_fingerprint(&[
+            (Some(&text0[..3]), Some(b"f"), None),
+            (Some(b"bar"), None, None),
+        ]);
+        let mut cache = PumSizeCache::new();
+        assert_eq!(cache.lookup(true, opts, gen1, 2, fp1), None);
+        cache.store(gen1, 2, fp1, 3, 2, 0);
+
+        // Unchanged items with same generation -> cache hit.
+        assert_eq!(cache.lookup(false, opts, gen1, 2, fp1), Some((3, 2, 0)));
+
+        // Mutate item text in place at the exact same buffer address
+        // (simulating ABA heap reuse with the same size and `changed == false`).
+        text0.copy_from_slice(b"foobar");
+        assert_eq!(text0.as_ptr() as usize, saved_addr);
+
+        let fp2 = pum_slices_fingerprint(&[
+            (Some(&text0[..6]), Some(b"f"), None),
+            (Some(b"bar"), None, None),
+        ]);
+        assert_ne!(fp1, fp2);
+        assert_eq!(
+            cache.lookup(false, opts, gen1, 2, fp2),
+            None,
+            "ABA reuse at the same address with different item content must miss PUM_SIZE_CACHE"
+        );
+    }
+
+    #[test]
+    fn pum_size_cache_misses_on_generation_bump_and_session_clear() {
+        let opts = dummy_display_width_key();
+        let gen1 = bump_pum_array_gen();
+        let fp = pum_slices_fingerprint(&[(Some(b"alpha"), None, None)]);
+        let mut cache = PumSizeCache::new();
+        assert_eq!(cache.lookup(true, opts, gen1, 1, fp), None);
+        cache.store(gen1, 1, fp, 5, 0, 0);
+        assert_eq!(cache.lookup(false, opts, gen1, 1, fp), Some((5, 0, 0)));
+
+        // Bumping the monotonic array generation invalidates even identical content.
+        let gen2 = bump_pum_array_gen();
+        assert!(gen2 > gen1);
+        assert_eq!(cache.lookup(false, opts, gen2, 1, fp), None);
+
+        // Clearing the session resets the generation so prior generations cannot hit.
+        cache.clear_session();
+        assert_eq!(cache.lookup(false, opts, gen1, 1, fp), None);
+    }
+
+    #[test]
+    fn pum_items_fingerprint_distinguishes_null_empty_and_field_boundaries() {
+        let fp_null = pum_slices_fingerprint(&[(Some(b"ab"), None, None)]);
+        let fp_empty = pum_slices_fingerprint(&[(Some(b"ab"), Some(b""), None)]);
+        let fp_ab_c = pum_slices_fingerprint(&[(Some(b"ab"), Some(b"c"), None)]);
+        let fp_a_bc = pum_slices_fingerprint(&[(Some(b"a"), Some(b"bc"), None)]);
+        assert_ne!(fp_null, fp_empty);
+        assert_ne!(fp_ab_c, fp_a_bc);
     }
 }

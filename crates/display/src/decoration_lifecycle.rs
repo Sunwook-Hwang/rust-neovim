@@ -39,15 +39,12 @@ pub unsafe extern "C" fn reovim_decor_state_free(state: *mut DecorState) {
 /// # Safety
 /// Buffer, global state and window fields satisfy Native editor lifetimes.
 pub unsafe extern "C" fn reovim_decor_state_invalidate(buffer: *mut c_void) {
+    // SAFETY: `decor_state` is live editor state and any non-null `window` is a live `win_T`.
     unsafe {
         let state = (&raw mut crate::startup::globals_retired::decor_state).cast::<DecorState>();
         let window = (*state).window;
-        if !window.is_null()
-            && *window
-                .cast::<u8>()
-                .add(crate::value::window::WIN_BUFFER)
-                .cast::<*mut c_void>()
-                == buffer
+        if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(window)
+            && win.read(reovim_state::typed_refs::win::BUFFER) == buffer
         {
             (*state).iterator_valid = false;
         }

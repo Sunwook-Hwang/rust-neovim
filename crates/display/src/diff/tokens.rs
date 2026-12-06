@@ -12,7 +12,7 @@ use super::{
 use crate::{
     garray::{GArray, ga_clear, ga_grow, ga_init},
     linematch::File,
-    options::{field, load},
+    options::load,
     storage::memline::reovim_ml_get_buf,
     text::reovim_text_skipwhite,
     text_unicode::reovim_text_charlen,
@@ -306,7 +306,9 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
             }
             let slot = *base.get_or_insert(i);
             if i == slot {
-                table = field::<u64>(buf, crate::value::abi_types::BUFFER_CHARTAB);
+                table = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                    .field(reovim_state::typed_refs::buf::CHARTAB)
+                    .cast::<u64>();
             }
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();

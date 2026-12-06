@@ -151,18 +151,22 @@ unsafe fn cursor() -> *mut Position {
 unsafe fn prefix(p: *const u8, word: &[u8]) -> bool {
     unsafe { word.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
 }
-unsafe fn indent_size_no_ts(mut s: *const u8) -> i32 {
-    unsafe {
-        let tab = retired::byte2cells(9);
-        let mut col = 0;
-        loop {
-            match *s {
-                b' ' => col += 1,
-                b'\t' => col += tab,
-                _ => return col,
-            };
-            s = s.add(1);
+fn indent_size_no_ts_bytes(bytes: &[u8], tab: i32) -> i32 {
+    let mut col = 0;
+    for &b in bytes {
+        match b {
+            b' ' => col += 1,
+            b'\t' => col += tab,
+            _ => return col,
         }
+    }
+    col
+}
+unsafe fn indent_size_no_ts(s: *const u8) -> i32 {
+    // SAFETY: caller passes a valid NUL-terminated line pointer.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        indent_size_no_ts_bytes(bytes, retired::byte2cells(9))
     }
 }
 export!(reovim_indent_size_no_ts,indent_size_no_ts,(s:*const u8) -> i32);
@@ -380,12 +384,27 @@ unsafe fn breakindent_flp_prog(flp: *mut u8) -> *mut crate::regex::Prog {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[cfg(test)]
+fn vartabstop_slice_snapshot(vts: Option<&[i32]>) -> Box<[i32]> {
+    let Some(slice) = vts else {
+        return Box::default();
+    };
+    let Some(&count) = slice.first() else {
+        return Box::default();
+    };
+    if count < 1 {
+        return Box::default();
+    }
+    let end = (count as usize).saturating_add(1).min(slice.len());
+    slice[1..end].into()
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct BreakindentKey {
     buffer_number: i32,
     changedtick: i64,
     tabstop: i64,
-    vartabstop: *mut i32,
+    vartabstop: Box<[i32]>,
     listopt: i32,
     no_tabstop: bool,
     display_width: crate::unicode::DisplayWidthKey,
@@ -428,13 +447,19 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
             crate::value::mbyte::arabic_shaping(),
             uhex,
         );
+        let vts: *mut i32 = load(b, retired::B_P_VTS_ARRAY);
+        let vartabstop: Box<[i32]> = if vts.is_null() || *vts < 1 {
+            Box::default()
+        } else {
+            core::slice::from_raw_parts(vts.add(1), *vts as usize).into()
+        };
         let key = BreakindentKey {
             buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .read(reovim_state::typed_refs::buf::NUMBER),
             changedtick: retired::native_edit_tick(b),
             tabstop: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-            vartabstop: load(b, retired::B_P_VTS_ARRAY),
+            vartabstop,
             listopt,
             no_tabstop: reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::LIST)
@@ -455,7 +480,7 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
                     cache.indent = if key.no_tabstop {
                         indent_size_no_ts(line)
                     } else {
-                        indent_size_ts(line, key.tabstop, key.vartabstop)
+                        indent_size_ts(line, key.tabstop, vts)
                     };
                 }
                 cache.key = Some(key);
@@ -1663,3 +1688,91 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
 export!(reovim_ex_retab,ex_retab,(ex:*mut c_void,context:*mut c_void) -> ());
 
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_display_width_key() -> crate::unicode::DisplayWidthKey {
+        crate::unicode::DisplayWidthKey {
+            emoji: false,
+            ambiguous: false,
+            arabic_shaping: false,
+            uhex: false,
+            chartab_gen: 0,
+            cellwidths_gen: 0,
+        }
+    }
+
+    fn make_key(vts: Option<&[i32]>) -> BreakindentKey {
+        let vartabstop = vartabstop_slice_snapshot(vts);
+        BreakindentKey {
+            buffer_number: 1,
+            changedtick: 7,
+            tabstop: 8,
+            vartabstop,
+            listopt: 0,
+            no_tabstop: false,
+            display_width: dummy_display_width_key(),
+        }
+    }
+
+    #[test]
+    fn bri_cache_key_misses_on_vartabstop_same_address_aba_reuse() {
+        // Simulate a heap buffer reused at the exact same address with different `vts` values
+        // (`vts="4,8"` -> freed -> reallocated at same address as `vts="2,2"`).
+        let mut vts_buf = [2i32, 4, 8];
+        let saved_addr = vts_buf.as_ptr() as usize;
+
+        let key1 = make_key(Some(&vts_buf));
+        assert_eq!(&*key1.vartabstop, &[4, 8]);
+
+        let cache = BreakindentCache {
+            key: Some(key1),
+            indent: 12,
+            ..BreakindentCache::default()
+        };
+
+        // Same buffer address, same contents -> cache hit.
+        let key_same = make_key(Some(&vts_buf));
+        assert_eq!(cache.key.as_ref(), Some(&key_same));
+
+        // Mutate the same buffer in place at the exact same address (ABA reuse).
+        vts_buf[1] = 2;
+        vts_buf[2] = 2;
+        assert_eq!(vts_buf.as_ptr() as usize, saved_addr);
+
+        let key2 = make_key(Some(&vts_buf));
+        assert_eq!(&*key2.vartabstop, &[2, 2]);
+        assert_ne!(
+            cache.key.as_ref(),
+            Some(&key2),
+            "reusing the same vts address with different tabstops must miss BRI_CACHE"
+        );
+    }
+
+    #[test]
+    fn bri_cache_vartabstop_snapshot_handles_null_empty_and_count_change() {
+        let key_null = make_key(None);
+        assert!(key_null.vartabstop.is_empty());
+
+        let mut vts_buf = [0i32, 4, 8];
+        let saved_addr = vts_buf.as_ptr() as usize;
+        let key_zero = make_key(Some(&vts_buf));
+        assert!(key_zero.vartabstop.is_empty());
+        assert_eq!(key_null, key_zero);
+
+        // Changing count in place at the same address (`[1, 4]` -> `[2, 4, 8]`) must miss.
+        vts_buf[0] = 1;
+        assert_eq!(vts_buf.as_ptr() as usize, saved_addr);
+        let key_one = make_key(Some(&vts_buf));
+        assert_eq!(&*key_one.vartabstop, &[4]);
+        assert_ne!(key_zero, key_one);
+
+        vts_buf[0] = 2;
+        assert_eq!(vts_buf.as_ptr() as usize, saved_addr);
+        let key_two = make_key(Some(&vts_buf));
+        assert_eq!(&*key_two.vartabstop, &[4, 8]);
+        assert_ne!(key_one, key_two);
+    }
+}
