@@ -2001,6 +2001,17 @@ parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
 });
 // Keep one-byte reads on their original scalar path; no callbacks occur here.
 #[inline(never)]
+/// Copies up to `min(src.len(), dst.len())` bytes from `src` into `dst`,
+/// translating Vim's internal `\n` (`0x0a`) line-embedded NUL representation
+/// back to `0x00`.
+fn copy_vim_line_chunk(src: &[u8], dst: &mut [u8]) -> usize {
+    let n = src.len().min(dst.len());
+    for (out, &b) in dst[..n].iter_mut().zip(&src[..n]) {
+        *out = if b == b'\n' { 0 } else { b };
+    }
+    n
+}
+
 unsafe fn encode_read_single(
     state: *mut ListReader,
     output: *mut u8,
@@ -2008,14 +2019,19 @@ unsafe fn encode_read_single(
     read: *mut usize,
 ) -> i32 {
     unsafe {
+        let out_buf = core::slice::from_raw_parts_mut(output, capacity);
         let mut used = 0usize;
         while used < capacity {
             debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
-            while (*state).offset < (*state).len && used < capacity {
-                let b = *(*(*state).item).value.data.string.add((*state).offset);
-                (*state).offset += 1;
-                *output.add(used) = if b == 10 { 0 } else { b };
-                used += 1;
+            if (*state).offset < (*state).len {
+                let remaining = (*state).len - (*state).offset;
+                let src = core::slice::from_raw_parts(
+                    (*(*state).item).value.data.string.add((*state).offset),
+                    remaining,
+                );
+                let copied = copy_vim_line_chunk(src, &mut out_buf[used..]);
+                (*state).offset += copied;
+                used += copied;
             }
             if used < capacity {
                 (*state).item = (*(*state).item).next;
@@ -2023,7 +2039,7 @@ unsafe fn encode_read_single(
                     *read = used;
                     return 1;
                 }
-                *output.add(used) = 10;
+                out_buf[used] = b'\n';
                 used += 1;
                 if (*(*state).item).value.kind != STRING {
                     *read = used;
@@ -2861,5 +2877,16 @@ mod fold_option_index_tests {
         let (buf, used, err) = super::format_sid_prefix_bytes(b"<SNR>7_foo", 0);
         assert_eq!(err, None);
         assert_eq!(&buf[..used], b"\x80\xfdR");
+    }
+
+    #[test]
+    fn copy_vim_line_chunk_translates_newlines_to_nul_and_respects_capacity() {
+        let mut dst = [0xffu8; 4];
+        assert_eq!(super::copy_vim_line_chunk(b"a\nb\nc", &mut dst), 4);
+        assert_eq!(&dst, b"a\0b\0");
+
+        let mut larger = [0xffu8; 6];
+        assert_eq!(super::copy_vim_line_chunk(b"xy", &mut larger), 2);
+        assert_eq!(&larger[..2], b"xy");
     }
 }

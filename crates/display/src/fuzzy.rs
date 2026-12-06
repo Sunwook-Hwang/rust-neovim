@@ -125,36 +125,55 @@ fn maximum(a: f64, b: f64) -> f64 {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
+fn decode_fuzzy_char(bytes: &[u8]) -> Option<(usize, i32)> {
+    let &first = bytes.first()?;
+    if first < 0x80 {
+        Some((1, i32::from(first)))
+    } else {
+        let (len, ch) = crate::render::decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)));
+        Some((len.max(1), ch))
+    }
+}
+
+/// Returns `true` if every character in `needle` appears in `haystack` in order,
+/// matching either exact codepoint or `to_upper(needle_char)`.
+pub fn has_match_with(needle: &[u8], haystack: &[u8], to_upper: impl Fn(i32) -> i32) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut n = needle;
+    let mut h = haystack;
+    while let Some((n_len, character)) = decode_fuzzy_char(n) {
+        let mut found = false;
+        let mut uppercase = None;
+        while let Some((h_len, current)) = decode_fuzzy_char(h) {
+            h = &h[h_len..];
+            if character == current
+                || *uppercase.get_or_insert_with(|| to_upper(character)) == current
+            {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return false;
+        }
+        n = &n[n_len..];
+    }
+    true
+}
+
 pub unsafe extern "C" fn reovim_has_match(needle: *const u8, haystack: *const u8) -> i32 {
+    if needle.is_null() || haystack.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes valid NUL-terminated C strings.
     unsafe {
-        if needle.is_null() || haystack.is_null() || *needle == 0 {
-            return 0;
-        }
-        let mut n = needle;
-        let mut p = haystack;
-        while *n != 0 {
-            let character = character_at(n);
-            let mut found = false;
-            let mut uppercase = None;
-            while *p != 0 {
-                let current = character_at(p);
-                if character == current
-                    || *uppercase
-                        .get_or_insert_with(|| crate::value::mbyte::reovim_mb_toupper(character))
-                        == current
-                {
-                    found = true;
-                    p = advance_decoded(p, current);
-                    break;
-                }
-                p = advance_decoded(p, current);
-            }
-            if !found {
-                return 0;
-            }
-            n = advance_decoded(n, character);
-        }
-        1
+        let n = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
+        let h = core::ffi::CStr::from_ptr(haystack.cast()).to_bytes();
+        i32::from(has_match_with(n, h, |c| {
+            crate::value::mbyte::reovim_mb_toupper(c)
+        }))
     }
 }
 /// # Safety
@@ -1407,5 +1426,24 @@ mod tests {
             compare_string_match_keys(false, false, 50, 2, false, 50, 7),
             Ordering::Less
         );
+    }
+
+    #[test]
+    fn has_match_with_handles_case_order_and_utf8() {
+        let to_upper = |c: i32| {
+            char::from_u32(c as u32)
+                .and_then(|ch| ch.to_uppercase().next())
+                .map_or(c, |ch| ch as i32)
+        };
+        assert!(!super::has_match_with(b"", b"abc", to_upper));
+        assert!(super::has_match_with(b"fb", b"FooBar", to_upper));
+        assert!(super::has_match_with(b"FB", b"FooBar", to_upper));
+        assert!(!super::has_match_with(b"FB", b"foobar", to_upper));
+        assert!(!super::has_match_with(b"bf", b"FooBar", to_upper));
+        assert!(super::has_match_with(
+            "한글".as_bytes(),
+            "a한b글c".as_bytes(),
+            to_upper
+        ));
     }
 }

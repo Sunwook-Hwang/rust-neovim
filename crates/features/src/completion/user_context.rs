@@ -247,6 +247,28 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
 }
 /// # Safety
 /// Arguments, Native expansion state and dispatch services obey the original contract.
+/// Finds the byte offset of the last unescaped space-delimited argument in
+/// `argument` (the completion pattern start for user-defined commands).
+fn last_user_cmdarg_offset(argument: &[u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
+    let mut arg = 0usize;
+    let mut pos = 0usize;
+    while pos < argument.len() {
+        if argument[pos] == b' ' {
+            arg = pos + 1;
+        } else if argument[pos] == b'\\' && pos + 1 < argument.len() {
+            pos += 1;
+        }
+        // ASCII followed by ASCII (or end-of-slice) cannot begin a multi-byte cluster.
+        let step = if argument[pos] < 0x80 && argument.get(pos + 1).is_none_or(|&b| b < 0x80) {
+            1
+        } else {
+            char_len(&argument[pos..]).max(1)
+        };
+        pos = (pos + step).min(argument.len());
+    }
+    arg
+}
+
 pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
     cmd: *const u8,
     argument: *const u8,
@@ -269,23 +291,11 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
         if context == usercmd_retired::EXPAND_MAPPINGS {
             return usercmd_retired::reovim_usercmd_native_context_mapping(xp, argument, force);
         }
-        let mut arg = argument;
-        let mut p = argument;
-        while *p != 0 {
-            if *p == b' ' {
-                arg = p.add(1);
-            } else if *p == b'\\' && *p.add(1) != 0 {
-                p = p.add(1);
-            }
-            // ASCII followed by ASCII cannot begin a multi-byte cluster.
-            let step = if *p < 0x80 && *p.add(1) < 0x80 {
-                1
-            } else {
-                usercmd_retired::utfc_ptr2len(p) as usize
-            };
-            p = p.add(step);
-        }
-        *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = arg;
+        let bytes = core::ffi::CStr::from_ptr(argument.cast()).to_bytes();
+        let offset = last_user_cmdarg_offset(bytes, |s| {
+            usercmd_retired::utfc_ptr2len(s.as_ptr()) as usize
+        });
+        *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = argument.add(offset);
         *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = context;
         ptr::null()
     }
@@ -385,5 +395,20 @@ mod tests {
             parse_user_cmd_context(b"-bang MyCmd   echo 1"),
             UserCmdContextOutcome::ContinueAt(14)
         );
+    }
+
+    #[test]
+    fn last_user_cmdarg_offset_respects_escaped_spaces() {
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next().map(char::len_utf8))
+                .unwrap_or(1)
+        };
+        assert_eq!(super::last_user_cmdarg_offset(b"", utf8_len), 0);
+        assert_eq!(super::last_user_cmdarg_offset(b"foo bar", utf8_len), 4);
+        assert_eq!(super::last_user_cmdarg_offset(b"foo\\ bar", utf8_len), 0);
+        assert_eq!(super::last_user_cmdarg_offset(b"a b\\ c d", utf8_len), 7);
+        assert_eq!(super::last_user_cmdarg_offset(b"trailing ", utf8_len), 9);
     }
 }
