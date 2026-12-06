@@ -25,14 +25,6 @@ const COMMAND_SIZE: usize = 248;
 const FLAGS_OFFSET: usize = 0;
 
 #[inline(always)]
-fn global_dict() -> unsafe extern "C-unwind" fn() -> *mut Dict {
-    retired::get_globvar_dict
-}
-#[inline(always)]
-fn vim_dict() -> unsafe extern "C-unwind" fn() -> *mut Dict {
-    retired::get_vimvar_dict
-}
-#[inline(always)]
 fn find_scope() -> unsafe extern "C-unwind" fn(i32, i32, *mut ApiError) -> *mut c_void {
     retired::reovim_api_indirect_reovim_lua_find_scope
 }
@@ -50,30 +42,8 @@ fn writable()
     retired::reovim_api_direct_dict_check_writable
 }
 #[inline(always)]
-fn before_vvar()
--> unsafe extern "C-unwind" fn(*const u8, *mut DictItem, *mut Value, bool, bool, *mut bool) -> bool
-{
-    retired::before_set_vvar
-}
-#[inline(always)]
-fn autoload() -> unsafe extern "C-unwind" fn(*const u8, usize, bool) -> bool {
-    retired::script_autoload
-}
-#[inline(always)]
 fn aborting() -> unsafe extern "C-unwind" fn() -> bool {
     retired::aborting
-}
-#[inline(always)]
-fn string_compare() -> unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 {
-    retired::strcasecmp
-}
-#[inline(always)]
-fn regexec() -> unsafe extern "C-unwind" fn(*mut Match, *mut u8, i32) -> bool {
-    retired::vim_regexec
-}
-#[inline(always)]
-fn regfree() -> unsafe extern "C-unwind" fn(*mut c_void) {
-    retired::vim_regfree
 }
 #[inline(always)]
 fn regcomp() -> unsafe extern "C-unwind" fn(*const u8, *mut ApiError) -> *mut c_void {
@@ -88,20 +58,8 @@ fn current_buffer() -> *mut *mut c_void {
     (&raw mut retired::curbuf).cast()
 }
 #[inline(always)]
-fn get_line() -> unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8 {
-    retired::ml_get_buf
-}
-#[inline(always)]
-fn line_length() -> unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 {
-    retired::ml_get_buf_len
-}
-#[inline(always)]
 fn get_window() -> unsafe extern "C-unwind" fn(i32) -> *mut c_void {
     retired::reovim_lua_std_window
-}
-#[inline(always)]
-fn fold() -> unsafe extern "C-unwind" fn(*mut c_void, i32, i32) {
-    retired::foldUpdate
 }
 #[inline(always)]
 fn command_modifiers() -> *mut c_void {
@@ -116,36 +74,12 @@ fn modifier_flags() -> [i32; 11] {
     retired::MODIFIER_FLAGS
 }
 #[inline(always)]
-fn apply_modifiers() -> unsafe extern "C-unwind" fn(*mut c_void) {
-    retired::apply_cmdmod
-}
-#[inline(always)]
-fn undo_modifiers() -> unsafe extern "C-unwind" fn(*mut c_void) {
-    retired::undo_cmdmod
-}
-#[inline(always)]
 fn try_enter() -> unsafe extern "C-unwind" fn(*mut c_void) {
     retired::reovim_api_indirect_reovim_std_try_enter
 }
 #[inline(always)]
 fn try_leave() -> unsafe extern "C-unwind" fn(*mut c_void, *mut ApiError) {
     retired::reovim_api_indirect_reovim_std_try_leave
-}
-#[inline(always)]
-fn window_before() -> unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void) -> bool {
-    retired::win_execute_before
-}
-#[inline(always)]
-fn window_after() -> unsafe extern "C-unwind" fn(*mut c_void) {
-    retired::win_execute_after
-}
-#[inline(always)]
-fn buffer_before() -> unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) {
-    retired::aucmd_prepbuf
-}
-#[inline(always)]
-fn buffer_after() -> unsafe extern "C-unwind" fn(*mut c_void) {
-    retired::aucmd_restbuf
 }
 #[inline(always)]
 fn internal_functions() -> [unsafe extern "C-unwind" fn(*mut State) -> i32; 4] {
@@ -209,10 +143,6 @@ fn vendor_bit() -> bool {
 fn push_vformat() -> unsafe extern "C-unwind" fn(*mut State, *const u8, *mut c_void) {
     retired::reovim_lua_std_push_vformat
 }
-#[inline]
-unsafe fn window_tab(a0: *mut c_void) -> *mut c_void {
-    unsafe { crate::value::window::reovim_win_find_tabpage(a0) }
-}
 use crate::ffi::luajit::{
     lua_concat, lua_error, lua_getfield, lua_newuserdata, lua_pcall, lua_pushcclosure,
     lua_setfield, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checkudata, luaL_error,
@@ -238,7 +168,8 @@ unsafe fn match_text(state: *mut State, program: *mut *mut c_void, text: *mut u8
             column: 0,
             ignore_case: false,
         };
-        let matched = (regexec())(&mut result, text, 0);
+        let matched =
+            crate::regex::entry_vim_regexec((&raw mut result).cast(), text.cast_const(), 0);
         *program = result.program;
         if matched {
             lua_pushinteger(state, result.starts[0].offset_from(text));
@@ -263,8 +194,8 @@ unsafe fn scope(state: *mut State) -> *mut Dict {
             0
         };
         let dict = match kind {
-            b'g' => (global_dict())(),
-            b'v' => (vim_dict())(),
+            b'g' => crate::value::expression::evaluator::vars::get_globvar_dict(),
+            b'v' => crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict(),
             b'b' | b'w' | b't' => {
                 let index = match kind {
                     b'b' => 0,
@@ -389,7 +320,7 @@ stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
         let nul_right = core::slice::from_raw_parts(right, right_len)
             .iter()
             .position(|&b| b == 0);
-        let compared = (string_compare())(left, right);
+        let compared = crate::ffi::libc_ext::strcasecmp(left, right);
         if compared != 0 {
             result = compared;
             break;
@@ -460,8 +391,8 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     if row >= *buffer.byte_add(BUFFER_LINES).cast::<i32>() {
         return luaL_error(state, c"invalid row".as_ptr().cast());
     }
-    let line = (get_line())(buffer, row.wrapping_add(1));
-    let len = (line_length())(buffer, row.wrapping_add(1));
+    let line = crate::storage::memline::native::ml_get_buf(buffer, row.wrapping_add(1));
+    let len = crate::storage::memline::native::ml_get_buf_len(buffer, row.wrapping_add(1));
     if start < 0 || start > len {
         return luaL_error(state, c"invalid start".as_ptr().cast());
     }
@@ -484,7 +415,7 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
 });
 stdlib!(reovim_lua_std_regex_gc,(state:*mut State)->i32,{
     let program = regex(state);
-    (regfree())(*program);
+    crate::regex::entry_vim_regfree((*program).cast());
     0
 });
 stdlib!(reovim_lua_std_regex_tostring,(state:*mut State)->i32,{
@@ -525,8 +456,8 @@ stdlib!(reovim_lua_std_getvar,(state:*mut State)->i32,{
     let mut len = 0;
     let name = luaL_checklstring(state, 3, &mut len);
     let mut item = value::reovim_tv_dict_find(dict, name, len as isize);
-    if item.is_null() && dict == (global_dict())() {
-        if !(autoload())(name, len, false) || (aborting())() {
+    if item.is_null() && dict == crate::value::expression::evaluator::vars::get_globvar_dict() {
+        if !crate::runtime::retired::c_script_autoload(name, len, false) || (aborting())() {
             return 0;
         }
         item = value::reovim_tv_dict_find(dict, name, len as isize);
@@ -596,8 +527,16 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             value::reovim_tv_dict_add(dict, item);
         } else {
             let mut type_error = false;
-            if dict == (vim_dict())()
-                && !(before_vvar())(key, item, &mut input, true, watched, &mut type_error)
+            if dict
+                == crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict()
+                && !crate::value::expression::evaluator::vars::retired::entry_before_set_vvar(
+                    key,
+                    item,
+                    &mut input,
+                    true,
+                    watched,
+                    &mut type_error,
+                )
             {
                 crate::value::typval_retired::entry_tv_clear(&mut input);
                 if type_error {
@@ -642,7 +581,7 @@ stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
     if top > bottom {
         return luaL_error(state, c"invalid bot".as_ptr().cast());
     }
-    (fold())(window, top, bottom);
+    crate::fold::retired::entry_foldUpdate(window, top, bottom);
     0
 });
 
@@ -709,7 +648,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     );
     ptr::write_bytes(command_modifiers().cast::<u8>(), 0, COMMAND_SIZE);
     *command_modifiers().byte_add(FLAGS_OFFSET).cast::<i32>() = flags;
-    (apply_modifiers())(command_modifiers());
+    crate::command::ex_docmd_retired::apply_cmdmod(command_modifiers().cast());
     let mut error = ApiError {
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
@@ -720,11 +659,15 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     let mut status = 0;
     let mut results = 0;
     let ready = if !window.is_null() {
-        let tab = window_tab(window);
-        (window_before())(context.0.as_mut_ptr().cast(), window, tab)
+        let tab = crate::value::window::reovim_win_find_tabpage(window);
+        crate::value::window::eval_retired::win_execute_before(
+            context.0.as_mut_ptr().cast(),
+            window,
+            tab,
+        )
     } else {
         if !buffer.is_null() {
-            (buffer_before())(context.0.as_mut_ptr().cast(), buffer);
+            crate::autocmd::context::aucmd_prepbuf(context.0.as_mut_ptr().cast(), buffer);
         }
         true
     };
@@ -734,13 +677,13 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         status = lua_pcall(state, 0, -1, 0);
         results = lua_gettop(state) - top;
         if !window.is_null() {
-            (window_after())(context.0.as_mut_ptr().cast());
+            crate::value::window::eval_retired::win_execute_after(context.0.as_mut_ptr().cast());
         } else if !buffer.is_null() {
-            (buffer_after())(context.0.as_mut_ptr().cast());
+            crate::autocmd::context::aucmd_restbuf(context.0.as_mut_ptr().cast());
         }
     }
     (try_leave())(tried.0.as_mut_ptr().cast(), &mut error);
-    (undo_modifiers())(command_modifiers());
+    crate::command::ex_docmd_retired::undo_cmdmod(command_modifiers().cast());
     ptr::copy_nonoverlapping(
         saved.0.as_ptr().cast::<u8>(),
         command_modifiers().cast(),

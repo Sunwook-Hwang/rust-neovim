@@ -317,20 +317,6 @@ unsafe fn reg(paren: i32, flagp: *mut i32) -> *mut u8 {
         ret
     }
 }
-macro_rules! export {
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Parser fields and bytecode allocation follow the pinned editor contract.
-        #[allow(dead_code)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
-export!(reovim_regpiece,regpiece,(flags:*mut i32) -> *mut u8);
-export!(reovim_regconcat,regconcat,(flags:*mut i32) -> *mut u8);
-export!(reovim_regbranch,regbranch,(flags:*mut i32) -> *mut u8);
-export!(reovim_reg,reg,(paren:i32,flags:*mut i32) -> *mut u8);
 #[repr(C)]
 pub(super) struct BtProg {
     engine: *mut c_void,
@@ -419,7 +405,6 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         prog.cast()
     }
 }
-export!(reovim_bt_regcomp,bt_regcomp,(expr:*mut u8,flags:i32) -> *mut Prog);
 
 unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
     unsafe {
@@ -488,7 +473,6 @@ unsafe fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32)
         1 + (*r).line_number
     }
 }
-export!(reovim_regtry,regtry,(prog:*mut BtProg,col:i32,tm:*mut u64,timed_out:*mut i32)->i32);
 
 // C breakcheck services may update the interrupt flag through the host pointer.
 #[allow(clippy::while_immutable_condition)]
@@ -642,7 +626,6 @@ pub(super) unsafe fn bt_regexec_both(
         result
     }
 }
-export!(reovim_bt_regexec_both,bt_regexec_both,(text:*mut u8,col:i32,tm:*mut u64,timed_out:*mut i32)->i32);
 
 unsafe fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
     unsafe {
@@ -916,7 +899,6 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
         count as i32
     }
 }
-export!(reovim_regrepeat,regrepeat,(program:*mut u8,maxcount:i64)->i32);
 
 unsafe fn atom_error(text: *const u8, magic: bool) -> *mut u8 {
     unsafe {
@@ -1529,7 +1511,6 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
         }
     }
 }
-export!(reovim_regatom,regatom,(flags:*mut i32)->*mut u8);
 
 #[cfg(test)]
 mod layout_tests {

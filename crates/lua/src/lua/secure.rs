@@ -1,5 +1,4 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
-#![allow(dead_code)]
 use super::*;
 use crate::ffi::luajit::{lua_getfield, lua_settable};
 use crate::value::expression::evaluator::userfunc::ExCommand;
@@ -13,33 +12,6 @@ unsafe fn secure_function(state: *mut State, name: *const u8) {
         lua_getfield(state, -10002, c"vim".as_ptr().cast());
         lua_getfield(state, -1, c"secure".as_ptr().cast());
         lua_getfield(state, -1, name);
-    }
-}
-/// # Safety
-/// Path is borrowed Native storage; Lua state belongs to this thread.
-pub unsafe extern "C-unwind" fn reovim_lua_read_secure(path: *const u8) -> *mut u8 {
-    unsafe {
-        let state = executor::reovim_lua_get_global();
-        let top = lua_gettop(state);
-        secure_function(state, c"read".as_ptr().cast());
-        lua_pushstring(state, path);
-        if executor::reovim_lua_pcall(state, 1, 1) != 0 {
-            executor::reovim_lua_error(
-                state,
-                crate::os_shell::reovim_text_gettext(c"vim.secure.read: %.*s".as_ptr().cast()),
-            );
-            lua_settop(state, top);
-            return ptr::null_mut();
-        }
-        let mut length = 0;
-        let contents = lua_tolstring(state, -1, &mut length);
-        let mut buffer = ptr::null_mut();
-        if !contents.is_null() {
-            buffer = crate::allocation::xcalloc(length + 1, 1).cast::<u8>();
-            ptr::copy_nonoverlapping(contents, buffer, length + 1);
-        }
-        lua_settop(state, top);
-        buffer
     }
 }
 /// # Safety
@@ -126,14 +98,9 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
 }
 
 /// # Safety
-/// Retains Neovim's `nlua_read_secure` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nlua_read_secure(path: *const u8) -> *mut u8 {
-    unsafe { reovim_lua_read_secure(path) }
-}
-
-/// # Safety
 /// Retains Neovim's `ex_trust` C entry point contract.
 #[unsafe(export_name = "ex_trust")]
 pub unsafe extern "C-unwind" fn entry_ex_trust(eap: *mut ExCommand) {
+    // SAFETY: Forwarded with caller-validated `ExCommand` pointer.
     unsafe { reovim_lua_ex_trust(eap) }
 }

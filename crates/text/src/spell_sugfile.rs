@@ -267,25 +267,8 @@ pub unsafe fn make(spin: *mut c_void, wfname: *const u8) {
 }
 
 /// # Safety
-/// Arguments satisfy the pinned Native suggestion-file builder contract.
-pub unsafe extern "C-unwind" fn reovim_spell_sugfile_make(spin: *mut c_void, wfname: *const u8) {
-    unsafe { make(spin, wfname) }
-}
-/// # Safety
-/// `slang` is a loaded language and `spin` a live `spellinfo_T`.
-pub unsafe extern "C-unwind" fn reovim_spell_sugfile_fill_tree(
-    spin: *mut c_void,
-    slang: *mut Slang,
-) -> i32 {
-    unsafe { fill_tree(spin, slang) }
-}
-/// # Safety
-/// `spin` holds the sound-folded tree and the word-number table.
-pub unsafe extern "C-unwind" fn reovim_spell_sugfile_write(spin: *mut c_void, fname: *const u8) {
-    unsafe { write_file(spin, fname) }
-}
-/// # Safety
 /// `spin` is a live `spellinfo_T` and `text` a NUL-terminated message.
 pub unsafe extern "C-unwind" fn reovim_spell_sugfile_say(spin: *const c_void, text: *const u8) {
+    // SAFETY: caller guarantees `spin` is valid and `text` is NUL-terminated.
     unsafe { say(spin, text) }
 }

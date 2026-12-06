@@ -20,7 +20,7 @@ pub(super) type ReleaseVm = unsafe extern "C-unwind" fn(*mut State);
 
 static THREAD_HOOKS: Mutex<(Option<AcquireVm>, Option<ReleaseVm>)> = Mutex::new((None, None));
 
-pub(super) fn set_thread_hooks(acquire: Option<AcquireVm>, release: Option<ReleaseVm>) {
+pub(in crate::lua) fn set_thread_hooks(acquire: Option<AcquireVm>, release: Option<ReleaseVm>) {
     *THREAD_HOOKS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = (acquire, release);
@@ -92,17 +92,17 @@ unsafe extern "C-unwind" fn acquire_default_vm() -> *mut State {
     }
 }
 
-pub(super) unsafe fn set_callback(l: *mut State, pcall: Option<CfPcall>) {
+pub(in crate::lua) unsafe fn set_callback(l: *mut State, pcall: Option<CfPcall>) {
     // SAFETY: The caller supplies a live Lua state; its registry owns the context.
     unsafe { (*context(l)).event_pcall = pcall };
 }
 
-pub(super) unsafe fn set_thread(l: *mut State, pcall: Option<CfPcall>) {
+pub(in crate::lua) unsafe fn set_thread(l: *mut State, pcall: Option<CfPcall>) {
     // SAFETY: The caller supplies a live Lua state; its registry owns the context.
     unsafe { (*context(l)).thread_pcall = pcall };
 }
 
-pub(super) unsafe fn set_cthread(l: *mut State, pcall: Option<CfCpcall>) {
+pub(in crate::lua) unsafe fn set_cthread(l: *mut State, pcall: Option<CfCpcall>) {
     // SAFETY: The caller supplies a live Lua state; its registry owns the context.
     unsafe { (*context(l)).thread_cpcall = pcall };
 }

@@ -1,7 +1,7 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
     field, flag, groups, local_number, local_pattern, normalize, parse, pattern_span, registry,
-    snprintf, strncmp, white,
+    snprintf, white,
 };
 use crate::{
     event::multiqueue::{self, Queue},
@@ -47,7 +47,11 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 if (group != -3 && (*(*ac).pattern).group != group)
                     || (length != 0
                         && ((*(*ac).pattern).len != length
-                            || strncmp(text, (*(*ac).pattern).pattern, length as usize) != 0))
+                            || core::slice::from_raw_parts(text, length as usize)
+                                != core::slice::from_raw_parts(
+                                    (*(*ac).pattern).pattern,
+                                    length as usize,
+                                )))
                 {
                     continue;
                 }
@@ -147,7 +151,10 @@ unsafe fn group(arg: *mut u8, delete: bool) {
             } else {
                 groups::delete(arg, true);
             }
-        } else if super::retired::reovim_autocmd_group_compare(arg, c"end".as_ptr().cast()) == 0 {
+        } else if core::ffi::CStr::from_ptr(arg.cast())
+            .to_bytes()
+            .eq_ignore_ascii_case(b"end")
+        {
             *crate::autocmd::groups::CURRENT = -1;
         } else if *arg != 0 {
             *crate::autocmd::groups::CURRENT = groups::add(arg);
@@ -239,9 +246,9 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
                 if *cmd == 0 {
                     continue;
                 }
-                invalid |= flag(&mut once, &mut cmd, c"++once".as_ptr().cast(), 6);
-                invalid |= flag(&mut nested, &mut cmd, c"++nested".as_ptr().cast(), 8);
-                invalid |= flag(&mut nested, &mut cmd, c"nested".as_ptr().cast(), 6);
+                invalid |= flag(&mut once, &mut cmd, c"++once");
+                invalid |= flag(&mut nested, &mut cmd, c"++nested");
+                invalid |= flag(&mut nested, &mut cmd, c"nested");
             }
             if invalid {
                 return;
@@ -349,10 +356,6 @@ export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(arg,d
 export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),||command(eap,arg,force));
 export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,||context(xp,arg,doautocmd));
 export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
-
-pub(crate) unsafe fn init() {
-    unsafe { reovim_autocmd_queue_init(ptr::null()) }
-}
 export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
 
 // Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the

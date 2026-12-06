@@ -270,14 +270,3 @@ pub unsafe fn build(
         }
     }
 }
-/// # Safety
-/// `fnames` holds `fcount` NUL-terminated names.
-pub unsafe extern "C-unwind" fn reovim_spell_build(
-    fcount: i32,
-    fnames: *mut *mut u8,
-    ascii: bool,
-    over_write: bool,
-    added_word: bool,
-) {
-    unsafe { build(fcount, fnames, ascii, over_write, added_word) }
-}

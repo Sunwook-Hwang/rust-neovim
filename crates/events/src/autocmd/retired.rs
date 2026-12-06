@@ -10,10 +10,10 @@ use super::{
     registration::{self, ActiveCommand},
     registry, triggers,
 };
-use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 use crate::{
     garray::string_len,
-    maps::Map,
+    maps::{Map, MapHash, Set},
+    message::{emsg, msg_putchar},
     script::api_object::{ApiObject, ApiString},
     value::abi_types::{Commands, Config},
     value::{Callback, abi_types::AutoCommandSave},
@@ -33,13 +33,6 @@ use crate::message::retired::msg::{
 pub(super) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 #[cfg(windows)]
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_fileio_forward_slash as forward_slash;
-
-unsafe extern "C" fn emsg(a0: *const u8) -> bool {
-    unsafe { crate::message::emsg(a0) }
-}
-unsafe extern "C" fn msg_putchar(a0: i32) {
-    unsafe { crate::message::msg_putchar(a0) }
-}
 
 pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 pub(super) use crate::os_time::entry_os_now as os_now;
@@ -100,7 +93,7 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit as prof
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_clear as vars_clear, reovim_upcall_l4e_v_set_cmdarg as set_cmdarg,
 };
-use crate::upcalls_l4_eval::{
+pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_get_nr as get_vim_var_nr, reovim_upcall_l4e_v_get_str as get_vim_var_str,
     reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
 };
@@ -116,20 +109,41 @@ pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as 
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event as restore_v_event;
-use crate::value::window::frame::entry_win_config_float as win_config_float;
+pub(super) use crate::value::window::frame::entry_win_config_float as win_config_float;
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
 pub(crate) const NUM_EVENTS: usize = 145;
 // offsetof(Loop, events), offsetof(typebuf_T, tb_len), offsetof(win_T, w_config)
 pub(crate) const LOOP_EVENTS: usize = 1072;
 pub(crate) const TYPEBUF_LEN: usize = 24;
-const WINDOW_CONFIG: usize = 10424;
+pub(super) const WINDOW_CONFIG: usize = 10424;
 // VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
-const VV_CMDBANG: i32 = 33;
-const VV_TERMRESPONSE: i32 = 11;
+pub(super) const VV_CMDBANG: i32 = 33;
+pub(super) const VV_TERMRESPONSE: i32 = 11;
 const OPT_EVENTIGNORE: i32 = 88;
 const OPT_VAL_STRING: i32 = 2;
 const SID_NONE: i32 = -6;
+
+const EMPTY_COMMANDS: Commands = Commands {
+    size: 0,
+    capacity: 0,
+    items: ptr::null_mut(),
+};
+const EMPTY_MAP: Map = Map {
+    set: Set {
+        hash: MapHash {
+            buckets: 0,
+            size: 0,
+            occupied: 0,
+            upper: 0,
+            keys: 0,
+            capacity: 0,
+            hash: ptr::null_mut(),
+        },
+        keys: ptr::null_mut(),
+    },
+    values: ptr::null_mut(),
+};
 
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
 unsafe impl Sync for EventName {}
@@ -137,7 +151,7 @@ unsafe impl Sync for EventName {}
 // File-scope state of the retired file and of `auevents_name_map.generated.h`.
 /// `static AutoCmdVec autocmds[NUM_EVENTS] = { 0 };`
 pub(crate) static autocmds: SyncCell<[Commands; NUM_EVENTS]> =
-    SyncCell::new(unsafe { core::mem::zeroed() });
+    SyncCell::new([EMPTY_COMMANDS; NUM_EVENTS]);
 /// `static AutoPatCmd *active_apc_list = NULL;`
 pub(crate) static active_apc_list: SyncCell<*mut ActiveCommand> = SyncCell::new(ptr::null_mut());
 /// `static int next_augroup_id = 1;`
@@ -157,15 +171,9 @@ pub(crate) static autocmd_include_groups: SyncCell<bool> = SyncCell::new(false);
 /// `static bool termresponse_changed = false;`
 pub(crate) static termresponse_changed: SyncCell<bool> = SyncCell::new(false);
 /// `static Map(String, int) map_augroup_name_to_id = MAP_INIT;`
-pub(crate) static map_augroup_name_to_id: SyncCell<Map> = SyncCell::new(
-    // SAFETY: `Map` is a `#[repr(C)]` POD C struct whose `MAP_INIT` state is all-zero.
-    unsafe { core::mem::zeroed() },
-);
+pub(crate) static map_augroup_name_to_id: SyncCell<Map> = SyncCell::new(EMPTY_MAP);
 /// `static Map(int, String) map_augroup_id_to_name = MAP_INIT;`
-pub(crate) static map_augroup_id_to_name: SyncCell<Map> = SyncCell::new(
-    // SAFETY: `Map` is a `#[repr(C)]` POD C struct whose `MAP_INIT` state is all-zero.
-    unsafe { core::mem::zeroed() },
-);
+pub(crate) static map_augroup_id_to_name: SyncCell<Map> = SyncCell::new(EMPTY_MAP);
 /// `static int reovim_autocmd_nesting;`
 pub(crate) static reovim_autocmd_nesting: SyncCell<i32> = SyncCell::new(0);
 /// `static bool reovim_autocmd_shell_busy;`
@@ -355,40 +363,18 @@ pub(crate) static ENGINE_FLAGS: [u16; NUM_EVENTS] = [
     0, 0, 0, 0, 0, 0, 0, 2, 0, 4, 4, 0, 0, 0, 2, 128, 256, 0, 0, 2, 2,
 ];
 
-// `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
-// this build (no HAVE_WORKING_LIBINTL), so the texts are the C literals.
+/// Safe accessor for the static event name bytes in `EVENT_NAMES[idx]`.
+pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
+    let e = &EVENT_NAMES[idx];
+    // SAFETY: Every `EVENT_NAMES` entry is constructed by `const fn name()` from a `&'static CStr`
+    // with `length == text.count_bytes()`.
+    unsafe { core::slice::from_raw_parts(e.name, e.length) }
+}
 
-/// `STRNICMP(a, b, n)`: `strncasecmp`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_compare_case(
-    a: *const u8,
-    b: *const u8,
-    n: usize,
-) -> i32 {
-    unsafe { strncasecmp(a, b, n) }
-}
-/// `semsg(_(e_duparg2), pattern)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_duplicate_error(pattern: *const u8) {
+pub(super) unsafe fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
+    use crate::message::{FormatArg, semsg_fmt};
+    // SAFETY: Format literals are static C strings and `name` is a valid C string when used.
     unsafe {
-        crate::message::semsg_fmt(
-            c"E983: Duplicate argument: %s".as_ptr().cast(),
-            &[crate::message::FormatArg::Str(pattern)],
-        );
-    }
-}
-/// `STRICMP(a, b)`: `strcasecmp`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_compare(
-    a: *const u8,
-    b: *const u8,
-) -> i32 {
-    unsafe { strcasecmp(a, b) }
-}
-/// `_("--Deleted--")`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_deleted_text() -> *const u8 {
-    c"--Deleted--".as_ptr().cast()
-}
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
-    unsafe {
-        use crate::message::{FormatArg, semsg_fmt};
         match kind {
             0 => {
                 semsg_fmt(
@@ -428,62 +414,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, n
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_invalid_buffer(number: i32) {
-    unsafe {
-        crate::message::semsg_fmt(
-            c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
-            &[crate::message::FormatArg::Signed(i64::from(number))],
-        );
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_verbose_message(
-    event: *const u8,
-    number: i32,
-) {
-    unsafe {
-        crate::message::smsg_fmt(
-            0,
-            c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),
-            &[
-                crate::message::FormatArg::Str(event),
-                crate::message::FormatArg::Signed(i64::from(number)),
-            ],
-        );
-    }
-}
-/// `win_config_float(win, win->w_config)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_configure_window(window: *mut c_void) {
-    unsafe {
-        win_config_float(
-            window,
-            window.byte_add(WINDOW_CONFIG).cast::<Config>().read(),
-        )
-    }
-}
-/// `get_vim_var_nr(VV_CMDBANG)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_get_bang() -> i64 {
-    unsafe { get_vim_var_nr(VV_CMDBANG) }
-}
-/// `set_vim_var_nr(VV_CMDBANG, n)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_set_bang(number: i64) {
-    unsafe { set_vim_var_nr(VV_CMDBANG, number) }
-}
-/// `emsg(_(e_autocommand_nesting_too_deep))`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_deep_error() {
-    unsafe {
-        emsg(c"E218: Autocommand nesting too deep".as_ptr().cast());
-    }
-}
-/// Without ABORT_ON_INTERNAL_ERROR (not defined by this build) the C body is `(void)before`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_stack_check(_before: i32) {}
-/// `_(text)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
-    text
-}
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_execution_verbose(
-    kind: i32,
-    text: *const u8,
-) {
+pub(super) unsafe fn reovim_autocmd_execution_verbose(kind: i32, text: *const u8) {
+    // SAFETY: Format literals are static C strings and `text` is a valid C string for kinds 1/4.
     unsafe {
         match kind {
             0 => verbose_enter(),
@@ -509,12 +441,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_execution_verbose(
         }
     }
 }
-/// `get_vim_var_str(VV_TERMRESPONSE)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_response() -> *mut u8 {
-    unsafe { get_vim_var_str(VV_TERMRESPONSE) }
-}
 /// `set_option_direct(kOptEventignore, CSTR_AS_OPTVAL(text), 0, SID_NONE)`.
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_set_ignore(text: *mut u8) {
+pub(super) unsafe fn reovim_autocmd_set_ignore(text: *mut u8) {
+    // SAFETY: `text` is either null or a valid NUL-terminated C string.
     unsafe {
         let size = if text.is_null() { 0 } else { string_len(text) };
         let value = crate::options::OptionValue {
@@ -526,28 +455,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_set_ignore(text: *mut u8) 
         crate::options::option_retired::c_set_option_direct(OPT_EVENTIGNORE, value, 0, SID_NONE);
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8) {
-    unsafe {
-        if kind == 0 {
-            emsg(
-                c"E217: Can't execute autocommands for ALL events"
-                    .as_ptr()
-                    .cast(),
-            );
-        } else {
-            crate::message::smsg_fmt(
-                0,
-                c"No matching autocommands: %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(text)],
-            );
-        }
-    }
-}
-pub(super) unsafe extern "C-unwind" fn reovim_autocmd_command_message(
-    kind: i32,
-    text: *const u8,
-    number: i32,
-) {
+pub(super) unsafe fn reovim_autocmd_command_message(kind: i32, text: *const u8, number: i32) {
+    // SAFETY: Format/message literals are static C strings and `text` is a valid C string when used.
     unsafe {
         match kind {
             0 => msg_start(),
@@ -579,12 +488,71 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_command_message(
         }
     }
 }
+pub(super) unsafe fn reovim_autocmd_configure_window(window: *mut c_void) {
+    // SAFETY: Caller passes a live `win_T` pointer whose `w_config` field is initialized.
+    unsafe {
+        win_config_float(
+            window,
+            window.byte_add(WINDOW_CONFIG).cast::<Config>().read(),
+        )
+    }
+}
+
+pub(super) unsafe fn reovim_autocmd_get_bang() -> i64 {
+    // SAFETY: Editor main thread with initialized v: variables.
+    unsafe { get_vim_var_nr(VV_CMDBANG) }
+}
+
+pub(super) unsafe fn reovim_autocmd_set_bang(number: i64) {
+    // SAFETY: Editor main thread with initialized v: variables.
+    unsafe { set_vim_var_nr(VV_CMDBANG, number) }
+}
+
+pub(super) unsafe fn reovim_autocmd_deep_error() {
+    // SAFETY: Static NUL-terminated error message on the main thread.
+    unsafe {
+        emsg(c"E218: Autocommand nesting too deep".as_ptr().cast());
+    }
+}
+
+pub(super) fn reovim_autocmd_stack_check(_before: i32) {}
+
+pub(super) fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
+    text
+}
+
+pub(super) unsafe fn reovim_autocmd_response() -> *mut u8 {
+    // SAFETY: Editor main thread with initialized v: variables.
+    unsafe { get_vim_var_str(VV_TERMRESPONSE) }
+}
+
+pub(super) unsafe fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8) {
+    // SAFETY: Format strings are static literals; `text` is a valid C string when `kind != 0`.
+    unsafe {
+        if kind == 0 {
+            emsg(
+                c"E217: Can't execute autocommands for ALL events"
+                    .as_ptr()
+                    .cast(),
+            );
+        } else {
+            crate::message::smsg_fmt(
+                0,
+                c"No matching autocommands: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(text)],
+            );
+        }
+    }
+}
+
 /// `static void deferred_event(void **argv)`.
 pub(super) unsafe extern "C" fn deferred_event(argv: *mut *mut c_void) {
+    // SAFETY: Event queue callback passes `argv` populated by `aucmd_defer`.
     unsafe { context::reovim_autocmd_deferred(argv) }
 }
 /// `static void vimresume_event(void **argv)`.
 pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
+    // SAFETY: Event queue callback passes `argv` from `may_trigger_vim_suspend_resume`.
     unsafe { triggers::reovim_autocmd_resume(argv, NO_HOST) }
 }
 
@@ -595,17 +563,31 @@ const NO_HOST: *const c_void = ptr::null();
 
 /// The C entry points of the retired file: each one forwards to its Rust kernel with the
 /// host the C body passed.
-macro_rules! entries {
-    ($($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty = $kernel:path [$($host:ident)?];)*) => {$(
+macro_rules! entry_fn {
+    ($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point contract of the retired `autocmd.c`.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $c($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* $($host)?) }
+            $body
         }
+    };
+}
+
+macro_rules! entries {
+    ($($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty = $kernel:path [$($host:ident)?];)*) => {$(
+        entry_fn!($c ($($arg: $ty),*) -> $ret, {
+            // SAFETY: Caller obeys the Neovim `autocmd` C ABI.
+            unsafe { $kernel($($arg,)* $($host)?) }
+        });
     )*};
 }
+
+entry_fn!(
+    event_nr2name(event: i32) -> *const u8,
+    super::reovim_autocmd_event_name(event, NO_HOST)
+);
 
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
@@ -625,7 +607,6 @@ entries! {
     is_aucmd_win(win: *mut c_void) -> bool = context::reovim_autocmd_is_window[];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
-    event_nr2name(event: i32) -> *const u8 = super::reovim_autocmd_event_name[NO_HOST];
     event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
     check_ei(ei: *mut u8) -> i32 = super::reovim_autocmd_check_ignored[NO_HOST];
     au_event_disable(what: *mut u8) -> *mut u8 = dispatch::reovim_autocmd_disable_event[];
@@ -700,7 +681,7 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Caller obeys the Neovim `apply_autocmds_group` C ABI.
     unsafe { engine::reovim_autocmd_engine(event, fname, fname_io, force, group, buf, eap, data) }
 }
 
@@ -715,6 +696,7 @@ pub unsafe extern "C-unwind" fn getnextac(
     indent: i32,
     do_concat: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller obeys the Neovim `getnextac` C ABI.
     unsafe { execution::reovim_autocmd_getnext(c, cookie, indent, do_concat, NO_HOST) }
 }
 
@@ -724,5 +706,6 @@ pub unsafe extern "C-unwind" fn getnextac(
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
 pub unsafe extern "C-unwind" fn do_termresponse_autocmd(sequence: ApiString) {
+    // SAFETY: Caller obeys the Neovim `do_termresponse_autocmd` C ABI.
     unsafe { execution::reovim_autocmd_termresponse(sequence, NO_HOST) }
 }

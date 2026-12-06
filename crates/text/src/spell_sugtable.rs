@@ -61,7 +61,7 @@ pub unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32) {
 unsafe fn set_index(np: *mut Node, value: i32) {
     unsafe { np.cast::<i32>().write(value) }
 }
-unsafe fn clear_flags(node: *mut Node) {
+pub(crate) unsafe fn clear_flags(node: *mut Node) {
     unsafe {
         let mut np = node;
         while !np.is_null() {
@@ -183,44 +183,4 @@ pub unsafe fn make_table(spin: *mut c_void) -> i32 {
         allocation::reovim_xfree(ga.data.cast());
         res
     }
-}
-
-/// # Safety
-/// `byts` and `idxs` are the arrays of one compressed word tree of `byts_len` entries.
-pub unsafe extern "C" fn reovim_spell_sug_count_words(
-    byts: *const u8,
-    byts_len: i32,
-    idxs: *mut i32,
-) {
-    unsafe { count_words(byts, byts_len, idxs) }
-}
-/// # Safety
-/// `node` is NULL or a live word-tree node.
-pub unsafe extern "C" fn reovim_spell_sug_clear_flags(node: *mut Node) {
-    unsafe { clear_flags(node) }
-}
-/// # Safety
-/// `node` is NULL or a live word-tree node.
-pub unsafe extern "C" fn reovim_spell_sug_clear_node(node: *mut Node) {
-    unsafe { clear(node) }
-}
-/// # Safety
-/// `spin` is a live `spellinfo_T` with a case-folded tree.
-pub unsafe extern "C-unwind" fn reovim_spell_sug_make_table(spin: *mut c_void) -> i32 {
-    unsafe { make_table(spin) }
-}
-/// # Safety
-/// `gap` is a byte growarray and `node` NULL or a live word-tree node.
-pub unsafe extern "C-unwind" fn reovim_spell_sug_fill_table(
-    spin: *mut c_void,
-    node: *mut Node,
-    startwordnr: i32,
-    gap: *mut GArray,
-) -> i32 {
-    unsafe { fill(spin, node, startwordnr, gap) }
-}
-/// # Safety
-/// `buf` has room for four bytes.
-pub unsafe extern "C" fn reovim_spell_sug_offset_bytes(nr: i32, buf: *mut u8) -> i32 {
-    unsafe { offset_bytes(nr, buf) }
 }

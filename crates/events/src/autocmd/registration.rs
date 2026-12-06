@@ -1,5 +1,5 @@
 //! Pattern reuse, compilation and registry insertion preserve Native service ordering.
-use super::{field, local_number, local_pattern, normalize, pattern_span, registry, strncmp};
+use super::{field, local_number, local_pattern, normalize, pattern_span, registry};
 use crate::{
     garray::{GArray, string_len},
     script::api_object::ApiObject,
@@ -268,7 +268,8 @@ unsafe fn register(
             }
             if (*pat).group != findgroup
                 || (*pat).len != length
-                || strncmp(text, (*pat).pattern, length as usize) != 0
+                || core::slice::from_raw_parts(text, length as usize)
+                    != core::slice::from_raw_parts((*pat).pattern, length as usize)
             {
                 pat = ptr::null_mut();
             }
@@ -276,7 +277,10 @@ unsafe fn register(
         }
         if pat.is_null() {
             if local && (number == 0 || super::retired::buflist_findnr(number).is_null()) {
-                super::retired::reovim_autocmd_invalid_buffer(number);
+                crate::message::semsg_fmt(
+                    c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
+                    &[crate::message::FormatArg::Signed(i64::from(number))],
+                );
                 return 0;
             }
             pat = reovim_base::array_host::alloc(size_of::<Pattern>()).cast();
@@ -430,7 +434,8 @@ unsafe fn event(
                     if !pat.is_null()
                         && (*pat).group == findgroup
                         && (*pat).len == length
-                        && strncmp(text, (*pat).pattern, length as usize) == 0
+                        && core::slice::from_raw_parts(text, length as usize)
+                            == core::slice::from_raw_parts((*pat).pattern, length as usize)
                     {
                         registry::release(ac);
                     }
@@ -488,7 +493,7 @@ export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
             let ac=(*commands).items.add(i);let pat=(*ac).pattern;
             if !pat.is_null() && (*pat).buffer==*field::<i32>(buffer,super::BUFFER_NUMBER) {
                 registry::release(ac);
-                if *VERBOSE>=6 {super::retired::verbose_enter();super::retired::reovim_autocmd_verbose_message((*super::NAMES.add(e as usize)).name,*field::<i32>(buffer,super::BUFFER_NUMBER));super::retired::verbose_leave();}
+                if *VERBOSE>=6 {super::retired::verbose_enter();crate::message::smsg_fmt(0,c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),&[crate::message::FormatArg::Str((*super::NAMES.add(e as usize)).name),crate::message::FormatArg::Signed(i64::from(*field::<i32>(buffer,super::BUFFER_NUMBER)))]);super::retired::verbose_leave();}
             }
             i+=1;
         }

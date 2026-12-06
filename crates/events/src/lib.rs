@@ -27,11 +27,8 @@ mod upcall_exports {
         };
     }
 
-    ac_export!(
-        reovim_upcall_ev_ac_autocmd_init,
-        crate::autocmd::commands::init,
-        ()
-    );
+    #[unsafe(export_name = "reovim_upcall_ev_ac_autocmd_init")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_init() {}
     ac_export!(
         reovim_upcall_ev_ac_autocmd_free_all_mem,
         ar::autocmd_free_all_mem,
@@ -54,7 +51,10 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_is_aucmd_win, ar::is_aucmd_win, (win: *mut c_void) -> bool);
     ac_export!(reovim_upcall_ev_ac_event_name2nr, ar::event_name2nr, (start: *const u8, end: *mut *mut u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_event_name2nr_str, ar::event_name2nr_str, (str: ApiString) -> i32);
-    ac_export!(reovim_upcall_ev_ac_event_nr2name, ar::event_nr2name, (event: i32) -> *const u8);
+    #[unsafe(export_name = "reovim_upcall_ev_ac_event_nr2name")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8 {
+        crate::autocmd::reovim_autocmd_event_name(event, core::ptr::null())
+    }
     ac_export!(reovim_upcall_ev_ac_event_ignored, ar::event_ignored, (event: i32, ei: *mut u8) -> bool);
     ac_export!(reovim_upcall_ev_ac_check_ei, ar::check_ei, (ei: *mut u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_au_event_disable, ar::au_event_disable, (what: *mut u8) -> *mut u8);
@@ -137,37 +137,36 @@ mod upcall_exports {
     // --- F4: event/{channel,rpc_channel} ---
     use crate::allocation::{Arena, Block};
     use crate::event::channel as ch;
-    use crate::event::channel::retired as chr;
-    use crate::event::rpc_channel::retired as rpcr;
+    use crate::event::rpc_channel as rpc;
     use crate::script::api_object::{ApiArray as Array, ApiDict, ApiError as Error};
     use crate::value::{Dict, abi_types::CallbackReader as Reader};
 
-    ac_export!(reovim_upcall_ev_ch_init, chr::channel_init, ());
-    ac_export!(reovim_upcall_ev_ch_teardown, chr::channel_teardown, ());
-    ac_export!(reovim_upcall_ev_ch_alloc, chr::channel_alloc, (kind: i32) -> *mut c_void);
+    ac_export!(reovim_upcall_ev_ch_init, ch::init, ());
+    ac_export!(reovim_upcall_ev_ch_teardown, ch::teardown, ());
+    ac_export!(reovim_upcall_ev_ch_alloc, ch::alloc, (kind: i32) -> *mut c_void);
     #[unsafe(export_name = "reovim_upcall_ev_ch_free_all_mem")]
     pub unsafe extern "C-unwind" fn reovim_upcall_ev_ch_free_all_mem() {
         #[cfg(feature = "exitfree")]
         // SAFETY: Runs under `exitfree` shutdown.
         unsafe {
-            chr::channel_free_all_mem();
+            ch::free_all();
         }
     }
-    ac_export!(reovim_upcall_ev_ch_find_native, ch::reovim_channel_find_native, (id: u64) -> *mut c_void);
-    ac_export!(reovim_upcall_ev_ch_incref_native, ch::reovim_channel_incref_native, (c: *mut c_void));
-    ac_export!(reovim_upcall_ev_ch_decref_native, ch::reovim_channel_decref_native, (c: *mut c_void));
-    ac_export!(reovim_upcall_ev_ch_close_native, ch::reovim_channel_close_native, (id: u64, part: i32, error: *mut *const u8) -> bool);
-    ac_export!(reovim_upcall_ev_ch_from_connection_native, ch::reovim_channel_from_connection_native, (watcher: *mut c_void));
-    ac_export!(reovim_upcall_ev_ch_reader_free_native, ch::reovim_channel_reader_free_native, (r: *mut Reader));
-    ac_export!(reovim_upcall_ev_ch_create_event_native, ch::reovim_channel_create_event_native, (c: *mut c_void, source: *const u8));
-    ac_export!(reovim_upcall_ev_ch_terminal_alloc_native, ch::reovim_channel_terminal_alloc_native, (buf: *mut c_void, c: *mut c_void));
-    ac_export!(reovim_upcall_ev_ch_job_running_native, ch::reovim_channel_job_running_native, (id: u64) -> bool);
-    ac_export!(reovim_upcall_ev_ch_send_native, ch::reovim_channel_send_native, (id: u64, data: *mut u8, len: usize, owned: bool, error: *mut *const u8) -> usize);
-    ac_export!(reovim_upcall_ev_ch_job_start_native, ch::reovim_channel_job_start_native, (argv: *mut *mut u8, exepath: *const u8, out: Reader, err: Reader, on_exit: Callback, pty: bool, rpc_mode: bool, overlapped: bool, detach: bool, stdin: i32, cwd: *const u8, width: u16, height: u16, env: *mut Dict, status: *mut i64) -> *mut c_void);
-    ac_export!(reovim_upcall_ev_ch_from_stdio_native, ch::reovim_channel_from_stdio_native, (rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64);
-    ac_export!(reovim_upcall_ev_ch_info_native, ch::reovim_channel_info_native, (id: u64, arena: *mut Arena) -> ApiDict);
-    ac_export!(reovim_upcall_ev_ch_all_info_native, ch::reovim_channel_all_info_native, (arena: *mut Arena) -> Array);
-    ac_export!(reovim_upcall_ev_ch_connect, chr::channel_connect, (tcp: bool, address: *const u8, rpc: bool, on_output: Reader, timeout: i32, error: *mut *const u8) -> u64);
+    ac_export!(reovim_upcall_ev_ch_find_native, ch::find, (id: u64) -> *mut c_void);
+    ac_export!(reovim_upcall_ev_ch_incref_native, ch::incref, (c: *mut c_void));
+    ac_export!(reovim_upcall_ev_ch_decref_native, ch::decref, (c: *mut c_void));
+    ac_export!(reovim_upcall_ev_ch_close_native, ch::close, (id: u64, part: i32, error: *mut *const u8) -> bool);
+    ac_export!(reovim_upcall_ev_ch_from_connection_native, ch::from_connection, (watcher: *mut c_void));
+    ac_export!(reovim_upcall_ev_ch_reader_free_native, ch::reader_free, (r: *mut Reader));
+    ac_export!(reovim_upcall_ev_ch_create_event_native, ch::create_event, (c: *mut c_void, source: *const u8));
+    ac_export!(reovim_upcall_ev_ch_terminal_alloc_native, ch::terminal_alloc, (buf: *mut c_void, c: *mut c_void));
+    ac_export!(reovim_upcall_ev_ch_job_running_native, ch::job_running, (id: u64) -> bool);
+    ac_export!(reovim_upcall_ev_ch_send_native, ch::send, (id: u64, data: *mut u8, len: usize, owned: bool, error: *mut *const u8) -> usize);
+    ac_export!(reovim_upcall_ev_ch_job_start_native, ch::job_start, (argv: *mut *mut u8, exepath: *const u8, out: Reader, err: Reader, on_exit: Callback, pty: bool, rpc_mode: bool, overlapped: bool, detach: bool, stdin: i32, cwd: *const u8, width: u16, height: u16, env: *mut Dict, status: *mut i64) -> *mut c_void);
+    ac_export!(reovim_upcall_ev_ch_from_stdio_native, ch::from_stdio, (rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64);
+    ac_export!(reovim_upcall_ev_ch_info_native, ch::info, (id: u64, arena: *mut Arena) -> ApiDict);
+    ac_export!(reovim_upcall_ev_ch_all_info_native, ch::all_info, (arena: *mut Arena) -> Array);
+    ac_export!(reovim_upcall_ev_ch_connect, ch::connect_with_stack_req, (tcp: bool, address: *const u8, rpc: bool, on_output: Reader, timeout: i32, error: *mut *const u8) -> u64);
 
     #[unsafe(export_name = "reovim_upcall_ev_ch_connect_raw")]
     pub unsafe extern "C-unwind" fn reovim_upcall_ev_ch_connect_raw(
@@ -180,22 +179,20 @@ mod upcall_exports {
         req: *mut c_void,
     ) -> u64 {
         // SAFETY: Caller obeys Neovim `channel_connect` C ABI.
-        unsafe {
-            ch::reovim_channel_channel_connect(tcp, address, rpc_mode, out, timeout, error, req)
-        }
+        unsafe { ch::connect(tcp, address, rpc_mode, out, timeout, error, req) }
     }
 
-    ac_export!(reovim_upcall_ev_rpc_send_event, rpcr::rpc_send_event, (id: u64, name: *const u8, args: Array) -> bool);
-    ac_export!(reovim_upcall_ev_rpc_send_call, rpcr::rpc_send_call, (id: u64, method_name: *const u8, args: Array, result_mem: *mut *mut Block, err: *mut Error) -> ApiObject);
-    ac_export!(reovim_upcall_ev_rpc_write_raw, rpcr::rpc_write_raw, (id: u64, buffer: *mut crate::event::wstream::Buffer) -> bool);
-    ac_export!(reovim_upcall_ev_rpc_set_client_info, rpcr::rpc_set_client_info, (id: u64, info: ApiDict));
-    ac_export!(reovim_upcall_ev_rpc_get_client_info, rpcr::get_client_info, (chan: *mut c_void, key: *const u8) -> *const u8);
+    ac_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
+    ac_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: *mut *mut Block, err: *mut Error) -> ApiObject);
+    ac_export!(reovim_upcall_ev_rpc_write_raw, rpc::write_raw, (id: u64, buffer: *mut crate::event::wstream::Buffer) -> bool);
+    ac_export!(reovim_upcall_ev_rpc_set_client_info, rpc::set_info, (id: u64, info: ApiDict));
+    ac_export!(reovim_upcall_ev_rpc_get_client_info, rpc::get_info, (chan: *mut c_void, key: *const u8) -> *const u8);
     #[unsafe(export_name = "reovim_upcall_ev_rpc_free_all_mem")]
     pub unsafe extern "C-unwind" fn reovim_upcall_ev_rpc_free_all_mem() {
         #[cfg(feature = "exitfree")]
         // SAFETY: Runs under `exitfree` shutdown.
         unsafe {
-            rpcr::rpc_free_all_mem();
+            rpc::free_all();
         }
     }
 }

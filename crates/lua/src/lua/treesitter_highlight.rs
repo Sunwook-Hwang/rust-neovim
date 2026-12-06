@@ -1370,7 +1370,7 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
             lua_getfield(s, -10000, CURSOR_META.as_ptr().cast());
             lua_setmetatable(s, -2);
             *ud = Box::into_raw(Box::new(TsHighlightCursor::new()));
-            lua_gettop_idx(s)
+            crate::ffi::luajit::lua_gettop(s)
         } else {
             6
         };
@@ -1600,12 +1600,6 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
         lua_pushboolean(s, 0);
         5
     }
-}
-
-#[inline(always)]
-unsafe fn lua_gettop_idx(s: *mut State) -> i32 {
-    // SAFETY: Caller supplies a live Lua state.
-    unsafe { crate::ffi::luajit::lua_gettop(s) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

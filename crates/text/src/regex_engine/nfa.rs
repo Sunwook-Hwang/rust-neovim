@@ -811,31 +811,6 @@ unsafe fn recursive_regmatch(
     }
 }
 
-macro_rules! export {
-    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Arguments and borrowed host state obey the original C function contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the NFA regex engine ABI contract.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
-export!(reovim_sub_equal, sub_equal, (a: *mut Sub, b: *mut Sub) -> bool);
-export!(reovim_addstate, addstate, (l: *mut StateList, state: *mut State, subs: *mut Subs, pim: *mut Pim, off: i32) -> *mut Subs);
-export!(reovim_addstate_here, addstate_here, (l: *mut StateList, state: *mut State, subs: *mut Subs, pim: *mut Pim, ip: *mut i32) -> *mut Subs);
-export!(reovim_match_backref, match_backref, (sub: *mut Sub, idx: i32, length: *mut i32) -> i32);
-export!(reovim_match_zref, match_zref, (idx: i32, length: *mut i32) -> i32);
-export!(reovim_nfa_regtry, nfa_regtry, (prog: *mut NfaProg, col: i32, time: *mut u64, timed: *mut i32) -> i32);
-export!(reovim_recursive_regmatch, recursive_regmatch, (state: *mut State, pim: *mut Pim, prog: *mut NfaProg, submatch: *mut Subs, m: *mut Subs, ids: *mut *mut i32, ids_len: *mut i32) -> i32);
-/// # Safety
-/// The state graph remains valid throughout traversal.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_match_follows(state: *const State, depth: i32) -> bool {
-    unsafe { match_follows(state, depth) }
-}
-
 unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
     unsafe {
         if depth > 4 {
@@ -927,18 +902,6 @@ unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
             _ => 50,
         }
     }
-}
-/// # Safety
-/// The state graph obeys the original compiler's traversal contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_nfa_max_width(state: *mut State, depth: i32) -> i32 {
-    unsafe { nfa_max_width(state, depth) }
-}
-/// # Safety
-/// The state graph obeys the original executor's traversal contract.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_failure_chance(state: *mut State, depth: i32) -> i32 {
-    unsafe { failure_chance(state, depth) }
 }
 
 unsafe fn emit(c: i32) {
@@ -1128,15 +1091,6 @@ unsafe fn nfa_postprocess(prog: *mut NfaProg) {
         }
     }
 }
-export!(reovim_nfa_regconcat, nfa_regconcat, () -> i32);
-export!(reovim_nfa_regbranch, nfa_regbranch, () -> i32);
-export!(reovim_nfa_reg, nfa_reg, (paren: i32) -> i32);
-/// # Safety
-/// prog owns a valid state array and graph for the pinned NFA compiler.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_nfa_postprocess(prog: *mut NfaProg) {
-    unsafe { nfa_postprocess(prog) }
-}
 
 unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
     unsafe {
@@ -1170,7 +1124,6 @@ unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
         i32::from(ok)
     }
 }
-export!(reovim_check_char_class, check_char_class, (cls: i32, c: i32) -> i32);
 mod execution;
 unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -> i32 {
     unsafe {
@@ -1235,7 +1188,6 @@ unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -
         extra + class
     }
 }
-export!(reovim_nfa_recognize_char_class,nfa_recognize_char_class,(start:*mut u8,end:*const u8,extra:i32) -> i32);
 unsafe fn nfa_regpiece() -> i32 {
     unsafe {
         let mut old = core::mem::MaybeUninit::<ParseState>::uninit();
@@ -1368,7 +1320,6 @@ unsafe fn nfa_regpiece() -> i32 {
         1
     }
 }
-export!(reovim_nfa_regpiece,nfa_regpiece,() -> i32);
 
 unsafe fn nfa_emit_equi_class(c: i32) {
     unsafe {
@@ -1383,7 +1334,6 @@ unsafe fn nfa_emit_equi_class(c: i32) {
         }
     }
 }
-export!(reovim_nfa_emit_equi_class,nfa_emit_equi_class,(c:i32) -> ());
 
 #[inline]
 pub(super) unsafe fn re2post() -> *mut i32 {
@@ -1394,11 +1344,6 @@ pub(super) unsafe fn re2post() -> *mut i32 {
         emit(NFA_MOPEN);
         *post_start()
     }
-}
-/// # Safety
-/// Host contains live canonical parser/postfix slots with original allocation ownership.
-pub unsafe extern "C" fn reovim_regex_re2post() -> *mut i32 {
-    unsafe { re2post() }
 }
 pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
     unsafe {
@@ -1522,8 +1467,6 @@ unsafe fn collect_first_bytes(start: *mut State, depth: i32, mask: &mut u128) ->
         false
     }
 }
-
-export!(reovim_nfa_regcomp,nfa_regcomp,(expr:*mut u8,flags:i32)->*mut Prog);
 
 unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut State {
     unsafe {
@@ -1789,7 +1732,6 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
         result
     }
 }
-export!(reovim_post2nfa,post2nfa,(postfix:*mut i32,end:*mut i32,calculate:i32)->*mut State);
 
 unsafe fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
     unsafe {
@@ -2333,4 +2275,3 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
         1
     }
 }
-export!(reovim_nfa_regatom,nfa_regatom,()->i32);

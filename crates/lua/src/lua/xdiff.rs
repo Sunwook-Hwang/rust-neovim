@@ -44,18 +44,6 @@ struct Write {
     buffer: *mut Buffer,
     chunk: usize,
 }
-#[allow(non_snake_case)]
-unsafe fn luaL_buffinit(state: *mut State, buffer: *mut Buffer) {
-    unsafe { crate::ffi::luajit::luaL_buffinit(state.cast(), buffer.cast()) }
-}
-#[allow(non_snake_case)]
-unsafe fn luaL_prepbuffer(buffer: *mut Buffer) -> *mut u8 {
-    unsafe { crate::ffi::luajit::luaL_prepbuffer(buffer.cast()) }
-}
-#[allow(non_snake_case)]
-unsafe fn luaL_pushresult(buffer: *mut Buffer) {
-    unsafe { crate::ffi::luajit::luaL_pushresult(buffer.cast()) }
-}
 /// # Safety
 /// Lua stack contains the output array; coordinates follow the Native diff contract.
 pub unsafe extern "C-unwind" fn reovim_xdiff_push_hunk(
@@ -157,7 +145,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_write(
             let mut total = 0i32;
             while total < segment.size {
                 let copy = ((segment.size - total) as usize).min(chunk);
-                let output = luaL_prepbuffer(buffer);
+                let output = crate::ffi::luajit::luaL_prepbuffer(buffer.cast());
                 if output.is_null() {
                     return -1;
                 }
@@ -477,7 +465,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mu
             };
             match mode {
                 0 => {
-                    luaL_buffinit(state, buffer.cast());
+                    crate::ffi::luajit::luaL_buffinit(state.cast(), buffer.cast());
                     emit.private = ptr::addr_of_mut!(write).cast();
                     emit.out_line = Some(write_callback);
                 }
@@ -508,7 +496,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mu
             lua_concat(state, 2);
             lua_error(state)
         } else if mode == 0 {
-            luaL_pushresult(buffer.cast());
+            crate::ffi::luajit::luaL_pushresult(buffer.cast());
             1
         } else if mode == 2 {
             1

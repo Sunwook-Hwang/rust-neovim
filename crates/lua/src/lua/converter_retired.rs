@@ -1,20 +1,14 @@
 //! Retired `lua/converter.c` (REOVIM_RUST_CORE): its C entry points (`nlua_push_*`,
 //! `nlua_pop_*`, `nlua_init_types`, the keydict converters), its file-scope
-//! `typval_conv_special`, the `reovim_lua_converter_host` table and the four `static`
-//! callbacks the table named now live here. Every scalar host field is the value of the
-//! original C initializer and every pointer names the same object or function (checked by
-//! `tests/render_retired_lua_profile_verify.py`).
-#![allow(dead_code, non_upper_case_globals)]
+//! `typval_conv_special`, and its `static` callbacks live here.
+#![allow(non_upper_case_globals)]
 use super::encode::reovim_lua_push_value;
 use super::*;
 use reovim_base::SyncCell;
 
+pub(super) use crate::message::reovim_internal_error as internal_error;
 pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group as syn_check_group;
 
-// C functions and globals the table and the callbacks name.
-pub(super) unsafe fn internal_error(name: *const u8) {
-    unsafe { crate::message::reovim_internal_error(name) }
-}
 use crate::text::strings_retired::reovim_text_gettext;
 
 /// The leading fields of `nlua_ref_state_t`.
@@ -60,25 +54,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
         );
     }
 }
-
-#[repr(transparent)]
-pub struct Address(*const ());
-unsafe impl Sync for Address {}
-/// The ported `static` callbacks, in the order the verify test expects.
-pub static reovim_lua_converter_native_callbacks: [Address; 4] = [
-    Address(reovim_lua_container_stack_error as *const ()),
-    Address(reovim_lua_nil_reference as *const ()),
-    Address(reovim_lua_empty_dictionary as *const ()),
-    Address(reovim_lua_stack_error as *const ()),
-];
-/// `&typval_conv_special`.
-pub static reovim_lua_converter_native_state: [Address; 1] =
-    [Address(typval_conv_special.get().cast_const().cast())];
-/// The `nlua_ref_state_t` offsets the callbacks read: `nil_ref`, `empty_dict_ref`.
-pub static reovim_lua_converter_native_constants: [usize; 2] = [
-    core::mem::offset_of!(RefState, nil_ref),
-    core::mem::offset_of!(RefState, empty_dict_ref),
-];
 
 // Exported C entry points of the retired file.
 macro_rules! entry {

@@ -973,13 +973,3 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
         }
     }
 }
-/// # Safety
-/// Scan, time limit and output refer to the pinned BT executor state.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_regmatch(
-    scan: *mut u8,
-    time: *const u64,
-    timed_out: *mut i32,
-) -> bool {
-    unsafe { regmatch(scan, time, timed_out) }
-}

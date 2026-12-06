@@ -450,15 +450,6 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_spell_tree_getroom(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
-    room(spin, len, align)
-});
-export!(reovim_spell_tree_getroom_save(spin: *mut c_void, s: *const u8) -> *mut u8 {
-    let size = strlen(s) + 1;
-    let p = room(spin, size, false);
-    ptr::copy_nonoverlapping(s, p, size);
-    p
-});
 export!(reovim_spell_tree_free_blocks(bl: *mut Block) -> () {
     let mut bl = bl;
     while !bl.is_null() {
@@ -466,12 +457,6 @@ export!(reovim_spell_tree_free_blocks(bl: *mut Block) -> () {
         allocation::reovim_xfree(bl.cast());
         bl = next;
     }
-});
-export!(reovim_spell_tree_alloc(spin: *mut c_void) -> *mut Node {
-    room(spin, mem::size_of::<Node>(), true).cast()
-});
-export!(reovim_spell_tree_valid_word(word: *const u8, end: *const u8) -> bool {
-    valid_word(word, end)
 });
 export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i32, region: i32, pfxlist: *const u8, need_affix: bool) -> i32 {
     let len = strlen(word);
@@ -489,19 +474,6 @@ export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i3
     }
     res
 });
-export!(reovim_spell_tree_add_word(spin: *mut c_void, word: *const u8, root: *mut Node, flags: i32, region: i32, affix: i32) -> i32 {
-    add_word(spin, word, root, flags, region, affix)
-});
-export!(reovim_spell_tree_get_node(spin: *mut c_void) -> *mut Node { node_new(spin) });
-export!(reovim_spell_tree_deref_node(spin: *mut c_void, node: *mut Node) -> i32 { deref(spin, node) });
-export!(reovim_spell_tree_free_node(spin: *mut c_void, node: *mut Node) -> () { node_free(spin, node) });
-export!(reovim_spell_tree_compress(spin: *mut c_void, root: *mut Node, name: *const u8) -> () {
-    compress(spin, root, name)
-});
-export!(reovim_spell_tree_node_compress(spin: *mut c_void, node: *mut Node, ht: *mut HashTable, tot: *mut i32) -> i32 {
-    compress_node(spin, node, ht, tot)
-});
-export!(reovim_spell_tree_node_equal(n1: *mut Node, n2: *mut Node) -> bool { equal(n1, n2) });
 /// # Safety
 /// Both arguments point to `fromto_T` records whose first field is a NUL-terminated string.
 pub unsafe extern "C" fn reovim_spell_tree_rep_compare(a: *const c_void, b: *const c_void) -> i32 {

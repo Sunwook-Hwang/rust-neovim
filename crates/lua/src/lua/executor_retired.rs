@@ -1,11 +1,8 @@
-//! Retired `lua/executor.c` (REOVIM_RUST_CORE): its 42 C entry points, `active_lstate`, the
+//! Retired `lua/executor.c` (REOVIM_RUST_CORE): its C entry points, `active_lstate`, the
 //! file-scope state (`global_lstate`, `in_fast_callback`, `in_script`, `require_ref`,
 //! `main_thread`, `expand_result_array`, `reovim_lua_key_recursive`), the generated
-//! `builtin_modules` table, the `static` Lua C functions, luv/event/timer callbacks and host
-//! helpers, and `reovim_lua_runtime_host` now live here. Every scalar host field is the value
-//! of the original C initializer and every pointer names the same object or function (checked
-//! by `tests/lua_retired_executor_verify.py`).
-#![allow(non_upper_case_globals, non_snake_case, dead_code)]
+//! `builtin_modules` table, and luv/event/timer host helpers live here.
+#![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 pub(super) use crate::ffi::libc_ext::exit;
 use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, snprintf, stderr};
@@ -18,7 +15,6 @@ use crate::lua::luv::{
 use crate::runtime_rs::uv::os::ThreadId;
 use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
-use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::mem::size_of;
 use reovim_base::SyncCell;
 
@@ -86,7 +82,6 @@ pub(super) use crate::ui::retired::{ui_add_cb, ui_flush, ui_remove_cb};
 pub(super) use crate::value::expression::evaluator::funcs_retired::find_internal_func;
 
 type TimeCallback = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void);
-type LuaFunction = unsafe extern "C-unwind" fn(*mut State) -> i32;
 
 /// `Event` (event/defs.h): a handler and `EVENT_HANDLER_MAX_ARGC` arguments.
 #[repr(C)]
@@ -178,7 +173,7 @@ pub static active_lstate: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
 pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
 pub(crate) static in_script: SyncCell<bool> = SyncCell::new(false);
 pub(crate) static require_ref: SyncCell<i32> = SyncCell::new(LUA_REFNIL);
-static main_thread: SyncCell<ThreadId> = SyncCell::new(ThreadId::UNRECORDED);
+static main_thread: std::sync::Mutex<ThreadId> = std::sync::Mutex::new(ThreadId::UNRECORDED);
 /// `static garray_T expand_result_array = GA_EMPTY_INIT_VALUE;`
 pub(crate) static expand_result_array: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
@@ -201,144 +196,19 @@ pub(super) fn builtin_modules() -> &'static [Module] {
 }
 
 // Exported entry points (executor.c's non-static functions).
+pub use super::{
+    reovim_lua_call as nlua_call, reovim_lua_ex_lua as ex_lua,
+    reovim_lua_get_empty_dict_ref as nlua_get_empty_dict_ref,
+    reovim_lua_get_nil_ref as nlua_get_nil_ref, reovim_lua_in_fast_event as nlua_in_fast_event,
+    reovim_lua_push_ref as nlua_pushref, reovim_lua_ref_global as nlua_ref_global,
+};
 
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn get_global_lstate() -> *mut State {
-    unsafe { reovim_lua_get_global() }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_error(state: *mut State, message: *const u8) {
-    unsafe { reovim_lua_error(state, message) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
-    unsafe { reovim_lua_pcall(state, nargs, nresults) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_get_nil_ref(state: *mut State) -> i32 {
-    unsafe { reovim_lua_get_nil_ref(state) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_get_empty_dict_ref(state: *mut State) -> i32 {
-    unsafe { reovim_lua_get_empty_dict_ref(state) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_get_global_ref_count() -> i32 {
-    unsafe { reovim_lua_ref_count() }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_init(argv: *mut *mut u8, argc: i32, lua_arg0: i32) {
-    unsafe { reovim_lua_init(argv, argc, lua_arg0) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_run_script(argv: *mut *mut u8, argc: i32, lua_arg0: i32) -> ! {
-    unsafe { reovim_lua_run_script(argv, argc, lua_arg0) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_free_all_mem() {
-    unsafe { reovim_lua_free_all_mem() }
-}
-/// # Safety
-/// As the C function (also the `vim.in_fast_event` Lua function).
-pub unsafe extern "C-unwind" fn nlua_in_fast_event(state: *mut State) -> i32 {
-    unsafe { reovim_lua_in_fast_event(state) }
-}
-/// # Safety
-/// As the C function (also the `vim.call` Lua function).
-pub unsafe extern "C-unwind" fn nlua_call(state: *mut State) -> i32 {
-    unsafe { reovim_lua_call(state) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_ref(
-    state: *mut State,
-    refs: *mut RefState,
-    index: i32,
-) -> i32 {
-    unsafe { reovim_lua_ref(state, refs, index) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_ref_global(state: *mut State, index: i32) -> i32 {
-    unsafe { reovim_lua_ref_global(state, index) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_unref(state: *mut State, refs: *mut RefState, ref_: i32) {
-    unsafe { reovim_lua_unref(state, refs, ref_) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_unref_global(state: *mut State, ref_: i32) {
-    unsafe { reovim_lua_unref_global(state, ref_) }
-}
 /// # Safety
 /// As the C function.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn api_free_luaref(ref_: i32) {
+    // SAFETY: Caller passes a valid Lua registry ref (or LUA_NOREF).
     unsafe { reovim_lua_free_ref(ref_) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_pushref(state: *mut State, ref_: i32) {
-    unsafe { reovim_lua_push_ref(state, ref_) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn api_new_luaref(original: i32) -> i32 {
-    unsafe { reovim_lua_copy_ref(original) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_typval_eval(
-    text: ApiString,
-    arg: *mut Value,
-    result: *mut Value,
-) {
-    unsafe { reovim_lua_typval_eval(text, arg, result) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_typval_call(
-    text: *const u8,
-    length: usize,
-    args: *mut Value,
-    count: i32,
-    result: *mut Value,
-) {
-    unsafe { reovim_lua_typval_call(text, length, args, count, result) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_call_user_expand_func(
-    expansion: *mut c_void,
-    result: *mut Value,
-) {
-    unsafe { reovim_lua_user_expand(expansion, result) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_exec_ga(array: *mut GArray, name: *const u8) {
-    unsafe { reovim_lua_exec_ga(array, name) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn typval_exec_lua_callable(
-    ref_: i32,
-    count: i32,
-    args: *mut Value,
-    result: *mut Value,
-) -> i32 {
-    unsafe { reovim_lua_typval_callable(ref_, count, args, result) }
 }
 /// # Safety
 /// As the C function (`LuaRetMode` is an `int`-sized enum).
@@ -351,166 +221,51 @@ pub unsafe extern "C-unwind" fn nlua_exec(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Forwarded with caller-validated C ABI arguments.
     unsafe { reovim_lua_exec(text, chunkname, args, mode, arena, error) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_ref_is_function(ref_: i32) -> bool {
-    unsafe { reovim_lua_ref_is_function(ref_) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_call_ref(
-    ref_: i32,
-    name: *const u8,
-    args: ApiArray,
-    mode: i32,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_lua_call_ref(ref_, name, args, mode, arena, error) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_call_ref_ctx(
-    fast: bool,
-    ref_: i32,
-    name: *const u8,
-    args: ApiArray,
-    mode: i32,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_lua_call_ref_ctx(fast, ref_, name, args, mode, arena, error) }
 }
 /// # Safety
 /// As the C function.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_is_deferred_safe() -> bool {
+    // SAFETY: Main-thread Lua runtime state is initialized.
     unsafe { reovim_lua_deferred_safe() }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn ex_lua(command: *mut ExCommand) {
-    unsafe { reovim_lua_ex_lua(command) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn ex_luado(command: *mut ExCommand) {
-    unsafe { reovim_lua_ex_luado(command) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn ex_luafile(command: *mut ExCommand) {
-    unsafe { reovim_lua_ex_luafile(command) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_exec_file(path: *const u8) -> bool {
-    unsafe { reovim_lua_exec_file(path) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_expand_pat(expansion: *mut c_void) {
-    unsafe { reovim_lua_expand_pat(expansion) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_expand_get_matches(
-    count: *mut i32,
-    results: *mut *mut *mut u8,
-) -> i32 {
-    unsafe { reovim_lua_expand_get_matches(count, results) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_is_table_from_lua(arg: *const Value) -> bool {
-    unsafe { reovim_lua_is_table(arg) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_register_table_as_callable(arg: *const Value) -> *mut u8 {
-    unsafe { reovim_lua_table_callable(arg) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_execute_on_key(key: i32, typed: *mut u8) -> bool {
-    unsafe { reovim_lua_execute_on_key(key, typed) }
 }
 /// # Safety
 /// As the C function.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_set_sctx(current: *mut ScriptContext) {
+    // SAFETY: Caller provides a valid `ScriptContext` pointer.
     unsafe { reovim_lua_set_sctx(current) }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_do_ucmd(
-    user: *mut c_void,
-    command: *mut ExCommand,
-    preview: bool,
-) -> i32 {
-    unsafe { reovim_lua_do_ucmd(user, command, preview) }
 }
 /// # Safety
 /// As the C function.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8 {
+    // SAFETY: Caller provides a valid Lua ref and arena pointer.
     unsafe { reovim_lua_funcref_str(ref_, arena) }
 }
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_init_defaults() {
-    unsafe { reovim_lua_init_defaults() }
-}
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn nlua_func_exists(name: *const u8) -> bool {
-    unsafe { reovim_lua_func_exists(name) }
-}
 
-// The `static` Lua C functions and callbacks (each was a one-line forward to its
-// `reovim_lua_*` implementation with `&reovim_lua_runtime_host`).
-
-macro_rules! forward {
-    ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty = $target:ident;)*) => {$(
-        pub(super) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $target($($arg),*) }
-        }
-    )*};
-}
-forward! {
-    nlua_luv_error_event(argv: *mut *mut c_void) -> () = reovim_lua_luv_error_event;
-    nlua_fast_cfpcall(state: *mut State, nargs: i32, nresult: i32, flags: i32) -> i32 = reovim_lua_fast_call;
-    nlua_luv_thread_cb_cfpcall(state: *mut State, nargs: i32, nresult: i32, flags: i32) -> i32 = reovim_lua_thread_callback_call;
-    nlua_luv_thread_cfpcall(state: *mut State, nargs: i32, nresult: i32, flags: i32) -> i32 = reovim_lua_thread_call;
-    nlua_luv_thread_cfcpcall(state: *mut State, func: LuaFunction, ud: *mut c_void, flags: i32) -> i32 = reovim_lua_thread_c_call;
-    nlua_thr_api_nvim__get_runtime(state: *mut State) -> i32 = reovim_lua_thread_runtime;
-    nlua_schedule_event(argv: *mut *mut c_void) -> () = reovim_lua_schedule_event;
-    nlua_schedule(state: *mut State) -> i32 = reovim_lua_schedule;
-    dummy_timer_due_cb(timer: *mut c_void, data: *mut c_void) -> () = reovim_lua_timer_due;
-    dummy_timer_close_cb(timer: *mut c_void, data: *mut c_void) -> () = reovim_lua_timer_close;
-    nlua_wait(state: *mut State) -> i32 = reovim_lua_wait;
-    nlua_module_preloader(state: *mut State) -> i32 = reovim_lua_module_preloader;
-    nlua_ui_attach(state: *mut State) -> i32 = reovim_lua_ui_attach;
-    nlua_ui_detach(state: *mut State) -> i32 = reovim_lua_ui_detach;
-    nlua_thread_acquire_vm() -> *mut State = reovim_lua_thread_acquire_vm;
-    nlua_common_free_all_mem(state: *mut State) -> () = reovim_lua_common_free_all_mem;
-    nlua_print_event(argv: *mut *mut c_void) -> () = reovim_lua_print_event;
-    nlua_print(state: *mut State) -> i32 = reovim_lua_print;
-    nlua_require(state: *mut State) -> i32 = reovim_lua_require;
-    nlua_debug(state: *mut State) -> i32 = reovim_lua_debug;
-    nlua_rpcrequest(state: *mut State) -> i32 = reovim_lua_rpcrequest;
-    nlua_rpcnotify(state: *mut State) -> i32 = reovim_lua_rpcnotify;
-    nlua_nil_tostring(state: *mut State) -> i32 = reovim_lua_nil_tostring;
-    nlua_nil_index(state: *mut State) -> i32 = reovim_lua_nil_index;
-    nlua_empty_dict_tostring(state: *mut State) -> i32 = reovim_lua_empty_dict_tostring;
-    nlua_is_thread(state: *mut State) -> i32 = reovim_lua_is_thread;
-    reovim_lua_getenv_callback(state: *mut State) -> i32 = reovim_lua_getenv;
-}
+// Re-exports of `reovim_lua_*` callbacks and Lua C functions under their legacy names.
+pub(super) use super::{
+    reovim_lua_common_free_all_mem as nlua_common_free_all_mem, reovim_lua_debug as nlua_debug,
+    reovim_lua_empty_dict_tostring as nlua_empty_dict_tostring,
+    reovim_lua_fast_call as nlua_fast_cfpcall, reovim_lua_getenv as reovim_lua_getenv_callback,
+    reovim_lua_is_thread as nlua_is_thread, reovim_lua_luv_error_event as nlua_luv_error_event,
+    reovim_lua_module_preloader as nlua_module_preloader, reovim_lua_nil_index as nlua_nil_index,
+    reovim_lua_nil_tostring as nlua_nil_tostring, reovim_lua_print as nlua_print,
+    reovim_lua_print_event as nlua_print_event, reovim_lua_require as nlua_require,
+    reovim_lua_rpcnotify as nlua_rpcnotify, reovim_lua_rpcrequest as nlua_rpcrequest,
+    reovim_lua_schedule as nlua_schedule, reovim_lua_schedule_event as nlua_schedule_event,
+    reovim_lua_thread_acquire_vm as nlua_thread_acquire_vm,
+    reovim_lua_thread_c_call as nlua_luv_thread_cfcpcall,
+    reovim_lua_thread_call as nlua_luv_thread_cfpcall,
+    reovim_lua_thread_callback_call as nlua_luv_thread_cb_cfpcall,
+    reovim_lua_thread_runtime as nlua_thr_api_nvim__get_runtime,
+    reovim_lua_timer_close as dummy_timer_close_cb, reovim_lua_timer_due as dummy_timer_due_cb,
+    reovim_lua_ui_attach as nlua_ui_attach, reovim_lua_ui_detach as nlua_ui_detach,
+    reovim_lua_wait as nlua_wait,
+};
 
 // The ported `static` host helpers.
 
@@ -771,16 +526,17 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_thread(state: *mut State) 
         luv_set_cthread(state, Some(nlua_luv_thread_cfcpcall));
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool {
-    // SAFETY: Startup records the main thread before its ID is queried by Lua workers.
-    unsafe { (*main_thread.get()).same_as(ThreadId::current()) }
+pub(super) fn reovim_lua_main_thread_current() -> bool {
+    main_thread
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .same_as(ThreadId::current())
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_set_thread_callbacks() {
+pub(super) fn reovim_lua_set_thread_callbacks() {
     luv_set_thread_cb(Some(nlua_thread_acquire_vm), Some(nlua_common_free_all_mem));
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_record_main_thread() {
-    // SAFETY: Startup records the main thread before starting Lua workers.
-    unsafe { *main_thread.get() = ThreadId::current() }
+pub(super) fn reovim_lua_record_main_thread() {
+    *main_thread.lock().unwrap_or_else(|e| e.into_inner()) = ThreadId::current();
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_write(text: *const u8) {
     unsafe {
@@ -844,104 +600,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const 
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_format_modifiers(buffer: *mut u8) {
+    // SAFETY: `buffer` is a valid caller-owned output buffer and `cmdmod` is initialized.
     unsafe {
         uc_mods(buffer, (&raw const globals::cmdmod).cast(), false);
     }
 }
-
-#[repr(transparent)]
-pub struct Address(*const ());
-// SAFETY: the addresses name immutable code or statics.
-unsafe impl Sync for Address {}
-
-/// The ported `static` callbacks and Lua C functions, in the order the test names them.
-pub static reovim_lua_native_callbacks: [Address; 63] = [
-    Address(reovim_lua_track_ref as *const ()),
-    Address(reovim_lua_runtime_message as *const ()),
-    Address(reovim_lua_translate as *const ()),
-    Address(reovim_lua_out_of_memory as *const ()),
-    Address(reovim_lua_thread_out_of_memory as *const ()),
-    Address(reovim_lua_queue_error as *const ()),
-    Address(reovim_lua_queue_schedule as *const ()),
-    Address(nlua_module_preloader as *const ()),
-    Address(reovim_lua_stderr_error as *const ()),
-    Address(reovim_lua_timer_init as *const ()),
-    Address(reovim_lua_timer_start as *const ()),
-    Address(reovim_lua_timer_close_service as *const ()),
-    Address(reovim_lua_poll_events as *const ()),
-    Address(reovim_lua_queue_print as *const ()),
-    Address(reovim_lua_display_print as *const ()),
-    Address(reovim_lua_format_print_error as *const ()),
-    Address(nlua_require as *const ()),
-    Address(reovim_lua_require_message as *const ()),
-    Address(reovim_lua_argument_required as *const ()),
-    Address(reovim_lua_format_print_expression as *const ()),
-    Address(reovim_lua_format_function_name as *const ()),
-    Address(reovim_lua_cursor_line as *const ()),
-    Address(nlua_print as *const ()),
-    Address(nlua_debug as *const ()),
-    Address(reovim_lua_getenv_callback as *const ()),
-    Address(nlua_schedule as *const ()),
-    Address(nlua_rpcrequest as *const ()),
-    Address(nlua_rpcnotify as *const ()),
-    Address(nlua_wait as *const ()),
-    Address(nlua_ui_attach as *const ()),
-    Address(nlua_ui_detach as *const ()),
-    Address(nlua_thr_api_nvim__get_runtime as *const ()),
-    Address(nlua_is_thread as *const ()),
-    Address(nlua_nil_tostring as *const ()),
-    Address(nlua_nil_index as *const ()),
-    Address(nlua_empty_dict_tostring as *const ()),
-    Address(reovim_lua_luv_main as *const ()),
-    Address(reovim_lua_luv_thread as *const ()),
-    Address(reovim_lua_main_thread_current as *const ()),
-    Address(reovim_lua_set_thread_callbacks as *const ()),
-    Address(reovim_lua_record_main_thread as *const ()),
-    Address(reovim_lua_stderr_write as *const ()),
-    Address(reovim_lua_finish_ref_tracking as *const ()),
-    Address(reovim_lua_warn_ref_leaks as *const ()),
-    Address(reovim_lua_plain_error as *const ()),
-    Address(reovim_lua_home_path as *const ()),
-    Address(reovim_lua_plain_function_ref as *const ()),
-    Address(reovim_lua_source_function_ref as *const ()),
-    Address(reovim_lua_undo_failure as *const ()),
-    Address(reovim_lua_user_input as *const ()),
-    Address(reovim_lua_command_ui as *const ()),
-    Address(reovim_lua_debug_input_line as *const ()),
-    Address(reovim_lua_format_modifiers as *const ()),
-    // Callbacks the table does not name but the ported helpers install.
-    Address(nlua_luv_error_event as *const ()),
-    Address(nlua_schedule_event as *const ()),
-    Address(nlua_print_event as *const ()),
-    Address(dummy_timer_due_cb as *const ()),
-    Address(dummy_timer_close_cb as *const ()),
-    Address(nlua_fast_cfpcall as *const ()),
-    Address(nlua_luv_thread_cb_cfpcall as *const ()),
-    Address(nlua_luv_thread_cfpcall as *const ()),
-    Address(nlua_luv_thread_cfcpcall as *const ()),
-    Address(nlua_thread_acquire_vm as *const ()),
-];
-/// The file-scope objects the host table points to: `global_lstate`, `in_fast_callback`,
-/// `in_script`, `require_ref`, `expand_result_array`, `reovim_lua_key_recursive`,
-/// `main_thread`, `builtin_modules`.
-pub static reovim_lua_native_state: [Address; 8] = [
-    Address(global_lstate.get().cast_const().cast()),
-    Address(in_fast_callback.get().cast_const().cast()),
-    Address(in_script.get().cast_const().cast()),
-    Address(require_ref.get().cast_const().cast()),
-    Address(expand_result_array.get().cast_const().cast()),
-    Address(reovim_lua_key_recursive.get().cast_const().cast()),
-    Address(main_thread.get().cast_const().cast()),
-    Address((&raw const BUILTIN_MODULES).cast()),
-];
-/// Constants the ported helpers use, in the order the test names them.
-pub static reovim_lua_native_constants: [usize; 6] = [
-    LOOP_UV,
-    LOOP_EVENTS,
-    WIN_CURSOR_LNUM,
-    UI_CMDLINE as usize,
-    size_of::<Event>(),
-    size_of::<PrintMessage>(),
-];
-
-// SAFETY: the table is never written; its pointers name statics and code.

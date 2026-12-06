@@ -957,17 +957,6 @@ pub(super) unsafe fn nfa_regmatch(
         *matched()
     }
 }
-/// # Safety
-/// The borrowed executor state and graph satisfy the original NFA contracts.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_nfa_regmatch(
-    prog: *mut NfaProg,
-    start: *mut State,
-    submatch: *mut Subs,
-    m: *mut Subs,
-) -> i32 {
-    unsafe { nfa_regmatch(prog, start, submatch, m) }
-}
 
 #[cfg(test)]
 mod spare_list_tests {

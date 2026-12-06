@@ -4,39 +4,17 @@ pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
-    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_mb_islower as mb_islower, reovim_upcall_l3_mb_isupper as mb_isupper,
-    reovim_upcall_l3_mb_toupper as mb_toupper, reovim_upcall_l3_ml_get_buf as ml_get_buf,
-    reovim_upcall_l3_os_breakcheck as os_breakcheck,
-    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_regex_arabic_shaping as regex_arabic_shaping,
-    reovim_upcall_l3_regex_bt_error as regex_bt_error,
-    reovim_upcall_l3_regex_called_emsg_ptr as regex_called_emsg_ptr,
-    reovim_upcall_l3_regex_class_error as regex_class_error,
-    reovim_upcall_l3_regex_getdigits as regex_getdigits,
-    reovim_upcall_l3_regex_iemsg as regex_iemsg,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
-    reovim_upcall_l3_regex_is_ident as regex_is_ident,
-    reovim_upcall_l3_regex_isprintc as isprintc_direct,
     reovim_upcall_l3_regex_line_len as regex_line_len,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
-    reovim_upcall_l3_regex_maxmem as regex_maxmem, reovim_upcall_l3_regex_mb_tolower as mb_tolower,
-    reovim_upcall_l3_regex_message_arg as regex_message_arg,
+    reovim_upcall_l3_regex_maxmem as regex_maxmem,
     reovim_upcall_l3_regex_option_engine_ptr as regex_option_engine_ptr,
-    reovim_upcall_l3_regex_p_sel_ptr as regex_p_sel_ptr,
-    reovim_upcall_l3_regex_sub_error as regex_sub_error,
     reovim_upcall_l3_regex_tv_list_alloc as regex_tv_list_alloc,
     reovim_upcall_l3_regex_tv_list_append_string as regex_tv_list_append_string,
-    reovim_upcall_l3_regex_virtual_width as regex_virtual_width,
-    reovim_upcall_l3_regex_visual_active_ptr as regex_visual_active_ptr,
-    reovim_upcall_l3_regex_visual_mode_ptr as regex_visual_mode_ptr,
     reovim_upcall_l3_regex_visual_pos_ptr as regex_visual_pos_ptr,
-    reovim_upcall_l3_regex_word_text as regex_word_text,
     reovim_upcall_l3_sugcmd_msg_puts as msg_puts, reovim_upcall_l3_utf_head_off as utf_head_off,
-    reovim_upcall_l3_utf_iscomposing as iscomposing_legacy_direct,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
 };
@@ -72,16 +50,31 @@ pub use substitute::{reovim_vim_regsub as reovim_vim_regsub_raw, reovim_vim_regs
 pub use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
 use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
-#[inline(always)]
-pub unsafe fn alloc(size: usize) -> *mut c_void {
-    // SAFETY: forwards to `reovim_xmalloc` with process-lifetime allocation host.
-    unsafe { allocation::reovim_xmalloc(size) }
-}
-#[inline(always)]
-pub unsafe fn free(ptr: *mut c_void) {
-    // SAFETY: forwards to `reovim_xfree` with process-lifetime allocation host.
-    unsafe { allocation::reovim_xfree(ptr) }
-}
+pub(crate) use crate::upcalls::reovim_upcall_l3_emsg as message;
+pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
+pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
+pub(crate) use crate::upcalls::reovim_upcall_l3_mb_toupper as case_upper;
+pub(crate) use crate::upcalls::reovim_upcall_l3_ml_get_buf as get_line;
+pub(crate) use crate::upcalls::reovim_upcall_l3_os_breakcheck as poll_breakcheck;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_bt_error as reovim_regex_bt_error;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_class_error as reovim_regex_class_error;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_getdigits as getdigits;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_iemsg as internal_message;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_is_ident as is_ident;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_isprintc as is_print;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_message_arg as message_arg;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_sub_error as reovim_regex_sub_error;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
+pub(crate) use crate::upcalls::reovim_upcall_l3_regex_word_text as word_text;
+pub(crate) use crate::upcalls::reovim_upcall_l3_utf_iscomposing as iscomposing;
+pub(crate) use allocation::reovim_xcalloc as calloc;
+pub use allocation::reovim_xfree as free;
+pub use allocation::reovim_xmalloc as alloc;
+pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
+pub(crate) use boundaries::reovim_regex_word as is_word;
+pub(crate) use garray::reovim_ga_grow as grow;
+
 #[inline(always)]
 pub const fn bt_program_offset() -> usize {
     45
@@ -119,21 +112,6 @@ pub const fn backpos_size() -> i32 {
     16
 }
 #[inline]
-pub unsafe fn calloc(count: usize, size: usize) -> *mut c_void {
-    // SAFETY: forwards to `reovim_xcalloc` with process-lifetime allocation host.
-    unsafe { allocation::reovim_xcalloc(count, size) }
-}
-#[inline]
-pub unsafe fn message(msg: *const u8) {
-    // SAFETY: caller supplies NUL-terminated error message.
-    unsafe { emsg(msg) }
-}
-#[inline]
-pub unsafe fn message_arg(msg: *const u8, arg: *const u8) {
-    // SAFETY: caller supplies NUL-terminated format and argument strings.
-    unsafe { regex_message_arg(msg, arg) }
-}
-#[inline]
 pub unsafe fn switch_message(pat: *const u8) {
     // SAFETY: caller supplies NUL-terminated pattern string.
     unsafe {
@@ -145,11 +123,6 @@ pub unsafe fn switch_message(pat: *const u8) {
         msg_puts(pat);
         verbose_leave();
     }
-}
-#[inline]
-pub unsafe fn internal_message(msg: *const u8) {
-    // SAFETY: caller supplies NUL-terminated internal error message.
-    unsafe { regex_iemsg(msg) }
 }
 #[inline]
 pub unsafe fn fold(c: i32) -> i32 {
@@ -167,51 +140,6 @@ pub unsafe fn strnicmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { text_unicode::reovim_text_utf_compare(a, b, n, n, 1024, utf8proc_decompose_char) }
 }
 #[inline]
-pub unsafe fn get_line(buf: *mut c_void, line: i32) -> *mut u8 {
-    // SAFETY: caller supplies live `buf` and valid 1-based line number.
-    unsafe { ml_get_buf(buf, line) }
-}
-#[inline]
-pub unsafe fn cpo() {
-    // SAFETY: reads global `'cpoptions'` flags.
-    unsafe { boundaries::reovim_regex_cpo_flags() }
-}
-#[inline]
-pub unsafe fn poll_breakcheck() {
-    // SAFETY: polls pending user interrupt.
-    unsafe { os_breakcheck() }
-}
-#[inline]
-pub unsafe fn getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-    // SAFETY: caller supplies valid `pp` pointer to NUL-terminated string.
-    unsafe { regex_getdigits(pp, strict, def) }
-}
-#[inline]
-pub unsafe fn iscomposing(c: i32) -> bool {
-    // SAFETY: pure codepoint classification.
-    unsafe { iscomposing_legacy_direct(c) }
-}
-#[inline]
-pub unsafe fn grow(array: *mut GArray, count: i32) {
-    // SAFETY: caller supplies initialized `GArray`.
-    unsafe { garray::reovim_ga_grow(array, count) }
-}
-#[inline]
-pub unsafe fn is_ident(c: i32) -> bool {
-    // SAFETY: reads global `'isident'` chartab.
-    unsafe { regex_is_ident(c) }
-}
-#[inline]
-pub unsafe fn is_word(c: i32) -> bool {
-    // SAFETY: reads global word character table.
-    unsafe { boundaries::reovim_regex_word(c) }
-}
-#[inline]
-pub unsafe fn word_text(p: *const u8, buf: *const c_void) -> bool {
-    // SAFETY: caller supplies valid UTF-8 pointer `p` and live `buf`.
-    unsafe { regex_word_text(p, buf) }
-}
-#[inline]
 pub unsafe fn recursive_error() {
     // SAFETY: static C string.
     unsafe { message(c"E956: Cannot use pattern recursively".as_ptr().cast()) }
@@ -220,21 +148,6 @@ pub unsafe fn recursive_error() {
 pub unsafe fn sub_too_long() {
     // SAFETY: static C string.
     unsafe { message(c"E1240: Resulting text too long".as_ptr().cast()) }
-}
-#[inline]
-pub unsafe fn is_print(c: i32) -> bool {
-    // SAFETY: pure codepoint classification.
-    unsafe { isprintc_direct(c) }
-}
-#[inline]
-pub unsafe fn is_lower(c: i32) -> bool {
-    // SAFETY: pure codepoint classification.
-    unsafe { mb_islower(c) }
-}
-#[inline]
-pub unsafe fn is_upper(c: i32) -> bool {
-    // SAFETY: pure codepoint classification.
-    unsafe { mb_isupper(c) }
 }
 #[inline]
 pub unsafe fn mark_position(buf: *mut c_void, name: i32, pos: *mut Pos) -> bool {
@@ -248,16 +161,6 @@ pub unsafe fn mark_position(buf: *mut c_void, name: i32, pos: *mut Pos) -> bool 
         *pos = Pos { line, col };
         true
     }
-}
-#[inline]
-pub unsafe fn case_upper(c: i32) -> i32 {
-    // SAFETY: pure codepoint case conversion.
-    unsafe { mb_toupper(c) }
-}
-#[inline]
-pub unsafe fn case_lower(c: i32) -> i32 {
-    // SAFETY: pure codepoint case conversion.
-    unsafe { mb_tolower(c) }
 }
 
 #[repr(C)]
@@ -767,11 +670,17 @@ pub(crate) fn nfa_engine() -> *const c_void {
 pub(crate) fn maxmem() -> *const i64 {
     ptr::null()
 }
-#[inline(always)]
-pub fn got_int() -> *const bool {
-    // SAFETY: returns process-lifetime `got_int` pointer.
-    unsafe { got_int_ptr().cast() }
-}
+pub(crate) use crate::upcalls::reovim_upcall_l3_curbuf_ptr as current_buf;
+pub(crate) use crate::upcalls::reovim_upcall_l3_curwin_ptr as current_win;
+pub use crate::upcalls::reovim_upcall_l3_got_int_ptr as got_int;
+pub use crate::upcalls::reovim_upcall_l3_p_arshape_ptr as arabic_shape;
+pub use crate::upcalls::reovim_upcall_l3_p_tbidi_ptr as terminal_bidi;
+pub use crate::upcalls::reovim_upcall_l3_p_verbose_ptr as verbose;
+pub use crate::upcalls::reovim_upcall_l3_regex_called_emsg_ptr as called_emsg;
+pub use crate::upcalls::reovim_upcall_l3_regex_p_sel_ptr as selection;
+pub use crate::upcalls::reovim_upcall_l3_regex_visual_active_ptr as visual_active;
+pub use crate::upcalls::reovim_upcall_l3_regex_visual_mode_ptr as visual_mode;
+
 #[inline(always)]
 pub fn time_limit() -> *mut *mut u64 {
     NFA_TIME_LIMIT.get()
@@ -781,27 +690,12 @@ pub fn timed_out() -> *mut *mut i32 {
     NFA_TIMED_OUT.get()
 }
 #[inline(always)]
-pub fn arabic_shape() -> *const i32 {
-    // SAFETY: returns process-lifetime `p_arshape` pointer.
-    unsafe { p_arshape_ptr().cast() }
-}
-#[inline(always)]
-pub fn terminal_bidi() -> *const i32 {
-    // SAFETY: returns process-lifetime `p_tbidi` pointer.
-    unsafe { p_tbidi_ptr().cast() }
-}
-#[inline(always)]
 pub fn meta_flags() -> *const u8 {
     META_FLAGS.as_ptr()
 }
 #[inline(always)]
 pub fn breakcheck_count() -> *mut i32 {
     REOVIM_BREAKCHECK_COUNT.get()
-}
-#[inline(always)]
-pub fn current_buf() -> *mut *mut c_void {
-    // SAFETY: returns process-lifetime `curbuf` pointer.
-    unsafe { curbuf_ptr() }
 }
 #[inline(always)]
 pub(crate) fn end_position() -> *mut *mut SaveExpr {
@@ -832,29 +726,9 @@ pub(crate) fn matched() -> *mut i32 {
     REOVIM_NFA_MATCH.get()
 }
 #[inline(always)]
-pub fn current_win() -> *mut *mut c_void {
-    // SAFETY: returns process-lifetime `curwin` pointer.
-    unsafe { curwin_ptr() }
-}
-#[inline(always)]
 pub fn visual_pos() -> *const Position {
     // SAFETY: returns process-lifetime `VIsual` pointer.
     unsafe { regex_visual_pos_ptr().cast() }
-}
-#[inline(always)]
-pub fn visual_active() -> *const bool {
-    // SAFETY: returns process-lifetime `VIsual_active` pointer.
-    unsafe { regex_visual_active_ptr() }
-}
-#[inline(always)]
-pub fn visual_mode() -> *const i32 {
-    // SAFETY: returns process-lifetime `VIsual_mode` pointer.
-    unsafe { regex_visual_mode_ptr() }
-}
-#[inline(always)]
-pub fn selection() -> *const *mut u8 {
-    // SAFETY: returns process-lifetime `p_sel` pointer.
-    unsafe { regex_p_sel_ptr() }
 }
 #[inline(always)]
 pub fn option_engine() -> *mut i64 {
@@ -863,16 +737,6 @@ pub fn option_engine() -> *mut i64 {
 #[inline(always)]
 pub fn compiler_engine() -> *mut i32 {
     REGEXP_ENGINE.get()
-}
-#[inline(always)]
-pub fn called_emsg() -> *const i32 {
-    // SAFETY: returns process-lifetime `called_emsg` pointer.
-    unsafe { regex_called_emsg_ptr() }
-}
-#[inline(always)]
-pub fn verbose() -> *const i64 {
-    // SAFETY: returns process-lifetime `p_verbose` pointer.
-    unsafe { p_verbose_ptr().cast() }
 }
 #[inline(always)]
 pub fn rex_in_use() -> *mut bool {
@@ -2767,8 +2631,8 @@ unsafe fn shape(c: i32, compose: *mut i32, prev: i32, prev_compose: i32, next: i
     if !arabic_ok(c) {
         return c;
     }
-    // SAFETY: `compose` is a valid out-pointer from the caller; `reovim_arabic_enabled` reads global option.
-    let (enabled, compose_val) = unsafe { (reovim_arabic_enabled(), *compose) };
+    // SAFETY: `compose` is a valid out-pointer from the caller; `regex_arabic_shaping` reads global option.
+    let (enabled, compose_val) = unsafe { (regex_arabic_shaping(), *compose) };
     let current_lam = enabled && c == 0x644 && lam_isolated(compose_val) != 0;
     let prev_lam = enabled && prev == 0x644 && lam_isolated(prev_compose) != 0;
     let shaped = if current_lam {
@@ -3157,18 +3021,6 @@ pub unsafe extern "C" fn reovim_skip_regexp_ex(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_reg_getline_common(
-    lnum: i32,
-    flags: i32,
-    line: *mut *mut u8,
-    length: *mut i32,
-) {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { reg_getline_common(lnum, flags, line, length) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
 pub unsafe extern "C" fn reovim_ref_extmatch(em: *mut ExtMatch) -> *mut ExtMatch {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { ref_extmatch(em) }
@@ -3179,41 +3031,6 @@ pub unsafe extern "C" fn reovim_ref_extmatch(em: *mut ExtMatch) -> *mut ExtMatch
 pub unsafe extern "C" fn reovim_unref_extmatch(em: *mut ExtMatch) {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { unref_extmatch(em) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_cstrchr(s: *const u8, c: i32) -> *mut u8 {
-    // SAFETY: caller upholds `cstrchr` pointer contract.
-    unsafe { cstrchr(s, c) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_regnext(p: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { regnext(p) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_nfa_regcomp_start(expr: *mut u8, re_flags: i32) {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { nfa_regcomp_start(expr, re_flags) }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_realloc_post_list() {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { realloc_post_list() }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_nfa_regfree(prog: *mut Prog) {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { nfa_regfree(prog) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
@@ -3609,11 +3426,6 @@ static ARABIC_TABLE: [AChar; 54] = [
         final_form: 0xfbfd,
     },
 ];
-
-unsafe extern "C" fn reovim_arabic_enabled() -> bool {
-    // SAFETY: pure compile-time/host feature query.
-    unsafe { regex_arabic_shaping() }
-}
 
 /// # Safety
 /// Pointers and host state follow the original C function contract.
@@ -4060,35 +3872,6 @@ kernel!(nfa_regexec_nl,(m:*mut Match,input:*mut u8,col:i32,linebreak:bool)->i32,
     (*r).maxcol = 0;
     nfa_regexec_both(input, col, ptr::null_mut(), ptr::null_mut())
 });
-/// # Safety
-/// The C bridge preserves the original multi-line execution contract.
-pub unsafe extern "C" fn reovim_nfa_multi_bridge(
-    m: *mut MultiMatch,
-    win: *mut c_void,
-    buf: *mut c_void,
-    n: i32,
-    col: i32,
-    time: *mut u64,
-    timed: *mut i32,
-) -> i32 {
-    // SAFETY: Caller passes valid regex match, window, buffer, and host pointers.
-    unsafe {
-        init_regexec_multi(m, win, buf, n);
-        nfa_regexec_both(ptr::null_mut(), col, time, timed)
-    }
-}
-
-/// # Safety
-/// Follows the original C regex controller contract.
-pub unsafe extern "C" fn reovim_nfa_regexec_nl(
-    rmp: *mut Match,
-    line: *mut u8,
-    col: i32,
-    line_lbr: bool,
-) -> i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { nfa_regexec_nl(rmp, line, col, line_lbr) }
-}
 #[inline]
 unsafe fn peekchr() -> i32 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
@@ -4975,7 +4758,7 @@ unsafe extern "C" fn nfa_regcomp_entry(expr: *mut u8, re_flags: i32) -> *mut Pro
 }
 unsafe extern "C" fn nfa_regfree_entry(prog: *mut Prog) {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { reovim_nfa_regfree(prog) }
+    unsafe { nfa_regfree(prog) }
 }
 unsafe extern "C" fn nfa_regexec_nl_entry(
     rmp: *mut Match,
@@ -4984,7 +4767,7 @@ unsafe extern "C" fn nfa_regexec_nl_entry(
     line_lbr: bool,
 ) -> i32 {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { reovim_nfa_regexec_nl(rmp, line, col, line_lbr) }
+    unsafe { nfa_regexec_nl(rmp, line, col, line_lbr) }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn nfa_regexec_multi_entry(
@@ -4997,7 +4780,10 @@ unsafe extern "C" fn nfa_regexec_multi_entry(
     timed_out: *mut i32,
 ) -> i32 {
     // SAFETY: Caller passes valid regex match, window, and buffer pointers.
-    unsafe { reovim_nfa_multi_bridge(rmp, win, buf, lnum, col, tm, timed_out) }
+    unsafe {
+        init_regexec_multi(rmp, win, buf, lnum);
+        nfa_regexec_both(ptr::null_mut(), col, tm, timed_out)
+    }
 }
 
 static BT_REGENGINE: SyncCell<RegEngine> = SyncCell::new(RegEngine {
@@ -5185,7 +4971,7 @@ pub unsafe extern "C" fn reovim_regex_line_len(buf: *mut c_void, lnum: i32) -> i
     // SAFETY: caller guarantees live `buf` and valid 1-based `lnum`.
     unsafe { regex_line_len(buf, lnum) }
 }
-pub(crate) unsafe extern "C" fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
+pub(crate) unsafe fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
     // SAFETY: `buf` is a live buffer with chartab at offset 5592; `p` is NUL-terminated.
     unsafe {
         let chartab = buf.cast::<u8>().add(5592).cast::<u64>();
@@ -5214,7 +5000,7 @@ pub unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
     // SAFETY: pure character-table classification via L3 upcall.
     unsafe { regex_is_file(c) }
 }
-unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
+unsafe fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
     // SAFETY: `buf` is a live buffer with chartab at offset 5592.
     unsafe {
         if c < 0 {
@@ -5230,23 +5016,10 @@ unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool 
         let mut bytes = [0u8; 8];
         let n = ch.encode_utf8(&mut bytes).len();
         bytes[n] = 0;
-        regex_word_text(bytes.as_ptr(), buf)
+        word_text(bytes.as_ptr(), buf)
     }
 }
-pub(crate) unsafe extern "C" fn reovim_regex_class_error(c: i64) {
-    // SAFETY: reports invalid character class via L3 upcall.
-    unsafe { regex_class_error(c) }
-}
-pub(crate) unsafe extern "C" fn reovim_regex_virtual_width(
-    win: *mut c_void,
-    line: i32,
-    text: *const u8,
-    col: i32,
-) -> i32 {
-    // SAFETY: caller supplies live `win` and valid `text`.
-    unsafe { regex_virtual_width(win, line, text, col) }
-}
-pub(crate) unsafe extern "C" fn reovim_regex_exec_string(
+pub(crate) unsafe fn reovim_regex_exec_string(
     m: *mut Match,
     s: *const u8,
     col: i32,
@@ -5259,7 +5032,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_exec_string(
     }
 }
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn reovim_regex_exec_multi(
+pub(crate) unsafe fn reovim_regex_exec_multi(
     m: *mut MultiMatch,
     w: *mut c_void,
     b: *mut c_void,
@@ -5274,23 +5047,11 @@ pub(crate) unsafe extern "C" fn reovim_regex_exec_multi(
         ((*engine).regexec_multi)(m, w, b, line, col, t, timeout)
     }
 }
-pub(crate) unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c: i32) {
-    // SAFETY: reports regex compiler/engine error via L3 upcall.
-    unsafe { regex_bt_error(kind, magic, c) }
-}
-pub(crate) unsafe extern "C" fn reovim_regex_sub_error(kind: i32) {
-    // SAFETY: reports regex substitute error via L3 upcall.
-    unsafe { regex_sub_error(kind) }
-}
-pub(crate) unsafe extern "C" fn reovim_regex_sub_evaluate(s: *mut u8) -> *mut u8 {
-    // SAFETY: evaluates substitute expression via Track C L4 upcall.
-    unsafe { crate::upcalls::reovim_upcall_l4e_setting_eval(s, true, false) }
-}
 unsafe extern "C" fn reovim_regex_rem_backslash(p: *const u8) -> bool {
     // SAFETY: caller supplies NUL-terminated string pointer `p`.
     unsafe { *p == b'\\' && *p.add(1) != 0 }
 }
-pub(crate) unsafe extern "C" fn reovim_regex_escape_backslash(s: *mut u8) -> *mut u8 {
+pub(crate) unsafe fn reovim_regex_escape_backslash(s: *mut u8) -> *mut u8 {
     // SAFETY: caller supplies NUL-terminated string `s`.
     unsafe {
         text_unicode::reovim_text_escape(
@@ -5300,7 +5061,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_escape_backslash(s: *mut u8) -> *mu
             false,
             reovim_regex_rem_backslash,
             utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+            *arabic_shape() != 0 && *terminal_bidi() == 0,
             reovim_regex_alloc_u8,
         )
     }

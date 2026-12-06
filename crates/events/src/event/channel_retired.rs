@@ -1,54 +1,25 @@
-//! Retired `channel.c` (`REOVIM_RUST_CORE`): exports `reovim_channel_host` and all 23 non-static
-//! C entry points (`channel_free_all_mem` under `feature = "exitfree"`), owning the file-scope
-//! statics (`did_stdio`, `next_chan_id`) and static host callbacks previously in `channel.c`.
-#![allow(
-    non_upper_case_globals,
-    non_snake_case,
-    clippy::missing_safety_doc,
-    dead_code
-)]
+//! Retired `channel.c` (`REOVIM_RUST_CORE`): owns the file-scope statics (`DID_STDIO`,
+//! `NEXT_CHAN_ID`), OS/message shims, and the `#[no_mangle]` `channel_close` FFI export.
+#![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::{
-    TerminalOptions, reovim_channel_callback_reader_free, reovim_channel_callback_reader_start,
-    reovim_channel_channel_all_info, reovim_channel_channel_alloc, reovim_channel_channel_close,
-    reovim_channel_channel_connect, reovim_channel_channel_create_event,
-    reovim_channel_channel_decref, reovim_channel_channel_from_connection,
-    reovim_channel_channel_from_stdio, reovim_channel_channel_incref, reovim_channel_channel_info,
-    reovim_channel_channel_info_changed, reovim_channel_channel_init,
-    reovim_channel_channel_job_running, reovim_channel_channel_job_start,
-    reovim_channel_channel_reader_callbacks, reovim_channel_channel_send,
-    reovim_channel_channel_teardown, reovim_channel_channel_terminal_alloc,
-    reovim_channel_on_channel_data, reovim_channel_on_job_stderr,
-};
-use crate::upcalls_l4_eval::reovim_upcall_l4e_e_encode_tv2json as retired_encode_tv2json;
 use crate::{
-    allocation::Arena,
     ffi::libc_ext::{dup2, fcntl, freopen, stderr},
-    script::api_object::{ApiArray as Array, ApiDict},
+    runtime_rs::uv::error::UvError,
     startup::globals_retired,
-    value::{Callback, Dict, Value, abi_types::CallbackReader as Reader},
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
 use reovim_base::SyncCell;
 
 pub(super) use crate::event::libuv_proc::retired::{
     pty_proc_close_master, pty_proc_resize, pty_proc_resume, pty_proc_tty_name,
 };
-use crate::runtime_rs::uv::error::UvError;
-pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
-pub use crate::upcalls_l6_grid::{
+pub(super) use crate::filesystem::descriptors::os_write;
+pub(super) use crate::upcalls_l6_grid::{
     reovim_upcall_l6g_terminal_buf as terminal_buf,
+    reovim_upcall_l6g_terminal_close as terminal_close,
     reovim_upcall_l6g_terminal_destroy as terminal_destroy,
 };
-
-pub unsafe fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void {
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(
-            buf,
-            core::mem::transmute::<TerminalOptions, crate::value::abi_types::TerminalOptions>(opts),
-        )
-    }
-}
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server;
 
 const LOGLVL_ERR: i32 = 4;
 pub(super) const LOOP_EVENTS_OFFSET: usize = 1072;
@@ -62,45 +33,32 @@ pub(super) static DID_STDIO: SyncCell<bool> = SyncCell::new(false);
 /// Next free id for a job or rpc channel (`CHAN_STDERR + 1` == 3).
 pub(super) static NEXT_CHAN_ID: SyncCell<u64> = SyncCell::new(3);
 
-// Static callbacks previously defined in `channel.c`.
-
-pub(super) unsafe extern "C" fn reovim_channel_translate(s: *const u8) -> *const u8 {
-    s
-}
-
-pub(super) unsafe extern "C" fn reovim_channel_stderr_redirect() {
+pub(super) unsafe fn stderr_redirect() {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
+    // SAFETY: `/dev/null` and `"w"` are valid NUL-terminated static strings and `stderr` is the libc stream.
     unsafe {
         let _ = freopen(c"/dev/null".as_ptr(), c"w".as_ptr(), stderr);
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_channel_fd_duplicate(fd: i32) -> i32 {
+pub(super) unsafe fn fd_duplicate(fd: i32) -> i32 {
+    // SAFETY: Caller passes a valid open file descriptor (0 or 1).
     unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3i32) }
 }
 
-pub(super) unsafe extern "C" fn reovim_channel_fd_redirect(from: i32, to: i32) -> i32 {
+pub(super) unsafe fn fd_redirect(from: i32, to: i32) -> i32 {
+    // SAFETY: Caller passes valid file descriptors.
     unsafe { dup2(from, to) }
 }
 
-pub(super) unsafe extern "C" fn reovim_channel_console(_op: i32, _arg: isize) -> isize {
+pub(super) fn console_noop(_op: i32, _arg: isize) -> isize {
     0
 }
 
-pub(super) unsafe extern "C" fn reovim_channel_pty_init(
-    out: *mut c_void,
-    loop_: *mut c_void,
-    data: *mut c_void,
-) {
-    // SAFETY: Same contract as the pty `reovim_pty_proc_init`; it lives in reovim-features.
+pub(super) unsafe fn channel_error(kind: i32, name: *const u8, number: u64) {
+    use crate::message::{FormatArg, semsg_fmt};
+    // SAFETY: Format globals are static C strings and `name` is a valid C string when used by `kind` 1 or 2.
     unsafe {
-        crate::upcalls_features::reovim_upcall_feat_pty_proc_init(out, loop_, data);
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8, number: u64) {
-    unsafe {
-        use crate::message::{FormatArg, semsg_fmt};
         match kind {
             0 => {
                 semsg_fmt(
@@ -130,232 +88,24 @@ pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8,
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_channel_log(kind: i32, error: i32) {
-    if kind == 0 {
-        unsafe {
-            let err_s = crate::logging::cstr_lossy(UvError(error).message_ptr());
-            crate::logging::log_fmt(
-                LOGLVL_ERR,
-                ptr::null(),
-                c"reovim_channel_log",
-                123,
-                true,
-                format_args!("Failed to accept connection: {err_s}"),
-            );
-        }
-    }
-}
-
-// `NVIM_LOG_DEBUG` is off in this build.
-pub(super) unsafe extern "C" fn reovim_channel_debug_source() -> *const u8 {
-    ptr::null()
-}
-
-pub(super) unsafe extern "C" fn reovim_channel_log_created(
-    _id: u64,
-    _source: *const u8,
-    _info: *const u8,
-) {
-}
-
-pub(super) unsafe extern "C" fn reovim_channel_json(tv: *mut Value) -> *mut u8 {
-    unsafe { retired_encode_tv2json(tv, ptr::null_mut()) }
-}
-
-pub unsafe extern "C" fn reovim_channel_autocmd(
-    event: i32,
-    pattern: *const u8,
-    fname: *const u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
+pub(super) unsafe fn log_accept_error(error: i32) {
+    // SAFETY: `UvError::message_ptr()` returns a static NUL-terminated string.
     unsafe {
-        crate::autocmd::retired::apply_autocmds(
-            event,
-            pattern.cast_mut(),
-            fname.cast_mut(),
-            force,
-            buf,
-        )
+        let err_s = crate::logging::cstr_lossy(UvError(error).message_ptr());
+        crate::logging::log_fmt(
+            LOGLVL_ERR,
+            ptr::null(),
+            c"reovim_channel_log",
+            123,
+            true,
+            format_args!("Failed to accept connection: {err_s}"),
+        );
     }
-}
-
-pub(super) use crate::filesystem::descriptors::os_write;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server;
-
-pub(super) unsafe extern "C" fn api_free_luaref(luaref: i32) {
-    unsafe { crate::upcalls::reovim_lua_free_ref(luaref) }
-}
-
-// All 23 non-static C entry points of the retired `channel.c`.
-
-pub unsafe extern "C" fn channel_teardown() {
-    unsafe { reovim_channel_channel_teardown() }
-}
-
-#[cfg(feature = "exitfree")]
-pub unsafe extern "C" fn channel_free_all_mem() {
-    unsafe { super::reovim_channel_channel_free_all_mem() }
 }
 
 // Exported for plugin `ffi.cdef` callers (fzf-lua).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn channel_close(id: u64, part: i32, error: *mut *const u8) -> bool {
-    unsafe { reovim_channel_channel_close(id, part, error) }
-}
-
-pub unsafe extern "C" fn channel_init() {
-    unsafe { reovim_channel_channel_init() }
-}
-
-pub unsafe extern "C" fn channel_alloc(kind: i32) -> *mut c_void {
-    unsafe { reovim_channel_channel_alloc(kind) }
-}
-
-pub unsafe extern "C" fn channel_create_event(chan: *mut c_void, ext_source: *const u8) {
-    unsafe { reovim_channel_channel_create_event(chan, ext_source) }
-}
-
-pub unsafe extern "C" fn channel_incref(chan: *mut c_void) {
-    unsafe { reovim_channel_channel_incref(chan) }
-}
-
-pub unsafe extern "C" fn channel_decref(chan: *mut c_void) {
-    unsafe { reovim_channel_channel_decref(chan) }
-}
-
-pub unsafe extern "C" fn callback_reader_free(reader: *mut Reader) {
-    unsafe { reovim_channel_callback_reader_free(reader) }
-}
-
-pub unsafe extern "C" fn callback_reader_start(reader: *mut Reader, kind: *const u8) {
-    unsafe { reovim_channel_callback_reader_start(reader, kind) }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn channel_job_start(
-    argv: *mut *mut u8,
-    exepath: *const u8,
-    on_stdout: Reader,
-    on_stderr: Reader,
-    on_exit: Callback,
-    pty: bool,
-    rpc: bool,
-    overlapped: bool,
-    detach: bool,
-    stdin_mode: i32,
-    cwd: *const u8,
-    pty_width: u16,
-    pty_height: u16,
-    env: *mut Dict,
-    status_out: *mut i64,
-) -> *mut c_void {
-    unsafe {
-        reovim_channel_channel_job_start(
-            argv,
-            exepath,
-            &raw const on_stdout,
-            &raw const on_stderr,
-            on_exit,
-            pty,
-            rpc,
-            overlapped,
-            detach,
-            stdin_mode,
-            cwd,
-            pty_width,
-            pty_height,
-            env,
-            status_out,
-        )
-    }
-}
-
-pub unsafe extern "C" fn channel_connect(
-    tcp: bool,
-    address: *const u8,
-    rpc: bool,
-    on_output: Reader,
-    timeout: i32,
-    error: *mut *const u8,
-) -> u64 {
-    unsafe {
-        // `sizeof(uv_connect_t) == 96` on macOS arm64 / Linux x86_64.
-        let mut request = [0u64; 12];
-        reovim_channel_channel_connect(
-            tcp,
-            address,
-            rpc,
-            &raw const on_output,
-            timeout,
-            error,
-            request.as_mut_ptr().cast(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn channel_from_connection(watcher: *mut c_void) {
-    unsafe { reovim_channel_channel_from_connection(watcher) }
-}
-
-pub unsafe extern "C" fn channel_from_stdio(
-    rpc: bool,
-    on_output: Reader,
-    error: *mut *const u8,
-) -> u64 {
-    unsafe { reovim_channel_channel_from_stdio(rpc, &raw const on_output, error) }
-}
-
-pub unsafe extern "C" fn channel_send(
-    id: u64,
-    data: *mut u8,
-    len: usize,
-    data_owned: bool,
-    error: *mut *const u8,
-) -> usize {
-    unsafe { reovim_channel_channel_send(id, data, len, data_owned, error) }
-}
-
-pub unsafe extern "C" fn on_channel_data(
-    stream: *mut c_void,
-    buf: *const u8,
-    count: usize,
-    data: *mut c_void,
-    eof: bool,
-) -> usize {
-    unsafe { reovim_channel_on_channel_data(stream, buf, count, data, eof) }
-}
-
-pub unsafe extern "C" fn on_job_stderr(
-    stream: *mut c_void,
-    buf: *const u8,
-    count: usize,
-    data: *mut c_void,
-    eof: bool,
-) -> usize {
-    unsafe { reovim_channel_on_job_stderr(stream, buf, count, data, eof) }
-}
-
-pub unsafe extern "C" fn channel_reader_callbacks(chan: *mut c_void, reader: *mut Reader) {
-    unsafe { reovim_channel_channel_reader_callbacks(chan, reader) }
-}
-
-pub unsafe extern "C" fn channel_terminal_alloc(buf: *mut c_void, chan: *mut c_void) {
-    unsafe { reovim_channel_channel_terminal_alloc(buf, chan) }
-}
-
-pub unsafe extern "C" fn channel_info_changed(chan: *mut c_void, new_chan: bool) {
-    unsafe { reovim_channel_channel_info_changed(chan, new_chan) }
-}
-
-pub unsafe extern "C" fn channel_job_running(id: u64) -> bool {
-    unsafe { reovim_channel_channel_job_running(id) }
-}
-
-pub unsafe extern "C" fn channel_info(id: u64, arena: *mut Arena) -> ApiDict {
-    unsafe { reovim_channel_channel_info(id, arena) }
-}
-
-pub unsafe extern "C" fn channel_all_info(arena: *mut Arena) -> Array {
-    unsafe { reovim_channel_channel_all_info(arena) }
+    // SAFETY: Caller obeys the Neovim `channel_close` C ABI.
+    unsafe { super::close(id, part, error) }
 }

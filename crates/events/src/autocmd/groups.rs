@@ -88,7 +88,7 @@ unsafe fn map_delete(id: i32, name: *const u8) {
 pub(super) unsafe fn deleted() -> *mut u8 {
     unsafe {
         if (*GROUP_DELETED).is_null() {
-            *GROUP_DELETED = super::retired::reovim_autocmd_deleted_text();
+            *GROUP_DELETED = c"--Deleted--".as_ptr().cast();
         }
         (*GROUP_DELETED).cast_mut()
     }
@@ -148,7 +148,9 @@ unsafe fn put_name(key: ApiString, value: i32) {
 pub(super) unsafe fn add(text: *const u8) -> i32 {
     unsafe {
         debug_assert!(
-            super::retired::reovim_autocmd_group_compare(text, c"end".as_ptr().cast()) != 0
+            !core::ffi::CStr::from_ptr(text.cast())
+                .to_bytes()
+                .eq_ignore_ascii_case(b"end")
         );
         let mut key = borrowed(text);
         let old = find_key(key);
@@ -301,10 +303,9 @@ unsafe fn exists(input: *const u8) -> bool {
         if event != super::COUNT {
             let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
             let buffer = if !pattern.is_null()
-                && super::retired::reovim_autocmd_group_compare(
-                    pattern,
-                    c"<buffer>".as_ptr().cast(),
-                ) == 0
+                && core::ffi::CStr::from_ptr(pattern.cast())
+                    .to_bytes()
+                    .eq_ignore_ascii_case(b"<buffer>")
             {
                 *super::CURRENT_BUFFER
             } else {

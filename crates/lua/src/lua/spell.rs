@@ -81,25 +81,6 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32
         1
     }
 }
-/// # Safety
-/// Functions is a terminated Native spell registration table.
-pub unsafe extern "C-unwind" fn reovim_lua_spell_open(
-    state: *mut State,
-    functions: *const c_void,
-) -> i32 {
-    unsafe {
-        lua_createtable(state, 0, 0);
-        luaL_register(state, ptr::null(), functions);
-        1
-    }
-}
-
-/// # Safety
-/// Retains Neovim's `nlua_spell_check` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nlua_spell_check(state: *mut State) -> i32 {
-    unsafe { reovim_lua_spell_check(state) }
-}
-
 #[repr(C)]
 struct LuaLReg {
     name: *const core::ffi::c_char,
@@ -112,7 +93,7 @@ unsafe impl Sync for SyncRegs {}
 static SPELL_FUNCTIONS: SyncRegs = SyncRegs([
     LuaLReg {
         name: c"check".as_ptr(),
-        func: Some(entry_nlua_spell_check),
+        func: Some(reovim_lua_spell_check),
     },
     LuaLReg {
         name: ptr::null(),
@@ -123,5 +104,10 @@ static SPELL_FUNCTIONS: SyncRegs = SyncRegs([
 /// # Safety
 /// Retains Neovim's `luaopen_spell` C entry point contract.
 pub unsafe extern "C-unwind" fn entry_luaopen_spell(state: *mut State) -> i32 {
-    unsafe { reovim_lua_spell_open(state, SPELL_FUNCTIONS.0.as_ptr().cast()) }
+    // SAFETY: `state` is a valid LuaJIT state and `SPELL_FUNCTIONS` is a static NUL-terminated luaL_Reg table.
+    unsafe {
+        lua_createtable(state, 0, 0);
+        luaL_register(state, ptr::null(), SPELL_FUNCTIONS.0.as_ptr().cast());
+        1
+    }
 }

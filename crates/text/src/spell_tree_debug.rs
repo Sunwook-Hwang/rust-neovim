@@ -1,5 +1,5 @@
 //! Render the spell builder's word tree when the host enables SPELL_PRINTTREE.
-use crate::{spell_sugtable::reovim_spell_sug_clear_flags, spell_wordtree::Node};
+use crate::{spell_sugtable::clear_flags, spell_wordtree::Node};
 use std::io::Write;
 
 #[repr(C)]
@@ -16,7 +16,7 @@ impl TreeDebug {
         if !root.is_null() {
             // SAFETY: `root` is a valid non-null wordtree root.
             unsafe {
-                reovim_spell_sug_clear_flags(root);
+                clear_flags(root);
                 self.print_node(root, 0, &mut Default::default());
             }
         }

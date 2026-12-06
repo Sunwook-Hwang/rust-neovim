@@ -303,8 +303,3 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
 ) {
     unsafe { add_word(word, len, what, idx, undo) }
 }
-/// # Safety
-/// Initializes `'spellfile'` for the current buffer.
-pub unsafe extern "C-unwind" fn reovim_spell_wordlist_init_spellfile() {
-    unsafe { init_spellfile() }
-}

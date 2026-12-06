@@ -2,9 +2,6 @@
 use super::*;
 use crate::ffi::treesitter::ts_language_abi_version;
 use crate::runtime_rs::uv::os::DynamicLibrary;
-unsafe fn checked_string(state: *mut State, index: i32) -> *const u8 {
-    unsafe { luaL_checklstring(state, index, ptr::null_mut()) }
-}
 unsafe fn copy_error(error: &CStr) {
     unsafe {
         let bytes = error.to_bytes();
@@ -17,9 +14,14 @@ unsafe fn copy_error(error: &CStr) {
 /// # Safety
 /// Borrowed Lua state and Native map services preserve owned language names.
 pub unsafe extern "C-unwind" fn reovim_ts_has_language(state: *mut State) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state; `luaL_checklstring` returns a valid NUL-terminated string.
     unsafe {
-        let name = checked_string(state, 1);
-        lua_pushboolean(state, i32::from(retired::reovim_ts_language_contains(name)));
+        let name = luaL_checklstring(state, 1, ptr::null_mut());
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        lua_pushboolean(
+            state,
+            i32::from(retired::reovim_ts_language_contains(name_bytes)),
+        );
         1
     }
 }
@@ -29,9 +31,11 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_check(
     state: *mut State,
     index: i32,
 ) -> *mut c_void {
+    // SAFETY: `state` is a valid LuaJIT state; `luaL_checklstring` returns a valid NUL-terminated string.
     unsafe {
-        let name = checked_string(state, index);
-        let language = retired::reovim_ts_language_lookup(name);
+        let name = luaL_checklstring(state, index, ptr::null_mut());
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let language = retired::reovim_ts_language_lookup(name_bytes);
         if language.is_null() {
             luaL_error(state, c"no such language: %s".as_ptr().cast(), name);
         }
@@ -101,15 +105,17 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
 /// # Safety
 /// Arguments are borrowed Lua strings; installed parser stays library-owned.
 pub unsafe extern "C-unwind" fn reovim_ts_add_language(state: *mut State, wasm: bool) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state and `luaL_checklstring` returns valid C strings.
     unsafe {
-        let path = checked_string(state, 1);
-        let name = checked_string(state, 2);
+        let path = luaL_checklstring(state, 1, ptr::null_mut());
+        let name = luaL_checklstring(state, 2, ptr::null_mut());
         let symbol = if !wasm && lua_gettop(state) >= 3 && lua_type(state, 3) != NIL {
-            checked_string(state, 3)
+            luaL_checklstring(state, 3, ptr::null_mut())
         } else {
             name
         };
-        if retired::reovim_ts_language_contains(name) {
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        if retired::reovim_ts_language_contains(name_bytes) {
             lua_pushboolean(state, 1);
             return 1;
         }
@@ -134,22 +140,19 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_language(state: *mut State, wasm: 
                 version,
             );
         }
-        retired::reovim_ts_language_insert(retired::xstrdup(name), language.cast_mut());
+        retired::reovim_ts_language_insert(name_bytes, language.cast_mut());
         lua_pushboolean(state, 1);
         1
     }
 }
 /// # Safety
-/// Removal returns the owned Native map key only when the name exists.
+/// Removal drops the owned Rust map key when the name exists.
 pub unsafe extern "C-unwind" fn reovim_ts_remove_language(state: *mut State) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state; `luaL_checklstring` returns a valid NUL-terminated string.
     unsafe {
-        let name = checked_string(state, 1);
-        let present = retired::reovim_ts_language_contains(name);
-        if present {
-            let mut key = ptr::null();
-            retired::reovim_ts_language_remove(name, &mut key);
-            xfree(key.cast_mut().cast());
-        }
+        let name = luaL_checklstring(state, 1, ptr::null_mut());
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let present = retired::reovim_ts_language_remove(name_bytes);
         lua_pushboolean(state, i32::from(present));
         1
     }

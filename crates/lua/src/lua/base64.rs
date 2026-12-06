@@ -14,7 +14,8 @@ unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
         lua_tolstring(state, 1, length)
     }
 }
-unsafe fn reovim_lua_base64_encode(state: *mut State) -> i32 {
+unsafe extern "C-unwind" fn reovim_lua_base64_encode(state: *mut State) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state; `source` validates arg 1 and `encoded` is freed after pushing.
     unsafe {
         let mut length = 0;
         let bytes = source(state, &mut length);
@@ -27,7 +28,8 @@ unsafe fn reovim_lua_base64_encode(state: *mut State) -> i32 {
         1
     }
 }
-unsafe fn reovim_lua_base64_decode(state: *mut State) -> i32 {
+unsafe extern "C-unwind" fn reovim_lua_base64_decode(state: *mut State) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state; `source` validates arg 1 and `decoded` is freed after pushing.
     unsafe {
         let mut length = 0;
         let bytes = source(state, &mut length);
@@ -41,13 +43,6 @@ unsafe fn reovim_lua_base64_decode(state: *mut State) -> i32 {
         1
     }
 }
-unsafe fn reovim_lua_base64_open(state: *mut State, functions: *const c_void) -> i32 {
-    unsafe {
-        lua_createtable(state, 0, 0);
-        luaL_register(state, ptr::null(), functions);
-        1
-    }
-}
 
 #[repr(C)]
 struct LuaLReg {
@@ -58,22 +53,14 @@ struct LuaLReg {
 struct SyncRegs([LuaLReg; 3]);
 unsafe impl Sync for SyncRegs {}
 
-unsafe extern "C-unwind" fn nlua_base64_encode_entry(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_encode(state) }
-}
-
-unsafe extern "C-unwind" fn nlua_base64_decode_entry(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_decode(state) }
-}
-
 static BASE64_FUNCTIONS: SyncRegs = SyncRegs([
     LuaLReg {
         name: c"encode".as_ptr(),
-        func: Some(nlua_base64_encode_entry),
+        func: Some(reovim_lua_base64_encode),
     },
     LuaLReg {
         name: c"decode".as_ptr(),
-        func: Some(nlua_base64_decode_entry),
+        func: Some(reovim_lua_base64_decode),
     },
     LuaLReg {
         name: ptr::null(),
@@ -84,5 +71,10 @@ static BASE64_FUNCTIONS: SyncRegs = SyncRegs([
 /// # Safety
 /// Retains Neovim's `luaopen_base64` C entry point contract.
 pub unsafe extern "C-unwind" fn entry_luaopen_base64(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_open(state, BASE64_FUNCTIONS.0.as_ptr().cast()) }
+    // SAFETY: `state` is a valid LuaJIT state and `BASE64_FUNCTIONS` is a static NUL-terminated luaL_Reg table.
+    unsafe {
+        lua_createtable(state, 0, 0);
+        luaL_register(state, ptr::null(), BASE64_FUNCTIONS.0.as_ptr().cast());
+        1
+    }
 }

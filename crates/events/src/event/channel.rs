@@ -34,18 +34,6 @@ use core::{
     mem, ptr,
 };
 type Channel = *mut c_void;
-#[repr(C)]
-pub struct TerminalOptions {
-    pub data: Channel,
-    pub width: u16,
-    pub height: u16,
-    pub pause: unsafe extern "C" fn(bool, Channel),
-    pub write: unsafe extern "C" fn(*const u8, usize, Channel),
-    pub resize: unsafe extern "C" fn(u16, u16, Channel),
-    pub resume: unsafe extern "C" fn(Channel),
-    pub close: unsafe extern "C" fn(Channel),
-    pub force_crlf: bool,
-}
 const CHANNEL_SIZE: usize = 2008;
 const REFS: usize = 8;
 const EVENTS_OFFSET: usize = 16;
@@ -83,11 +71,11 @@ pub const RPC_OFFSET: usize = 1760;
 pub const TERM: usize = 1848;
 pub const NO_REF: i32 = -2;
 pub(crate) const WINDOWS: bool = cfg!(windows);
-pub(crate) const DEBUG: bool = false;
-pub type Host = u8;
 pub mod channel_hf {
     use super::{super::multiqueue as q, retired};
-    use crate::{maps::Map, startup::globals_retired, value::Callback};
+    #[cfg(feature = "exitfree")]
+    use crate::value::Callback;
+    use crate::{maps::Map, startup::globals_retired};
     use core::ffi::c_void;
     #[inline(always)]
     pub(crate) fn channels() -> *mut Map {
@@ -101,6 +89,7 @@ pub mod channel_hf {
     pub(crate) fn did_stdio() -> *mut bool {
         retired::DID_STDIO.get()
     }
+    #[cfg(feature = "exitfree")]
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut Callback {
         (&raw mut globals_retired::on_print).cast()
@@ -145,9 +134,6 @@ pub mod channel_hf {
             c"Can't send raw data to rpc channel".as_ptr().cast(),
         ]
     }
-}
-pub unsafe fn native_host() -> &'static Host {
-    &0
 }
 fn arena() -> Arena {
     Arena {
@@ -198,10 +184,40 @@ unsafe fn reader(ch: Channel, offset: usize) -> *mut Reader {
 unsafe fn set(r: *mut Reader) -> bool {
     unsafe { (*r).callback.kind != 0 || !(*r).dict.is_null() }
 }
-unsafe fn rpc_state(ch: Channel, _h: &Host) -> *mut rpc::State {
+pub(crate) fn instream_offset(kind: i32) -> Option<usize> {
+    match kind {
+        0 => Some(PROCESS + crate::event::proc_host::INPUT),
+        1 => Some(SOCKET_OFFSET),
+        2 => Some(STDIO_OUT),
+        _ => None,
+    }
+}
+pub(crate) fn is_main_part(part: i32) -> bool {
+    matches!(part, 3 | 4)
+}
+pub(crate) fn stream_kind_name(kind: i32) -> &'static CStr {
+    match kind {
+        0 => c"job",
+        2 => c"stdio",
+        3 => c"stderr",
+        _ => c"socket",
+    }
+}
+pub(crate) fn channel_mode_name(is_rpc: bool, has_term: bool) -> &'static CStr {
+    if is_rpc {
+        c"rpc"
+    } else if has_term {
+        c"terminal"
+    } else {
+        c"bytes"
+    }
+}
+unsafe fn rpc_state(ch: Channel) -> *mut rpc::State {
+    // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `RPC_OFFSET` is in-bounds.
     unsafe { ch.byte_add(RPC_OFFSET).cast() }
 }
-pub unsafe fn find(id: u64, _h: &Host) -> Channel {
+pub(crate) unsafe fn find(id: u64) -> Channel {
+    // SAFETY: `channels` map is initialized on the main thread; `id` is a valid u64 key.
     unsafe {
         let p = maps::reovim_map_ref(
             channel_hf::channels(),
@@ -218,7 +234,8 @@ pub unsafe fn find(id: u64, _h: &Host) -> Channel {
         }
     }
 }
-unsafe fn put(ch: Channel, _h: &Host) {
+unsafe fn put(ch: Channel) {
+    // SAFETY: `ch` is a live `Channel` and `channels` map is initialized on the main thread.
     unsafe {
         let id = read::<u64>(ch, ID);
         let empty: Channel = ptr::null_mut();
@@ -235,7 +252,8 @@ unsafe fn put(ch: Channel, _h: &Host) {
         p.cast::<Channel>().write(ch);
     }
 }
-unsafe fn remove(id: u64, _h: &Host) {
+unsafe fn remove(id: u64) {
+    // SAFETY: `channels` map is initialized on the main thread.
     unsafe {
         let mut key = id;
         let mut old: Channel = ptr::null_mut();
@@ -250,11 +268,8 @@ unsafe fn remove(id: u64, _h: &Host) {
         );
     }
 }
-pub(crate) unsafe fn each(
-    visit: unsafe extern "C" fn(Channel, *mut c_void),
-    data: *mut c_void,
-    _h: &Host,
-) {
+pub(crate) unsafe fn each(visit: unsafe extern "C" fn(Channel, *mut c_void), data: *mut c_void) {
+    // SAFETY: `channels` map values array has `set.hash.keys` live `Channel` entries.
     unsafe {
         let mut i = 0;
         while i < (*channel_hf::channels()).set.hash.keys {
@@ -273,8 +288,8 @@ unsafe fn enqueue(
     callback: unsafe extern "C" fn(*mut *mut c_void),
     ch: Channel,
     arg: *mut c_void,
-    _h: &Host,
 ) {
+    // SAFETY: `events` is a live `MultiQueue` and `callback` expects `(ch, arg)` in `argv[0..2]`.
     unsafe {
         let mut ev = q::Event {
             handler: Some(callback),
@@ -285,7 +300,8 @@ unsafe fn enqueue(
         q::reovim_multiqueue_put_event(events, ev)
     }
 }
-unsafe fn alloc(kind: i32, h: &Host) -> Channel {
+pub(crate) unsafe fn alloc(kind: i32) -> Channel {
+    // SAFETY: Main thread; allocates a zeroed `Channel` of `CHANNEL_SIZE` bytes and registers it.
     unsafe {
         let ch = reovim_xcalloc(1, CHANNEL_SIZE);
         let id = match kind {
@@ -308,31 +324,35 @@ unsafe fn alloc(kind: i32, h: &Host) -> Channel {
         write(ch, EXIT_STATUS, -1i32);
         write(ch, KIND, kind);
         write(ch, DETACH, false);
-        put(ch, h);
+        put(ch);
         ch
     }
 }
-pub(crate) unsafe fn incref(ch: Channel, _h: &Host) {
+pub(crate) unsafe fn incref(ch: Channel) {
+    // SAFETY: `ch` is a live `Channel` pointer.
     unsafe {
         write(ch, REFS, read::<usize>(ch, REFS).wrapping_add(1));
     }
 }
-pub(crate) unsafe fn decref(ch: Channel, h: &Host) {
+pub(crate) unsafe fn decref(ch: Channel) {
+    // SAFETY: `ch` is a live `Channel` pointer; when refs hit 0, deferred free is queued.
     unsafe {
         let refs = read::<usize>(ch, REFS).wrapping_sub(1);
         write(ch, REFS, refs);
         if refs == 0 {
-            enqueue(*channel_hf::events(), free_native, ch, ptr::null_mut(), h);
+            enqueue(*channel_hf::events(), free_event, ch, ptr::null_mut());
         }
     }
 }
-unsafe fn reader_free(r: *mut Reader, _h: &Host) {
+pub(crate) unsafe fn reader_free(r: *mut Reader) {
+    // SAFETY: `r` points to an initialized `CallbackReader`.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*r).callback));
         garray::reovim_ga_clear(ptr::addr_of_mut!((*r).buffer));
     }
 }
-unsafe fn reader_start(r: *mut Reader, name: *const u8, _h: &Host) {
+unsafe fn reader_start(r: *mut Reader, name: *const u8) {
+    // SAFETY: `r` points to a `CallbackReader` and `name` is a static NUL-terminated C string.
     unsafe {
         garray::reovim_ga_init(
             ptr::addr_of_mut!((*r).buffer),
@@ -342,47 +362,51 @@ unsafe fn reader_start(r: *mut Reader, name: *const u8, _h: &Host) {
         (*r).kind = name;
     }
 }
-unsafe fn destroy(ch: Channel, h: &Host) {
+unsafe fn destroy(ch: Channel) {
+    // SAFETY: `ch` is a channel being torn down with zero remaining references.
     unsafe {
         if read::<bool>(ch, IS_RPC) {
-            rpc::reovim_rpc_channel_rpc_free(ch);
+            rpc::free(ch);
         }
         if read::<i32>(ch, KIND) == 0 {
             proc::reovim_event_proc_proc_free(ch.byte_add(PROCESS));
         }
-        reader_free(reader(ch, DATA_READER), h);
-        reader_free(reader(ch, ERR_READER), h);
+        reader_free(reader(ch, DATA_READER));
+        reader_free(reader(ch, ERR_READER));
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ch.byte_add(EXIT_CALLBACK).cast());
         q::reovim_multiqueue_free(read(ch, EVENTS_OFFSET));
         reovim_xfree(ch);
     }
 }
-unsafe fn free_event(argv: *mut *mut c_void, h: &Host) {
+unsafe extern "C" fn free_event(argv: *mut *mut c_void) {
+    // SAFETY: Queued by `decref`/`destroy_early` with `argv[0]` pointing to the `Channel`.
     unsafe {
         let ch = *argv;
-        remove(read(ch, ID), h);
-        destroy(ch, h);
+        remove(read(ch, ID));
+        destroy(ch);
     }
 }
-unsafe fn destroy_early(ch: Channel, h: &Host) {
+unsafe fn destroy_early(ch: Channel) {
+    // SAFETY: `ch` was just allocated by `alloc` on the main thread and failed initialization.
     unsafe {
         *channel_hf::next_id() = (*channel_hf::next_id()).wrapping_sub(1);
         if read::<u64>(ch, ID) != *channel_hf::next_id() {
             std::process::abort()
         }
-        remove(read(ch, ID), h);
+        remove(read(ch, ID));
         write(ch, ID, 0u64);
         let refs = read::<usize>(ch, REFS).wrapping_sub(1);
         write(ch, REFS, refs);
         if refs != 0 {
             std::process::abort()
         }
-        enqueue(*channel_hf::events(), free_native, ch, ptr::null_mut(), h);
+        enqueue(*channel_hf::events(), free_event, ch, ptr::null_mut());
     }
 }
-pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) -> bool {
+pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
+    // SAFETY: Main thread; `error` is either null or a valid out-pointer for a static error string.
     unsafe {
-        let ch = find(id, h);
+        let ch = find(id);
         let mut ignored = ptr::null();
         let err = if error.is_null() { &mut ignored } else { error };
         if ch.is_null() {
@@ -392,10 +416,10 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
             *err = channel_hf::errors()[0];
             return false;
         }
-        let main = matches!(part, 3 | 4);
+        let main = is_main_part(part);
         if main {
             if read::<bool>(ch, IS_RPC) {
-                rpc::reovim_rpc_channel_rpc_close(ch);
+                rpc::close(ch);
             } else if part == 3 {
                 *err = channel_hf::errors()[1];
                 return false;
@@ -453,9 +477,9 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                 if !read::<bool>(ch, ERR_CLOSED) {
                     write(ch, ERR_CLOSED, true);
                     if !*channel_hf::exiting() {
-                        retired::reovim_channel_stderr_redirect();
+                        retired::stderr_redirect();
                     }
-                    decref(ch, h);
+                    decref(ch);
                 }
             }
             4 => {
@@ -464,13 +488,13 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                     return false;
                 }
                 if !read::<*mut c_void>(ch, TERM).is_null() {
-                    retired::api_free_luaref(read(ch, INTERNAL_CB));
+                    crate::upcalls::reovim_lua_free_ref(read(ch, INTERNAL_CB));
                     write(ch, INTERNAL_CB, NO_REF);
                     write(ch, INTERNAL_CLOSED, true);
                     retired::terminal_close(ch.byte_add(TERM).cast(), 0);
                     write(ch, EXIT_STATUS, 0i32);
                 } else {
-                    decref(ch, h);
+                    decref(ch);
                 }
             }
             _ => {}
@@ -478,7 +502,8 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
         true
     }
 }
-unsafe fn teardown(h: &Host) {
+pub(crate) unsafe fn teardown() {
+    // SAFETY: Main thread; closes every registered channel in `channels`.
     unsafe {
         let mut i = 0;
         while i < (*channel_hf::channels()).set.hash.keys {
@@ -487,12 +512,14 @@ unsafe fn teardown(h: &Host) {
                 .cast::<Channel>()
                 .add(i as usize)
                 .read();
-            close(read(ch, ID), 4, ptr::null_mut(), h);
+            close(read(ch, ID), 4, ptr::null_mut());
             i += 1;
         }
     }
 }
-unsafe fn free_all(h: &Host) {
+#[cfg(feature = "exitfree")]
+pub(crate) unsafe fn free_all() {
+    // SAFETY: Runs under `exitfree` shutdown; destroys all remaining channels and frees the map.
     unsafe {
         let mut i = 0;
         while i < (*channel_hf::channels()).set.hash.keys {
@@ -502,7 +529,6 @@ unsafe fn free_all(h: &Host) {
                     .cast::<Channel>()
                     .add(i as usize)
                     .read(),
-                h,
             );
             i += 1;
         }
@@ -510,79 +536,63 @@ unsafe fn free_all(h: &Host) {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(channel_hf::print_callback());
     }
 }
-unsafe fn init(h: &Host) {
+pub(crate) unsafe fn init() {
+    // SAFETY: Editor startup on main thread; allocates stderr channel and initializes RPC subsystem.
     unsafe {
-        alloc(3, h);
-        rpc::reovim_rpc_channel_rpc_init();
+        alloc(3);
+        rpc::init();
     }
 }
-unsafe fn create_event(ch: Channel, source: *const u8, h: &Host) {
+pub(crate) unsafe fn create_event(ch: Channel, _source: *const u8) {
+    // SAFETY: `ch` is a newly created live `Channel`.
     unsafe {
-        if DEBUG {
-            let source = if source.is_null() {
-                retired::reovim_channel_debug_source()
-            } else {
-                source
-            };
-            assert!(read::<u64>(ch, ID) <= i64::MAX as u64);
-            let mut arena = arena();
-            let info = info(read(ch, ID), &mut arena, h);
-            let mut tv = value();
-            reovim_api_object_to_vim_native(dict(info), &mut tv, ptr::null_mut());
-            assert_eq!(tv.kind, 5);
-            let json = retired::reovim_channel_json(&mut tv);
-            retired::reovim_channel_log_created(read(ch, ID), source, json);
-            reovim_xfree(json.cast());
-            reovim_arena_mem_free(reovim_arena_finish(&mut arena));
-        }
-        info_changed(ch, true, h);
+        info_changed(ch, true);
     }
 }
-unsafe fn close_callback(_s: *mut c_void, ch: Channel, h: &Host) {
+unsafe extern "C" fn close_callback(_s: *mut c_void, ch: Channel) {
+    // SAFETY: Stream close callback receives a live `Channel` holding a reference.
     unsafe {
-        decref(ch, h);
+        decref(ch);
     }
 }
-unsafe fn instream(ch: Channel, _h: &Host) -> *mut c_void {
+unsafe fn instream(ch: Channel) -> *mut c_void {
+    // SAFETY: `ch` is a live `Channel` with a valid stream kind (0, 1, or 2).
     unsafe {
-        ch.byte_add(match read::<i32>(ch, KIND) {
-            0 => PROCESS + crate::event::proc_host::INPUT,
-            1 => SOCKET_OFFSET,
-            2 => STDIO_OUT,
-            _ => std::process::abort(),
-        })
+        let offset =
+            instream_offset(read::<i32>(ch, KIND)).unwrap_or_else(|| std::process::abort());
+        ch.byte_add(offset)
     }
 }
-unsafe fn send(
+pub(crate) unsafe fn send(
     id: u64,
     data: *mut u8,
     len: usize,
     owned: bool,
     error: *mut *const u8,
-    h: &Host,
 ) -> usize {
+    // SAFETY: Main thread; `data` has `len` readable bytes (owned via xmalloc if `owned`), `error` is writable.
     unsafe {
-        let ch = find(id, h);
+        let ch = find(id);
         let mut written = 0;
         let mut release = true;
         if ch.is_null() {
-            *error = retired::reovim_channel_translate(channel_hf::errors()[0]);
+            *error = channel_hf::errors()[0];
         } else {
             match read::<i32>(ch, KIND) {
                 3 => {
                     if read::<bool>(ch, ERR_CLOSED) {
-                        *error = retired::reovim_channel_translate(channel_hf::errors()[3]);
+                        *error = channel_hf::errors()[3];
                     } else {
                         written = retired::os_write(2, data, len, false).max(0) as usize;
                     }
                 }
                 4 => {
                     if read::<bool>(ch, IS_RPC) {
-                        *error = retired::reovim_channel_translate(channel_hf::errors()[4]);
+                        *error = channel_hf::errors()[4];
                     } else {
                         let term = read::<*mut c_void>(ch, TERM);
                         if term.is_null() || read::<bool>(ch, INTERNAL_CLOSED) {
-                            *error = retired::reovim_channel_translate(channel_hf::errors()[3]);
+                            *error = channel_hf::errors()[3];
                         } else {
                             reovim_terminal_receive(term, data, len);
                             written = len;
@@ -590,11 +600,11 @@ unsafe fn send(
                     }
                 }
                 _ => {
-                    let input = instream(ch, h);
+                    let input = instream(ch);
                     if read::<bool>(input, super::stream_host::CLOSED) {
-                        *error = retired::reovim_channel_translate(channel_hf::errors()[3]);
+                        *error = channel_hf::errors()[3];
                     } else if read::<bool>(ch, IS_RPC) {
-                        *error = retired::reovim_channel_translate(channel_hf::errors()[4]);
+                        *error = channel_hf::errors()[4];
                     } else {
                         let payload = if owned {
                             data.cast()
@@ -624,7 +634,8 @@ unsafe fn send(
         written
     }
 }
-unsafe fn buffer_list(bytes: *const u8, len: usize, _h: &Host) -> *mut List {
+unsafe fn buffer_list(bytes: *const u8, len: usize) -> *mut List {
+    // SAFETY: `bytes` is valid for `len` bytes when `len > 0`.
     unsafe {
         let list = value::reovim_tv_list_alloc(LIST_LEN);
         value::reovim_tv_list_append_string(list, c"".as_ptr().cast(), 0);
@@ -641,8 +652,8 @@ unsafe fn output(
     count: usize,
     eof: bool,
     r: *mut Reader,
-    h: &Host,
 ) -> usize {
+    // SAFETY: `ch` is a live `Channel`, `r` is its data/err reader, and `bytes` is valid for `count` bytes.
     unsafe {
         let term = read::<*mut c_void>(ch, TERM);
         if !term.is_null() {
@@ -656,81 +667,72 @@ unsafe fn output(
         }
         if set(r) {
             garray::reovim_ga_concat_len(ptr::addr_of_mut!((*r).buffer), bytes, count);
-            schedule(ch, h);
+            schedule(ch);
         }
         count
     }
 }
-unsafe fn data(
+unsafe extern "C" fn data(
     stream: *mut c_void,
     bytes: *const u8,
     count: usize,
     ch: Channel,
     eof: bool,
-    h: &Host,
 ) -> usize {
-    unsafe { output(stream, ch, bytes, count, eof, reader(ch, DATA_READER), h) }
+    // SAFETY: Rstream read callback receives a live `Channel` and `count`-byte buffer.
+    unsafe { output(stream, ch, bytes, count, eof, reader(ch, DATA_READER)) }
 }
-unsafe fn stderr(
+unsafe extern "C" fn stderr(
     stream: *mut c_void,
     bytes: *const u8,
     count: usize,
     ch: Channel,
     eof: bool,
-    h: &Host,
 ) -> usize {
-    unsafe { output(stream, ch, bytes, count, eof, reader(ch, ERR_READER), h) }
+    // SAFETY: Rstream stderr callback receives a live `Channel` and `count`-byte buffer.
+    unsafe { output(stream, ch, bytes, count, eof, reader(ch, ERR_READER)) }
 }
-unsafe fn schedule(ch: Channel, h: &Host) {
+unsafe fn schedule(ch: Channel) {
+    // SAFETY: `ch` is a live `Channel` on the main thread.
     unsafe {
         if !read::<bool>(ch, SCHEDULED) {
             if !read::<bool>(ch, BUSY) {
-                enqueue(
-                    read(ch, EVENTS_OFFSET),
-                    event_native,
-                    ch,
-                    ptr::null_mut(),
-                    h,
-                );
-                incref(ch, h);
+                enqueue(read(ch, EVENTS_OFFSET), event, ch, ptr::null_mut());
+                incref(ch);
             }
             write(ch, SCHEDULED, true);
         }
     }
 }
-unsafe fn event(argv: *mut *mut c_void, h: &Host) {
+unsafe extern "C" fn event(argv: *mut *mut c_void) {
+    // SAFETY: Queued by `schedule` with `argv[0]` pointing to a refcounted `Channel`.
     unsafe {
         let ch = *argv;
         write(ch, BUSY, true);
         write(ch, SCHEDULED, false);
         let status = read::<i32>(ch, EXIT_STATUS);
-        reader_callbacks(ch, reader(ch, DATA_READER), h);
-        reader_callbacks(ch, reader(ch, ERR_READER), h);
+        reader_callbacks(ch, reader(ch, DATA_READER));
+        reader_callbacks(ch, reader(ch, ERR_READER));
         if status > -1 {
-            callback_call(ch, ptr::null_mut(), h);
+            callback_call(ch, ptr::null_mut());
             write(ch, EXIT_STATUS, -1i32);
         }
         write(ch, BUSY, false);
         if read::<bool>(ch, SCHEDULED) {
-            enqueue(
-                read(ch, EVENTS_OFFSET),
-                event_native,
-                ch,
-                ptr::null_mut(),
-                h,
-            );
-            incref(ch, h);
+            enqueue(read(ch, EVENTS_OFFSET), event, ch, ptr::null_mut());
+            incref(ch);
         }
-        decref(ch, h);
+        decref(ch);
     }
 }
-unsafe fn reader_callbacks(ch: Channel, r: *mut Reader, h: &Host) {
+unsafe fn reader_callbacks(ch: Channel, r: *mut Reader) {
+    // SAFETY: `ch` is a live `Channel` and `r` is one of its initialized `CallbackReader`s.
     unsafe {
         if (*r).buffered {
             if (*r).eof {
                 if !(*r).dict.is_null() {
                     if value::reovim_tv_dict_find((*r).dict, (*r).kind, -1).is_null() {
-                        let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize, h);
+                        let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize);
                         value::reovim_tv_dict_add_list(
                             (*r).dict,
                             (*r).kind,
@@ -738,26 +740,27 @@ unsafe fn reader_callbacks(ch: Channel, r: *mut Reader, h: &Host) {
                             list,
                         );
                     } else {
-                        retired::reovim_channel_error(2, (*r).kind, read(ch, ID));
+                        retired::channel_error(2, (*r).kind, read(ch, ID));
                     }
                 } else {
-                    callback_call(ch, r, h);
+                    callback_call(ch, r);
                 }
                 (*r).eof = false;
             }
         } else {
             let eof = (*r).eof;
             if (*r).buffer.len > 0 {
-                callback_call(ch, r, h);
+                callback_call(ch, r);
             }
             if eof {
-                callback_call(ch, r, h);
+                callback_call(ch, r);
                 (*r).eof = false;
             }
         }
     }
 }
-unsafe fn proc_exit(_p: *mut c_void, status: i32, ch: Channel, h: &Host) {
+unsafe extern "C" fn proc_exit(_p: *mut c_void, status: i32, ch: Channel) {
+    // SAFETY: Process exit callback receives a live refcounted `Channel`.
     unsafe {
         if !read::<*mut c_void>(ch, TERM).is_null() {
             retired::terminal_close(ch.byte_add(TERM).cast(), status);
@@ -770,15 +773,16 @@ unsafe fn proc_exit(_p: *mut c_void, status: i32, ch: Channel, h: &Host) {
         }
         let exited = status >= 0;
         if exited && read::<Callback>(ch, EXIT_CALLBACK).kind != 0 {
-            schedule(ch, h);
+            schedule(ch);
         }
         if exited {
             write(ch, EXIT_STATUS, status);
         }
-        decref(ch, h);
+        decref(ch);
     }
 }
-unsafe fn proc_state(_p: *mut c_void, suspended: bool, ch: Channel, _h: &Host) {
+unsafe extern "C" fn proc_state(_p: *mut c_void, suspended: bool, ch: Channel) {
+    // SAFETY: Process state callback receives a live `Channel`.
     unsafe {
         let term = read::<*mut c_void>(ch, TERM);
         if !term.is_null() {
@@ -786,7 +790,8 @@ unsafe fn proc_state(_p: *mut c_void, suspended: bool, ch: Channel, _h: &Host) {
         }
     }
 }
-unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
+unsafe fn callback_call(ch: Channel, r: *mut Reader) {
+    // SAFETY: `ch` is a live `Channel` and `r` is either null (exit callback) or a valid `Reader`.
     unsafe {
         let mut argv = [value(); 4];
         argv[0] = Value {
@@ -798,7 +803,7 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
         };
         let callback;
         if !r.is_null() {
-            let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize, h);
+            let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize);
             (*list).refs += 1;
             argv[1] = Value {
                 kind: 4,
@@ -837,26 +842,28 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
         }
     }
 }
-unsafe fn terminal_alloc(buf: *mut c_void, ch: Channel, h: &Host) {
+pub(crate) unsafe fn terminal_alloc(buf: *mut c_void, ch: Channel) {
+    // SAFETY: `buf` is a valid `buf_T*` and `ch` is a live PTY `Channel`.
     unsafe {
-        let opts = TerminalOptions {
+        let opts = crate::value::abi_types::TerminalOptions {
             data: ch,
             width: read(ch, PTY_WIDTH),
             height: read(ch, PTY_HEIGHT),
-            pause: pause_native,
-            write: write_native,
-            resize: resize_native,
-            resume: resume_native,
-            close: term_close_native,
+            read_pause_cb: term_pause as *const () as *mut c_void,
+            write_cb: term_write as *const () as *mut c_void,
+            resize_cb: term_resize as *const () as *mut c_void,
+            resume_cb: term_resume as *const () as *mut c_void,
+            close_cb: term_close as *const () as *mut c_void,
             force_crlf: false,
         };
         write(buf, BUFFER_CHANNEL, read::<u64>(ch, ID) as i64);
-        incref(ch, h);
-        let term = retired::terminal_alloc(buf, opts);
+        incref(ch);
+        let term = crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(buf, opts);
         write(ch, TERM, term);
     }
 }
-unsafe fn term_pause(pause: bool, ch: Channel, _h: &Host) {
+unsafe extern "C" fn term_pause(pause: bool, ch: Channel) {
+    // SAFETY: Terminal callback receives a live PTY `Channel`.
     unsafe {
         let output = ch.byte_add(PROCESS + crate::event::proc_host::OUT);
         if read::<bool>(output, super::stream_host::CLOSED) {
@@ -869,11 +876,11 @@ unsafe fn term_pause(pause: bool, ch: Channel, _h: &Host) {
         }
     }
 }
-unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, _h: &Host) {
+unsafe extern "C" fn term_write(bytes: *const u8, len: usize, ch: Channel) {
+    // SAFETY: Terminal callback receives `bytes` valid for `len` bytes and a live PTY `Channel`.
     unsafe {
         let input = ch.byte_add(PROCESS + crate::event::proc_host::INPUT);
         if read::<bool>(input, super::stream_host::CLOSED) {
-            retired::reovim_channel_log(1, 0);
             return;
         }
         let data = reovim_xmemdup(bytes.cast(), len);
@@ -881,17 +888,20 @@ unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, _h: &Host) {
         wstream::reovim_event_wstream_wstream_write(input, buf);
     }
 }
-unsafe fn term_resize(width: u16, height: u16, ch: Channel, _h: &Host) {
+unsafe extern "C" fn term_resize(width: u16, height: u16, ch: Channel) {
+    // SAFETY: Terminal callback receives a live PTY `Channel`.
     unsafe {
         retired::pty_proc_resize(ch.byte_add(PROCESS), width, height);
     }
 }
-unsafe fn term_resume(ch: Channel, _h: &Host) {
+unsafe extern "C" fn term_resume(ch: Channel) {
+    // SAFETY: Terminal callback receives a live PTY `Channel`.
     unsafe {
         retired::pty_proc_resume(ch.byte_add(PROCESS));
     }
 }
-unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
+unsafe extern "C" fn term_delayed(argv: *mut *mut c_void) {
+    // SAFETY: Queued by `term_close` with `argv[0]` pointing to a refcounted PTY `Channel`.
     unsafe {
         let ch = *argv;
         let p = ch.byte_add(PROCESS);
@@ -904,76 +914,67 @@ unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
                 stream_host::PENDING_REQS,
             ) != 0
         {
-            enqueue(
-                read(ch, EVENTS_OFFSET),
-                delayed_native,
-                ch,
-                ptr::null_mut(),
-                h,
-            );
+            enqueue(read(ch, EVENTS_OFFSET), term_delayed, ch, ptr::null_mut());
             return;
         }
         if !read::<*mut c_void>(ch, TERM).is_null() {
             retired::terminal_destroy(ch.byte_add(TERM).cast());
         }
-        decref(ch, h);
+        decref(ch);
     }
 }
-unsafe fn term_close(ch: Channel, h: &Host) {
+unsafe extern "C" fn term_close(ch: Channel) {
+    // SAFETY: Terminal callback receives a live PTY `Channel`.
     unsafe {
         proc::reovim_event_proc_proc_stop(ch.byte_add(PROCESS));
-        enqueue(
-            read(ch, EVENTS_OFFSET),
-            delayed_native,
-            ch,
-            ptr::null_mut(),
-            h,
-        );
+        enqueue(read(ch, EVENTS_OFFSET), term_delayed, ch, ptr::null_mut());
     }
 }
-pub(crate) unsafe fn info_changed(ch: Channel, new: bool, h: &Host) {
+pub(crate) unsafe fn info_changed(ch: Channel, new: bool) {
+    // SAFETY: `ch` is a live `Channel` on the main thread.
     unsafe {
         let event = if new { CHAN_OPEN } else { CHAN_INFO };
         if has_event(event) {
-            incref(ch, h);
+            incref(ch);
             enqueue(
                 *channel_hf::events(),
-                info_native,
+                info_event,
                 ch,
                 event as isize as *mut c_void,
-                h,
             );
         }
     }
 }
-unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
+unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
+    // SAFETY: Queued by `info_changed` with `argv[0] = ch` and `argv[1] = event`.
     unsafe {
         let ch = *argv;
         let event = *argv.add(1) as isize as i32;
         let mut saved = mem::MaybeUninit::<SavedEvent>::uninit();
         let v = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
         let mut arena = arena();
-        let info = info(read(ch, ID), &mut arena, h);
+        let info = info(read(ch, ID), &mut arena);
         let mut tv = value();
         reovim_api_object_to_vim_native(dict(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
         value::reovim_tv_dict_add_dict(v, c"info".as_ptr().cast(), 4, tv.data.dict);
         value::reovim_tv_dict_set_keys_readonly(v);
-        retired::reovim_channel_autocmd(
+        crate::autocmd::retired::apply_autocmds(
             event,
-            ptr::null(),
-            ptr::null(),
+            ptr::null_mut(),
+            ptr::null_mut(),
             true,
             *channel_hf::curbuf(),
         );
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(v, saved.as_mut_ptr());
         reovim_arena_mem_free(reovim_arena_finish(&mut arena));
-        decref(ch, h);
+        decref(ch);
     }
 }
-unsafe fn job_running(id: u64, h: &Host) -> bool {
+pub(crate) unsafe fn job_running(id: u64) -> bool {
+    // SAFETY: Main thread; inspects registered channel if present.
     unsafe {
-        let ch = find(id, h);
+        let ch = find(id);
         if ch.is_null() || read::<i32>(ch, KIND) != 0 {
             return false;
         }
@@ -982,6 +983,7 @@ unsafe fn job_running(id: u64, h: &Host) -> bool {
     }
 }
 unsafe fn add(d: *mut ApiDict, key: &CStr, value: Object) {
+    // SAFETY: `d` has spare capacity for one more `ApiPair`.
     unsafe {
         let i = (*d).size;
         (*d).items.add(i).write(ApiPair {
@@ -994,7 +996,8 @@ unsafe fn add(d: *mut ApiDict, key: &CStr, value: Object) {
         (*d).size = i + 1;
     }
 }
-unsafe fn api_array(arena: *mut Arena, size: usize, _h: &Host) -> Array {
+unsafe fn api_array(arena: *mut Arena, size: usize) -> Array {
+    // SAFETY: `arena` is either null or a valid `Arena`.
     unsafe {
         Array {
             size: 0,
@@ -1003,9 +1006,10 @@ unsafe fn api_array(arena: *mut Arena, size: usize, _h: &Host) -> Array {
         }
     }
 }
-unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
+pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
+    // SAFETY: Main thread; `arena` is either null or a valid `Arena`.
     unsafe {
-        let ch = find(id, h);
+        let ch = find(id);
         if ch.is_null() {
             return ApiDict {
                 size: 0,
@@ -1019,112 +1023,107 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
             items: reovim_arena_alloc(arena, 9 * mem::size_of::<ApiPair>(), true).cast(),
         };
         add(&mut d, c"id", number(read::<u64>(ch, ID) as i64));
-        let desc = match read::<i32>(ch, KIND) {
-            0 => {
-                let p = ch.byte_add(PROCESS);
-                if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
-                    let name = retired::pty_proc_tty_name(p);
-                    let value = string(name);
-                    let copied = if value.data.string.size == 0 {
-                        if arena.is_null() {
-                            reovim_xstrdup(c"".as_ptr().cast())
-                        } else {
-                            c"".as_ptr().cast_mut().cast()
-                        }
+        let kind = read::<i32>(ch, KIND);
+        if kind == 0 {
+            let p = ch.byte_add(PROCESS);
+            if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
+                let name = retired::pty_proc_tty_name(p);
+                let value = string(name);
+                let copied = if value.data.string.size == 0 {
+                    if arena.is_null() {
+                        reovim_xstrdup(c"".as_ptr().cast())
                     } else {
-                        reovim_arena_strdup(arena, name)
-                    };
-                    add(&mut d, c"pty", string(copied));
-                }
-                let args = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
-                let mut n = 0;
-                if !args.is_null() {
-                    while !(*args.add(n)).is_null() {
-                        n += 1;
-                    }
-                }
-                let mut a = if args.is_null() {
-                    Array {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
+                        c"".as_ptr().cast_mut().cast()
                     }
                 } else {
-                    api_array(arena, n, h)
+                    reovim_arena_strdup(arena, name)
                 };
-                for i in 0..n {
-                    a.items.add(i).write(string(*args.add(i)));
-                    a.size += 1;
+                add(&mut d, c"pty", string(copied));
+            }
+            let args = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
+            let mut n = 0;
+            if !args.is_null() {
+                while !(*args.add(n)).is_null() {
+                    n += 1;
                 }
-                add(
-                    &mut d,
-                    c"argv",
-                    Object {
-                        kind: 5,
-                        data: ApiData { array: a },
-                    },
-                );
-                c"job"
             }
-            2 => c"stdio",
-            3 => c"stderr",
-            4 => {
-                add(
-                    &mut d,
-                    c"internal",
-                    Object {
-                        kind: 1,
-                        data: ApiData { boolean: true },
-                    },
-                );
-                c"socket"
-            }
-            _ => c"socket",
-        };
-        add(&mut d, c"stream", string(desc.as_ptr().cast()));
-        let mode = if read::<bool>(ch, IS_RPC) {
-            add(&mut d, c"client", dict((*rpc_state(ch, h)).info));
-            c"rpc"
-        } else {
-            let term = read::<*mut c_void>(ch, TERM);
-            if !term.is_null() {
-                // terminal_buf is a pure handle getter; both aliases describe one snapshot.
-                let buffer = retired::terminal_buf(term);
-                add(
-                    &mut d,
-                    c"buf",
-                    Object {
-                        kind: 8,
-                        data: ApiData {
-                            integer: buffer as i64,
-                        },
-                    },
-                );
-                add(
-                    &mut d,
-                    c"buffer",
-                    Object {
-                        kind: 8,
-                        data: ApiData {
-                            integer: buffer as i64,
-                        },
-                    },
-                );
-                add(
-                    &mut d,
-                    c"exitcode",
-                    number(read::<i32>(ch, EXIT_STATUS) as i64),
-                );
-                c"terminal"
+            let mut a = if args.is_null() {
+                Array {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                }
             } else {
-                c"bytes"
+                api_array(arena, n)
+            };
+            for i in 0..n {
+                a.items.add(i).write(string(*args.add(i)));
+                a.size += 1;
             }
+            add(
+                &mut d,
+                c"argv",
+                Object {
+                    kind: 5,
+                    data: ApiData { array: a },
+                },
+            );
+        } else if kind == 4 {
+            add(
+                &mut d,
+                c"internal",
+                Object {
+                    kind: 1,
+                    data: ApiData { boolean: true },
+                },
+            );
+        }
+        let desc = stream_kind_name(kind);
+        add(&mut d, c"stream", string(desc.as_ptr().cast()));
+        let is_rpc = read::<bool>(ch, IS_RPC);
+        let term = if is_rpc {
+            ptr::null_mut()
+        } else {
+            read::<*mut c_void>(ch, TERM)
         };
+        if is_rpc {
+            add(&mut d, c"client", dict((*rpc_state(ch)).info));
+        } else if !term.is_null() {
+            // terminal_buf is a pure handle getter; both aliases describe one snapshot.
+            let buffer = retired::terminal_buf(term);
+            add(
+                &mut d,
+                c"buf",
+                Object {
+                    kind: 8,
+                    data: ApiData {
+                        integer: buffer as i64,
+                    },
+                },
+            );
+            add(
+                &mut d,
+                c"buffer",
+                Object {
+                    kind: 8,
+                    data: ApiData {
+                        integer: buffer as i64,
+                    },
+                },
+            );
+            add(
+                &mut d,
+                c"exitcode",
+                number(read::<i32>(ch, EXIT_STATUS) as i64),
+            );
+        }
+        let mode = channel_mode_name(is_rpc, !term.is_null());
         add(&mut d, c"mode", string(mode.as_ptr().cast()));
         d
     }
 }
-unsafe fn all_info(arena: *mut Arena, h: &Host) -> Array {
+pub(crate) unsafe fn all_info(arena: *mut Arena) -> Array {
+    // SAFETY: Main thread; `arena` is either null or a valid `Arena` and `channels` is initialized.
     unsafe {
         let n = (*channel_hf::channels()).set.hash.size as usize;
         let ids = reovim_arena_alloc(arena, n * mem::size_of::<i64>(), true).cast::<i64>();
@@ -1146,9 +1145,9 @@ unsafe fn all_info(arena: *mut Arena, h: &Host) -> Array {
             core::slice::from_raw_parts_mut(ids, count)
         };
         ordered.sort_unstable();
-        let mut a = api_array(arena, count, h);
+        let mut a = api_array(arena, count);
         for &id in ordered.iter() {
-            a.items.add(a.size).write(dict(info(id as u64, arena, h)));
+            a.items.add(a.size).write(dict(info(id as u64, arena)));
             a.size += 1;
         }
         a
@@ -1156,11 +1155,11 @@ unsafe fn all_info(arena: *mut Arena, h: &Host) -> Array {
 }
 // Process/native platform initialization leaves OS-owned structs with their exact native layout.
 #[allow(clippy::too_many_arguments)] // Native job ABI arguments.
-unsafe fn job_start(
+pub(crate) unsafe fn job_start(
     argv: *mut *mut u8,
     exepath: *const u8,
-    out: *const Reader,
-    err: *const Reader,
+    out: Reader,
+    err: Reader,
     on_exit: Callback,
     pty: bool,
     rpc_mode: bool,
@@ -1172,26 +1171,26 @@ unsafe fn job_start(
     height: u16,
     env: *mut Dict,
     status: *mut i64,
-    h: &Host,
 ) -> Channel {
+    // SAFETY: Caller obeys the Neovim `channel_job_start` C ABI and transfers ownership of `out`/`err`/`on_exit`.
     unsafe {
-        let ch = alloc(0, h);
-        ptr::copy_nonoverlapping(out, reader(ch, DATA_READER), 1);
-        ptr::copy_nonoverlapping(err, reader(ch, ERR_READER), 1);
+        let ch = alloc(0);
+        ptr::copy_nonoverlapping(ptr::addr_of!(out), reader(ch, DATA_READER), 1);
+        ptr::copy_nonoverlapping(ptr::addr_of!(err), reader(ch, ERR_READER), 1);
         write(ch, EXIT_CALLBACK, on_exit);
         let p = ch.byte_add(PROCESS);
         if pty {
             if detach {
-                retired::reovim_channel_error(0, ptr::null(), 0);
+                retired::channel_error(0, ptr::null(), 0);
                 reovim_shell_free_argv(argv);
                 if !env.is_null() {
                     value::reovim_tv_dict_free(env);
                 }
-                destroy_early(ch, h);
+                destroy_early(ch);
                 *status = 0;
                 return ptr::null_mut();
             }
-            retired::reovim_channel_pty_init(p, channel_hf::loop_(), ch);
+            crate::upcalls_features::reovim_upcall_feat_pty_proc_init(p, channel_hf::loop_(), ch);
             if width > 0 {
                 write(ch, PTY_WIDTH, width);
             }
@@ -1206,12 +1205,12 @@ unsafe fn job_start(
         write(
             p,
             proc_host::CB,
-            Some(proc_exit_native as unsafe extern "C" fn(*mut c_void, i32, Channel)),
+            Some(proc_exit as unsafe extern "C" fn(*mut c_void, i32, Channel)),
         );
         write(
             p,
             PROCESS_STATE_CB,
-            Some(proc_state_native as unsafe extern "C" fn(*mut c_void, bool, Channel)),
+            Some(proc_state as unsafe extern "C" fn(*mut c_void, bool, Channel)),
         );
         write(
             p,
@@ -1253,13 +1252,13 @@ unsafe fn job_start(
         let has_in = stdin == 0;
         let result = proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err);
         if result != 0 {
-            retired::reovim_channel_error(1, cmd.cast(), result as i64 as u64);
+            retired::channel_error(1, cmd.cast(), result as i64 as u64);
             reovim_xfree(cmd.cast());
             let env = read::<*mut Dict>(p, PROCESS_ENV);
             if !env.is_null() {
                 value::reovim_tv_dict_free(env);
             }
-            destroy_early(ch, h);
+            destroy_early(ch);
             *status = read::<i32>(p, proc_host::STATUS) as i64;
             return ptr::null_mut();
         }
@@ -1278,21 +1277,21 @@ unsafe fn job_start(
             rstream::reovim_event_rstream_rstream_init(p.byte_add(crate::event::proc_host::OUT));
         }
         if rpc_mode {
-            rpc::reovim_rpc_channel_rpc_start(ch);
+            rpc::start(ch);
         } else if has_out {
-            reader_start(reader(ch, DATA_READER), c"stdout".as_ptr().cast(), h);
+            reader_start(reader(ch, DATA_READER), c"stdout".as_ptr().cast());
             rstream::reovim_event_rstream_rstream_start(
                 p.byte_add(crate::event::proc_host::OUT),
-                Some(data_native),
+                Some(data),
                 ch,
             );
         }
         if has_err {
-            reader_start(reader(ch, ERR_READER), c"stderr".as_ptr().cast(), h);
+            reader_start(reader(ch, ERR_READER), c"stderr".as_ptr().cast());
             rstream::reovim_event_rstream_rstream_init(p.byte_add(crate::event::proc_host::ERR));
             rstream::reovim_event_rstream_rstream_start(
                 p.byte_add(crate::event::proc_host::ERR),
-                Some(stderr_native),
+                Some(stderr),
                 ch,
             );
         }
@@ -1301,7 +1300,7 @@ unsafe fn job_start(
     }
 }
 #[allow(clippy::too_many_arguments)] // Native connect ABI plus its uv request scratch.
-unsafe fn connect(
+pub(crate) unsafe fn connect(
     tcp: bool,
     address: *const u8,
     rpc_mode: bool,
@@ -1309,16 +1308,16 @@ unsafe fn connect(
     timeout: i32,
     error: *mut *const u8,
     req: *mut c_void,
-    h: &Host,
 ) -> u64 {
+    // SAFETY: Caller obeys the Neovim `channel_connect` C ABI with a valid `uv_connect_t` scratch buffer.
     unsafe {
         let ch;
         if !tcp && rpc_mode && server::reovim_server_owns_pipe_address(address) {
-            ch = alloc(4, h);
+            ch = alloc(4);
             write(ch, INTERNAL_CB, NO_REF);
-            rpc::reovim_rpc_channel_rpc_start(ch);
+            rpc::start(ch);
         } else {
-            ch = alloc(1, h);
+            ch = alloc(1);
             let socket = ch.byte_add(SOCKET_OFFSET);
             if !socket::reovim_event_socket_connect(
                 channel_hf::loop_(),
@@ -1329,93 +1328,115 @@ unsafe fn connect(
                 error,
                 req,
             ) {
-                decref(ch, h);
+                decref(ch);
                 return 0;
             }
             write(
                 socket,
                 super::stream_host::INTERNAL_CLOSE_CB,
-                Some(close_native as unsafe extern "C" fn(*mut c_void, Channel)),
+                Some(close_callback as unsafe extern "C" fn(*mut c_void, Channel)),
             );
             write(socket, super::stream_host::INTERNAL_DATA, ch);
             wstream::reovim_event_wstream_wstream_init(socket, 0);
             rstream::reovim_event_rstream_rstream_init(socket);
             if rpc_mode {
-                rpc::reovim_rpc_channel_rpc_start(ch);
+                rpc::start(ch);
             } else {
                 ptr::copy_nonoverlapping(out, reader(ch, DATA_READER), 1);
-                reader_start(reader(ch, DATA_READER), c"data".as_ptr().cast(), h);
-                rstream::reovim_event_rstream_rstream_start(socket, Some(data_native), ch);
+                reader_start(reader(ch, DATA_READER), c"data".as_ptr().cast());
+                rstream::reovim_event_rstream_rstream_start(socket, Some(data), ch);
             }
         }
-        create_event(ch, address, h);
+        create_event(ch, address);
         read(ch, ID)
     }
 }
-unsafe fn from_connection(watcher: *mut c_void, h: &Host) {
+pub(crate) unsafe fn connect_with_stack_req(
+    tcp: bool,
+    address: *const u8,
+    rpc_mode: bool,
+    on_output: Reader,
+    timeout: i32,
+    error: *mut *const u8,
+) -> u64 {
+    // `sizeof(uv_connect_t) == 96` on macOS arm64 / Linux x86_64.
+    let mut request = [0u64; 12];
+    // SAFETY: `request` provides 96-byte 8-byte-aligned scratch storage for `uv_connect_t`.
     unsafe {
-        let ch = alloc(1, h);
+        connect(
+            tcp,
+            address,
+            rpc_mode,
+            &raw const on_output,
+            timeout,
+            error,
+            request.as_mut_ptr().cast(),
+        )
+    }
+}
+pub(crate) unsafe fn from_connection(watcher: *mut c_void) {
+    // SAFETY: `watcher` is a live `SocketWatcher` ready to accept an incoming connection.
+    unsafe {
+        let ch = alloc(1);
         let socket = ch.byte_add(SOCKET_OFFSET);
         let result = socket::reovim_event_socket_socket_watcher_accept(watcher, socket);
         if result != 0 {
-            retired::reovim_channel_log(0, result);
-            destroy_early(ch, h);
+            retired::log_accept_error(result);
+            destroy_early(ch);
             return;
         }
         write(
             socket,
             super::stream_host::INTERNAL_CLOSE_CB,
-            Some(close_native as unsafe extern "C" fn(*mut c_void, Channel)),
+            Some(close_callback as unsafe extern "C" fn(*mut c_void, Channel)),
         );
         write(socket, super::stream_host::INTERNAL_DATA, ch);
         wstream::reovim_event_wstream_wstream_init(socket, 0);
         rstream::reovim_event_rstream_rstream_init(socket);
-        rpc::reovim_rpc_channel_rpc_start(ch);
-        create_event(ch, watcher.byte_add(WATCHER_ADDRESS).cast(), h);
+        rpc::start(ch);
+        create_event(ch, watcher.byte_add(WATCHER_ADDRESS).cast());
     }
 }
-unsafe fn from_stdio(rpc_mode: bool, out: *const Reader, error: *mut *const u8, h: &Host) -> u64 {
+pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64 {
+    // SAFETY: Main thread; `error` is a valid out-pointer and `out` transfers ownership on success.
     unsafe {
         if !*channel_hf::headless() && !*channel_hf::embedded() {
-            *error = retired::reovim_channel_translate(
-                c"can only be opened in headless mode".as_ptr().cast(),
-            );
+            *error = c"can only be opened in headless mode".as_ptr().cast();
             return 0;
         }
         if *channel_hf::did_stdio() {
-            *error = retired::reovim_channel_translate(c"channel was already open".as_ptr().cast());
+            *error = c"channel was already open".as_ptr().cast();
             return 0;
         }
         *channel_hf::did_stdio() = true;
-        let ch = alloc(2, h);
+        let ch = alloc(2);
         let mut input = 0;
         let mut output = 1;
         if WINDOWS {
-            if *channel_hf::embedded() && retired::reovim_channel_console(0, 0) != 0 {
-                input = retired::reovim_channel_fd_duplicate(0);
-                retired::reovim_channel_console(1, input as isize);
-                output = retired::reovim_channel_fd_duplicate(1);
-                retired::reovim_channel_console(1, output as isize);
-                let restart = retired::reovim_channel_console(2, 0) != 0;
+            if *channel_hf::embedded() && retired::console_noop(0, 0) != 0 {
+                input = retired::fd_duplicate(0);
+                retired::console_noop(1, input as isize);
+                output = retired::fd_duplicate(1);
+                retired::console_noop(1, output as isize);
+                let restart = retired::console_noop(2, 0) != 0;
                 if restart {
-                    retired::reovim_channel_console(3, 0);
+                    retired::console_noop(3, 0);
                 }
-                if retired::reovim_channel_console(4, 0) == 0
-                    && (restart || retired::reovim_channel_console(5, 0) == 0)
+                if retired::console_noop(4, 0) == 0 && (restart || retired::console_noop(5, 0) == 0)
                 {
-                    retired::reovim_channel_console(6, 0);
-                    let window = retired::reovim_channel_console(4, 0);
-                    retired::reovim_channel_console(7, window);
+                    retired::console_noop(6, 0);
+                    let window = retired::console_noop(4, 0);
+                    retired::console_noop(7, window);
                 }
-                retired::reovim_channel_console(8, 0);
-                retired::reovim_channel_console(9, 0);
-                retired::reovim_channel_console(10, 0);
+                retired::console_noop(8, 0);
+                retired::console_noop(9, 0);
+                retired::console_noop(10, 0);
             }
         } else if *channel_hf::embedded() {
-            input = retired::reovim_channel_fd_duplicate(0);
-            output = retired::reovim_channel_fd_duplicate(1);
-            retired::reovim_channel_fd_redirect(2, 1);
-            retired::reovim_channel_fd_redirect(2, 0);
+            input = retired::fd_duplicate(0);
+            output = retired::fd_duplicate(1);
+            retired::fd_redirect(2, 1);
+            retired::fd_redirect(2, 0);
         }
         rstream::reovim_event_rstream_rstream_init_fd(
             channel_hf::loop_(),
@@ -1429,198 +1450,16 @@ unsafe fn from_stdio(rpc_mode: bool, out: *const Reader, error: *mut *const u8, 
             0,
         );
         if rpc_mode {
-            rpc::reovim_rpc_channel_rpc_start(ch);
+            rpc::start(ch);
         } else {
-            ptr::copy_nonoverlapping(out, reader(ch, DATA_READER), 1);
-            reader_start(reader(ch, DATA_READER), c"stdin".as_ptr().cast(), h);
-            rstream::reovim_event_rstream_rstream_start(
-                ch.byte_add(STDIO_IN),
-                Some(data_native),
-                ch,
-            );
+            ptr::copy_nonoverlapping(ptr::addr_of!(out), reader(ch, DATA_READER), 1);
+            reader_start(reader(ch, DATA_READER), c"stdin".as_ptr().cast());
+            rstream::reovim_event_rstream_rstream_start(ch.byte_add(STDIO_IN), Some(data), ch);
         }
         read(ch, ID)
     }
 }
-unsafe extern "C" fn free_native(argv: *mut *mut c_void) {
-    unsafe {
-        free_event(argv, native_host());
-    }
-}
-unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
-    unsafe {
-        event(argv, native_host());
-    }
-}
-unsafe extern "C" fn info_native(argv: *mut *mut c_void) {
-    unsafe {
-        info_event(argv, native_host());
-    }
-}
-unsafe extern "C" fn delayed_native(argv: *mut *mut c_void) {
-    unsafe {
-        term_delayed(argv, native_host());
-    }
-}
-unsafe extern "C" fn close_native(s: *mut c_void, ch: Channel) {
-    unsafe {
-        close_callback(s, ch, native_host());
-    }
-}
-unsafe extern "C" fn data_native(
-    s: *mut c_void,
-    b: *const u8,
-    n: usize,
-    ch: Channel,
-    eof: bool,
-) -> usize {
-    unsafe { data(s, b, n, ch, eof, native_host()) }
-}
-unsafe extern "C" fn stderr_native(
-    s: *mut c_void,
-    b: *const u8,
-    n: usize,
-    ch: Channel,
-    eof: bool,
-) -> usize {
-    unsafe { stderr(s, b, n, ch, eof, native_host()) }
-}
-unsafe extern "C" fn proc_exit_native(p: *mut c_void, status: i32, ch: Channel) {
-    unsafe {
-        proc_exit(p, status, ch, native_host());
-    }
-}
-unsafe extern "C" fn proc_state_native(p: *mut c_void, suspended: bool, ch: Channel) {
-    unsafe {
-        proc_state(p, suspended, ch, native_host());
-    }
-}
-unsafe extern "C" fn pause_native(pause: bool, ch: Channel) {
-    unsafe {
-        term_pause(pause, ch, native_host());
-    }
-}
-unsafe extern "C" fn write_native(b: *const u8, n: usize, ch: Channel) {
-    unsafe {
-        term_write(b, n, ch, native_host());
-    }
-}
-unsafe extern "C" fn resize_native(w: u16, ht: u16, ch: Channel) {
-    unsafe {
-        term_resize(w, ht, ch, native_host());
-    }
-}
-unsafe extern "C" fn resume_native(ch: Channel) {
-    unsafe {
-        term_resume(ch, native_host());
-    }
-}
-unsafe extern "C" fn term_close_native(ch: Channel) {
-    unsafe {
-        term_close(ch, native_host());
-    }
-}
 unsafe extern "C" fn free_bytes(p: *mut c_void) {
+    // SAFETY: Wstream buffer callback frees payload allocated by `reovim_xmemdup`/`xmalloc`.
     unsafe { reovim_xfree(p) }
-}
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native channel/stream/value layouts and deferred callback lifetimes match the host.
- #[allow(clippy::too_many_arguments)]
- pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
-}}
-export!(reovim_channel_channel_teardown,teardown,()->());
-export!(reovim_channel_channel_free_all_mem,free_all,()->());
-export!(reovim_channel_channel_close,close,(id:u64,part:i32,error:*mut *const u8)->bool);
-export!(reovim_channel_channel_init,init,()->());
-export!(reovim_channel_channel_alloc,alloc,(kind:i32)->Channel);
-export!(reovim_channel_channel_create_event,create_event,(ch:Channel,source:*const u8)->());
-export!(reovim_channel_channel_incref,incref,(ch:Channel)->());
-export!(reovim_channel_channel_decref,decref,(ch:Channel)->());
-export!(reovim_channel_callback_reader_free,reader_free,(r:*mut Reader)->());
-export!(reovim_channel_callback_reader_start,reader_start,(r:*mut Reader,name:*const u8)->());
-export!(reovim_channel_channel_job_start,job_start,(argv:*mut *mut u8,exepath:*const u8,out:*const Reader,err:*const Reader,on_exit:Callback,pty:bool,rpc_mode:bool,overlapped:bool,detach:bool,stdin:i32,cwd:*const u8,width:u16,height:u16,env:*mut Dict,status:*mut i64)->Channel);
-export!(reovim_channel_channel_connect,connect,(tcp:bool,address:*const u8,rpc_mode:bool,out:*const Reader,timeout:i32,error:*mut *const u8,req:*mut c_void)->u64);
-export!(reovim_channel_channel_from_connection,from_connection,(watcher:*mut c_void)->());
-export!(reovim_channel_channel_from_stdio,from_stdio,(rpc_mode:bool,out:*const Reader,error:*mut *const u8)->u64);
-export!(reovim_channel_channel_send,send,(id:u64,data:*mut u8,len:usize,owned:bool,error:*mut *const u8)->usize);
-export!(reovim_channel_on_channel_data,data,(s:*mut c_void,bytes:*const u8,n:usize,ch:Channel,eof:bool)->usize);
-export!(reovim_channel_on_job_stderr,stderr,(s:*mut c_void,bytes:*const u8,n:usize,ch:Channel,eof:bool)->usize);
-export!(reovim_channel_channel_reader_callbacks,reader_callbacks,(ch:Channel,r:*mut Reader)->());
-export!(reovim_channel_channel_terminal_alloc,terminal_alloc,(buf:*mut c_void,ch:Channel)->());
-export!(reovim_channel_channel_info_changed,info_changed,(ch:Channel,new:bool)->());
-export!(reovim_channel_channel_job_running,job_running,(id:u64)->bool);
-export!(reovim_channel_channel_info,info,(id:u64,arena:*mut Arena)->ApiDict);
-export!(reovim_channel_channel_all_info,all_info,(arena:*mut Arena)->Array);
-
-// Existing Rust consumers receive these Rust function pointers directly. The C ABI
-// signatures stay unchanged; all state access still uses the canonical Native host.
-macro_rules! native_export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native arguments/layout and deferred callbacks obey the statically registered channel host.
-pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe{$kernel($($arg,)*native_host())}}
-}}
-native_export!(reovim_channel_find_native,find,(id:u64)->Channel);
-native_export!(reovim_channel_incref_native,incref,(ch:Channel)->());
-native_export!(reovim_channel_decref_native,decref,(ch:Channel)->());
-native_export!(reovim_channel_close_native,close,(id:u64,part:i32,error:*mut *const u8)->bool);
-native_export!(reovim_channel_info_changed_native,info_changed,(ch:Channel,new:bool)->());
-native_export!(reovim_channel_each_native,each,(visit:unsafe extern "C" fn(Channel,*mut c_void),data:*mut c_void)->());
-native_export!(reovim_channel_from_connection_native,from_connection,(watcher:*mut c_void)->());
-native_export!(reovim_channel_reader_free_native,reader_free,(r:*mut Reader)->());
-native_export!(reovim_channel_create_event_native,create_event,(ch:Channel,source:*const u8)->());
-native_export!(reovim_channel_terminal_alloc_native,terminal_alloc,(buf:*mut c_void,ch:Channel)->());
-native_export!(reovim_channel_job_running_native,job_running,(id:u64)->bool);
-native_export!(reovim_channel_send_native,send,(id:u64,data:*mut u8,len:usize,owned:bool,error:*mut *const u8)->usize);
-native_export!(reovim_channel_info_native,info,(id:u64,arena:*mut Arena)->ApiDict);
-native_export!(reovim_channel_all_info_native,all_info,(arena:*mut Arena)->Array);
-/// # Safety
-/// By-value callback readers move their owned callback/buffer references into the new channel.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_channel_job_start_native(
-    argv: *mut *mut u8,
-    exepath: *const u8,
-    out: Reader,
-    err: Reader,
-    on_exit: Callback,
-    pty: bool,
-    rpc_mode: bool,
-    overlapped: bool,
-    detach: bool,
-    stdin: i32,
-    cwd: *const u8,
-    width: u16,
-    height: u16,
-    env: *mut Dict,
-    status: *mut i64,
-) -> Channel {
-    unsafe {
-        job_start(
-            argv,
-            exepath,
-            ptr::addr_of!(out),
-            ptr::addr_of!(err),
-            on_exit,
-            pty,
-            rpc_mode,
-            overlapped,
-            detach,
-            stdin,
-            cwd,
-            width,
-            height,
-            env,
-            status,
-            native_host(),
-        )
-    }
-}
-/// # Safety
-/// The by-value callback reader transfers its owned references only on successful creation.
-pub unsafe extern "C" fn reovim_channel_from_stdio_native(
-    rpc_mode: bool,
-    out: Reader,
-    error: *mut *const u8,
-) -> u64 {
-    unsafe { from_stdio(rpc_mode, ptr::addr_of!(out), error, native_host()) }
 }

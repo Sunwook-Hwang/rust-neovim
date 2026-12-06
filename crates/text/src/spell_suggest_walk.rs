@@ -1561,46 +1561,20 @@ pub unsafe fn walk(
     soundfold: bool,
     profiled: bool,
 ) {
-    unsafe {
-        if profiled {
-            reovim_spell_sugwalk_profiled(su, lp, fword, soundfold);
+    if profiled {
+        let mut profile = SuggestProfile::new();
+        // SAFETY: caller upholds `su`, `lp`, and `fword` pointer invariants.
+        unsafe { trie_walk(su, lp, fword, soundfold, |state| profile.store(state)) };
+        // Losing optional diagnostic output must not interrupt spelling suggestions.
+        let _ = profile.report(if soundfold {
+            "soundalike"
         } else {
-            reovim_spell_sugwalk(su, lp, fword, soundfold);
-        }
-    }
-}
-
-/// # Safety
-/// `su` is the live suggestion search record, `lp` a language of the current window and
-/// `fword` a writable NUL-terminated buffer of MAXWLEN bytes.
-pub unsafe extern "C-unwind" fn reovim_spell_sugwalk(
-    su: *mut SugInfo,
-    lp: *mut LangP,
-    fword: *mut u8,
-    soundfold: bool,
-) {
-    unsafe { trie_walk(su, lp, fword, soundfold, |_| {}) }
-}
-
-/// Instrument the same state transitions as SUGGEST_PROFILE in the native walk.
-/// The ordinary walk specializes its callback to a no-op.
-///
-/// # Safety
-/// The pointers must satisfy the same requirements as [`reovim_spell_sugwalk`].
-pub unsafe extern "C-unwind" fn reovim_spell_sugwalk_profiled(
-    su: *mut SugInfo,
-    lp: *mut LangP,
-    fword: *mut u8,
-    soundfold: bool,
-) {
-    let mut profile = SuggestProfile::new();
-    unsafe { trie_walk(su, lp, fword, soundfold, |state| profile.store(state)) };
-    // Losing optional diagnostic output must not interrupt spelling suggestions.
-    let _ = profile.report(if soundfold {
-        "soundalike"
+            "try_change"
+        });
     } else {
-        "try_change"
-    });
+        // SAFETY: caller upholds `su`, `lp`, and `fword` pointer invariants.
+        unsafe { trie_walk(su, lp, fword, soundfold, |_| {}) };
+    }
 }
 
 struct SuggestProfile {

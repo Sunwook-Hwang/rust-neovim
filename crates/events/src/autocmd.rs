@@ -1,6 +1,10 @@
 //! Autocommand metadata and bounded argument parsing retain Native event identities.
+use crate::ffi::libc_ext::snprintf;
 use crate::script::api_object::ApiString;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    fmt::Write,
+};
 #[repr(C)]
 pub struct EventName {
     pub length: usize,
@@ -18,188 +22,222 @@ pub mod registration;
 pub mod registry;
 pub mod retired;
 pub mod triggers;
-use crate::ffi::libc_ext::{atoi, snprintf, strncmp as compare_native};
 
-pub unsafe fn apply_autocmds(
-    event: i32,
-    fname: *const u8,
-    fname_io: *const u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    unsafe {
-        dispatch::reovim_autocmd_apply(event, fname.cast_mut(), fname_io.cast_mut(), force, buf)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn apply_autocmds_group(
-    event: i32,
-    fname: *const u8,
-    fname_io: *const u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut crate::script::api_object::ApiObject,
-) -> bool {
-    unsafe {
-        dispatch::apply_group(
-            event,
-            fname.cast_mut(),
-            fname_io.cast_mut(),
-            force,
-            group,
-            buf,
-            eap,
-            data.cast(),
-        )
-    }
-}
-
-pub unsafe fn block_autocmds() {
-    unsafe { dispatch::reovim_autocmd_block() }
-}
-
-pub unsafe fn unblock_autocmds() {
-    unsafe { dispatch::reovim_autocmd_unblock() }
-}
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn strncmp(a: *const u8, b: *const u8, size: usize) -> i32 {
-    unsafe { compare_native(a.cast(), b.cast(), size) }
-}
+
 unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
+    // SAFETY: Caller guarantees `object` is a valid C struct with a `T` field at `offset`.
     unsafe { object.byte_add(offset).cast() }
 }
-unsafe fn lookup(source: *const u8, size: usize) -> i32 {
-    unsafe {
-        let (lo, hi) = bucket(source, size);
-        for i in lo..hi {
-            let entry = &*NAMES.add(*INDICES.add(i) as usize);
-            let mut equal = true;
-            for j in 0..size {
-                if !(*source.add(j)).eq_ignore_ascii_case(&*entry.name.add(j)) {
-                    equal = false;
-                    break;
-                }
-            }
-            if equal {
-                return entry.event.abs();
-            }
+
+/// Pure Safe Rust lookup of an autocmd event name (ASCII case-insensitive).
+/// Returns the canonical event number (`0..COUNT`), or `COUNT` if unknown.
+pub(crate) fn lookup_event(source: &[u8]) -> i32 {
+    let (lo, hi) = bucket(source);
+    for &idx in &retired::EVENT_HASH[lo..hi] {
+        let idx = idx as usize;
+        if source.eq_ignore_ascii_case(retired::event_name_bytes(idx)) {
+            return retired::EVENT_NAMES[idx].event.abs();
         }
-        COUNT
     }
+    COUNT
 }
-unsafe fn parse(source: *const u8, end: *mut *mut u8) -> i32 {
-    unsafe {
-        let mut p = source;
-        while *p != 0 && !white(*p) && *p != b',' && *p != b'|' {
-            p = p.add(1);
-        }
-        let event = lookup(source, p.offset_from(source) as usize);
-        if *p == b',' {
-            p = p.add(1);
-        }
-        end.write(p.cast_mut());
-        event
-    }
+
+/// Pure Safe Rust parser for a single event name from a comma/whitespace/bar-delimited list.
+/// Returns `(event_nr, bytes_consumed)` where `bytes_consumed` skips a single trailing `,`.
+pub(crate) fn parse_event(input: &[u8]) -> (i32, usize) {
+    let end = input
+        .iter()
+        .position(|&b| white(b) || b == b',' || b == b'|')
+        .unwrap_or(input.len());
+    let event = lookup_event(&input[..end]);
+    let next = if input.get(end) == Some(&b',') {
+        end + 1
+    } else {
+        end
+    };
+    (event, next)
 }
-unsafe fn ignored(event: i32, mut input: *mut u8) -> bool {
-    unsafe {
-        let mut result = false;
-        while *input != 0 {
-            let unignore = *input == b'-';
-            input = input.add(unignore as usize);
-            if retired::reovim_autocmd_compare_case(input, c"all".as_ptr().cast(), 3) == 0
-                && (*input.add(3) == 0 || *input.add(3) == b',')
-            {
-                result = input == *IGNORED || (*NAMES.add(event as usize)).event <= 0;
-                input = input.add(3 + usize::from(*input.add(3) == b','));
-            } else if parse(input, &mut input) == event {
+
+/// Pure Safe Rust evaluation of `'eventignore'` / `'eventignorewin'` for a given event.
+pub(crate) fn is_event_ignored(event: i32, input: &[u8], is_global: bool) -> bool {
+    let mut result = false;
+    let mut pos = 0;
+    while pos < input.len() {
+        let unignore = input[pos] == b'-';
+        if unignore {
+            pos += 1;
+        }
+        let rest = &input[pos..];
+        if rest.len() >= 3
+            && rest[..3].eq_ignore_ascii_case(b"all")
+            && matches!(rest.get(3), None | Some(b','))
+        {
+            result = (is_global && pos == 0) || retired::EVENT_NAMES[event as usize].event <= 0;
+            pos += 3 + usize::from(rest.get(3) == Some(&b','));
+        } else {
+            let (parsed, adv) = parse_event(rest);
+            pos += adv;
+            if parsed == event {
                 if unignore {
                     return false;
                 }
                 result = true;
             }
         }
-        result
     }
+    result
 }
-unsafe fn check(mut input: *mut u8) -> i32 {
-    unsafe {
-        let local = input != *IGNORED;
-        while *input != 0 {
-            if retired::reovim_autocmd_compare_case(input, c"all".as_ptr().cast(), 3) == 0
-                && (*input.add(3) == 0 || *input.add(3) == b',')
-            {
-                input = input.add(3 + usize::from(*input.add(3) == b','));
-            } else {
-                input = input.add(usize::from(*input == b'-'));
-                let event = parse(input, &mut input);
-                if event == COUNT || (local && (*NAMES.add(event as usize)).event > 0) {
-                    return 0;
-                }
+
+/// Pure Safe Rust validator for `'eventignore'` / `'eventignorewin'`.
+/// Returns `true` if every entry is valid, `false` otherwise.
+pub(crate) fn check_eventignore(input: &[u8], is_local: bool) -> bool {
+    let mut rest = input;
+    while !rest.is_empty() {
+        if rest.len() >= 3
+            && rest[..3].eq_ignore_ascii_case(b"all")
+            && matches!(rest.get(3), None | Some(b','))
+        {
+            let adv = 3 + usize::from(rest.get(3) == Some(&b','));
+            rest = &rest[adv..];
+        } else {
+            if rest[0] == b'-' {
+                rest = &rest[1..];
+            }
+            let (event, adv) = parse_event(rest);
+            rest = &rest[adv..];
+            if event == COUNT || (is_local && retired::EVENT_NAMES[event as usize].event > 0) {
+                return false;
             }
         }
-        1
     }
+    true
 }
-unsafe fn pattern_span(mut pattern: *const u8, start: *mut *const u8) -> usize {
+
+/// Pure Safe Rust scanner for one comma-separated autocmd pattern (respecting `{...}` and `\,`).
+/// Returns `(start_offset, length)`.
+pub(crate) fn pattern_span_bytes(input: &[u8]) -> (usize, usize) {
+    let start = input.iter().position(|&b| b != b',').unwrap_or(input.len());
+    let slice = &input[start..];
+    let mut level = 0i32;
+    let mut i = 0;
+    while i < slice.len() && (slice[i] != b',' || level != 0 || (i > 0 && slice[i - 1] == b'\\')) {
+        if slice[i] == b'{' {
+            level += 1;
+        } else if slice[i] == b'}' {
+            level -= 1;
+        }
+        i += 1;
+    }
+    (start, i)
+}
+
+/// Pure Safe Rust check for `<buffer...>` patterns.
+pub(crate) fn is_buflocal_pattern(pat: &[u8]) -> bool {
+    pat.len() >= 8 && pat.starts_with(b"<buffer") && pat.ends_with(b">")
+}
+
+/// Parsed target of a `<buffer...>` autocmd pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuflocalRef {
+    Current,
+    Autocmd,
+    Number(i32),
+    Invalid,
+}
+
+/// Pure Safe Rust parser for `<buffer>`, `<buffer=abuf>`, and `<buffer=N>`.
+pub(crate) fn parse_buflocal_ref(pat: &[u8]) -> BuflocalRef {
+    debug_assert!(is_buflocal_pattern(pat));
+    if pat.len() == 8 {
+        return BuflocalRef::Current;
+    }
+    if pat.len() > 9 && pat[7] == b'=' {
+        if pat.eq_ignore_ascii_case(b"<buffer=abuf>") {
+            return BuflocalRef::Autocmd;
+        }
+        let digits = &pat[8..pat.len() - 1];
+        if digits.iter().all(u8::is_ascii_digit) {
+            let n = core::str::from_utf8(digits)
+                .ok()
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(0);
+            return BuflocalRef::Number(n);
+        }
+    }
+    BuflocalRef::Invalid
+}
+
+/// Pure Safe Rust formatter for `<buffer=N>\0` into a 25-byte buffer.
+pub(crate) fn format_buflocal_pat(number: i32, dest: &mut [u8; 25]) {
+    struct FixedBuf<'a> {
+        buf: &'a mut [u8; 25],
+        len: usize,
+    }
+    impl Write for FixedBuf<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let bytes = s.as_bytes();
+            let n = bytes.len().min(24 - self.len);
+            self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+            self.len += n;
+            Ok(())
+        }
+    }
+    let mut out = FixedBuf { buf: dest, len: 0 };
+    let _ = write!(out, "<buffer={number}>");
+    out.buf[out.len] = 0;
+}
+
+unsafe fn parse(source: *const u8, end: *mut *mut u8) -> i32 {
+    // SAFETY: `source` is a NUL-terminated C string and `end` is a valid out-pointer.
     unsafe {
-        while *pattern == b',' {
-            pattern = pattern.add(1);
-        }
-        let mut p = pattern;
-        let mut level = 0i32;
-        while *p != 0 && (*p != b',' || level != 0 || (p > pattern && *p.sub(1) == b'\\')) {
-            if *p == b'{' {
-                level += 1;
-            } else if *p == b'}' {
-                level -= 1;
-            }
-            p = p.add(1);
-        }
-        start.write(pattern);
-        p.offset_from(pattern) as usize
+        let bytes = CStr::from_ptr(source.cast()).to_bytes();
+        let (event, next) = parse_event(bytes);
+        end.write(source.add(next).cast_mut());
+        event
     }
 }
+
+unsafe fn pattern_span(pattern: *const u8, start: *mut *const u8) -> usize {
+    // SAFETY: `pattern` is a NUL-terminated C string and `start` is a valid out-pointer.
+    unsafe {
+        let bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        let (offset, len) = pattern_span_bytes(bytes);
+        start.write(pattern.add(offset));
+        len
+    }
+}
+
 unsafe fn local_pattern(pattern: *const u8, size: i32) -> bool {
-    unsafe {
-        size >= 8
-            && strncmp(pattern, c"<buffer".as_ptr().cast(), 7) == 0
-            && *pattern.add((size - 1) as usize) == b'>'
+    if size < 8 {
+        return false;
     }
+    // SAFETY: Caller guarantees `pattern` has at least `size` readable bytes.
+    let slice = unsafe { core::slice::from_raw_parts(pattern, size as usize) };
+    is_buflocal_pattern(slice)
 }
+
 unsafe fn local_number(pattern: *const u8, size: i32) -> i32 {
+    // SAFETY: Caller guarantees `pattern` has `size` readable bytes and `CURRENT_BUFFER`/`AUTOCMD_BUFFER` are initialized.
     unsafe {
-        debug_assert!(local_pattern(pattern, size));
-        if size == 8 {
-            return *field(*CURRENT_BUFFER, BUFFER_NUMBER);
+        let slice = if size > 0 {
+            core::slice::from_raw_parts(pattern, size as usize)
+        } else {
+            &[]
+        };
+        match parse_buflocal_ref(slice) {
+            BuflocalRef::Current => *field(*CURRENT_BUFFER, BUFFER_NUMBER),
+            BuflocalRef::Autocmd => *AUTOCMD_BUFFER,
+            BuflocalRef::Number(n) => n,
+            BuflocalRef::Invalid => 0,
         }
-        if size > 9 && *pattern.add(7) == b'=' {
-            if size == 13
-                && retired::reovim_autocmd_compare_case(
-                    pattern,
-                    c"<buffer=abuf>".as_ptr().cast(),
-                    13,
-                ) == 0
-            {
-                return *AUTOCMD_BUFFER;
-            }
-            let mut digits = pattern.add(8);
-            while (*digits).is_ascii_digit() {
-                digits = digits.add(1);
-            }
-            if digits == pattern.add((size - 1) as usize) {
-                return atoi(pattern.add(8));
-            }
-        }
-        0
     }
 }
+
 unsafe fn normalize(dest: *mut u8, pattern: *const u8, size: i32, number: i32) {
+    // SAFETY: `dest` has at least 25 writable bytes and `CURRENT_BUFFER` is initialized.
     unsafe {
         debug_assert!(local_pattern(pattern, size));
         let number = if number == 0 {
@@ -207,39 +245,88 @@ unsafe fn normalize(dest: *mut u8, pattern: *const u8, size: i32, number: i32) {
         } else {
             number
         };
-        snprintf(dest, 25, c"<buffer=%d>".as_ptr().cast(), number);
+        let out = &mut *dest.cast::<[u8; 25]>();
+        format_buflocal_pat(number, out);
     }
 }
-unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: *const u8, size: i32) -> bool {
+
+unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: &CStr) -> bool {
+    // SAFETY: `*command` is a NUL-terminated C string, `value` is a valid `bool*`, and `pattern` is a static CStr.
     unsafe {
-        if strncmp(*command, pattern, size as usize) == 0 && white(*(*command).add(size as usize)) {
+        let pat = pattern.to_bytes();
+        let bytes = CStr::from_ptr((*command).cast()).to_bytes();
+        if bytes.starts_with(pat) && bytes.get(pat.len()).copied().is_some_and(white) {
             if *value {
-                retired::reovim_autocmd_duplicate_error(pattern);
+                crate::message::semsg_fmt(
+                    c"E983: Duplicate argument: %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(pattern.as_ptr().cast())],
+                );
                 return true;
             }
             *value = true;
-            *command = crate::text::reovim_text_skipwhite((*command).add(size as usize));
+            *command = crate::text::reovim_text_skipwhite((*command).add(pat.len()));
         }
         false
     }
 }
-macro_rules! metadata {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
-/// # Safety
-/// Native metadata, option storage and arguments obey their original bounded/NUL contracts.
-pub unsafe fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
-};}
-metadata!(reovim_autocmd_event_parse,(source:*const u8,end:*mut *mut u8)->i32,{parse(source,end)});
-metadata!(reovim_autocmd_event_string,(s:ApiString)->i32,{lookup(s.data,s.size)});
-metadata!(reovim_autocmd_event_name,(event:i32)->*const u8,{if (0..COUNT).contains(&event){(*NAMES.add(event as usize)).name}else{c"Unknown".as_ptr().cast()}});
-metadata!(reovim_autocmd_event_ignored,(event:i32,input:*mut u8)->bool,{ignored(event,input)});
-metadata!(reovim_autocmd_check_ignored,(input:*mut u8)->i32,{check(input)});
-metadata!(reovim_autocmd_pattern_span,(pattern:*const u8,start:*mut *const u8)->usize,{pattern_span(pattern,start)});
-metadata!(reovim_autocmd_local_pattern,(pattern:*const u8,size:i32)->bool,{local_pattern(pattern,size)});
-metadata!(reovim_autocmd_local_number,(pattern:*const u8,size:i32)->i32,{local_number(pattern,size)});
-metadata!(reovim_autocmd_normalize,(dest:*mut u8,pattern:*const u8,size:i32,number:i32)->(),{normalize(dest,pattern,size,number)});
-metadata!(reovim_autocmd_flag,(value:*mut bool,command:*mut *mut u8,pattern:*const u8,size:i32)->bool,{flag(value,command,pattern,size)});
-metadata!(reovim_autocmd_nomodeline,(argument:*mut *mut u8)->bool,{if strncmp(*argument,c"<nomodeline>".as_ptr().cast(),12)==0{*argument=crate::text::reovim_text_skipwhite((*argument).add(12));false}else{true}});
-metadata!(reovim_autocmd_supported,(event:*const u8)->bool,{let mut end=ptr::null_mut();parse(event,&mut end)!=COUNT});
+
+macro_rules! metadata {
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
+        /// # Safety
+        /// Native metadata, option storage and arguments obey their original bounded/NUL contracts.
+        pub unsafe fn $name($($arg:$ty,)* _h: *const core::ffi::c_void) -> $ret {
+            // SAFETY: Caller obeys the Neovim `autocmd` metadata C ABI.
+            unsafe { $body }
+        }
+    };
+}
+metadata!(reovim_autocmd_event_parse, (source: *const u8, end: *mut *mut u8) -> i32, {
+    parse(source, end)
+});
+metadata!(reovim_autocmd_event_string, (s: ApiString) -> i32, {
+    let slice = if s.size == 0 { &[] } else { core::slice::from_raw_parts(s.data, s.size) };
+    lookup_event(slice)
+});
+pub fn reovim_autocmd_event_name(event: i32, _h: *const core::ffi::c_void) -> *const u8 {
+    if (0..COUNT).contains(&event) {
+        retired::EVENT_NAMES[event as usize].name
+    } else {
+        c"Unknown".as_ptr().cast()
+    }
+}
+metadata!(reovim_autocmd_event_ignored, (event: i32, input: *mut u8) -> bool, {
+    let bytes = CStr::from_ptr(input.cast()).to_bytes();
+    is_event_ignored(event, bytes, input == *IGNORED)
+});
+metadata!(reovim_autocmd_check_ignored, (input: *mut u8) -> i32, {
+    let bytes = CStr::from_ptr(input.cast()).to_bytes();
+    i32::from(check_eventignore(bytes, input != *IGNORED))
+});
+metadata!(reovim_autocmd_pattern_span, (pattern: *const u8, start: *mut *const u8) -> usize, {
+    pattern_span(pattern, start)
+});
+metadata!(reovim_autocmd_local_pattern, (pattern: *const u8, size: i32) -> bool, {
+    local_pattern(pattern, size)
+});
+metadata!(reovim_autocmd_local_number, (pattern: *const u8, size: i32) -> i32, {
+    local_number(pattern, size)
+});
+metadata!(reovim_autocmd_normalize, (dest: *mut u8, pattern: *const u8, size: i32, number: i32) -> (), {
+    normalize(dest, pattern, size, number)
+});
+metadata!(reovim_autocmd_nomodeline, (argument: *mut *mut u8) -> bool, {
+    let bytes = CStr::from_ptr((*argument).cast()).to_bytes();
+    if bytes.starts_with(b"<nomodeline>") {
+        *argument = crate::text::reovim_text_skipwhite((*argument).add(12));
+        false
+    } else {
+        true
+    }
+});
+metadata!(reovim_autocmd_supported, (event: *const u8) -> bool, {
+    let bytes = CStr::from_ptr(event.cast()).to_bytes();
+    parse_event(bytes).0 != COUNT
+});
 crate::foundations::layout!(
     reovim_autocmd_metadata_layout,
     EventName {
@@ -253,8 +340,6 @@ crate::foundations::layout!(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&EVENT_NAMES`
 pub(crate) const NAMES: *const EventName = (&raw const crate::autocmd::retired::EVENT_NAMES).cast();
-/// `&EVENT_HASH`
-pub(crate) const INDICES: *const i32 = (&raw const crate::autocmd::retired::EVENT_HASH).cast();
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
 /// `&p_ei`

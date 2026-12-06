@@ -143,7 +143,7 @@ unsafe fn ex_mkspell(eap: *mut c_void) {
             return;
         }
         let forceit = *eap.cast::<u8>().add(OFF_EA_FORCEIT).cast::<i32>() != 0;
-        builder::reovim_spell_build(fcount, fnames, ascii, forceit, false);
+        builder::build(fcount, fnames, ascii, forceit, false);
         free_wild(fcount, fnames);
     }
 }
@@ -151,15 +151,8 @@ unsafe fn ex_mkspell(eap: *mut c_void) {
 /// # Safety
 /// Live `'mkspellmem'` option string is NUL-terminated.
 pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
+    // SAFETY: reads process-lifetime `'mkspellmem'` option string.
     unsafe { check_msm() }
-}
-/// # Safety
-/// `fname` is a NUL-terminated file name.
-pub unsafe extern "C-unwind" fn reovim_spell_command_reload_one(
-    fname: *const u8,
-    added_word: bool,
-) {
-    unsafe { reload_one(fname, added_word) }
 }
 /// # Safety
 /// `eap` is a live `exarg_T`.

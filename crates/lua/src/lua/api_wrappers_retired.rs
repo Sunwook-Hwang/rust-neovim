@@ -64,11 +64,7 @@ unsafe fn nlua_is_deferred_safe() -> bool {
     }
 }
 
-#[inline(always)]
-unsafe fn api_free_luaref(reference: i32) {
-    // SAFETY: Main-thread Lua runtime host is initialized for the lifetime of the editor.
-    unsafe { super::executor::reovim_lua_free_ref(reference) }
-}
+use super::executor::reovim_lua_free_ref as api_free_luaref;
 
 #[inline(always)]
 unsafe fn api_luarefs_free_keydict(value: *mut c_void, table: *mut Key) {

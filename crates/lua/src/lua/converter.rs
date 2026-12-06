@@ -193,19 +193,8 @@ macro_rules! convert {
         }
     };
 }
-convert!(reovim_lua_traverse,(state)->TableProps,{
-    unsafe { traverse(state) }
-});
-convert!(reovim_lua_push_type_index,(state)->(),{
-    unsafe { lua_pushboolean(state, 1) }
-});
-convert!(reovim_lua_push_value_index,(state)->(),{
-    unsafe { lua_pushboolean(state, 0) }
-});
-convert!(reovim_lua_push_type,(state,kind:i32)->(),{
-    unsafe { lua_pushnumber(state, f64::from(kind)) }
-});
-unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32) {
+pub unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32) {
+    // SAFETY: `state` is a valid LuaJIT state.
     unsafe {
         lua_createtable(state, array as i32, record.wrapping_add(1) as i32);
         lua_pushboolean(state, 1);
@@ -213,9 +202,7 @@ unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32)
         lua_rawset(state, -3);
     }
 }
-convert!(reovim_lua_create_typed_table,(state,array:usize,record:usize,kind:i32)->(),{
-    unsafe { typed_table(state, array, record, kind) }
-});
+pub use typed_table as reovim_lua_create_typed_table;
 convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32)->(),{
     unsafe {
         let _ = flags;
@@ -282,10 +269,6 @@ unsafe fn check_type(state: *mut State, error: *mut ApiError, kind: i32) -> Tabl
         props
     }
 }
-convert!(reovim_lua_check_type,(state,error:*mut ApiError,kind:i32)->TableProps,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { check_type(state, error, kind) }
-});
 convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError)->ApiString,{
     unsafe {
         if lua_type(state, -1) != STRING {
@@ -410,7 +393,7 @@ crate::foundations::layout!(
     }
 );
 
-unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32) {
+pub unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32) {
     unsafe {
         lua_createtable(state, array.size as i32, 0);
         for index in 0..array.size {
@@ -419,7 +402,7 @@ unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32) {
         }
     }
 }
-unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32) {
+pub unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32) {
     unsafe {
         lua_createtable(state, 0, dict.size as i32);
         if dict.size == 0 {
@@ -437,7 +420,7 @@ unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32) {
         }
     }
 }
-unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32) {
+pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32) {
     unsafe {
         match (*object).kind {
             0 => {
@@ -544,18 +527,9 @@ unsafe fn push_script_ref_closure(state: *mut State, engine: crate::script::Scri
     }
 }
 
-convert!(reovim_lua_push_array,(state,array:ApiArray,flags:i32)->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { push_array(state, array, flags) }
-});
-convert!(reovim_lua_push_dict,(state,dict:ApiDict,flags:i32)->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { push_dict(state, dict, flags) }
-});
-convert!(reovim_lua_push_object,(state,object:*mut ApiObject,flags:i32)->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { push_object(state, object, flags) }
-});
+pub use push_array as reovim_lua_push_array;
+pub use push_dict as reovim_lua_push_dict;
+pub use push_object as reovim_lua_push_object;
 fn nil_object() -> ApiObject {
     ApiObject {
         kind: 0,
@@ -797,12 +771,13 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
         result
     }
 }
-unsafe fn pop_object(
+pub unsafe fn pop_object(
     state: *mut State,
     reference: bool,
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
+    // SAFETY: Caller provides valid Lua state, arena, and error pointer.
     unsafe {
         if reference {
             pop_object_mode::<true>(state, arena, error)
@@ -811,10 +786,7 @@ unsafe fn pop_object(
         }
     }
 }
-convert!(reovim_lua_pop_object,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { pop_object(state, reference, arena, error) }
-});
+pub use pop_object as reovim_lua_pop_object;
 unsafe fn pop_array_unchecked(
     state: *mut State,
     props: TableProps,
@@ -848,10 +820,6 @@ unsafe fn pop_array_unchecked(
         result
     }
 }
-convert!(reovim_lua_pop_array_unchecked,(state,props:TableProps,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { pop_array_unchecked(state, props, arena, error) }
-});
 convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError)->ApiArray,{
     unsafe {
         let props = check_type(state, error, ARRAY_OBJECT);
@@ -925,10 +893,6 @@ unsafe fn pop_dict_unchecked(
         }
     }
 }
-convert!(reovim_lua_pop_dict_unchecked,(state,props:TableProps,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { pop_dict_unchecked(state, props, reference, arena, error) }
-});
 convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError)->ApiDict,{
     unsafe {
         let props = check_type(state, error, DICT_OBJECT);
@@ -988,7 +952,7 @@ impl ValueItem {
         }
     }
 }
-unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
+pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
     unsafe {
         let mut success = true;
         let initial = lua_gettop(state);
@@ -1234,10 +1198,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
         success
     }
 }
-convert!(reovim_lua_pop_value,(state,output:*mut Value)->bool,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { pop_value(state, output) }
-});
+pub use pop_value as reovim_lua_pop_value;
 
 #[repr(C)]
 pub struct KeyField {

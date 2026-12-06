@@ -314,31 +314,6 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
 pub unsafe extern "C" fn reovim_spell_sugdrive_check_sps() -> i32 {
     unsafe { check_sps() }
 }
-/// # Safety
-/// `su` is the live suggestion search record and `expr` a NUL-terminated expression.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr(su: *mut SugInfo, expr: *mut u8) {
-    unsafe { suggest_expr(su, expr) }
-}
-/// # Safety
-/// `su` is the live suggestion search record and `fname` a NUL-terminated name.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_file(su: *mut SugInfo, fname: *const u8) {
-    unsafe { suggest_file(su, fname) }
-}
-/// # Safety
-/// `su` is the live suggestion search record.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_intern(su: *mut SugInfo, interactive: bool) {
-    unsafe { suggest_intern(su, interactive) }
-}
-/// # Safety
-/// `su` is the live suggestion search record.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_special(su: *mut SugInfo) {
-    unsafe { try_special(su) }
-}
-/// # Safety
-/// `su` is the live suggestion search record.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_change(su: *mut SugInfo) {
-    unsafe { try_change(su) }
-}
 
 const WF_ONECAP: i32 = 0x02;
 const SCORE_ICASE: i32 = 52;
@@ -548,29 +523,6 @@ unsafe fn suggest_list_of(
             (*gap).len += 1;
         }
         suggest_list::find_cleanup(&mut sug);
-    }
-}
-/// # Safety
-/// `badptr` is NUL-terminated text and `su` points at storage for a `suginfo_T`.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_find(
-    badptr: *mut u8,
-    badlen: i32,
-    su: *mut SugInfo,
-    maxcount: i32,
-    banbadword: bool,
-    need_cap: bool,
-    interactive: bool,
-) {
-    unsafe {
-        find_suggest(
-            badptr,
-            badlen,
-            su,
-            maxcount,
-            banbadword,
-            need_cap,
-            interactive,
-        )
     }
 }
 /// # Safety

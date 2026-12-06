@@ -476,7 +476,7 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 let prefixtree = root == OFF_SI_PREFROOT;
                 let tree = (**at::<*mut Node>(spin, root)).sibling;
                 // Clear the index and wnode fields in the tree.
-                sugtable::reovim_spell_sug_clear_node(tree);
+                sugtable::clear(tree);
                 // Count the number of nodes; the indexes it leaves behind are needed for
                 // the references written below.
                 let nodecount = put_node(ptr::null_mut(), tree, 0, regionmask, prefixtree);
@@ -502,33 +502,4 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
         }
         retval
     }
-}
-
-/// # Safety
-/// `gap` is the prefix-condition array; `fd` is NULL or a writable stream.
-pub unsafe extern "C" fn reovim_spell_write_prefcond(
-    fd: *mut c_void,
-    gap: *mut GArray,
-    fwv: *mut usize,
-) -> i32 {
-    unsafe { prefcond(fd, gap, fwv) }
-}
-/// # Safety
-/// `node` is NULL or a live word-tree node; `fd` is NULL or a writable stream.
-pub unsafe extern "C-unwind" fn reovim_spell_write_node(
-    fd: *mut c_void,
-    node: *mut Node,
-    idx: i32,
-    regionmask: i32,
-    prefixtree: bool,
-) -> i32 {
-    unsafe { put_node(fd, node, idx, regionmask, prefixtree) }
-}
-/// # Safety
-/// `spin` is a live `spellinfo_T` with its three trees built.
-pub unsafe extern "C-unwind" fn reovim_spell_write_file(
-    spin: *mut c_void,
-    fname: *const u8,
-) -> i32 {
-    unsafe { write(spin, fname) }
 }

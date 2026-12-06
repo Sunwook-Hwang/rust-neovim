@@ -30,9 +30,7 @@ use core::{
     mem::size_of,
     ptr,
 };
-use reovim_base::SyncCell;
 
-pub(super) use crate::allocation::xstrdup;
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
 
 #[allow(unused_imports)]
@@ -84,7 +82,7 @@ const LUA_REG_END: LuaLReg = LuaLReg {
 };
 
 // File-scope state previously owned by `lua/treesitter.c`.
-static LANGS: SyncCell<Vec<(*const u8, *mut c_void)>> = SyncCell::new(Vec::new());
+static LANGS: std::sync::Mutex<Vec<(Vec<u8>, usize)>> = std::sync::Mutex::new(Vec::new());
 
 struct ReaperState {
     queue: Vec<usize>,
@@ -245,88 +243,55 @@ pub(super) fn reaper_drain(shutdown: bool) {
     }
 }
 
-unsafe fn cstr_eq(a: *const u8, b: *const u8) -> bool {
-    unsafe { CStr::from_ptr(a.cast()).to_bytes() == CStr::from_ptr(b.cast()).to_bytes() }
+pub(super) fn reovim_ts_language_contains(name: &[u8]) -> bool {
+    let langs = LANGS.lock().unwrap_or_else(|e| e.into_inner());
+    langs.iter().any(|(k, _)| k.as_slice() == name)
 }
 
-pub(super) unsafe extern "C" fn reovim_ts_language_contains(name: *const u8) -> bool {
-    unsafe {
-        let langs = &*LANGS.get().cast_const();
-        langs.iter().any(|&(k, _)| cstr_eq(k, name))
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_ts_language_lookup(name: *const u8) -> *mut c_void {
-    unsafe {
-        let langs = &*LANGS.get().cast_const();
-        for &(k, v) in langs {
-            if cstr_eq(k, name) {
-                return v;
-            }
-        }
-        ptr::null_mut()
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_ts_language_insert(name: *const u8, language: *mut c_void) {
-    unsafe {
-        let langs = &mut *LANGS.get();
-        for entry in langs.iter_mut() {
-            if cstr_eq(entry.0, name) {
-                entry.1 = language;
-                return;
-            }
-        }
-        langs.push((name, language));
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: *mut *const u8) {
-    unsafe {
-        let langs = &mut *LANGS.get();
-        if let Some(pos) = langs.iter().position(|&(k, _)| cstr_eq(k, name)) {
-            let (stored_key, _) = langs.swap_remove(pos);
-            if !key.is_null() {
-                *key = stored_key;
-            }
+pub(super) fn reovim_ts_language_lookup(name: &[u8]) -> *mut c_void {
+    let langs = LANGS.lock().unwrap_or_else(|e| e.into_inner());
+    for (k, v) in langs.iter() {
+        if k.as_slice() == name {
+            return *v as *mut c_void;
         }
     }
+    ptr::null_mut()
 }
 
-unsafe extern "C-unwind" fn parser_parse(state: *mut State) -> i32 {
-    unsafe { reovim_ts_parser_parse(state) }
+pub(super) fn reovim_ts_language_insert(name: &[u8], language: *mut c_void) {
+    let mut langs = LANGS.lock().unwrap_or_else(|e| e.into_inner());
+    for entry in langs.iter_mut() {
+        if entry.0.as_slice() == name {
+            entry.1 = language as usize;
+            return;
+        }
+    }
+    langs.push((name.to_vec(), language as usize));
 }
 
-unsafe extern "C-unwind" fn tslua_push_parser(state: *mut State) -> i32 {
-    unsafe { runtime::reovim_ts_push_parser(state) }
-}
-
-unsafe extern "C-unwind" fn tslua_add_language_from_object(state: *mut State) -> i32 {
-    unsafe { runtime::reovim_ts_add_object(state) }
-}
-
-unsafe extern "C-unwind" fn tslua_has_language(state: *mut State) -> i32 {
-    unsafe { language::reovim_ts_has_language(state) }
+pub(super) fn reovim_ts_language_remove(name: &[u8]) -> bool {
+    let mut langs = LANGS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = langs.iter().position(|(k, _)| k.as_slice() == name) {
+        langs.swap_remove(pos);
+        true
+    } else {
+        false
+    }
 }
 
 unsafe extern "C-unwind" fn tslua_remove_lang(state: *mut State) -> i32 {
     reaper_drain(false);
+    // SAFETY: `state` is a valid LuaJIT state passed by Lua callback invocation.
     unsafe { language::reovim_ts_remove_language(state) }
 }
 
-unsafe extern "C-unwind" fn tslua_inspect_lang(state: *mut State) -> i32 {
-    unsafe { language::reovim_ts_inspect_language(state) }
-}
-
-unsafe extern "C-unwind" fn tslua_parse_query(state: *mut State) -> i32 {
-    unsafe { runtime::reovim_ts_parse_query(state) }
-}
-
 unsafe extern "C-unwind" fn tslua_get_language_version(state: *mut State) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state passed by Lua callback invocation.
     unsafe { language::reovim_ts_language_version(state, TREE_SITTER_LANGUAGE_VERSION as i32) }
 }
 
 unsafe extern "C-unwind" fn tslua_get_minimum_language_version(state: *mut State) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state passed by Lua callback invocation.
     unsafe {
         language::reovim_ts_language_version(
             state,
@@ -348,7 +313,7 @@ static parser_meta: [LuaLReg; 9] = [
     },
     LuaLReg {
         name: s(c"parse"),
-        func: Some(parser_parse),
+        func: Some(reovim_ts_parser_parse),
     },
     LuaLReg {
         name: s(c"reset"),
@@ -635,7 +600,7 @@ static reovim_ts_metas: [runtime::Meta; 6] = [
 static reovim_ts_registrations: [runtime::Registration; 9] = [
     runtime::Registration {
         name: s(c"_create_ts_parser"),
-        callback: tslua_push_parser,
+        callback: runtime::reovim_ts_push_parser,
     },
     runtime::Registration {
         name: s(c"_create_ts_querycursor"),
@@ -643,11 +608,11 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
     },
     runtime::Registration {
         name: s(c"_ts_add_language_from_object"),
-        callback: tslua_add_language_from_object,
+        callback: runtime::reovim_ts_add_object,
     },
     runtime::Registration {
         name: s(c"_ts_has_language"),
-        callback: tslua_has_language,
+        callback: language::reovim_ts_has_language,
     },
     runtime::Registration {
         name: s(c"_ts_remove_language"),
@@ -655,11 +620,11 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
     },
     runtime::Registration {
         name: s(c"_ts_inspect_language"),
-        callback: tslua_inspect_lang,
+        callback: language::reovim_ts_inspect_language,
     },
     runtime::Registration {
         name: s(c"_ts_parse_query"),
-        callback: tslua_parse_query,
+        callback: runtime::reovim_ts_parse_query,
     },
     runtime::Registration {
         name: s(c"_ts_get_language_version"),
@@ -682,10 +647,4 @@ pub unsafe extern "C" fn nlua_treesitter_free() {
     reaper_drain(true);
 }
 
-/// `void nlua_treesitter_init(lua_State *const lstate)`
-///
-/// # Safety
-/// `lstate` is a live Lua state with the `vim` module table atop the stack.
-pub unsafe extern "C-unwind" fn nlua_treesitter_init(lstate: *mut State) {
-    unsafe { runtime::reovim_ts_register(lstate) }
-}
+pub use super::runtime::reovim_ts_register as nlua_treesitter_init;

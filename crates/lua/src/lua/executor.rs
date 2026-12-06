@@ -53,7 +53,7 @@ macro_rules! runtime {
         pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
             #[allow(unused_variables)]
             let $h: &u8 = &0;
-            #[allow(unused_unsafe)]
+            // SAFETY: Native pointers, Lua state, host layouts and callbacks are validated by caller.
             unsafe {$body}
         }
     };
@@ -649,10 +649,6 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
 });
 runtime!(reovim_lua_pop_retval,(_h,state:*mut State,mode:i32,arena:*mut Arena,before:i32,error:*mut ApiError)->ApiObject,{
     pop_result(state, mode, arena, before, error)
-});
-runtime!(reovim_lua_mode_ret,(h,mode:i32)->i32,{
-    let _ = h;
-    if mode == 3 { -1 } else { 1 }
 });
 runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
     entry_trace::record_slice("nlua_exec", text.data, text.size);

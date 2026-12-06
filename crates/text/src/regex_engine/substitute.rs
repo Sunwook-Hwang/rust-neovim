@@ -82,7 +82,8 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                         (*super::rsm()).single,
                     );
                 } else {
-                    *slot = super::reovim_regex_sub_evaluate(source.add(2));
+                    *slot =
+                        crate::upcalls::reovim_upcall_l4e_setting_eval(source.add(2), true, false);
                 }
                 *super::sub_nesting() -= 1;
                 if !(*slot).is_null() {
@@ -460,12 +461,12 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Replacement, destination and borrowed host state follow the pinned C contract.
-        #[allow(clippy::too_many_arguments, dead_code)]
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: caller upholds the regex substitute FFI contract.
             unsafe { $kernel($($arg),*) }
         }
     };
 }
 export!(reovim_vim_regsub,vim_regsub,(m:*mut Match,source:*mut u8,expr:*mut c_void,dest:*mut u8,len:i32,flags:i32) -> i32);
 export!(reovim_vim_regsub_multi,vim_regsub_multi,(m:*mut MultiMatch,line:i32,source:*mut u8,dest:*mut u8,len:i32,flags:i32) -> i32);
-export!(reovim_vim_regsub_both,vim_regsub_both,(source:*mut u8,expr:*mut c_void,dest:*mut u8,len:i32,flags:i32) -> i32);
