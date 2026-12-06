@@ -20,11 +20,7 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
 unsafe fn dictionary_item(dict: *const Dict, key: *const u8) -> *mut value::DictItem {
     unsafe { value::reovim_tv_dict_find(dict, key, -1) }
 }
-unsafe fn put_text(dict: *mut Dict, key: &core::ffi::CStr, text: *const u8) {
-    unsafe {
-        value::reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), text, -1);
-    }
-}
+use crate::signs::put_text;
 fn position_key(index: i32, buf: &mut [u8; 30]) -> usize {
     buf[..3].copy_from_slice(b"pos");
     let mut n = index as u32;

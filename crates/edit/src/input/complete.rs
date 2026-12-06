@@ -2330,10 +2330,7 @@ let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(&mut s
     reovim_restore_v_event(event,&mut saved);
 });
 
-unsafe fn field<T: Copy>(base: *mut c_void, offset: usize) -> T {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe { *base.cast::<u8>().add(offset).cast::<T>() }
-}
+use crate::cursor::load as field;
 export!(reovim_ins_compl_next_buf,(buffer:*mut c_void,flag:i32)->*mut c_void,{
     let mut buffer=buffer;
     if flag==b'w' as i32 {

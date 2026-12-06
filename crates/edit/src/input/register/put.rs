@@ -78,12 +78,7 @@ unsafe fn start() -> *mut Position {
 unsafe fn end() -> *mut Position {
     unsafe { buffer().cast::<u8>().add(super::retired::BUF_OP_END).cast() }
 }
-unsafe fn line(n: i32) -> *mut u8 {
-    unsafe { memline::reovim_ml_get(n) }
-}
-unsafe fn length(n: i32) -> i32 {
-    unsafe { memline::reovim_ml_length(n) }
-}
+use memline::{reovim_ml_get as line, reovim_ml_length as length};
 unsafe fn current_text() -> *mut u8 {
     unsafe { line((*cursor()).line) }
 }
@@ -107,9 +102,7 @@ unsafe fn is_terminal() -> bool {
         .is_null()
     }
 }
-unsafe fn duplicate(p: *const u8, n: usize) -> *mut u8 {
-    unsafe { super::duplicate(p, n) }
-}
+use super::duplicate;
 unsafe fn free(p: *mut u8) {
     unsafe { crate::input::free(p.cast()) }
 }

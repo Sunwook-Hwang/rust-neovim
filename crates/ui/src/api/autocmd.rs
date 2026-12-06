@@ -113,18 +113,13 @@ unsafe fn expect(e: *mut Error, key: &CStr, want: &CStr, kind: i32) {
         )
     }
 }
-unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
-    unsafe { helpers::invalid(e, key.as_ptr().cast(), text, n, true) }
-}
+use super::helpers::{invalid_str as invalid, set_exception as fail};
 unsafe fn conflict(e: *mut Error, a: &CStr, b: &CStr) {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_conflict(e, a.as_ptr().cast(), b.as_ptr().cast()) }
 }
 unsafe fn required(e: *mut Error, key: &CStr) {
     unsafe { helpers::reovim_api_api_err_required(e, key.as_ptr().cast()) }
-}
-unsafe fn fail(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(e, 0, text) }
 }
 fn obj_string(s: String) -> Object {
     Object {

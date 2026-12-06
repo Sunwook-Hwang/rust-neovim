@@ -64,10 +64,7 @@ pub struct Node {
     pub number: i32,
 }
 use crate::spell_affix::strlen;
-pub unsafe fn at<T>(spin: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: caller guarantees `spin` points to a live `spellinfo_T` record.
-    unsafe { spin.cast::<u8>().add(offset).cast() }
-}
+pub use crate::spell_dictionary::field as at;
 pub unsafe fn room(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
     unsafe {
         let head: *mut *mut Block = at(spin, OFF_SI_BLOCKS);

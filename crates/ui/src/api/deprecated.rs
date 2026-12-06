@@ -37,12 +37,8 @@ fn array(a: Array) -> Object {
         data: ApiData { array: a },
     }
 }
-unsafe fn fields<T: Copy>(p: *mut c_void, o: usize) -> T {
-    unsafe { p.byte_add(o).cast::<T>().read() }
-}
-unsafe fn fail(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(e, 1, text) }
-}
+use super::helpers::set_validation as fail;
+use crate::screen::load as fields;
 unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64, is_string: bool) {
     unsafe { helpers::invalid(e, key.as_ptr().cast(), text, n, is_string) }
 }
@@ -101,9 +97,7 @@ unsafe fn src2ns(source: *mut i64) -> u32 {
         }
     }
 }
-unsafe fn clear(b: i32, ns: i64, start: i64, end: i64, e: *mut Error) {
-    unsafe { extmark::reovim_api_clear_namespace(b, ns, start, end, e) }
-}
+use extmark::reovim_api_clear_namespace as clear;
 unsafe fn highlight(
     b: i32,
     mut ns: i64,
@@ -259,7 +253,7 @@ unsafe fn hl_name(name: String, rgb: bool, a: *mut Arena, e: *mut Error) -> Dict
         hl_id(id as i64, rgb, a, e)
     }
 }
-unsafe fn index(index: i64) -> i64 {
+fn index(index: i64) -> i64 {
     if index < 0 {
         index.wrapping_sub(1)
     } else {
@@ -769,3 +763,18 @@ macro_rules! buffer_entry{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$t
 buffer_entry!(entry_buffer_get_line="buffer_get_line",reovim_api_buffer_legacy_get_line,(b:i32,index:i64,a:*mut Arena,e:*mut Error)->String);
 buffer_entry!(entry_buffer_set_line="buffer_set_line",reovim_api_buffer_legacy_set_line,(b:i32,index:i64,line:String,a:*mut Arena,e:*mut Error)->());
 buffer_entry!(entry_buffer_del_line="buffer_del_line",reovim_api_buffer_legacy_del_line,(b:i32,index:i64,a:*mut Arena,e:*mut Error)->());
+
+#[cfg(test)]
+mod deprecated_safe_tests {
+    use super::index;
+
+    #[test]
+    fn negative_line_index_shifts_by_one_for_legacy_api() {
+        assert_eq!(index(0), 0);
+        assert_eq!(index(1), 1);
+        assert_eq!(index(42), 42);
+        assert_eq!(index(-1), -2);
+        assert_eq!(index(-5), -6);
+        assert_eq!(index(i64::MIN), i64::MAX);
+    }
+}

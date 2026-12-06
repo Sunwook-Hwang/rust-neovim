@@ -54,30 +54,11 @@ unsafe fn lua_pushlstring(state: *mut c_void, text: *const u8, len: usize) {
 unsafe fn lua_rawseti(state: *mut c_void, index: i32, key: i32) {
     unsafe { crate::ffi::luajit::lua_rawseti(state.cast(), index, key) }
 }
-unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
-    unsafe { p.byte_add(o).cast::<T>().read() }
-}
-use crate::screen::field;
-unsafe fn find(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_buffer_by_handle(id, e) }
-}
-unsafe fn error(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(e, 0, text) }
-}
-unsafe fn invalid(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(e, 1, text) }
-}
-unsafe fn range(e: *mut Error, name: &CStr) {
-    unsafe {
-        helpers::reovim_api_api_err_invalid(
-            e,
-            name.as_ptr().cast(),
-            c"out of range".as_ptr().cast(),
-            0,
-            false,
-        )
-    }
-}
+use super::helpers::{
+    reovim_api_find_buffer_by_handle as find, set_exception as error, set_out_of_range as range,
+    set_validation as invalid,
+};
+use crate::screen::{field, load as read};
 unsafe fn loaded(b: *mut c_void) -> bool {
     unsafe {
         !reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)

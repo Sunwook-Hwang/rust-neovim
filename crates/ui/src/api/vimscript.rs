@@ -80,12 +80,7 @@ unsafe fn add(a: &mut Array, value: Object) {
         a.size += 1;
     }
 }
-unsafe fn begin(state: *mut helpers::TryState) {
-    unsafe { helpers::reovim_api_try_enter(state) }
-}
-unsafe fn end(s: &helpers::TryState, e: *mut Error) {
-    unsafe { helpers::reovim_api_try_leave(s, e) }
-}
+use super::helpers::{reovim_api_try_enter as begin, reovim_api_try_leave as end};
 use crate::value::typval_retired::entry_tv_clear as clear;
 unsafe fn reset(depth: *mut i32) {
     unsafe {

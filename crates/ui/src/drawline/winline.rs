@@ -1659,19 +1659,7 @@ pub(super) unsafe fn kernel_character(
     }
 }
 
-unsafe fn text_cells(position: *const u8) -> i32 {
-    unsafe {
-        if *position < 128 {
-            return 1;
-        }
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(
-            position,
-            &widths,
-            crate::options::host::unicode_property(),
-        )
-    }
-}
+use super::text_cells;
 
 pub mod check;
 

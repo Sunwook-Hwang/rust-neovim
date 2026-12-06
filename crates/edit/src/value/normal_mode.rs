@@ -19,10 +19,7 @@ macro_rules! export {
         }
     };
 }
-#[allow(dead_code)]
-use crate::cursor::field;
-#[allow(dead_code)]
-use crate::cursor::load;
+use crate::cursor::{field, load};
 mod brackets;
 mod ex_commands;
 pub(crate) mod ident;
@@ -37,7 +34,6 @@ pub(crate) mod state;
 mod visual_commands;
 
 /// Position of a mark or the cursor; the next batches use it.
-#[allow(dead_code)]
 type Pos = Position;
 
 const OP_NOP: i32 = 0;

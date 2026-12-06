@@ -29,11 +29,8 @@ const OPTION_BITS: [u64; 4] = [
     super::keydict_masks::option::BIT_BUF,
     super::keydict_masks::option::BIT_FILETYPE,
 ];
-use super::helpers::set_error as fail;
+use super::helpers::{bytes, set_error as fail};
 use crate::screen::field;
-unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
-    unsafe { CStr::from_ptr(p.cast()).to_bytes() }
-}
 fn has(o: &Options, k: usize) -> bool {
     o.present & OPTION_BITS[k] != 0
 }

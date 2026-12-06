@@ -15,10 +15,7 @@ macro_rules! export {
         }
     };
 }
-#[allow(dead_code)]
-use crate::cursor::field;
-#[allow(dead_code)]
-use crate::cursor::load;
+use crate::cursor::{field, load};
 
 pub(crate) unsafe fn cursor() -> *mut Position {
     unsafe { field(*retired::curwin(), retired::W_CURSOR) }

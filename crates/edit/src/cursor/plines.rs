@@ -58,13 +58,7 @@ macro_rules! export {
         }
     };
 }
-unsafe fn buffer(w: *mut c_void) -> *mut c_void {
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast()
-    }
-}
+use super::viewport::buffer;
 unsafe fn line(w: *mut c_void, n: i32) -> *mut u8 {
     unsafe { crate::storage::memline::reovim_ml_get_buf(buffer(w), n) }
 }

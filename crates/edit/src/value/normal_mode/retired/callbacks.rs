@@ -125,9 +125,7 @@ const E_CHANGELIST_IS_EMPTY: &[u8] = b"E664: Changelist is empty\0";
 pub(super) const E_CMDLINE_WINDOW_ALREADY_OPEN: &[u8] =
     b"E1292: Command-line window is already open\0";
 
-unsafe fn at<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+use crate::cursor::field as at;
 
 fn text(s: &[u8]) -> *const c_char {
     s.as_ptr().cast()

@@ -56,21 +56,10 @@ const FORCE: usize = 6;
 const NARGS: usize = 8;
 const PREVIEW: usize = 9;
 const RANGE: usize = 10;
-unsafe fn has(o: &UserOptions, k: usize) -> bool {
+fn has(o: &UserOptions, k: usize) -> bool {
     o.present & USER_BITS[k] != 0
 }
-unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
-    unsafe { CStr::from_ptr(p.cast()).to_bytes() }
-}
-use super::helpers::set_error as fail;
-unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { helpers::reovim_api_api_err_invalid(e, key.as_ptr().cast(), text, n, true) }
-}
-unsafe fn expect(e: *mut Error, key: &CStr, want: &CStr, actual: *const u8) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { helpers::expected(e, key.as_ptr().cast(), want.as_ptr().cast(), actual) }
-}
+use super::helpers::{bytes, expect_cstr as expect, invalid_str as invalid, set_error as fail};
 unsafe fn parse_map(arg: *const u8, arena: *mut Arena) -> Array {
     unsafe {
         let all = bytes(arg);

@@ -247,6 +247,34 @@ pub(crate) unsafe fn set_error(err: *mut Error, kind: i32, message: &[u8]) {
         (*err).kind = kind;
     }
 }
+pub(crate) unsafe fn set_exception(err: *mut Error, message: &[u8]) {
+    // SAFETY: Caller supplies a valid non-null `Error` pointer.
+    unsafe { set_error(err, 0, message) }
+}
+pub(crate) unsafe fn set_validation(err: *mut Error, message: &[u8]) {
+    // SAFETY: Caller supplies a valid non-null `Error` pointer.
+    unsafe { set_error(err, 1, message) }
+}
+pub(crate) unsafe fn set_out_of_range(err: *mut Error, name: &CStr) {
+    // SAFETY: Caller supplies a valid non-null `Error` pointer; `name` is NUL-terminated.
+    unsafe {
+        reovim_api_api_err_invalid(
+            err,
+            name.as_ptr().cast(),
+            c"out of range".as_ptr().cast(),
+            0,
+            false,
+        )
+    }
+}
+pub(crate) unsafe fn invalid_str(err: *mut Error, key: &CStr, text: *const u8, n: i64) {
+    // SAFETY: Caller supplies a valid `Error` pointer and optional NUL-terminated `text`.
+    unsafe { invalid(err, key.as_ptr().cast(), text, n, true) }
+}
+pub(crate) unsafe fn expect_cstr(err: *mut Error, key: &CStr, want: &CStr, actual: *const u8) {
+    // SAFETY: Caller supplies a valid `Error` pointer and NUL-terminated `actual` type name.
+    unsafe { expected(err, key.as_ptr().cast(), want.as_ptr().cast(), actual) }
+}
 fn quoted_len(name: &[u8]) -> usize {
     name.len() + if name.contains(&b' ') { 0 } else { 2 }
 }

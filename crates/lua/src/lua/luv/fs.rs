@@ -315,10 +315,7 @@ unsafe fn push_dirent(l: *mut State, entry: uv::Dirent, table: bool) -> i32 {
     }
 }
 
-unsafe fn path(l: *mut State, index: i32) -> *const u8 {
-    // SAFETY: Lua validates the argument and returns a terminated string rooted on the stack.
-    unsafe { lua::luaL_checklstring(l, index, ptr::null_mut()) }
-}
+use super::check_address_string as path;
 
 unsafe fn optional_integer(l: *mut State, index: i32, default: isize) -> isize {
     // SAFETY: Lua handles absent arguments and validates any value supplied by the caller.

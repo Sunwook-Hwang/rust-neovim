@@ -15,10 +15,7 @@ macro_rules! export {
         }
     };
 }
-#[allow(dead_code)]
-use crate::cursor::field;
-#[allow(dead_code)]
-use crate::cursor::load;
+use crate::cursor::{field, load};
 
 const OP_YANK: i32 = 2;
 const OP_LSHIFT: i32 = 4;

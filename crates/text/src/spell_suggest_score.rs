@@ -49,10 +49,7 @@ pub unsafe fn tofold(c: i32) -> i32 {
         }
     }
 }
-#[inline]
-pub unsafe fn isupper(c: i32) -> bool {
-    unsafe { characters::upper(c) }
-}
+pub use characters::upper as isupper;
 #[inline]
 pub unsafe fn char_len(p: *const u8) -> i32 {
     unsafe {

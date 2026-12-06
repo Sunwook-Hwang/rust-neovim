@@ -124,7 +124,8 @@ use crate::highlight_group::boundary::reovim_group_syn_id2attr as group_attribut
 unsafe fn global_attribute(kind: i32) -> i32 {
     unsafe { *crate::highlight::core::attributes().offset(kind as isize) }
 }
-unsafe fn text_cells(p: *const u8) -> i32 {
+pub(super) unsafe fn text_cells(p: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer.
     unsafe {
         if *p < 128 {
             return 1;

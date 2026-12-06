@@ -16,7 +16,7 @@ use crate::lua::converter::State;
 /// # Safety
 /// `l` must be a valid Lua state with a table at the top of the stack.
 #[inline(never)]
-unsafe fn set_int_field(l: *mut State, key: &CStr, value: isize) {
+pub(super) unsafe fn set_int_field(l: *mut State, key: &CStr, value: isize) {
     // SAFETY: Caller guarantees `l` is valid with a table at stack top; `key` is NUL-terminated.
     unsafe {
         luajit::lua_pushinteger(l, value);
@@ -30,7 +30,7 @@ unsafe fn set_int_field(l: *mut State, key: &CStr, value: isize) {
 /// # Safety
 /// `l` must be a valid Lua state with a table at the top of the stack.
 #[inline]
-unsafe fn set_num_field(l: *mut State, key: &CStr, value: f64) {
+pub(super) unsafe fn set_num_field(l: *mut State, key: &CStr, value: f64) {
     // SAFETY: Caller guarantees `l` is valid with a table at stack top; `key` is NUL-terminated.
     unsafe {
         luajit::lua_pushnumber(l, value);

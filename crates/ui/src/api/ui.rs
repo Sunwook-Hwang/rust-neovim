@@ -99,10 +99,7 @@ unsafe fn array(buf: *mut *mut u8, n: u32) {
         }
     }
 }
-#[inline]
-unsafe fn uint(buf: *mut *mut u8, n: u32) {
-    unsafe { packer::uint(buf, n) }
-}
+use packer::uint;
 #[inline]
 unsafe fn boolean(buf: *mut *mut u8, n: bool) {
     unsafe { byte(buf, if n { 0xc3 } else { 0xc2 }) }

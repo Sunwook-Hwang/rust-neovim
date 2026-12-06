@@ -34,13 +34,11 @@ pub struct TabOptions {
     pub present: u64,
     pub after: i64,
 }
-use crate::screen::field;
-unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
-    unsafe { field::<T>(p, o).read() }
-}
-unsafe fn win(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_window_by_handle(id, e) }
-}
+use super::helpers::{
+    reovim_api_find_tab_by_handle as tab, reovim_api_find_window_by_handle as win,
+    set_exception as error, set_out_of_range as range, set_validation as invalid,
+};
+use crate::screen::{field, load as read};
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
     let mut err = Error {
@@ -57,26 +55,6 @@ pub fn update_folds(id: i32, last: i32) {
     }
 }
 
-unsafe fn tab(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe { helpers::reovim_api_find_tab_by_handle(id, e) }
-}
-unsafe fn error(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(e, 0, text) }
-}
-unsafe fn invalid(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(e, 1, text) }
-}
-unsafe fn range(e: *mut Error, name: &CStr) {
-    unsafe {
-        helpers::reovim_api_api_err_invalid(
-            e,
-            name.as_ptr().cast(),
-            c"out of range".as_ptr().cast(),
-            0,
-            false,
-        )
-    }
-}
 fn number(n: i64) -> Object {
     Object {
         kind: 2,

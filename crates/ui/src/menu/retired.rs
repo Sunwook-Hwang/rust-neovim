@@ -262,10 +262,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
     }
 }
 
-// C entry point field helper.
-unsafe fn field<T: Copy>(object: *const c_void, offset: usize) -> T {
-    unsafe { object.cast::<u8>().add(offset).cast::<T>().read() }
-}
+use crate::screen::load as field;
 
 /// The `save_state_T saved;` scratch of `execute_menu` / `ex_emenu` (size and alignment
 /// of the C type: 224 bytes, pointer aligned).

@@ -526,7 +526,8 @@ pub unsafe extern "C" fn get_nth_sign_name(index: i32) -> *mut u8 {
         }
     }
 }
-unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8) {
+pub(crate) unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8) {
+    // SAFETY: Caller supplies a valid `Dict`, NUL-terminated `key`, and NUL-terminated `text`.
     unsafe {
         value::reovim_tv_dict_add_str_len(dict, key.as_ptr().cast(), key.count_bytes(), text, -1);
     }

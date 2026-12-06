@@ -314,9 +314,7 @@ pub mod vim_hf {
     }
 }
 
-unsafe fn read<T: Copy>(p: *mut c_void, offset: usize) -> T {
-    unsafe { p.byte_add(offset).cast::<T>().read() }
-}
+use crate::screen::load as read;
 pub(crate) use crate::script::api_object::{
     append, boolean, cstring, dictionary, integer, put, string,
 };
@@ -732,9 +730,7 @@ unsafe fn channel_info(id: u64, mut chan: i64, arena: *mut Arena, _err: *mut Err
         channel::reovim_channel_channel_info(chan as u64, arena)
     }
 }
-unsafe fn list_channels(arena: *mut Arena) -> Array {
-    unsafe { channel::reovim_channel_channel_all_info(arena) }
-}
+use channel::reovim_channel_channel_all_info as list_channels;
 unsafe fn channel_send(chan: i64, data: String, err: *mut Error) {
     unsafe {
         if data.size == 0 {
@@ -747,15 +743,10 @@ unsafe fn channel_send(chan: i64, data: String, err: *mut Error) {
         }
     }
 }
-unsafe fn identity(o: Object, arena: *mut Arena) -> Object {
-    unsafe { helpers::reovim_api_copy_object(o, arena) }
-}
-unsafe fn identity_array(a: Array, arena: *mut Arena) -> Array {
-    unsafe { helpers::reovim_api_copy_array(a, arena) }
-}
-unsafe fn identity_dict(d: Dict, arena: *mut Arena) -> Dict {
-    unsafe { helpers::reovim_api_copy_dict(d, arena) }
-}
+use helpers::{
+    reovim_api_copy_array as identity_array, reovim_api_copy_dict as identity_dict,
+    reovim_api_copy_object as identity,
+};
 unsafe fn identity_float(f: f64) -> f64 {
     f
 }

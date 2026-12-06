@@ -69,18 +69,11 @@ const SPLIT: usize = 20;
 const TITLE: usize = 21;
 const TITLE_POS: usize = 22;
 const CMDLINE: usize = 23;
-unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
-    unsafe { p.byte_add(o).cast::<T>().read() }
-}
-use crate::screen::field;
+use crate::screen::{field, load as read};
 fn has(o: &Options, key: usize) -> bool {
     o.present & KEY_BITS[key] != 0
 }
-use super::helpers::set_error as fail;
-unsafe fn expect(e: *mut Error, name: &CStr, text: &CStr, actual: *const u8) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { helpers::expected(e, name.as_ptr().cast(), text.as_ptr().cast(), actual) }
-}
+use super::helpers::{expect_cstr as expect, set_error as fail};
 unsafe fn invalid(e: *mut Error, name: &CStr, value: *const u8) {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { helpers::reovim_api_api_err_invalid(e, name.as_ptr().cast(), value, 0, true) }

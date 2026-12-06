@@ -31,23 +31,7 @@ unsafe fn set_str_field(l: *mut State, key: &CStr, bytes: &[u8]) {
     }
 }
 
-#[inline(never)]
-unsafe fn set_num_field(l: *mut State, key: &CStr, value: f64) {
-    // SAFETY: Caller guarantees `l` has a table at stack top; `key` is NUL-terminated.
-    unsafe {
-        luajit::lua_pushnumber(l, value);
-        luajit::lua_setfield(l, -2, key.as_ptr().cast());
-    }
-}
-
-#[inline(never)]
-unsafe fn set_int_field(l: *mut State, key: &CStr, value: isize) {
-    // SAFETY: Caller guarantees `l` has a table at stack top; `key` is NUL-terminated.
-    unsafe {
-        luajit::lua_pushinteger(l, value);
-        luajit::lua_setfield(l, -2, key.as_ptr().cast());
-    }
-}
+use super::constants::{set_int_field, set_num_field};
 
 #[inline(never)]
 unsafe fn set_bool_field(l: *mut State, key: &CStr, value: bool) {

@@ -10,18 +10,8 @@ pub(crate) const WINDOW_VALID: usize = 540;
 pub(crate) const LEAVE_PRE_EVENT: i32 = 75;
 /// `CMOD_KEEPJUMPS`.
 pub(crate) const KEEP_JUMPS: i32 = 1024;
-#[inline]
-pub(crate) unsafe fn mouse() {
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse()
-    }
-}
+pub(crate) use crate::input::prompt::{external_messages, set_mouse as mouse};
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_skip_showmode as skip_mode;
-#[inline]
-pub(crate) unsafe fn external_messages() -> bool {
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
-}
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as unshow;
 
 /// # Safety
