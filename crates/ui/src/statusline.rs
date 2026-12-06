@@ -2469,6 +2469,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
             for index in 0..fold_width {
                 length += write_cell(temporary.add(length), folds[index as usize]);
             }
+            *temporary.add(length) = 0;
         }
         let mut length = 0;
         for index in 0..width {
