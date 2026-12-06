@@ -5076,23 +5076,38 @@ unsafe fn win_set_buf(window: *mut c_void, buffer: *mut c_void, error: *mut ApiE
 }
 export!(reovim_win_set_buf,win_set_buf,(window:*mut c_void,buffer:*mut c_void,error:*mut ApiError)->());
 
+/// Pure Safe Rust formatter for `<command><count>\0` into a fixed buffer.
+/// Returns the number of bytes written excluding the trailing NUL.
+fn format_cmd_with_count_into(command: &[u8], out: &mut [u8], count: i64) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let cap = out.len() - 1;
+    let copied = command.len().min(cap);
+    out[..copied].copy_from_slice(&command[..copied]);
+    out[copied] = 0;
+    if count > 0 && command.len() <= cap {
+        let decimal = WindowDecimal::new(count);
+        let digits = decimal.digits();
+        let dlen = digits.len().min(cap - command.len());
+        out[command.len()..command.len() + dlen].copy_from_slice(&digits[..dlen]);
+        let total = command.len() + dlen;
+        out[total] = 0;
+        total
+    } else {
+        copied
+    }
+}
+
 unsafe fn cmd_with_count(command: *const u8, buffer: *mut u8, capacity: usize, count: i64) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        if capacity == 0 {
+            return;
+        }
         let command = CStr::from_ptr(command.cast()).to_bytes();
-        let len = command.len();
-        if capacity > 0 {
-            let copied = len.min(capacity - 1);
-            ptr::copy_nonoverlapping(command.as_ptr(), buffer, copied);
-            *buffer.add(copied) = 0;
-        }
-        if count > 0 && len < capacity {
-            let decimal = WindowDecimal::new(count);
-            let digits = decimal.digits();
-            let copied = digits.len().min(capacity - len - 1);
-            ptr::copy_nonoverlapping(digits.as_ptr(), buffer.add(len), copied);
-            *buffer.add(len + copied) = 0;
-        }
+        let out = core::slice::from_raw_parts_mut(buffer, capacity);
+        let _ = format_cmd_with_count_into(command, out, count);
     }
 }
 export!(reovim_cmd_with_count,cmd_with_count,(command:*const u8,buffer:*mut u8,capacity:usize,count:i64)->());
@@ -5735,15 +5750,20 @@ unsafe fn ui_ext_win_position(window: *mut c_void, validate: bool) {
         } else {
             0
         };
-        let comp_row = (row as i32 - if south { height } else { 0 }
-            + load::<i32>(grid, super::GRID_COMP_ROW))
-        .min(*super::host::rows() - height - above)
-        .max(0);
-        let mut comp_col =
-            col as i32 - if east { width } else { 0 } + load::<i32>(grid, super::GRID_COMP_COL);
-        if !load::<bool>(config, super::CONFIG_FIXED) || east {
-            comp_col = comp_col.min(*super::host::columns() - width).max(0);
-        }
+        let (comp_row, comp_col) = compute_float_comp_pos(FloatCompInput {
+            row: row as i32,
+            col: col as i32,
+            height,
+            width,
+            grid_row: load::<i32>(grid, super::GRID_COMP_ROW),
+            grid_col: load::<i32>(grid, super::GRID_COMP_COL),
+            screen_rows: *super::host::rows(),
+            screen_cols: *super::host::columns(),
+            above,
+            east,
+            south,
+            fixed: load::<bool>(config, super::CONFIG_FIXED),
+        });
         *field::<i32>(window, crate::value::window::WIN_ROW) = comp_row;
         *field::<i32>(window, crate::value::window::WIN_COL) = comp_col;
         if !load::<bool>(config, crate::value::window::CONFIG_HIDE) {
@@ -7006,11 +7026,41 @@ pub mod direct {
     pub(crate) use super::reovim_win_new_screensize as win_new_screensize;
 }
 
+/// Domain input for floating-window anchor & screen-clamp composition coordinates.
+#[derive(Clone, Copy)]
+struct FloatCompInput {
+    row: i32,
+    col: i32,
+    height: i32,
+    width: i32,
+    grid_row: i32,
+    grid_col: i32,
+    screen_rows: i32,
+    screen_cols: i32,
+    above: i32,
+    east: bool,
+    south: bool,
+    fixed: bool,
+}
+
+/// Pure Safe Rust floating-window anchor and screen-clamping calculation.
+fn compute_float_comp_pos(input: FloatCompInput) -> (i32, i32) {
+    let comp_row = (input.row - if input.south { input.height } else { 0 } + input.grid_row)
+        .min(input.screen_rows - input.height - input.above)
+        .max(0);
+    let mut comp_col = input.col - if input.east { input.width } else { 0 } + input.grid_col;
+    if !input.fixed || input.east {
+        comp_col = comp_col.min(input.screen_cols - input.width).max(0);
+    }
+    (comp_row, comp_col)
+}
+
 #[cfg(test)]
 mod frame_geometry_tests {
     use super::{
-        clamp_win_height, clamp_win_width, compute_available_rows, compute_max_wincount,
-        compute_overflow_skipcol, default_scroll_amount, frame_outer_height, frame_outer_width,
+        FloatCompInput, clamp_win_height, clamp_win_width, compute_available_rows,
+        compute_float_comp_pos, compute_max_wincount, compute_overflow_skipcol,
+        default_scroll_amount, format_cmd_with_count_into, frame_outer_height, frame_outer_width,
         parse_colorcolumns, parse_foldcolumn_width,
     };
 
@@ -7066,5 +7116,55 @@ mod frame_geometry_tests {
         assert_eq!(compute_overflow_skipcol(3, 5, 80, 76), (3, 0));
         assert_eq!(compute_overflow_skipcol(5, 5, 80, 76), (4, 80));
         assert_eq!(compute_overflow_skipcol(7, 5, 80, 76), (4, 80 + 76 + 76));
+    }
+
+    #[test]
+    fn format_cmd_with_count_and_float_comp_pos_work() {
+        let mut buf = [0xffu8; 12];
+        let n = format_cmd_with_count_into(b"win", &mut buf, 42);
+        assert_eq!(&buf[..n + 1], b"win42\0");
+
+        let mut small = [0xffu8; 5];
+        let n = format_cmd_with_count_into(b"win", &mut small, 42);
+        assert_eq!(&small[..n + 1], b"win4\0");
+
+        let n = format_cmd_with_count_into(b"win", &mut buf, 0);
+        assert_eq!(&buf[..n + 1], b"win\0");
+
+        assert_eq!(
+            compute_float_comp_pos(FloatCompInput {
+                row: 10,
+                col: 20,
+                height: 4,
+                width: 10,
+                grid_row: 0,
+                grid_col: 0,
+                screen_rows: 24,
+                screen_cols: 80,
+                above: 1,
+                east: true,
+                south: true,
+                fixed: false,
+            }),
+            (6, 10)
+        );
+        // Fixed non-east float is not clamped horizontally.
+        assert_eq!(
+            compute_float_comp_pos(FloatCompInput {
+                row: 30,
+                col: 75,
+                height: 4,
+                width: 10,
+                grid_row: 0,
+                grid_col: 0,
+                screen_rows: 24,
+                screen_cols: 80,
+                above: 1,
+                east: false,
+                south: false,
+                fixed: true,
+            }),
+            (19, 75)
+        );
     }
 }
