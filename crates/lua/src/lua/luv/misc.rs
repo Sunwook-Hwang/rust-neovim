@@ -922,6 +922,25 @@ pub(crate) unsafe extern "C-unwind" fn luv_gettimeofday(l: *mut State) -> i32 {
     }
 }
 
+/// Pure Safe Rust domain enum for `uv.clock_gettime` clock identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum UvClockId {
+    Monotonic = 0,
+    Realtime = 1,
+}
+
+impl UvClockId {
+    /// Parses a `luv` clock identifier name (`"monotonic"` or `"realtime"`).
+    pub fn parse(name: &[u8]) -> Option<Self> {
+        match name {
+            b"monotonic" => Some(Self::Monotonic),
+            b"realtime" => Some(Self::Realtime),
+            _ => None,
+        }
+    }
+}
+
 /// `uv.clock_gettime(clock_id) -> { sec, nsec } | (nil, err, name)`
 pub(crate) unsafe extern "C-unwind" fn luv_clock_gettime(l: *mut State) -> i32 {
     #[repr(C)]
@@ -933,19 +952,15 @@ pub(crate) unsafe extern "C-unwind" fn luv_clock_gettime(l: *mut State) -> i32 {
     unsafe {
         let mut len = 0usize;
         let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-        let clock_id = match core::slice::from_raw_parts(ptr, len) {
-            b"monotonic" => 0i32,
-            b"realtime" => 1i32,
-            _ => {
-                luajit::luaL_argerror(l, 1, c"invalid clock_id".as_ptr().cast());
-                return 0;
-            }
+        let Some(clock_id) = UvClockId::parse(core::slice::from_raw_parts(ptr, len)) else {
+            luajit::luaL_argerror(l, 1, c"invalid clock_id".as_ptr().cast());
+            return 0;
         };
         let mut ts = UvTimespec64 {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        let ret = crate::ffi::libuv::uv_clock_gettime(clock_id, (&raw mut ts).cast());
+        let ret = crate::ffi::libuv::uv_clock_gettime(clock_id as i32, (&raw mut ts).cast());
         if ret < 0 {
             return push_uv_error(l, ret, None);
         }
@@ -1045,5 +1060,20 @@ pub(crate) unsafe extern "C-unwind" fn luv_setuid(l: *mut State) -> i32 {
             luajit::luaL_error(l, c"Error setting UID".as_ptr().cast());
         }
         0
+    }
+}
+
+#[cfg(test)]
+mod misc_safe_tests {
+    use super::UvClockId;
+
+    #[test]
+    fn uv_clock_id_parses_known_clocks() {
+        assert_eq!(UvClockId::parse(b"monotonic"), Some(UvClockId::Monotonic));
+        assert_eq!(UvClockId::parse(b"realtime"), Some(UvClockId::Realtime));
+        assert_eq!(UvClockId::Monotonic as i32, 0);
+        assert_eq!(UvClockId::Realtime as i32, 1);
+        assert_eq!(UvClockId::parse(b"boottime"), None);
+        assert_eq!(UvClockId::parse(b""), None);
     }
 }

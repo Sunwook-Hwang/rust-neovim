@@ -303,7 +303,11 @@ pub unsafe fn add(
             let stp = (*gap).data.cast::<Suggest>().add(i);
             if (*stp).wordlen == goodlen
                 && (*stp).orglen == badlen
-                && libc_strncmp((*stp).word, goodword, goodlen as usize)
+                && bytes_prefix_eq(
+                    CStr::from_ptr((*stp).word.cast()).to_bytes(),
+                    CStr::from_ptr(goodword.cast()).to_bytes(),
+                    goodlen as usize,
+                )
             {
                 // Found it. Remember the word with the lowest score.
                 if (*stp).slang.is_null() {
@@ -366,19 +370,12 @@ pub unsafe fn add(
         }
     }
 }
-unsafe fn libc_strncmp(a: *const u8, b: *const u8, n: usize) -> bool {
-    unsafe {
-        for i in 0..n {
-            let (x, y) = (*a.add(i), *b.add(i));
-            if x != y {
-                return false;
-            }
-            if x == 0 {
-                break;
-            }
-        }
-        true
-    }
+/// Pure Safe Rust check for whether two NUL-stripped byte slices match across up to `n` bytes
+/// (matching C `strncmp(a, b, n) == 0`).
+pub fn bytes_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
+    let a = &a[..a.len().min(n)];
+    let b = &b[..b.len().min(n)];
+    a == b
 }
 /// Remove suggestions that, with the text after the bad word, are still flagged.
 pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
@@ -592,5 +589,19 @@ pub unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
         (*to).score = (*from).score + score_add;
         (*to).curi = 1; // start just after length byte
         (*to).flags = 0;
+    }
+}
+
+#[cfg(test)]
+mod spell_suggest_list_safe_tests {
+    use super::bytes_prefix_eq;
+
+    #[test]
+    fn bytes_prefix_eq_matches_c_strncmp_semantics() {
+        assert!(bytes_prefix_eq(b"hello", b"help", 3));
+        assert!(!bytes_prefix_eq(b"hello", b"help", 4));
+        assert!(bytes_prefix_eq(b"abc", b"abc", 10));
+        assert!(!bytes_prefix_eq(b"ab", b"abc", 10));
+        assert!(bytes_prefix_eq(b"x", b"y", 0));
     }
 }

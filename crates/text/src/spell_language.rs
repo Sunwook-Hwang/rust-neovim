@@ -23,7 +23,10 @@ use crate::{
         reovim_upcall_l3_starting_val as starting_val, reovim_upcall_l3_vim_regcomp as vim_regcomp,
     },
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 use reovim_base::SyncCell;
 use reovim_base::{
     allocation::{self, xfree, xmalloc},
@@ -316,13 +319,11 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 }
                 let filename = len > 4 && fnamecmp(name.add(len - 4), c".spl".as_ptr().cast()) == 0;
                 if filename {
-                    let p = text_unicode::reovim_text_strchr(path_tail(name), 95);
-                    if !p.is_null()
-                        && (*p.add(1)).is_ascii_alphabetic()
-                        && (*p.add(2)).is_ascii_alphabetic()
-                        && !(*p.add(3)).is_ascii_alphabetic()
-                    {
-                        ptr::copy_nonoverlapping(p.add(1), region_copy, 2);
+                    let tail = path_tail(name);
+                    let tail_bytes = CStr::from_ptr(tail.cast()).to_bytes();
+                    if let Some((pos, reg)) = find_spl_filename_region(tail_bytes) {
+                        let p = tail.add(pos);
+                        ptr::copy_nonoverlapping(reg.as_ptr(), region_copy, 2);
                         *region_copy.add(2) = 0;
                         ptr::copy(p.add(3), p, len - p.offset_from(name) as usize - 2);
                         region = region_copy;
@@ -449,9 +450,10 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         );
                     } else {
                         text::reovim_text_strlcpy(name, path_tail(file), 255);
-                        let dot = text_unicode::reovim_text_strchr(name, 46);
-                        if !dot.is_null() {
-                            *dot = 0;
+                        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+                        let stem_len = stem_before_dot_len(name_bytes);
+                        if stem_len < name_bytes.len() {
+                            *name.add(stem_len) = 0;
                         }
                     }
                     language =
@@ -584,8 +586,50 @@ export!(reovim_spell_language_callback,callback,(n:i32,p:*mut *mut u8,a:bool,s:*
 export!(reovim_spell_language_parse,parse,(w:*mut c_void)->*mut u8);
 export!(reovim_spell_language_option,option,()->*const u8);
 export!(reovim_spell_language_compile,compile,(s:*mut c_void)->*const u8);
+/// Pure Safe Rust extractor for a 2-letter `_XX` region suffix inside a `.spl` filename tail.
+/// Returns `(underscore_index, [reg0, reg1])` when the first `_` is followed by exactly two ASCII
+/// letters not followed by a third ASCII letter.
+pub fn find_spl_filename_region(tail: &[u8]) -> Option<(usize, [u8; 2])> {
+    let pos = tail.iter().position(|&b| b == b'_')?;
+    let r0 = *tail.get(pos + 1)?;
+    let r1 = *tail.get(pos + 2)?;
+    let after = tail.get(pos + 3).copied().unwrap_or(0);
+    if r0.is_ascii_alphabetic() && r1.is_ascii_alphabetic() && !after.is_ascii_alphabetic() {
+        Some((pos, [r0, r1]))
+    } else {
+        None
+    }
+}
+
+/// Pure Safe Rust length of the filename stem before the first `.` byte.
+pub fn stem_before_dot_len(name: &[u8]) -> usize {
+    name.iter().position(|&b| b == b'.').unwrap_or(name.len())
+}
+
 /// # Safety
 /// Native's immutable production language host and live window follow the parse contract.
 pub unsafe extern "C-unwind" fn reovim_spell_language_parse_direct(w: *mut c_void) -> *mut u8 {
     unsafe { parse(w) }
+}
+
+#[cfg(test)]
+mod spell_language_safe_tests {
+    use super::{find_spl_filename_region, stem_before_dot_len};
+
+    #[test]
+    fn spl_filename_region_and_dot_stem_parse_safely() {
+        assert_eq!(
+            find_spl_filename_region(b"en_us.utf-8.spl"),
+            Some((2, *b"us"))
+        );
+        assert_eq!(find_spl_filename_region(b"de_20.utf-8.spl"), None);
+        assert_eq!(find_spl_filename_region(b"en_usa.utf-8.spl"), None);
+        assert_eq!(find_spl_filename_region(b"en.utf-8.spl"), None);
+        assert_eq!(find_spl_filename_region(b"en_us"), Some((2, *b"us")));
+        assert_eq!(find_spl_filename_region(b"en_u"), None);
+
+        assert_eq!(stem_before_dot_len(b"en.utf-8.spl"), 2);
+        assert_eq!(stem_before_dot_len(b".hidden"), 0);
+        assert_eq!(stem_before_dot_len(b"plain"), 5);
+    }
 }

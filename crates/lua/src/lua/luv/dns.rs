@@ -45,45 +45,15 @@ pub(super) unsafe fn register(l: *mut State) {
 }
 
 pub(super) fn af_string_to_num(s: &[u8]) -> i32 {
-    match s {
-        b"inet" => libc::AF_INET,
-        b"inet6" => libc::AF_INET6,
-        b"unix" => libc::AF_UNIX,
-        b"ipx" => libc::AF_IPX,
-        b"appletalk" => libc::AF_APPLETALK,
-        #[cfg(target_os = "linux")]
-        b"packet" => 17,
-        #[cfg(target_os = "linux")]
-        b"atmpvc" => 8,
-        #[cfg(target_os = "linux")]
-        b"ax25" => 3,
-        #[cfg(target_os = "linux")]
-        b"x25" => 9,
-        #[cfg(target_os = "linux")]
-        b"netlink" => 16,
-        _ => libc::AF_UNSPEC,
-    }
+    super::tcp::parse_address_family(s).unwrap_or(libc::AF_UNSPEC)
 }
 
 fn sock_string_to_num(s: &[u8]) -> i32 {
-    match s {
-        b"stream" => libc::SOCK_STREAM,
-        b"dgram" => libc::SOCK_DGRAM,
-        b"raw" => libc::SOCK_RAW,
-        b"rdm" => libc::SOCK_RDM,
-        b"seqpacket" => libc::SOCK_SEQPACKET,
-        _ => 0,
-    }
+    super::tcp::parse_socket_type(s).unwrap_or(0)
 }
 
 fn proto_string_to_num(s: &[u8]) -> i32 {
-    match s {
-        b"ip" => libc::IPPROTO_IP,
-        b"icmp" => libc::IPPROTO_ICMP,
-        b"tcp" => libc::IPPROTO_TCP,
-        b"udp" => libc::IPPROTO_UDP,
-        _ => -1,
-    }
+    super::tcp::parse_ip_protocol(s).unwrap_or(-1)
 }
 
 fn sock_num_to_string(socktype: i32) -> Option<&'static CStr> {
@@ -472,5 +442,32 @@ unsafe extern "C-unwind" fn luv_getnameinfo(l: *mut State) -> i32 {
             return 2;
         }
         1
+    }
+}
+
+#[cfg(test)]
+mod dns_safe_tests {
+    use super::{
+        af_string_to_num, libc, proto_num_to_string, proto_string_to_num, sock_num_to_string,
+        sock_string_to_num,
+    };
+
+    #[test]
+    fn dns_string_and_numeric_converters_roundtrip() {
+        assert_eq!(af_string_to_num(b"inet"), libc::AF_INET);
+        assert_eq!(af_string_to_num(b"inet6"), libc::AF_INET6);
+        assert_eq!(af_string_to_num(b"unknown"), libc::AF_UNSPEC);
+
+        assert_eq!(sock_string_to_num(b"stream"), libc::SOCK_STREAM);
+        assert_eq!(sock_string_to_num(b"dgram"), libc::SOCK_DGRAM);
+        assert_eq!(sock_string_to_num(b"unknown"), 0);
+        assert_eq!(sock_num_to_string(libc::SOCK_STREAM), Some(c"stream"));
+        assert_eq!(sock_num_to_string(-999), None);
+
+        assert_eq!(proto_string_to_num(b"tcp"), libc::IPPROTO_TCP);
+        assert_eq!(proto_string_to_num(b"udp"), libc::IPPROTO_UDP);
+        assert_eq!(proto_string_to_num(b"unknown"), -1);
+        assert_eq!(proto_num_to_string(libc::IPPROTO_TCP), Some(c"tcp"));
+        assert_eq!(proto_num_to_string(-999), None);
     }
 }
