@@ -31,25 +31,7 @@ pub use reovim_state::options_facade::ids;
 #[repr(C)]
 pub struct OptionHost(pub u8);
 
-/// Single-threaded interior-mutable cell for main-thread option statics, replacing `static mut`.
-///
-/// Callers obtain raw pointers via [`Self::get`] and never form overlapping `&T`/`&mut T`.
-#[repr(transparent)]
-pub struct SyncCell<T>(core::cell::UnsafeCell<T>);
-
-// SAFETY: Option statics in `reovim-options` are accessed exclusively on the main editor thread.
-unsafe impl<T> Sync for SyncCell<T> {}
-
-impl<T> SyncCell<T> {
-    pub const fn new(value: T) -> Self {
-        Self(core::cell::UnsafeCell::new(value))
-    }
-
-    #[inline(always)]
-    pub const fn get(&self) -> *mut T {
-        self.0.get()
-    }
-}
+pub use reovim_base::SyncCell;
 
 pub unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
     unsafe { object.cast::<u8>().add(offset).cast() }

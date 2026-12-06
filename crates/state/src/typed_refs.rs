@@ -581,6 +581,22 @@ pub mod buf {
     pub const UNDO_FILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_UNDO_FILE);
     pub const WARNED: FieldOffset<BufferTag, bool> = FieldOffset::new(oc::BUFFER_WARNED);
     pub const WRAPMARGIN: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_WRAPMARGIN);
+    pub const INFOS_SIZE: FieldOffset<BufferTag, usize> =
+        FieldOffset::new(window::BUFFER_INFOS_SIZE);
+    pub const INFOS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
+        FieldOffset::new(window::BUFFER_INFOS_ITEMS);
+    pub const LAST_CURSOR: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_LAST_CURSOR);
+    pub const LAST_INSERT_TICK: FieldOffset<BufferTag, i64> =
+        FieldOffset::new(window::BUFFER_LAST_INSERT_TICK);
+    pub const LAST_TICK: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_LAST_TICK);
+    pub const LAST_USED: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_LAST_USED);
+    pub const NOEOL_LINE: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_NOEOL_LINE);
+    pub const PROMPT_INSERT: FieldOffset<BufferTag, i32> =
+        FieldOffset::new(window::BUF_PROMPT_INSERT);
+    pub const READ_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READ_LOCK);
+    pub const TICK_VALUE: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_TICK_VALUE);
 }
 
 /// Typed `win_T` field offsets derived from the single-source-of-truth constants.
@@ -709,6 +725,48 @@ pub mod win {
     pub const WINBAR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_WINBAR);
     pub const WINHL_NAMESPACE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_WINHL_NAMESPACE);
+    pub const BAR_CLICK: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::WIN_BAR_CLICK);
+    pub const BAR_CLICK_SIZE: FieldOffset<WindowTag, usize> =
+        FieldOffset::new(window::WIN_BAR_CLICK_SIZE);
+    pub const BORDER_ADJ: FieldOffset<WindowTag, [i32; 4]> =
+        FieldOffset::new(window::WIN_BORDER_ADJ);
+    pub const BORDER_REDRAW: FieldOffset<WindowTag, bool> =
+        FieldOffset::new(window::WIN_BORDER_REDRAW);
+    pub const COL_OFFSET: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_COL_OFFSET);
+    pub const CONCEAL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_CONCEAL);
+    pub const CONFIG_HEIGHT: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_CONFIG_HEIGHT);
+    pub const CONFIG_WIDTH: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_CONFIG_WIDTH);
+    pub const CURSORBIND: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORBIND);
+    pub const FILL_EOB: FieldOffset<WindowTag, u32> = FieldOffset::new(window::WIN_FILL_EOB);
+    pub const FLOAT_INFO: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOAT_INFO);
+    pub const FOCUSABLE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FOCUSABLE);
+    pub const FOLDCOLUMN: FieldOffset<WindowTag, *mut u8> =
+        FieldOffset::new(window::WIN_FOLDCOLUMN);
+    pub const FRAME: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_FRAME);
+    pub const HEIGHT_REQUEST: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_HEIGHT_REQUEST);
+    pub const HIDE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_HIDE);
+    pub const HSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HSEP);
+    pub const LINES: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_LINES);
+    pub const LOCKED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_LOCKED);
+    pub const ROW_OFFSET: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ROW_OFFSET);
+    pub const STATUSCOL_CLICK: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::WIN_STATUSCOL_CLICK);
+    pub const STATUSCOL_CLICK_SIZE: FieldOffset<WindowTag, usize> =
+        FieldOffset::new(window::WIN_STATUSCOL_CLICK_SIZE);
+    pub const STATUS_CLICK: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::WIN_STATUS_CLICK);
+    pub const STATUS_CLICK_SIZE: FieldOffset<WindowTag, usize> =
+        FieldOffset::new(window::WIN_STATUS_CLICK_SIZE);
+    pub const VARS: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_VARS);
+    pub const VIEWPORT_INVALID: FieldOffset<WindowTag, bool> =
+        FieldOffset::new(window::WIN_VIEWPORT_INVALID);
+    pub const VSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VSEP);
+    pub const WIDTH_REQUEST: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_WIDTH_REQUEST);
 }
 
 /// Typed `tabpage_T` field offsets derived from the single-source-of-truth constants.
@@ -1039,5 +1097,163 @@ mod tests {
         assert_eq!(tab::VARS.offset(), crate::value::window::TAB_VARS);
         assert_eq!(tab::LOCALDIR.offset(), crate::value::window::TAB_LOCALDIR);
         assert_eq!(tab::PREVDIR.offset(), crate::value::window::TAB_PREVDIR);
+
+        // Wave 2 edit/ui/display buffer & window descriptors: alignment + single-source parity.
+        assert_aligned(buf::INFOS_SIZE);
+        assert_aligned(buf::INFOS_ITEMS);
+        assert_aligned(buf::LAST_INSERT_TICK);
+        assert_aligned(buf::LAST_TICK);
+        assert_aligned(buf::LAST_USED);
+        assert_aligned(buf::NOEOL_LINE);
+        assert_aligned(buf::PROMPT_INSERT);
+        assert_aligned(buf::READ_LOCK);
+        assert_eq!(
+            buf::INFOS_SIZE.offset(),
+            crate::value::window::BUFFER_INFOS_SIZE
+        );
+        assert_eq!(
+            buf::INFOS_ITEMS.offset(),
+            crate::value::window::BUFFER_INFOS_ITEMS
+        );
+        assert_eq!(
+            buf::LAST_CURSOR.offset(),
+            crate::value::window::BUFFER_LAST_CURSOR
+        );
+        assert_eq!(
+            buf::LAST_INSERT_TICK.offset(),
+            crate::value::window::BUFFER_LAST_INSERT_TICK
+        );
+        assert_eq!(
+            buf::LAST_TICK.offset(),
+            crate::value::window::BUFFER_LAST_TICK
+        );
+        assert_eq!(
+            buf::LAST_USED.offset(),
+            crate::value::window::BUFFER_LAST_USED
+        );
+        assert_eq!(
+            buf::NOEOL_LINE.offset(),
+            crate::value::window::BUFFER_NOEOL_LINE
+        );
+        assert_eq!(
+            buf::PROMPT_INSERT.offset(),
+            crate::value::window::BUF_PROMPT_INSERT
+        );
+        assert_eq!(
+            buf::READ_LOCK.offset(),
+            reovim_base::options_consts::BUFFER_READ_LOCK
+        );
+        assert_eq!(
+            buf::TICK_VALUE.offset(),
+            crate::value::window::BUFFER_TICK_VALUE
+        );
+
+        assert_aligned(win::BAR_CLICK);
+        assert_aligned(win::BAR_CLICK_SIZE);
+        assert_aligned(win::BORDER_ADJ);
+        assert_aligned(win::BORDER_REDRAW);
+        assert_aligned(win::COL_OFFSET);
+        assert_aligned(win::CONCEAL);
+        assert_aligned(win::CONFIG_HEIGHT);
+        assert_aligned(win::CONFIG_WIDTH);
+        assert_aligned(win::CURSORBIND);
+        assert_aligned(win::FILL_EOB);
+        assert_aligned(win::FLOAT_INFO);
+        assert_aligned(win::FOCUSABLE);
+        assert_aligned(win::FOLDCOLUMN);
+        assert_aligned(win::FRAME);
+        assert_aligned(win::HEIGHT_REQUEST);
+        assert_aligned(win::HIDE);
+        assert_aligned(win::HSEP);
+        assert_aligned(win::LINES);
+        assert_aligned(win::LOCKED);
+        assert_aligned(win::ROW_OFFSET);
+        assert_aligned(win::STATUSCOL_CLICK);
+        assert_aligned(win::STATUSCOL_CLICK_SIZE);
+        assert_aligned(win::STATUS_CLICK);
+        assert_aligned(win::STATUS_CLICK_SIZE);
+        assert_aligned(win::VARS);
+        assert_aligned(win::VIEWPORT_INVALID);
+        assert_aligned(win::VSEP);
+        assert_aligned(win::WIDTH_REQUEST);
+        assert_eq!(win::BAR_CLICK.offset(), crate::value::window::WIN_BAR_CLICK);
+        assert_eq!(
+            win::BAR_CLICK_SIZE.offset(),
+            crate::value::window::WIN_BAR_CLICK_SIZE
+        );
+        assert_eq!(
+            win::BORDER_ADJ.offset(),
+            crate::value::window::WIN_BORDER_ADJ
+        );
+        assert_eq!(
+            win::BORDER_REDRAW.offset(),
+            crate::value::window::WIN_BORDER_REDRAW
+        );
+        assert_eq!(
+            win::COL_OFFSET.offset(),
+            crate::value::window::WIN_COL_OFFSET
+        );
+        assert_eq!(win::CONCEAL.offset(), crate::value::window::WIN_CONCEAL);
+        assert_eq!(
+            win::CONFIG_HEIGHT.offset(),
+            crate::value::window::WIN_CONFIG_HEIGHT
+        );
+        assert_eq!(
+            win::CONFIG_WIDTH.offset(),
+            crate::value::window::WIN_CONFIG_WIDTH
+        );
+        assert_eq!(
+            win::CURSORBIND.offset(),
+            crate::value::window::WIN_CURSORBIND
+        );
+        assert_eq!(win::FILL_EOB.offset(), crate::value::window::WIN_FILL_EOB);
+        assert_eq!(
+            win::FLOAT_INFO.offset(),
+            crate::value::window::WIN_FLOAT_INFO
+        );
+        assert_eq!(win::FOCUSABLE.offset(), crate::value::window::WIN_FOCUSABLE);
+        assert_eq!(
+            win::FOLDCOLUMN.offset(),
+            crate::value::window::WIN_FOLDCOLUMN
+        );
+        assert_eq!(win::FRAME.offset(), crate::value::window::WIN_FRAME);
+        assert_eq!(
+            win::HEIGHT_REQUEST.offset(),
+            crate::value::window::WIN_HEIGHT_REQUEST
+        );
+        assert_eq!(win::HIDE.offset(), crate::value::window::WIN_HIDE);
+        assert_eq!(win::HSEP.offset(), crate::value::window::WIN_HSEP);
+        assert_eq!(win::LINES.offset(), crate::value::window::WIN_LINES);
+        assert_eq!(win::LOCKED.offset(), crate::value::window::WIN_LOCKED);
+        assert_eq!(
+            win::ROW_OFFSET.offset(),
+            crate::value::window::WIN_ROW_OFFSET
+        );
+        assert_eq!(
+            win::STATUSCOL_CLICK.offset(),
+            crate::value::window::WIN_STATUSCOL_CLICK
+        );
+        assert_eq!(
+            win::STATUSCOL_CLICK_SIZE.offset(),
+            crate::value::window::WIN_STATUSCOL_CLICK_SIZE
+        );
+        assert_eq!(
+            win::STATUS_CLICK.offset(),
+            crate::value::window::WIN_STATUS_CLICK
+        );
+        assert_eq!(
+            win::STATUS_CLICK_SIZE.offset(),
+            crate::value::window::WIN_STATUS_CLICK_SIZE
+        );
+        assert_eq!(win::VARS.offset(), crate::value::window::WIN_VARS);
+        assert_eq!(
+            win::VIEWPORT_INVALID.offset(),
+            crate::value::window::WIN_VIEWPORT_INVALID
+        );
+        assert_eq!(win::VSEP.offset(), crate::value::window::WIN_VSEP);
+        assert_eq!(
+            win::WIDTH_REQUEST.offset(),
+            crate::value::window::WIN_WIDTH_REQUEST
+        );
     }
 }
