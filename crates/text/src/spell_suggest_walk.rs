@@ -165,15 +165,21 @@ const _: () = assert!(
 );
 
 use crate::spell_affix::strlen;
-/// Whether C `strncmp(a, b, n)` is zero.
-unsafe fn strn_equal(a: *const u8, b: *const u8, n: usize) -> bool {
-    unsafe {
-        crate::spell_suggest_list::bytes_prefix_eq(
-            CStr::from_ptr(a.cast()).to_bytes(),
-            CStr::from_ptr(b.cast()).to_bytes(),
-            n,
-        )
+/// Pure Safe Rust in-place prefix replacement in a NUL-terminated buffer `buf`.
+/// Shifts the NUL-terminated tail after `old_len` to `replacement.len()`, writes `replacement`,
+/// and returns `replacement.len() as i32 - old_len as i32`.
+fn replace_cstr_prefix_in_place(buf: &mut [u8], old_len: usize, replacement: &[u8]) -> i32 {
+    let new_len = replacement.len();
+    if old_len != new_len {
+        let tail_nul = old_len
+            + buf[old_len..]
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(buf.len() - old_len - 1);
+        buf.copy_within(old_len..=tail_nul, new_len);
     }
+    buf[..new_len].copy_from_slice(replacement);
+    new_len as i32 - old_len as i32
 }
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
@@ -518,9 +524,15 @@ unsafe fn trie_walk(
                                 // check if a correct word follows.
                                 let flen = i32::from((*sp).fidx) - i32::from((*sp).splitfidx);
                                 if flen == i32::from((*sp).twordlen) - i32::from((*sp).splitoff)
-                                    && strn_equal(
-                                        fword.add(usize::from((*sp).splitfidx)),
-                                        tword.add(usize::from((*sp).splitoff)),
+                                    && crate::spell_suggest_list::bytes_prefix_eq(
+                                        CStr::from_ptr(
+                                            fword.add(usize::from((*sp).splitfidx)).cast(),
+                                        )
+                                        .to_bytes(),
+                                        CStr::from_ptr(
+                                            tword.add(usize::from((*sp).splitoff)).cast(),
+                                        )
+                                        .to_bytes(),
                                         flen as usize,
                                     )
                                 {
@@ -1466,7 +1478,9 @@ unsafe fn trie_walk(
                                 (*sp).curi = (*gap).len as i16;
                                 break;
                             }
-                            if strn_equal(from, p, strlen(from)) && try_deeper!(SCORE_REP) {
+                            let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
+                            let p_bytes = CStr::from_ptr(p.cast()).to_bytes();
+                            if p_bytes.starts_with(from_bytes) && try_deeper!(SCORE_REP) {
                                 go_deeper!(SCORE_REP);
                                 // Need to undo this afterwards.
                                 record_state((*sp).state);
@@ -1474,13 +1488,15 @@ unsafe fn trie_walk(
 
                                 // Change the "from" to the "to" string.
                                 depth += 1;
-                                let fl = strlen(from);
-                                let tl = strlen(to);
-                                if fl != tl {
-                                    ptr::copy(p.add(fl), p.add(tl), strlen(p.add(fl)) + 1);
-                                    repextra += tl as i32 - fl as i32;
-                                }
-                                ptr::copy(to, p, tl);
+                                let to_bytes = CStr::from_ptr(to.cast()).to_bytes();
+                                let fl = from_bytes.len();
+                                let tl = to_bytes.len();
+                                let tail_cap = (p_bytes.len() - fl) + tl + 1;
+                                let buf = core::slice::from_raw_parts_mut(
+                                    p,
+                                    tail_cap.max(p_bytes.len() + 1),
+                                );
+                                repextra += replace_cstr_prefix_in_place(buf, fl, to_bytes);
                                 let next = stack.add(depth as usize);
                                 (*next).fidxtry = (usize::from((*sp).fidx) + tl) as u8;
                                 (*next).tcharlen = 0;
@@ -1504,14 +1520,14 @@ unsafe fn trie_walk(
                         };
                         let ftp = (*gap).data.cast::<FromTo>().offset((*sp).curi as isize - 1);
                         let from = (*ftp).ft_from;
-                        let fl = strlen(from);
+                        let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
+                        let fl = from_bytes.len();
                         let tl = strlen((*ftp).ft_to);
                         let p = fword.add(usize::from((*sp).fidx));
-                        if fl != tl {
-                            ptr::copy(p.add(tl), p.add(fl), strlen(p.add(tl)) + 1);
-                            repextra -= tl as i32 - fl as i32;
-                        }
-                        ptr::copy(from, p, fl);
+                        let cur_len = strlen(p);
+                        let tail_cap = (cur_len - tl) + fl + 1;
+                        let buf = core::slice::from_raw_parts_mut(p, tail_cap.max(cur_len + 1));
+                        repextra += replace_cstr_prefix_in_place(buf, tl, from_bytes);
                         record_state((*sp).state);
                         (*sp).state = STATE_REP;
                     }
@@ -1610,7 +1626,7 @@ impl SuggestProfile {
 
 #[cfg(test)]
 mod spell_suggest_walk_safe_tests {
-    use super::{last_word_offset, skip_whitespace_len};
+    use super::{last_word_offset, replace_cstr_prefix_in_place, skip_whitespace_len};
 
     #[test]
     fn skip_whitespace_and_last_word_offset_handle_spaces_and_tabs() {
@@ -1622,5 +1638,15 @@ mod spell_suggest_walk_safe_tests {
         assert_eq!(last_word_offset(b"single"), 0);
         assert_eq!(last_word_offset(b"trailing "), 9);
         assert_eq!(last_word_offset(b""), 0);
+
+        // Grow, shrink, and roundtrip undo in a NUL-terminated buffer.
+        let mut buf = [0u8; 16];
+        buf[..6].copy_from_slice(b"phone\0");
+        assert_eq!(replace_cstr_prefix_in_place(&mut buf, 2, b"f"), -1);
+        assert_eq!(&buf[..5], b"fone\0");
+        assert_eq!(replace_cstr_prefix_in_place(&mut buf, 1, b"ph"), 1);
+        assert_eq!(&buf[..6], b"phone\0");
+        assert_eq!(replace_cstr_prefix_in_place(&mut buf, 2, b"gh"), 0);
+        assert_eq!(&buf[..6], b"ghone\0");
     }
 }
