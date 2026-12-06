@@ -62,9 +62,7 @@ pub struct LoadState {
     pub sl_nobreak: i32,
 }
 
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::spell_dictionary::field;
 unsafe fn current_buffer() -> *mut c_void {
     unsafe { *curbuf_ptr() }
 }

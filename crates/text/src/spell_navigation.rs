@@ -48,10 +48,7 @@ struct Position {
     extra: i32,
 }
 
-unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
-    // SAFETY: caller supplies a valid struct pointer and known field byte offset.
-    unsafe { p.cast::<u8>().add(off).cast() }
-}
+use crate::spell_dictionary::field;
 unsafe fn buffer(w: *mut c_void) -> *mut c_void {
     // SAFETY: `w` is a live window pointer with `OFF_W_BUFFER` holding `*mut buf_T`.
     unsafe { *field(w, OFF_W_BUFFER) }

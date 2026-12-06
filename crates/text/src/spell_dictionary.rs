@@ -62,7 +62,8 @@ unsafe fn character_length(p: *const u8) -> (i32, usize) {
         (decoded.1, length)
     }
 }
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
+pub(crate) unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
+    // SAFETY: caller supplies a valid struct pointer and known field byte offset.
     unsafe { p.cast::<u8>().add(n).cast() }
 }
 unsafe fn free_slot<T>(p: *mut *mut T) {

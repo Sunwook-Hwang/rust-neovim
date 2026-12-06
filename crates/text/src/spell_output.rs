@@ -50,9 +50,7 @@ const COUNT: i32 = 2;
 const ICASE: i32 = 4;
 const ONE: i32 = 8;
 const ALL: i32 = 16;
-unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(off).cast() }
-}
+use crate::spell_dictionary::field;
 unsafe fn window() -> *mut c_void {
     unsafe { *curwin_ptr() }
 }

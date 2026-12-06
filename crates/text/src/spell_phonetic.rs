@@ -1,4 +1,5 @@
 //! SAL/SOFO phonetic rules retain dictionary ordering and Native output bounds.
+use crate::spell_dictionary::field;
 use crate::{
     spell_characters::{self as characters, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
     spell_models::{Language, SalItem, Slang},
@@ -6,9 +7,6 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::{allocation, garray::GArray, text, unicode, utf8};
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
 unsafe fn window() -> *mut c_void {
     unsafe { *curwin_ptr() }
 }

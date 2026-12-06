@@ -62,9 +62,7 @@ const RARE: i32 = 0;
 const OK: i32 = 1;
 const LOCAL: i32 = 2;
 const BAD: i32 = 3;
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
+use crate::spell_dictionary::field;
 unsafe fn advance(p: *mut u8) -> *mut u8 {
     unsafe { characters::advance(p).cast_mut() }
 }
