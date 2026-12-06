@@ -26,10 +26,8 @@ unsafe fn jump_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
+use super::buffer::current_list as current;
 use crate::options::field;
-unsafe fn current(s: *mut Stack) -> *mut List {
-    unsafe { (*s).lists.add((*s).current as usize) }
-}
 unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
     unsafe {
         let p = if *crate::value::window::host::tab_modifier() != 0 || new {

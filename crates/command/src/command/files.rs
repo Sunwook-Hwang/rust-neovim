@@ -54,22 +54,14 @@ fn pressed_return() -> *mut bool {
 unsafe fn recover(checkext: bool) {
     unsafe { crate::storage::memline::native::ml_recover(checkext) }
 }
-#[inline(always)]
-unsafe fn check_name() -> i32 {
-    unsafe { crate::command::ex_cmds_retired::retired_check_fname() }
-}
-#[inline(always)]
-unsafe fn line(lnum: i32) -> *mut u8 {
-    unsafe { crate::storage::memline::native::ml_get(lnum) }
-}
+use crate::command::ex_cmds_retired::retired_check_fname as check_name;
+use crate::storage::memline::native::ml_get as line;
 unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
     unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
 }
-unsafe fn buffer() -> *mut c_void {
-    unsafe { *super::ranges::buffer() }
-}
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *ids().add(i) }
+use super::ranges::cur_buffer as buffer;
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_ex_file_ids[i]
 }
 unsafe fn contains(mut p: *const u8, b: u8) -> bool {
     unsafe {

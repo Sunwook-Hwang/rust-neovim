@@ -1,9 +1,8 @@
 //! Path operations using the running editor's platform, options and allocator.
-use super::compare::reovim_path_with_extension;
 use super::directory::reovim_path_add_separator;
 use super::generate::reovim_path_generate;
 use super::retired::{
-    MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha, os_dirname,
+    MAXPATHL, PATHSEP_BYTE, PATHSEP_CHAR, PATHSEP_STR, PLATFORM, isalpha,
     utf8proc_grapheme_break_stateful,
 };
 use super::wildcard::reovim_path_free_wild;
@@ -58,10 +57,7 @@ pub unsafe fn after_separator(base: *const u8, end: *const u8) -> bool {
     unsafe { super::reovim_path_after_separator(base, end, PLATFORM) != 0 }
 }
 
-pub unsafe fn cwd(buf: *mut u8, len: usize) -> i32 {
-    // SAFETY: Caller provides a writable `buf` of `len` bytes.
-    unsafe { os_dirname(buf, len) }
-}
+pub use crate::filesystem::operations::reovim_os_dirname as cwd;
 
 pub unsafe fn is_absolute(name: *const u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated path string.
@@ -166,10 +162,7 @@ pub unsafe fn free_wild(count: i32, files: *mut *mut u8) {
     unsafe { reovim_path_free_wild(count, files) }
 }
 
-pub unsafe fn path_with_extension(path: *const u8, extension: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated `path` and `extension` strings.
-    unsafe { reovim_path_with_extension(path, extension) }
-}
+pub use super::compare::reovim_path_with_extension as path_with_extension;
 
 pub fn is_separator(byte: u8) -> bool {
     is_pathsep(i32::from(byte))

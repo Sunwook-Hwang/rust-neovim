@@ -1,4 +1,5 @@
 //! Ex autocmd, fold, digraph, tag and path-search controllers.
+use super::ranges::cur_window as window;
 use super::{
     arguments::reovim_cmd_check_nextcmd, ex_docmd_retired::feature_native as native, ranges::Exarg,
 };
@@ -11,12 +12,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
-}
-unsafe fn window() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
+use native::id;
 unsafe fn name(e: *mut Exarg) -> *mut u8 {
     unsafe { (*super::lookup::commands().add((*e).cmdidx as usize)).name }
 }

@@ -210,15 +210,13 @@ unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*offsets().add(i)).cast() }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_cmds_retired::reovim_buffer_command_ids[i]
 }
 unsafe fn current() -> *mut c_void {
     unsafe { *super::ranges::buffer() }
 }
-unsafe fn window() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
+use super::ranges::cur_window as window;
 unsafe fn reference(b: *mut c_void) -> BufferReference {
     unsafe {
         let mut r = mem::zeroed();

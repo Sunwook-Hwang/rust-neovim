@@ -145,14 +145,6 @@ pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity:
     DATA.len()
 }
 
-pub unsafe fn only_one_window() -> bool {
-    unsafe { reovim_only_one_window() }
-}
-
-pub(crate) unsafe fn win_enter(window: *mut c_void, sync: bool) {
-    unsafe { reovim_win_enter(window, sync) }
-}
-
-pub unsafe fn win_valid(window: *mut c_void) -> bool {
-    unsafe { reovim_win_valid(window) }
-}
+pub use reovim_only_one_window as only_one_window;
+pub(crate) use reovim_win_enter as win_enter;
+pub use reovim_win_valid as win_valid;

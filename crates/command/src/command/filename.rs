@@ -158,18 +158,12 @@ unsafe fn format_number(out: *mut u8, size: usize, value: i32, script: bool) {
         format_number_slice(dst, value, script);
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    // SAFETY: Caller passes a valid index into the static filename ID table.
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     // SAFETY: Caller passes a live host object matching the offset table entry `i`.
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
-unsafe fn buf() -> *mut c_void {
-    // SAFETY: Current buffer pointer is initialized on the editor thread.
-    unsafe { *super::ranges::buffer() }
-}
+use super::ranges::cur_buffer as buf;
 unsafe fn free(p: *mut u8) {
     // SAFETY: `p` is null or allocated by `reovim_xmalloc`.
     unsafe { reovim_xfree(p.cast()) }

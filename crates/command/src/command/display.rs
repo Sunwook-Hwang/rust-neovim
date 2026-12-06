@@ -110,11 +110,9 @@ pub(crate) unsafe fn check_cursor(wp: *mut c_void) {
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*self::offsets().add(i)).cast() }
 }
-unsafe fn window() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *self::ids().add(i) }
+use super::ranges::cur_window as window;
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_ex_display_ids[i]
 }
 /// # Safety
 /// Current window and insertion globals are reread after Native callbacks.

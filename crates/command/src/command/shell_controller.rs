@@ -51,9 +51,7 @@ unsafe fn shell_error(kind: i32, text: *const u8) {
         }
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }

@@ -166,8 +166,8 @@ unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
         }
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *self::ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_ex_navigation_ids[i]
 }
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*self::offsets().add(i)).cast() }

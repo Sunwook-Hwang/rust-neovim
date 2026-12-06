@@ -58,12 +58,8 @@ unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
             .cast()
     }
 }
-unsafe fn buf() -> *mut c_void {
-    unsafe { *super::ranges::buffer() }
-}
-unsafe fn win() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
+use super::ranges::cur_buffer as buf;
+use super::ranges::cur_window as win;
 unsafe fn free(p: *mut u8) {
     unsafe { reovim_xfree(p.cast()) }
 }

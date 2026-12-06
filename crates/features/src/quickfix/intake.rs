@@ -78,10 +78,8 @@ unsafe fn intake_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
+use super::buffer::current_list as current;
 use crate::options::field;
-unsafe fn current(s: *mut Stack) -> *mut List {
-    unsafe { (*s).lists.add((*s).current as usize) }
-}
 fn name(cmd: i32, group: usize) -> *mut u8 {
     const NAMES: [[&core::ffi::CStr; 6]; 3] = [
         [

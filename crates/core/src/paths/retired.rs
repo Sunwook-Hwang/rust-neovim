@@ -9,7 +9,6 @@ struct DirectoryStorage([u8; 456]);
 
 use crate::environment::access::reovim_os_getenv as os_getenv;
 pub(super) use crate::ffi::libc_ext::isalpha;
-pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
 pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
 pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 

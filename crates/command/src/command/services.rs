@@ -175,6 +175,4 @@ pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg) {
     }
 }
 
-pub unsafe fn do_cmdline_cmd(command: *const u8) -> i32 {
-    unsafe { reovim_do_cmdline_cmd(command) }
-}
+pub use reovim_do_cmdline_cmd as do_cmdline_cmd;

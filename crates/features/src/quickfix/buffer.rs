@@ -9,7 +9,7 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
-unsafe fn current_list(s: *mut Stack) -> *mut List {
+pub(super) unsafe fn current_list(s: *mut Stack) -> *mut List {
     unsafe { (*s).lists.add((*s).current as usize) }
 }
 unsafe fn set_title(l: *const List) {

@@ -438,6 +438,9 @@ pub(crate) mod substitution_native {
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_substitution_ids).cast()
     }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_substitution_ids[i]
+    }
     pub(crate) fn shell() -> *const *mut u8 {
         crate::startup::globals_retired::p_sh
             .get()
@@ -658,6 +661,9 @@ pub(crate) mod write_controller_native {
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_write_controller_ids).cast()
     }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_write_controller_ids[i]
+    }
     pub(crate) fn write_any() -> *const i32 {
         crate::startup::globals_retired::p_wa
             .get()
@@ -698,6 +704,9 @@ pub(crate) mod shell_native {
     }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_shell_controller_ids).cast()
+    }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_shell_controller_ids[i]
     }
     pub(crate) fn bang_redo() -> *mut bool {
         crate::startup::globals_retired::bangredo

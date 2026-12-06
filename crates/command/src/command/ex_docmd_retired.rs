@@ -1376,12 +1376,18 @@ pub(crate) mod setting_native {
     pub(crate) fn ids() -> *const i32 {
         reovim_ex_setting_ids.as_ptr()
     }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_ex_setting_ids[i]
+    }
 }
 
 pub(crate) mod feature_native {
     use super::*;
     pub(crate) fn ids() -> *const i32 {
         reovim_ex_feature_ids.as_ptr()
+    }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_ex_feature_ids[i]
     }
     pub(crate) fn secure() -> *mut i32 {
         crate::startup::globals_retired::secure.get().cast::<i32>()
@@ -1454,6 +1460,9 @@ pub(crate) mod directory_native {
     pub(crate) fn ids() -> *const i32 {
         reovim_directory_ids.as_ptr()
     }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_directory_ids[i]
+    }
     pub(crate) fn name() -> *mut u8 {
         crate::startup::globals_retired::NameBuff.get().cast::<u8>()
     }
@@ -1521,6 +1530,9 @@ pub mod filename_native {
     }
     pub(crate) fn ids() -> *const i32 {
         reovim_filename_ids.as_ptr()
+    }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_filename_ids[i]
     }
     pub(crate) fn dollar_command() -> *mut u8 {
         super::dollar_command.get().cast()
@@ -1710,6 +1722,9 @@ pub mod normal_native {
     pub(crate) fn ids() -> *const i32 {
         reovim_normal_command_ids.as_ptr()
     }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_normal_command_ids[i]
+    }
     #[inline]
     pub(crate) fn scroll() -> *mut i32 {
         crate::startup::globals_retired::msg_scroll
@@ -1870,6 +1885,9 @@ pub(crate) mod ui_native {
     }
     pub(crate) fn ids() -> *const i32 {
         reovim_ui_command_ids.as_ptr()
+    }
+    pub(crate) fn id(i: usize) -> i32 {
+        reovim_ui_command_ids[i]
     }
     pub(crate) fn current_ui() -> *const u64 {
         crate::startup::globals_retired::current_ui

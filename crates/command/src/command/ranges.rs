@@ -30,10 +30,20 @@ pub(crate) fn buffer() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
+pub(crate) unsafe fn cur_buffer() -> *mut c_void {
+    // SAFETY: Caller is on the editor main thread with initialized `curbuf`.
+    unsafe { *buffer() }
+}
+#[inline(always)]
 pub(crate) fn window() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin
         .get()
         .cast::<*mut c_void>()
+}
+#[inline(always)]
+pub(crate) unsafe fn cur_window() -> *mut c_void {
+    // SAFETY: Caller is on the editor main thread with initialized `curwin`.
+    unsafe { *window() }
 }
 #[inline(always)]
 pub(crate) fn first_window() -> *mut *mut c_void {

@@ -184,10 +184,7 @@ pub(crate) fn parse_vimgrep_flags(
     (i, mask)
 }
 
-unsafe fn id(i: usize) -> i32 {
-    // SAFETY: Caller passes a valid index into the static substitution ID table.
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 unsafe fn prefix(p: *const u8, b: &[u8]) -> bool {
     // SAFETY: `p` is a NUL-terminated C string; we check length before comparing bytes.
     unsafe {

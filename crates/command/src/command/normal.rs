@@ -45,15 +45,11 @@ pub struct DebugState {
     pub check_stack: i32,
     pub current: *mut c_void,
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
-unsafe fn win() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
+use super::ranges::cur_window as win;
 /// # Safety
 /// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
 pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {

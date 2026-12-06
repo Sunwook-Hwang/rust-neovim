@@ -21,13 +21,9 @@ unsafe fn navigation_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
+use super::buffer::current_list as current;
 use crate::options::field;
-unsafe fn current(s: *mut Stack) -> *mut super::List {
-    unsafe { (*s).lists.add((*s).current as usize) }
-}
-unsafe fn stack(e: *mut Exarg, print: bool) -> *mut Stack {
-    unsafe { command::reovim_qf_command_stack(e, print) }
-}
+use command::reovim_qf_command_stack as stack;
 // These are compiler-provided command identities, grouped by their original switch cases.
 fn command_in(e: &Exarg, range: core::ops::Range<usize>) -> bool {
     IDS[range].contains(&e.cmdidx)

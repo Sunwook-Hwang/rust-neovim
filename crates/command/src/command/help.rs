@@ -247,15 +247,11 @@ unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*offsets().add(i)).cast() }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *ids().add(i) }
+fn id(i: usize) -> i32 {
+    self::retired::reovim_help_ids[i]
 }
-unsafe fn window() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
-unsafe fn buffer() -> *mut c_void {
-    unsafe { *super::ranges::buffer() }
-}
+use super::ranges::cur_buffer as buffer;
+use super::ranges::cur_window as window;
 fn alpha(c: u8) -> bool {
     c.is_ascii_alphabetic()
 }

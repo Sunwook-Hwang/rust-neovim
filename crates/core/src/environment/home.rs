@@ -97,7 +97,7 @@ unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_init_homedir() {
+pub(crate) unsafe extern "C" fn reovim_init_homedir() {
     unsafe {
         xfree((*reovim_env_homedir.get()).cast());
         *reovim_env_homedir.get() = ptr::null_mut();
@@ -254,23 +254,9 @@ pub unsafe extern "C" fn home_replace_save_c(buf: *const c_void, src: *const u8)
     unsafe { reovim_home_replace_save(buf_is_help(buf), src) }
 }
 
-pub unsafe fn home_replace(
-    help: bool,
-    src: *const u8,
-    dst: *mut u8,
-    capacity: usize,
-    one: bool,
-) -> usize {
-    unsafe { reovim_home_replace(help, src, dst, capacity, one) }
-}
-
-pub unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
-    unsafe { reovim_home_replace_save(help, src) }
-}
-
-pub(crate) unsafe fn init_homedir() {
-    unsafe { reovim_init_homedir() }
-}
+pub use reovim_home_replace as home_replace;
+pub use reovim_home_replace_save as home_replace_save;
+pub(crate) use reovim_init_homedir as init_homedir;
 
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_homedir() {

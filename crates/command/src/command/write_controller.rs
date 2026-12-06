@@ -76,9 +76,7 @@ unsafe fn confirm_dialog(text: *mut u8) -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::message::reovim_vim_dialog_yesno(0, ptr::null_mut(), text, 2) }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
@@ -443,5 +441,5 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
     }
 }
 unsafe fn matches_command(command: i32, indices: &[usize]) -> bool {
-    unsafe { indices.iter().any(|i| command == id(*i)) }
+    indices.iter().any(|i| command == id(*i))
 }

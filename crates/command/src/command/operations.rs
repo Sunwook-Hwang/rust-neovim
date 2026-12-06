@@ -145,8 +145,8 @@ pub(super) unsafe fn cursor() -> *mut Position {
             .cast()
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_ex_operation_ids[i]
 }
 /// # Safety
 /// Exarg, globals and callbacks follow Native controller lifetime/reentry contracts.

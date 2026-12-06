@@ -65,18 +65,14 @@ pub(crate) fn events() -> *const *mut c_void {
 pub unsafe fn empty(q: *mut c_void) -> bool {
     unsafe { crate::event::multiqueue::entry_multiqueue_empty(q.cast()) }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *self::ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_lifecycle_ids[i]
 }
 unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
     unsafe { *p.cast::<u8>().add(*self::offsets().add(i)).cast::<T>() }
 }
-unsafe fn window() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
-unsafe fn buffer() -> *mut c_void {
-    unsafe { *super::ranges::buffer() }
-}
+use super::ranges::cur_buffer as buffer;
+use super::ranges::cur_window as window;
 unsafe fn arguments() -> i32 {
     unsafe { field(field(window(), 0), 1) }
 }

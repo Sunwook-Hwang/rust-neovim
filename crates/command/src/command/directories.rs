@@ -74,9 +74,7 @@ unsafe fn slot(tab: bool, index: usize) -> *mut *mut u8 {
         p.cast::<u8>().add(*native::offsets().add(index)).cast()
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 /// # Safety
 /// Returned directory is borrowed from current scope storage until the next callback.
 pub unsafe extern "C" fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {

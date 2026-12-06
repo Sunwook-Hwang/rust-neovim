@@ -4,7 +4,7 @@ use crate::upcalls::reovim_upcall_l2_fs_log_cloexec_err as log_cloexec_err;
 #[cfg(windows)]
 use crate::upcalls::reovim_upcall_l2_fs_replace_stdin_to_conin as replace_stdin_to_conin;
 use crate::upcalls::{
-    reovim_upcall_l2_fs_stdin_fd as stdin_fd_val, reovim_upcall_l2_fs_uv_close as uv_close,
+    reovim_upcall_l2_fs_stdin_fd as stdin_fd_val,
     reovim_upcall_l2_fs_uv_from_sys_error as uv_from_sys_error,
     reovim_upcall_l2_fs_uv_open as uv_open,
 };
@@ -179,10 +179,7 @@ fn classify_io_retry(status: i32, nonblocking: bool) -> Result<bool, i32> {
 #[cfg(windows)]
 /// # Safety
 /// Translates a platform system error number into a libuv negative status code.
-pub unsafe fn translate_sys_error(error: i32) -> i32 {
-    // SAFETY: pure error-code conversion upcall.
-    unsafe { uv_from_sys_error(error) }
-}
+pub use uv_from_sys_error as translate_sys_error;
 
 unsafe fn read_once(fd: i32, buf: *mut u8, len: usize) -> isize {
     #[cfg(unix)]
@@ -289,10 +286,7 @@ pub unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) 
 }
 /// # Safety
 /// Closes file descriptor `fd`.
-pub unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
-    // SAFETY: caller supplies a valid file descriptor.
-    unsafe { uv_close(fd) }
-}
+pub use crate::upcalls::reovim_upcall_l2_fs_uv_close as reovim_os_close;
 /// # Safety
 /// Opens `path` as a `FILE*` stream matching `os_fopen`.
 pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {

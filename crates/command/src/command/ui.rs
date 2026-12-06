@@ -74,9 +74,7 @@ fn cquit_exit_status(addr_count: i32, line2: i32, default_status: i32) -> i32 {
         default_status
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
-}
+use native::id;
 unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }

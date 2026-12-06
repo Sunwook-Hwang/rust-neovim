@@ -231,12 +231,8 @@ unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
             .cast()
     }
 }
-unsafe fn window() -> *mut c_void {
-    unsafe { *super::ranges::window() }
-}
-unsafe fn buffer() -> *mut c_void {
-    unsafe { *super::ranges::buffer() }
-}
+use super::ranges::cur_buffer as buffer;
+use super::ranges::cur_window as window;
 unsafe fn position() -> *mut Position {
     unsafe { cursor() }
 }
