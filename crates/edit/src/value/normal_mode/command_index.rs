@@ -4,7 +4,7 @@ use core::{ffi::c_void, slice};
 #[repr(C)]
 pub struct NormalCommand {
     key: i32,
-    pub(super) handler: unsafe extern "C-unwind" fn(*mut c_void),
+    pub(super) handler: unsafe fn(*mut c_void),
     pub(super) flags: u16,
     pub(super) argument: i16,
 }
@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn lookup_returns_original_rows_across_the_linear_boundary() {
-        unsafe extern "C-unwind" fn handler(_: *mut c_void) {}
+        unsafe fn handler(_: *mut c_void) {}
         let commands = [-1024, 1, 0, 126, -3].map(|key| NormalCommand {
             key,
             handler,

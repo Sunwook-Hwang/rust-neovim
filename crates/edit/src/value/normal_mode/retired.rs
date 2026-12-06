@@ -63,201 +63,93 @@ pub(super) unsafe extern "C" fn normal_execute(state: *mut VimState, key: i32) -
 pub(super) unsafe extern "C" fn normal_check(state: *mut VimState) -> i32 {
     unsafe { super::state::reovim_normal_check(state.cast()) }
 }
-unsafe extern "C-unwind" fn nv_ignore(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ignore(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_nop(cap: *mut c_void) {
-    unsafe { super::reovim_nv_nop(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_error(cap: *mut c_void) {
-    unsafe { super::reovim_nv_error(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_help(cap: *mut c_void) {
-    unsafe { super::reovim_nv_help(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_addsub(cap: *mut c_void) {
-    unsafe { super::reovim_nv_addsub(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_page(cap: *mut c_void) {
-    unsafe { super::reovim_nv_page(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_zet(cap: *mut c_void) {
-    unsafe { super::prefixes::reovim_nv_zet(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_regreplay(cap: *mut c_void) {
-    unsafe { super::reovim_nv_regreplay(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_colon(cap: *mut c_void) {
-    unsafe { super::ex_commands::reovim_nv_colon(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_ctrlg(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ctrlg(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_ctrlh(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ctrlh(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_clear(cap: *mut c_void) {
-    unsafe { super::reovim_nv_clear(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_ctrlo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_ctrlo(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_hat(cap: *mut c_void) {
-    unsafe { super::reovim_nv_hat(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_Zet(cap: *mut c_void) {
-    unsafe { super::ex_commands::reovim_nv_Zet(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_ident(cap: *mut c_void) {
-    unsafe { super::ident::reovim_nv_ident(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_tagpop(cap: *mut c_void) {
-    unsafe { super::reovim_nv_tagpop(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_scroll(cap: *mut c_void) {
-    unsafe { super::screen_motion::reovim_nv_scroll(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_right(cap: *mut c_void) {
-    unsafe { super::reovim_nv_right(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_left(cap: *mut c_void) {
-    unsafe { super::reovim_nv_left(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_up(cap: *mut c_void) {
-    unsafe { super::reovim_nv_up(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_down(cap: *mut c_void) {
-    unsafe { super::reovim_nv_down(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_end(cap: *mut c_void) {
-    unsafe { super::reovim_nv_end(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_dollar(cap: *mut c_void) {
-    unsafe { super::reovim_nv_dollar(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_search(cap: *mut c_void) {
-    unsafe { super::reovim_nv_search(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_next(cap: *mut c_void) {
-    unsafe { super::reovim_nv_next(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_csearch(cap: *mut c_void) {
-    unsafe { super::reovim_nv_csearch(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_brackets(cap: *mut c_void) {
+unsafe fn nv_brackets(cap: *mut c_void) {
     unsafe { super::brackets::reovim_nv_brackets(cap.cast()) }
 }
-unsafe extern "C-unwind" fn nv_percent(cap: *mut c_void) {
-    unsafe { super::reovim_nv_percent(cap.cast()) }
+unsafe fn nv_Zet(cap: *mut c_void) {
+    unsafe { super::ex_commands::reovim_nv_Zet(cap.cast()) }
 }
-unsafe extern "C-unwind" fn nv_brace(cap: *mut c_void) {
-    unsafe { super::reovim_nv_brace(cap.cast()) }
+unsafe fn nv_colon(cap: *mut c_void) {
+    unsafe { super::ex_commands::reovim_nv_colon(cap.cast()) }
 }
-unsafe extern "C-unwind" fn nv_mark(cap: *mut c_void) {
-    unsafe { super::reovim_nv_mark(cap.cast()) }
+unsafe fn nv_ident(cap: *mut c_void) {
+    unsafe { super::ident::reovim_nv_ident(cap.cast()) }
 }
-unsafe extern "C-unwind" fn nv_findpar(cap: *mut c_void) {
-    unsafe { super::reovim_nv_findpar(cap.cast()) }
+unsafe fn nv_zet(cap: *mut c_void) {
+    unsafe { super::prefixes::reovim_nv_zet(cap.cast()) }
 }
-unsafe extern "C-unwind" fn nv_undo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_undo(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_kundo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_kundo(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_replace(cap: *mut c_void) {
+use super::reovim_nv_addsub as nv_addsub;
+use super::reovim_nv_brace as nv_brace;
+use super::reovim_nv_clear as nv_clear;
+use super::reovim_nv_csearch as nv_csearch;
+use super::reovim_nv_ctrlg as nv_ctrlg;
+use super::reovim_nv_ctrlh as nv_ctrlh;
+use super::reovim_nv_ctrlo as nv_ctrlo;
+pub(super) use super::reovim_nv_dollar as nv_dollar;
+use super::reovim_nv_down as nv_down;
+use super::reovim_nv_end as nv_end;
+use super::reovim_nv_error as nv_error;
+use super::reovim_nv_findpar as nv_findpar;
+use super::reovim_nv_hat as nv_hat;
+use super::reovim_nv_help as nv_help;
+use super::reovim_nv_ignore as nv_ignore;
+use super::reovim_nv_kundo as nv_kundo;
+pub(super) use super::reovim_nv_left as nv_left;
+use super::reovim_nv_mark as nv_mark;
+use super::reovim_nv_next as nv_next;
+use super::reovim_nv_nop as nv_nop;
+use super::reovim_nv_page as nv_page;
+use super::reovim_nv_percent as nv_percent;
+use super::reovim_nv_regreplay as nv_regreplay;
+use super::reovim_nv_right as nv_right;
+use super::reovim_nv_search as nv_search;
+use super::reovim_nv_tagpop as nv_tagpop;
+use super::reovim_nv_undo as nv_undo;
+use super::reovim_nv_up as nv_up;
+unsafe fn nv_replace(cap: *mut c_void) {
     unsafe { super::replace::reovim_nv_replace(cap.cast()) }
+}
+unsafe fn nv_scroll(cap: *mut c_void) {
+    unsafe { super::screen_motion::reovim_nv_scroll(cap.cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn v_swap_corners(cmdchar: i32) {
     unsafe { super::reovim_v_swap_corners(cmdchar) }
 }
-unsafe extern "C-unwind" fn nv_Replace(cap: *mut c_void) {
-    unsafe { super::reovim_nv_Replace(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn n_swapchar(cap: *mut c_void) {
-    unsafe { super::reovim_n_swapchar(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_subst(cap: *mut c_void) {
-    unsafe { super::reovim_nv_subst(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_abbrev(cap: *mut c_void) {
-    unsafe { super::reovim_nv_abbrev(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_optrans(cap: *mut c_void) {
-    unsafe { super::reovim_nv_optrans(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_gomark(cap: *mut c_void) {
-    unsafe { super::reovim_nv_gomark(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_pcmark(cap: *mut c_void) {
-    unsafe { super::reovim_nv_pcmark(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_regname(cap: *mut c_void) {
-    unsafe { super::reovim_nv_regname(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_visual(cap: *mut c_void) {
+pub(super) use super::reovim_n_swapchar as n_swapchar;
+use super::reovim_nv_Replace as nv_Replace;
+use super::reovim_nv_abbrev as nv_abbrev;
+use super::reovim_nv_gomark as nv_gomark;
+use super::reovim_nv_optrans as nv_optrans;
+pub(super) use super::reovim_nv_pcmark as nv_pcmark;
+use super::reovim_nv_regname as nv_regname;
+use super::reovim_nv_subst as nv_subst;
+unsafe fn nv_visual(cap: *mut c_void) {
     unsafe { super::visual_commands::reovim_nv_visual(cap.cast()) }
 }
 unsafe extern "C-unwind" fn n_start_visual_mode(c: i32) {
     unsafe { super::reovim_n_start_visual_mode(c) }
 }
-unsafe extern "C-unwind" fn nv_window(cap: *mut c_void) {
-    unsafe { super::reovim_nv_window(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_suspend(cap: *mut c_void) {
-    unsafe { super::reovim_nv_suspend(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_g_cmd(cap: *mut c_void) {
+unsafe fn nv_g_cmd(cap: *mut c_void) {
     unsafe { super::prefixes::reovim_nv_g_cmd(cap.cast()) }
 }
-unsafe extern "C-unwind" fn nv_dot(cap: *mut c_void) {
-    unsafe { super::reovim_nv_dot(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_redo_or_register(cap: *mut c_void) {
-    unsafe { super::reovim_nv_redo_or_register(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_Undo(cap: *mut c_void) {
-    unsafe { super::reovim_nv_Undo(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_tilde(cap: *mut c_void) {
-    unsafe { super::reovim_nv_tilde(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_operator(cap: *mut c_void) {
-    unsafe { super::reovim_nv_operator(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_lineop(cap: *mut c_void) {
-    unsafe { super::reovim_nv_lineop(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_home(cap: *mut c_void) {
-    unsafe { super::reovim_nv_home(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_pipe(cap: *mut c_void) {
-    unsafe { super::reovim_nv_pipe(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_bck_word(cap: *mut c_void) {
-    unsafe { super::reovim_nv_bck_word(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_wordcmd(cap: *mut c_void) {
-    unsafe { super::reovim_nv_wordcmd(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_beginline(cap: *mut c_void) {
-    unsafe { super::reovim_nv_beginline(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_select(cap: *mut c_void) {
-    unsafe { super::reovim_nv_select(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_goto(cap: *mut c_void) {
-    unsafe { super::reovim_nv_goto(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_normal(cap: *mut c_void) {
-    unsafe { super::reovim_nv_normal(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_esc(cap: *mut c_void) {
-    unsafe { super::reovim_nv_esc(cap.cast()) }
-}
-pub(super) unsafe extern "C-unwind" fn nv_edit(cap: *mut c_void) {
-    unsafe { super::reovim_nv_edit(cap.cast()) }
-}
+use super::reovim_nv_Undo as nv_Undo;
+use super::reovim_nv_bck_word as nv_bck_word;
+use super::reovim_nv_beginline as nv_beginline;
+use super::reovim_nv_dot as nv_dot;
+pub(super) use super::reovim_nv_edit as nv_edit;
+use super::reovim_nv_esc as nv_esc;
+pub(super) use super::reovim_nv_goto as nv_goto;
+use super::reovim_nv_home as nv_home;
+use super::reovim_nv_lineop as nv_lineop;
+use super::reovim_nv_normal as nv_normal;
+pub(super) use super::reovim_nv_operator as nv_operator;
+use super::reovim_nv_pipe as nv_pipe;
+use super::reovim_nv_redo_or_register as nv_redo_or_register;
+use super::reovim_nv_select as nv_select;
+use super::reovim_nv_suspend as nv_suspend;
+use super::reovim_nv_tilde as nv_tilde;
+use super::reovim_nv_window as nv_window;
+pub(super) use super::reovim_nv_wordcmd as nv_wordcmd;
 pub(super) unsafe extern "C-unwind" fn invoke_edit(
     cap: *mut c_void,
     repl: i32,
@@ -266,30 +158,14 @@ pub(super) unsafe extern "C-unwind" fn invoke_edit(
 ) {
     unsafe { super::reovim_invoke_edit(cap.cast(), repl, cmd, startln) }
 }
-unsafe extern "C-unwind" fn nv_record(cap: *mut c_void) {
-    unsafe { super::reovim_nv_record(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_at(cap: *mut c_void) {
-    unsafe { super::reovim_nv_at(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_halfpage(cap: *mut c_void) {
-    unsafe { super::reovim_nv_halfpage(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_join(cap: *mut c_void) {
-    unsafe { super::reovim_nv_join(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_put(cap: *mut c_void) {
-    unsafe { super::reovim_nv_put(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_open(cap: *mut c_void) {
-    unsafe { super::reovim_nv_open(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_paste(cap: *mut c_void) {
-    unsafe { super::reovim_nv_paste(cap.cast()) }
-}
-unsafe extern "C-unwind" fn nv_event(cap: *mut c_void) {
-    unsafe { super::reovim_nv_event(cap.cast()) }
-}
+use super::reovim_nv_at as nv_at;
+use super::reovim_nv_event as nv_event;
+use super::reovim_nv_halfpage as nv_halfpage;
+use super::reovim_nv_join as nv_join;
+use super::reovim_nv_open as nv_open;
+use super::reovim_nv_paste as nv_paste;
+use super::reovim_nv_put as nv_put;
+use super::reovim_nv_record as nv_record;
 
 type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 
@@ -439,7 +315,7 @@ pub(super) use crate::value::window::retired::goto_tabpage_lastused;
 
 // The command and host tables hold "C-unwind" pointers while these Rust definitions use the C
 // ABI (same calling convention); only the pointer type changes, the address is the same.
-type CmdFn = unsafe extern "C-unwind" fn(*mut c_void);
+type CmdFn = unsafe fn(*mut c_void);
 type MouseCmd = *mut crate::cursor::mouse::control::Command;
 type ExLine = unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 const nv_mouse: CmdFn =
@@ -471,7 +347,7 @@ const getexline: LineGetter = unsafe { core::mem::transmute::<ExLine, LineGetter
 #[repr(C)]
 struct NvCmd {
     cmd_char: i32,
-    cmd_func: unsafe extern "C-unwind" fn(*mut c_void),
+    cmd_func: unsafe fn(*mut c_void),
     cmd_flags: u16,
     cmd_arg: i16,
 }
@@ -510,7 +386,7 @@ static NV_CMDS: [NvCmd; NV_CMDS_SIZE] = [
     }, // Ctrl_D
     NvCmd {
         cmd_char: 5,
-        cmd_func: entry_nv_scroll_line,
+        cmd_func: super::reovim_nv_scroll_line,
         cmd_flags: 0x0,
         cmd_arg: 1,
     }, // Ctrl_E
@@ -642,7 +518,7 @@ static NV_CMDS: [NvCmd; NV_CMDS_SIZE] = [
     }, // Ctrl_X
     NvCmd {
         cmd_char: 25,
-        cmd_func: entry_nv_scroll_line,
+        cmd_func: super::reovim_nv_scroll_line,
         cmd_flags: 0x0,
         cmd_arg: 0,
     }, // Ctrl_Y
