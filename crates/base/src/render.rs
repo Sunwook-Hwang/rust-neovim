@@ -602,7 +602,7 @@ pub unsafe fn scan_printable_ascii_swar<const NO_SPACE: bool>(
     p: *const u8,
     max_bytes: usize,
 ) -> usize {
-    // SAFETY: caller guarantees `p[0..=max_bytes]` is readable.
+    // SAFETY: caller guarantees `p[0..=max_bytes]` is readable for slice creation.
     let bytes = unsafe { core::slice::from_raw_parts(p, max_bytes + 1) };
     scan_printable_ascii_bytes::<NO_SPACE>(bytes, max_bytes)
 }
