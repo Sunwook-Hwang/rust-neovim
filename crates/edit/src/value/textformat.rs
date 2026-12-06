@@ -519,6 +519,80 @@ export!(reovim_internal_format,internal_format,(textwidth:i32,second_indent:i32,
 /// ('e' in comment flags), so that this line is skipped, and not joined to the
 /// previous line.  A new paragraph starts after a blank line, or when the
 /// comment leader changes.
+/// Outcome of inspecting comment leader flags (`'comments'`) for joining two lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommentLeaderDecision {
+    /// Flags alone decide whether the two lines have the same leader.
+    Decided(bool),
+    /// Flags are not decisive; compare the leader text of both lines.
+    CompareLeaders,
+}
+
+/// Returns `true` if `flag` appears in a `'comments'` flag prefix (before `:` or end).
+pub(crate) fn has_comment_flag(flags: &[u8], flag: u8) -> bool {
+    flags.iter().take_while(|&&b| b != b':').any(|&b| b == flag)
+}
+
+/// Inspect `'comments'` flags on two adjacent lines to determine whether they can be joined.
+pub(crate) fn decide_leader_join_by_flags(
+    flags1: Option<&[u8]>,
+    leader1_len: usize,
+    line1_len: usize,
+    flags2: Option<&[u8]>,
+    leader2_len: usize,
+) -> CommentLeaderDecision {
+    let Some(f1) = flags1 else {
+        return CommentLeaderDecision::CompareLeaders;
+    };
+    for &b in f1.iter().take_while(|&&b| b != b':') {
+        if b == COM_FIRST {
+            return CommentLeaderDecision::Decided(leader2_len == 0);
+        }
+        if b == COM_END {
+            return CommentLeaderDecision::Decided(false);
+        }
+        if b == COM_START {
+            if line1_len <= leader1_len || leader2_len == 0 {
+                return CommentLeaderDecision::Decided(false);
+            }
+            let has_mid = flags2.is_some_and(|f2| has_comment_flag(f2, COM_MIDDLE));
+            return CommentLeaderDecision::Decided(has_mid);
+        }
+    }
+    CommentLeaderDecision::CompareLeaders
+}
+
+/// Compare two comment leaders ignoring whitespace differences in `line1`.
+/// The whole of `leader1` (`leader1_len` bytes) must match `leader2_len` bytes of `line2`.
+pub(crate) fn comment_leaders_equal(
+    line1: &[u8],
+    leader1_len: usize,
+    line2: &[u8],
+    leader2_len: usize,
+) -> bool {
+    let mut idx1: usize = 0;
+    while idx1 < line1.len() && white(i32::from(line1[idx1])) {
+        idx1 += 1;
+    }
+    let mut idx2: usize = 0;
+    while idx2 < leader2_len {
+        let b2 = line2.get(idx2).copied().unwrap_or(0);
+        if !white(i32::from(b2)) {
+            let b1 = line1.get(idx1).copied().unwrap_or(0);
+            idx1 += 1;
+            if b1 != b2 {
+                break;
+            }
+        } else {
+            while idx1 < line1.len() && white(i32::from(line1[idx1])) {
+                idx1 += 1;
+            }
+        }
+        idx2 += 1;
+    }
+    idx2 == leader2_len && idx1 == leader1_len
+}
+
 unsafe fn fmt_check_par(
     lnum: i32,
     leader_len: *mut i32,
@@ -526,7 +600,6 @@ unsafe fn fmt_check_par(
     do_comments: bool,
 ) -> i32 {
     unsafe {
-        let mut flags: *mut u8 = ptr::null_mut();
         let line = retired::ml_get(lnum);
         if do_comments {
             *leader_len = retired::get_leader_len(line, leader_flags, false, true);
@@ -534,23 +607,18 @@ unsafe fn fmt_check_par(
             *leader_len = 0;
         }
 
-        if *leader_len > 0 {
-            // Search for 'e' flag in comment leader flags.
-            flags = *leader_flags;
-            while *flags != 0 && *flags != b':' && *flags != COM_END {
-                flags = flags.add(1);
-            }
-        }
+        let has_end_flag = *leader_len > 0
+            && !(*leader_flags).is_null()
+            && has_comment_flag(
+                core::ffi::CStr::from_ptr((*leader_flags).cast()).to_bytes(),
+                COM_END,
+            );
 
-        let mut text = line.add(*leader_len as usize);
-        while white(i32::from(*text)) {
-            text = text.add(1);
-        }
-        i32::from(
-            *text == 0
-                || (*leader_len > 0 && *flags == COM_END)
-                || retired::startPS(lnum, 0, false),
-        )
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let after_leader = &line_bytes[(*leader_len as usize).min(line_bytes.len())..];
+        let only_white = after_leader.iter().all(|&b| white(i32::from(b)));
+
+        i32::from(only_white || has_end_flag || retired::startPS(lnum, 0, false))
     }
 }
 
@@ -581,67 +649,33 @@ unsafe fn same_leader(
             return leader2_len == 0;
         }
 
-        // If first leader has 'f' flag, the lines can be joined only if the
-        // second line does not have a leader.
-        // If first leader has 'e' flag, the lines can never be joined.
-        // If first leader has 's' flag, the lines can only be joined if there is
-        // some text after it and the second line has the 'm' flag.
-        if !leader1_flags.is_null() {
-            let mut p = leader1_flags;
-            while *p != 0 && *p != b':' {
-                if *p == COM_FIRST {
-                    return leader2_len == 0;
-                }
-                if *p == COM_END {
-                    return false;
-                }
-                if *p == COM_START {
-                    let line_len = retired::ml_get_len(lnum);
-                    if line_len <= leader1_len {
-                        return false;
-                    }
-                    if leader2_flags.is_null() || leader2_len == 0 {
-                        return false;
-                    }
-                    p = leader2_flags;
-                    while *p != 0 && *p != b':' {
-                        if *p == COM_MIDDLE {
-                            return true;
-                        }
-                        p = p.add(1);
-                    }
-                    return false;
-                }
-                p = p.add(1);
-            }
+        let flags1 = if leader1_flags.is_null() {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(leader1_flags.cast()).to_bytes())
+        };
+        let flags2 = if leader2_flags.is_null() {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(leader2_flags.cast()).to_bytes())
+        };
+        let line1_len = retired::ml_get_len(lnum) as usize;
+        if let CommentLeaderDecision::Decided(join) = decide_leader_join_by_flags(
+            flags1,
+            leader1_len as usize,
+            line1_len,
+            flags2,
+            leader2_len as usize,
+        ) {
+            return join;
         }
 
         // Get current line and next line, compare the leaders.
         // The first line has to be saved, only one line can be locked at a time.
-        let line1 = retired::xstrnsave(retired::ml_get(lnum), retired::ml_get_len(lnum) as usize);
-        let mut idx1: usize = 0;
-        while white(i32::from(*line1.add(idx1))) {
-            idx1 += 1;
-        }
-        let line2 = retired::ml_get(lnum + 1);
-        let mut idx2: i32 = 0;
-        while idx2 < leader2_len {
-            if !white(i32::from(*line2.add(idx2 as usize))) {
-                let left = *line1.add(idx1);
-                idx1 += 1;
-                if left != *line2.add(idx2 as usize) {
-                    break;
-                }
-            } else {
-                while white(i32::from(*line1.add(idx1))) {
-                    idx1 += 1;
-                }
-            }
-            idx2 += 1;
-        }
-        retired::xfree(line1.cast());
-
-        idx2 == leader2_len && idx1 as i64 == i64::from(leader1_len)
+        let line1 = core::slice::from_raw_parts(retired::ml_get(lnum), line1_len).to_vec();
+        let line2_len = retired::ml_get_len(lnum + 1) as usize;
+        let line2 = core::slice::from_raw_parts(retired::ml_get(lnum + 1), line2_len);
+        comment_leaders_equal(&line1, leader1_len as usize, line2, leader2_len as usize)
     }
 }
 
@@ -1336,3 +1370,63 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
 export!(reovim_format_lines,format_lines,(line_count:i32,avoid_fex:bool) -> ());
 
 pub mod retired;
+
+#[cfg(test)]
+mod textformat_safe_tests {
+    use super::{
+        COM_END, COM_MIDDLE, CommentLeaderDecision, comment_leaders_equal,
+        decide_leader_join_by_flags, has_comment_flag,
+    };
+
+    #[test]
+    fn has_comment_flag_stops_at_colon() {
+        assert!(has_comment_flag(b"ex:*/", COM_END));
+        assert!(!has_comment_flag(b"b:e", COM_END));
+        assert!(has_comment_flag(b"mb:*", COM_MIDDLE));
+        assert!(!has_comment_flag(b"", COM_END));
+    }
+
+    #[test]
+    fn decide_leader_join_handles_first_end_start_and_default() {
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"f:-"), 2, 10, None, 0),
+            CommentLeaderDecision::Decided(true)
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"f:-"), 2, 10, Some(b"f:-"), 2),
+            CommentLeaderDecision::Decided(false)
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"ex:*/"), 2, 10, None, 0),
+            CommentLeaderDecision::Decided(false)
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"s1:/*"), 3, 10, Some(b"mb:*"), 2),
+            CommentLeaderDecision::Decided(true)
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"s1:/*"), 3, 3, Some(b"mb:*"), 2),
+            CommentLeaderDecision::Decided(false)
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"s1:/*"), 3, 10, Some(b"b://"), 2),
+            CommentLeaderDecision::Decided(false)
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(Some(b"b://"), 3, 10, Some(b"b://"), 3),
+            CommentLeaderDecision::CompareLeaders
+        );
+        assert_eq!(
+            decide_leader_join_by_flags(None, 3, 10, None, 3),
+            CommentLeaderDecision::CompareLeaders
+        );
+    }
+
+    #[test]
+    fn comment_leaders_equal_ignores_whitespace_differences() {
+        assert!(comment_leaders_equal(b"  // foo", 5, b"// bar", 3));
+        assert!(comment_leaders_equal(b"//  foo", 4, b"  // bar", 5));
+        assert!(!comment_leaders_equal(b"// foo", 3, b"/* bar", 3));
+        assert!(!comment_leaders_equal(b"// foo", 3, b"/// bar", 4));
+    }
+}

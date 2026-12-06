@@ -3997,33 +3997,61 @@ unsafe fn syn_list_flags(list: *mut KeyValue, count: usize, flags: i32, hl_id: i
     }
 }
 export!(reovim_syn_list_flags,syn_list_flags,(list:*mut KeyValue,count:usize,flags:i32,hl_id:i32)->());
-unsafe fn put_id_list(name: *const u8, mut list: *const i16, hl_id: i32) {
+/// Decoded entry from a `0`-terminated syntax group/cluster ID list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SyntaxIdEntry {
+    All,
+    AllBut,
+    Top,
+    Contained,
+    Cluster(i32),
+    Group(i32),
+}
+
+/// Classify a single non-zero syntax ID list entry into a typed `SyntaxIdEntry`.
+pub(crate) fn classify_syntax_id(raw_id: i16, has_next: bool) -> SyntaxIdEntry {
+    let id = i32::from(raw_id);
+    if (20000..21000).contains(&id) {
+        if has_next {
+            SyntaxIdEntry::AllBut
+        } else {
+            SyntaxIdEntry::All
+        }
+    } else if (21000..22000).contains(&id) {
+        SyntaxIdEntry::Top
+    } else if (22000..23000).contains(&id) {
+        SyntaxIdEntry::Contained
+    } else if id >= 23000 {
+        SyntaxIdEntry::Cluster(id - 23000)
+    } else {
+        SyntaxIdEntry::Group(id - 1)
+    }
+}
+
+unsafe fn put_id_list(name: *const u8, list: *const i16, hl_id: i32) {
     // SAFETY: `put_id_list` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         syn_hf::puts_hl(name, hl_id, false);
         syn_hf::putchar(i32::from(b'='));
-        while *list != 0 {
-            let id = i32::from(*list);
-            if (20000..21000).contains(&id) {
-                syn_hf::puts(if *list.add(1) != 0 {
-                    c"ALLBUT".as_ptr().cast()
-                } else {
-                    c"ALL".as_ptr().cast()
-                });
-            } else if (21000..22000).contains(&id) {
-                syn_hf::puts(c"TOP".as_ptr().cast());
-            } else if (22000..23000).contains(&id) {
-                syn_hf::puts(c"CONTAINED".as_ptr().cast());
-            } else if id >= 23000 {
-                syn_hf::putchar(i32::from(b'@'));
-                syn_hf::outtrans((*cluster(window_block(), id - 23000)).name);
-            } else {
-                syn_hf::outtrans(reovim_syntax_group_name(id - 1));
+        let ids = id_list_slice(list);
+        for (idx, &raw_id) in ids.iter().enumerate() {
+            let has_next = idx + 1 < ids.len();
+            match classify_syntax_id(raw_id, has_next) {
+                SyntaxIdEntry::AllBut => syn_hf::puts(c"ALLBUT".as_ptr().cast()),
+                SyntaxIdEntry::All => syn_hf::puts(c"ALL".as_ptr().cast()),
+                SyntaxIdEntry::Top => syn_hf::puts(c"TOP".as_ptr().cast()),
+                SyntaxIdEntry::Contained => syn_hf::puts(c"CONTAINED".as_ptr().cast()),
+                SyntaxIdEntry::Cluster(cluster_idx) => {
+                    syn_hf::putchar(i32::from(b'@'));
+                    syn_hf::outtrans((*cluster(window_block(), cluster_idx)).name);
+                }
+                SyntaxIdEntry::Group(group_idx) => {
+                    syn_hf::outtrans(reovim_syntax_group_name(group_idx));
+                }
             }
-            if *list.add(1) != 0 {
+            if has_next {
                 syn_hf::putchar(i32::from(b','));
             }
-            list = list.add(1);
         }
         syn_hf::putchar(i32::from(b' '));
     }
@@ -6809,5 +6837,18 @@ mod tests {
         assert_eq!(syntime_arg_name(0), Some(c"on"));
         assert_eq!(syntime_arg_name(3), Some(c"report"));
         assert_eq!(syntime_arg_name(4), None);
+    }
+
+    #[test]
+    fn classify_syntax_id_covers_all_ranges() {
+        assert_eq!(classify_syntax_id(20000, false), SyntaxIdEntry::All);
+        assert_eq!(classify_syntax_id(20000, true), SyntaxIdEntry::AllBut);
+        assert_eq!(classify_syntax_id(20999, false), SyntaxIdEntry::All);
+        assert_eq!(classify_syntax_id(21000, false), SyntaxIdEntry::Top);
+        assert_eq!(classify_syntax_id(22000, true), SyntaxIdEntry::Contained);
+        assert_eq!(classify_syntax_id(23000, false), SyntaxIdEntry::Cluster(0));
+        assert_eq!(classify_syntax_id(23042, true), SyntaxIdEntry::Cluster(42));
+        assert_eq!(classify_syntax_id(1, false), SyntaxIdEntry::Group(0));
+        assert_eq!(classify_syntax_id(17, true), SyntaxIdEntry::Group(16));
     }
 }

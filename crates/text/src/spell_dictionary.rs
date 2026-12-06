@@ -25,7 +25,7 @@ use reovim_base::{
     garray::{self, GArray},
     grapheme::{self, utf8proc_grapheme_break_stateful},
     hash::reovim_hash_hash,
-    hashtab, render, text, unicode,
+    hashtab, render, text,
 };
 
 const BUF_SIZE: usize = 12752;
@@ -401,24 +401,48 @@ unsafe fn compound_pattern(p: *mut u8, length: i32, a: *mut GArray) -> bool {
         false
     }
 }
+/// Encode each Latin-1 spell compound flag byte (`0x01..=0xFF`) as UTF-8 into `out`,
+/// always writing a trailing NUL byte when `out` is non-empty. Returns the byte length
+/// written (excluding the trailing NUL).
+pub(crate) fn encode_latin1_flags_utf8(flags: &[u8], out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut pos = 0usize;
+    for &b in flags {
+        if b < 0x80 {
+            if pos >= limit {
+                break;
+            }
+            out[pos] = b;
+            pos += 1;
+        } else {
+            if pos + 2 > limit {
+                break;
+            }
+            out[pos] = 0xC0 | (b >> 6);
+            out[pos + 1] = 0x80 | (b & 0x3F);
+            pos += 2;
+        }
+    }
+    out[pos] = 0;
+    pos
+}
+
 unsafe fn can_compound(p: *mut Slang, word: *const u8, flags: *const u8) -> bool {
     unsafe {
         if (*p).sl_compprog.is_null() {
             return false;
         }
-        let mut encoded = [0; 508];
-        let mut dst = encoded.as_mut_ptr();
-        let mut i = 0;
-        while *flags.add(i) != 0 {
-            dst = dst.add(unicode::reovim_utf_char2bytes((*flags.add(i)).into(), dst) as usize);
-            i += 1;
-        }
-        *dst = 0;
+        let flag_bytes = core::ffi::CStr::from_ptr(flags.cast()).to_bytes();
+        let mut encoded = [0u8; 508];
+        let _ = encode_latin1_flags_utf8(flag_bytes, &mut encoded);
         if !regex_exec_program(&mut (*p).sl_compprog, false, encoded.as_ptr(), 0) {
             return false;
         }
         if (*p).sl_compsylmax < 254 && syllables(p, word) > (*p).sl_compsylmax {
-            return (text::length(flags) as i32) < (*p).sl_compmax;
+            return (flag_bytes.len() as i32) < (*p).sl_compmax;
         }
         true
     }
@@ -610,8 +634,8 @@ export!(reovim_spell_dictionary_reload,reload,()->());
 #[cfg(test)]
 mod spell_safe_helper_tests {
     use super::{
-        SyllableTooLong, compound_pair_matches, match_region_code, matches_compound_rule,
-        parse_syllable_items,
+        SyllableTooLong, compound_pair_matches, encode_latin1_flags_utf8, match_region_code,
+        matches_compound_rule, parse_syllable_items,
     };
     use crate::spell_affix::parse_c_atoi_bytes;
     use crate::spell_characters::byte_in_cstr_bytes;
@@ -683,5 +707,16 @@ mod spell_safe_helper_tests {
             parse_syllable_items(b"a/012345678901234567890123456789"),
             Err(SyllableTooLong)
         );
+
+        let mut buf = [0xAAu8; 16];
+        let n = encode_latin1_flags_utf8(&[b'A', 0x80, 0xFF, b'z'], &mut buf);
+        assert_eq!(n, 6);
+        assert_eq!(&buf[..n], &[b'A', 0xC2, 0x80, 0xC3, 0xBF, b'z']);
+        assert_eq!(buf[n], 0);
+
+        let mut tiny = [0xAAu8; 3];
+        let n_tiny = encode_latin1_flags_utf8(&[b'A', 0xFF], &mut tiny);
+        assert_eq!(n_tiny, 1);
+        assert_eq!(&tiny[..2], &[b'A', 0]);
     }
 }

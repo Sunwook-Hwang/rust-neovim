@@ -285,29 +285,40 @@ unsafe fn findpar(pincl: *mut bool, dir: i32, mut count: i32, what: i32, both: b
 }
 export!(reovim_findpar,findpar,(pincl:*mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool);
 
+/// Pure Safe Rust nroff macro matcher for `'sections'` / `'paragraphs'` option pairs.
+/// Each 2-byte pair in `opt` matches the first two bytes of `line`; a space in `opt`
+/// matches either a space or end-of-line in `line` (and an odd trailing byte in `opt`
+/// has an implicit NUL second byte that also matches space or end-of-line).
+pub(crate) fn inmacro_bytes(opt: &[u8], line: &[u8]) -> bool {
+    let s0 = line.first().copied().unwrap_or(0);
+    let s1 = if s0 == 0 {
+        0
+    } else {
+        line.get(1).copied().unwrap_or(0)
+    };
+    for pair in opt.chunks(2) {
+        let m0 = pair[0];
+        let m1 = pair.get(1).copied().unwrap_or(0);
+        let first_matches = m0 == s0 || (m0 == b' ' && (s0 == 0 || s0 == b' '));
+        let second_matches =
+            m1 == s1 || ((m1 == 0 || m1 == b' ') && (s0 == 0 || s1 == 0 || s1 == b' '));
+        if first_matches && second_matches {
+            return true;
+        }
+    }
+    false
+}
+
 /// Check if the string 's' is a nroff macro that is in option 'opt'.
 unsafe fn inmacro(opt: *const u8, s: *const u8) -> bool {
-    unsafe {
-        let mut m = opt;
-        while *m != 0 {
-            // Accept two characters in the option being equal to two characters
-            // in the line.  A space in the option matches with a space in the
-            // line or the line having ended.
-            if (*m == *s || (*m == b' ' && (*s == 0 || *s == b' ')))
-                && (*m.add(1) == *s.add(1)
-                    || ((*m.add(1) == 0 || *m.add(1) == b' ')
-                        && (*s == 0 || *s.add(1) == 0 || *s.add(1) == b' ')))
-            {
-                break;
-            }
-            m = m.add(1);
-            if *m == 0 {
-                break;
-            }
-            m = m.add(1);
-        }
-        *m != 0
-    }
+    // SAFETY: Caller guarantees `opt` and `s` are valid NUL-terminated C strings.
+    let (opt_bytes, line_bytes) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(opt.cast()).to_bytes(),
+            core::ffi::CStr::from_ptr(s.cast()).to_bytes(),
+        )
+    };
+    inmacro_bytes(opt_bytes, line_bytes)
 }
 /// # Safety
 /// Both arguments are NUL-terminated strings.
@@ -1931,3 +1942,43 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
     }
 }
 export!(reovim_current_quote,current_quote,(oap:*mut c_void,count:i32,include:bool,quotechar:i32) -> bool);
+
+#[cfg(test)]
+mod inmacro_safe_tests {
+    use super::inmacro_bytes;
+
+    #[test]
+    fn matches_standard_two_byte_pairs() {
+        let opt = b"IPLPPPQPP TPHPLIPpLpItpplpipbp";
+        assert!(inmacro_bytes(opt, b"IP foo"));
+        assert!(inmacro_bytes(opt, b"LP"));
+        assert!(inmacro_bytes(opt, b"bp"));
+        assert!(!inmacro_bytes(opt, b"ZZ"));
+        assert!(!inmacro_bytes(opt, b""));
+    }
+
+    #[test]
+    fn space_in_option_matches_space_or_eol() {
+        assert!(inmacro_bytes(b"P ", b"P"));
+        assert!(inmacro_bytes(b"P ", b"P hello"));
+        assert!(!inmacro_bytes(b"P ", b"PP"));
+        assert!(inmacro_bytes(b"  ", b""));
+        assert!(inmacro_bytes(b"  ", b" "));
+        assert!(inmacro_bytes(b"  ", b"  x"));
+        assert!(!inmacro_bytes(b" x", b""));
+    }
+
+    #[test]
+    fn odd_length_option_trailing_byte() {
+        assert!(inmacro_bytes(b"ABC", b"C"));
+        assert!(inmacro_bytes(b"ABC", b"C rest"));
+        assert!(!inmacro_bytes(b"ABC", b"CD"));
+        assert!(!inmacro_bytes(b"ABC", b"ZZ"));
+    }
+
+    #[test]
+    fn preserves_non_utf8_bytes() {
+        assert!(inmacro_bytes(b"\x80\xff", b"\x80\xfftail"));
+        assert!(!inmacro_bytes(b"\x80\xff", b"\x80\xfe"));
+    }
+}
