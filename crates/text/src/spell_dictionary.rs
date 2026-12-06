@@ -293,6 +293,18 @@ pub fn compound_pair_matches(word: &[u8], split: usize, left_pat: &[u8], right_p
         && word[split - left_pat.len()..split] == *left_pat
 }
 
+/// Return the longest matching syllable item prefix length for `remaining`.
+pub(crate) fn longest_syllable_prefix_len(remaining: &[u8], items: &[Syllable]) -> usize {
+    let mut best = 0usize;
+    for syl in items {
+        let syl_len = (syl.sy_len.max(0) as usize).min(syl.sy_chars.len());
+        if syl_len > best && remaining.starts_with(&syl.sy_chars[..syl_len]) {
+            best = syl_len;
+        }
+    }
+    best
+}
+
 unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
     unsafe {
         if (*p).sl_syllable.is_null() {
@@ -308,17 +320,15 @@ unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
                 continue;
             }
             let remaining = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-            let mut length = 0;
-            let mut i = 0;
-            while i < (*p).sl_syl_items.len {
-                let syl = (*p).sl_syl_items.data.cast::<Syllable>().add(i as usize);
-                let syl_len = (*syl).sy_len as usize;
-                let syl_bytes = core::slice::from_raw_parts((*syl).sy_chars.as_ptr(), syl_len);
-                if (*syl).sy_len > length && remaining.starts_with(syl_bytes) {
-                    length = (*syl).sy_len;
-                }
-                i += 1;
-            }
+            let syl_items = if (*p).sl_syl_items.len > 0 && !(*p).sl_syl_items.data.is_null() {
+                core::slice::from_raw_parts(
+                    (*p).sl_syl_items.data.cast::<Syllable>(),
+                    (*p).sl_syl_items.len as usize,
+                )
+            } else {
+                &[]
+            };
+            let mut length = longest_syllable_prefix_len(remaining, syl_items) as i32;
             if length != 0 {
                 count += 1;
                 skip = false;
@@ -718,5 +728,20 @@ mod spell_safe_helper_tests {
         let n_tiny = encode_latin1_flags_utf8(&[b'A', 0xFF], &mut tiny);
         assert_eq!(n_tiny, 1);
         assert_eq!(&tiny[..2], &[b'A', 0]);
+
+        let mut s1 = super::Syllable {
+            sy_chars: [0u8; 30],
+            sy_len: 2,
+        };
+        s1.sy_chars[..2].copy_from_slice(b"ch");
+        let mut s2 = super::Syllable {
+            sy_chars: [0u8; 30],
+            sy_len: 3,
+        };
+        s2.sy_chars[..3].copy_from_slice(b"chr");
+        let syls = [s1, s2];
+        assert_eq!(super::longest_syllable_prefix_len(b"chrome", &syls), 3);
+        assert_eq!(super::longest_syllable_prefix_len(b"chat", &syls), 2);
+        assert_eq!(super::longest_syllable_prefix_len(b"dog", &syls), 0);
     }
 }

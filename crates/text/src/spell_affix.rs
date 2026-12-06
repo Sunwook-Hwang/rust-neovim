@@ -649,19 +649,10 @@ pub unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
                 }
             }
             AFT_NUM => {
-                let mut p = afflist;
-                while *p != 0 {
-                    let mut n = getdigits_int(&mut p) as u32;
-                    if n == 0 {
-                        n = ZERO_FLAG as u32;
-                    }
-                    if n == flag {
-                        return true;
-                    }
-                    if *p != 0 {
-                        p = p.add(1);
-                    }
-                }
+                return flag_in_num_list(
+                    core::ffi::CStr::from_ptr(afflist.cast()).to_bytes(),
+                    flag,
+                );
             }
             _ => {}
         }
@@ -1518,6 +1509,37 @@ pub fn find_affix_flags_slash(add: &[u8]) -> Option<usize> {
     add.iter().position(|&b| b == b'/')
 }
 
+/// Pure Safe Rust matcher for `AFT_NUM` comma-separated numeric affix flag lists.
+/// Zero values map to `ZERO_FLAG` to match Vim's spell affix convention.
+pub(crate) fn flag_in_num_list(afflist: &[u8], flag: u32) -> bool {
+    let mut i = 0usize;
+    while i < afflist.len() {
+        let mut val: i64 = 0;
+        let neg = afflist[i] == b'-';
+        if neg {
+            i += 1;
+        }
+        while i < afflist.len() && afflist[i].is_ascii_digit() {
+            val = val
+                .saturating_mul(10)
+                .saturating_add(i64::from(afflist[i] - b'0'));
+            i += 1;
+        }
+        let signed = if neg { -val } else { val };
+        let mut n = signed.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32 as u32;
+        if n == 0 {
+            n = ZERO_FLAG as u32;
+        }
+        if n == flag {
+            return true;
+        }
+        if i < afflist.len() {
+            i += 1;
+        }
+    }
+    false
+}
+
 /// Split a mutable `.aff` line in place into NUL-terminated whitespace-separated items,
 /// recording each item's starting byte offset in `offsets` and returning the item count.
 /// When the first item is an info key (`is_affix_info_key`), the second item retains
@@ -1632,5 +1654,10 @@ mod spell_affix_safe_tests {
         assert_eq!(n, 2);
         assert_eq!(&info[offs[0]..offs[0] + 7], b"AUTHOR\0");
         assert_eq!(&info[offs[1]..offs[1] + 13], b"Jane Doe\tJr.\0");
+
+        assert!(super::flag_in_num_list(b"12,34,56", 34));
+        assert!(!super::flag_in_num_list(b"12,34,56", 99));
+        assert!(super::flag_in_num_list(b"0,7", super::ZERO_FLAG as u32));
+        assert!(!super::flag_in_num_list(b"", 1));
     }
 }
