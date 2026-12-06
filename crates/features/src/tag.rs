@@ -24,33 +24,7 @@ pub struct Pattern {
     pub head_len: i32,
     pub matched: Match,
 }
-#[inline]
-unsafe fn cluster_len(p: *const u8) -> i32 {
-    unsafe {
-        if *p == 0 {
-            return 0;
-        }
-        if *p < 0x80 && *p.add(1) < 0x80 {
-            return 1;
-        }
-        let arabic = *crate::regex::arabic_shape() != 0 && *crate::regex::terminal_bidi() == 0;
-        crate::grapheme::cluster_from_length_with::<false>(
-            p,
-            usize::MAX,
-            crate::utf8::byte_length(p, usize::MAX),
-            |first, second, state| {
-                crate::grapheme::reovim_composinglike(
-                    first,
-                    second,
-                    state,
-                    crate::regex::grapheme_break(),
-                    arabic,
-                )
-            },
-        )
-    }
-}
-use crate::ffi::libc_ext::{atoi, strpbrk, strstr};
+use crate::ffi::libc_ext::strstr;
 #[inline]
 unsafe fn find(text: *const u8, byte: u8) -> *mut u8 {
     unsafe { crate::text_unicode::entry_vim_strchr(text, byte as i32) }
@@ -58,17 +32,6 @@ unsafe fn find(text: *const u8, byte: u8) -> *mut u8 {
 #[inline]
 unsafe fn length(text: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes().len() }
-}
-#[inline]
-unsafe fn prefix(text: *const u8, expected: &[u8]) -> bool {
-    unsafe {
-        for (i, &byte) in expected.iter().enumerate() {
-            if *text.add(i) != byte {
-                return false;
-            }
-        }
-        true
-    }
 }
 fn parse_tag_line_spans(line: &[u8]) -> Option<(usize, usize, usize)> {
     let name_end = line.iter().position(|&b| b == b'\t')?;

@@ -50,38 +50,72 @@ unsafe fn tv_op_list(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *
         1
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumericOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+}
+
+impl NumericOp {
+    fn from_byte(op: u8) -> Option<Self> {
+        match op {
+            b'+' => Some(Self::Add),
+            b'-' => Some(Self::Sub),
+            b'*' => Some(Self::Mul),
+            b'/' => Some(Self::Div),
+            b'%' => Some(Self::Mod),
+            _ => None,
+        }
+    }
+}
+
+fn apply_float_op(lhs: f64, rhs: f64, op: Option<NumericOp>) -> Option<f64> {
+    match op {
+        Some(NumericOp::Mod) => None,
+        Some(NumericOp::Add) => Some(lhs + rhs),
+        Some(NumericOp::Sub) => Some(lhs - rhs),
+        Some(NumericOp::Mul) => Some(lhs * rhs),
+        Some(NumericOp::Div) => Some(lhs / rhs),
+        None => Some(lhs),
+    }
+}
+
+fn apply_int_op(lhs: i64, rhs: i64, op: Option<NumericOp>) -> i64 {
+    match op {
+        Some(NumericOp::Add) => lhs.wrapping_add(rhs),
+        Some(NumericOp::Sub) => lhs.wrapping_sub(rhs),
+        Some(NumericOp::Mul) => lhs.wrapping_mul(rhs),
+        Some(NumericOp::Div) => vim_num_divide(lhs, rhs),
+        Some(NumericOp::Mod) => vim_num_modulus(lhs, rhs),
+        None => lhs,
+    }
+}
+
 unsafe fn tv_op_number(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
     unsafe {
         let mut error = false;
-        let mut n = value_number(a, &mut error);
+        let n = value_number(a, &mut error);
+        let parsed_op = NumericOp::from_byte(*op);
         if (*b).kind == FLOAT {
-            if *op == b'%' {
+            let Some(f) = apply_float_op(n as f64, (*b).data.float, parsed_op) else {
                 return 0;
-            }
-            let mut f = n as f64;
-            let rhs = (*b).data.float;
-            match *op {
-                b'+' => f += rhs,
-                b'-' => f -= rhs,
-                b'*' => f *= rhs,
-                b'/' => f /= rhs,
-                _ => {}
-            }
+            };
             clear_value(a);
             (*a).kind = FLOAT;
             (*a).data.float = f;
         } else {
-            match *op {
-                b'+' => n = n.wrapping_add(value_number(b, &mut error)),
-                b'-' => n = n.wrapping_sub(value_number(b, &mut error)),
-                b'*' => n = n.wrapping_mul(value_number(b, &mut error)),
-                b'/' => n = vim_num_divide(n, value_number(b, &mut error)),
-                b'%' => n = vim_num_modulus(n, value_number(b, &mut error)),
-                _ => {}
-            }
+            let rhs = if parsed_op.is_some() {
+                value_number(b, &mut error)
+            } else {
+                0
+            };
+            let result = apply_int_op(n, rhs, parsed_op);
             clear_value(a);
             (*a).kind = NUMBER;
-            (*a).data.number = n;
+            (*a).data.number = result;
         }
         1
     }
@@ -174,3 +208,25 @@ expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (e, a: *mut Val
         result
     }
 });
+
+#[cfg(test)]
+mod numeric_op_tests {
+    use super::{NumericOp, apply_float_op, apply_int_op};
+
+    #[test]
+    fn numeric_op_handles_int_and_float_arithmetic() {
+        assert_eq!(NumericOp::from_byte(b'+'), Some(NumericOp::Add));
+        assert_eq!(NumericOp::from_byte(b'?'), None);
+
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Add)), 13);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Sub)), 7);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Mul)), 30);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Div)), 3);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Mod)), 1);
+        assert_eq!(apply_int_op(10, 0, Some(NumericOp::Mod)), 0);
+
+        assert_eq!(apply_float_op(2.5, 1.5, Some(NumericOp::Add)), Some(4.0));
+        assert_eq!(apply_float_op(2.5, 1.5, Some(NumericOp::Mod)), None);
+        assert_eq!(apply_float_op(2.5, 1.5, None), Some(2.5));
+    }
+}

@@ -4,7 +4,7 @@ use super::user::reovim_get_command_complete;
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::ffi::libc_ext::strncmp;
-unsafe fn write_number(output: *mut u8, _capacity: usize, value: i64, count: bool) -> usize {
+fn write_number(output: &mut [u8], value: i64, count: bool) -> usize {
     let mut buffer = [0u8; 20];
     let mut end = buffer.len();
     let mut magnitude = value.unsigned_abs();
@@ -20,32 +20,30 @@ unsafe fn write_number(output: *mut u8, _capacity: usize, value: i64, count: boo
         end -= 1;
         buffer[end] = b'-';
     }
-    let mut length = buffer.len() - end;
-    unsafe {
-        ptr::copy_nonoverlapping(buffer.as_ptr().add(end), output, length);
-        if count {
-            *output.add(length) = b'c';
-            length += 1;
-        }
-        *output.add(length) = 0;
+    let digits = &buffer[end..];
+    let mut length = digits.len();
+    output[..length].copy_from_slice(digits);
+    if count {
+        output[length] = b'c';
+        length += 1;
     }
+    output[length] = 0;
     length
 }
-unsafe fn write_text(output: *mut u8, _capacity: usize, text: *const u8) -> usize {
-    unsafe {
-        let length = bytes(text).len();
-        ptr::copy(text, output, length + 1);
-        length
-    }
+
+fn write_text(output: &mut [u8], text: &[u8]) -> usize {
+    let length = text.len();
+    output[..length].copy_from_slice(text);
+    output[length] = 0;
+    length
 }
-unsafe fn padding(buffer: *mut u8, length: &mut usize, target: i64) {
-    unsafe {
-        loop {
-            *buffer.add(*length) = b' ';
-            *length += 1;
-            if *length as i64 >= target {
-                break;
-            }
+
+fn padding(buffer: &mut [u8], length: &mut usize, target: i64) {
+    loop {
+        buffer[*length] = b' ';
+        *length += 1;
+        if *length as i64 >= target {
+            break;
         }
     }
 }
@@ -133,51 +131,38 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     *buffer.add(length) = byte;
                     length += 1;
                 }
-                padding(buffer, &mut length, 5 - over);
+                let io_buf = core::slice::from_raw_parts_mut(buffer, retired::IOSIZE);
+                padding(io_buf, &mut length, 5 - over);
                 if flags & (retired::ATTRIBUTE_MASKS[7] | retired::ATTRIBUTE_MASKS[10]) != 0 {
                     if flags & retired::ATTRIBUTE_MASKS[10] != 0 {
-                        length += write_number(
-                            buffer.add(length),
-                            retired::IOSIZE - length,
-                            (*cmd).default,
-                            true,
-                        );
+                        length += write_number(&mut io_buf[length..], (*cmd).default, true);
                     } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
-                        *buffer.add(length) = b'%';
+                        io_buf[length] = b'%';
                         length += 1;
                     } else if (*cmd).default >= 0 {
-                        length += write_number(
-                            buffer.add(length),
-                            retired::IOSIZE - length,
-                            (*cmd).default,
-                            false,
-                        );
+                        length += write_number(&mut io_buf[length..], (*cmd).default, false);
                     } else {
-                        *buffer.add(length) = b'.';
+                        io_buf[length] = b'.';
                         length += 1;
                     }
                 }
-                padding(buffer, &mut length, 8 - over);
+                padding(io_buf, &mut length, 8 - over);
                 for j in 0..super::attributes::ADDRESS_COUNT {
                     let candidate = &retired::addr_type_complete.0[j];
                     if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
                         && candidate.kind == (*cmd).address
                     {
-                        length += write_text(
-                            buffer.add(length),
-                            retired::IOSIZE - length,
-                            candidate.short_name,
-                        );
+                        length += write_text(&mut io_buf[length..], bytes(candidate.short_name));
                         break;
                     }
                 }
-                padding(buffer, &mut length, 13 - over);
+                padding(io_buf, &mut length, 13 - over);
                 let completion = reovim_get_command_complete((*cmd).completion);
                 if !completion.is_null() {
-                    length += write_text(buffer.add(length), retired::IOSIZE - length, completion);
+                    length += write_text(&mut io_buf[length..], bytes(completion));
                 }
-                padding(buffer, &mut length, 25 - over);
-                *buffer.add(length) = 0;
+                padding(io_buf, &mut length, 25 - over);
+                io_buf[length] = 0;
                 retired::msg_outtrans(buffer, 0, false);
                 let native_reference = (*cmd).native_reference;
                 let lua_reference = (*cmd).lua_reference;
@@ -243,5 +228,43 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
         if !found {
             retired::reovim_usercmd_native_listing_none();
         }
+    }
+}
+
+#[cfg(test)]
+mod listing_format_tests {
+    use super::{padding, write_number, write_text};
+
+    #[test]
+    fn write_number_formats_signed_zero_and_count_suffix() {
+        let mut buf = [0xffu8; 32];
+        assert_eq!(write_number(&mut buf, 0, false), 1);
+        assert_eq!(&buf[..2], b"0\0");
+
+        assert_eq!(write_number(&mut buf, 42, true), 3);
+        assert_eq!(&buf[..4], b"42c\0");
+
+        assert_eq!(write_number(&mut buf, -7, false), 2);
+        assert_eq!(&buf[..3], b"-7\0");
+
+        assert_eq!(write_number(&mut buf, i64::MIN, false), 20);
+        assert_eq!(&buf[..21], b"-9223372036854775808\0");
+    }
+
+    #[test]
+    fn write_text_and_padding_format_columns() {
+        let mut buf = [0u8; 16];
+        let mut len = write_text(&mut buf, b"line");
+        assert_eq!(len, 4);
+        assert_eq!(&buf[..5], b"line\0");
+
+        padding(&mut buf, &mut len, 8);
+        assert_eq!(len, 8);
+        assert_eq!(&buf[..8], b"line    ");
+
+        // Always writes at least one space even when already past target.
+        padding(&mut buf, &mut len, 4);
+        assert_eq!(len, 9);
+        assert_eq!(&buf[..9], b"line     ");
     }
 }
