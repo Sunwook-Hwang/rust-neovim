@@ -2332,16 +2332,29 @@ export!(reovim_get_next_bufname_token,()->(),{
     }
 });
 export!(reovim_ins_compl_expand_multiple,(text:*mut u8)->(),{
-    let mut start=text;let mut current=text;let indent=host::indentation();
-    while *current!=0 {
-        if *current==10 {
-            if current>start {crate::storage::change::reovim_change_insert_character_bytes(start,current.offset_from(start) as usize);}
-            crate::storage::change::open::reovim_change_open_line(1,host::open_line_flags(),indent,ptr::null_mut());start=current.add(1);
+    let indent = host::indentation();
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    for (idx, chunk) in bytes.split(|&b| b == b'\n').enumerate() {
+        if idx > 0 {
+            crate::storage::change::open::reovim_change_open_line(
+                1,
+                host::open_line_flags(),
+                indent,
+                ptr::null_mut(),
+            );
         }
-        current=current.add(1);
+        if !chunk.is_empty() {
+            crate::storage::change::reovim_change_insert_character_bytes(
+                chunk.as_ptr().cast_mut(),
+                chunk.len(),
+            );
+        }
     }
-    if current>start {crate::storage::change::reovim_change_insert_character_bytes(start,current.offset_from(start) as usize);}
-    let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();*host::insertion_end()=(*cursor).col;
+    let cursor = (*crate::input::buffer::buffer_hf::current_window())
+        .cast::<u8>()
+        .add(crate::input::buffer::WINDOW_CURSOR)
+        .cast::<crate::value::mbyte::Position>();
+    *host::insertion_end() = (*cursor).col;
 });
 export!(reovim_ins_compl_insert_bytes,(text:*mut u8,length:i32)->(),{
     let length=if length== -1 {crate::garray::string_len(text) as i32} else {length};assert!(length>=0);
@@ -2349,12 +2362,26 @@ export!(reovim_ins_compl_insert_bytes,(text:*mut u8,length:i32)->(),{
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();*host::insertion_end()=(*cursor).col;
 });
 export!(reovim_get_wholeline_compl_info,(line:*mut u8,column:i32)->i32,{
-    let mut white=0;while matches!(*line.add(white),32|9) {white+=1;}
-    *host::column().cast_mut()=white as i32;*host::length()=(column-*host::column()).max(0);
-    if *host::ignore_case()!=0 {
-        let folded=host::fold_case(line.add(white),*host::length(),ptr::null_mut(),0);
-        *host::pattern()=ApiString{data:folded,size:if folded.is_null() {0} else {crate::garray::string_len(folded)}};
-    } else {*host::pattern()=ApiString{data:duplicate(line.add(white),*host::length() as usize),size:*host::length() as usize};}
+    let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+    let white = leading_indent_len(line_bytes);
+    *host::column().cast_mut() = white as i32;
+    *host::length() = (column - *host::column()).max(0);
+    if *host::ignore_case() != 0 {
+        let folded = host::fold_case(line.add(white), *host::length(), ptr::null_mut(), 0);
+        *host::pattern() = ApiString {
+            data: folded,
+            size: if folded.is_null() {
+                0
+            } else {
+                crate::garray::string_len(folded)
+            },
+        };
+    } else {
+        *host::pattern() = ApiString {
+            data: duplicate(line.add(white), *host::length() as usize),
+            size: *host::length() as usize,
+        };
+    }
     1
 });
 export!(reovim_get_spell_compl_info,(start:i32,column:i32)->i32,{
@@ -4173,6 +4200,14 @@ const fn resolve_cpt_refresh_start_col(result: i32, start: i32, cursor_col: i32)
     }
 }
 
+/// Counts leading ASCII space/tab indentation bytes in a line slice.
+#[inline]
+fn leading_indent_len(line: &[u8]) -> usize {
+    line.iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count()
+}
+
 #[cfg(test)]
 mod common_prefix_tests {
     use super::common_char_bytes;
@@ -4475,5 +4510,10 @@ mod arena_tests {
         assert_eq!(resolve_cpt_refresh_start_col(1, -1, 10), (10, false));
         assert_eq!(resolve_cpt_refresh_start_col(1, 12, 10), (10, false));
         assert_eq!(resolve_cpt_refresh_start_col(1, 4, 10), (4, false));
+
+        assert_eq!(leading_indent_len(b""), 0);
+        assert_eq!(leading_indent_len(b"abc"), 0);
+        assert_eq!(leading_indent_len(b" \t  abc"), 4);
+        assert_eq!(leading_indent_len(b"\t\t"), 2);
     }
 }
