@@ -5,9 +5,12 @@ use super::{
     retired::{diff_tabs, diff_window_host},
 };
 use crate::{
-    allocation::xstrdup,
+    allocation::xstrdup as copy_text,
     fold,
-    options::{self, OptionData, OptionString, OptionValue, field, load, strings},
+    options::{
+        self, OptionData, OptionString, OptionValue, field, load,
+        strings::reovim_free_string_option as release,
+    },
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
 };
 use crate::{storage::buffer, value::abi_types::Exarg, value::window};
@@ -34,32 +37,44 @@ pub(super) struct SavedOptions {
 
 const FOLLOW_WRAP: i32 = 0x800;
 
-unsafe fn copy_text(source: *const u8) -> *mut u8 {
-    unsafe { xstrdup(source) }
+fn horizontal_scroll_command(sbo: &[u8], enable: bool) -> Option<&'static CStr> {
+    if sbo.contains(&b'h') == enable {
+        return None;
+    }
+    Some(if enable {
+        c"set sbo+=hor"
+    } else {
+        c"set sbo-=hor"
+    })
 }
 
-unsafe fn release(text: *mut u8) {
-    unsafe { strings::reovim_free_string_option(text) }
+fn should_restore_wrap(diff_flags: i32, current_wrap: i32, saved_wrap: i32) -> bool {
+    diff_flags & FOLLOW_WRAP == 0 && current_wrap == 0 && saved_wrap != 0
+}
+
+fn restored_fold_enabled(current_enabled: i32, is_manual: bool, saved_enabled: i32) -> Option<i32> {
+    if current_enabled == 0 {
+        return None;
+    }
+    Some(if is_manual { 0 } else { saved_enabled })
+}
+
+fn diff_split_flags(diff_flags: i32) -> i32 {
+    if diff_flags & 0x080 != 0 { 2 } else { 0 }
 }
 
 unsafe fn horizontal_scroll(enable: bool) {
+    // SAFETY: `p_sbo` holds a live NUL-terminated global string option; cmdline dispatch is valid here.
     unsafe {
-        if CStr::from_ptr(
+        let sbo = CStr::from_ptr(
             (*crate::startup::globals_retired::p_sbo
                 .get()
                 .cast_const()
                 .cast::<*const c_char>())
             .cast(),
         )
-        .to_bytes()
-        .contains(&b'h')
-            != enable
-        {
-            let command = if enable {
-                c"set sbo+=hor"
-            } else {
-                c"set sbo-=hor"
-            };
+        .to_bytes();
+        if let Some(command) = horizontal_scroll_command(sbo, enable) {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(command.as_ptr().cast());
         }
     }
@@ -235,6 +250,7 @@ pub(super) unsafe fn reovim_ex_diffthis() {
 }
 
 unsafe fn restore_options(win: *mut c_void) {
+    // SAFETY: Caller passes a live window pointer `win` whose saved diff option fields are initialized.
     unsafe {
         let tabs = diff_tabs();
         let h = diff_window_host();
@@ -246,12 +262,9 @@ unsafe fn restore_options(win: *mut c_void) {
                 *field::<i32>(win, current) = load(win, saved);
             }
         }
-        if *tabs.flags & FOLLOW_WRAP == 0
-            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::WRAP)
-                == 0
-            && load::<i32>(win, h.wrap) != 0
-        {
+        let current_wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::WRAP);
+        if should_restore_wrap(*tabs.flags, current_wrap, load::<i32>(win, h.wrap)) {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .field(reovim_state::typed_refs::win::WRAP) = 1;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -266,13 +279,12 @@ unsafe fn restore_options(win: *mut c_void) {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .field(reovim_state::typed_refs::win::FOLDLEVEL) = load(win, h.level);
         }
-        if load::<i32>(win, crate::fold::host::enabled()) != 0 {
-            *field::<i32>(win, crate::fold::host::enabled()) =
-                if fold::reovim_fold_method_manual(win) {
-                    0
-                } else {
-                    load(win, h.enabled)
-                };
+        if let Some(enabled) = restored_fold_enabled(
+            load::<i32>(win, crate::fold::host::enabled()),
+            fold::reovim_fold_method_manual(win),
+            load(win, h.enabled),
+        ) {
+            *field::<i32>(win, crate::fold::host::enabled()) = enabled;
         }
         fold::reovim_fold_update_all(win);
     }
@@ -324,13 +336,10 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
 }
 
 unsafe fn split_window() -> bool {
+    // SAFETY: `diff_window_host` and `diff_tabs` are initialized editor globals.
     unsafe {
         *diff_window_host().tab_modifier = 0;
-        let flags = if *diff_tabs().flags & 0x080 != 0 {
-            2
-        } else {
-            0
-        };
+        let flags = diff_split_flags(*diff_tabs().flags);
         window::reovim_win_split(0, flags) != 0
     }
 }
@@ -403,5 +412,59 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
 }
 
 pub(crate) unsafe fn diff_win_options(win: *mut c_void, add_buffer: bool) {
+    // SAFETY: Caller passes a live window pointer `win`.
     unsafe { reovim_diff_win_options(win, add_buffer) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_diff_foldcolumn_emits_leading_byte_like_snprintf_len_2() {
+        assert_eq!(format_diff_foldcolumn(0), *b"0\0");
+        assert_eq!(format_diff_foldcolumn(2), *b"2\0");
+        assert_eq!(format_diff_foldcolumn(9), *b"9\0");
+        assert_eq!(format_diff_foldcolumn(12), *b"1\0");
+        assert_eq!(format_diff_foldcolumn(456), *b"4\0");
+        assert_eq!(format_diff_foldcolumn(-1), *b"-\0");
+        assert_eq!(format_diff_foldcolumn(i32::MIN), *b"-\0");
+    }
+
+    #[test]
+    fn horizontal_scroll_command_toggles_only_when_state_differs() {
+        assert_eq!(
+            horizontal_scroll_command(b"ver,jump", true),
+            Some(c"set sbo+=hor")
+        );
+        assert_eq!(horizontal_scroll_command(b"ver,hor", true), None);
+        assert_eq!(
+            horizontal_scroll_command(b"ver,hor", false),
+            Some(c"set sbo-=hor")
+        );
+        assert_eq!(horizontal_scroll_command(b"ver,jump", false), None);
+    }
+
+    #[test]
+    fn should_restore_wrap_checks_follow_wrap_and_saved_flag() {
+        assert!(should_restore_wrap(0, 0, 1));
+        assert!(!should_restore_wrap(FOLLOW_WRAP, 0, 1));
+        assert!(!should_restore_wrap(0, 1, 1));
+        assert!(!should_restore_wrap(0, 0, 0));
+    }
+
+    #[test]
+    fn restored_fold_enabled_clears_when_manual_and_preserves_otherwise() {
+        assert_eq!(restored_fold_enabled(0, false, 1), None);
+        assert_eq!(restored_fold_enabled(1, true, 1), Some(0));
+        assert_eq!(restored_fold_enabled(1, false, 1), Some(1));
+        assert_eq!(restored_fold_enabled(1, false, 0), Some(0));
+    }
+
+    #[test]
+    fn diff_split_flags_maps_vertical_bit() {
+        assert_eq!(diff_split_flags(0), 0);
+        assert_eq!(diff_split_flags(0x080), 2);
+        assert_eq!(diff_split_flags(0x0ff), 2);
+    }
 }

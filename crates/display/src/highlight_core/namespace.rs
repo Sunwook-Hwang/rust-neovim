@@ -13,6 +13,70 @@ fn empty_color() -> ColorItem {
         global: false,
     }
 }
+
+fn resolve_active_namespace(ns_fast: i32, ns_win: i32, ns_global: i32) -> i32 {
+    if ns_fast > 0 {
+        ns_fast
+    } else if ns_win >= 0 {
+        ns_win
+    } else {
+        ns_global
+    }
+}
+
+fn resolve_ns_get_hl(item: ColorItem, valid: bool, link: bool, nodefault: bool) -> (i32, bool) {
+    if (item.default && nodefault) || !valid {
+        return (-1, false);
+    }
+    if link {
+        if item.attr >= 0 {
+            return (0, false);
+        }
+        (item.link, item.global)
+    } else {
+        (item.attr, false)
+    }
+}
+
+fn resolve_window_normal_attr(
+    internal_float: bool,
+    float_attr: i32,
+    ns: i32,
+    attrs_normal: i32,
+    active_float_attr: i32,
+    default_float_attr: i32,
+) -> i32 {
+    if internal_float && float_attr != 0 && ns > 0 {
+        float_attr
+    } else if attrs_normal > 0 {
+        attrs_normal
+    } else if internal_float {
+        if active_float_attr > 0 {
+            active_float_attr
+        } else {
+            default_float_attr
+        }
+    } else {
+        0
+    }
+}
+
+fn select_win_bg_attr(
+    ns_fast: i32,
+    is_current: bool,
+    local_attr: i32,
+    active_normal: i32,
+    active_inactive: i32,
+) -> i32 {
+    if ns_fast < 0 && local_attr != 0 {
+        return local_attr;
+    }
+    if is_current || active_inactive == 0 {
+        active_normal
+    } else {
+        active_inactive
+    }
+}
 /// # Safety
 /// Namespace/group/dictionary and provider storage obey Native definition lifetimes.
 pub unsafe extern "C" fn ns_hl_def(
@@ -174,33 +238,19 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
             );
             valid = true;
         }
-        if (item.default && nodefault) || !valid {
-            return -1;
+        let (result, reset_global) = resolve_ns_get_hl(item, valid, link, nodefault);
+        if reset_global {
+            *ns = 0;
         }
-        if link {
-            if item.attr >= 0 {
-                return 0;
-            }
-            if item.global {
-                *ns = 0;
-            }
-            item.link
-        } else {
-            item.attr
-        }
+        result
     }
 }
 /// # Safety
 /// Global namespace pointers and attribute caches are Native-owned and live.
 pub unsafe extern "C" fn hl_check_ns() -> bool {
+    // SAFETY: Namespace globals and maps are initialized and live for the editor process.
     unsafe {
-        let ns = if *super::ns_fast() > 0 {
-            *super::ns_fast()
-        } else if *super::ns_win() >= 0 {
-            *super::ns_win()
-        } else {
-            *super::ns_global()
-        };
+        let ns = resolve_active_namespace(*super::ns_fast(), *super::ns_win(), *super::ns_global());
         if *super::ns_active() == ns {
             return false;
         }
@@ -333,21 +383,16 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
         *field::<bool>(window, o[3]) = false;
         let floating = *field::<bool>(window, o[4]);
         let internal_float = floating && !*field::<bool>(window, o[5]);
-        let float_attr = *attrs.add(super::constants()[1] as usize);
-        let normal = if internal_float && float_attr != 0 && ns > 0 {
-            float_attr
-        } else if *attrs > 0 {
-            *attrs
-        } else if internal_float {
-            let active = *(*super::active_attributes()).add(super::constants()[1] as usize);
-            if active > 0 {
-                active
-            } else {
-                *super::attributes().add(super::constants()[1] as usize)
-            }
-        } else {
-            0
-        };
+        let float_idx = super::constants()[1] as usize;
+        let float_attr = *attrs.add(float_idx);
+        let normal = resolve_window_normal_attr(
+            internal_float,
+            float_attr,
+            ns,
+            *attrs,
+            *(*super::active_attributes()).add(float_idx),
+            *super::attributes().add(float_idx),
+        );
         *field::<i32>(window, o[6]) = normal;
         if floating {
             let blended = hl_apply_winblend(
@@ -394,24 +439,116 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
 /// # Safety
 /// Window and current/active namespace attributes obey Native view lifetimes.
 pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a live window pointer; namespace attribute arrays are initialized.
     unsafe {
-        if *super::ns_fast() < 0 {
-            let offset = if window == *super::current_window() {
+        let ns_fast = *super::ns_fast();
+        let is_current = window == *super::current_window();
+        let local = if ns_fast < 0 {
+            let offset = if is_current {
                 super::window_offsets()[6]
             } else {
                 super::window_offsets()[12]
             };
-            let local = *field::<i32>(window, offset);
-            if local != 0 {
-                return local;
-            }
-        }
-        if window == *super::current_window()
-            || *(*super::active_attributes()).add(super::constants()[0] as usize) == 0
-        {
-            **super::active_attributes()
+            *field::<i32>(window, offset)
         } else {
-            *(*super::active_attributes()).add(super::constants()[0] as usize)
-        }
+            0
+        };
+        let active_normal = **super::active_attributes();
+        let active_inactive = *(*super::active_attributes()).add(super::constants()[0] as usize);
+        select_win_bg_attr(ns_fast, is_current, local, active_normal, active_inactive)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_active_namespace_prioritizes_fast_then_win_then_global() {
+        assert_eq!(resolve_active_namespace(3, 2, 1), 3);
+        assert_eq!(resolve_active_namespace(0, 2, 1), 2);
+        assert_eq!(resolve_active_namespace(0, 0, 5), 0);
+        assert_eq!(resolve_active_namespace(-1, -1, 7), 7);
+    }
+
+    #[test]
+    fn resolve_ns_get_hl_handles_invalid_default_link_and_global_reset() {
+        let base = ColorItem {
+            attr: 42,
+            link: 9,
+            version: 1,
+            default: false,
+            global: false,
+        };
+        assert_eq!(resolve_ns_get_hl(base, false, false, false), (-1, false));
+        assert_eq!(resolve_ns_get_hl(base, true, false, false), (42, false));
+        assert_eq!(resolve_ns_get_hl(base, true, true, false), (0, false));
+
+        let linked_global = ColorItem {
+            attr: -1,
+            link: 17,
+            version: 1,
+            default: false,
+            global: true,
+        };
+        assert_eq!(
+            resolve_ns_get_hl(linked_global, true, true, false),
+            (17, true)
+        );
+
+        let default_item = ColorItem {
+            default: true,
+            ..base
+        };
+        assert_eq!(
+            resolve_ns_get_hl(default_item, true, false, true),
+            (-1, false)
+        );
+        assert_eq!(
+            resolve_ns_get_hl(default_item, true, false, false),
+            (42, false)
+        );
+    }
+
+    #[test]
+    fn resolve_window_normal_attr_falls_back_through_float_and_normal_layers() {
+        assert_eq!(resolve_window_normal_attr(true, 11, 2, 5, 7, 9), 11);
+        assert_eq!(resolve_window_normal_attr(true, 11, 0, 5, 7, 9), 5);
+        assert_eq!(resolve_window_normal_attr(true, 0, 2, 0, 7, 9), 7);
+        assert_eq!(resolve_window_normal_attr(true, 0, 2, 0, 0, 9), 9);
+        assert_eq!(resolve_window_normal_attr(false, 11, 2, 5, 7, 9), 5);
+        assert_eq!(resolve_window_normal_attr(false, 11, 2, 0, 7, 9), 0);
+    }
+
+    #[test]
+    fn select_win_bg_attr_prefers_local_when_fast_ns_negative() {
+        assert_eq!(select_win_bg_attr(-1, true, 99, 10, 20), 99);
+        assert_eq!(select_win_bg_attr(-1, false, 0, 10, 20), 20);
+        assert_eq!(select_win_bg_attr(-1, false, 0, 10, 0), 10);
+        assert_eq!(select_win_bg_attr(1, true, 99, 10, 20), 10);
+        assert_eq!(select_win_bg_attr(1, false, 99, 10, 20), 20);
+    }
+
+    #[test]
+    fn empty_color_has_sentinel_defaults() {
+        let c = empty_color();
+        assert_eq!(c.attr, -1);
+        assert_eq!(c.link, -1);
+        assert_eq!(c.version, -1);
+        assert!(!c.default);
+        assert!(!c.global);
+    }
+
+    #[test]
+    fn resolve_ns_get_hl_non_global_link_keeps_namespace() {
+        let item = ColorItem {
+            attr: -1,
+            link: 12,
+            version: 2,
+            default: false,
+            global: false,
+        };
+        assert_eq!(resolve_ns_get_hl(item, true, true, false), (12, false));
+        assert_eq!(resolve_ns_get_hl(item, true, false, false), (-1, false));
     }
 }

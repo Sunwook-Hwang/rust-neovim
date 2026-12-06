@@ -22,8 +22,6 @@ use std::collections::HashMap;
 
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 
-pub(crate) use crate::ffi::libc_ext::strcasecmp;
-
 // Verified offsets and constants (from C build headers).
 use crate::options::ids::K_OPT_BACKGROUND;
 const EVENT_COLORSCHEME: i32 = 32;
@@ -3263,7 +3261,6 @@ pub(super) mod host_fns {
         reovim_highlight_source_line as source_line,
         reovim_highlight_sourcing_named as sourcing_named,
     };
-    pub(crate) use crate::ffi::libc_ext::atoi as parse_integer;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as id_error;
     #[inline(always)]
     pub(crate) fn terminal_colors() -> *const i32 {

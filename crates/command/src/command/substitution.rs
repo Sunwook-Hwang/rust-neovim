@@ -259,21 +259,25 @@ pub(crate) unsafe extern "C" fn reovim_sub_flags(
         cmd.add(consumed)
     }
 }
+fn is_valid_sub_delimiter(c: i32) -> bool {
+    !u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic())
+}
+
 /// # Safety
 /// Delimiter follows Native ctype input requirements (unsigned byte or EOF).
 pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(c: i32) -> i32 {
-    unsafe {
-        use crate::ffi::libc_ext::isalpha;
-        if isalpha(c) != 0 {
+    if !is_valid_sub_delimiter(c) {
+        // SAFETY: `emsg` takes a static NUL-terminated error string.
+        unsafe {
             crate::message::emsg(
                 c"E146: Regular expressions can't be delimited by letters"
                     .as_ptr()
                     .cast(),
             );
-            0
-        } else {
-            1
         }
+        0
+    } else {
+        1
     }
 }
 /// # Safety
@@ -590,5 +594,15 @@ mod tests {
         assert_eq!(parse_vimgrep_flags(b"gjf rest", 1, 2, 4), (3, 7));
         assert_eq!(parse_vimgrep_flags(b"jj", 1, 2, 4), (2, 2));
         assert_eq!(parse_vimgrep_flags(b" foo", 1, 2, 4), (0, 0));
+    }
+
+    #[test]
+    fn is_valid_sub_delimiter_rejects_ascii_letters_and_allows_punctuation() {
+        assert!(!is_valid_sub_delimiter(i32::from(b'a')));
+        assert!(!is_valid_sub_delimiter(i32::from(b'Z')));
+        assert!(is_valid_sub_delimiter(i32::from(b'/')));
+        assert!(is_valid_sub_delimiter(i32::from(b'#')));
+        assert!(is_valid_sub_delimiter(i32::from(b'0')));
+        assert!(is_valid_sub_delimiter(-1));
     }
 }

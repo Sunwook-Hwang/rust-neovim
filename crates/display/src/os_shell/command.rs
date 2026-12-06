@@ -11,9 +11,7 @@ use crate::{
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message,
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_filter_command as reovim_filter_command, reovim_upcall_l4e_write_secure,
-    },
+    upcalls_l4_eval::reovim_upcall_l4e_filter_command as reovim_filter_command,
 };
 use core::{ffi::CStr, mem, ptr, slice};
 
@@ -33,21 +31,61 @@ pub(super) const MAXPATHL: usize = 4096;
 pub(super) const READBIN: &CStr = c"rb";
 pub(super) use crate::ffi::libc_ext::{fclose, fread, fseek, ftell};
 
+pub(super) use crate::filesystem::tempdir::tempname as vim_tempname;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
+
 pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
-}
-pub(super) unsafe fn check_secure() -> bool {
-    unsafe { reovim_upcall_l4e_write_secure() }
-}
-pub(super) unsafe fn vim_tempname() -> *mut u8 {
-    unsafe { crate::filesystem::tempdir::tempname() }
 }
 pub(super) unsafe fn free(p: *mut u8) {
     unsafe {
         xfree(p.cast());
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShellIoPlan {
+    enter_extern_mode: bool,
+    read_input: bool,
+    capture_output: bool,
+    forward_output: bool,
+}
+
+fn plan_shell_io(flags: i32) -> ShellIoPlan {
+    let enter_extern_mode = flags & (SHELL_OPT_HIDE_MESS | SHELL_OPT_EXPAND) == 0;
+    if !enter_extern_mode {
+        return ShellIoPlan {
+            enter_extern_mode: false,
+            read_input: false,
+            capture_output: false,
+            forward_output: false,
+        };
+    }
+    let read_input = flags & SHELL_OPT_WRITE != 0;
+    let capture_output = flags & SHELL_OPT_READ != 0;
+    let forward_output = !capture_output && flags & SHELL_OPT_DO_OUT == 0;
+    ShellIoPlan {
+        enter_extern_mode: true,
+        read_input,
+        capture_output,
+        forward_output,
+    }
+}
+
+fn should_report_shell_error(emsg_silent: i32, code: i32, flags: i32) -> bool {
+    emsg_silent == 0 && code != 0 && flags & SHELL_OPT_SILENT == 0
+}
+
+fn sanitize_cmd_output_nul(buf: &mut [u8], len: usize) {
+    for b in &mut buf[..len] {
+        if *b == 0 {
+            *b = 1;
+        }
+    }
+    buf[len] = 0;
+}
+
 unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+    // SAFETY: Global editor state and optional C strings `cmd`/`extra` satisfy Neovim's shell call contract.
     unsafe {
         let previous = *crate::startup::globals_retired::State
             .get()
@@ -56,18 +94,15 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
         let mut input: NativeVec<u8> = mem::zeroed();
         let mut output = ptr::null_mut();
         let mut dest = ptr::null_mut();
-        let mut forward = flags & (SHELL_OPT_HIDE_MESS | SHELL_OPT_EXPAND) == 0;
+        let plan = plan_shell_io(flags);
         reovim_signal_reject_deadly();
-        if forward {
+        if plan.enter_extern_mode {
             *crate::startup::globals_retired::State.get().cast::<i32>() = MODE_EXTERNCMD;
-            if flags & SHELL_OPT_WRITE != 0 {
+            if plan.read_input {
                 reovim_read_input(&mut input);
             }
-            if flags & SHELL_OPT_READ != 0 {
+            if plan.capture_output {
                 dest = &mut output;
-                forward = false;
-            } else if flags & SHELL_OPT_DO_OUT != 0 {
-                forward = false;
             }
         }
         let mut nread = 0;
@@ -82,21 +117,18 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             dest,
             &mut nread,
             emsg_silent != 0,
-            forward,
+            plan.forward_output,
         );
         free(input.items);
         if !output.is_null() {
             reovim_write_output(output, nread, true);
             free(output);
         }
-        if *crate::startup::globals_retired::emsg_silent
+        let silent_after = *crate::startup::globals_retired::emsg_silent
             .get()
             .cast_const()
-            .cast::<i32>()
-            == 0
-            && code != 0
-            && flags & SHELL_OPT_SILENT == 0
-        {
+            .cast::<i32>();
+        if should_report_shell_error(silent_after, code, flags) {
             message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast());
             if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 message::reovim_msg_putchar(10);
@@ -166,6 +198,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
     }
 }
 unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated temp file path and optional writable `ret_len`.
     unsafe {
         let f = reovim_os_fopen(path, READBIN.as_ptr().cast());
         let len = if f.is_null() || fseek(f, 0, SEEK_END) == -1 {
@@ -201,12 +234,7 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
             return ptr::null_mut();
         }
         if ret_len.is_null() {
-            for b in slice::from_raw_parts_mut(out, len) {
-                if *b == 0 {
-                    *b = 1;
-                }
-            }
-            *out.add(len) = 0;
+            sanitize_cmd_output_nul(slice::from_raw_parts_mut(out, len + 1), len);
         } else {
             *ret_len = len;
         }
@@ -273,5 +301,93 @@ pub unsafe extern "C" fn entry_get_cmd_output(
     flags: i32,
     ret_len: *mut usize,
 ) -> *mut u8 {
+    // SAFETY: Caller satisfies Neovim's `get_cmd_output` C entry point contract.
     unsafe { reovim_get_cmd_output(cmd, infile, flags, ret_len) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_shell_io_disables_extern_mode_on_hide_or_expand() {
+        for flag in [
+            SHELL_OPT_HIDE_MESS,
+            SHELL_OPT_EXPAND,
+            SHELL_OPT_HIDE_MESS | SHELL_OPT_READ | SHELL_OPT_WRITE,
+        ] {
+            assert_eq!(
+                plan_shell_io(flag),
+                ShellIoPlan {
+                    enter_extern_mode: false,
+                    read_input: false,
+                    capture_output: false,
+                    forward_output: false,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn plan_shell_io_routes_read_write_and_do_out_modes() {
+        assert_eq!(
+            plan_shell_io(0),
+            ShellIoPlan {
+                enter_extern_mode: true,
+                read_input: false,
+                capture_output: false,
+                forward_output: true,
+            }
+        );
+        assert_eq!(
+            plan_shell_io(SHELL_OPT_WRITE | SHELL_OPT_READ),
+            ShellIoPlan {
+                enter_extern_mode: true,
+                read_input: true,
+                capture_output: true,
+                forward_output: false,
+            }
+        );
+        assert_eq!(
+            plan_shell_io(SHELL_OPT_DO_OUT),
+            ShellIoPlan {
+                enter_extern_mode: true,
+                read_input: false,
+                capture_output: false,
+                forward_output: false,
+            }
+        );
+    }
+
+    #[test]
+    fn should_report_shell_error_requires_nonzero_unsilenced_exit() {
+        assert!(should_report_shell_error(0, 1, 0));
+        assert!(!should_report_shell_error(0, 0, 0));
+        assert!(!should_report_shell_error(1, 1, 0));
+        assert!(!should_report_shell_error(0, 1, SHELL_OPT_SILENT));
+    }
+
+    #[test]
+    fn sanitize_cmd_output_nul_replaces_embedded_nuls_and_terminates() {
+        let mut buf = [b'a', 0, b'b', 0, b'c', 0xff];
+        sanitize_cmd_output_nul(&mut buf, 5);
+        assert_eq!(buf, [b'a', 1, b'b', 1, b'c', 0]);
+
+        let mut empty = [0xff];
+        sanitize_cmd_output_nul(&mut empty, 0);
+        assert_eq!(empty, [0]);
+    }
+
+    #[test]
+    fn plan_shell_io_write_only_still_forwards_output() {
+        assert_eq!(
+            plan_shell_io(SHELL_OPT_WRITE),
+            ShellIoPlan {
+                enter_extern_mode: true,
+                read_input: true,
+                capture_output: false,
+                forward_output: true,
+            }
+        );
+    }
 }

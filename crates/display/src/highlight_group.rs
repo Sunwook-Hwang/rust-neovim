@@ -2154,39 +2154,43 @@ unsafe fn highlight_command(mut line: *const u8, force: bool, init: bool) {
                                 (*g).cterm_bold = false;
                             }
                             let color;
-                            if argument[0].is_ascii_digit() {
-                                color = host::parse_integer(arg);
-                            } else if retired::strcasecmp(arg, c"fg".as_ptr().cast()) == 0 {
-                                if *host::normal_cterm_fg() != 0 {
-                                    color = *host::normal_cterm_fg() - 1;
-                                } else {
-                                    command_error(10, ptr::null());
-                                    error = true;
-                                    break;
+                            match classify_cterm_color_arg(&argument[..argument_length]) {
+                                CtermColorArg::Number(n) => color = n,
+                                CtermColorArg::NormalFg => {
+                                    if *host::normal_cterm_fg() != 0 {
+                                        color = *host::normal_cterm_fg() - 1;
+                                    } else {
+                                        command_error(10, ptr::null());
+                                        error = true;
+                                        break;
+                                    }
                                 }
-                            } else if retired::strcasecmp(arg, c"bg".as_ptr().cast()) == 0 {
-                                if *host::normal_cterm_bg() > 0 {
-                                    color = *host::normal_cterm_bg() - 1;
-                                } else {
-                                    command_error(11, ptr::null());
-                                    error = true;
-                                    break;
+                                CtermColorArg::NormalBg => {
+                                    if *host::normal_cterm_bg() > 0 {
+                                        color = *host::normal_cterm_bg() - 1;
+                                    } else {
+                                        command_error(11, ptr::null());
+                                        error = true;
+                                        break;
+                                    }
                                 }
-                            } else {
-                                let Some(i) = find_cterm_color_index(&argument[..argument_length])
-                                else {
-                                    command_error(12, key_start);
-                                    error = true;
-                                    break;
-                                };
-                                let mut bold = -1;
-                                color = reovim_lookup_color(i as i32, foreground, &mut bold);
-                                let g = group(index);
-                                if bold == 1 {
-                                    (*g).cterm |= 2;
-                                    (*g).cterm_bold = true;
-                                } else if bold == 0 {
-                                    (*g).cterm &= !2;
+                                CtermColorArg::Named => {
+                                    let Some(i) =
+                                        find_cterm_color_index(&argument[..argument_length])
+                                    else {
+                                        command_error(12, key_start);
+                                        error = true;
+                                        break;
+                                    };
+                                    let mut bold = -1;
+                                    color = reovim_lookup_color(i as i32, foreground, &mut bold);
+                                    let g = group(index);
+                                    if bold == 1 {
+                                        (*g).cterm |= 2;
+                                        (*g).cterm_bold = true;
+                                    } else if bold == 0 {
+                                        (*g).cterm &= !2;
+                                    }
                                 }
                             }
                             if foreground {
@@ -2201,13 +2205,8 @@ unsafe fn highlight_command(mut line: *const u8, force: bool, init: bool) {
                                     if !crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached()
                                         && color >= 0
                                     {
-                                        let dark = if *host::terminal_colors() < 16 {
-                                            Some(color == 0 || color == 4)
-                                        } else if color < 16 {
-                                            Some(color < 7 || color == 8)
-                                        } else {
-                                            None
-                                        };
+                                        let dark =
+                                            classify_cterm_dark_bg(*host::terminal_colors(), color);
                                         if let Some(dark) = dark
                                             && dark != (**host::background() == b'd')
                                             && !crate::options::lifecycle::reovim_option_was_set(
@@ -2363,6 +2362,48 @@ pub unsafe fn name_to_color(name: *const u8, index: *mut i32) -> i32 {
     unsafe { reovim_name_to_color(name, index) }
 }
 
+/// Parses a non-negative ASCII integer prefix matching `atoi` on a digit-leading argument.
+fn parse_cterm_color_number(bytes: &[u8]) -> i32 {
+    let mut acc: i64 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
+    }
+    acc as i32
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CtermColorArg {
+    Number(i32),
+    NormalFg,
+    NormalBg,
+    Named,
+}
+
+fn classify_cterm_color_arg(arg: &[u8]) -> CtermColorArg {
+    if arg.first().is_some_and(u8::is_ascii_digit) {
+        CtermColorArg::Number(parse_cterm_color_number(arg))
+    } else if arg.eq_ignore_ascii_case(b"fg") {
+        CtermColorArg::NormalFg
+    } else if arg.eq_ignore_ascii_case(b"bg") {
+        CtermColorArg::NormalBg
+    } else {
+        CtermColorArg::Named
+    }
+}
+
+fn classify_cterm_dark_bg(terminal_colors: i32, color: i32) -> Option<bool> {
+    if terminal_colors < 16 {
+        Some(color == 0 || color == 4)
+    } else if color < 16 {
+        Some(color < 7 || color == 8)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2497,5 +2538,35 @@ mod tests {
                 list_highlights: true,
             }
         );
+    }
+
+    #[test]
+    fn parse_cterm_color_number_stops_at_non_digit() {
+        assert_eq!(parse_cterm_color_number(b"0"), 0);
+        assert_eq!(parse_cterm_color_number(b"255"), 255);
+        assert_eq!(parse_cterm_color_number(b"42px"), 42);
+        assert_eq!(parse_cterm_color_number(b""), 0);
+    }
+
+    #[test]
+    fn classify_cterm_color_arg_distinguishes_number_fg_bg_and_named() {
+        assert_eq!(classify_cterm_color_arg(b"12"), CtermColorArg::Number(12));
+        assert_eq!(classify_cterm_color_arg(b"fg"), CtermColorArg::NormalFg);
+        assert_eq!(classify_cterm_color_arg(b"FG"), CtermColorArg::NormalFg);
+        assert_eq!(classify_cterm_color_arg(b"Bg"), CtermColorArg::NormalBg);
+        assert_eq!(classify_cterm_color_arg(b"Red"), CtermColorArg::Named);
+        assert_eq!(classify_cterm_color_arg(b"fg2"), CtermColorArg::Named);
+    }
+
+    #[test]
+    fn classify_cterm_dark_bg_handles_8_and_16_plus_palettes() {
+        assert_eq!(classify_cterm_dark_bg(8, 0), Some(true));
+        assert_eq!(classify_cterm_dark_bg(8, 4), Some(true));
+        assert_eq!(classify_cterm_dark_bg(8, 7), Some(false));
+        assert_eq!(classify_cterm_dark_bg(256, 6), Some(true));
+        assert_eq!(classify_cterm_dark_bg(256, 7), Some(false));
+        assert_eq!(classify_cterm_dark_bg(256, 8), Some(true));
+        assert_eq!(classify_cterm_dark_bg(256, 15), Some(false));
+        assert_eq!(classify_cterm_dark_bg(256, 16), None);
     }
 }

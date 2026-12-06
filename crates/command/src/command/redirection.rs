@@ -5,9 +5,73 @@ use crate::{
     environment::expand::expand_env_save,
     filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
     message::{FormatArg, semsg_fmt},
-    text::case_compare::strcasecmp,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RedirTarget {
+    End,
+    File { append: bool, path_offset: usize },
+    RegisterEmpty,
+    Register { reg: u8, clear: bool },
+    RegisterInvalid,
+    Variable { append: bool, name_offset: usize },
+    Invalid,
+}
+
+fn skip_ascii_white(bytes: &[u8], mut idx: usize) -> usize {
+    while matches!(bytes.get(idx), Some(b' ' | b'\t')) {
+        idx += 1;
+    }
+    idx
+}
+
+fn parse_redir_target(arg: &[u8]) -> RedirTarget {
+    if arg.eq_ignore_ascii_case(b"END") {
+        return RedirTarget::End;
+    }
+    if let Some(after_gt) = arg.strip_prefix(b">") {
+        let (append, start) = if after_gt.starts_with(b">") {
+            (true, 2)
+        } else {
+            (false, 1)
+        };
+        return RedirTarget::File {
+            append,
+            path_offset: skip_ascii_white(arg, start),
+        };
+    }
+    if let Some(rest) = arg.strip_prefix(b"@") {
+        let Some((&reg, tail)) = rest.split_first() else {
+            return RedirTarget::RegisterEmpty;
+        };
+        return if tail == b">>" {
+            RedirTarget::Register { reg, clear: false }
+        } else if tail.is_empty() || tail == b">" {
+            RedirTarget::Register {
+                reg,
+                clear: !reg.is_ascii_uppercase(),
+            }
+        } else {
+            RedirTarget::RegisterInvalid
+        };
+    }
+    if let Some(after_eq_gt) = arg.strip_prefix(b"=>") {
+        let (append, start) = if after_eq_gt.starts_with(b">") {
+            (true, 3)
+        } else {
+            (false, 2)
+        };
+        return RedirTarget::Variable {
+            append,
+            name_offset: skip_ascii_white(arg, start),
+        };
+    }
+    RedirTarget::Invalid
+}
 // Redirection state lives in Native globals; these accessors keep the former Host field casts.
 fn file() -> *mut *mut c_void {
     crate::startup::globals_retired::redir_fd
@@ -79,74 +143,74 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
 /// # Safety
 /// Ex argument remains borrowed; globals are reread after resource and variable callbacks.
 pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
+    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; redirection globals are reread after callbacks.
     unsafe {
-        let mut arg = (*e).arg;
-        if strcasecmp(arg, c"END".as_ptr().cast()) == 0 {
-            reovim_cmd_close_redirection();
-        } else {
-            if *arg == b'>' {
-                arg = arg.add(1);
-                let mode = if *arg == b'>' {
-                    arg = arg.add(1);
+        let arg = (*e).arg;
+        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
+        match parse_redir_target(arg_bytes) {
+            RedirTarget::End => {
+                reovim_cmd_close_redirection();
+            }
+            RedirTarget::File {
+                append,
+                path_offset,
+            } => {
+                let mode = if append {
                     c"a".as_ptr().cast_mut().cast()
                 } else {
                     c"w".as_ptr().cast_mut().cast()
                 };
-                arg = crate::text::reovim_text_skipwhite(arg);
                 reovim_cmd_close_redirection();
-                let name = expand_env_save(arg);
+                let name = expand_env_save(arg.add(path_offset));
                 if name.is_null() {
                     return;
                 }
                 *file() = reovim_cmd_open_output(name, (*e).forceit, mode);
                 crate::allocation::reovim_xfree(name.cast());
-            } else if *arg == b'@' {
+            }
+            RedirTarget::RegisterEmpty => {
                 reovim_cmd_close_redirection();
-                arg = arg.add(1);
-                if super::ex_docmd_retired::valid_yank_reg(i32::from(*arg as i8), true)
-                    && *arg != b'_'
+            }
+            RedirTarget::Register { reg, clear } => {
+                reovim_cmd_close_redirection();
+                if super::ex_docmd_retired::valid_yank_reg(i32::from(reg as i8), true)
+                    && reg != b'_'
                 {
-                    *register() = i32::from(*arg);
-                    arg = arg.add(1);
-                    if *arg == b'>' && *arg.add(1) == b'>' {
-                        arg = arg.add(2);
-                    } else {
-                        if *arg == b'>' {
-                            arg = arg.add(1);
-                        }
-                        use crate::ffi::libc_ext::isupper;
-                        if *arg == 0 && isupper(*register()) == 0 {
-                            super::ex_docmd_retired::write_reg_contents(
-                                *register(),
-                                c"".as_ptr().cast(),
-                                0,
-                                0,
-                            );
-                        }
+                    *register() = i32::from(reg);
+                    if clear {
+                        super::ex_docmd_retired::write_reg_contents(
+                            *register(),
+                            c"".as_ptr().cast(),
+                            0,
+                            0,
+                        );
                     }
-                }
-                if *arg != 0 {
+                } else {
                     *register() = 0;
                     semsg_fmt(
                         c"E475: Invalid argument: %s".as_ptr().cast(),
                         &[FormatArg::Str((*e).arg)],
                     );
                 }
-            } else if *arg == b'=' && *arg.add(1) == b'>' {
+            }
+            RedirTarget::RegisterInvalid => {
                 reovim_cmd_close_redirection();
-                arg = arg.add(2);
-                let append = *arg == b'>';
-                if append {
-                    arg = arg.add(1);
-                }
-                if super::ex_docmd_retired::var_redir_start(
-                    crate::text::reovim_text_skipwhite(arg),
-                    append,
-                ) == 1
-                {
+                *register() = 0;
+                semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[FormatArg::Str((*e).arg)],
+                );
+            }
+            RedirTarget::Variable {
+                append,
+                name_offset,
+            } => {
+                reovim_cmd_close_redirection();
+                if super::ex_docmd_retired::var_redir_start(arg.add(name_offset), append) == 1 {
                     *variable() = true;
                 }
-            } else {
+            }
+            RedirTarget::Invalid => {
                 semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
                     &[FormatArg::Str((*e).arg)],
@@ -195,5 +259,102 @@ pub unsafe extern "C" fn reovim_cmd_dialog_message(
                 name
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_redir_target_recognizes_end_case_insensitively() {
+        assert_eq!(parse_redir_target(b"END"), RedirTarget::End);
+        assert_eq!(parse_redir_target(b"end"), RedirTarget::End);
+        assert_eq!(parse_redir_target(b"EnD"), RedirTarget::End);
+        assert_eq!(parse_redir_target(b"END!"), RedirTarget::Invalid);
+    }
+
+    #[test]
+    fn parse_redir_target_parses_file_and_variable_modes() {
+        assert_eq!(
+            parse_redir_target(b"> out.txt"),
+            RedirTarget::File {
+                append: false,
+                path_offset: 2,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b">>\t out.txt"),
+            RedirTarget::File {
+                append: true,
+                path_offset: 4,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"=> g:var"),
+            RedirTarget::Variable {
+                append: false,
+                name_offset: 3,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"=>>g:var"),
+            RedirTarget::Variable {
+                append: true,
+                name_offset: 3,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_redir_target_parses_register_clear_and_append_rules() {
+        assert_eq!(parse_redir_target(b"@"), RedirTarget::RegisterEmpty);
+        assert_eq!(
+            parse_redir_target(b"@a"),
+            RedirTarget::Register {
+                reg: b'a',
+                clear: true,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"@a>"),
+            RedirTarget::Register {
+                reg: b'a',
+                clear: true,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"@a>>"),
+            RedirTarget::Register {
+                reg: b'a',
+                clear: false,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"@A"),
+            RedirTarget::Register {
+                reg: b'A',
+                clear: false,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"@A>"),
+            RedirTarget::Register {
+                reg: b'A',
+                clear: false,
+            }
+        );
+        assert_eq!(
+            parse_redir_target(b"@a extra"),
+            RedirTarget::RegisterInvalid
+        );
+        assert_eq!(parse_redir_target(b"@a>>>"), RedirTarget::RegisterInvalid);
+    }
+
+    #[test]
+    fn parse_redir_target_rejects_unknown_prefixes() {
+        assert_eq!(parse_redir_target(b""), RedirTarget::Invalid);
+        assert_eq!(parse_redir_target(b"="), RedirTarget::Invalid);
+        assert_eq!(parse_redir_target(b"foo"), RedirTarget::Invalid);
     }
 }

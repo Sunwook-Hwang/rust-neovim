@@ -9,11 +9,7 @@ use crate::{
     startup::globals_retired,
     value::{Value, mbyte::Position},
 };
-use core::ffi::c_void;
-
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
-use crate::ffi::libc_ext::qsort;
+use core::ffi::{CStr, c_void};
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
@@ -49,30 +45,27 @@ unsafe extern "C" fn reovim_fuzzy_native_sort_strings(
     count: usize,
     functions: bool,
 ) {
-    // SAFETY: Caller passes `items` with at least `count` initialized `StringMatch` elements.
-    unsafe {
-        qsort(
-            items.cast(),
-            count,
-            size_of::<StringMatch>(),
-            if functions {
-                super::reovim_fuzzy_match_func_compare
-            } else {
-                super::reovim_fuzzy_match_str_compare
-            },
-        )
+    if count <= 1 || items.is_null() {
+        return;
+    }
+    // SAFETY: Caller passes non-null `items` with at least `count` initialized `StringMatch` elements.
+    let slice = unsafe { core::slice::from_raw_parts_mut(items, count) };
+    if functions {
+        slice.sort_unstable_by(super::string_order::<true>);
+    } else {
+        slice.sort_unstable_by(super::string_order::<false>);
     }
 }
 unsafe extern "C" fn reovim_fuzzy_native_sort_items(items: *mut Item, count: usize) {
-    // SAFETY: Caller passes `items` with at least `count` initialized `Item` elements.
-    unsafe {
-        qsort(
-            items.cast(),
-            count,
-            size_of::<Item>(),
-            super::reovim_fuzzy_match_item_compare,
-        )
+    if count <= 1 || items.is_null() {
+        return;
     }
+    // SAFETY: Caller passes non-null `items` with at least `count` initialized `Item` elements.
+    let slice = unsafe { core::slice::from_raw_parts_mut(items, count) };
+    slice.sort_unstable_by(|a, b| {
+        // SAFETY: Every `Item` carries valid NUL-terminated `pattern` and `text` pointers.
+        unsafe { super::item_order(a, b, CStr::from_ptr(a.pattern.cast()).count_bytes()) }
+    });
 }
 
 /// A callback address; immutable and process-lifetime.

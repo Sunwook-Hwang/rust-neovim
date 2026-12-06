@@ -8,38 +8,70 @@ use crate::{
     decoration::ApiError, environment::access::os_getenv_noalloc, event::lifecycle::leave::getout,
     message::msg_putchar, upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
-use core::{ffi::c_void, ptr};
-unsafe fn write_tab_title(out: *mut u8, size: usize, count: i32) {
-    unsafe {
-        if size == 0 {
-            return;
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+fn write_tab_title(out: &mut [u8], count: i32) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut buf = [0u8; 32];
+    let prefix = b"Tab page ";
+    buf[..prefix.len()].copy_from_slice(prefix);
+    let mut len = prefix.len();
+    let neg = count < 0;
+    let mut mag = count.unsigned_abs();
+    let mut digits = [0u8; 16];
+    let mut dpos = digits.len();
+    loop {
+        dpos -= 1;
+        digits[dpos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
         }
-        let mut buf = [0u8; 32];
-        let prefix = b"Tab page ";
-        buf[..prefix.len()].copy_from_slice(prefix);
-        let mut len = prefix.len();
-        let neg = count < 0;
-        let mut mag = count.unsigned_abs();
-        let mut digits = [0u8; 16];
-        let mut dpos = digits.len();
-        loop {
-            dpos -= 1;
-            digits[dpos] = b'0' + (mag % 10) as u8;
-            mag /= 10;
-            if mag == 0 {
-                break;
-            }
-        }
-        if neg {
-            buf[len] = b'-';
-            len += 1;
-        }
-        let dslice = &digits[dpos..];
-        buf[len..len + dslice.len()].copy_from_slice(dslice);
-        len += dslice.len();
-        let n = len.min(size - 1);
-        ptr::copy_nonoverlapping(buf.as_ptr(), out, n);
-        *out.add(n) = 0;
+    }
+    if neg {
+        buf[len] = b'-';
+        len += 1;
+    }
+    let dslice = &digits[dpos..];
+    buf[len..len + dslice.len()].copy_from_slice(dslice);
+    len += dslice.len();
+    let n = len.min(out.len() - 1);
+    out[..n].copy_from_slice(&buf[..n]);
+    out[n] = 0;
+    n
+}
+
+fn bytes_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn tab_window_marker(is_current: bool, is_last: bool) -> u8 {
+    if is_current {
+        b'>'
+    } else if is_last {
+        b'#'
+    } else {
+        b' '
+    }
+}
+
+fn tab_buffer_marker(is_changed: bool) -> u8 {
+    if is_changed { b'+' } else { b' ' }
+}
+
+fn cquit_exit_status(addr_count: i32, line2: i32, default_status: i32) -> i32 {
+    if addr_count > 0 {
+        line2
+    } else {
+        default_status
     }
 }
 unsafe fn id(i: usize) -> i32 {
@@ -130,6 +162,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
 /// # Safety
 /// Command argument and temporary modifier buffer are borrowed only during synchronous Lua execution.
 pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
+    // SAFETY: `e` is a valid Exarg; `native::runtimepath()` and `runtime` (when non-null) are NUL-terminated.
     unsafe {
         let mut error = empty_error();
         let mut mods = [0u8; 1024];
@@ -151,9 +184,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
         if runtime.is_null() {
             super::ex_docmd_retired::reovim_ui_command_error(2, ptr::null());
         } else {
-            use crate::ffi::libc_ext::strstr;
+            let rtp_bytes = CStr::from_ptr((*native::runtimepath()).cast()).to_bytes();
+            let runtime_bytes = CStr::from_ptr(runtime.cast()).to_bytes();
             super::ex_docmd_retired::reovim_ui_command_error(
-                if !strstr(*native::runtimepath(), runtime).is_null() {
+                if bytes_contains(rtp_bytes, runtime_bytes) {
                     3
                 } else {
                     4
@@ -187,12 +221,9 @@ pub unsafe extern "C" fn reovim_ex_nogui(e: *mut Exarg) {
 /// # Safety
 /// Host exit callback is the nonreturning Native getout service.
 pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg) -> ! {
+    // SAFETY: `e` is a valid Exarg; `ui_call_error_exit` and `getout` are live host callbacks.
     unsafe {
-        let status = if (*e).addr_count > 0 {
-            (*e).line2
-        } else {
-            id(1)
-        };
+        let status = cquit_exit_status((*e).addr_count, (*e).line2, id(1));
         super::ex_docmd_retired::ui_call_error_exit(i64::from(status));
         getout(status)
     }
@@ -200,6 +231,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg) -> ! {
 /// # Safety
 /// Tab/window traversal re-reads live Native next pointers and message globals across callbacks.
 pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
+    // SAFETY: Tab/window linked lists and `filename_native::io()` (`IO_SIZE` bytes) are valid live globals.
     unsafe {
         let mut count = 1;
         native::kind(c"list_cmd".as_ptr().cast());
@@ -218,11 +250,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
             if *native::message_col() > 0 {
                 msg_putchar(10);
             }
-            write_tab_title(
+            let io_buf = core::slice::from_raw_parts_mut(
                 crate::command::ex_docmd_retired::filename_native::io(),
                 crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                count,
             );
+            write_tab_title(io_buf, count);
             count += 1;
             super::ex_docmd_retired::msg_outtrans(
                 crate::command::ex_docmd_retired::filename_native::io(),
@@ -244,20 +276,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
                     continue;
                 }
                 msg_putchar(10);
-                msg_putchar(i32::from(if w == *super::ranges::window() {
-                    b'>'
-                } else if w == last {
-                    b'#'
-                } else {
-                    b' '
-                }));
+                msg_putchar(i32::from(tab_window_marker(
+                    w == *super::ranges::window(),
+                    w == last,
+                )));
                 msg_putchar(32);
                 let b = *slot::<*mut c_void>(w, 5);
-                msg_putchar(i32::from(if super::ex_cmds_retired::bufIsChanged(b) {
-                    b'+'
-                } else {
-                    b' '
-                }));
+                msg_putchar(i32::from(tab_buffer_marker(
+                    super::ex_cmds_retired::bufIsChanged(b),
+                )));
                 msg_putchar(32);
                 let special = super::ex_cmds_retired::buf_spname(b);
                 if !special.is_null() {
@@ -286,5 +313,66 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
             }
             tab = read(tab, 10);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_tab_title_formats_positive_zero_negative_and_truncates() {
+        let mut buf = [0xAAu8; 32];
+        let n = write_tab_title(&mut buf, 1);
+        assert_eq!(&buf[..n], b"Tab page 1");
+        assert_eq!(buf[n], 0);
+
+        let n = write_tab_title(&mut buf, 42);
+        assert_eq!(&buf[..n], b"Tab page 42");
+        assert_eq!(buf[n], 0);
+
+        let n = write_tab_title(&mut buf, 0);
+        assert_eq!(&buf[..n], b"Tab page 0");
+        assert_eq!(buf[n], 0);
+
+        let n = write_tab_title(&mut buf, -7);
+        assert_eq!(&buf[..n], b"Tab page -7");
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0xAAu8; 6];
+        let n = write_tab_title(&mut small, 99);
+        assert_eq!(n, 5);
+        assert_eq!(&small, b"Tab p\0");
+
+        let mut tiny = [0xAAu8; 1];
+        assert_eq!(write_tab_title(&mut tiny, 1), 0);
+        assert_eq!(tiny[0], 0);
+
+        let mut empty = [];
+        assert_eq!(write_tab_title(&mut empty, 1), 0);
+    }
+
+    #[test]
+    fn bytes_contains_matches_c_strstr_semantics() {
+        assert!(bytes_contains(
+            b"/usr/share/nvim/runtime,/etc",
+            b"/usr/share/nvim/runtime"
+        ));
+        assert!(!bytes_contains(b"/etc,/opt", b"/usr/share/nvim/runtime"));
+        assert!(bytes_contains(b"abc", b""));
+        assert!(bytes_contains(b"", b""));
+        assert!(!bytes_contains(b"ab", b"abc"));
+    }
+
+    #[test]
+    fn tab_markers_and_cquit_status_match_neovim_rules() {
+        assert_eq!(tab_window_marker(true, true), b'>');
+        assert_eq!(tab_window_marker(true, false), b'>');
+        assert_eq!(tab_window_marker(false, true), b'#');
+        assert_eq!(tab_window_marker(false, false), b' ');
+        assert_eq!(tab_buffer_marker(true), b'+');
+        assert_eq!(tab_buffer_marker(false), b' ');
+        assert_eq!(cquit_exit_status(1, 5, 1), 5);
+        assert_eq!(cquit_exit_status(0, 5, 1), 1);
     }
 }

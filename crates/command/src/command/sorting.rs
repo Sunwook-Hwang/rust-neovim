@@ -15,8 +15,75 @@ use crate::{
         reovim_text_skipwhite, reovim_text_str2nr,
     },
 };
-use core::{mem, ptr};
+use core::{cmp::Ordering, mem, ptr};
 use reovim_base::SyncCell;
+
+fn compare_number_keys(left: NumberKey, right: NumberKey) -> i32 {
+    if left.present != right.present {
+        if left.present { 1 } else { -1 }
+    } else if left.value == right.value {
+        0
+    } else if left.value > right.value {
+        1
+    } else {
+        -1
+    }
+}
+
+fn compare_float_keys(left: f64, right: f64) -> i32 {
+    if left == right {
+        0
+    } else if left > right {
+        1
+    } else {
+        -1
+    }
+}
+
+fn compare_sort_tiebreak(result: i32, left_line: i32, right_line: i32) -> i32 {
+    if result == 0 {
+        left_line - right_line
+    } else {
+        result
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SortFlagAction {
+    Whitespace,
+    IgnoreCase,
+    Locale,
+    PatternMatch,
+    Numeric,
+    Float,
+    Binary,
+    Octal,
+    Hex,
+    Unique,
+    Comment,
+    Other,
+}
+
+fn classify_sort_flag(b: u8) -> SortFlagAction {
+    match b {
+        b' ' | b'\t' => SortFlagAction::Whitespace,
+        b'i' => SortFlagAction::IgnoreCase,
+        b'l' => SortFlagAction::Locale,
+        b'r' => SortFlagAction::PatternMatch,
+        b'n' => SortFlagAction::Numeric,
+        b'f' => SortFlagAction::Float,
+        b'b' => SortFlagAction::Binary,
+        b'o' => SortFlagAction::Octal,
+        b'x' => SortFlagAction::Hex,
+        b'u' => SortFlagAction::Unique,
+        b'"' => SortFlagAction::Comment,
+        _ => SortFlagAction::Other,
+    }
+}
+
+fn sort_source_index(i: usize, count: usize, reverse: bool) -> usize {
+    if reverse { count - i - 1 } else { i }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -126,6 +193,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
     a: *const SortRecord,
     b: *const SortRecord,
 ) -> i32 {
+    // SAFETY: `a` and `b` point to initialized `SortRecord` values matching the active sort mode; `SORTBUF1`/`SORTBUF2` hold the longest key plus NUL.
     unsafe {
         let left = *a;
         let right = *b;
@@ -137,27 +205,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
             *SORT_ABORT.get() = true;
         }
         let result = if *SORT_NR.get() {
-            let left = left.key.number;
-            let right = right.key.number;
-            if left.present != right.present {
-                if left.present { 1 } else { -1 }
-            } else if left.value == right.value {
-                0
-            } else if left.value > right.value {
-                1
-            } else {
-                -1
-            }
+            compare_number_keys(left.key.number, right.key.number)
         } else if *SORT_FLT.get() {
-            let left = left.key.float;
-            let right = right.key.float;
-            if left == right {
-                0
-            } else if left > right {
-                1
-            } else {
-                -1
-            }
+            compare_float_keys(left.key.float, right.key.float)
         } else {
             let l = left.key.line;
             let r = right.key.line;
@@ -177,17 +227,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
             *(*SORTBUF2.get()).add((r.end - r.start) as usize) = 0;
             comparison(*SORTBUF1.get(), *SORTBUF2.get())
         };
-        if result == 0 {
-            left.line - right.line
-        } else {
-            result
-        }
+        compare_sort_tiebreak(result, left.line, right.line)
     }
 }
 
 /// # Safety
 /// Exarg range is validated; Native regex/line/undo callbacks retain the original mutation and allocation contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
+    // SAFETY: `e` is a valid Exarg with validated line range; sort records and line buffers are freed before returning.
     unsafe {
         let mut count = ((*e).line2 - (*e).line1) as usize + 1;
         if count <= 1
@@ -210,34 +257,34 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
         'sort: {
             let mut arg = (*e).arg;
             while *arg != 0 {
-                match *arg {
-                    b' ' | b'\t' => {}
-                    b'i' => *sort_ic.get() = true,
-                    b'l' => *sort_lc.get() = true,
-                    b'r' => *SORT_RX.get() = true,
-                    b'n' => {
+                match classify_sort_flag(*arg) {
+                    SortFlagAction::Whitespace => {}
+                    SortFlagAction::IgnoreCase => *sort_ic.get() = true,
+                    SortFlagAction::Locale => *sort_lc.get() = true,
+                    SortFlagAction::PatternMatch => *SORT_RX.get() = true,
+                    SortFlagAction::Numeric => {
                         *SORT_NR.get() = true;
                         formats += 1;
                     }
-                    b'f' => {
+                    SortFlagAction::Float => {
                         *SORT_FLT.get() = true;
                         formats += 1;
                     }
-                    b'b' => {
+                    SortFlagAction::Binary => {
                         numeric_format = IDS[0] | IDS[3];
                         formats += 1;
                     }
-                    b'o' => {
+                    SortFlagAction::Octal => {
                         numeric_format = IDS[1] | IDS[3];
                         formats += 1;
                     }
-                    b'x' => {
+                    SortFlagAction::Hex => {
                         numeric_format = IDS[2] | IDS[3];
                         formats += 1;
                     }
-                    b'u' => unique = true,
-                    b'"' => break,
-                    _ => {
+                    SortFlagAction::Unique => unique = true,
+                    SortFlagAction::Comment => break,
+                    SortFlagAction::Other => {
                         let next = reovim_cmd_check_nextcmd(arg);
                         if !next.is_null() {
                             (*e).nextcmd = reovim_cmd_check_nextcmd(arg);
@@ -358,21 +405,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             }
             *SORTBUF1.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
             *SORTBUF2.get() = reovim_xmalloc(maximum as usize + 1).cast::<u8>();
-            unsafe extern "C" fn sort_records_qsort_cmp(
-                a: *const core::ffi::c_void,
-                b: *const core::ffi::c_void,
-            ) -> i32 {
-                // SAFETY: `qsort` passes valid pointers into the `records` array of `SortRecord`.
-                unsafe {
-                    reovim_sort_records_compare(a.cast::<SortRecord>(), b.cast::<SortRecord>())
-                }
-            }
-            crate::ffi::libc_ext::qsort(
-                records.cast(),
-                count,
-                size_of::<SortRecord>(),
-                sort_records_qsort_cmp,
-            );
+            let record_slice = core::slice::from_raw_parts_mut(records, count);
+            record_slice.sort_unstable_by(|a, b| {
+                reovim_sort_records_compare(a, b)
+                    .cmp(&0)
+                    .then(Ordering::Equal)
+            });
             if *SORT_ABORT.get() {
                 break 'sort;
             }
@@ -381,7 +419,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             let mut line = (*e).line2;
             let mut i = 0;
             while i < count {
-                let source = (*records.add(if (*e).forceit != 0 { count - i - 1 } else { i })).line;
+                let source = (*records.add(sort_source_index(i, count, (*e).forceit != 0))).line;
                 if source + count as i32 - 1 != line {
                     changed = true;
                 }
@@ -652,5 +690,88 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
         if *super::ex_cmds_retired::printing_native::interrupted() {
             sort_error(3, ptr::null());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_number_keys_orders_absent_before_present_and_compares_values() {
+        let absent = NumberKey {
+            value: 100,
+            present: false,
+        };
+        let neg = NumberKey {
+            value: -5,
+            present: true,
+        };
+        let pos = NumberKey {
+            value: 10,
+            present: true,
+        };
+        assert_eq!(compare_number_keys(absent, absent), 0);
+        assert_eq!(compare_number_keys(absent, neg), -1);
+        assert_eq!(compare_number_keys(neg, absent), 1);
+        assert_eq!(compare_number_keys(neg, pos), -1);
+        assert_eq!(compare_number_keys(pos, neg), 1);
+        assert_eq!(compare_number_keys(pos, pos), 0);
+    }
+
+    #[test]
+    fn compare_float_keys_handles_ordered_values_and_equal() {
+        assert_eq!(compare_float_keys(-1.5, 2.25), -1);
+        assert_eq!(compare_float_keys(2.25, -1.5), 1);
+        assert_eq!(compare_float_keys(0.0, -0.0), 0);
+        assert_eq!(compare_float_keys(-f64::MAX, 0.0), -1);
+    }
+
+    #[test]
+    fn compare_sort_tiebreak_preserves_line_order_on_ties() {
+        assert_eq!(compare_sort_tiebreak(0, 3, 7), -4);
+        assert_eq!(compare_sort_tiebreak(0, 10, 2), 8);
+        assert_eq!(compare_sort_tiebreak(-1, 10, 2), -1);
+        assert_eq!(compare_sort_tiebreak(1, 2, 10), 1);
+    }
+
+    #[test]
+    fn classify_sort_flag_maps_all_known_flags_and_other() {
+        assert_eq!(classify_sort_flag(b' '), SortFlagAction::Whitespace);
+        assert_eq!(classify_sort_flag(b'\t'), SortFlagAction::Whitespace);
+        assert_eq!(classify_sort_flag(b'i'), SortFlagAction::IgnoreCase);
+        assert_eq!(classify_sort_flag(b'l'), SortFlagAction::Locale);
+        assert_eq!(classify_sort_flag(b'r'), SortFlagAction::PatternMatch);
+        assert_eq!(classify_sort_flag(b'n'), SortFlagAction::Numeric);
+        assert_eq!(classify_sort_flag(b'f'), SortFlagAction::Float);
+        assert_eq!(classify_sort_flag(b'b'), SortFlagAction::Binary);
+        assert_eq!(classify_sort_flag(b'o'), SortFlagAction::Octal);
+        assert_eq!(classify_sort_flag(b'x'), SortFlagAction::Hex);
+        assert_eq!(classify_sort_flag(b'u'), SortFlagAction::Unique);
+        assert_eq!(classify_sort_flag(b'"'), SortFlagAction::Comment);
+        assert_eq!(classify_sort_flag(b'/'), SortFlagAction::Other);
+    }
+
+    #[test]
+    fn sort_source_index_handles_forward_and_reverse() {
+        assert_eq!(sort_source_index(0, 5, false), 0);
+        assert_eq!(sort_source_index(4, 5, false), 4);
+        assert_eq!(sort_source_index(0, 5, true), 4);
+        assert_eq!(sort_source_index(4, 5, true), 0);
+    }
+
+    #[test]
+    fn sort_unstable_by_handles_mid_sort_abort_without_panicking() {
+        let mut items: Vec<i32> = (0..64).rev().collect();
+        let mut calls = 0usize;
+        items.sort_unstable_by(|a, b| {
+            calls += 1;
+            if calls > 10 {
+                Ordering::Equal
+            } else {
+                a.cmp(b)
+            }
+        });
+        assert_eq!(items.len(), 64);
     }
 }

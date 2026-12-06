@@ -5,7 +5,215 @@ use crate::{
     garray::string_len,
     value::mbyte::Position,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+pub(crate) fn parse_c_i64(bytes: &[u8]) -> i64 {
+    let mut i = 0;
+    while matches!(
+        bytes.get(i),
+        Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    ) {
+        i += 1;
+    }
+    let neg = match bytes.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
+    };
+    let mut acc: i64 = 0;
+    while let Some(&b) = bytes.get(i) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        let digit = i64::from(b - b'0');
+        acc = if neg {
+            acc.saturating_mul(10).saturating_sub(digit)
+        } else {
+            acc.saturating_mul(10).saturating_add(digit)
+        };
+        i += 1;
+    }
+    acc
+}
+
+fn format_line_number(out: &mut [u8], line: i32, width: usize) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let formatted = format!("{line:>width$} ");
+    let n = formatted.len().min(out.len() - 1);
+    out[..n].copy_from_slice(&formatted.as_bytes()[..n]);
+    out[n] = 0;
+    n
+}
+
+fn trimmed_line_bounds(line: &[u8]) -> (usize, usize, bool) {
+    let mut start = 0;
+    while matches!(line.get(start), Some(b' ' | b'\t')) {
+        start += 1;
+    }
+    let mut end = line.len();
+    while end > start && matches!(line[end - 1], b' ' | b'\t') {
+        end -= 1;
+    }
+    let has_tab = line[start..end].contains(&b'\t');
+    (start, end, has_tab)
+}
+
+fn should_report_sub_message(
+    subs: i64,
+    sub_lines: i64,
+    report: i64,
+    key_typed: bool,
+    count_only: bool,
+) -> bool {
+    (subs > report && (key_typed || sub_lines > 1 || report < 1)) || count_only
+}
+
+fn format_sub_message(subs: i64, lines: i64, count_only: bool, interrupted: bool) -> String {
+    let noun = if count_only {
+        if subs == 1 { "match" } else { "matches" }
+    } else if subs == 1 {
+        "substitution"
+    } else {
+        "substitutions"
+    };
+    let line_word = if lines == 1 { "line" } else { "lines" };
+    let prefix = if interrupted { "(Interrupted) " } else { "" };
+    format!("{prefix}{subs} {noun} on {lines} {line_word}")
+}
+
+fn resolve_align_width(
+    arg_width: i32,
+    is_left: bool,
+    textwidth: i64,
+    wrapmargin: i64,
+    win_width: i32,
+) -> (i32, i32) {
+    let mut width = arg_width;
+    let mut indent = 0;
+    if is_left {
+        if width >= 0 {
+            indent = width;
+        }
+    } else {
+        if width <= 0 {
+            width = textwidth as i32;
+        }
+        if width == 0 && wrapmargin > 0 {
+            width = win_width - wrapmargin as i32;
+        }
+        if width <= 0 {
+            width = 80;
+        }
+    }
+    (width, indent)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ZArgSpec {
+    kind: u8,
+    explicit_size: Option<i64>,
+    distance: i32,
+}
+
+fn parse_z_arg(arg: &[u8]) -> Result<ZArgSpec, ()> {
+    let kind = arg.first().copied().unwrap_or(0);
+    let mut p = usize::from(matches!(kind, b'-' | b'+' | b'=' | b'^' | b'.'));
+    while matches!(arg.get(p), Some(b'-' | b'+')) {
+        p += 1;
+    }
+    let explicit_size = if p < arg.len() {
+        if !arg[p].is_ascii_digit() {
+            return Err(());
+        }
+        Some(parse_c_i64(&arg[p..]))
+    } else {
+        None
+    };
+    let distance = if kind == b'-' || kind == b'+' {
+        let mut count = 1;
+        while arg.get(count) == Some(&kind) {
+            count += 1;
+        }
+        count as i32
+    } else {
+        p as i32
+    };
+    Ok(ZArgSpec {
+        kind,
+        explicit_size,
+        distance,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ZRange {
+    start: i32,
+    end: i32,
+    target: i32,
+    separators: bool,
+}
+
+fn compute_z_range(
+    line: i32,
+    total_lines: i32,
+    addr_count: i32,
+    size: i32,
+    kind: u8,
+    distance: i32,
+) -> ZRange {
+    let (mut start, mut end, mut target, separators) = match kind {
+        b'-' => {
+            let start = line - size * distance + 1;
+            (start, start + size - 1, start + size - 1, false)
+        }
+        b'=' => (
+            line - (size + 1) / 2 + 1,
+            line + (size + 1) / 2 - 1,
+            line,
+            true,
+        ),
+        b'^' => (line - size * 2, line - size, line - size, false),
+        b'.' => {
+            let end = line + (size + 1) / 2 - 1;
+            (line - (size + 1) / 2 + 1, end, end, false)
+        }
+        _ => {
+            let start = line
+                + if kind == b'+' {
+                    size * (distance - 1) + 1
+                } else if addr_count == 0 {
+                    1
+                } else {
+                    0
+                };
+            (start, start + size - 1, start + size - 1, false)
+        }
+    };
+    start = start.max(1);
+    end = end.min(total_lines);
+    target = target.max(1).min(total_lines);
+    ZRange {
+        start,
+        end,
+        target,
+        separators,
+    }
+}
+
+fn is_sub_join_lines_candidate(pat: &[u8], sub: &[u8], cmd: &[u8]) -> bool {
+    pat == b"\\n" && sub.is_empty() && (cmd.is_empty() || matches!(cmd, b"g" | b"l" | b"p" | b"#"))
+}
 unsafe fn id(i: usize) -> i32 {
     unsafe { *super::ex_cmds_retired::printing_native::ids().add(i) }
 }
@@ -35,15 +243,13 @@ unsafe fn position() -> *mut Position {
 /// # Safety
 /// Native print services borrow the current line only for the duration of each callback.
 pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(line: i32, number: bool, list: bool) {
+    // SAFETY: Current window and memline pointers are valid for the synchronous print callbacks.
     unsafe {
         let mut text = [0u8; 30];
         if field::<i32>(window(), 0) != 0 || number {
             let width =
                 crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(window()).max(0) as usize;
-            let formatted = format!("{line:>width$} ");
-            let n = formatted.len().min(text.len() - 1);
-            text[..n].copy_from_slice(&formatted.as_bytes()[..n]);
-            text[n] = 0;
+            format_line_number(&mut text, line, width);
             crate::message::reovim_msg_puts_hl(text.as_ptr(), id(7), false);
         }
         crate::message::reovim_msg_prt_line(crate::storage::memline::reovim_ml_get(line), list);
@@ -85,23 +291,20 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
 /// # Safety
 /// The cursor line is temporarily writable and remains borrowed until width/tab checks return.
 pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(has_tab: *mut i32) -> i32 {
+    // SAFETY: `get_cursor_line_ptr` returns a writable NUL-terminated buffer; temporary NUL is restored before returning.
     unsafe {
         let line = super::ex_cmds_retired::get_cursor_line_ptr();
         if *line == 0 {
             return 0;
         }
-        let first = crate::text::reovim_text_skipwhite(line);
-        let mut last = first.add(string_len(first));
-        while last > first && matches!(*last.sub(1), b' ' | b'\t') {
-            last = last.sub(1);
-        }
+        let line_slice = core::slice::from_raw_parts(line, string_len(line));
+        let (_start, end, tab_found) = trimmed_line_bounds(line_slice);
+        let last = line.add(end);
         let saved = *last;
         *last = 0;
         let len = super::ex_cmds_retired::reovim_linetabsize_str(line);
         if !has_tab.is_null() {
-            *has_tab = i32::from(
-                !crate::text_unicode::reovim_text_strchr(first, i32::from(b'\t')).is_null(),
-            );
+            *has_tab = i32::from(tab_found);
         }
         *last = saved;
         len
@@ -110,31 +313,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(has_tab: *mut i3
 /// # Safety
 /// Substitute counters and messaging services follow Native report and interrupt contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
+    // SAFETY: Substitute counter globals and fixed-size message buffer are valid during synchronous message reporting.
     unsafe {
-        if ((i64::from(*super::ex_cmds_retired::printing_native::substitutions())
-            > *super::ex_cmds_retired::printing_native::report()
-            && (*super::ex_cmds_retired::printing_native::key_typed()
-                || *super::ex_cmds_retired::printing_native::sub_lines() > 1
-                || *super::ex_cmds_retired::printing_native::report() < 1))
-            || count_only)
+        let subs = i64::from(*super::ex_cmds_retired::printing_native::substitutions());
+        let lines = i64::from(*super::ex_cmds_retired::printing_native::sub_lines());
+        let report = *super::ex_cmds_retired::printing_native::report();
+        let key_typed = *super::ex_cmds_retired::printing_native::key_typed();
+        if should_report_sub_message(subs, lines, report, key_typed, count_only)
             && crate::message::reovim_messaging()
         {
-            let subs = i64::from(*super::ex_cmds_retired::printing_native::substitutions());
-            let lines = i64::from(*super::ex_cmds_retired::printing_native::sub_lines());
-            let noun = if count_only {
-                if subs == 1 { "match" } else { "matches" }
-            } else if subs == 1 {
-                "substitution"
-            } else {
-                "substitutions"
-            };
-            let line_word = if lines == 1 { "line" } else { "lines" };
-            let prefix = if *super::ex_cmds_retired::printing_native::interrupted() {
-                "(Interrupted) "
-            } else {
-                ""
-            };
-            let formatted = format!("{prefix}{subs} {noun} on {lines} {line_word}");
+            let formatted = format_sub_message(
+                subs,
+                lines,
+                count_only,
+                *super::ex_cmds_retired::printing_native::interrupted(),
+            );
             let dst = core::slice::from_raw_parts_mut(
                 super::ex_cmds_retired::printing_native::message_buffer(),
                 super::ex_cmds_retired::MSG_BUF_LEN,
@@ -161,6 +354,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(count_only: bool) -> b
 /// # Safety
 /// Exarg and live cursor/buffer fields are refreshed after indent/undo callbacks.
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg) {
+    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; buffer/window globals remain live.
     unsafe {
         if field::<i32>(window(), 1) != 0 {
             if (*e).cmdidx == id(0) {
@@ -169,25 +363,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg) {
                 (*e).cmdidx = id(0);
             }
         }
-        use crate::ffi::libc_ext::atoi;
-        let mut width = atoi((*e).arg);
+        let arg_width = parse_c_i64(CStr::from_ptr((*e).arg.cast()).to_bytes()) as i32;
         let saved = *position();
-        let mut indent = 0;
-        if (*e).cmdidx == id(1) {
-            if width >= 0 {
-                indent = width;
-            }
-        } else {
-            if width <= 0 {
-                width = field::<i64>(buffer(), 2) as i32;
-            }
-            if width == 0 && field::<i64>(buffer(), 3) > 0 {
-                width = field::<i32>(window(), 4) - field::<i64>(buffer(), 3) as i32;
-            }
-            if width <= 0 {
-                width = 80;
-            }
-        }
+        let (width, indent) = resolve_align_width(
+            arg_width,
+            (*e).cmdidx == id(1),
+            field::<i64>(buffer(), 2),
+            field::<i64>(buffer(), 3),
+            field::<i32>(window(), 4),
+        );
         if crate::storage::undo::reovim_undo_save_current((*e).line1 - 1, (*e).line2 + 1) == 0 {
             return;
         }
@@ -415,6 +599,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, 
 /// # Safety
 /// Ex ranges satisfy Native line arithmetic constraints; cursor/message state remains live.
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg) {
+    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; window and cursor globals remain live.
     unsafe {
         let line = (*e).line2;
         let mut size = if (*e).forceit != 0 {
@@ -425,85 +610,46 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg) {
             i64::from(field::<i32>(window(), 13)) - 3
         };
         size = size.max(1);
-        let kind = (*e).arg;
-        let mut p = kind;
-        if matches!(*kind, b'-' | b'+' | b'=' | b'^' | b'.') {
-            p = p.add(1);
-        }
-        while matches!(*p, b'-' | b'+') {
-            p = p.add(1);
-        }
-        if *p != 0 {
-            if !(*p).is_ascii_digit() {
-                crate::message::emsg(c"E144: Non-numeric argument to :z".as_ptr().cast());
-                return;
-            }
-            use crate::ffi::libc_ext::atol;
-            size = atol(p) as i64;
+        let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let Ok(spec) = parse_z_arg(arg_bytes) else {
+            crate::message::emsg(c"E144: Non-numeric argument to :z".as_ptr().cast());
+            return;
+        };
+        if let Some(explicit) = spec.explicit_size {
+            size = explicit;
             let cap = 2 * super::ranges::lines();
             if size > i64::from(cap) || size < 0 {
                 size = i64::from(cap);
             }
             *super::ex_cmds_retired::printing_native::window_height() = i64::from(size as i32);
-            if *kind == b'=' {
+            if spec.kind == b'=' {
                 size += 2;
             }
         }
-        if *kind == b'-' || *kind == b'+' {
-            p = kind.add(1);
-            while *p == *kind {
-                p = p.add(1);
-            }
-        }
-        let size = size as i32;
-        let distance = p.offset_from(kind) as i32;
-        let (mut start, mut end, mut target, separators) = match *kind {
-            b'-' => {
-                let start = line - size * distance + 1;
-                (start, start + size - 1, start + size - 1, false)
-            }
-            b'=' => (
-                line - (size + 1) / 2 + 1,
-                line + (size + 1) / 2 - 1,
-                line,
-                true,
-            ),
-            b'^' => (line - size * 2, line - size, line - size, false),
-            b'.' => {
-                let end = line + (size + 1) / 2 - 1;
-                (line - (size + 1) / 2 + 1, end, end, false)
-            }
-            _ => {
-                let start = line
-                    + if *kind == b'+' {
-                        size * (distance - 1) + 1
-                    } else if (*e).addr_count == 0 {
-                        1
-                    } else {
-                        0
-                    };
-                (start, start + size - 1, start + size - 1, false)
-            }
-        };
-        start = start.max(1);
-        end = end.min(super::ranges::lines());
-        target = target.max(1).min(super::ranges::lines());
-        for n in start..=end {
-            if separators && n == line {
+        let range = compute_z_range(
+            line,
+            super::ranges::lines(),
+            (*e).addr_count,
+            size as i32,
+            spec.kind,
+            spec.distance,
+        );
+        for n in range.start..=range.end {
+            if range.separators && n == line {
                 separator();
             }
             reovim_print_line(
                 n,
                 (*e).flags & id(3) != 0,
                 (*e).flags & id(4) != 0,
-                n == start,
+                n == range.start,
             );
-            if separators && n == line {
+            if range.separators && n == line {
                 separator();
             }
         }
-        if (*position()).line != target {
-            (*position()).line = target;
+        if (*position()).line != range.target {
+            (*position()).line = range.target;
             (*position()).col = 0;
         }
         *super::operations::no_reprint() = true;
@@ -576,14 +722,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
     save: bool,
     keep: bool,
 ) -> bool {
+    // SAFETY: `e` is valid; `pat` (when non-null), `sub`, and `cmd` are NUL-terminated strings.
     unsafe {
-        if pat.is_null()
-            || *pat != b'\\'
-            || *pat.add(1) != b'n'
-            || *pat.add(2) != 0
-            || *sub != 0
-            || (*cmd != 0 && (*cmd.add(1) != 0 || !matches!(*cmd, b'g' | b'l' | b'p' | b'#')))
-        {
+        if pat.is_null() {
+            return false;
+        }
+        let pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
+        let sub_bytes = CStr::from_ptr(sub.cast()).to_bytes();
+        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
+        if !is_sub_join_lines_candidate(pat_bytes, sub_bytes, cmd_bytes) {
             return false;
         }
         if (*e).skip != 0 {
@@ -616,5 +763,135 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
             super::ex_cmds_retired::add_to_history(id(13), pat, len, true, 0);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_c_i64_handles_whitespace_signs_trailing_and_saturation() {
+        assert_eq!(parse_c_i64(b"42"), 42);
+        assert_eq!(parse_c_i64(b"  \t+123abc"), 123);
+        assert_eq!(parse_c_i64(b"\n-99xyz"), -99);
+        assert_eq!(parse_c_i64(b""), 0);
+        assert_eq!(parse_c_i64(b"abc"), 0);
+        assert_eq!(parse_c_i64(b"99999999999999999999999"), i64::MAX);
+        assert_eq!(parse_c_i64(b"-99999999999999999999999"), i64::MIN);
+    }
+
+    #[test]
+    fn format_line_number_pads_and_truncates_safely() {
+        let mut buf = [0xAAu8; 16];
+        let n = format_line_number(&mut buf, 7, 4);
+        assert_eq!(&buf[..n], b"   7 ");
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0xAAu8; 4];
+        let n = format_line_number(&mut small, 12345, 5);
+        assert_eq!(n, 3);
+        assert_eq!(&small, b"123\0");
+
+        let mut empty = [];
+        assert_eq!(format_line_number(&mut empty, 1, 2), 0);
+    }
+
+    #[test]
+    fn trimmed_line_bounds_strips_outer_whitespace_and_detects_inner_tabs() {
+        assert_eq!(trimmed_line_bounds(b"  \thello\tworld \t "), (3, 14, true));
+        assert_eq!(trimmed_line_bounds(b"\t  hello world  \t"), (3, 14, false));
+        assert_eq!(trimmed_line_bounds(b"   \t  "), (6, 6, false));
+        assert_eq!(trimmed_line_bounds(b""), (0, 0, false));
+    }
+
+    #[test]
+    fn sub_message_predicate_and_formatting_handle_plurals_and_interrupts() {
+        assert!(should_report_sub_message(3, 1, 2, true, false));
+        assert!(!should_report_sub_message(2, 1, 2, true, false));
+        assert!(!should_report_sub_message(3, 1, 2, false, false));
+        assert!(should_report_sub_message(3, 2, 2, false, false));
+        assert!(should_report_sub_message(0, 0, 5, false, true));
+
+        assert_eq!(
+            format_sub_message(1, 1, false, false),
+            "1 substitution on 1 line"
+        );
+        assert_eq!(
+            format_sub_message(4, 2, false, true),
+            "(Interrupted) 4 substitutions on 2 lines"
+        );
+        assert_eq!(format_sub_message(1, 3, true, false), "1 match on 3 lines");
+        assert_eq!(format_sub_message(2, 1, true, false), "2 matches on 1 line");
+    }
+
+    #[test]
+    fn resolve_align_width_applies_left_textwidth_wrapmargin_and_default_80() {
+        assert_eq!(resolve_align_width(4, true, 72, 0, 100), (4, 4));
+        assert_eq!(resolve_align_width(-3, true, 72, 0, 100), (-3, 0));
+        assert_eq!(resolve_align_width(0, false, 72, 10, 100), (72, 0));
+        assert_eq!(resolve_align_width(0, false, 0, 10, 100), (90, 0));
+        assert_eq!(resolve_align_width(0, false, 0, 0, 100), (80, 0));
+        assert_eq!(resolve_align_width(60, false, 72, 10, 100), (60, 0));
+    }
+
+    #[test]
+    fn parse_z_arg_and_compute_z_range_cover_all_kinds() {
+        assert_eq!(
+            parse_z_arg(b"---10"),
+            Ok(ZArgSpec {
+                kind: b'-',
+                explicit_size: Some(10),
+                distance: 3,
+            })
+        );
+        assert_eq!(
+            parse_z_arg(b"=5"),
+            Ok(ZArgSpec {
+                kind: b'=',
+                explicit_size: Some(5),
+                distance: 1,
+            })
+        );
+        assert_eq!(parse_z_arg(b"+abc"), Err(()));
+
+        assert_eq!(
+            compute_z_range(20, 100, 1, 10, b'=', 1),
+            ZRange {
+                start: 16,
+                end: 24,
+                target: 20,
+                separators: true,
+            }
+        );
+        assert_eq!(
+            compute_z_range(10, 15, 0, 10, 0, 0),
+            ZRange {
+                start: 11,
+                end: 15,
+                target: 15,
+                separators: false,
+            }
+        );
+        assert_eq!(
+            compute_z_range(25, 100, 1, 10, b'^', 1),
+            ZRange {
+                start: 5,
+                end: 15,
+                target: 15,
+                separators: false,
+            }
+        );
+    }
+
+    #[test]
+    fn is_sub_join_lines_candidate_matches_only_newline_empty_sub_and_valid_flags() {
+        assert!(is_sub_join_lines_candidate(b"\\n", b"", b""));
+        assert!(is_sub_join_lines_candidate(b"\\n", b"", b"g"));
+        assert!(is_sub_join_lines_candidate(b"\\n", b"", b"#"));
+        assert!(!is_sub_join_lines_candidate(b"\\n", b"x", b"g"));
+        assert!(!is_sub_join_lines_candidate(b"\\t", b"", b"g"));
+        assert!(!is_sub_join_lines_candidate(b"\\n", b"", b"gl"));
+        assert!(!is_sub_join_lines_candidate(b"\\n", b"", b"c"));
     }
 }

@@ -3,13 +3,56 @@ use super::{
     ranges::{Exarg, read, reovim_cmd_current_tab},
     services::reovim_ex_errmsg,
 };
-use crate::ffi::libc_ext::atol;
 use crate::{
     message::{FormatArg, emsg, semsg_fmt, smsg_bytes},
     text::reovim_text_skipwhite,
     value::expression::text::{reovim_getdigits, reovim_getdigits_int},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+fn bufdel_action_for_cmdidx(cmdidx: i32, bdelete_id: i32, bwipeout_id: i32) -> i32 {
+    if cmdidx == bdelete_id {
+        3
+    } else if cmdidx == bwipeout_id {
+        4
+    } else {
+        2
+    }
+}
+
+fn compute_resize_target(arg: &[u8], current_dim: i32, max_dim: i32) -> i32 {
+    let mut n = super::printing::parse_c_i64(arg) as i32;
+    if matches!(arg.first(), Some(b'-' | b'+')) {
+        n = n.wrapping_add(current_dim);
+    } else if n == 0 && arg.is_empty() {
+        n = max_dim;
+    }
+    n
+}
+
+fn resolve_tab_target_relative(relative: i32, delta: i32, current: i32, zero_based: bool) -> i32 {
+    let mut number = delta.wrapping_mul(relative).wrapping_add(current);
+    if zero_based && relative == -1 {
+        number -= 1;
+    }
+    number
+}
+
+fn has_preceding_minus_before_cmd(cmdline_prefix: &[u8]) -> bool {
+    if cmdline_prefix.is_empty() {
+        return false;
+    }
+    let mut idx = cmdline_prefix.len() - 1;
+    while idx > 0
+        && (matches!(cmdline_prefix[idx], b' ' | b'\t') || cmdline_prefix[idx].is_ascii_digit())
+    {
+        idx -= 1;
+    }
+    cmdline_prefix[idx] == b'-'
+}
 
 #[inline(always)]
 pub(crate) fn offsets() -> *const usize {
@@ -229,15 +272,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg) {
 /// # Safety
 /// Exarg and delete callback retain Native buffer-number/action contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
+    // SAFETY: `e` is a valid Exarg; `do_bufdel` handles live buffer deletion and returns a static or null errmsg.
     unsafe {
         (*e).errmsg = super::ex_docmd_retired::do_bufdel(
-            if (*e).cmdidx == id(0) {
-                3
-            } else if (*e).cmdidx == id(1) {
-                4
-            } else {
-                2
-            },
+            bufdel_action_for_cmdidx((*e).cmdidx, id(0), id(1)),
             (*e).arg,
             (*e).addr_count,
             (*e).line1,
@@ -326,26 +364,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_only(e: *mut Exarg) {
 /// # Safety
 /// Exarg and selected window storage satisfy Native resize contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
+    // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; target window pointer is valid.
     unsafe {
         let p = if (*e).addr_count > 0 {
             window_number((*e).line2)
         } else {
             *super::ranges::window()
         };
-        let mut n = atol((*e).arg.cast()) as i32;
+        let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
         if *self::split() & id(15) != 0 {
-            if matches!(*(*e).arg, b'-' | b'+') {
-                n = n.wrapping_add(*field::<i32>(p, 2));
-            } else if n == 0 && *(*e).arg == 0 {
-                n = *self::columns();
-            }
+            let n = compute_resize_target(arg_bytes, *field::<i32>(p, 2), *self::columns());
             super::ex_docmd_retired::win_setwidth_win(n, p);
         } else {
-            if matches!(*(*e).arg, b'-' | b'+') {
-                n = n.wrapping_add(*field::<i32>(p, 3));
-            } else if n == 0 && *(*e).arg == 0 {
-                n = *self::rows() - 1;
-            }
+            let n = compute_resize_target(arg_bytes, *field::<i32>(p, 3), *self::rows() - 1);
             super::ex_docmd_retired::win_setheight_win(n, p);
         }
     }
@@ -387,6 +418,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
 /// # Safety
 /// Argument/cmdline pointers follow Native tab command contracts; tab state is live.
 pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
+    // SAFETY: `e`, `(*e).arg`, `(*e).cmd`, and `*(*e).cmdlinep` follow Native Exarg command-line contracts.
     unsafe {
         let zero = (*e).cmdidx == id(5);
         let minimum = i32::from(!zero);
@@ -425,10 +457,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
                     (*e).errmsg = nav_error(1, (*e).arg);
                     return number;
                 }
-                number = number.wrapping_mul(relative).wrapping_add(current_tab());
-                if zero && relative == -1 {
-                    number -= 1;
-                }
+                number = resolve_tab_target_relative(relative, number, current_tab(), zero);
             }
             if number < minimum || number > last_tab() {
                 (*e).errmsg = nav_error(1, (*e).arg);
@@ -439,17 +468,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
                 return 0;
             }
             number = (*e).line2;
-            if zero {
-                let mut p = (*e).cmd;
-                loop {
-                    p = p.sub(1);
-                    if p <= *(*e).cmdlinep
-                        || (!matches!(*p, b' ' | b'\t') && !(*p).is_ascii_digit())
-                    {
-                        break;
-                    }
-                }
-                if *p == b'-' {
+            if zero && (*e).cmd > *(*e).cmdlinep {
+                let prefix_len = (*e).cmd.offset_from(*(*e).cmdlinep) as usize;
+                let prefix = core::slice::from_raw_parts(*(*e).cmdlinep, prefix_len);
+                if has_preceding_minus_before_cmd(prefix) {
                     number -= 1;
                     if number < minimum {
                         (*e).errmsg = nav_error(0, ptr::null());
@@ -652,5 +674,44 @@ pub unsafe extern "C-unwind" fn reovim_ex_new_tab() {
         e.cmd = c"tabn".as_ptr().cast_mut().cast();
         e.arg = c"".as_ptr().cast_mut().cast();
         self::split_view(&raw mut e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bufdel_action_for_cmdidx_selects_delete_wipeout_or_unload() {
+        assert_eq!(bufdel_action_for_cmdidx(10, 10, 20), 3);
+        assert_eq!(bufdel_action_for_cmdidx(20, 10, 20), 4);
+        assert_eq!(bufdel_action_for_cmdidx(30, 10, 20), 2);
+    }
+
+    #[test]
+    fn compute_resize_target_handles_relative_absolute_and_empty_default() {
+        assert_eq!(compute_resize_target(b"+5", 20, 80), 25);
+        assert_eq!(compute_resize_target(b"-3", 20, 80), 17);
+        assert_eq!(compute_resize_target(b"40", 20, 80), 40);
+        assert_eq!(compute_resize_target(b"0", 20, 80), 0);
+        assert_eq!(compute_resize_target(b"", 20, 80), 80);
+    }
+
+    #[test]
+    fn resolve_tab_target_relative_applies_zero_based_negative_adjustment() {
+        assert_eq!(resolve_tab_target_relative(1, 2, 3, false), 5);
+        assert_eq!(resolve_tab_target_relative(-1, 2, 5, false), 3);
+        assert_eq!(resolve_tab_target_relative(-1, 2, 5, true), 2);
+        assert_eq!(resolve_tab_target_relative(1, 1, 2, true), 3);
+    }
+
+    #[test]
+    fn has_preceding_minus_before_cmd_scans_digits_and_whitespace() {
+        assert!(has_preceding_minus_before_cmd(b"-2 "));
+        assert!(has_preceding_minus_before_cmd(b"  -\t12\t"));
+        assert!(has_preceding_minus_before_cmd(b"-"));
+        assert!(!has_preceding_minus_before_cmd(b"+2 "));
+        assert!(!has_preceding_minus_before_cmd(b"2 "));
+        assert!(!has_preceding_minus_before_cmd(b""));
     }
 }
