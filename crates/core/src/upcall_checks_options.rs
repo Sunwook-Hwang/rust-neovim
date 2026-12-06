@@ -16,7 +16,6 @@ macro_rules! check_upcall_opt {
     };
 }
 
-check_upcall_opt!(reovim_upcall_opt_copy_option_part, (*mut *mut u8, *mut u8, usize, *mut u8) -> usize);
 check_upcall_opt!(reovim_upcall_opt_dump_set_option_copy_stats, ());
 check_upcall_opt!(reovim_upcall_opt_free_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_lc_reovim_check_blending, (*mut c_void));
@@ -78,7 +77,6 @@ check_upcall_opt!(
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_set_options_bin, (i32, i32, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_shortmess, (i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_or_c_skip_to_option_part, (*const u8) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_option_variable, (i32, i32) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_reovim_ExpandOldSetting, (*mut i32, *mut *mut *mut u8) -> i32);
@@ -94,7 +92,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8)
 check_upcall_opt!(reovim_upcall_opt_reovim_check_stl_option, (*const u8) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_string_option, (*mut *mut u8));
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_winopt, (*mut c_void));
-check_upcall_opt!(reovim_upcall_opt_reovim_copy_option_part, (*mut *mut u8, *mut u8, usize, *mut u8) -> usize);
 check_upcall_opt!(
     reovim_upcall_opt_reovim_copy_winopt,
     (*mut c_void, *mut c_void)
@@ -154,9 +151,7 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_option_value_handle_tty, (*const 
 check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));
 check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_shortmess, (i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_reovim_skip_to_option_part, (*const u8) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
-check_upcall_opt!(reovim_upcall_opt_reovim_valid_name, (*const u8, *const u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_aborting, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_ret_backslash_halve_save, (*const u8) -> *mut u8);

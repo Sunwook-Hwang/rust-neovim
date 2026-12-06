@@ -37,7 +37,6 @@ macro_rules! upcall_opt_host {
     };
 }
 
-upcall_opt_host!(reovim_upcall_opt_copy_option_part, (option: *mut *mut u8, buffer: *mut u8, capacity: usize, separators: *mut u8) -> usize, crate::options::reovim_copy_option_part);
 #[unsafe(export_name = "reovim_upcall_opt_dump_set_option_copy_stats")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_dump_set_option_copy_stats() {
     crate::options::dump_set_option_copy_stats()
@@ -156,7 +155,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_or_c_set_options_bin(
     crate::options::reovim_set_options_bin(old, new, flags)
 }
 upcall_opt_host!(reovim_upcall_opt_or_c_shortmess, (character: i32) -> bool, crate::options::reovim_shortmess);
-upcall_opt_host!(reovim_upcall_opt_or_c_skip_to_option_part, (value: *const u8) -> *mut u8, crate::options::reovim_skip_to_option_part);
 upcall_opt_host!(reovim_upcall_opt_or_c_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
 upcall_opt_host!(reovim_upcall_opt_option_variable, (index: i32, flags: i32) -> *mut c_void, crate::options::option_variable);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_ExpandOldSetting, (count: *mut i32, atches: *mut *mut *mut u8) -> i32, crate::options::reovim_ExpandOldSetting);
@@ -175,7 +173,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_check_chars_options() -
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_check_stl_option, (value: *const u8) -> *const u8, crate::options::reovim_check_stl_option);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_string_option, (value: *mut *mut u8), crate::options::reovim_clear_string_option);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_winopt, (options: *mut c_void), crate::options::reovim_clear_winopt);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_copy_option_part, (option: *mut *mut u8, buffer: *mut u8, capacity: usize, separators: *mut u8) -> usize, crate::options::reovim_copy_option_part);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_copy_winopt, (from: *mut c_void, o: *mut c_void), crate::options::reovim_copy_winopt);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_default_fileformat")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_default_fileformat() -> i32 {
@@ -248,12 +245,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_set_options_bin(
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_tty_option, (name: *const u8, value: *mut u8) -> bool, crate::options::reovim_set_tty_option);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_shortmess, (character: i32) -> bool, crate::options::reovim_shortmess);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_skip_to_option_part, (value: *const u8) -> *mut u8, crate::options::reovim_skip_to_option_part);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_ui_refresh_options")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
     crate::options::reovim_ui_refresh_options()
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_valid_name, (value: *const u8, allowed: *const u8) -> bool, crate::options::reovim_valid_name);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
 upcall_opt!(reovim_upcall_opt_ret_aborting, () -> bool, crate::options::retired::aborting);
 upcall_opt!(reovim_upcall_opt_ret_backslash_halve_save, (a0: *const u8) -> *mut u8, crate::options::retired::backslash_halve_save);

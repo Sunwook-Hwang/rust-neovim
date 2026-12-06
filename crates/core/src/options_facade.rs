@@ -195,11 +195,12 @@ pub unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
 
 use crate::upcalls_options as up;
 
-pub use up::reovim_upcall_opt_copy_option_part as copy_option_part;
+pub use reovim_base::text::copy_option_part_cstr as copy_option_part;
 pub fn dump_set_option_copy_stats() {
     // SAFETY: no-argument downcall into reovim-options; only reads its own copy counters.
     unsafe { up::reovim_upcall_opt_dump_set_option_copy_stats() }
 }
+pub use reovim_base::text::copy_option_part_cstr as reovim_copy_option_part;
 pub use up::reovim_upcall_opt_free_option as free_option;
 pub use up::reovim_upcall_opt_magic_isset as magic_isset;
 pub use up::reovim_upcall_opt_option_variable as option_variable;
@@ -213,7 +214,6 @@ pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_o
 pub use up::reovim_upcall_opt_reovim_check_stl_option as reovim_check_stl_option;
 pub use up::reovim_upcall_opt_reovim_clear_string_option as reovim_clear_string_option;
 pub use up::reovim_upcall_opt_reovim_clear_winopt as reovim_clear_winopt;
-pub use up::reovim_upcall_opt_reovim_copy_option_part as reovim_copy_option_part;
 pub use up::reovim_upcall_opt_reovim_copy_winopt as reovim_copy_winopt;
 pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
 pub use up::reovim_upcall_opt_reovim_did_set_cedit as reovim_did_set_cedit;
@@ -241,6 +241,8 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
+pub use reovim_base::text::skip_to_option_part_cstr as reovim_skip_to_option_part;
+pub use reovim_base::text::valid_name_cstr as reovim_valid_name;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
 pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
 pub use up::reovim_upcall_opt_reovim_makefoldset as reovim_makefoldset;
@@ -261,9 +263,7 @@ pub use up::reovim_upcall_opt_reovim_set_option_value_handle_tty as reovim_set_o
 pub use up::reovim_upcall_opt_reovim_set_options_bin as reovim_set_options_bin;
 pub use up::reovim_upcall_opt_reovim_set_tty_option as reovim_set_tty_option;
 pub use up::reovim_upcall_opt_reovim_shortmess as reovim_shortmess;
-pub use up::reovim_upcall_opt_reovim_skip_to_option_part as reovim_skip_to_option_part;
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
-pub use up::reovim_upcall_opt_reovim_valid_name as reovim_valid_name;
 pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
 pub use up::reovim_upcall_opt_set_option_value as set_option_value;
 pub use up::reovim_upcall_opt_vimrc_found as vimrc_found;
@@ -299,6 +299,7 @@ pub mod strings {
 
 pub mod option_retired {
     use super::*;
+    pub use reovim_base::text::skip_to_option_part_cstr as c_skip_to_option_part;
     pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
     pub use up::reovim_upcall_opt_or_c_didset_window_options as c_didset_window_options;
@@ -331,7 +332,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_option_value_give_err as c_set_option_value_give_err;
     pub use up::reovim_upcall_opt_or_c_set_options_bin as c_set_options_bin;
     pub use up::reovim_upcall_opt_or_c_shortmess as c_shortmess;
-    pub use up::reovim_upcall_opt_or_c_skip_to_option_part as c_skip_to_option_part;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
 }
 

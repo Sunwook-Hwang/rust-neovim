@@ -1196,6 +1196,16 @@ pub unsafe fn valid_name_cstr(val: *const u8, list: *const u8) -> bool {
 }
 
 /// # Safety
+/// `value` must be a valid NUL-terminated C string.
+pub unsafe fn skip_to_option_part_cstr(value: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees a valid NUL-terminated C string.
+    unsafe {
+        let input = core::ffi::CStr::from_ptr(value.cast()).to_bytes();
+        value.add(skip_to_option_part_offset(input)).cast_mut()
+    }
+}
+
+/// # Safety
 /// `*option` and `separators` must be valid NUL-terminated C strings and `buffer[..capacity]` writable.
 pub unsafe fn copy_option_part_cstr(
     option: *mut *mut u8,
