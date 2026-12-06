@@ -15,19 +15,9 @@ use crate::upcalls::{
     reovim_upcall_l3_semsg_str as semsg_str,
 };
 use core::{ffi::c_void, ptr};
-use reovim_base::{
-    garray::GArray,
-    hashtab::{HashItem, HashTable},
-    hashtab_retired::HASH_REMOVED,
-    unicode,
-};
+use reovim_base::{garray::GArray, hashtab::HashTable, unicode};
 
-use crate::spell_affix::strlen;
-
-unsafe fn hash_item_empty(hi: *const HashItem) -> bool {
-    // SAFETY: caller guarantees `hi` points to a live hash table slot.
-    unsafe { (*hi).key.is_null() || (*hi).key == (&raw const HASH_REMOVED).cast_mut() }
-}
+use crate::spell_affix::{empty as hash_item_empty, strlen};
 
 const OK: i32 = 1;
 const FAIL: i32 = 0;

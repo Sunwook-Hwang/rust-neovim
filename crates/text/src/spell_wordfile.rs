@@ -274,14 +274,6 @@ pub fn make_affix_key(bytes: &[u8]) -> [u8; AH_KEY_LEN] {
     key[..n].copy_from_slice(&bytes[..n]);
     key
 }
-/// The affix-name key of the item between `from` and `to`. The Native buffer has AH_KEY_LEN
-/// bytes and a longer flag text overflows it there; keep the copy inside the buffer.
-unsafe fn key_of(from: *const u8, to: *const u8) -> [u8; AH_KEY_LEN] {
-    unsafe {
-        let len = to.offset_from(from) as usize;
-        make_affix_key(core::slice::from_raw_parts(from, len))
-    }
-}
 unsafe fn affix_flags(affile: *mut AffFile, afflist: *mut u8) -> i32 {
     unsafe {
         let has = |flag: u32| flag != 0 && affix::in_list((*affile).flagtype, afflist, flag);
@@ -316,7 +308,10 @@ unsafe fn id_list(affile: *mut AffFile, afflist: *mut u8, out: *mut u8, compound
         while *p != 0 {
             let prevp = p;
             if affix::get_item((*affile).flagtype, &mut p) != 0 {
-                let key = key_of(prevp, p);
+                let key = make_affix_key(core::slice::from_raw_parts(
+                    prevp,
+                    p.offset_from(prevp) as usize,
+                ));
                 let table = if compound {
                     &(*affile).comp
                 } else {
@@ -666,7 +661,7 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
                 pc = ptr::null_mut();
                 w = line.as_mut_ptr();
             }
-            let free_pc = || allocation_free(pc);
+            let free_pc = || allocation::reovim_xfree(pc.cast());
 
             // Truncate the word at the "/", set "afflist" to what follows. "\/" and "\\"
             // stand for the second character.
@@ -794,12 +789,6 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
         retval
     }
 }
-unsafe fn allocation_free(p: *mut u8) {
-    unsafe { allocation::reovim_xfree(p.cast()) }
-}
-unsafe fn starts(s: *const u8, prefix: &[u8]) -> bool {
-    unsafe { prefix.iter().enumerate().all(|(i, c)| *s.add(i) == *c) }
-}
 #[allow(clippy::too_many_lines)]
 pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
     unsafe {
@@ -833,7 +822,7 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             rline[l] = 0;
 
             // Convert from "/encoding={encoding}" to 'encoding' when needed.
-            allocation_free(pc);
+            allocation::reovim_xfree(pc.cast());
             let mut line;
             if reovim_spell_affix_conv_active(spin) {
                 pc = reovim_spell_affix_convert(spin, rline.as_mut_ptr());
@@ -849,7 +838,7 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
 
             if *line == b'/' {
                 line = line.add(1);
-                if starts(line, b"encoding=") {
+                if crate::spell_suggest_drive::bytes(line).starts_with(b"encoding=") {
                     if reovim_spell_affix_conv_active(spin) {
                         message(M_ENCODING_DUPLICATE, fname, lnum, line.sub(1), 0);
                     } else if did_word {
@@ -861,12 +850,12 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
                         if !ascii && reovim_spell_affix_conv_setup_failed(spin, enc) {
                             message(M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
                         }
-                        allocation_free(enc);
+                        allocation::reovim_xfree(enc.cast());
                         reovim_spell_affix_conv_fail(spin);
                     }
                     continue;
                 }
-                if starts(line, b"regions=") {
+                if crate::spell_suggest_drive::bytes(line).starts_with(b"regions=") {
                     if *region_count > 1 {
                         message(M_REGIONS_DUPLICATE, fname, lnum, line, 0);
                     } else {
@@ -925,7 +914,7 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             did_word = true;
         }
 
-        allocation_free(pc);
+        allocation::reovim_xfree(pc.cast());
         fclose(fd);
         if ascii && non_ascii > 0 {
             reovim_spell_wordfile_ignored(spin, non_ascii);
