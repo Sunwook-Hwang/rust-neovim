@@ -643,38 +643,55 @@ unsafe fn resize_frame_for_winbar(fr: *mut c_void) -> bool {
     }
 }
 export!(reovim_resize_frame_for_winbar,resize_frame_for_winbar,(fr:*mut c_void)->bool);
+/// Pure Safe Rust winbar height decision for a window.
+#[inline]
+fn desired_winbar_height(is_floating: bool, has_local: bool, has_global: bool) -> i32 {
+    i32::from(if is_floating {
+        has_local
+    } else {
+        has_global || has_local
+    })
+}
+
 unsafe fn last_status_rec(fr: *mut c_void, status: bool, global: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
-            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return;
+        };
+        if live_fr.is_leaf() {
+            let Some(live_wp) = live_fr.win() else {
+                return;
+            };
+            let wp = live_wp.as_ptr();
+            let mut live_wp_mut = live_wp.raw().as_live_mut();
             if is_bottom_win(wp) {
-                let old = load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT);
+                let old = live_wp.status_height();
                 if old != 0 && (!status || global) {
                     win_remove_status_line(wp, false)
                 } else if old == 0 && !global && status {
-                    *field::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT) = 1;
+                    live_wp_mut.set_status_height(1);
                     if !resize_frame_for_status(fr) {
                         return;
                     }
                     super::host::comp_col();
                 }
-                let height = load::<i32>(wp, crate::value::window::WIN_HEIGHT);
+                let height = live_wp.height();
                 if (height - load::<i32>(wp, super::WIN_PREV_HEIGHT)).abs() == 1 {
                     *field::<i32>(wp, super::WIN_PREV_HEIGHT) = height
                 }
-            } else if load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT) != 0 && global {
+            } else if live_wp.status_height() != 0 && global {
                 win_remove_status_line(wp, true)
-            } else if load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT) == 0 && !global {
-                *field::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT) = 1;
-                *field::<i32>(wp, crate::value::window::WIN_HSEP) = 0;
+            } else if live_wp.status_height() == 0 && !global {
+                live_wp_mut.set_status_height(1);
+                live_wp_mut.set_hsep(0);
                 super::host::comp_col();
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-            while !child.is_null() {
-                last_status_rec(child, status, global);
-                child = load(child, crate::value::window::FRAME_NEXT)
+            let mut child = live_fr.child();
+            while let Some(c) = child {
+                last_status_rec(c.as_ptr(), status, global);
+                child = c.next();
             }
         }
     }
@@ -695,24 +712,30 @@ export!(reovim_last_status,last_status,(more:bool)->());
 unsafe fn set_winbar_win(wp: *mut c_void, room: bool, valid: bool) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let Some(mut live_wp) = LiveWindowMut::from_raw(wp) else {
+            return 0;
+        };
         let local = load::<*mut u8>(wp, crate::value::window::WIN_LOCALBAR);
-        let bar = i32::from(if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
-            *local != 0
-        } else {
-            **super::host::winbar() != 0 || *local != 0
-        });
-        if load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT) != bar {
-            if bar == 1 && load::<i32>(wp, crate::value::window::WIN_VIEW_HEIGHT) <= 1 {
-                if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
+        let bar = desired_winbar_height(
+            live_wp.as_ref().is_floating(),
+            *local != 0,
+            **super::host::winbar() != 0,
+        );
+        if live_wp.as_ref().bar_height() != bar {
+            if bar == 1 && live_wp.as_ref().view_height() <= 1 {
+                if live_wp.as_ref().is_floating() {
                     super::host::error(5, ptr::null());
                     return super::NOTDONE;
                 } else if !room
-                    || !resize_frame_for_winbar(load(wp, crate::value::window::WIN_FRAME))
+                    || !live_wp
+                        .as_ref()
+                        .frame()
+                        .is_some_and(|f| resize_frame_for_winbar(f.as_ptr()))
                 {
                     return 0;
                 }
             }
-            *field::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT) = bar;
+            live_wp.set_bar_height(bar);
             crate::value::window::frame::reovim_win_set_inner_size(wp, valid);
             if bar == 0 {
                 clear_clicks(wp, true)
@@ -1804,13 +1827,11 @@ unsafe fn win_size_save(array: *mut GArray) {
         let data = (*array).data.cast::<i32>();
         *data = (rows_available() as i32) + global_stl_height() - last_stl_height(false);
         let mut index = 1;
-        let mut window = first(*super::host::current_tab());
-        while !window.is_null() {
-            *data.add(index) = load::<i32>(window, crate::value::window::WIN_WIDTH)
-                + load::<i32>(window, crate::value::window::WIN_VSEP);
-            *data.add(index + 1) = load(window, crate::value::window::WIN_HEIGHT);
+        for window in WindowIter::from_raw(first(*super::host::current_tab())) {
+            let live_w = window.as_live();
+            *data.add(index) = live_w.outer_width();
+            *data.add(index + 1) = live_w.height();
             index += 2;
-            window = load(window, crate::value::window::WIN_NEXT);
         }
         (*array).len = index as i32;
     }
@@ -1826,19 +1847,17 @@ unsafe fn win_size_restore(array: *mut GArray) {
         {
             for _ in 0..2 {
                 let mut index = 1;
-                let mut window = first(*super::host::current_tab());
-                while !window.is_null() {
+                for window in WindowIter::from_raw(first(*super::host::current_tab())) {
                     let width = *data.add(index);
                     let height = *data.add(index + 1);
                     index += 2;
-                    if !load::<bool>(window, crate::value::window::WIN_FLOATING) {
-                        frame_set_size::<false>(
-                            load(window, crate::value::window::WIN_FRAME),
-                            width,
-                        );
-                        win_setheight_win(height, window);
+                    let live_w = window.as_live();
+                    if !live_w.is_floating() {
+                        if let Some(fr) = live_w.frame() {
+                            frame_set_size::<false>(fr.as_ptr(), width);
+                        }
+                        win_setheight_win(height, window.as_ptr());
                     }
-                    window = load(window, crate::value::window::WIN_NEXT);
                 }
             }
             win_comp_pos();
@@ -1850,14 +1869,10 @@ export!(reovim_win_size_restore,win_size_restore,(array:*mut GArray)->());
 pub(super) unsafe fn valid_tabpage(target: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut tab = *super::host::first_tab();
-        while !tab.is_null() {
-            if tab == target {
-                return true;
-            }
-            tab = load(tab, crate::value::window::TAB_NEXT);
-        }
-        false
+        let Some(target_tp) = TabpageRef::from_raw(target) else {
+            return false;
+        };
+        TabpageIter::from_raw(*super::host::first_tab()).any(|t| t == target_tp)
     }
 }
 export!(reovim_valid_tabpage,valid_tabpage,(target:*mut c_void)->bool);
@@ -7341,5 +7356,15 @@ mod frame_geometry_tests {
             2.0
         );
         assert_eq!(compute_float_relative_row_offset(0, 24, 1, 1, 2), 0.0);
+    }
+
+    #[test]
+    fn desired_winbar_height_handles_floating_local_and_global() {
+        use super::desired_winbar_height;
+        assert_eq!(desired_winbar_height(true, true, false), 1);
+        assert_eq!(desired_winbar_height(true, false, true), 0);
+        assert_eq!(desired_winbar_height(false, false, true), 1);
+        assert_eq!(desired_winbar_height(false, true, false), 1);
+        assert_eq!(desired_winbar_height(false, false, false), 0);
     }
 }
