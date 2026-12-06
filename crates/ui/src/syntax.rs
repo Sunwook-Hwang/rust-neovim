@@ -5765,6 +5765,48 @@ unsafe fn syn_cmd_match(args: *mut c_void, syncing: i32) {
     }
 }
 export!(reovim_syn_cmd_match,syn_cmd_match,(args:*mut c_void,syncing:i32)->());
+/// Typed keyword for `:syntax region` pattern clauses (`start=`, `skip=`, `end=`, `matchgroup=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SynRegionKey {
+    Start,
+    Skip,
+    End,
+    MatchGroup,
+}
+
+impl SynRegionKey {
+    const fn list_index(self) -> Option<usize> {
+        match self {
+            Self::Start => Some(0),
+            Self::Skip => Some(1),
+            Self::End => Some(2),
+            Self::MatchGroup => None,
+        }
+    }
+}
+
+/// Zero-alloc Safe parser for a `:syntax region` clause keyword before whitespace or `'='`.
+/// Returns the matched `SynRegionKey` and the byte length consumed.
+pub(crate) fn parse_syn_region_key(input: &[u8]) -> Option<(SynRegionKey, usize)> {
+    let key_len = input
+        .iter()
+        .position(|&b| b == b' ' || b == b'\t' || b == b'=')
+        .unwrap_or(input.len());
+    let key = &input[..key_len];
+    let kind = if key.eq_ignore_ascii_case(b"MATCHGROUP") {
+        SynRegionKey::MatchGroup
+    } else if key.eq_ignore_ascii_case(b"START") {
+        SynRegionKey::Start
+    } else if key.eq_ignore_ascii_case(b"END") {
+        SynRegionKey::End
+    } else if key.eq_ignore_ascii_case(b"SKIP") {
+        SynRegionKey::Skip
+    } else {
+        return None;
+    };
+    Some((kind, key_len))
+}
+
 unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
     // SAFETY: Caller passes a valid `exarg_T` pointer and live `SyntaxHost`.
     unsafe {
@@ -5772,7 +5814,6 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
         let mut end = ptr::null_mut();
         let mut rest = get_group_name(arg, &mut end);
         let mut lists: [Vec<(i32, Box<SynPattern>)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-        let mut key_buf: Vec<u8> = Vec::new();
         let mut count = 0;
         let mut group = 0;
         let mut missing = false;
@@ -5794,24 +5835,15 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
             if rest.is_null() || ends_command(*rest) {
                 break;
             }
-            let mut key_end = rest;
-            while *key_end != 0 && *key_end != b' ' && *key_end != b'\t' && *key_end != b'=' {
-                key_end = key_end.add(1);
-            }
-            let key_slice = core::slice::from_raw_parts(rest, key_end.offset_from(rest) as usize);
-            let kind = match uppercase_into(&mut key_buf, key_slice) {
-                b"MATCHGROUP" => 3,
-                b"START" => 0,
-                b"END" => 2,
-                b"SKIP" => {
-                    if !lists[1].is_empty() {
-                        illegal = true;
-                        break;
-                    }
-                    1
-                }
-                _ => break,
+            let rest_bytes = core::ffi::CStr::from_ptr(rest.cast()).to_bytes();
+            let Some((region_key, key_len)) = parse_syn_region_key(rest_bytes) else {
+                break;
             };
+            if region_key == SynRegionKey::Skip && !lists[1].is_empty() {
+                illegal = true;
+                break;
+            }
+            let key_end = rest.add(key_len);
             rest = skipwhite(key_end);
             if *rest != b'=' {
                 rest = ptr::null_mut();
@@ -5823,7 +5855,25 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
                 missing = true;
                 break;
             }
-            if kind == 3 {
+            if let Some(list_idx) = region_key.list_index() {
+                // SAFETY: `SynPattern` is a `#[repr(C)]` POD struct valid when all-zero.
+                let mut pattern = Box::new(mem::zeroed::<SynPattern>());
+                *crate::regex::extmatch_flags() = if region_key == SynRegionKey::Start {
+                    1
+                } else {
+                    2
+                };
+                rest = get_syn_pattern(rest, pattern.as_mut());
+                *crate::regex::extmatch_flags() = 0;
+                if region_key == SynRegionKey::End
+                    && *crate::regex::had_eol() != 0
+                    && opt.flags & 0x800 == 0
+                {
+                    pattern.flags |= 8;
+                }
+                lists[list_idx].push((group, pattern));
+                count += 1;
+            } else {
                 let p = skiptowhite(rest);
                 group = if (p.offset_from(rest) == 4
                     && core::slice::from_raw_parts(rest, 4) == b"NONE")
@@ -5842,17 +5892,6 @@ unsafe fn syn_cmd_region(args: *mut c_void, syncing: i32) {
                     break;
                 }
                 rest = skipwhite(p);
-            } else {
-                // SAFETY: `SynPattern` is a `#[repr(C)]` POD struct valid when all-zero.
-                let mut pattern = Box::new(mem::zeroed::<SynPattern>());
-                *crate::regex::extmatch_flags() = if kind == 0 { 1 } else { 2 };
-                rest = get_syn_pattern(rest, pattern.as_mut());
-                *crate::regex::extmatch_flags() = 0;
-                if kind == 2 && *crate::regex::had_eol() != 0 && opt.flags & 0x800 == 0 {
-                    pattern.flags |= 8;
-                }
-                lists[kind].push((group, pattern));
-                count += 1;
             }
         }
         if illegal || missing {
@@ -6850,5 +6889,27 @@ mod tests {
         assert_eq!(classify_syntax_id(23042, true), SyntaxIdEntry::Cluster(42));
         assert_eq!(classify_syntax_id(1, false), SyntaxIdEntry::Group(0));
         assert_eq!(classify_syntax_id(17, true), SyntaxIdEntry::Group(16));
+    }
+
+    #[test]
+    fn parse_syn_region_key_recognizes_case_insensitive_clauses() {
+        assert_eq!(
+            parse_syn_region_key(b"start=/a/"),
+            Some((SynRegionKey::Start, 5))
+        );
+        assert_eq!(
+            parse_syn_region_key(b"SKIP = /b/"),
+            Some((SynRegionKey::Skip, 4))
+        );
+        assert_eq!(
+            parse_syn_region_key(b"End\t=/c/"),
+            Some((SynRegionKey::End, 3))
+        );
+        assert_eq!(
+            parse_syn_region_key(b"MatchGroup=NONE"),
+            Some((SynRegionKey::MatchGroup, 10))
+        );
+        assert_eq!(parse_syn_region_key(b"contains=ALL"), None);
+        assert_eq!(parse_syn_region_key(b""), None);
     }
 }

@@ -213,6 +213,28 @@ pub(super) unsafe fn clear_showcmd() {
 }
 export!(reovim_clear_showcmd,clear_showcmd,() -> ());
 
+/// Pure Safe Rust sliding-window append for `'showcmd'`.
+/// Keeps the trailing bytes of `buf[..current_len]` + `extra` that fit within `limit`
+/// (and `buf.len() - 1`), NUL-terminates `buf`, and returns the new byte length.
+pub(crate) fn append_showcmd_tail(
+    buf: &mut [u8],
+    current_len: usize,
+    extra: &[u8],
+    limit: usize,
+) -> usize {
+    if buf.is_empty() {
+        return 0;
+    }
+    let cap = limit.min(buf.len() - 1);
+    let cur = current_len.min(buf.len() - 1);
+    let appended = extra.len().min(cap);
+    let keep = (cap - appended).min(cur);
+    buf.copy_within((cur - keep)..cur, 0);
+    buf[keep..keep + appended].copy_from_slice(&extra[extra.len() - appended..]);
+    buf[keep + appended] = 0;
+    keep + appended
+}
+
 pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
     unsafe {
         if !enabled()
@@ -247,21 +269,13 @@ pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
             crate::unicode::reovim_utf_char2bytes(c, encoded.as_mut_ptr());
             encoded.as_mut_ptr()
         };
-        let len = string_len(crate::value::normal_mode::host::showcmd());
-        let extra = string_len(text);
+        let showcmd_ptr = crate::value::normal_mode::host::showcmd();
+        let len = string_len(showcmd_ptr);
+        let extra = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         let limit = limit();
-        let appended = extra.min(limit);
-        let keep = (limit - appended).min(len);
-        ptr::copy(
-            crate::value::normal_mode::host::showcmd().add(len - keep),
-            crate::value::normal_mode::host::showcmd(),
-            keep,
-        );
-        ptr::copy_nonoverlapping(
-            text.add(extra - appended),
-            crate::value::normal_mode::host::showcmd().add(keep),
-            appended + 1,
-        );
+        let buf_cap = len.max(limit) + 1;
+        let showcmd_buf = core::slice::from_raw_parts_mut(showcmd_ptr, buf_cap);
+        let _ = append_showcmd_tail(showcmd_buf, len, extra, limit);
         if crate::input::buffer::reovim_char_avail() {
             return false;
         }
@@ -353,5 +367,22 @@ mod showcmd_safe_tests {
         );
         assert_eq!(n, 3);
         assert_eq!(&tiny[..4], b"12x\0");
+    }
+
+    #[test]
+    fn append_showcmd_tail_slides_window_and_nul_terminates() {
+        let mut buf = [0u8; 16];
+        buf[..3].copy_from_slice(b"abc");
+        let n = super::append_showcmd_tail(&mut buf, 3, b"de", 10);
+        assert_eq!(n, 5);
+        assert_eq!(&buf[..6], b"abcde\0");
+
+        let n = super::append_showcmd_tail(&mut buf, n, b"1234567", 10);
+        assert_eq!(n, 10);
+        assert_eq!(&buf[..11], b"cde1234567\0");
+
+        let n = super::append_showcmd_tail(&mut buf, n, b"ABCDEFGHIJKLM", 10);
+        assert_eq!(n, 10);
+        assert_eq!(&buf[..11], b"DEFGHIJKLM\0");
     }
 }

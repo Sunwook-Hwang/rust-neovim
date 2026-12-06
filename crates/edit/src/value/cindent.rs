@@ -2449,27 +2449,11 @@ unsafe fn get_c_indent() -> i32 {
                     let mut p = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                         .read(reovim_state::typed_refs::buf::COMMENTS);
                     while *p != 0 {
-                        let mut align = 0u8;
-                        let mut off = 0;
-                        let mut what = 0u8;
-
-                        while *p != 0 && *p != b':' {
-                            if *p == b's' || *p == b'e' || *p == b'm' {
-                                what = *p;
-                                p = p.add(1);
-                            } else if *p == b'l' || *p == b'r' {
-                                align = *p;
-                                p = p.add(1);
-                            } else if (*p).is_ascii_digit() || *p == b'-' {
-                                off = retired::getdigits_int(&raw mut p, true, 0);
-                            } else {
-                                p = p.add(1);
-                            }
-                        }
-
-                        if *p == b':' {
-                            p = p.add(1);
-                        }
+                        let parsed = parse_comment_flag_prefix(cstr_bytes(p));
+                        let align = parsed.align;
+                        let off = parsed.offset;
+                        let what = parsed.what;
+                        p = p.add(parsed.consumed);
                         let lead_end_len = retired::copy_option_part(
                             &raw mut p,
                             lead_end.as_mut_ptr(),
@@ -4676,6 +4660,59 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
 }
 export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
 
+/// Parsed `'comments'` flag prefix (up to and including any trailing `':'`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CommentFlagPrefix {
+    what: u8,
+    align: u8,
+    offset: i32,
+    consumed: usize,
+}
+
+/// Pure Safe parser for a `'comments'` option entry's flag prefix (`s`/`e`/`m`, `l`/`r`,
+/// optional signed ASCII integer offset) stopping at and consuming a trailing `':'`.
+fn parse_comment_flag_prefix(bytes: &[u8]) -> CommentFlagPrefix {
+    let mut what = 0u8;
+    let mut align = 0u8;
+    let mut offset = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i] != b':' {
+        let b = bytes[i];
+        if matches!(b, b's' | b'e' | b'm') {
+            what = b;
+            i += 1;
+        } else if matches!(b, b'l' | b'r') {
+            align = b;
+            i += 1;
+        } else if b.is_ascii_digit() || b == b'-' {
+            let neg = b == b'-';
+            if neg {
+                i += 1;
+            }
+            let mut val: i64 = 0;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                val = val
+                    .saturating_mul(10)
+                    .saturating_add(i64::from(bytes[i] - b'0'));
+                i += 1;
+            }
+            let signed = if neg { -val } else { val };
+            offset = signed.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        } else {
+            i += 1;
+        }
+    }
+    if i < bytes.len() && bytes[i] == b':' {
+        i += 1;
+    }
+    CommentFlagPrefix {
+        what,
+        align,
+        offset,
+        consumed: i,
+    }
+}
+
 #[cfg(test)]
 mod cinkeys_tests {
     use super::*;
@@ -5037,5 +5074,33 @@ mod tests {
             None
         );
         assert_eq!(find_last_paren_offset(b"a(\")\")", b'(', b')', false), None);
+
+        assert_eq!(
+            super::parse_comment_flag_prefix(b"sr-2:/*"),
+            super::CommentFlagPrefix {
+                what: b's',
+                align: b'r',
+                offset: -2,
+                consumed: 5,
+            }
+        );
+        assert_eq!(
+            super::parse_comment_flag_prefix(b"m1:*,ex:*/"),
+            super::CommentFlagPrefix {
+                what: b'm',
+                align: 0,
+                offset: 1,
+                consumed: 3,
+            }
+        );
+        assert_eq!(
+            super::parse_comment_flag_prefix(b"el"),
+            super::CommentFlagPrefix {
+                what: b'e',
+                align: b'l',
+                offset: 0,
+                consumed: 2,
+            }
+        );
     }
 }

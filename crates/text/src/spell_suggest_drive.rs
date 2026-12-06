@@ -12,7 +12,7 @@ use crate::spell_sugload as sugload;
 use crate::upcalls::{
     reovim_upcall_l3_copy_option_part as copy_option_part,
     reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-    reovim_upcall_l3_getdigits_int as getdigits_int, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_line_breakcheck as line_breakcheck,
     reovim_upcall_l3_os_breakcheck as os_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_p_sps_ptr as p_sps_ptr, reovim_upcall_l3_plain_vgetc as plain_vgetc,
@@ -78,6 +78,19 @@ pub fn parse_sps_non_numeric_item(item: &[u8]) -> Option<SpsOptionKind> {
         None
     }
 }
+/// Pure Safe parser for a numeric `'spellsuggest'` limit item (e.g., `"10"`).
+/// Returns `None` if `item` is empty or contains any non-ASCII-digit byte.
+pub(crate) fn parse_sps_numeric_limit(item: &[u8]) -> Option<i32> {
+    if item.is_empty() || !item.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut val: i64 = 0;
+    for &b in item {
+        val = val.saturating_mul(10).saturating_add(i64::from(b - b'0'));
+    }
+    Some(val.min(i64::from(i32::MAX)) as i32)
+}
+
 /// Check the 'spellsuggest' option and set the method flags and the limit.
 pub unsafe fn check_sps() -> i32 {
     unsafe {
@@ -95,10 +108,9 @@ pub unsafe fn check_sps() -> i32 {
             let item = bytes(buf.as_ptr());
             let mut f = 0;
             if item.first().is_some_and(u8::is_ascii_digit) {
-                let mut s = buf.as_mut_ptr();
-                *sps_limit.get() = getdigits_int(&mut s, true, 0);
-                if *s != 0 && !(*s).is_ascii_digit() {
-                    f = -1;
+                match parse_sps_numeric_limit(item) {
+                    Some(limit) => *sps_limit.get() = limit,
+                    None => f = -1,
                 }
             } else {
                 match parse_sps_non_numeric_item(item) {
@@ -590,5 +602,14 @@ mod spell_suggest_drive_safe_tests {
         assert_eq!(parse_sps_non_numeric_item(b"timeout:abc"), None);
         assert_eq!(parse_sps_non_numeric_item(b"timeout:-"), None);
         assert_eq!(parse_sps_non_numeric_item(b"unknown"), None);
+
+        assert_eq!(super::parse_sps_numeric_limit(b"10"), Some(10));
+        assert_eq!(super::parse_sps_numeric_limit(b"0"), Some(0));
+        assert_eq!(
+            super::parse_sps_numeric_limit(b"999999999999"),
+            Some(i32::MAX)
+        );
+        assert_eq!(super::parse_sps_numeric_limit(b"10x"), None);
+        assert_eq!(super::parse_sps_numeric_limit(b""), None);
     }
 }
