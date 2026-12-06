@@ -217,13 +217,6 @@ pub unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
         val
     }
 }
-unsafe fn char_adv(pp: *mut *mut u8) -> i32 {
-    unsafe {
-        let (len, ch) = utf8::decode_with_length(*pp);
-        *pp = (*pp).add(len);
-        ch
-    }
-}
 pub unsafe fn hash_find(ht: *const HashTable, key: *const u8, removed: *const u8) -> *mut HashItem {
     unsafe { hashtab::reovim_hash_find((*ht).array, (*ht).mask, key, removed) }
 }
@@ -580,36 +573,50 @@ unsafe fn sal_bool(s: *const u8) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated string.
     unsafe { is_sal_truthy(CStr::from_ptr(s.cast()).to_bytes()) }
 }
-pub unsafe fn get_item(flagtype: i32, pp: *mut *mut u8) -> u32 {
-    unsafe {
-        let mut res;
-        if flagtype == AFT_NUM {
-            if !(**pp).is_ascii_digit() {
-                *pp = (*pp).add(1);
-                return 0;
-            }
-            res = getdigits_int(pp);
-            if res == 0 {
-                res = ZERO_FLAG;
-            }
-        } else {
-            res = char_adv(pp);
-            if flagtype == AFT_LONG
-                || (flagtype == AFT_CAPLONG && (i32::from(b'A')..=i32::from(b'Z')).contains(&res))
-            {
-                if **pp == 0 {
-                    return 0;
-                }
-                res = char_adv(pp).wrapping_add(res.wrapping_shl(16));
-            }
+/// Pure Safe Rust parser for a single affix flag item (`AFT_CHAR`, `AFT_LONG`, `AFT_CAPLONG`,
+/// `AFT_NUM`), returning `(flag, bytes_consumed)`.
+pub(crate) fn parse_affix_flag_item(flagtype: i32, bytes: &[u8]) -> (u32, usize) {
+    if bytes.is_empty() {
+        return (0, 0);
+    }
+    if flagtype == AFT_NUM {
+        if !bytes[0].is_ascii_digit() {
+            return (0, 1);
         }
-        res as u32
+        let (mut res, consumed) = parse_signed_digits(bytes);
+        if res == 0 {
+            res = ZERO_FLAG;
+        }
+        return (res as u32, consumed);
+    }
+    let (step1, mut res) = reovim_base::utf8::decode_with_length_slice(bytes);
+    let mut consumed = step1.max(1);
+    if flagtype == AFT_LONG
+        || (flagtype == AFT_CAPLONG && (i32::from(b'A')..=i32::from(b'Z')).contains(&res))
+    {
+        if consumed >= bytes.len() {
+            return (0, consumed);
+        }
+        let (step2, c2) = reovim_base::utf8::decode_with_length_slice(&bytes[consumed..]);
+        consumed += step2.max(1);
+        res = c2.wrapping_add(res.wrapping_shl(16));
+    }
+    (res as u32, consumed)
+}
+
+pub unsafe fn get_item(flagtype: i32, pp: *mut *mut u8) -> u32 {
+    // SAFETY: Caller supplies a valid pointer to a NUL-terminated string pointer.
+    unsafe {
+        let bytes = CStr::from_ptr((*pp).cast()).to_bytes();
+        let (res, consumed) = parse_affix_flag_item(flagtype, bytes);
+        *pp = (*pp).add(consumed);
+        res
     }
 }
 unsafe fn item_flag(flagtype: i32, item: *mut u8, fname: *const u8, lnum: i32) -> u32 {
     unsafe {
-        let mut p = item;
-        let res = get_item(flagtype, &mut p);
+        let bytes = CStr::from_ptr(item.cast()).to_bytes();
+        let (res, consumed) = parse_affix_flag_item(flagtype, bytes);
         if res == 0 {
             let kind = if flagtype == AFT_NUM {
                 M_FLAG_NOT_NUMBER
@@ -618,7 +625,7 @@ unsafe fn item_flag(flagtype: i32, item: *mut u8, fname: *const u8, lnum: i32) -
             };
             message(kind, fname, lnum, item);
         }
-        if *p != 0 {
+        if consumed < bytes.len() {
             message(M_NAME_TOO_LONG, fname, lnum, item);
             return 0;
         }
@@ -727,11 +734,7 @@ unsafe fn process_flags(affile: *mut AffFile, entry: *mut AffEntry) {
                 flagtype,
                 (*affile).comppermit,
                 (*affile).compforbid,
-                |tail| {
-                    let mut p = tail.as_ptr().cast_mut();
-                    let f = get_item(flagtype, &mut p);
-                    (f, p.offset_from(tail.as_ptr()) as usize)
-                },
+                |tail| parse_affix_flag_item(flagtype, tail),
             );
             *(*entry).flags.add(new_len) = 0;
             if saw_permit {
@@ -1787,5 +1790,28 @@ mod spell_affix_safe_tests {
             "éà".as_bytes(),
             "üé".as_bytes()
         ));
+
+        assert_eq!(
+            super::parse_affix_flag_item(super::AFT_CHAR, b"ab"),
+            (u32::from(b'a'), 1)
+        );
+        assert_eq!(
+            super::parse_affix_flag_item(super::AFT_LONG, b"Abc"),
+            (ab, 2)
+        );
+        assert_eq!(super::parse_affix_flag_item(super::AFT_LONG, b"A"), (0, 1));
+        assert_eq!(
+            super::parse_affix_flag_item(super::AFT_CAPLONG, b"ab"),
+            (u32::from(b'a'), 1)
+        );
+        assert_eq!(
+            super::parse_affix_flag_item(super::AFT_NUM, b"42,9"),
+            (42, 2)
+        );
+        assert_eq!(
+            super::parse_affix_flag_item(super::AFT_NUM, b"0,9"),
+            (super::ZERO_FLAG as u32, 1)
+        );
+        assert_eq!(super::parse_affix_flag_item(super::AFT_NUM, b"x"), (0, 1));
     }
 }
