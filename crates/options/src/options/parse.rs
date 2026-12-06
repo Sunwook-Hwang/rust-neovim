@@ -396,6 +396,44 @@ pub(super) fn parse_mousescroll(value: &[u8]) -> Result<(i64, i64), MousescrollE
     ))
 }
 
+/// Validates `'commentstring'`: must be empty or contain `"%s"`.
+pub(super) fn is_valid_commentstring(value: &[u8]) -> bool {
+    value.is_empty() || value.windows(2).any(|part| part == b"%s")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FoldmarkerError {
+    MissingComma,
+    InvalidArgument,
+}
+
+/// Validates `'foldmarker'`: must contain `','` with non-empty start and end markers.
+pub(super) fn validate_foldmarker(value: &[u8]) -> Result<(), FoldmarkerError> {
+    let Some(comma) = value.iter().position(|&ch| ch == b',') else {
+        return Err(FoldmarkerError::MissingComma);
+    };
+    if comma == 0 || comma + 1 >= value.len() {
+        return Err(FoldmarkerError::InvalidArgument);
+    }
+    Ok(())
+}
+
+/// Validates `'helplang'`: empty or comma-separated 2-byte language codes (no trailing comma).
+pub(super) fn is_valid_helplang(value: &[u8]) -> bool {
+    for (index, item) in value.chunks(3).enumerate() {
+        let last = index * 3 + 3 >= value.len();
+        if item.len() == 1 || (item.len() == 3 && (item[2] != b',' || last)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Validates `'lispoptions'`: empty, `"expr:0"`, or `"expr:1"`.
+pub(super) fn is_valid_lispoptions(value: &[u8]) -> bool {
+    value.is_empty() || value == b"expr:0" || value == b"expr:1"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,5 +625,42 @@ mod tests {
             parse_mousescroll(b"ver:"),
             Err(MousescrollError::InvalidArgument)
         );
+    }
+
+    #[test]
+    fn commentstring_foldmarker_helplang_and_lispoptions_validators() {
+        assert!(is_valid_commentstring(b""));
+        assert!(is_valid_commentstring(b"// %s"));
+        assert!(is_valid_commentstring(b"/* %s */"));
+        assert!(is_valid_commentstring(b"%% %s"));
+        assert!(!is_valid_commentstring(b"// no placeholder"));
+        assert!(!is_valid_commentstring(b"%"));
+
+        assert_eq!(validate_foldmarker(b"{{{,}}}"), Ok(()));
+        assert_eq!(validate_foldmarker(b"a,b"), Ok(()));
+        assert_eq!(
+            validate_foldmarker(b"nocomma"),
+            Err(FoldmarkerError::MissingComma)
+        );
+        assert_eq!(
+            validate_foldmarker(b",}}}"),
+            Err(FoldmarkerError::InvalidArgument)
+        );
+        assert_eq!(
+            validate_foldmarker(b"{{{,"),
+            Err(FoldmarkerError::InvalidArgument)
+        );
+
+        assert!(is_valid_helplang(b""));
+        assert!(is_valid_helplang(b"en"));
+        assert!(is_valid_helplang(b"en,ja,fr"));
+        assert!(!is_valid_helplang(b"e"));
+        assert!(!is_valid_helplang(b"en,"));
+        assert!(!is_valid_helplang(b"eng"));
+
+        assert!(is_valid_lispoptions(b""));
+        assert!(is_valid_lispoptions(b"expr:0"));
+        assert!(is_valid_lispoptions(b"expr:1"));
+        assert!(!is_valid_lispoptions(b"expr:2"));
     }
 }

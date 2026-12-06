@@ -325,10 +325,7 @@ option_cb!(reovim_did_set_comments, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 option_cb!(reovim_did_set_commentstring, (args:*mut OptionSet) -> *const u8, _h, {
-    let value = option_text(args);
-    if *value == 0 { return ptr::null(); }
-    let percent = crate::text_unicode::reovim_text_strchr(value, i32::from(b'%'));
-    if percent.is_null() || (*percent.add(1) != b's' && !bytes(percent.add(1)).windows(2).any(|part| part == b"%s")) {
+    if !parse::is_valid_commentstring(bytes(option_text(args))) {
         c"E537: 'commentstring' must be empty or contain %s".as_ptr().cast()
     } else { ptr::null() }
 });
@@ -388,10 +385,11 @@ option_cb!(reovim_did_set_foldignore, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 option_cb!(reovim_did_set_foldmarker, (args:*mut OptionSet) -> *const u8, h, {
-    let text = option_text(args);
-    let comma = crate::text_unicode::reovim_text_strchr(text, i32::from(b','));
-    if comma.is_null() { return COMMA_ERROR; }
-    if comma == text || *comma.add(1) == 0 { return h.invalid_argument(); }
+    match parse::validate_foldmarker(bytes(option_text(args))) {
+        Err(parse::FoldmarkerError::MissingComma) => return COMMA_ERROR,
+        Err(parse::FoldmarkerError::InvalidArgument) => return h.invalid_argument(),
+        Ok(()) => {}
+    }
     if crate::upcalls_l2::reovim_upcall_l2_fold_method_marker((*args).window) { crate::upcalls_l2::reovim_upcall_l2_fold_update_all((*args).window); }
     ptr::null()
 });
@@ -404,12 +402,7 @@ option_cb!(reovim_did_set_foldmethod, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 option_cb!(reovim_did_set_helplang, (_args:*mut OptionSet) -> *const u8, h, {
-    let value = bytes(*HELP_LANGUAGE);
-    for (index, item) in value.chunks(3).enumerate() {
-        let last = index * 3 + 3 >= value.len();
-        if item.len() == 1 || (item.len() == 3 && (item[2] != b',' || last)) { return h.invalid_argument(); }
-    }
-    ptr::null()
+    if !parse::is_valid_helplang(bytes(*HELP_LANGUAGE)) { h.invalid_argument() } else { ptr::null() }
 });
 option_cb!(reovim_did_set_highlight, (args:*mut OptionSet) -> *const u8, h, {
     if bytes(option_text(args)) != bytes(h.highlight_initial()) { h.unsupported_option() } else { ptr::null() }
@@ -438,8 +431,7 @@ option_cb!(reovim_did_set_keymodel, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 option_cb!(reovim_did_set_lispoptions, (args:*mut OptionSet) -> *const u8, h, {
-    let value = bytes(option_text(args));
-    if !value.is_empty() && value != b"expr:0" && value != b"expr:1" { h.invalid_argument() } else { ptr::null() }
+    if !parse::is_valid_lispoptions(bytes(option_text(args))) { h.invalid_argument() } else { ptr::null() }
 });
 option_cb!(reovim_did_set_matchpairs, (args:*mut OptionSet) -> *const u8, h, {
     let mut value = option_text(args);

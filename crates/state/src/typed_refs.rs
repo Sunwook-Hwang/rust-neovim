@@ -190,38 +190,134 @@ impl<Tag> TypedRef<Tag> {
     }
 }
 
+macro_rules! typed_getter {
+    ($(#[$meta:meta])* $name:ident -> $ret:ty, $field:path) => {
+        $(#[$meta])*
+        #[inline(always)]
+        pub unsafe fn $name(self) -> $ret {
+            // SAFETY: Caller guarantees `self` is a live native struct; `$field` is a verified single-source offset.
+            unsafe { self.read($field) }
+        }
+    };
+    (opt_ref $(#[$meta:meta])* $name:ident -> $target:ident, $field:path) => {
+        $(#[$meta])*
+        #[inline(always)]
+        pub unsafe fn $name(self) -> Option<$target> {
+            // SAFETY: Caller guarantees `self` is a live native struct; `$field` is a verified single-source offset.
+            $target::from_raw(unsafe { self.read($field) })
+        }
+    };
+}
+
 impl BufferRef {
-    /// Returns the next buffer in the global buffer linked list (`b_next`), if any.
-    ///
-    /// # Safety
-    /// `self` must point to a live `buf_T`.
-    #[inline(always)]
-    pub unsafe fn next(self) -> Option<Self> {
-        // SAFETY: Caller guarantees `self` is a live `buf_T`; `buf::NEXT` is `offsetof(buf_T, b_next)`.
-        Self::from_raw(unsafe { self.read(buf::NEXT) })
-    }
+    typed_getter!(opt_ref
+        /// Returns the next buffer in the global buffer linked list (`b_next`), if any.
+        ///
+        /// # Safety
+        /// `self` must point to a live `buf_T`.
+        next -> BufferRef, buf::NEXT
+    );
+    typed_getter!(opt_ref
+        /// Returns the previous buffer in the global buffer linked list (`b_prev`), if any.
+        ///
+        /// # Safety
+        /// `self` must point to a live `buf_T`.
+        prev -> BufferRef, buf::PREV
+    );
+    typed_getter!(
+        /// Returns the buffer handle/number (`b_fnum`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `buf_T`.
+        number -> i32, buf::NUMBER
+    );
+    typed_getter!(
+        /// Returns the buffer line count (`b_ml.ml_line_count`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `buf_T`.
+        line_count -> i32, buf::LINES
+    );
+    typed_getter!(
+        /// Returns the raw `b_changed` flag.
+        ///
+        /// # Safety
+        /// `self` must point to a live `buf_T`.
+        changed -> i32, buf::CHANGED
+    );
+    typed_getter!(
+        /// Returns the raw `b_p_ma` ('modifiable') flag.
+        ///
+        /// # Safety
+        /// `self` must point to a live `buf_T`.
+        modifiable -> i32, buf::MODIFIABLE
+    );
 }
 
 impl WindowRef {
-    /// Returns the next window in the window linked list (`w_next`), if any.
-    ///
-    /// # Safety
-    /// `self` must point to a live `win_T`.
-    #[inline(always)]
-    pub unsafe fn next(self) -> Option<Self> {
-        // SAFETY: Caller guarantees `self` is a live `win_T`; `win::NEXT` is `offsetof(win_T, w_next)`.
-        Self::from_raw(unsafe { self.read(win::NEXT) })
-    }
-
-    /// Returns the buffer displayed by this window (`w_buffer`), if non-null.
-    ///
-    /// # Safety
-    /// `self` must point to a live `win_T`.
-    #[inline(always)]
-    pub unsafe fn buffer(self) -> Option<BufferRef> {
-        // SAFETY: Caller guarantees `self` is a live `win_T`; `win::BUFFER` is `offsetof(win_T, w_buffer)`.
-        BufferRef::from_raw(unsafe { self.read(win::BUFFER) })
-    }
+    typed_getter!(opt_ref
+        /// Returns the next window in the window linked list (`w_next`), if any.
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        next -> WindowRef, win::NEXT
+    );
+    typed_getter!(opt_ref
+        /// Returns the previous window in the window linked list (`w_prev`), if any.
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        prev -> WindowRef, win::PREV
+    );
+    typed_getter!(opt_ref
+        /// Returns the buffer displayed by this window (`w_buffer`), if non-null.
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        buffer -> BufferRef, win::BUFFER
+    );
+    typed_getter!(
+        /// Returns the window handle (`handle`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        handle -> i32, win::HANDLE
+    );
+    typed_getter!(
+        /// Returns the first visible line number (`w_topline`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        topline -> i32, win::TOPLINE
+    );
+    typed_getter!(
+        /// Returns the first line number below the window (`w_botline`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        botline -> i32, win::BOTLINE
+    );
+    typed_getter!(
+        /// Returns the inner viewport height (`w_view_height`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        view_height -> i32, win::VIEW_HEIGHT
+    );
+    typed_getter!(
+        /// Returns the inner viewport width (`w_view_width`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        view_width -> i32, win::VIEW_WIDTH
+    );
+    typed_getter!(
+        /// Returns whether the window is floating (`w_floating`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `win_T`.
+        is_floating -> bool, win::FLOATING
+    );
 }
 
 /// Typed `buf_T` field offsets derived from the single-source-of-truth constants.
@@ -232,6 +328,25 @@ pub mod buf {
     use reovim_base::options_consts as oc;
 
     pub const NEXT: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_NEXT);
+    pub const PREV: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_PREV);
+    pub const NUMBER: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_NUMBER);
+    pub const LINES: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_LINES);
+    pub const SFNAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(window::BUF_SFNAME);
+    pub const FNAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(window::BUF_FNAME);
+    pub const WINDOWS: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_WINDOWS);
+    pub const MLFLAGS: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_MLFLAGS);
+    pub const BOM: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_BOM);
+    pub const EOF: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_EOF);
+    pub const EOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_EOL);
+    pub const FIXEOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_FIXEOL);
+    pub const LOCKED: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_LOCKED);
+    pub const CHANNEL: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_CHANNEL);
+    pub const CHANGE_COUNT: FieldOffset<BufferTag, i32> =
+        FieldOffset::new(window::BUFFER_CHANGE_COUNT);
+    pub const TEXTWIDTH: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUF_TEXTWIDTH);
+    pub const UNDO_SYNCED: FieldOffset<BufferTag, bool> =
+        FieldOffset::new(window::BUFFER_UNDO_SYNCED);
+    pub const VARS: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_VARS);
     pub const BACKUPCOPY: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_BACKUPCOPY);
     pub const BACKUP_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(oc::BUFFER_BACKUP_FLAGS);
     pub const BINARY: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_BINARY);
@@ -250,8 +365,8 @@ pub mod buf {
     pub const FORMATLIST: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FORMATLIST);
     pub const HELP: FieldOffset<BufferTag, bool> = FieldOffset::new(oc::BUFFER_HELP);
     pub const HIDDEN: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_HIDDEN);
-    /// `offsetof(buf_T, b_p_initialized)`
-    pub const INITIALIZED: FieldOffset<BufferTag, bool> = FieldOffset::new(7888);
+    pub const INITIALIZED: FieldOffset<BufferTag, bool> =
+        FieldOffset::new(window::BUFFER_OPTIONS_INITIALIZED);
     pub const INSERT_MODE: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_INSERT_MODE);
     pub const KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_KEYMAP);
     pub const KEYWORD_OPTION: FieldOffset<BufferTag, *mut u8> =
@@ -278,8 +393,7 @@ pub mod buf {
     pub const SOFT_TABSTOP_TEXT: FieldOffset<BufferTag, *mut u8> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOP_TEXT);
     pub const SWAPFILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_SWAPFILE);
-    /// `offsetof(buf_T, b_s)` (`synblock_T`)
-    pub const SYNBLOCK: FieldOffset<BufferTag, c_void> = FieldOffset::new(11264);
+    pub const SYNBLOCK: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUF_SYNTAX);
     pub const SYNTAX_OPTION: FieldOffset<BufferTag, *mut u8> =
         FieldOffset::new(oc::BUFFER_SYNTAX_OPTION);
     pub const TABSTOPS: FieldOffset<BufferTag, *mut i32> = FieldOffset::new(oc::BUFFER_TABSTOPS);
@@ -305,7 +419,38 @@ pub mod win {
     use reovim_base::options_consts as oc;
 
     pub const NEXT: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_NEXT);
+    pub const PREV: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_PREV);
+    pub const HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HANDLE);
     pub const BUFFER: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_BUFFER);
+    pub const TOPLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_TOPLINE);
+    pub const BOTLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_BOTLINE);
+    pub const TOPFILL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_TOPFILL);
+    pub const VIEW_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VIEW_WIDTH);
+    pub const ROW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ROW);
+    pub const COL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_COL);
+    pub const WCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WCOL);
+    pub const WROW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WROW);
+    pub const BAR_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_BAR_HEIGHT);
+    pub const LIST: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LIST);
+    pub const LINES_VALID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LINES_VALID);
+    pub const REDRAW_TYPE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_REDRAW_TYPE);
+    pub const EMPTY_ROWS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_EMPTY_ROWS);
+    pub const VALID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VALID);
+    pub const SCROLL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_SCROLL);
+    pub const ALIST: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_ALIST);
+    pub const ARG_INDEX: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ARG_INDEX);
+    pub const LLIST_REF: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::WIN_LLIST_REF);
+    pub const CURSORLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORLINE);
+    pub const CURSORCOLUMN: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_CURSORCOLUMN);
+    pub const GRIDVIEW: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRIDVIEW);
+    pub const GRID: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRID);
+    pub const FOLDS: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WINDOW_FOLDS);
+    pub const FOLD_MANUAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WINDOW_MANUAL);
+    pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);
+    pub const STATUSLINE: FieldOffset<WindowTag, *mut u8> =
+        FieldOffset::new(window::WIN_STATUSLINE);
     pub const CONFIG: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_CONFIG);
     pub const CURSWANT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSWANT);
     pub const FLOATING_WIN: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);
@@ -330,8 +475,8 @@ pub mod win {
     pub const WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WIDTH);
     pub const WRAP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WRAP);
 
-    /// `offsetof(win_T, w_allbuf_opt)`
-    pub const ALL_OPTIONS: FieldOffset<WindowTag, c_void> = FieldOffset::new(2448);
+    pub const ALL_OPTIONS: FieldOffset<WindowTag, c_void> =
+        FieldOffset::new(window::WIN_ALLBUF_OPTIONS);
     pub const ALL_SCRIPT_CONTEXTS: FieldOffset<WindowTag, oc::OptionContext> =
         FieldOffset::new(oc::WINDOW_ALL_SCRIPT_CONTEXTS);
     pub const BLEND: FieldOffset<WindowTag, i64> = FieldOffset::new(oc::WINDOW_BLEND);
@@ -363,8 +508,8 @@ pub mod win {
         FieldOffset::new(oc::WINDOW_MIN_SIGN_WIDTH);
     pub const NRWIDTH_LINES: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_NRWIDTH_LINES);
-    /// `offsetof(win_T, w_onebuf_opt)`
-    pub const OPTIONS: FieldOffset<WindowTag, c_void> = FieldOffset::new(808);
+    pub const OPTIONS: FieldOffset<WindowTag, c_void> =
+        FieldOffset::new(window::WIN_ONEBUF_OPTIONS);
     pub const OPTION_DIFF_SAVED: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_OPTION_DIFF_SAVED);
     pub const PREVIEW: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_PREVIEW);
@@ -452,27 +597,47 @@ mod tests {
             b1.write(buf::INITIALIZED, true);
             b1.write(buf::UNDOLEVELS, -123456);
             b1.write(buf::MODIFIABLE, 1);
+            b1.write(buf::NUMBER, 7);
+            b1.write(buf::LINES, 420);
+            b1.write(buf::CHANGED, 1);
             b1.write(buf::NEXT, b2.as_ptr());
+            b2.write(buf::PREV, b1.as_ptr());
 
             assert!(b1.read(buf::INITIALIZED));
             assert_eq!(b1.read(buf::UNDOLEVELS), -123456);
-            assert_eq!(b1.read(buf::MODIFIABLE), 1);
+            assert_eq!(b1.modifiable(), 1);
+            assert_eq!(b1.number(), 7);
+            assert_eq!(b1.line_count(), 420);
+            assert_eq!(b1.changed(), 1);
             assert_eq!(b1.next(), Some(b2));
+            assert_eq!(b2.prev(), Some(b1));
             assert_eq!(b2.next(), None);
 
             w1.write(win::BLEND, 42);
             w1.write(win::FLOATING, true);
             w1.write(win::SHADOW, true);
             w1.write(win::BLENDING, true);
+            w1.write(win::HANDLE, 1001);
+            w1.write(win::TOPLINE, 12);
+            w1.write(win::BOTLINE, 52);
+            w1.write(win::VIEW_HEIGHT, 40);
+            w1.write(win::VIEW_WIDTH, 120);
             w1.write(win::BUFFER, b1.as_ptr());
             w1.write(win::NEXT, w2.as_ptr());
+            w2.write(win::PREV, w1.as_ptr());
 
             assert_eq!(w1.read(win::BLEND), 42);
-            assert!(w1.read(win::FLOATING));
+            assert!(w1.is_floating());
             assert!(w1.read(win::SHADOW));
             assert!(w1.read(win::BLENDING));
+            assert_eq!(w1.handle(), 1001);
+            assert_eq!(w1.topline(), 12);
+            assert_eq!(w1.botline(), 52);
+            assert_eq!(w1.view_height(), 40);
+            assert_eq!(w1.view_width(), 120);
             assert_eq!(w1.buffer(), Some(b1));
             assert_eq!(w1.next(), Some(w2));
+            assert_eq!(w2.prev(), Some(w1));
             assert_eq!(w2.next(), None);
         }
     }
@@ -480,6 +645,23 @@ mod tests {
     #[test]
     fn field_offsets_match_alignment_and_single_source_consts() {
         assert_aligned(buf::NEXT);
+        assert_aligned(buf::PREV);
+        assert_aligned(buf::NUMBER);
+        assert_aligned(buf::LINES);
+        assert_aligned(buf::SFNAME);
+        assert_aligned(buf::FNAME);
+        assert_aligned(buf::WINDOWS);
+        assert_aligned(buf::MLFLAGS);
+        assert_aligned(buf::BOM);
+        assert_aligned(buf::EOF);
+        assert_aligned(buf::EOL);
+        assert_aligned(buf::FIXEOL);
+        assert_aligned(buf::LOCKED);
+        assert_aligned(buf::CHANNEL);
+        assert_aligned(buf::CHANGE_COUNT);
+        assert_aligned(buf::TEXTWIDTH);
+        assert_aligned(buf::UNDO_SYNCED);
+        assert_aligned(buf::VARS);
         assert_aligned(buf::BACKUPCOPY);
         assert_aligned(buf::BACKUP_FLAGS);
         assert_aligned(buf::BINARY);
@@ -491,7 +673,33 @@ mod tests {
         assert_aligned(buf::UNDOLEVELS);
 
         assert_aligned(win::NEXT);
+        assert_aligned(win::PREV);
+        assert_aligned(win::HANDLE);
         assert_aligned(win::BUFFER);
+        assert_aligned(win::TOPLINE);
+        assert_aligned(win::BOTLINE);
+        assert_aligned(win::TOPFILL);
+        assert_aligned(win::VIEW_HEIGHT);
+        assert_aligned(win::VIEW_WIDTH);
+        assert_aligned(win::ROW);
+        assert_aligned(win::COL);
+        assert_aligned(win::WCOL);
+        assert_aligned(win::WROW);
+        assert_aligned(win::BAR_HEIGHT);
+        assert_aligned(win::LIST);
+        assert_aligned(win::LINES_VALID);
+        assert_aligned(win::REDRAW_TYPE);
+        assert_aligned(win::EMPTY_ROWS);
+        assert_aligned(win::VALID);
+        assert_aligned(win::SCROLL);
+        assert_aligned(win::ALIST);
+        assert_aligned(win::ARG_INDEX);
+        assert_aligned(win::LLIST_REF);
+        assert_aligned(win::CURSORLINE);
+        assert_aligned(win::CURSORCOLUMN);
+        assert_aligned(win::FOLD_MANUAL);
+        assert_aligned(win::FOLDLEVEL);
+        assert_aligned(win::STATUSLINE);
         assert_aligned(win::BLEND);
         assert_aligned(win::BLENDING);
         assert_aligned(win::FILL_CHAR_STATE);
@@ -502,12 +710,40 @@ mod tests {
         assert_aligned(win::VIRTUAL_FLAGS);
 
         assert_eq!(buf::NEXT.offset(), crate::value::window::BUFFER_NEXT);
+        assert_eq!(buf::PREV.offset(), crate::value::window::BUFFER_PREV);
+        assert_eq!(buf::NUMBER.offset(), crate::value::window::BUF_NUMBER);
+        assert_eq!(buf::LINES.offset(), crate::value::window::BUF_LINES);
+        assert_eq!(buf::SFNAME.offset(), crate::value::window::BUF_SFNAME);
+        assert_eq!(buf::FNAME.offset(), crate::value::window::BUF_FNAME);
+        assert_eq!(buf::WINDOWS.offset(), crate::value::window::BUF_WINDOWS);
+        assert_eq!(
+            buf::INITIALIZED.offset(),
+            crate::value::window::BUFFER_OPTIONS_INITIALIZED
+        );
+        assert_eq!(buf::SYNBLOCK.offset(), crate::value::window::BUF_SYNTAX);
         assert_eq!(
             buf::MODIFIABLE.offset(),
             reovim_base::options_consts::BUFFER_MODIFIABLE
         );
         assert_eq!(win::NEXT.offset(), crate::value::window::WIN_NEXT);
+        assert_eq!(win::PREV.offset(), crate::value::window::WIN_PREV);
+        assert_eq!(win::HANDLE.offset(), crate::value::window::WIN_HANDLE);
         assert_eq!(win::BUFFER.offset(), crate::value::window::WIN_BUFFER);
+        assert_eq!(win::TOPLINE.offset(), crate::value::window::WIN_TOPLINE);
+        assert_eq!(win::BOTLINE.offset(), crate::value::window::WIN_BOTLINE);
+        assert_eq!(win::TOPFILL.offset(), crate::value::window::WIN_TOPFILL);
+        assert_eq!(
+            win::VIEW_WIDTH.offset(),
+            crate::value::window::WIN_VIEW_WIDTH
+        );
+        assert_eq!(
+            win::ALL_OPTIONS.offset(),
+            crate::value::window::WIN_ALLBUF_OPTIONS
+        );
+        assert_eq!(
+            win::OPTIONS.offset(),
+            crate::value::window::WIN_ONEBUF_OPTIONS
+        );
         assert_eq!(win::CONFIG.offset(), crate::value::window::WIN_CONFIG);
         assert_eq!(
             win::BLEND.offset(),
