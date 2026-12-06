@@ -54,7 +54,6 @@ pub(super) fn p_paste() -> *mut i32 {
 pub(super) fn State() -> *mut i32 {
     (&raw mut crate::startup::globals_retired::State).cast()
 }
-pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
 
 /// `FM_BACKWARD` (search.h).
 pub(super) const FM_BACKWARD: i32 = 0x01;
@@ -185,9 +184,6 @@ pub(super) unsafe fn tolower_(c: i32) -> i32 {
 }
 pub(super) unsafe fn whitecols() -> i32 {
     unsafe { getwhitecols_curline() as i32 }
-}
-pub(super) unsafe fn skip_option_part(p: *const u8) -> *mut u8 {
-    unsafe { skip_to_option_part(p) }
 }
 pub(crate) unsafe extern "C" fn get_c_indent_c() -> i32 {
     unsafe { get_c_indent() }

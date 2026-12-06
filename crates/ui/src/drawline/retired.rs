@@ -3,7 +3,6 @@
 #![allow(non_upper_case_globals)]
 use super::MarginCache;
 use crate::allocation::xrealloc;
-use crate::ffi::libc_ext::snprintf;
 use crate::screen::{FoldInfo, SpellVars};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
@@ -61,8 +60,54 @@ pub(super) static mut MARGIN_CACHE: MarginCache = MarginCache {
 struct CharsizeScratch([u8; CHARSIZE_ARG_SIZE]);
 const CHARSIZE_ARG_SIZE: usize = 256;
 
-// `static` C callbacks of the retired file, ported one to one.
-/// `snprintf(buffer, size, left ? "%-*" PRIdLINENR " " : "%*" PRIdLINENR " ", width, value);`
+/// Pure-Rust line-number formatter matching `left ? "%-*d " : "%*d "` (`RS-004`).
+pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: i32) {
+    if out.is_empty() {
+        return;
+    }
+    let mut digits = [0u8; 16];
+    let mut dpos = digits.len();
+    let mut mag = value.unsigned_abs();
+    if mag == 0 {
+        dpos -= 1;
+        digits[dpos] = b'0';
+    } else {
+        while mag != 0 {
+            dpos -= 1;
+            digits[dpos] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+        }
+    }
+    if value < 0 {
+        dpos -= 1;
+        digits[dpos] = b'-';
+    }
+    let num = &digits[dpos..];
+    let pad = (width.max(0) as usize).saturating_sub(num.len());
+    let limit = out.len() - 1;
+    let mut idx = 0;
+    let push_spaces = |count: usize, buf: &mut [u8], idx: &mut usize| {
+        let n = count.min(limit.saturating_sub(*idx));
+        buf[*idx..*idx + n].fill(b' ');
+        *idx += n;
+    };
+    let push_bytes = |bytes: &[u8], buf: &mut [u8], idx: &mut usize| {
+        let n = bytes.len().min(limit.saturating_sub(*idx));
+        buf[*idx..*idx + n].copy_from_slice(&bytes[..n]);
+        *idx += n;
+    };
+    if left {
+        push_bytes(num, out, &mut idx);
+        push_spaces(pad + 1, out, &mut idx);
+    } else {
+        push_spaces(pad, out, &mut idx);
+        push_bytes(num, out, &mut idx);
+        push_spaces(1, out, &mut idx);
+    }
+    out[idx] = 0;
+}
+
+/// Formats a line number into `buffer[..size]` with trailing space and NUL (`RS-004`).
 pub(super) unsafe fn reovim_line_format_number(
     buffer: *mut u8,
     size: usize,
@@ -70,10 +115,12 @@ pub(super) unsafe fn reovim_line_format_number(
     width: i32,
     value: i32,
 ) {
-    let format: &[u8] = if left { b"%-*d \0" } else { b"%*d \0" };
-    unsafe {
-        snprintf(buffer, size, format.as_ptr(), width, value);
+    if size == 0 || buffer.is_null() {
+        return;
     }
+    // SAFETY: Caller passes a writable `buffer` of at least `size` bytes.
+    let slice = unsafe { core::slice::from_raw_parts_mut(buffer, size) };
+    format_line_number(slice, left, width, value);
 }
 /// `WinExtmark item = { (NS)ns, mark, row, col }; kv_push(win_extmark_arr, item);`
 pub(super) unsafe fn reovim_line_push_watched(ns: u32, mark: u32, row: i32, col: i32) {
@@ -174,4 +221,35 @@ pub unsafe extern "C" fn fill_foldcolumn(
 /// Retains the C entry point of the retired `drawline.c`; called once at exit.
 pub unsafe extern "C" fn drawline_free_all_mem() {
     unsafe { super::reovim_drawline_free_all_mem() }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rs_004_line_number_format_avoids_snprintf() {
+        let src = include_str!("retired.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            !src.contains("snprintf("),
+            "RS-004: drawline/retired.rs must format line numbers in pure Rust without varargs snprintf"
+        );
+    }
+
+    #[test]
+    fn format_line_number_matches_printf_semantics() {
+        let mut buf = [0u8; 32];
+        super::format_line_number(&mut buf, false, 4, 42);
+        assert_eq!(&buf[..6], b"  42 \0");
+        super::format_line_number(&mut buf, true, 4, 42);
+        assert_eq!(&buf[..6], b"42   \0");
+        super::format_line_number(&mut buf, false, 3, 10005);
+        assert_eq!(&buf[..7], b"10005 \0");
+        super::format_line_number(&mut buf, false, 4, 0);
+        assert_eq!(&buf[..6], b"   0 \0");
+        let mut small = [0u8; 4];
+        super::format_line_number(&mut small, false, 4, 12345);
+        assert_eq!(&small, b"123\0");
+    }
 }

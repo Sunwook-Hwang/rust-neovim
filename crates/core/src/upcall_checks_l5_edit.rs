@@ -66,6 +66,7 @@ c!(
 c!(reovim_upcall_l5e_i_may_do_si, () -> B);
 c!(reovim_upcall_l5e_i_use_indentexpr_for_lisp, () -> B);
 c!(reovim_upcall_l5e_i_dump_breakindent_stats, ());
+c!(reovim_upcall_l5e_ci_dump_cinkeys_stats, ());
 c!(reovim_upcall_l5e_i_briopt_check, (*mut u8, V) -> B);
 c!(reovim_upcall_l5e_i_size_ts, (U, I, *mut N) -> N);
 c!(reovim_upcall_l5e_i_inindent, (N) -> B);

@@ -98,6 +98,19 @@ pub unsafe extern "C" fn reovim_buffer_reference(
         (*r).free_count = *h.free_count();
     }
 }
+/// Reads `buf->changedtick` directly (`RS-141`).
+/// # Safety
+/// `b` is a live buffer pointer with an initialized `changedtick` field.
+#[inline]
+pub unsafe fn buf_changedtick(b: *mut c_void) -> i64 {
+    // SAFETY: Caller guarantees `b` is a live `buf_T`.
+    unsafe {
+        (*field::<Value>(b, crate::value::window::BUFFER_TICK_VALUE))
+            .data
+            .number
+    }
+}
+
 /// # Safety
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void, host: *const Host) {

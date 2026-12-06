@@ -38,7 +38,13 @@ string_callback!(reovim_did_set_titlestring,(args:*mut OptionSet)->*const u8,h,{
 string_callback!(reovim_did_set_concealcursor,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),c"nvic".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h)});
 string_callback!(reovim_expand_set_concealcursor,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args,c"nvic".as_ptr().cast_mut().cast(),count,matches,h)});
 
-string_callback!(reovim_did_set_cpoptions,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),c"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h)});
+string_callback!(reovim_did_set_cpoptions,(args:*mut OptionSet)->*const u8,h,{
+    let err = reovim_did_set_option_listflag(option_text(args),c"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h);
+    if err.is_null() {
+        reovim_state::options_facade::strings::CPOPTIONS_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    err
+});
 string_callback!(reovim_expand_set_cpoptions,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,h,{reovim_expand_set_opt_listflag(args,c"aAbBcCdDeEfFiIJKlLmMnoOpPqrRsStuvWxXyZ$!%+>;~_".as_ptr().cast_mut().cast(),count,matches,h)});
 
 string_callback!(reovim_did_set_formatoptions,(args:*mut OptionSet)->*const u8,h,{reovim_did_set_option_listflag(option_text(args),c"tcro/q2vlb1mMBn,aw]jp".as_ptr().cast_mut().cast(),(*args).error,(*args).error_capacity,h)});

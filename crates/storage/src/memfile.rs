@@ -351,11 +351,9 @@ pub unsafe extern "C-unwind" fn reovim_mf_get(
                 reovim_mf_free_block(b, h);
                 return ptr::null_mut();
             }
-        } else {
-            remove(&raw mut (*m).blocks, (*b).number, h);
+            insert(&raw mut (*m).blocks, nr, b, h);
         }
         (*b).flags |= LOCKED;
-        insert(&raw mut (*m).blocks, (*b).number, b, h);
         b
     }
 }

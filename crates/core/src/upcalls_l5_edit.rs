@@ -56,6 +56,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_may_do_si() -> B;
     pub fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> B;
     pub fn reovim_upcall_l5e_i_dump_breakindent_stats();
+    pub fn reovim_upcall_l5e_ci_dump_cinkeys_stats();
     pub fn reovim_upcall_l5e_i_briopt_check(a: *mut u8, b: V) -> B;
     pub fn reovim_upcall_l5e_i_size_ts(a: U, b: I, c: *mut N) -> N;
     pub fn reovim_upcall_l5e_i_inindent(a: N) -> B;
@@ -98,6 +99,7 @@ mod link_test_stubs {
         reovim_upcall_l5e_ci_parse_cino(V);
         reovim_upcall_l5e_i_briopt_check(*mut u8, V) -> B;
         reovim_upcall_l5e_i_dump_breakindent_stats();
+        reovim_upcall_l5e_ci_dump_cinkeys_stats();
         reovim_upcall_l5e_i_get_indent() -> N;
         reovim_upcall_l5e_i_get_indent_buf(V, N) -> N;
         reovim_upcall_l5e_i_get_indent_lnum(N) -> N;

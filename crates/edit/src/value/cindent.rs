@@ -3878,6 +3878,254 @@ const KEY_OPEN_FORW: i32 = 0x101;
 const KEY_OPEN_BACK: i32 = 0x102;
 const KEY_COMPLETE: i32 = 0x103;
 
+static CINKEYS_PARSE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump `cinkeys`/`indentkeys` parse count if `RVI_CINKEYS_STATS_PATH` is set.
+pub fn dump_cinkeys_stats() {
+    if let Ok(path) = std::env::var("RVI_CINKEYS_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = CINKEYS_PARSE_COUNT.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"parses\":{count}}}\n"));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyWhen {
+    Default,
+    Star,
+    Bang,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IndentKeyKind {
+    Key(i32),
+    Else,
+    Colon,
+    Word {
+        text: Box<[u8]>,
+        icase: bool,
+        last_byte: u8,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct IndentKey {
+    when: KeyWhen,
+    only_empty: bool,
+    kind: IndentKeyKind,
+}
+
+struct ParsedCinkeys {
+    raw: Box<[u8]>,
+    items: Box<[IndentKey]>,
+    /// Per-stage (`0='*'`, `1='!'`, `2=default`) 128-bit ASCII bitmask of keys
+    /// that can possibly match at least one item in that stage.
+    ascii_mask: [u128; 3],
+    /// Whether any item in that stage can match a non-ASCII or special keycode.
+    has_other: [bool; 3],
+}
+
+#[inline]
+fn cinkeys_stage(when: i32) -> usize {
+    match when as u8 {
+        b'*' => 0,
+        b'!' => 1,
+        _ => 2,
+    }
+}
+
+#[inline]
+fn item_matches_stage(item_when: KeyWhen, stage: usize) -> bool {
+    match stage {
+        0 => item_when == KeyWhen::Star,
+        1 => item_when == KeyWhen::Bang,
+        _ => item_when != KeyWhen::Star,
+    }
+}
+
+fn parse_cinkeys_bytes(raw: &[u8], mut resolve_special: impl FnMut(&[u8]) -> i32) -> ParsedCinkeys {
+    CINKEYS_PARSE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut items = Vec::new();
+    let mut ascii_mask = [0u128; 3];
+    let mut has_other = [false; 3];
+    let mut i = 0usize;
+    let len = raw.len();
+
+    while i < len {
+        let when = match raw[i] {
+            b'*' => {
+                i += 1;
+                KeyWhen::Star
+            }
+            b'!' => {
+                i += 1;
+                KeyWhen::Bang
+            }
+            _ => KeyWhen::Default,
+        };
+        let only_empty = if i < len && raw[i] == b'0' {
+            i += 1;
+            true
+        } else {
+            false
+        };
+
+        let mut parsed_kind: Option<IndentKeyKind> = None;
+        if i + 1 < len && raw[i] == b'^' && (b'?'..=b'_').contains(&raw[i + 1]) {
+            parsed_kind = Some(IndentKeyKind::Key(i32::from(raw[i + 1] ^ 0x40)));
+            i += 2;
+        } else if i < len && raw[i] == b'o' {
+            parsed_kind = Some(IndentKeyKind::Key(KEY_OPEN_FORW));
+            i += 1;
+        } else if i < len && raw[i] == b'O' {
+            parsed_kind = Some(IndentKeyKind::Key(KEY_OPEN_BACK));
+            i += 1;
+        } else if i < len && raw[i] == b'e' {
+            parsed_kind = Some(IndentKeyKind::Else);
+            i += 1;
+        } else if i < len && raw[i] == b':' {
+            parsed_kind = Some(IndentKeyKind::Colon);
+            i += 1;
+        } else if i < len && raw[i] == b'<' {
+            let code = if i + 1 < len && b"<>!*oOe0:".contains(&raw[i + 1]) {
+                i32::from(raw[i + 1])
+            } else if i + 1 < len {
+                resolve_special(&raw[i + 1..])
+            } else {
+                0
+            };
+            if code != 0 {
+                parsed_kind = Some(IndentKeyKind::Key(code));
+            }
+            while i < len && raw[i] != b'>' {
+                i += 1;
+            }
+            while i < len && raw[i] == b'>' {
+                i += 1;
+            }
+        } else if i + 1 < len && raw[i] == b'=' && raw[i + 1] != b',' {
+            i += 1;
+            let icase = i < len && raw[i] == b'~';
+            if icase {
+                i += 1;
+            }
+            let start = i;
+            while i < len && raw[i] != b',' {
+                i += 1;
+            }
+            if i > start {
+                let word = &raw[start..i];
+                parsed_kind = Some(IndentKeyKind::Word {
+                    text: word.into(),
+                    icase,
+                    last_byte: word[word.len() - 1],
+                });
+            }
+        } else if i < len {
+            parsed_kind = Some(IndentKeyKind::Key(i32::from(raw[i])));
+            i += 1;
+        }
+
+        if let Some(kind) = parsed_kind {
+            for stage in 0..3 {
+                if !item_matches_stage(when, stage) {
+                    continue;
+                }
+                match &kind {
+                    IndentKeyKind::Key(k) => {
+                        if (0..128).contains(k) {
+                            ascii_mask[stage] |= 1u128 << (*k as u32);
+                        } else {
+                            has_other[stage] = true;
+                        }
+                    }
+                    IndentKeyKind::Else => {
+                        ascii_mask[stage] |= 1u128 << u32::from(b'e');
+                    }
+                    IndentKeyKind::Colon => {
+                        ascii_mask[stage] |= 1u128 << u32::from(b':');
+                    }
+                    IndentKeyKind::Word {
+                        icase, last_byte, ..
+                    } => {
+                        // `KEY_COMPLETE` can match any `Word` item.
+                        has_other[stage] = true;
+                        if *last_byte < 128 {
+                            ascii_mask[stage] |= 1u128 << u32::from(*last_byte);
+                            if *icase {
+                                ascii_mask[stage] |=
+                                    1u128 << u32::from(last_byte.to_ascii_lowercase());
+                                ascii_mask[stage] |=
+                                    1u128 << u32::from(last_byte.to_ascii_uppercase());
+                            }
+                        }
+                    }
+                }
+            }
+            items.push(IndentKey {
+                when,
+                only_empty,
+                kind,
+            });
+        }
+
+        // Skip over ", " separator (matches `reovim_skip_to_option_part`).
+        if i < len && raw[i] == b',' {
+            i += 1;
+        }
+        while i < len && raw[i] == b' ' {
+            i += 1;
+        }
+    }
+
+    ParsedCinkeys {
+        raw: raw.into(),
+        items: items.into_boxed_slice(),
+        ascii_mask,
+        has_other,
+    }
+}
+
+const CINKEYS_CACHE_CAP: usize = 8;
+
+struct CinkeysCache {
+    entries: Vec<ParsedCinkeys>,
+}
+
+impl CinkeysCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn get_or_parse(
+        &mut self,
+        raw: &[u8],
+        resolve_special: impl FnMut(&[u8]) -> i32,
+    ) -> &ParsedCinkeys {
+        if let Some(pos) = self.entries.iter().position(|e| e.raw.as_ref() == raw) {
+            if pos != 0 {
+                let entry = self.entries.remove(pos);
+                self.entries.insert(0, entry);
+            }
+            return &self.entries[0];
+        }
+        let parsed = parse_cinkeys_bytes(raw, resolve_special);
+        if self.entries.len() >= CINKEYS_CACHE_CAP {
+            self.entries.pop();
+        }
+        self.entries.insert(0, parsed);
+        &self.entries[0]
+    }
+}
+
+thread_local! {
+    static CINKEYS_CACHE: std::cell::RefCell<CinkeysCache> =
+        const { std::cell::RefCell::new(CinkeysCache::new()) };
+}
+
 /// Check if character "keytyped" is in 'cinkeys' (or 'indentkeys' when an
 /// indent expression is set) for the stage "when".
 unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
@@ -3888,194 +4136,175 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
         }
 
         let b = *retired::curbuf();
-        let cur = cursor();
-        let mut look: *mut u8 = if *load::<*const u8>(b, retired::B_P_INDE) != 0 {
+        let look: *const u8 = if *load::<*const u8>(b, retired::B_P_INDE) != 0 {
             load(b, retired::B_P_INDK) // 'indentexpr' set: use 'indentkeys'
         } else {
             load(b, retired::B_P_CINK) // 'indentexpr' empty: use 'cinkeys'
         };
-        while *look != 0 {
-            // Find out if we want to try a match with this key, depending on
-            // 'when' and a '*' or '!' before the key.
-            let mut try_match = match when as u8 {
-                b'*' => *look == b'*',
-                b'!' => *look == b'!',
-                _ => *look != b'*',
-            };
-            if *look == b'*' || *look == b'!' {
-                look = look.add(1);
+        if look.is_null() || *look == 0 {
+            return false;
+        }
+        let raw_len = crate::garray::string_len(look);
+        let raw = core::slice::from_raw_parts(look, raw_len);
+        let stage = cinkeys_stage(when);
+
+        CINKEYS_CACHE.with_borrow_mut(|cache| {
+            let parsed = cache.get_or_parse(raw, |tail| {
+                // `tail` is a subslice of `raw` which is NUL-terminated at `look.add(raw_len)`.
+                let offset = tail.as_ptr().offset_from(look);
+                retired::special_key_code(look.offset(offset))
+            });
+
+            if (0..128).contains(&keytyped) {
+                if (parsed.ascii_mask[stage] & (1u128 << (keytyped as u32))) == 0 {
+                    return false;
+                }
+            } else if !parsed.has_other[stage] {
+                return false;
             }
 
-            // If there is a '0', only accept a match if the line is empty.
-            // But may still match when typing last char of a word.
-            let try_match_word;
-            if *look == b'0' {
-                try_match_word = try_match;
-                if !line_is_empty {
-                    try_match = false;
-                }
-                look = look.add(1);
-            } else {
-                try_match_word = false;
-            }
+            let cur = cursor();
+            for item in &parsed.items {
+                let mut try_match = item_matches_stage(item.when, stage);
+                let try_match_word = if item.only_empty {
+                    let w = try_match;
+                    if !line_is_empty {
+                        try_match = false;
+                    }
+                    w
+                } else {
+                    false
+                };
 
-            if *look == b'^' && *look.add(1) >= b'?' && *look.add(1) <= b'_' {
-                // Does it look like a control character?
-                if try_match && keytyped == i32::from(*look.add(1) ^ 0x40) {
-                    return true;
-                }
-                look = look.add(2);
-            } else if *look == b'o' {
-                // 'o' means "o" command, open forward.
-                if try_match && keytyped == KEY_OPEN_FORW {
-                    return true;
-                }
-                look = look.add(1);
-            } else if *look == b'O' {
-                // 'O' means "O" command, open backward.
-                if try_match && keytyped == KEY_OPEN_BACK {
-                    return true;
-                }
-                look = look.add(1);
-            } else if *look == b'e' {
-                // 'e' means to check for "else" at start of line and just before the
-                // cursor.
-                if try_match && keytyped == i32::from(b'e') && (*cur).col >= 4 {
-                    let p: *const u8 = retired::get_cursor_line_ptr();
-                    let at = p.offset((*cur).col as isize - 4);
-                    if skipwhite(p) == at && starts(at, b"else") {
-                        return true;
-                    }
-                }
-                look = look.add(1);
-            } else if *look == b':' {
-                // ':' only causes an indent if it is at the end of a label or case
-                // statement, or when it was before typing the ':' (to fix
-                // class::method for C++).
-                if try_match && keytyped == i32::from(b':') {
-                    let mut p = retired::get_cursor_line_ptr();
-                    if cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel() {
-                        return true;
-                    }
-                    // Need to get the line again after cin_islabel().
-                    p = retired::get_cursor_line_ptr();
-                    let col = (*cur).col as isize;
-                    if col > 2 && *p.offset(col - 1) == b':' && *p.offset(col - 2) == b':' {
-                        *p.offset(col - 1) = b' ';
-                        let i = cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel();
-                        p = retired::get_cursor_line_ptr();
-                        *p.offset(col - 1) = b':';
-                        if i {
+                match &item.kind {
+                    IndentKeyKind::Key(code) => {
+                        if try_match && keytyped == *code {
                             return true;
                         }
                     }
-                }
-                look = look.add(1);
-            } else if *look == b'<' {
-                // Is it a key in <>, maybe?
-                if try_match {
-                    // make up some named keys <o>, <O>, <e>, <0>, <>>, <<>, <*>,
-                    // <:> and <!> so that people can re-indent on o, O, e, 0, <,
-                    // >, *, : and ! keys if they really really want to.
-                    if b"<>!*oOe0:".contains(&*look.add(1)) && keytyped == i32::from(*look.add(1)) {
-                        return true;
-                    }
-
-                    if keytyped == retired::special_key_code(look.add(1)) {
-                        return true;
-                    }
-                }
-                while *look != 0 && *look != b'>' {
-                    look = look.add(1);
-                }
-                while *look == b'>' {
-                    look = look.add(1);
-                }
-            } else if *look == b'=' && *look.add(1) != b',' && *look.add(1) != 0 {
-                // Is it a word: "=word"?
-                look = look.add(1);
-                let icase = *look == b'~';
-                if icase {
-                    look = look.add(1);
-                }
-                let mut p = look;
-                while *p != 0 && *p != b',' {
-                    p = p.add(1);
-                }
-                let len = p.offset_from(look);
-                if (try_match || try_match_word) && (*cur).col as isize >= len {
-                    let mut matched = false;
-                    let same = |s: *const u8| -> bool {
-                        if icase {
-                            retired::strnicmp(s, look, len as usize) == 0
-                        } else {
-                            same_prefix(s, look, len as usize)
-                        }
-                    };
-
-                    if keytyped == KEY_COMPLETE {
-                        // Just completed a word, check if it starts with "look".
-                        // search back for the start of a word.
-                        let line: *const u8 = retired::get_cursor_line_ptr();
-                        let mut s = line.offset((*cur).col as isize);
-                        while s > line {
-                            let n = retired::prevptr(line, s);
-                            if !retired::iswordp(n) {
-                                break;
+                    IndentKeyKind::Else => {
+                        if try_match && keytyped == i32::from(b'e') && (*cur).col >= 4 {
+                            let p: *const u8 = retired::get_cursor_line_ptr();
+                            let at = p.offset((*cur).col as isize - 4);
+                            if skipwhite(p) == at && starts(at, b"else") {
+                                return true;
                             }
-                            s = n;
                         }
-                        if s.offset(len) <= line.offset((*cur).col as isize) && same(s) {
-                            matched = true;
+                    }
+                    IndentKeyKind::Colon => {
+                        if try_match && keytyped == i32::from(b':') {
+                            let mut p = retired::get_cursor_line_ptr();
+                            if cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel() {
+                                return true;
+                            }
+                            p = retired::get_cursor_line_ptr();
+                            let col = (*cur).col as isize;
+                            if col > 2 && *p.offset(col - 1) == b':' && *p.offset(col - 2) == b':' {
+                                *p.offset(col - 1) = b' ';
+                                let i = cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel();
+                                p = retired::get_cursor_line_ptr();
+                                *p.offset(col - 1) = b':';
+                                if i {
+                                    return true;
+                                }
+                            }
                         }
-                    } else {
-                        // TODO(@brammool): multi-byte
-                        let last = i32::from(*p.sub(1));
-                        if keytyped == last
-                            || (icase
-                                && (0..256).contains(&keytyped)
-                                && retired::tolower_(keytyped) == retired::tolower_(last))
-                        {
-                            let line: *const u8 = retired::get_cursor_pos_ptr();
-                            if ((*cur).col as isize == len
-                                || !retired::vim_iswordc(i32::from(*line.offset(-len - 1))))
-                                && same(line.offset(-len))
+                    }
+                    IndentKeyKind::Word {
+                        text,
+                        icase,
+                        last_byte,
+                    } => {
+                        let len = text.len() as isize;
+                        if (try_match || try_match_word) && (*cur).col as isize >= len {
+                            let mut matched = false;
+                            let same = |s: *const u8| -> bool {
+                                if *icase {
+                                    retired::strnicmp(s, text.as_ptr(), text.len()) == 0
+                                } else {
+                                    same_prefix(s, text.as_ptr(), text.len())
+                                }
+                            };
+
+                            if keytyped == KEY_COMPLETE {
+                                let line: *const u8 = retired::get_cursor_line_ptr();
+                                let mut s = line.offset((*cur).col as isize);
+                                while s > line {
+                                    let n = retired::prevptr(line, s);
+                                    if !retired::iswordp(n) {
+                                        break;
+                                    }
+                                    s = n;
+                                }
+                                if s.offset(len) <= line.offset((*cur).col as isize) && same(s) {
+                                    matched = true;
+                                }
+                            } else {
+                                let last = i32::from(*last_byte);
+                                if keytyped == last
+                                    || (*icase
+                                        && (0..256).contains(&keytyped)
+                                        && retired::tolower_(keytyped) == retired::tolower_(last))
+                                {
+                                    let line: *const u8 = retired::get_cursor_pos_ptr();
+                                    if ((*cur).col as isize == len
+                                        || !retired::vim_iswordc(i32::from(*line.offset(-len - 1))))
+                                        && same(line.offset(-len))
+                                    {
+                                        matched = true;
+                                    }
+                                }
+                            }
+                            if matched
+                                && try_match_word
+                                && !try_match
+                                && retired::whitecols() as isize != (*cur).col as isize - len
                             {
-                                matched = true;
+                                matched = false;
+                            }
+                            if matched {
+                                return true;
                             }
                         }
                     }
-                    if matched
-                        && try_match_word
-                        && !try_match
-                        && retired::whitecols() as isize != (*cur).col as isize - len
-                    {
-                        // "0=word": Check if there are only blanks before the
-                        // word.
-                        matched = false;
-                    }
-                    if matched {
-                        return true;
-                    }
-                }
-                look = p;
-            } else {
-                // Ok, it's a boring generic character.
-                if try_match && i32::from(*look) == keytyped {
-                    return true;
-                }
-                if *look != 0 {
-                    look = look.add(1);
                 }
             }
-
-            // Skip over ", ".
-            look = retired::skip_option_part(look);
-        }
-        false
+            false
+        })
     }
 }
 export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
+
+#[cfg(test)]
+mod cinkeys_tests {
+    use super::*;
+
+    #[test]
+    fn rs235_default_cinkeys_fast_reject_mask() {
+        let parsed = parse_cinkeys_bytes(b"0{,0},0),0],:,0#,!^F,o,O,e", |_| 0);
+        // Stage 0 ('*'): nothing has '*' prefix, so all ASCII keys reject in 1 bit test.
+        assert_eq!(parsed.ascii_mask[0], 0);
+        // Stage 1 ('!'): only Ctrl-F (0x06) has '!' prefix.
+        assert_eq!(parsed.ascii_mask[1], 1u128 << 6);
+        // Stage 2 (default): '{', '}', ')', ']', ':', '#', Ctrl-F, 'e' are set; 'a', 'z', ' ' are 0.
+        for &ch in b"{})]:#e" {
+            assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(ch)), 0);
+        }
+        for &ch in b"abcxyz0123 " {
+            assert_eq!(parsed.ascii_mask[2] & (1u128 << u32::from(ch)), 0);
+        }
+    }
+
+    #[test]
+    fn rs235_lua_indentkeys_word_and_icase_mask() {
+        let parsed = parse_cinkeys_bytes(b"o,O,0=end,0=~done,0}", |_| 0);
+        assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'd')), 0);
+        assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'e')), 0);
+        assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'E')), 0);
+        assert_ne!(parsed.ascii_mask[2] & (1u128 << u32::from(b'}')), 0);
+        assert_eq!(parsed.ascii_mask[2] & (1u128 << u32::from(b'x')), 0);
+    }
+}
 
 /// Do C or expression indenting on the current line.
 unsafe fn do_c_expr_indent() {

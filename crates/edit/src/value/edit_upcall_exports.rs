@@ -84,6 +84,11 @@ e!(
     (),
     ind::dump_breakindent_stats()
 );
+e!(
+    reovim_upcall_l5e_ci_dump_cinkeys_stats,
+    (),
+    crate::value::cindent::dump_cinkeys_stats()
+);
 e!(reovim_upcall_l5e_i_briopt_check, (a: *mut u8, b: V) -> B, ind::reovim_briopt_check(a, b, (&raw const ir::reovim_indent_edit_host).cast()));
 e!(reovim_upcall_l5e_i_size_ts, (a: U, b: I, c: *mut N) -> N, ind::reovim_indent_size_ts(a, b, c, (&raw const ir::reovim_indent_edit_host).cast()));
 e!(reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a, &raw const ir::reovim_indent_edit_host));

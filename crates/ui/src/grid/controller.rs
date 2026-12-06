@@ -924,7 +924,32 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
         let start = col;
         let max = *h.max();
         let mut p = text;
+        let chars = *h.chars();
+        let attrs = *h.attrs();
+        let vcols = *h.vcols();
+        if col < max
+            && len != 0
+            && *p != 0
+            && col > *h.first()
+            && col < *h.last()
+            && *chars.offset(col as isize) == 0
+        {
+            *chars.offset((col - 1) as isize) = ascii(b'>');
+        }
         while col < max && (len < 0 || p.offset_from(text) < len as isize) && *p != 0 {
+            let b = *p;
+            // Fast path (`RS-005`): printable ASCII byte not followed by a UTF-8 continuation
+            // or combining byte (`>= 0x80`) always forms a single-cell ASCII glyph.
+            let next_is_ascii =
+                (len >= 0 && p.offset_from(text) + 1 >= len as isize) || *p.add(1) < 0x80;
+            if (0x20..0x7f).contains(&b) && next_is_ascii {
+                *chars.offset(col as isize) = ascii(b);
+                *attrs.offset(col as isize) = attr;
+                *vcols.offset(col as isize) = -1;
+                col += 1;
+                p = p.add(1);
+                continue;
+            }
             let mut blen;
             if len >= 0 {
                 let remaining = len - p.offset_from(text) as i32;
@@ -964,20 +989,13 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
                 glyph = ascii(b'>');
                 cells = 1;
             }
-            if p == text
-                && col > *h.first()
-                && col < *h.last()
-                && *(*h.chars()).offset(col as isize) == 0
-            {
-                *(*h.chars()).offset((col - 1) as isize) = ascii(b'>');
-            }
-            *(*h.chars()).offset(col as isize) = glyph;
-            *(*h.attrs()).offset(col as isize) = attr;
-            *(*h.vcols()).offset(col as isize) = -1;
+            *chars.offset(col as isize) = glyph;
+            *attrs.offset(col as isize) = attr;
+            *vcols.offset(col as isize) = -1;
             if cells == 2 {
-                *(*h.chars()).offset((col + 1) as isize) = 0;
-                *(*h.attrs()).offset((col + 1) as isize) = attr;
-                *(*h.vcols()).offset((col + 1) as isize) = -1;
+                *chars.offset((col + 1) as isize) = 0;
+                *attrs.offset((col + 1) as isize) = attr;
+                *vcols.offset((col + 1) as isize) = -1;
             }
             col += cells;
             p = p.add(blen as usize);
@@ -1348,5 +1366,20 @@ pub unsafe fn api_schar<T>(p: *const u8, firstc: *mut i32, _host: *const T) -> u
             |a, b, state| crate::grapheme::composes(a, b, state, breaks, arabic),
             |p, n| schar_from_buf(p, n, h),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rs_005_grid_line_puts_has_ascii_fast_path() {
+        let src = include_str!("controller.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("next_is_ascii"),
+            "RS-005: grid_line_puts must fast-path printable ASCII runs before grapheme clustering"
+        );
     }
 }

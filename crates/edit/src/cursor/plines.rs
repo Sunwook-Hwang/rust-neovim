@@ -605,6 +605,86 @@ unsafe fn tabsize_eol(h: &Host, w: *mut c_void, n: i32) -> i32 {
             + i32::from(load::<i32>(w, W_P_LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0)
     }
 }
+/// Checkpoint spacing (in bytes) for `vcol` on long lines (`RS-141`).
+const VCOL_CHECKPOINT_STRIDE: i32 = 256;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct VcolCacheKey {
+    /// Window and buffer handles, never reused in a session (unlike pointers).
+    win: i32,
+    buf: i32,
+    /// `changedtick` lags the text inside `on_bytes` callbacks; the line pointer does not.
+    text: usize,
+    changedtick: i64,
+    lnum: i32,
+    tabstop: bool,
+    ts: i64,
+    list: i32,
+    wrap: bool,
+    width1: i32,
+    width2: i32,
+    emoji: bool,
+    ambiwidth: bool,
+}
+
+struct VcolCache {
+    key: Option<VcolCacheKey>,
+    /// Monotonically increasing `(byte_offset, vcol)` checkpoints on character boundaries.
+    checkpoints: Vec<(i32, i32)>,
+}
+
+thread_local! {
+    static VCOL_CACHE: core::cell::RefCell<VcolCache> = const {
+        core::cell::RefCell::new(VcolCache {
+            key: None,
+            checkpoints: Vec::new(),
+        })
+    };
+}
+
+#[inline]
+unsafe fn vcol_cache_key(
+    h: &Host,
+    w: *mut c_void,
+    lnum: i32,
+    text: *const u8,
+    tabstop: bool,
+) -> Option<VcolCacheKey> {
+    // SAFETY: `w` is a live window pointer on the main thread.
+    unsafe {
+        let b = buffer(h, w);
+        let vts: *const c_void = load(b, B_P_VTS_ARRAY);
+        if !vts.is_null() {
+            return None;
+        }
+        let wrap = load::<i32>(w, crate::value::window::WIN_WRAP) != 0
+            && load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) != 0;
+        let (width1, width2) = if wrap {
+            let (off, off2) = crate::cursor::viewport::col_offsets(&*viewport_host(), w);
+            let first = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - off;
+            (first, first + off2)
+        } else {
+            (0, 0)
+        };
+        let wopts = width_options();
+        Some(VcolCacheKey {
+            win: load(w, crate::value::window::WIN_HANDLE),
+            buf: load(b, crate::value::window::BUF_NUMBER),
+            text: text as usize,
+            changedtick: crate::storage::buffer::buf_changedtick(b),
+            lnum,
+            tabstop,
+            ts: load(b, B_P_TS),
+            list: load(w, W_P_LIST),
+            wrap,
+            width1,
+            width2,
+            emoji: wopts.emoji,
+            ambiwidth: wopts.ambiguous,
+        })
+    }
+}
+
 #[inline(never)]
 pub(crate) unsafe fn vcol(
     h: &Host,
@@ -623,41 +703,132 @@ pub(crate) unsafe fn vcol(
         (*ctx).maximum_head = -1;
         let mut on_nul = false;
         let mut col = 0;
-        let mut ci = if fast_type && end_col > 0 {
-            let line_len = crate::storage::memline::reovim_ml_get_length(
-                buffer(h, w),
-                (*pos).line,
-                memline_host(),
-            ) as usize;
-            let max_scan = (end_col as usize).min(line_len);
-            let skipped = crate::render::scan_printable_ascii_swar::<false>(text, max_scan);
-            col = skipped as i32;
-            crate::render::char_info(text.add(skipped))
-        } else {
-            crate::render::char_info(text)
-        };
+        let mut ci;
         let mut char_size;
-        loop {
-            if fast_type && *ci.ptr == 0 {
-                char_size = CharSize { width: 1, head: 0 };
-                break;
-            }
-            char_size = if fast_type {
-                fast_impl::<true>(h, w, ci.ptr, (*ctx).tabstop, col, ci.chr.value, ci.chr.len)
+
+        if fast_type {
+            let mut start_byte: i32 = 0;
+            let cache_key = if end_col >= VCOL_CHECKPOINT_STRIDE {
+                vcol_cache_key(h, w, (*pos).line, text, (*ctx).tabstop)
             } else {
-                regular_impl::<true>(h, ctx, ci.ptr, col, ci.chr.value, ci.chr.len)
+                None
             };
-            if !fast_type && *ci.ptr == 0 {
-                char_size.width = 1 + (*ctx).left_width + (*ctx).right_width;
-                on_nul = true;
-                break;
+            let mut next_cp_byte: i32 = VCOL_CHECKPOINT_STRIDE;
+            if let Some(key) = cache_key {
+                VCOL_CACHE.with(|cell| {
+                    let mut cache = cell.borrow_mut();
+                    if cache.key == Some(key) {
+                        let idx = cache
+                            .checkpoints
+                            .partition_point(|&(byte_off, _)| byte_off <= end_col);
+                        if idx > 0 {
+                            let (cp_byte, cp_vcol) = cache.checkpoints[idx - 1];
+                            start_byte = cp_byte;
+                            col = cp_vcol;
+                        }
+                        if let Some(&(last_byte, _)) = cache.checkpoints.last() {
+                            next_cp_byte = last_byte.saturating_add(VCOL_CHECKPOINT_STRIDE);
+                        }
+                    } else {
+                        cache.key = Some(key);
+                        cache.checkpoints.clear();
+                        cache.checkpoints.push((0, 0));
+                        next_cp_byte = VCOL_CHECKPOINT_STRIDE;
+                    }
+                });
             }
-            let next_ci = next(h, ci);
-            if next_ci.ptr.offset_from(text) > end_col as isize {
-                break;
+
+            let mut p = text.add(start_byte as usize);
+            let mut new_checkpoints: Vec<(i32, i32)> = Vec::new();
+
+            loop {
+                let cur_byte = p.offset_from(text) as i32;
+                if cache_key.is_some() && cur_byte >= next_cp_byte {
+                    new_checkpoints.push((cur_byte, col));
+                    next_cp_byte = cur_byte.saturating_add(VCOL_CHECKPOINT_STRIDE);
+                }
+                let b = *p;
+                if b == 0 {
+                    ci = crate::render::char_info(p);
+                    char_size = CharSize { width: 1, head: 0 };
+                    break;
+                }
+                if cur_byte >= end_col {
+                    // Fast exit for printable ASCII not followed by UTF-8 continuation/combining byte.
+                    if (0x20..0x7f).contains(&b) && *p.add(1) < 0x80 {
+                        ci = crate::render::StrCharInfo {
+                            ptr: p,
+                            chr: crate::render::CharInfo {
+                                value: i32::from(b),
+                                len: 1,
+                            },
+                        };
+                        char_size = CharSize { width: 1, head: 0 };
+                    } else {
+                        ci = crate::render::char_info(p);
+                        char_size = fast_impl::<true>(
+                            h,
+                            w,
+                            ci.ptr,
+                            (*ctx).tabstop,
+                            col,
+                            ci.chr.value,
+                            ci.chr.len,
+                        );
+                    }
+                    break;
+                }
+                // ASCII run fast path: skip `fast_impl` and grapheme clustering for printable ASCII.
+                if (0x20..0x7f).contains(&b) && *p.add(1) < 0x80 {
+                    p = p.add(1);
+                    col += 1;
+                    continue;
+                }
+                let step_ci = crate::render::char_info(p);
+                let step_size = fast_impl::<true>(
+                    h,
+                    w,
+                    step_ci.ptr,
+                    (*ctx).tabstop,
+                    col,
+                    step_ci.chr.value,
+                    step_ci.chr.len,
+                );
+                let next_ci = next(h, step_ci);
+                if next_ci.ptr.offset_from(text) > end_col as isize {
+                    ci = step_ci;
+                    char_size = step_size;
+                    break;
+                }
+                p = next_ci.ptr;
+                col += step_size.width;
             }
-            ci = next_ci;
-            col += char_size.width;
+            if !new_checkpoints.is_empty()
+                && let Some(key) = cache_key
+            {
+                VCOL_CACHE.with(|cell| {
+                    let mut cache = cell.borrow_mut();
+                    if cache.key == Some(key) {
+                        cache.checkpoints.extend_from_slice(&new_checkpoints);
+                    }
+                });
+            }
+        } else {
+            ci = crate::render::char_info(text);
+            loop {
+                char_size = regular_impl::<true>(h, ctx, ci.ptr, col, ci.chr.value, ci.chr.len);
+                if *ci.ptr == 0 {
+                    char_size.width = 1 + (*ctx).left_width + (*ctx).right_width;
+                    on_nul = true;
+                    break;
+                }
+                let next_ci = next(h, ci);
+                if next_ci.ptr.offset_from(text) > end_col as isize {
+                    break;
+                }
+                ci = next_ci;
+                col += char_size.width;
+            }
         }
         if *ci.ptr == 0 && end_col < i32::MAX && end_col as isize > ci.ptr.offset_from(text) {
             (*pos).col = ci.ptr.offset_from(text) as i32;
@@ -977,3 +1148,18 @@ pub unsafe extern "C" fn reovim_plines_layout(out: *mut usize, capacity: usize) 
 }
 
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rs_141_vcol_has_ascii_fast_path_and_checkpoint_cache() {
+        let src = include_str!("plines.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("VCOL_CHECKPOINT_STRIDE") && src.contains("VCOL_CACHE"),
+            "RS-141: plines::vcol must use an ASCII run fast path and 256-byte checkpoint cache"
+        );
+    }
+}
