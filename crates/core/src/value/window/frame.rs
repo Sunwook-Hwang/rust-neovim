@@ -1,6 +1,10 @@
 //! Frame resizing and separator allocation preserve the editor's traversal order.
 use super::*;
 use reovim_base::SyncCell;
+use reovim_base::typed_refs::{
+    FrameLayout, FrameRef, LiveFrame, LiveTabpageMut, LiveWindowMut, TabpageIter, TabpageRef,
+    WindowIter, WindowRef,
+};
 /// Pure Safe Rust calculation of available rows for window frames.
 #[inline]
 fn compute_available_rows(rows: i32, cmdheight: i64, tabline_h: i32, global_stl_h: i32) -> i64 {
@@ -192,12 +196,7 @@ unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
         }
     }
 }
-/// Marker tag for Neovim `frame_T` layout pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FrameTag;
-
-/// Zero-overhead typed non-null handle to a live `frame_T`.
-pub type FrameRef = reovim_base::typed_refs::TypedRef<FrameTag>;
+pub use reovim_base::typed_refs::FrameTag;
 
 fn clamp_win_height(requested: i32, is_current: bool, min_height: i64, winbar_height: i32) -> i32 {
     let minimum = if is_current {
@@ -564,48 +563,56 @@ unsafe fn win_remove_status_line(wp: *mut c_void, separator: bool) {
     }
 }
 export!(reovim_win_remove_status_line,win_remove_status_line,(wp:*mut c_void,separator:bool)->());
-unsafe fn find_horizontally_resizable_frame(mut fr: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        while load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
-            <= frame_minheight(fr, ptr::null_mut())
-        {
-            if fr == *super::host::topframe() {
-                return ptr::null_mut();
-            }
-            let parent = load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT);
-            let prev = load::<*mut c_void>(fr, super::FRAME_PREV);
-            fr = if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 2 && !prev.is_null() {
-                prev
-            } else {
-                parent
-            };
+/// Pure Safe Rust upward traversal to locate a horizontally resizable frame.
+fn find_horizontally_resizable_frame_live<'a>(
+    mut fr: LiveFrame<'a>,
+    topframe: Option<FrameRef>,
+    min_height: impl Fn(LiveFrame<'a>) -> i32,
+) -> Option<LiveFrame<'a>> {
+    while fr.height() <= min_height(fr) {
+        if Some(fr.raw()) == topframe {
+            return None;
         }
-        fr
+        let parent = fr.parent()?;
+        fr = if parent.layout() == Some(FrameLayout::Col) {
+            fr.prev().unwrap_or(parent)
+        } else {
+            parent
+        };
     }
+    Some(fr)
+}
+
+unsafe fn find_horizontally_resizable_frame(fr: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller passes a live `frame_T*` on the editor main thread.
+    let Some(live_fr) = (unsafe { LiveFrame::from_raw(fr) }) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `topframe()` is valid on the editor main thread; `frame_minheight` takes a live frame.
+    let topframe = FrameRef::from_raw(unsafe { *super::host::topframe() });
+    find_horizontally_resizable_frame_live(live_fr, topframe, |f| unsafe {
+        frame_minheight(f.as_ptr(), ptr::null_mut())
+    })
+    .map_or(ptr::null_mut(), LiveFrame::as_ptr)
 }
 export!(reovim_find_horizontally_resizable_frame,find_horizontally_resizable_frame,(fr:*mut c_void)->*mut c_void);
 unsafe fn resize_frame_for_status(fr: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-        let target = find_horizontally_resizable_frame(fr);
-        if target.is_null() {
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return false;
+        };
+        let wp = live_fr.win().map_or(ptr::null_mut(), |w| w.as_ptr());
+        let Some(target) = LiveFrame::from_raw(find_horizontally_resizable_frame(fr)) else {
             super::host::error(5, ptr::null());
             return false;
-        }
-        if target != fr {
-            frame_new_height(
-                target,
-                load::<i32>(target, crate::value::window::FRAME_HEIGHT) - 1,
-                false,
-                false,
-                false,
-            );
+        };
+        if target != live_fr {
+            frame_new_height(target.as_ptr(), target.height() - 1, false, false, false);
             frame_fix_height(wp);
             win_comp_pos();
-        } else {
-            win_new_height(wp, load::<i32>(wp, crate::value::window::WIN_HEIGHT) - 1)
+        } else if let Some(live_wp) = live_fr.win() {
+            win_new_height(live_wp.as_ptr(), live_wp.height() - 1);
         }
         true
     }
@@ -614,21 +621,23 @@ export!(reovim_resize_frame_for_status,resize_frame_for_status,(fr:*mut c_void)-
 unsafe fn resize_frame_for_winbar(fr: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-        let target = find_horizontally_resizable_frame(fr);
-        if target.is_null() || target == fr {
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return false;
+        };
+        let Some(live_wp) = live_fr.win() else {
+            return false;
+        };
+        let Some(target) = LiveFrame::from_raw(find_horizontally_resizable_frame(fr)) else {
+            super::host::error(5, ptr::null());
+            return false;
+        };
+        if target == live_fr {
             super::host::error(5, ptr::null());
             return false;
         }
-        frame_new_height(
-            target,
-            load::<i32>(target, crate::value::window::FRAME_HEIGHT) - 1,
-            false,
-            false,
-            false,
-        );
-        win_new_height(wp, load::<i32>(wp, crate::value::window::WIN_HEIGHT) + 1);
-        frame_fix_height(wp);
+        frame_new_height(target.as_ptr(), target.height() - 1, false, false, false);
+        win_new_height(live_wp.as_ptr(), live_wp.height() + 1);
+        frame_fix_height(live_wp.as_ptr());
         win_comp_pos();
         true
     }
@@ -726,35 +735,67 @@ unsafe fn set_winbar(room: bool) {
     }
 }
 export!(reovim_set_winbar,set_winbar,(room:bool)->());
+/// Pure Safe Rust doubly-linked list insertion for `win_append`.
+/// Returns `(update_first, update_last)` indicating whether the list head/tail must point to `wp`.
+fn win_append_live(
+    mut after: Option<LiveWindowMut<'_>>,
+    mut wp: LiveWindowMut<'_>,
+    mut before: Option<LiveWindowMut<'_>>,
+) -> (bool, bool) {
+    let wp_ref = wp.raw();
+    wp.set_next(before.as_ref().map(LiveWindowMut::raw));
+    wp.set_prev(after.as_ref().map(LiveWindowMut::raw));
+    let update_first = match after.as_mut() {
+        Some(after_win) => {
+            after_win.set_next(Some(wp_ref));
+            false
+        }
+        None => true,
+    };
+    let update_last = match before.as_mut() {
+        Some(before_win) => {
+            before_win.set_prev(Some(wp_ref));
+            false
+        }
+        None => true,
+    };
+    (update_first, update_last)
+}
+
 unsafe fn win_append(after: *mut c_void, wp: *mut c_void, tp: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let first = if tp.is_null() {
-            super::host::first_win()
-        } else {
-            field(tp, crate::value::window::TAB_FIRST)
+        let Some(live_wp) = LiveWindowMut::from_raw(wp) else {
+            return;
         };
-        let last = if tp.is_null() {
-            super::host::last_win()
-        } else {
-            field(tp, super::TAB_LAST)
+        let wp_ref = live_wp.raw();
+        let live_after = LiveWindowMut::from_raw(after);
+        let mut live_tp = LiveTabpageMut::from_raw(tp);
+        let before_raw = match live_after.as_ref() {
+            Some(a) => a.as_ref().next().map_or(ptr::null_mut(), |w| w.as_ptr()),
+            None => match live_tp.as_ref() {
+                Some(t) => t
+                    .as_ref()
+                    .first_win()
+                    .map_or(ptr::null_mut(), |w| w.as_ptr()),
+                None => *super::host::first_win(),
+            },
         };
-        let before = if after.is_null() {
-            *first
-        } else {
-            load(after, crate::value::window::WIN_NEXT)
-        };
-        *field::<*mut c_void>(wp, crate::value::window::WIN_NEXT) = before;
-        *field::<*mut c_void>(wp, crate::value::window::WIN_PREV) = after;
-        if after.is_null() {
-            *first = wp
-        } else {
-            *field::<*mut c_void>(after, crate::value::window::WIN_NEXT) = wp
+        let live_before = LiveWindowMut::from_raw(before_raw);
+        let (update_first, update_last) = win_append_live(live_after, live_wp, live_before);
+        if update_first {
+            if let Some(t) = live_tp.as_mut() {
+                t.set_first_win(Some(wp_ref));
+            } else {
+                *super::host::first_win() = wp_ref.as_ptr();
+            }
         }
-        if before.is_null() {
-            *last = wp
-        } else {
-            *field::<*mut c_void>(before, crate::value::window::WIN_PREV) = wp
+        if update_last {
+            if let Some(t) = live_tp.as_mut() {
+                t.set_last_win(Some(wp_ref));
+            } else {
+                *super::host::last_win() = wp_ref.as_ptr();
+            }
         }
     }
 }
@@ -762,24 +803,31 @@ export!(reovim_win_append,win_append,(after:*mut c_void,wp:*mut c_void,tp:*mut c
 unsafe fn win_remove(wp: *mut c_void, tp: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let prev = load::<*mut c_void>(wp, crate::value::window::WIN_PREV);
-        let next = load::<*mut c_void>(wp, crate::value::window::WIN_NEXT);
-        if !prev.is_null() {
-            *field::<*mut c_void>(prev, crate::value::window::WIN_NEXT) = next
-        } else if tp.is_null() {
-            *super::host::first_win() = next;
-            *field::<*mut c_void>(*super::host::current_tab(), crate::value::window::TAB_FIRST) =
-                next
+        let Some(live_wp) = LiveWindowMut::from_raw(wp) else {
+            return;
+        };
+        let prev_ref = live_wp.as_ref().prev().map(|w| w.raw());
+        let next_ref = live_wp.as_ref().next().map(|w| w.raw());
+        let mut live_tp = LiveTabpageMut::from_raw(tp);
+        if let Some(mut prev) = prev_ref.map(|r| r.as_live_mut()) {
+            prev.set_next(next_ref);
+        } else if let Some(t) = live_tp.as_mut() {
+            t.set_first_win(next_ref);
         } else {
-            *field::<*mut c_void>(tp, crate::value::window::TAB_FIRST) = next
+            *super::host::first_win() = next_ref.map_or(ptr::null_mut(), WindowRef::as_ptr);
+            if let Some(mut cur_tp) = LiveTabpageMut::from_raw(*super::host::current_tab()) {
+                cur_tp.set_first_win(next_ref);
+            }
         }
-        if !next.is_null() {
-            *field::<*mut c_void>(next, crate::value::window::WIN_PREV) = prev
-        } else if tp.is_null() {
-            *super::host::last_win() = prev;
-            *field::<*mut c_void>(*super::host::current_tab(), super::TAB_LAST) = prev
+        if let Some(mut next) = next_ref.map(|r| r.as_live_mut()) {
+            next.set_prev(prev_ref);
+        } else if let Some(t) = live_tp.as_mut() {
+            t.set_last_win(prev_ref);
         } else {
-            *field::<*mut c_void>(tp, super::TAB_LAST) = prev
+            *super::host::last_win() = prev_ref.map_or(ptr::null_mut(), WindowRef::as_ptr);
+            if let Some(mut cur_tp) = LiveTabpageMut::from_raw(*super::host::current_tab()) {
+                cur_tp.set_last_win(prev_ref);
+            }
         }
     }
 }
@@ -873,46 +921,63 @@ fn compute_max_wincount(
     count + height / (min_height as i32 + 1)
 }
 
+/// Pure Safe Rust maximum window count calculation over a live frame tree.
+fn get_maximum_wincount_live<'a>(
+    fr: LiveFrame<'a>,
+    height: i32,
+    min_h: i64,
+    global_winbar: bool,
+    bar_height_of: impl Fn(LiveFrame<'a>) -> i32,
+) -> i32 {
+    if fr.layout() != Some(FrameLayout::Col) {
+        return height / (min_h as i32 + 1 + bar_height_of(fr));
+    }
+    let mut child = fr.child();
+    let child_iter = core::iter::from_fn(|| {
+        let current = child?;
+        child = current.next();
+        Some(bar_height_of(current))
+    });
+    compute_max_wincount(height, min_h, global_winbar, child_iter)
+}
+
 unsafe fn get_maximum_wincount(fr: *mut c_void, height: i32) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let min_h = *super::host::min_height();
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) != 2 {
-            return height
-                / (min_h as i32
-                    + 1
-                    + load::<i32>(frame2win(fr), crate::value::window::WIN_BAR_HEIGHT));
-        }
-        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        let child_iter = core::iter::from_fn(|| {
-            if child.is_null() {
-                None
-            } else {
-                let wb_h = load::<i32>(frame2win(child), crate::value::window::WIN_BAR_HEIGHT);
-                child = load(child, crate::value::window::FRAME_NEXT);
-                Some(wb_h)
-            }
-        });
-        compute_max_wincount(height, min_h, global_winbar_height() != 0, child_iter)
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return 0;
+        };
+        get_maximum_wincount_live(
+            live_fr,
+            height,
+            *super::host::min_height(),
+            global_winbar_height() != 0,
+            |node| {
+                LiveFrame::from_raw(node.as_ptr())
+                    .and_then(|_| {
+                        reovim_base::typed_refs::LiveWindow::from_raw(frame2win(node.as_ptr()))
+                    })
+                    .map_or(0, |w| w.bar_height())
+            },
+        )
     }
 }
 export!(reovim_get_maximum_wincount,get_maximum_wincount,(fr:*mut c_void,height:i32)->i32);
 unsafe fn valid_tabpage_win(target: *mut c_void) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut tp = *super::host::first_tab();
-        while !tp.is_null() {
-            if tp == target {
-                let mut wp = first(tp);
-                while !wp.is_null() {
-                    if crate::value::window::frame::reovim_win_valid_any_tab(wp) {
+        let Some(target_tp) = TabpageRef::from_raw(target) else {
+            return 0;
+        };
+        for tp in TabpageIter::from_raw(*super::host::first_tab()) {
+            if tp == target_tp {
+                for wp in WindowIter::from_raw(first(tp.as_ptr())) {
+                    if crate::value::window::frame::reovim_win_valid_any_tab(wp.as_ptr()) {
                         return 1;
                     }
-                    wp = load(wp, crate::value::window::WIN_NEXT)
                 }
                 return 0;
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         0
     }
@@ -1761,19 +1826,13 @@ export!(reovim_valid_tabpage,valid_tabpage,(target:*mut c_void)->bool);
 unsafe fn win_valid_any_tab(target: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if target.is_null() {
+        let Some(target_win) = WindowRef::from_raw(target) else {
             return false;
-        }
-        let mut tab = *super::host::first_tab();
-        while !tab.is_null() {
-            let mut window = first(tab);
-            while !window.is_null() {
-                if window == target {
-                    return true;
-                }
-                window = load(window, crate::value::window::WIN_NEXT);
+        };
+        for tab in TabpageIter::from_raw(*super::host::first_tab()) {
+            if WindowIter::from_raw(first(tab.as_ptr())).any(|w| w == target_win) {
+                return true;
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
         }
         false
     }
@@ -1786,14 +1845,22 @@ fn default_scroll_amount(view_height: i32) -> i64 {
     i64::from((view_height / 2).max(1))
 }
 
+/// Pure Safe Rust `'scroll'` recomputation on a live window handle.
+/// Returns `true` when the scroll value changed.
+fn win_comp_scroll_live(win: &mut LiveWindowMut<'_>) -> bool {
+    let scroll = default_scroll_amount(win.as_ref().view_height());
+    let old = win.as_ref().scroll();
+    win.set_scroll(scroll);
+    scroll != old
+}
+
 unsafe fn win_comp_scroll(window: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let scroll =
-            default_scroll_amount(load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT));
-        let old = load::<i64>(window, crate::value::window::WIN_SCROLL);
-        *field::<i64>(window, crate::value::window::WIN_SCROLL) = scroll;
-        if scroll != old {
+        let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        if win_comp_scroll_live(&mut live_win) {
             *field::<i32>(window, super::WIN_SCROLL_SID) = super::LAYOUT_SID;
             *field::<i32>(window, super::WIN_SCROLL_LNUM) = 0;
         }
