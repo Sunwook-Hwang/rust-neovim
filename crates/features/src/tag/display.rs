@@ -9,32 +9,161 @@ const COMMAND_SIZE: i32 = 1024;
 pub unsafe fn translate(text: *const u8) -> *const u8 {
     text
 }
+#[derive(Debug, Clone, Copy)]
+enum TagDisplayRow<'a> {
+    StackEntry {
+        marker: u8,
+        index: i32,
+        match_nr: i32,
+        name: &'a [u8],
+        line: i32,
+    },
+    MatchChoice {
+        marker: u8,
+        index: i32,
+        name: &'a [u8],
+    },
+    LocationTitle {
+        name: &'a [u8],
+    },
+}
+
+struct ByteBufWriter<'a> {
+    buf: &'a mut [u8],
+    pos: usize,
+}
+
+impl<'a> ByteBufWriter<'a> {
+    fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+
+    fn max_len(&self) -> usize {
+        self.buf.len().saturating_sub(1)
+    }
+
+    fn push_byte(&mut self, b: u8) {
+        if self.pos < self.max_len() {
+            self.buf[self.pos] = b;
+            self.pos += 1;
+        }
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        let avail = self.max_len().saturating_sub(self.pos);
+        let take = bytes.len().min(avail);
+        self.buf[self.pos..self.pos + take].copy_from_slice(&bytes[..take]);
+        self.pos += take;
+    }
+
+    fn push_spaces(&mut self, count: usize) {
+        let avail = self.max_len().saturating_sub(self.pos);
+        let take = count.min(avail);
+        self.buf[self.pos..self.pos + take].fill(b' ');
+        self.pos += take;
+    }
+
+    fn push_i32_right(&mut self, value: i32, width: usize) {
+        let mut tmp = [0u8; 16];
+        let mut start = tmp.len();
+        let mut mag = value.unsigned_abs();
+        loop {
+            start -= 1;
+            tmp[start] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            if mag == 0 {
+                break;
+            }
+        }
+        if value < 0 {
+            start -= 1;
+            tmp[start] = b'-';
+        }
+        let digits = &tmp[start..];
+        self.push_spaces(width.saturating_sub(digits.len()));
+        self.push_bytes(digits);
+    }
+
+    fn finish(self) -> usize {
+        if !self.buf.is_empty() {
+            self.buf[self.pos] = 0;
+        }
+        self.pos
+    }
+}
+
+fn format_tag_display_row(dst: &mut [u8], row: TagDisplayRow<'_>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let mut w = ByteBufWriter::new(dst);
+    match row {
+        TagDisplayRow::StackEntry {
+            marker,
+            index,
+            match_nr,
+            name,
+            line,
+        } => {
+            w.push_byte(marker);
+            w.push_i32_right(index, 2);
+            w.push_byte(b' ');
+            w.push_i32_right(match_nr, 2);
+            w.push_byte(b' ');
+            w.push_bytes(name);
+            w.push_spaces(15usize.saturating_sub(name.len()));
+            w.push_byte(b' ');
+            w.push_i32_right(line, 5);
+            w.push_bytes(b"  ");
+        }
+        TagDisplayRow::MatchChoice {
+            marker,
+            index,
+            name,
+        } => {
+            w.push_byte(marker);
+            w.push_i32_right(index, 2);
+            w.push_byte(b' ');
+            w.push_bytes(name);
+            w.push_byte(b' ');
+        }
+        TagDisplayRow::LocationTitle { name } => {
+            w.push_bytes(b"ltag ");
+            w.push_bytes(name);
+        }
+    }
+    w.finish()
+}
+
 unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
     unsafe {
         let cap = crate::message::host::io_capacity();
         let io = super::retired::iobuff_ptr();
-        let arg = if name.is_null() {
-            c"[NULL]".as_ptr().cast()
+        if cap == 0 {
+            return;
+        }
+        let dst = core::slice::from_raw_parts_mut(io, cap);
+        let name_bytes = if name.is_null() {
+            b"[NULL]".as_slice()
         } else {
-            name
+            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
         };
-        if mode == 0 {
-            snprintf(
-                io,
-                cap,
-                c"%c%2d %2d %-15s %5d  ".as_ptr().cast(),
-                marker,
+        let row = match mode {
+            0 => TagDisplayRow::StackEntry {
+                marker: marker as u8,
                 index,
                 match_nr,
-                arg,
+                name: name_bytes,
                 line,
-            );
-        } else if mode == 1 {
-            *io = marker as u8;
-            snprintf(io.add(1), cap - 1, c"%2d %s ".as_ptr().cast(), index, arg);
-        } else {
-            snprintf(io, cap, c"ltag %s".as_ptr().cast(), arg);
-        }
+            },
+            1 => TagDisplayRow::MatchChoice {
+                marker: marker as u8,
+                index,
+                name: name_bytes,
+            },
+            _ => TagDisplayRow::LocationTitle { name: name_bytes },
+        };
+        format_tag_display_row(dst, row);
     }
 }
 pub(crate) unsafe fn reovim_tag_show_stack() {
@@ -362,5 +491,68 @@ pub(crate) unsafe fn reovim_tag_location_list(
         crate::regex::free(fname.cast());
         crate::regex::free(cmd.cast());
         1
+    }
+}
+
+#[cfg(test)]
+mod tag_display_format_tests {
+    use super::{TagDisplayRow, format_tag_display_row};
+
+    #[test]
+    fn format_tag_display_row_formats_all_variants() {
+        let mut buf = [0xffu8; 64];
+        let n = format_tag_display_row(
+            &mut buf,
+            TagDisplayRow::StackEntry {
+                marker: b'>',
+                index: 1,
+                match_nr: 2,
+                name: b"foo",
+                line: 42,
+            },
+        );
+        assert_eq!(&buf[..n], b"> 1  2 foo                42  ");
+        assert_eq!(buf[n], 0);
+
+        let n = format_tag_display_row(
+            &mut buf,
+            TagDisplayRow::MatchChoice {
+                marker: b' ',
+                index: 3,
+                name: b"bar",
+            },
+        );
+        assert_eq!(&buf[..n], b"  3 bar ");
+        assert_eq!(buf[n], 0);
+
+        let n = format_tag_display_row(&mut buf, TagDisplayRow::LocationTitle { name: b"baz" });
+        assert_eq!(&buf[..n], b"ltag baz");
+        assert_eq!(buf[n], 0);
+
+        // C "%-15s" pads by byte length (6 UTF-8 bytes -> 9 spaces), not char count.
+        let mb = "한글".as_bytes();
+        let n = format_tag_display_row(
+            &mut buf,
+            TagDisplayRow::StackEntry {
+                marker: b' ',
+                index: 1,
+                match_nr: 1,
+                name: mb,
+                line: 7,
+            },
+        );
+        let mut expected = b"  1  1 ".to_vec();
+        expected.extend_from_slice(mb);
+        expected.extend_from_slice(b"             7  ");
+        assert_eq!(&buf[..n], expected.as_slice());
+
+        // Non-UTF-8 raw bytes are preserved verbatim without U+FFFD replacement.
+        let n = format_tag_display_row(
+            &mut buf,
+            TagDisplayRow::LocationTitle {
+                name: &[0xff, b'x'],
+            },
+        );
+        assert_eq!(&buf[..n], b"ltag \xffx");
     }
 }

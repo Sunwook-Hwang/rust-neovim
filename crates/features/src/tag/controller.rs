@@ -86,24 +86,53 @@ unsafe fn formatted(code: i32, name: *const u8) {
         }
     }
 }
+fn format_tag_count_message(
+    dst: &mut [u8],
+    current: i32,
+    count: i32,
+    suffix: &[u8],
+    ic_note: Option<&[u8]>,
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let head = format!("tag {current} of {count}");
+    push(head.as_bytes());
+    push(suffix);
+    if let Some(note) = ic_note {
+        push(note);
+    }
+    dst[pos] = 0;
+    pos
+}
+
 unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
     unsafe {
         let cap = crate::message::host::io_capacity();
         let io = super::retired::iobuff_ptr();
-        let fmt = super::display::translate(c"tag %d of %d%s".as_ptr().cast());
-        let suffix = if more {
+        if cap == 0 {
+            return;
+        }
+        let dst = core::slice::from_raw_parts_mut(io, cap);
+        let suffix_ptr = if more {
             super::display::translate(c" or more".as_ptr().cast())
         } else {
-            c"".as_ptr().cast()
+            super::display::translate(c"".as_ptr().cast())
         };
-        snprintf(io, cap, fmt, current, count, suffix);
-        if ic {
-            crate::text::reovim_text_strlcat(
-                io,
-                super::display::translate(c"  Using tag with different case!".as_ptr().cast()),
-                cap,
-            );
-        }
+        let suffix = core::ffi::CStr::from_ptr(suffix_ptr.cast()).to_bytes();
+        let ic_note = ic.then(|| {
+            let ptr =
+                super::display::translate(c"  Using tag with different case!".as_ptr().cast());
+            core::ffi::CStr::from_ptr(ptr.cast()).to_bytes()
+        });
+        format_tag_count_message(dst, current, count, suffix, ic_note);
     }
 }
 fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
@@ -743,5 +772,24 @@ mod swap_message_tests {
         assert_eq!(&small, b":ta l\0");
 
         assert_eq!(format_swap_message(&mut [], Some(b"x")), 0);
+    }
+
+    #[test]
+    fn format_tag_count_message_handles_more_and_ic_flags() {
+        let mut buf = [0xffu8; 96];
+        let n = super::format_tag_count_message(&mut buf, 1, 3, b"", None);
+        assert_eq!(&buf[..n + 1], b"tag 1 of 3\0");
+
+        let n = super::format_tag_count_message(
+            &mut buf,
+            2,
+            5,
+            b" or more",
+            Some(b"  Using tag with different case!"),
+        );
+        assert_eq!(
+            &buf[..n + 1],
+            b"tag 2 of 5 or more  Using tag with different case!\0"
+        );
     }
 }

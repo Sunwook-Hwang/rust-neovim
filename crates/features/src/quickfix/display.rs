@@ -22,19 +22,54 @@ unsafe fn separator() {
         message::reovim_msg_puts_hl(c":".as_ptr().cast(), *retired::qfSep_hl_id.get(), false);
     }
 }
+fn format_qf_entry_prefix(dst: &mut [u8], index: i32, label: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let mut tmp = [0u8; 16];
+    let mut start = tmp.len();
+    let mut mag = index.unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if index < 0 {
+        start -= 1;
+        tmp[start] = b'-';
+    }
+    let digits = &tmp[start..];
+    if digits.len() < 2 {
+        push(b" ");
+    }
+    push(digits);
+    if let Some(bytes) = label {
+        push(b" ");
+        push(bytes);
+    }
+    dst[pos] = 0;
+    pos
+}
+
 unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
     unsafe {
         let io = retired::iobuff_ptr();
+        let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
         let mut fname = ptr::null_mut();
         let module = !(*e).module.is_null() && *(*e).module != 0;
         if module {
-            snprintf(
-                io,
-                retired::IOSIZE,
-                c"%2d %s".as_ptr().cast(),
-                index,
-                (*e).module,
-            );
+            let mod_bytes = core::ffi::CStr::from_ptr((*e).module.cast()).to_bytes();
+            format_qf_entry_prefix(io_buf, index, Some(mod_bytes));
         } else {
             if (*e).buffer != 0 {
                 let b = window::reovim_buflist_findnr((*e).buffer);
@@ -49,11 +84,9 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
                     }
                 }
             }
-            if fname.is_null() {
-                snprintf(io, retired::IOSIZE, c"%2d".as_ptr().cast(), index);
-            } else {
-                snprintf(io, retired::IOSIZE, c"%2d %s".as_ptr().cast(), index, fname);
-            }
+            let fname_bytes =
+                (!fname.is_null()).then(|| core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
+            format_qf_entry_prefix(io_buf, index, fname_bytes);
         }
         let mut filtered = true;
         if module {
@@ -261,3 +294,26 @@ pub unsafe extern "C-unwind" fn $name($($a:$t),*){unsafe{$inner($($a),*)}}
 export!(reovim_qf_display_entry,list_entry,(e:*mut Entry,index:i32,selected:bool));
 export!(reovim_qf_display_list,list,(e:*mut Exarg));
 export!(reovim_qf_display_jump,jump_message,(s:*mut Stack,index:i32,e:*mut Entry,old:*mut c_void,line:i32));
+
+#[cfg(test)]
+mod qf_display_prefix_tests {
+    use super::format_qf_entry_prefix;
+
+    #[test]
+    fn format_qf_entry_prefix_handles_index_and_optional_label() {
+        let mut buf = [0xffu8; 32];
+        let n = format_qf_entry_prefix(&mut buf, 1, None);
+        assert_eq!(&buf[..n + 1], b" 1\0");
+
+        let n = format_qf_entry_prefix(&mut buf, 12, Some(b"src/lib.rs"));
+        assert_eq!(&buf[..n + 1], b"12 src/lib.rs\0");
+
+        let mut small = [0xffu8; 6];
+        let n = format_qf_entry_prefix(&mut small, 3, Some(b"abcdef"));
+        assert_eq!(&small[..n + 1], b" 3 ab\0");
+
+        // Non-UTF-8 raw filename bytes are preserved verbatim without U+FFFD.
+        let n = format_qf_entry_prefix(&mut buf, 4, Some(&[0xfe, b'/', 0xff]));
+        assert_eq!(&buf[..n + 1], b" 4 \xfe/\xff\0");
+    }
+}
