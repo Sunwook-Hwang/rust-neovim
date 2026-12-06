@@ -9,184 +9,49 @@
 use crate::options::OptionGetter;
 use crate::upcalls_features as uf;
 pub use crate::value::abi_types::FuzzyString;
-use crate::value::{Callback, Value};
-use core::ffi::c_void;
 
-pub unsafe fn escape_text(text: *const u8, characters: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated strings.
-    unsafe { uf::reovim_upcall_feat_cmp_escape_text(text, characters) }
-}
+pub use uf::reovim_upcall_feat_cmp_escape_text as escape_text;
 
-pub unsafe fn reovim_cmdline_fuzzy_complete(text: *const u8) -> bool {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_cmdline_fuzzy_complete(text) }
-}
-pub unsafe fn reovim_vim_strsave_fnameescape(filename: *const u8, kind: i32) -> *mut u8 {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_vim_strsave_fnameescape(filename, kind) }
-}
-pub unsafe fn reovim_tilde_replace(pattern: *const u8, count: i32, files: *mut *mut u8) {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_tilde_replace(pattern, count, files) }
-}
-pub unsafe fn reovim_text_locked() -> bool {
-    // SAFETY: Main thread lock state query.
-    unsafe { uf::reovim_upcall_feat_cmp_text_locked() }
-}
-pub unsafe fn reovim_curbuf_locked() -> bool {
-    // SAFETY: Main thread lock state query.
-    unsafe { uf::reovim_upcall_feat_cmp_curbuf_locked() }
-}
-pub unsafe fn reovim_compute_cmdrow() {
-    // SAFETY: Main thread cmdline layout.
-    unsafe { uf::reovim_upcall_feat_cmp_compute_cmdrow() }
-}
-pub unsafe fn reovim_gotocmdline(clear: bool) {
-    // SAFETY: Main thread cmdline cursor.
-    unsafe { uf::reovim_upcall_feat_cmp_gotocmdline(clear) }
-}
-pub unsafe fn reovim_redrawcmd() {
-    // SAFETY: Main thread cmdline redraw.
-    unsafe { uf::reovim_upcall_feat_cmp_redrawcmd() }
-}
-pub unsafe fn reovim_redrawcmdline() {
-    // SAFETY: Main thread cmdline redraw.
-    unsafe { uf::reovim_upcall_feat_cmp_redrawcmdline() }
-}
-pub unsafe fn reovim_cmdline_ui_flush() {
-    // SAFETY: Main thread cmdline UI flush.
-    unsafe { uf::reovim_upcall_feat_cmp_cmdline_ui_flush() }
-}
-pub unsafe fn reovim_cmdline_screen_cleared() {
-    // SAFETY: Main thread cmdline screen clear hook.
-    unsafe { uf::reovim_upcall_feat_cmp_cmdline_screen_cleared() }
-}
-pub unsafe fn reovim_cmdline_paste_str(text: *const u8, literally: bool) {
-    // SAFETY: Caller passes valid NUL-terminated string.
-    unsafe { uf::reovim_upcall_feat_cmp_cmdline_paste_str(text, literally) }
-}
-pub unsafe fn reovim_cmdline_pum_display(changed: bool) {
-    // SAFETY: Main thread wildmenu pum display.
-    unsafe { uf::reovim_upcall_feat_cmp_cmdline_pum_display(changed) }
-}
-pub unsafe fn reovim_cmdline_pum_active() -> bool {
-    // SAFETY: Main thread wildmenu pum query.
-    unsafe { uf::reovim_upcall_feat_cmp_cmdline_pum_active() }
-}
-pub unsafe fn reovim_set_cmd_context(
-    xp: *mut c_void,
-    text: *mut u8,
-    length: i32,
-    column: i32,
-    use_line: i32,
-) {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_set_cmd_context(xp, text, length, column, use_line) }
-}
-pub unsafe fn reovim_expand_cmdline(
-    xp: *mut c_void,
-    text: *const u8,
-    column: i32,
-    count: *mut i32,
-    matches: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_expand_cmdline(xp, text, column, count, matches) }
-}
-pub unsafe fn reovim_addstar(filename: *mut u8, length: usize, current: i32) -> *mut u8 {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_addstar(filename, length, current) }
-}
-pub unsafe fn reovim_get_list_range(text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32 {
-    // SAFETY: Caller obeys completion C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_get_list_range(text, first, last) }
-}
-pub unsafe fn reovim_putcmdline(character: i8, shift: bool) {
-    // SAFETY: Main thread cmdline output.
-    unsafe { uf::reovim_upcall_feat_cmp_putcmdline(character, shift) }
-}
-pub unsafe fn reovim_unputcmdline() {
-    // SAFETY: Main thread cmdline output.
-    unsafe { uf::reovim_upcall_feat_cmp_unputcmdline() }
-}
-pub unsafe fn reovim_script_get(command: *mut c_void, length: *mut usize) -> *mut u8 {
-    // SAFETY: Caller passes valid `exarg_T*`.
-    unsafe { uf::reovim_upcall_feat_cmp_script_get(command, length) }
-}
-pub unsafe fn reovim_getcmdline_prompt(
-    first: i32,
-    prompt: *const u8,
-    highlight: i32,
-    expand: i32,
-    argument: *const u8,
-    callback: Callback,
-    one_key: bool,
-    mouse_used: *mut bool,
-) -> *mut u8 {
-    // SAFETY: Caller obeys Neovim `getcmdline_prompt` C ABI.
-    unsafe {
-        uf::reovim_upcall_feat_cmp_getcmdline_prompt(
-            first, prompt, highlight, expand, argument, callback, one_key, mouse_used,
-        )
-    }
-}
-pub unsafe fn reovim_globpath(
-    path: *mut u8,
-    file: *mut u8,
-    ga: *mut crate::garray::GArray,
-    flags: i32,
-    alllinks: bool,
-) {
-    // SAFETY: Caller obeys Neovim `globpath` C ABI.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_globpath(path, file, ga, flags, alllinks) }
-}
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_globpath as reovim_globpath;
+pub use uf::reovim_upcall_feat_cmp_addstar as reovim_addstar;
+pub use uf::reovim_upcall_feat_cmp_cmdline_fuzzy_complete as reovim_cmdline_fuzzy_complete;
+pub use uf::reovim_upcall_feat_cmp_cmdline_paste_str as reovim_cmdline_paste_str;
+pub use uf::reovim_upcall_feat_cmp_cmdline_pum_active as reovim_cmdline_pum_active;
+pub use uf::reovim_upcall_feat_cmp_cmdline_pum_display as reovim_cmdline_pum_display;
+pub use uf::reovim_upcall_feat_cmp_cmdline_screen_cleared as reovim_cmdline_screen_cleared;
+pub use uf::reovim_upcall_feat_cmp_cmdline_ui_flush as reovim_cmdline_ui_flush;
+pub use uf::reovim_upcall_feat_cmp_compute_cmdrow as reovim_compute_cmdrow;
+pub use uf::reovim_upcall_feat_cmp_curbuf_locked as reovim_curbuf_locked;
+pub use uf::reovim_upcall_feat_cmp_expand_cmdline as reovim_expand_cmdline;
+pub use uf::reovim_upcall_feat_cmp_get_list_range as reovim_get_list_range;
+pub use uf::reovim_upcall_feat_cmp_getcmdline_prompt as reovim_getcmdline_prompt;
+pub use uf::reovim_upcall_feat_cmp_gotocmdline as reovim_gotocmdline;
+pub use uf::reovim_upcall_feat_cmp_putcmdline as reovim_putcmdline;
+pub use uf::reovim_upcall_feat_cmp_redrawcmd as reovim_redrawcmd;
+pub use uf::reovim_upcall_feat_cmp_redrawcmdline as reovim_redrawcmdline;
+pub use uf::reovim_upcall_feat_cmp_script_get as reovim_script_get;
+pub use uf::reovim_upcall_feat_cmp_set_cmd_context as reovim_set_cmd_context;
+pub use uf::reovim_upcall_feat_cmp_text_locked as reovim_text_locked;
+pub use uf::reovim_upcall_feat_cmp_tilde_replace as reovim_tilde_replace;
+pub use uf::reovim_upcall_feat_cmp_unputcmdline as reovim_unputcmdline;
+pub use uf::reovim_upcall_feat_cmp_vim_strsave_fnameescape as reovim_vim_strsave_fnameescape;
 
-pub unsafe fn reovim_get_user_input(
-    arguments: *const Value,
-    result: *mut Value,
-    dialog: bool,
-    secret: bool,
-) {
-    // SAFETY: Caller obeys Neovim `get_user_input` C ABI.
-    unsafe { uf::reovim_upcall_feat_cmp_get_user_input(arguments, result, dialog, secret) }
-}
+pub use uf::reovim_upcall_feat_cmp_get_user_input as reovim_get_user_input;
 
 pub mod boundary {
     use super::uf;
-    use core::ffi::c_void;
 
-    pub unsafe fn reovim_cmdline_overstrike() -> bool {
-        // SAFETY: Main thread cmdline query.
-        unsafe { uf::reovim_upcall_feat_cmp_cmdline_overstrike() }
-    }
-    pub unsafe fn reovim_cmdline_at_end() -> bool {
-        // SAFETY: Main thread cmdline query.
-        unsafe { uf::reovim_upcall_feat_cmp_cmdline_at_end() }
-    }
-    pub unsafe fn reovim_get_cmdline_firstc() -> i32 {
-        // SAFETY: Main thread cmdline query.
-        unsafe { uf::reovim_upcall_feat_cmp_get_cmdline_firstc() }
-    }
-    pub unsafe fn reovim_get_cmdline_info() -> *mut c_void {
-        // SAFETY: Main thread cmdline state pointer.
-        unsafe { uf::reovim_upcall_feat_cmp_get_cmdline_info() }
-    }
-    pub unsafe fn reovim_text_locked_msg() {
-        // SAFETY: Main thread error message.
-        unsafe { uf::reovim_upcall_feat_cmp_text_locked_msg() }
-    }
+    pub use uf::reovim_upcall_feat_cmp_cmdline_at_end as reovim_cmdline_at_end;
+    pub use uf::reovim_upcall_feat_cmp_cmdline_overstrike as reovim_cmdline_overstrike;
+    pub use uf::reovim_upcall_feat_cmp_get_cmdline_firstc as reovim_get_cmdline_firstc;
+    pub use uf::reovim_upcall_feat_cmp_get_cmdline_info as reovim_get_cmdline_info;
+    pub use uf::reovim_upcall_feat_cmp_text_locked_msg as reovim_text_locked_msg;
     pub unsafe fn reovim_getcmdline(first: i32, count: i32, indent: i32) -> *mut u8 {
-        // SAFETY: Main thread cmdline input.
+        // SAFETY: Called on the main thread to read a command line.
         unsafe { uf::reovim_upcall_feat_cmp_getcmdline(first, count, indent, false) }
     }
-    pub unsafe fn reovim_cmdline_compl_pattern() -> *mut u8 {
-        // SAFETY: Main thread completion pattern query.
-        unsafe { uf::reovim_upcall_feat_cmp_cmdline_compl_pattern() }
-    }
-    pub unsafe fn reovim_cmdline_compl_is_fuzzy() -> bool {
-        // SAFETY: Main thread completion fuzzy query.
-        unsafe { uf::reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() }
-    }
+    pub use uf::reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy as reovim_cmdline_compl_is_fuzzy;
+    pub use uf::reovim_upcall_feat_cmp_cmdline_compl_pattern as reovim_cmdline_compl_pattern;
 }
 
 pub mod user {

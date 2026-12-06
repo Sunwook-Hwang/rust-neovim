@@ -171,63 +171,78 @@ fn nil() -> Object {
         data: ApiData { integer: 0 },
     }
 }
+fn decode_unsigned(v: Value) -> u64 {
+    ((v.high as u64) << 32) | v.low as u64
+}
+fn decode_signed(v: Value, len: u32) -> i64 {
+    let bits = if len == 8 {
+        decode_unsigned(v)
+    } else {
+        v.low as u64
+    };
+    let shift = 64u32.saturating_sub(len.saturating_mul(8)).min(63);
+    ((bits << shift) as i64) >> shift
+}
+fn decode_boolean(v: Value) -> bool {
+    v.low != 0 || v.high != 0
+}
+fn decode_floating(v: Value, len: u32) -> f64 {
+    if len == 4 {
+        f32::from_bits(v.low) as f64
+    } else {
+        f64::from_bits(decode_unsigned(v))
+    }
+}
+fn decode_short_token_parts(byte: u8) -> Option<(i32, u32, Value)> {
+    let (kind, len, low) = match byte {
+        0x00..=0x7f => (UINT, 1, byte as u32),
+        0x80..=0x8f => (MAP, (byte & 15) as u32, 0),
+        0x90..=0x9f => (ARRAY, (byte & 15) as u32, 0),
+        0xa0..=0xbf => (STR, (byte & 31) as u32, 0),
+        0xc0 => (NIL, 0, 0),
+        0xc2..=0xc3 => (BOOL, 1, (byte & 1) as u32),
+        0xe0..=0xff => (SINT, 1, byte as u32),
+        _ => return None,
+    };
+    Some((kind, len, Value { low, high: 0 }))
+}
 unsafe fn unsigned(t: Token) -> u64 {
-    unsafe { ((t.data.value.high as u64) << 32) | t.data.value.low as u64 }
+    // SAFETY: Caller passes a numeric token whose `data.value` variant is active.
+    decode_unsigned(unsafe { t.data.value })
 }
 unsafe fn signed(t: Token) -> i64 {
-    unsafe {
-        let bits = if t.len == 8 {
-            unsigned(t)
-        } else {
-            t.data.value.low as u64
-        };
-        let shift = 64 - t.len * 8;
-        ((bits << shift) as i64) >> shift
-    }
+    // SAFETY: Caller passes a signed integer token whose `data.value` variant is active.
+    decode_signed(unsafe { t.data.value }, t.len)
 }
 unsafe fn boolean(t: Token) -> bool {
-    unsafe { t.data.value.low != 0 || t.data.value.high != 0 }
+    // SAFETY: Caller passes a boolean token whose `data.value` variant is active.
+    decode_boolean(unsafe { t.data.value })
 }
 unsafe fn floating(t: Token) -> f64 {
-    unsafe {
-        if t.len == 4 {
-            f32::from_bits(t.data.value.low) as f64
-        } else {
-            f64::from_bits(unsigned(t))
-        }
-    }
+    // SAFETY: Caller passes a float token whose `data.value` variant is active.
+    decode_floating(unsafe { t.data.value }, t.len)
 }
 // Complete one-byte tokens have no pending payload. Keep multibyte and
 // fragmented tokens in the canonical reader; no borrowed state crosses callbacks.
 #[inline]
 unsafe fn short_token(data: *mut *const u8, size: *mut usize) -> Option<Token> {
+    // SAFETY: Caller provides valid `data`/`size` cursors pointing to `*size` readable bytes.
     unsafe {
         if *size == 0 {
             return None;
         }
-        let byte = **data;
-        let (kind, len, low) = match byte {
-            0x00..=0x7f => (UINT, 1, byte as u32),
-            0x80..=0x8f => (MAP, (byte & 15) as u32, 0),
-            0x90..=0x9f => (ARRAY, (byte & 15) as u32, 0),
-            0xa0..=0xbf => (STR, (byte & 31) as u32, 0),
-            0xc0 => (NIL, 0, 0),
-            0xc2..=0xc3 => (BOOL, 1, (byte & 1) as u32),
-            0xe0..=0xff => (SINT, 1, byte as u32),
-            _ => return None,
-        };
+        let (kind, len, value) = decode_short_token_parts(**data)?;
         *data = (*data).add(1);
         *size -= 1;
         Some(Token {
             kind,
             len,
-            data: TokenData {
-                value: Value { low, high: 0 },
-            },
+            data: TokenData { value },
         })
     }
 }
 unsafe fn read(data: *mut *const u8, size: *mut usize, _h: &Host) -> Result<Token, i32> {
+    // SAFETY: Caller provides valid `data`/`size` cursors for `mpack_rtoken`.
     unsafe {
         let mut t = mem::zeroed();
         let status = mpack_rtoken(data, size, &mut t);
@@ -240,6 +255,7 @@ unsafe fn next(
     size: *mut usize,
     _h: &Host,
 ) -> Result<Token, i32> {
+    // SAFETY: Caller provides a valid initialized `Reader` and `data`/`size` input cursors.
     unsafe {
         if (*reader).length == 0
             && (*reader).position == 0
@@ -257,6 +273,7 @@ unsafe fn next(
     }
 }
 unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
+    // SAFETY: Called by `mpack_parse` with valid `parser` and active `node` stack frame.
     unsafe {
         let p = (*parser).data.pointer.cast::<Unpacker>();
         let previous = node.sub(1);
@@ -428,12 +445,14 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
     }
 }
 unsafe extern "C" fn enter_native(parser: *mut Parser, node: *mut Node) {
+    // SAFETY: Called by `mpack_parse` with valid `parser` and `node` pointers.
     unsafe {
         enter(parser, node, &0);
     }
 }
 unsafe extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
 unsafe fn init(p: *mut Unpacker, _h: &Host) {
+    // SAFETY: Caller passes writable `Unpacker` storage.
     unsafe {
         mpack_parser_init(ptr::addr_of_mut!((*p).parser), 0);
         (*p).parser.data.pointer = p.cast();
@@ -451,6 +470,7 @@ unsafe fn init(p: *mut Unpacker, _h: &Host) {
     }
 }
 unsafe fn teardown(p: *mut Unpacker, _h: &Host) {
+    // SAFETY: Caller passes an `Unpacker` initialized by `init`.
     unsafe {
         let memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena));
         reovim_arena_mem_free(memory);
@@ -490,6 +510,7 @@ unsafe fn compact_object(
     arena: *mut Arena,
     _h: &Host,
 ) -> Option<Object> {
+    // SAFETY: Caller passes valid `data`/`size` cursors and a live `Arena`.
     unsafe {
         if size == 0 {
             return None;
@@ -548,6 +569,7 @@ unsafe fn unpack(
     error: *mut Error,
     h: &Host,
 ) -> Object {
+    // SAFETY: Caller passes readable `data[..size]`, live `Arena`, and writable `Error`.
     unsafe {
         if let Some(value) = compact_object(data, size, arena, h) {
             return value;
@@ -585,6 +607,7 @@ unsafe fn unpack(
     }
 }
 unsafe fn header(p: *mut Unpacker, h: &Host) -> bool {
+    // SAFETY: Caller passes an initialized `Unpacker` with valid input cursor.
     unsafe {
         assert_eq!((*p).unpack_error.kind, K_ERROR_TYPE_NONE);
         let mut data = (*p).data;
@@ -662,6 +685,7 @@ unsafe fn header(p: *mut Unpacker, h: &Host) -> bool {
 }
 // Token reads advance only the local cursor; each state commits the original checkpoints.
 unsafe fn typed(data: *mut *const u8, size: *mut usize, kind: i32, h: &Host) -> Result<Token, i32> {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
     unsafe {
         let t = read(data, size, h)?;
         if t.kind == kind || (kind == STR && t.kind == BIN) || (kind == SINT && t.kind == UINT) {
@@ -672,6 +696,7 @@ unsafe fn typed(data: *mut *const u8, size: *mut usize, kind: i32, h: &Host) -> 
     }
 }
 unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
+    // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
     unsafe {
         let mut data = (*p).data;
         let mut size = (*p).size;
@@ -817,6 +842,7 @@ unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
     }
 }
 unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
+    // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
     unsafe {
         assert!((*p).state >= 0);
         (*p).has_line = false;
@@ -906,6 +932,7 @@ unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
     }
 }
 unsafe fn string(data: *mut *const u8, size: *mut usize, h: &Host) -> String {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
     unsafe {
         let mut cursor = *data;
         let mut remaining = *size;
@@ -927,6 +954,7 @@ unsafe fn string(data: *mut *const u8, size: *mut usize, h: &Host) -> String {
     }
 }
 unsafe fn array(data: *mut *const u8, size: *mut usize, h: &Host) -> isize {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
     unsafe {
         match read(data, size, h) {
             Ok(t) if t.kind == ARRAY => t.len as isize,
@@ -935,6 +963,7 @@ unsafe fn array(data: *mut *const u8, size: *mut usize, h: &Host) -> isize {
     }
 }
 unsafe fn integer_token(t: Token, result: *mut i64, _h: &Host) -> bool {
+    // SAFETY: Caller passes a valid writable `result` pointer.
     unsafe {
         match t.kind {
             UINT => {
@@ -950,6 +979,7 @@ unsafe fn integer_token(t: Token, result: *mut i64, _h: &Host) -> bool {
     }
 }
 unsafe fn integer(data: *mut *const u8, size: *mut usize, result: *mut i64, h: &Host) -> bool {
+    // SAFETY: Caller passes valid `data`/`size` cursors and writable `result`.
     unsafe {
         match read(data, size, h) {
             Ok(t) => integer_token(t, result, h),
@@ -958,6 +988,7 @@ unsafe fn integer(data: *mut *const u8, size: *mut usize, result: *mut i64, h: &
     }
 }
 unsafe fn skip(data: *mut *const u8, size: *mut usize, _h: &Host) -> i32 {
+    // SAFETY: Caller passes valid `data`/`size` input cursors.
     unsafe {
         // mpack_parser_init initializes the parser and its complete node storage.
         let mut storage = MaybeUninit::<Parser>::uninit();
@@ -974,6 +1005,7 @@ fn capacity(mut n: usize) -> usize {
     n.wrapping_add(1)
 }
 unsafe fn append(ad: *mut Bytes, data: *const u8, len: usize, _h: &Host) {
+    // SAFETY: Caller passes valid `Bytes` builder and `data[..len]` readable bytes.
     unsafe {
         if len == 0 {
             return;
@@ -988,6 +1020,7 @@ unsafe fn append(ad: *mut Bytes, data: *const u8, len: usize, _h: &Host) {
     }
 }
 unsafe fn additional(ad: *mut Bytes, data: *const u8, size: usize, h: &Host) {
+    // SAFETY: Caller passes valid `Bytes` builder and `data[..size]` readable bytes.
     unsafe {
         if (*ad).size == 0 {
             append(ad, [0u8; 8].as_ptr(), 8, h);
@@ -1009,6 +1042,7 @@ unsafe fn keydict(
     error: *mut *mut u8,
     h: &Host,
 ) -> bool {
+    // SAFETY: Caller passes valid keydict struct pointer, hash callback, input cursors, and error out-pointer.
     unsafe {
         let count = match read(data, size, h) {
             Ok(t) if t.kind == MAP => t.len as usize,
@@ -1127,7 +1161,10 @@ unsafe fn keydict(
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
- pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
+ pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{
+     // SAFETY: Caller upholds the `# Safety` contract for this exported unpacker entry point.
+     unsafe{$kernel($($arg,)*&0)}
+ }
 }}
 export!(reovim_unpack,unpack,(data:*const u8,size:usize,arena:*mut Arena,error:*mut Error)->Object);
 export!(reovim_unpacker_init,init,(p:*mut Unpacker)->());
@@ -1145,54 +1182,119 @@ export!(reovim_unpack_keydict,keydict,(value:*mut c_void,hash:Hash,ad:*mut Bytes
 /// # Safety
 /// Callback ABI matches Native mpack nodes.
 pub unsafe extern "C" fn reovim_unpacker_api_parse_exit(
-    parser: *mut Parser,
-    node: *mut Node,
+    _parser: *mut Parser,
+    _node: *mut Node,
     _h: *const Host,
 ) {
-    unsafe {
-        nop(parser, node);
-    }
 }
 /// # Safety
 /// Callback ABI matches Native mpack nodes.
 pub unsafe extern "C" fn reovim_unpacker_parse_nop(
-    parser: *mut Parser,
-    node: *mut Node,
+    _parser: *mut Parser,
+    _node: *mut Node,
     _h: *const Host,
 ) {
-    unsafe {
-        nop(parser, node);
+}
+
+pub use reovim_unpack_array as unpack_array;
+pub use reovim_unpack_integer as unpack_integer;
+pub use reovim_unpack_keydict as unpack_keydict;
+pub use reovim_unpack_skip as unpack_skip;
+pub use reovim_unpack_string as unpack_string;
+pub use reovim_unpacker_push_additional_data as push_additional_data;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_short_token_classifies_all_one_byte_msgpack_tags() {
+        let (kind, len, val) = decode_short_token_parts(0x00).unwrap();
+        assert_eq!((kind, len, decode_unsigned(val)), (UINT, 1, 0));
+
+        let (kind, len, val) = decode_short_token_parts(0x7f).unwrap();
+        assert_eq!((kind, len, decode_unsigned(val)), (UINT, 1, 127));
+
+        let (kind, len, _) = decode_short_token_parts(0x83).unwrap();
+        assert_eq!((kind, len), (MAP, 3));
+
+        let (kind, len, _) = decode_short_token_parts(0x95).unwrap();
+        assert_eq!((kind, len), (ARRAY, 5));
+
+        let (kind, len, _) = decode_short_token_parts(0xa7).unwrap();
+        assert_eq!((kind, len), (STR, 7));
+
+        let (kind, len, _) = decode_short_token_parts(0xc0).unwrap();
+        assert_eq!((kind, len), (NIL, 0));
+
+        let (kind, len, val) = decode_short_token_parts(0xc2).unwrap();
+        assert_eq!((kind, len, decode_boolean(val)), (BOOL, 1, false));
+
+        let (kind, len, val) = decode_short_token_parts(0xc3).unwrap();
+        assert_eq!((kind, len, decode_boolean(val)), (BOOL, 1, true));
+
+        let (kind, len, val) = decode_short_token_parts(0xff).unwrap();
+        assert_eq!((kind, len, decode_signed(val, len)), (SINT, 1, -1));
+
+        let (kind, len, val) = decode_short_token_parts(0xe0).unwrap();
+        assert_eq!((kind, len, decode_signed(val, len)), (SINT, 1, -32));
+
+        // Multi-byte / reserved tags return None for the canonical reader.
+        assert!(decode_short_token_parts(0xc1).is_none());
+        assert!(decode_short_token_parts(0xc4).is_none());
+        assert!(decode_short_token_parts(0xd9).is_none());
     }
-}
 
-pub unsafe fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
-    unsafe { reovim_unpacker_push_additional_data(ad, data, size) }
-}
-
-pub unsafe fn unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
-    unsafe { reovim_unpack_array(data, size) }
-}
-
-pub unsafe fn unpack_integer(data: *mut *const u8, size: *mut usize, result: *mut i64) -> bool {
-    unsafe { reovim_unpack_integer(data, size, result) }
-}
-
-pub unsafe fn unpack_keydict(
-    value: *mut c_void,
-    hash: Hash,
-    ad: *mut Bytes,
-    data: *mut *const u8,
-    size: *mut usize,
-    error: *mut *mut u8,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_unpack_keydict(value, hash, ad, data, size, error) }
-}
-
-pub unsafe fn unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
-    unsafe { reovim_unpack_skip(data, size) }
-}
-
-pub unsafe fn unpack_string(data: *mut *const u8, size: *mut usize) -> String {
-    unsafe { reovim_unpack_string(data, size) }
+    #[test]
+    fn decode_scalar_values_handles_widths_and_floats() {
+        assert_eq!(
+            decode_unsigned(Value {
+                low: 0x5678_9abc,
+                high: 0x0000_1234,
+            }),
+            0x0000_1234_5678_9abc
+        );
+        assert_eq!(decode_signed(Value { low: 0x80, high: 0 }, 1), -128);
+        assert_eq!(
+            decode_signed(
+                Value {
+                    low: 0x8000,
+                    high: 0
+                },
+                2
+            ),
+            -32768
+        );
+        assert_eq!(
+            decode_signed(
+                Value {
+                    low: 0xffff_ffff,
+                    high: 0xffff_ffff,
+                },
+                8
+            ),
+            -1
+        );
+        assert_eq!(
+            decode_floating(
+                Value {
+                    low: 2.5f32.to_bits(),
+                    high: 0,
+                },
+                4
+            ),
+            2.5f64
+        );
+        let f64_bits = (-3.75f64).to_bits();
+        assert_eq!(
+            decode_floating(
+                Value {
+                    low: f64_bits as u32,
+                    high: (f64_bits >> 32) as u32,
+                },
+                8
+            ),
+            -3.75f64
+        );
+    }
 }

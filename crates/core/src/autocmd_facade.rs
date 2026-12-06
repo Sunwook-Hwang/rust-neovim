@@ -54,180 +54,68 @@ pub unsafe fn apply_autocmds_group(
     }
 }
 
-pub unsafe fn block_autocmds() {
-    // SAFETY: Main thread autocmd block counter.
-    unsafe { ue::reovim_upcall_ev_ac_block_autocmds() }
-}
+pub use ue::reovim_upcall_ev_ac_block_autocmds as block_autocmds;
 
-pub unsafe fn unblock_autocmds() {
-    // SAFETY: Main thread autocmd block counter.
-    unsafe { ue::reovim_upcall_ev_ac_unblock_autocmds() }
-}
+pub use ue::reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds;
 
 pub mod commands {
     use super::ue;
 
-    pub unsafe fn init() {
-        // SAFETY: Runs once during editor startup.
-        unsafe { ue::reovim_upcall_ev_ac_autocmd_init() }
-    }
+    pub use ue::reovim_upcall_ev_ac_autocmd_init as init;
 }
 
 pub mod dispatch {
     use super::ue;
-    use core::ffi::c_void;
 
-    pub unsafe fn is_blocked() -> bool {
-        // SAFETY: Main thread autocmd block counter.
-        unsafe { ue::reovim_upcall_ev_ac_is_autocmd_blocked() }
-    }
+    pub use ue::reovim_upcall_ev_ac_is_autocmd_blocked as is_blocked;
 
     pub use is_blocked as is_autocmd_blocked;
 
-    pub unsafe fn reovim_autocmd_apply(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool {
-        // SAFETY: Caller obeys Neovim `apply_autocmds` C ABI.
-        unsafe { ue::reovim_upcall_ev_ac_apply_autocmds(event, fname, fname_io, force, buf) }
-    }
+    pub use ue::reovim_upcall_ev_ac_apply_autocmds as reovim_autocmd_apply;
 
-    pub unsafe fn reovim_autocmd_apply_exarg(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-        eap: *mut c_void,
-    ) -> bool {
-        // SAFETY: Caller obeys Neovim `apply_autocmds_exarg` C ABI.
-        unsafe {
-            ue::reovim_upcall_ev_ac_apply_autocmds_exarg(event, fname, fname_io, force, buf, eap)
-        }
-    }
+    pub use ue::reovim_upcall_ev_ac_apply_autocmds_exarg as reovim_autocmd_apply_exarg;
 
-    pub unsafe fn reovim_autocmd_apply_retval(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-        retval: *mut i32,
-    ) -> bool {
-        // SAFETY: Caller obeys Neovim `apply_autocmds_retval` C ABI.
-        unsafe {
-            ue::reovim_upcall_ev_ac_apply_autocmds_retval(
-                event, fname, fname_io, force, buf, retval,
-            )
-        }
-    }
+    pub use ue::reovim_upcall_ev_ac_apply_autocmds_retval as reovim_autocmd_apply_retval;
 
-    pub unsafe fn reovim_autocmd_do(
-        arg_start: *mut u8,
-        do_msg: bool,
-        did_something: *mut bool,
-    ) -> i32 {
-        // SAFETY: Caller obeys Neovim `do_doautocmd` C ABI.
-        unsafe { ue::reovim_upcall_ev_ac_do_doautocmd(arg_start, do_msg, did_something) }
-    }
+    pub use ue::reovim_upcall_ev_ac_do_doautocmd as reovim_autocmd_do;
 
-    pub unsafe fn reovim_autocmd_disable_event(what: *mut u8) -> *mut u8 {
-        // SAFETY: Caller obeys Neovim `au_event_disable` C ABI.
-        unsafe { ue::reovim_upcall_ev_ac_au_event_disable(what) }
-    }
+    pub use ue::reovim_upcall_ev_ac_au_event_disable as reovim_autocmd_disable_event;
 
-    pub unsafe fn reovim_autocmd_restore_event(old_ei: *mut u8) {
-        // SAFETY: Caller obeys Neovim `au_event_restore` C ABI.
-        unsafe { ue::reovim_upcall_ev_ac_au_event_restore(old_ei) }
-    }
+    pub use ue::reovim_upcall_ev_ac_au_event_restore as reovim_autocmd_restore_event;
 
-    pub unsafe fn reovim_autocmd_has_event(event: i32) -> bool {
-        // SAFETY: Caller passes valid autocmd event id.
-        unsafe { ue::reovim_upcall_ev_ac_has_event(event) }
-    }
+    pub use ue::reovim_upcall_ev_ac_has_event as reovim_autocmd_has_event;
 
-    pub unsafe fn reovim_autocmd_trigger_cursorhold() -> bool {
-        // SAFETY: Main thread CursorHold autocmd dispatch.
-        unsafe { ue::reovim_upcall_ev_ac_trigger_cursorhold() }
-    }
+    pub use ue::reovim_upcall_ev_ac_trigger_cursorhold as reovim_autocmd_trigger_cursorhold;
 
-    pub unsafe fn reovim_autocmd_block() {
-        // SAFETY: Main thread autocmd block counter.
-        unsafe { ue::reovim_upcall_ev_ac_block_autocmds() }
-    }
+    pub use ue::reovim_upcall_ev_ac_block_autocmds as reovim_autocmd_block;
 
-    pub unsafe fn reovim_autocmd_unblock() {
-        // SAFETY: Main thread autocmd block counter.
-        unsafe { ue::reovim_upcall_ev_ac_unblock_autocmds() }
-    }
+    pub use ue::reovim_upcall_ev_ac_unblock_autocmds as reovim_autocmd_unblock;
 
     pub mod direct {
         use super::ue;
 
-        pub unsafe fn has_event(event: i32) -> bool {
-            // SAFETY: Caller passes valid autocmd event id.
-            unsafe { ue::reovim_upcall_ev_ac_has_event(event) }
-        }
+        pub use ue::reovim_upcall_ev_ac_has_event as has_event;
     }
 }
 
 pub mod context {
     use super::ue;
-    use crate::value::abi_types::AutoCommandSave;
-    use core::ffi::c_void;
 
-    pub unsafe fn reovim_autocmd_prepare(aco: *mut AutoCommandSave, buf: *mut c_void) {
-        // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*`.
-        unsafe { ue::reovim_upcall_ev_ac_aucmd_prepbuf(aco, buf) }
-    }
+    pub use ue::reovim_upcall_ev_ac_aucmd_prepbuf as reovim_autocmd_prepare;
 
-    pub unsafe fn reovim_autocmd_restore(aco: *mut AutoCommandSave) {
-        // SAFETY: Caller passes valid `aco_save_T*`.
-        unsafe { ue::reovim_upcall_ev_ac_aucmd_restbuf(aco) }
-    }
+    pub use ue::reovim_upcall_ev_ac_aucmd_restbuf as reovim_autocmd_restore;
 
-    pub unsafe fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid `win_T*` or null.
-        unsafe { ue::reovim_upcall_ev_ac_is_aucmd_win(win) }
-    }
+    pub use ue::reovim_upcall_ev_ac_is_aucmd_win as reovim_autocmd_is_window;
 
-    pub unsafe fn reovim_autocmd_defer(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        group: i32,
-        buf: *mut c_void,
-        eap: *mut c_void,
-        data: *mut crate::script::api_object::ApiObject,
-    ) {
-        // SAFETY: Caller obeys Neovim `aucmd_defer` C ABI.
-        unsafe {
-            ue::reovim_upcall_ev_ac_aucmd_defer(event, fname, fname_io, group, buf, eap, data)
-        }
-    }
+    pub use ue::reovim_upcall_ev_ac_aucmd_defer as reovim_autocmd_defer;
 
-    pub unsafe fn autocmd_window_needed(buf: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid `buf_T*`.
-        unsafe { ue::reovim_upcall_ev_ac_autocmd_window_needed(buf) }
-    }
+    pub use ue::reovim_upcall_ev_ac_autocmd_window_needed as autocmd_window_needed;
 
-    pub unsafe fn aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) {
-        // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*`.
-        unsafe { ue::reovim_upcall_ev_ac_aucmd_prepbuf(aco, buf) }
-    }
+    pub use ue::reovim_upcall_ev_ac_aucmd_prepbuf as aucmd_prepbuf;
 
-    pub unsafe fn aucmd_restbuf(aco: *mut AutoCommandSave) {
-        // SAFETY: Caller passes valid `aco_save_T*`.
-        unsafe { ue::reovim_upcall_ev_ac_aucmd_restbuf(aco) }
-    }
+    pub use ue::reovim_upcall_ev_ac_aucmd_restbuf as aucmd_restbuf;
 
-    pub unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid `win_T*` or null.
-        unsafe { ue::reovim_upcall_ev_ac_is_aucmd_win(win) }
-    }
+    pub use ue::reovim_upcall_ev_ac_is_aucmd_win as is_aucmd_win;
 }
 
 pub mod groups {
@@ -235,18 +123,18 @@ pub mod groups {
     use core::ffi::c_void;
 
     pub unsafe fn reovim_autocmd_group_exists(name: *const u8, _host: *const c_void) -> bool {
-        // SAFETY: Caller passes valid NUL-terminated group name.
+        // SAFETY: Caller passes a valid NUL-terminated augroup name on the main thread.
         unsafe { ue::reovim_upcall_ev_ac_augroup_exists(name) }
     }
 
     pub unsafe fn reovim_autocmd_event_no_group(
         xp: *mut c_void,
         idx: i32,
-        win: bool,
+        include_win: bool,
         _host: *const c_void,
     ) -> *mut u8 {
-        // SAFETY: Caller obeys Neovim `get_event_name_no_group` C ABI.
-        unsafe { ue::reovim_upcall_ev_ac_get_event_name_no_group(xp, idx, win) }
+        // SAFETY: Caller passes valid `expand_T` pointer on the main thread.
+        unsafe { ue::reovim_upcall_ev_ac_get_event_name_no_group(xp, idx, include_win) }
     }
 }
 
@@ -260,7 +148,7 @@ pub mod execution {
         buf: *mut c_void,
         _host: *const c_void,
     ) -> bool {
-        // SAFETY: Caller obeys Neovim `has_autocmd` C ABI.
+        // SAFETY: Caller passes valid filename/buffer pointers on the main thread.
         unsafe { ue::reovim_upcall_ev_ac_has_autocmd(event, sfname, buf) }
     }
 }

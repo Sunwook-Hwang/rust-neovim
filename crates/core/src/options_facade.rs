@@ -31,10 +31,7 @@ pub mod host {
     pub fn file_ignore_case() -> *const i32 {
         (&raw const crate::startup::globals_retired::p_fic).cast()
     }
-    #[inline(always)]
-    pub unsafe fn completion_free_regex(prog: *mut crate::value::abi_types::Prog) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_regex_free_program(prog) }
-    }
+    pub use crate::upcalls_l3::reovim_upcall_l3_regex_free_program as completion_free_regex;
     #[inline(always)]
     pub fn empty() -> *mut u8 {
         (&raw mut crate::startup::globals_retired::empty_string_option).cast()
@@ -63,6 +60,7 @@ pub mod host {
     }
     #[inline(always)]
     pub unsafe fn cmdline_arena_free(memory: *mut c_void) {
+        // SAFETY: Caller passes an arena allocation returned by `cmdline_arena_finish`.
         unsafe { crate::allocation::reovim_arena_mem_free(memory.cast()) }
     }
     #[inline(always)]
@@ -86,6 +84,7 @@ pub mod host {
         arena: *mut c_void,
         size: usize,
     ) -> crate::script::api_object::ApiDict {
+        // SAFETY: Caller passes a valid `Arena` pointer and requested entry count.
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
                 arena.cast(),
@@ -103,10 +102,7 @@ pub mod host {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub unsafe fn fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(text, pattern) }
-    }
+    pub use crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str as fuzzy_string_match;
     #[inline(always)]
     pub unsafe fn fuzzy_string_convert(
         fuzzy: *mut crate::value::abi_types::FuzzyString,
@@ -114,6 +110,7 @@ pub mod host {
         count: i32,
         functions: bool,
     ) {
+        // SAFETY: Caller passes `count` valid `FuzzyString` entries and writable `matches`.
         unsafe {
             crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
                 fuzzy.cast(),
@@ -139,10 +136,7 @@ pub mod host {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub unsafe fn buffer_is_changed() -> bool {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed() }
-    }
+    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     #[inline(always)]
     pub fn window_border() -> *mut *mut u8 {
         (&raw mut crate::startup::globals_retired::p_winborder).cast()
@@ -160,6 +154,7 @@ pub mod host {
         arena: *mut crate::script::api_object::UiArena,
         size: usize,
     ) -> ApiArray {
+        // SAFETY: Caller passes a valid `UiArena` pointer and requested element count.
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
                 arena.cast(),
@@ -167,167 +162,58 @@ pub mod host {
             )
         }
     }
-    #[inline(always)]
-    pub unsafe fn clear_error(err: *mut ApiError) {
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
-    }
-    #[inline(always)]
-    pub unsafe fn option_api_error(err: *mut ApiError, text: *const u8) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(
-                err, text,
-            )
-        }
-    }
+    pub use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as clear_error;
 }
 
 pub unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
+    // SAFETY: Caller guarantees `object` is valid and `offset` is an in-bounds `T` field.
     unsafe { object.cast::<u8>().add(offset).cast() }
 }
 pub unsafe fn load<T: Copy>(object: *mut c_void, offset: usize) -> T {
+    // SAFETY: Caller guarantees `object` is valid and `offset` holds an initialized `T`.
     unsafe { field::<T>(object, offset).read() }
 }
 pub unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
+    // SAFETY: Caller guarantees `value` is a valid NUL-terminated string outliving `'a`.
     unsafe { CStr::from_ptr(value.cast()).to_bytes() }
 }
 
 use crate::upcalls_options as up;
 
-pub unsafe extern "C-unwind" fn copy_option_part(
-    option: *mut *mut u8,
-    buffer: *mut u8,
-    capacity: usize,
-    separators: *mut u8,
-) -> usize {
-    unsafe { up::reovim_upcall_opt_copy_option_part(option, buffer, capacity, separators) }
-}
+pub use up::reovim_upcall_opt_copy_option_part as copy_option_part;
 pub fn dump_set_option_copy_stats() {
     // SAFETY: no-argument downcall into reovim-options; only reads its own copy counters.
     unsafe { up::reovim_upcall_opt_dump_set_option_copy_stats() }
 }
-pub unsafe extern "C-unwind" fn free_option(value: *mut u8) {
-    unsafe { up::reovim_upcall_opt_free_option(value) }
-}
-pub unsafe extern "C-unwind" fn magic_isset() -> bool {
-    unsafe { up::reovim_upcall_opt_magic_isset() }
-}
-pub unsafe extern "C-unwind" fn option_variable(index: i32, flags: i32) -> *mut c_void {
-    unsafe { up::reovim_upcall_opt_option_variable(index, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_ExpandOldSetting(
-    count: *mut i32,
-    atches: *mut *mut *mut u8,
-) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_ExpandOldSetting(count, atches) }
-}
-pub unsafe extern "C-unwind" fn reovim_ExpandSettingSubtract(
-    context: *mut c_void,
-    regex: *mut c_void,
-    count: *mut i32,
-    atches: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_ExpandSettingSubtract(context, regex, count, atches) }
-}
-pub unsafe extern "C-unwind" fn reovim_ExpandStringSetting(
-    context: *mut c_void,
-    regex: *mut c_void,
-    count: *mut i32,
-    atches: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_ExpandStringSetting(context, regex, count, atches) }
-}
-pub unsafe extern "C-unwind" fn reovim_buf_copy_options(buffer: *mut c_void, flags: i32) {
-    unsafe { up::reovim_upcall_opt_reovim_buf_copy_options(buffer, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_can_bs(kind: i32) -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_can_bs(kind) }
-}
-pub unsafe extern "C-unwind" fn reovim_check_buf_options(buffer: *mut c_void) {
-    unsafe { up::reovim_upcall_opt_reovim_check_buf_options(buffer) }
-}
-pub unsafe extern "C-unwind" fn reovim_check_chars_options() -> *const u8 {
-    unsafe { up::reovim_upcall_opt_reovim_check_chars_options() }
-}
-pub unsafe extern "C-unwind" fn reovim_check_stl_option(value: *const u8) -> *const u8 {
-    unsafe { up::reovim_upcall_opt_reovim_check_stl_option(value) }
-}
-pub unsafe extern "C-unwind" fn reovim_clear_string_option(value: *mut *mut u8) {
-    unsafe { up::reovim_upcall_opt_reovim_clear_string_option(value) }
-}
-pub unsafe extern "C-unwind" fn reovim_clear_winopt(options: *mut c_void) {
-    unsafe { up::reovim_upcall_opt_reovim_clear_winopt(options) }
-}
-pub unsafe extern "C-unwind" fn reovim_copy_option_part(
-    option: *mut *mut u8,
-    buffer: *mut u8,
-    capacity: usize,
-    separators: *mut u8,
-) -> usize {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_copy_option_part(option, buffer, capacity, separators) }
-}
-pub unsafe extern "C-unwind" fn reovim_copy_winopt(from: *mut c_void, o: *mut c_void) {
-    unsafe { up::reovim_upcall_opt_reovim_copy_winopt(from, o) }
-}
-pub unsafe extern "C-unwind" fn reovim_default_fileformat() -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_default_fileformat() }
-}
-pub unsafe extern "C-unwind" fn reovim_did_set_cedit(_arguments: *mut OptionSet) -> *const u8 {
-    unsafe { up::reovim_upcall_opt_reovim_did_set_cedit(_arguments) }
-}
-pub unsafe extern "C-unwind" fn reovim_do_set(argument: *mut u8, flags: i32) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_do_set(argument, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_find_option_end(
-    argument: *const u8,
-    index: *mut i32,
-) -> *const u8 {
-    unsafe { up::reovim_upcall_opt_reovim_find_option_end(argument, index) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_all_vimoptions(
-    arena: *mut c_void,
-) -> crate::script::api_object::ApiDict {
-    unsafe { up::reovim_upcall_opt_reovim_get_all_vimoptions(arena) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_fileformat(buffer: *const c_void) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_get_fileformat(buffer) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_fileformat_force(
-    buffer: *const c_void,
-    command: *const c_void,
-) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_get_fileformat_force(buffer, command) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_findfunc() -> *mut u8 {
-    unsafe { up::reovim_upcall_opt_reovim_get_findfunc() }
-}
-pub unsafe extern "C-unwind" fn reovim_get_option_default(index: i32, flags: i32) -> OptionValue {
-    unsafe { up::reovim_upcall_opt_reovim_get_option_default(index, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_option_value(index: i32, flags: i32) -> OptionValue {
-    unsafe { up::reovim_upcall_opt_reovim_get_option_value(index, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_option_value_for(
-    index: i32,
-    flags: i32,
-    scope: i32,
-    from: *mut c_void,
-    error: *mut crate::script::api_object::ApiError,
-) -> OptionValue {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_get_option_value_for(index, flags, scope, from, error) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_scrolloff_value(window: *mut c_void) -> i64 {
-    unsafe { up::reovim_upcall_opt_reovim_get_scrolloff_value(window) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_showbreak_value(window: *mut c_void) -> *mut u8 {
-    unsafe { up::reovim_upcall_opt_reovim_get_showbreak_value(window) }
-}
-pub unsafe extern "C-unwind" fn reovim_get_tty_option(name: *const u8) -> OptionValue {
-    unsafe { up::reovim_upcall_opt_reovim_get_tty_option(name) }
-}
+pub use up::reovim_upcall_opt_free_option as free_option;
+pub use up::reovim_upcall_opt_magic_isset as magic_isset;
+pub use up::reovim_upcall_opt_option_variable as option_variable;
+pub use up::reovim_upcall_opt_reovim_ExpandOldSetting as reovim_ExpandOldSetting;
+pub use up::reovim_upcall_opt_reovim_ExpandSettingSubtract as reovim_ExpandSettingSubtract;
+pub use up::reovim_upcall_opt_reovim_ExpandStringSetting as reovim_ExpandStringSetting;
+pub use up::reovim_upcall_opt_reovim_buf_copy_options as reovim_buf_copy_options;
+pub use up::reovim_upcall_opt_reovim_can_bs as reovim_can_bs;
+pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_options;
+pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
+pub use up::reovim_upcall_opt_reovim_check_stl_option as reovim_check_stl_option;
+pub use up::reovim_upcall_opt_reovim_clear_string_option as reovim_clear_string_option;
+pub use up::reovim_upcall_opt_reovim_clear_winopt as reovim_clear_winopt;
+pub use up::reovim_upcall_opt_reovim_copy_option_part as reovim_copy_option_part;
+pub use up::reovim_upcall_opt_reovim_copy_winopt as reovim_copy_winopt;
+pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
+pub use up::reovim_upcall_opt_reovim_did_set_cedit as reovim_did_set_cedit;
+pub use up::reovim_upcall_opt_reovim_do_set as reovim_do_set;
+pub use up::reovim_upcall_opt_reovim_find_option_end as reovim_find_option_end;
+pub use up::reovim_upcall_opt_reovim_get_all_vimoptions as reovim_get_all_vimoptions;
+pub use up::reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat;
+pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force;
+pub use up::reovim_upcall_opt_reovim_get_findfunc as reovim_get_findfunc;
+pub use up::reovim_upcall_opt_reovim_get_option_default as reovim_get_option_default;
+pub use up::reovim_upcall_opt_reovim_get_option_value as reovim_get_option_value;
+pub use up::reovim_upcall_opt_reovim_get_option_value_for as reovim_get_option_value_for;
+pub use up::reovim_upcall_opt_reovim_get_scrolloff_value as reovim_get_scrolloff_value;
+pub use up::reovim_upcall_opt_reovim_get_showbreak_value as reovim_get_showbreak_value;
+pub use up::reovim_upcall_opt_reovim_get_tty_option as reovim_get_tty_option;
 pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     name: OptionString,
     flags: i32,
@@ -340,335 +226,98 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
-pub unsafe extern "C-unwind" fn reovim_get_winbuf_options(
-    buffer_options: i32,
-) -> *mut crate::value::Dict {
-    unsafe { up::reovim_upcall_opt_reovim_get_winbuf_options(buffer_options) }
-}
-pub unsafe extern "C-unwind" fn reovim_magic_isset() -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_magic_isset() }
-}
-pub unsafe extern "C-unwind" fn reovim_makefoldset(stream: *mut c_void) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_makefoldset(stream) }
-}
-pub unsafe extern "C-unwind" fn reovim_makeset(
-    stream: *mut c_void,
-    flags: i32,
-    local_only: i32,
-) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_makeset(stream, flags, local_only) }
-}
-pub unsafe extern "C-unwind" fn reovim_object_as_optval(
-    value: crate::script::api_object::ApiObject,
-    error: *mut bool,
-) -> OptionValue {
-    unsafe { up::reovim_upcall_opt_reovim_object_as_optval(value, error) }
-}
-pub unsafe extern "C-unwind" fn reovim_option_has_scope(index: i32, scope: i32) -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_option_has_scope(index, scope) }
-}
-pub unsafe extern "C-unwind" fn reovim_option_set_callback_func(
-    value: *mut u8,
-    callback: *mut crate::value::Callback,
-) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_option_set_callback_func(value, callback) }
-}
-pub unsafe extern "C-unwind" fn reovim_optval_as_object(
-    value: OptionValue,
-) -> crate::script::api_object::ApiObject {
-    unsafe { up::reovim_upcall_opt_reovim_optval_as_object(value) }
-}
-pub unsafe extern "C-unwind" fn reovim_optval_free(value: OptionValue) {
-    unsafe { up::reovim_upcall_opt_reovim_optval_free(value) }
-}
-pub unsafe extern "C-unwind" fn reovim_parse_winhl_opt(
-    value: *const u8,
-    window: *mut c_void,
-) -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_parse_winhl_opt(value, window) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_fileformat(style: i32, flags: i32) {
-    unsafe { up::reovim_upcall_opt_reovim_set_fileformat(style, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_option_direct(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-    script_id: i32,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_set_option_direct(index, value, flags, script_id) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_option_direct_for(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-    script_id: i32,
-    scope: i32,
-    from: *mut c_void,
-) {
-    // SAFETY: forwards the caller's option index, scope and host pointers unchanged to reovim-options.
-    unsafe {
-        up::reovim_upcall_opt_reovim_set_option_direct_for(
-            index, value, flags, script_id, scope, from,
-        )
-    }
-}
-pub unsafe extern "C-unwind" fn reovim_set_option_value(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-) -> *const u8 {
-    unsafe { up::reovim_upcall_opt_reovim_set_option_value(index, value, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_option_value_for(
-    name: *const u8,
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-    scope: i32,
-    from: *mut c_void,
-    error: *mut crate::script::api_object::ApiError,
-) {
-    // SAFETY: forwards the caller's value, error and host pointers unchanged to reovim-options.
-    unsafe {
-        up::reovim_upcall_opt_reovim_set_option_value_for(
-            name, index, value, flags, scope, from, error,
-        )
-    }
-}
-pub unsafe extern "C-unwind" fn reovim_set_option_value_give_err(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_set_option_value_give_err(index, value, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_option_value_handle_tty(
-    name: *const u8,
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-) -> *const u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_set_option_value_handle_tty(name, index, value, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_options_bin(old: i32, new: i32, flags: i32) {
-    unsafe { up::reovim_upcall_opt_reovim_set_options_bin(old, new, flags) }
-}
-pub unsafe extern "C-unwind" fn reovim_set_tty_option(name: *const u8, value: *mut u8) -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_set_tty_option(name, value) }
-}
-pub unsafe extern "C-unwind" fn reovim_shortmess(character: i32) -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_shortmess(character) }
-}
-pub unsafe extern "C-unwind" fn reovim_skip_to_option_part(value: *const u8) -> *mut u8 {
-    unsafe { up::reovim_upcall_opt_reovim_skip_to_option_part(value) }
-}
-pub unsafe extern "C-unwind" fn reovim_ui_refresh_options() {
-    unsafe { up::reovim_upcall_opt_reovim_ui_refresh_options() }
-}
-pub unsafe extern "C-unwind" fn reovim_valid_name(value: *const u8, allowed: *const u8) -> bool {
-    unsafe { up::reovim_upcall_opt_reovim_valid_name(value, allowed) }
-}
-pub unsafe extern "C-unwind" fn reovim_was_set_insecurely(
-    window: *mut c_void,
-    index: i32,
-    flags: i32,
-) -> i32 {
-    unsafe { up::reovim_upcall_opt_reovim_was_set_insecurely(window, index, flags) }
-}
-pub unsafe extern "C-unwind" fn set_option_value(
-    index: i32,
-    value: OptionValue,
-    flags: i32,
-) -> *const u8 {
-    unsafe { up::reovim_upcall_opt_set_option_value(index, value, flags) }
-}
-pub unsafe extern "C-unwind" fn vimrc_found(filename: *mut u8, environment: *mut u8) {
-    unsafe { up::reovim_upcall_opt_vimrc_found(filename, environment) }
-}
+pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
+pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
+pub use up::reovim_upcall_opt_reovim_makefoldset as reovim_makefoldset;
+pub use up::reovim_upcall_opt_reovim_makeset as reovim_makeset;
+pub use up::reovim_upcall_opt_reovim_object_as_optval as reovim_object_as_optval;
+pub use up::reovim_upcall_opt_reovim_option_has_scope as reovim_option_has_scope;
+pub use up::reovim_upcall_opt_reovim_option_set_callback_func as reovim_option_set_callback_func;
+pub use up::reovim_upcall_opt_reovim_optval_as_object as reovim_optval_as_object;
+pub use up::reovim_upcall_opt_reovim_optval_free as reovim_optval_free;
+pub use up::reovim_upcall_opt_reovim_parse_winhl_opt as reovim_parse_winhl_opt;
+pub use up::reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat;
+pub use up::reovim_upcall_opt_reovim_set_option_direct as reovim_set_option_direct;
+pub use up::reovim_upcall_opt_reovim_set_option_direct_for as reovim_set_option_direct_for;
+pub use up::reovim_upcall_opt_reovim_set_option_value as reovim_set_option_value;
+pub use up::reovim_upcall_opt_reovim_set_option_value_for as reovim_set_option_value_for;
+pub use up::reovim_upcall_opt_reovim_set_option_value_give_err as reovim_set_option_value_give_err;
+pub use up::reovim_upcall_opt_reovim_set_option_value_handle_tty as reovim_set_option_value_handle_tty;
+pub use up::reovim_upcall_opt_reovim_set_options_bin as reovim_set_options_bin;
+pub use up::reovim_upcall_opt_reovim_set_tty_option as reovim_set_tty_option;
+pub use up::reovim_upcall_opt_reovim_shortmess as reovim_shortmess;
+pub use up::reovim_upcall_opt_reovim_skip_to_option_part as reovim_skip_to_option_part;
+pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
+pub use up::reovim_upcall_opt_reovim_valid_name as reovim_valid_name;
+pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
+pub use up::reovim_upcall_opt_set_option_value as set_option_value;
+pub use up::reovim_upcall_opt_vimrc_found as vimrc_found;
 
 pub mod lifecycle {
     use super::*;
     pub const COMMAND_HEIGHT_INDEX: i32 = 43;
-    pub unsafe extern "C-unwind" fn reovim_check_blending(window: *mut c_void) {
-        unsafe { up::reovim_upcall_opt_lc_reovim_check_blending(window) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_get_bkc_flags(buffer: *mut c_void) -> u32 {
-        unsafe { up::reovim_upcall_opt_lc_reovim_get_bkc_flags(buffer) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_get_sidescrolloff_value(window: *mut c_void) -> i64 {
-        unsafe { up::reovim_upcall_opt_lc_reovim_get_sidescrolloff_value(window) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_get_ve_flags(window: *mut c_void) -> u32 {
-        unsafe { up::reovim_upcall_opt_lc_reovim_get_ve_flags(window) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_option_was_set(index: i32) -> bool {
-        unsafe { up::reovim_upcall_opt_lc_reovim_option_was_set(index) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_reset_option_was_set(index: i32) {
-        unsafe { up::reovim_upcall_opt_lc_reovim_reset_option_was_set(index) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_set_iminsert_global(buffer: *mut c_void) {
-        unsafe { up::reovim_upcall_opt_lc_reovim_set_iminsert_global(buffer) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_win_copy_options(from: *mut c_void, o: *mut c_void) {
-        unsafe { up::reovim_upcall_opt_lc_reovim_win_copy_options(from, o) }
-    }
-    pub unsafe extern "C-unwind" fn set_init_tablocal() {
-        unsafe { up::reovim_upcall_opt_lc_set_init_tablocal() }
-    }
+    pub use up::reovim_upcall_opt_lc_reovim_check_blending as reovim_check_blending;
+    pub use up::reovim_upcall_opt_lc_reovim_get_bkc_flags as reovim_get_bkc_flags;
+    pub use up::reovim_upcall_opt_lc_reovim_get_sidescrolloff_value as reovim_get_sidescrolloff_value;
+    pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as reovim_get_ve_flags;
+    pub use up::reovim_upcall_opt_lc_reovim_option_was_set as reovim_option_was_set;
+    pub use up::reovim_upcall_opt_lc_reovim_reset_option_was_set as reovim_reset_option_was_set;
+    pub use up::reovim_upcall_opt_lc_reovim_set_iminsert_global as reovim_set_iminsert_global;
+    pub use up::reovim_upcall_opt_lc_reovim_win_copy_options as reovim_win_copy_options;
+    pub use up::reovim_upcall_opt_lc_set_init_tablocal as set_init_tablocal;
 }
 
 pub mod lookup {
     use super::*;
     pub fn find(name: &[u8]) -> i32 {
+        // SAFETY: `name.as_ptr()` is readable for `name.len()` bytes.
         unsafe { up::reovim_upcall_opt_lk_find(name.as_ptr(), name.len()) }
     }
-    pub unsafe extern "C-unwind" fn reovim_find_option(name: *const u8) -> i32 {
-        unsafe { up::reovim_upcall_opt_lk_reovim_find_option(name) }
-    }
+    pub use up::reovim_upcall_opt_lk_reovim_find_option as reovim_find_option;
 }
 
 pub mod strings {
     use super::*;
-    pub unsafe extern "C-unwind" fn free_string_option(value: *mut u8) {
-        unsafe { up::reovim_upcall_opt_st_free_string_option(value) }
-    }
-    pub unsafe extern "C-unwind" fn reovim_free_string_option(value: *mut u8) {
-        unsafe { up::reovim_upcall_opt_st_reovim_free_string_option(value) }
-    }
+    pub use up::reovim_upcall_opt_st_free_string_option as free_string_option;
+    pub use up::reovim_upcall_opt_st_reovim_free_string_option as reovim_free_string_option;
 }
 
 pub mod option_retired {
     use super::*;
-    pub unsafe extern "C-unwind" fn c_buf_copy_options(buffer: *mut c_void, flags: i32) {
-        unsafe { up::reovim_upcall_opt_or_c_buf_copy_options(buffer, flags) }
-    }
-    pub unsafe extern "C-unwind" fn c_csh_like_shell() -> i32 {
-        unsafe { up::reovim_upcall_opt_or_c_csh_like_shell() }
-    }
-    pub unsafe extern "C-unwind" fn c_didset_window_options(
-        window: *mut c_void,
-        valid_cursor: bool,
-    ) {
-        unsafe { up::reovim_upcall_opt_or_c_didset_window_options(window, valid_cursor) }
-    }
-    pub unsafe extern "C-unwind" fn c_fish_like_shell() -> bool {
-        unsafe { up::reovim_upcall_opt_or_c_fish_like_shell() }
-    }
-    pub unsafe extern "C-unwind" fn c_free_all_options() {
-        unsafe { up::reovim_upcall_opt_or_c_free_all_options() }
-    }
-    pub unsafe extern "C-unwind" fn c_get_equalprg() -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_or_c_get_equalprg() }
-    }
-    pub unsafe extern "C-unwind" fn c_get_fileformat(buffer: *const c_void) -> i32 {
-        unsafe { up::reovim_upcall_opt_or_c_get_fileformat(buffer) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_findfunc() -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_or_c_get_findfunc() }
-    }
-    pub unsafe extern "C-unwind" fn c_get_flp_value(buffer: *mut c_void) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_or_c_get_flp_value(buffer) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_option(index: i32) -> *mut c_void {
-        unsafe { up::reovim_upcall_opt_or_c_get_option(index) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_option_sctx(index: i32) -> *mut OptionContext {
-        unsafe { up::reovim_upcall_opt_or_c_get_option_sctx(index) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_option_value(index: i32, flags: i32) -> OptionValue {
-        unsafe { up::reovim_upcall_opt_or_c_get_option_value(index, flags) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_scrolloff_value(window: *mut c_void) -> i64 {
-        unsafe { up::reovim_upcall_opt_or_c_get_scrolloff_value(window) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_showbreak_value(window: *mut c_void) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_or_c_get_showbreak_value(window) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_sidescrolloff_value(window: *mut c_void) -> i64 {
-        unsafe { up::reovim_upcall_opt_or_c_get_sidescrolloff_value(window) }
-    }
-    pub unsafe extern "C-unwind" fn c_get_ve_flags(window: *mut c_void) -> u32 {
-        unsafe { up::reovim_upcall_opt_or_c_get_ve_flags(window) }
-    }
-    pub unsafe extern "C-unwind" fn c_is_option_hidden(index: i32) -> bool {
-        unsafe { up::reovim_upcall_opt_or_c_is_option_hidden(index) }
-    }
-    pub unsafe extern "C-unwind" fn c_is_tty_option(name: *const u8) -> bool {
-        unsafe { up::reovim_upcall_opt_or_c_is_tty_option(name) }
-    }
-    pub unsafe extern "C-unwind" fn c_option_has_type(index: i32, kind: i32) -> bool {
-        unsafe { up::reovim_upcall_opt_or_c_option_has_type(index, kind) }
-    }
-    pub unsafe extern "C-unwind" fn c_option_set_callback_func(
-        value: *mut u8,
-        callback: *mut crate::value::Callback,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_or_c_option_set_callback_func(value, callback) }
-    }
-    pub unsafe extern "C-unwind" fn c_optval_free(value: OptionValue) {
-        unsafe { up::reovim_upcall_opt_or_c_optval_free(value) }
-    }
-    pub unsafe extern "C-unwind" fn c_reset_modifiable() {
-        unsafe { up::reovim_upcall_opt_or_c_reset_modifiable() }
-    }
-    pub unsafe extern "C-unwind" fn c_set_fileformat(style: i32, flags: i32) {
-        unsafe { up::reovim_upcall_opt_or_c_set_fileformat(style, flags) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_helplang_default(language: *const u8) {
-        unsafe { up::reovim_upcall_opt_or_c_set_helplang_default(language) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_init_1(clean: bool) {
-        unsafe { up::reovim_upcall_opt_or_c_set_init_1(clean) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_init_2(headless: bool) {
-        unsafe { up::reovim_upcall_opt_or_c_set_init_2(headless) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_init_3() {
-        unsafe { up::reovim_upcall_opt_or_c_set_init_3() }
-    }
-    pub unsafe extern "C-unwind" fn c_set_option_direct(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-        script_id: i32,
-    ) {
-        unsafe { up::reovim_upcall_opt_or_c_set_option_direct(index, value, flags, script_id) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_option_value(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    ) -> *const u8 {
-        unsafe { up::reovim_upcall_opt_or_c_set_option_value(index, value, flags) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_option_value_give_err(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    ) {
-        unsafe { up::reovim_upcall_opt_or_c_set_option_value_give_err(index, value, flags) }
-    }
-    pub unsafe extern "C-unwind" fn c_set_options_bin(old: i32, new: i32, flags: i32) {
-        unsafe { up::reovim_upcall_opt_or_c_set_options_bin(old, new, flags) }
-    }
-    pub unsafe extern "C-unwind" fn c_shortmess(character: i32) -> bool {
-        unsafe { up::reovim_upcall_opt_or_c_shortmess(character) }
-    }
-    pub unsafe extern "C-unwind" fn c_skip_to_option_part(value: *const u8) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_or_c_skip_to_option_part(value) }
-    }
-    pub unsafe extern "C-unwind" fn c_was_set_insecurely(
-        window: *mut c_void,
-        index: i32,
-        flags: i32,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_or_c_was_set_insecurely(window, index, flags) }
-    }
+    pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
+    pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
+    pub use up::reovim_upcall_opt_or_c_didset_window_options as c_didset_window_options;
+    pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
+    pub use up::reovim_upcall_opt_or_c_free_all_options as c_free_all_options;
+    pub use up::reovim_upcall_opt_or_c_get_equalprg as c_get_equalprg;
+    pub use up::reovim_upcall_opt_or_c_get_fileformat as c_get_fileformat;
+    pub use up::reovim_upcall_opt_or_c_get_findfunc as c_get_findfunc;
+    pub use up::reovim_upcall_opt_or_c_get_flp_value as c_get_flp_value;
+    pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
+    pub use up::reovim_upcall_opt_or_c_get_option_sctx as c_get_option_sctx;
+    pub use up::reovim_upcall_opt_or_c_get_option_value as c_get_option_value;
+    pub use up::reovim_upcall_opt_or_c_get_scrolloff_value as c_get_scrolloff_value;
+    pub use up::reovim_upcall_opt_or_c_get_showbreak_value as c_get_showbreak_value;
+    pub use up::reovim_upcall_opt_or_c_get_sidescrolloff_value as c_get_sidescrolloff_value;
+    pub use up::reovim_upcall_opt_or_c_get_ve_flags as c_get_ve_flags;
+    pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
+    pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;
+    pub use up::reovim_upcall_opt_or_c_option_has_type as c_option_has_type;
+    pub use up::reovim_upcall_opt_or_c_option_set_callback_func as c_option_set_callback_func;
+    pub use up::reovim_upcall_opt_or_c_optval_free as c_optval_free;
+    pub use up::reovim_upcall_opt_or_c_reset_modifiable as c_reset_modifiable;
+    pub use up::reovim_upcall_opt_or_c_set_fileformat as c_set_fileformat;
+    pub use up::reovim_upcall_opt_or_c_set_helplang_default as c_set_helplang_default;
+    pub use up::reovim_upcall_opt_or_c_set_init_1 as c_set_init_1;
+    pub use up::reovim_upcall_opt_or_c_set_init_2 as c_set_init_2;
+    pub use up::reovim_upcall_opt_or_c_set_init_3 as c_set_init_3;
+    pub use up::reovim_upcall_opt_or_c_set_option_direct as c_set_option_direct;
+    pub use up::reovim_upcall_opt_or_c_set_option_value as c_set_option_value;
+    pub use up::reovim_upcall_opt_or_c_set_option_value_give_err as c_set_option_value_give_err;
+    pub use up::reovim_upcall_opt_or_c_set_options_bin as c_set_options_bin;
+    pub use up::reovim_upcall_opt_or_c_shortmess as c_shortmess;
+    pub use up::reovim_upcall_opt_or_c_skip_to_option_part as c_skip_to_option_part;
+    pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
 }
 
 pub mod retired {
@@ -691,248 +340,65 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show,
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
-    pub unsafe extern "C-unwind" fn aborting() -> bool {
-        unsafe { up::reovim_upcall_opt_ret_aborting() }
-    }
-    pub unsafe extern "C-unwind" fn backslash_halve_save(a0: *const u8) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_ret_backslash_halve_save(a0) }
-    }
-    pub unsafe extern "C-unwind" fn call_func_retlist(
-        a0: *const u8,
-        a1: i32,
-        a2: *mut crate::value::Value,
-    ) -> *mut c_void {
-        unsafe { up::reovim_upcall_opt_ret_call_func_retlist(a0, a1, a2) }
-    }
-    pub unsafe extern "C-unwind" fn call_func_retstr(
-        a0: *const u8,
-        a1: i32,
-        a2: *mut crate::value::Value,
-    ) -> *mut c_void {
-        unsafe { up::reovim_upcall_opt_ret_call_func_retstr(a0, a1, a2) }
-    }
-    pub unsafe extern "C-unwind" fn cmdline_clipboard_provider() -> bool {
-        unsafe { up::reovim_upcall_opt_ret_cmdline_clipboard_provider() }
-    }
-    pub unsafe extern "C-unwind" fn cmdline_color_error(
-        kind: i32,
-        index: i32,
-        start: i64,
-        end: i64,
-        previous: i64,
-        length: i32,
-        essage: *const u8,
-    ) {
-        // SAFETY: forwards the caller's message pointer and offsets unchanged to reovim-options.
-        unsafe {
-            up::reovim_upcall_opt_ret_cmdline_color_error(
-                kind, index, start, end, previous, length, essage,
-            )
-        }
-    }
-    pub unsafe extern "C-unwind" fn cmdline_error_beep() {
-        unsafe { up::reovim_upcall_opt_ret_cmdline_error_beep() }
-    }
-    pub unsafe extern "C-unwind" fn cmdline_expression_parser_init(
-        state: *mut c_void,
-        cookie: *mut c_void,
-        colors: *mut c_void,
-    ) {
-        unsafe { up::reovim_upcall_opt_ret_cmdline_expression_parser_init(state, cookie, colors) }
-    }
-    pub unsafe extern "C-unwind" fn cmdline_external_ui() -> bool {
-        unsafe { up::reovim_upcall_opt_ret_cmdline_external_ui() }
-    }
-    pub unsafe extern "C-unwind" fn cmdline_ui_position(position: i32, level: i32) {
-        unsafe { up::reovim_upcall_opt_ret_cmdline_ui_position(position, level) }
-    }
-    pub unsafe extern "C-unwind" fn completion_beep() {
-        unsafe { up::reovim_upcall_opt_ret_completion_beep() }
-    }
-    pub unsafe extern "C-unwind" fn completion_external_wildmenu() -> bool {
-        unsafe { up::reovim_upcall_opt_ret_completion_external_wildmenu() }
-    }
-    pub unsafe extern "C-unwind" fn completion_lua_names(
-        kind: i32,
-        line: *const u8,
-        error: *mut ApiError,
-    ) -> ApiObject {
-        unsafe { up::reovim_upcall_opt_ret_completion_lua_names(kind, line, error) }
-    }
-    pub unsafe extern "C-unwind" fn completion_no_match(pattern: *const u8) {
-        unsafe { up::reovim_upcall_opt_ret_completion_no_match(pattern) }
-    }
-    pub unsafe extern "C-unwind" fn completion_type_error(kind: *const u8) {
-        unsafe { up::reovim_upcall_opt_ret_completion_type_error(kind) }
-    }
-    pub unsafe extern "C-unwind" fn error_message(essage: *const u8) {
-        unsafe { up::reovim_upcall_opt_ret_error_message(essage) }
-    }
-    pub unsafe extern "C-unwind" fn excmd_get_argt(a0: i32) -> u32 {
-        unsafe { up::reovim_upcall_opt_ret_excmd_get_argt(a0) }
-    }
-    pub unsafe extern "C-unwind" fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_excmd_get_cmdidx(a0, a1) }
-    }
-    pub unsafe extern "C-unwind" fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_execute_cmd(a0, a1, a2) }
-    }
-    pub unsafe extern "C-unwind" fn expand_argopt(
-        a0: *mut u8,
-        a1: *mut c_void,
-        a2: *mut crate::value::abi_types::Match,
-        a3: *mut *mut *mut u8,
-        a4: *mut i32,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_expand_argopt(a0, a1, a2, a3, a4) }
-    }
-    pub unsafe extern "C-unwind" fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_ret_expand_env_save_opt(a0, a1) }
-    }
-    pub unsafe extern "C-unwind" fn expand_environment(
-        source: *const u8,
-        out: *mut u8,
-        capacity: usize,
-        escape: bool,
-        one: bool,
-        start: *const u8,
-    ) {
-        unsafe {
-            up::reovim_upcall_opt_ret_expand_environment(source, out, capacity, escape, one, start)
-        }
-    }
-    pub unsafe extern "C-unwind" fn expand_findfunc(
-        a0: *mut u8,
-        a1: *mut *mut *mut u8,
-        a2: *mut i32,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_expand_findfunc(a0, a1, a2) }
-    }
-    pub unsafe extern "C-unwind" fn expand_tags(
-        a0: bool,
-        a1: *mut u8,
-        a2: *mut i32,
-        a3: *mut *mut *mut u8,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_expand_tags(a0, a1, a2, a3) }
-    }
-    pub unsafe extern "C-unwind" fn expand_wildcards(
-        a0: i32,
-        a1: *mut *mut u8,
-        a2: *mut i32,
-        a3: *mut *mut *mut u8,
-        a4: i32,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_expand_wildcards(a0, a1, a2, a3, a4) }
-    }
-    pub unsafe extern "C-unwind" fn expand_wildcards_eval(
-        a0: *mut *mut u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: i32,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_expand_wildcards_eval(a0, a1, a2, a3) }
-    }
-    pub unsafe extern "C-unwind" fn find_help_tags(
-        a0: *const u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: bool,
-    ) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_find_help_tags(a0, a1, a2, a3) }
-    }
-    pub unsafe extern "C-unwind" fn get_echo_hl_id() -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_get_echo_hl_id() }
-    }
+    pub use up::reovim_upcall_opt_ret_aborting as aborting;
+    pub use up::reovim_upcall_opt_ret_backslash_halve_save as backslash_halve_save;
+    pub use up::reovim_upcall_opt_ret_call_func_retlist as call_func_retlist;
+    pub use up::reovim_upcall_opt_ret_call_func_retstr as call_func_retstr;
+    pub use up::reovim_upcall_opt_ret_cmdline_clipboard_provider as cmdline_clipboard_provider;
+    pub use up::reovim_upcall_opt_ret_cmdline_color_error as cmdline_color_error;
+    pub use up::reovim_upcall_opt_ret_cmdline_error_beep as cmdline_error_beep;
+    pub use up::reovim_upcall_opt_ret_cmdline_expression_parser_init as cmdline_expression_parser_init;
+    pub use up::reovim_upcall_opt_ret_cmdline_external_ui as cmdline_external_ui;
+    pub use up::reovim_upcall_opt_ret_cmdline_ui_position as cmdline_ui_position;
+    pub use up::reovim_upcall_opt_ret_completion_beep as completion_beep;
+    pub use up::reovim_upcall_opt_ret_completion_external_wildmenu as completion_external_wildmenu;
+    pub use up::reovim_upcall_opt_ret_completion_lua_names as completion_lua_names;
+    pub use up::reovim_upcall_opt_ret_completion_no_match as completion_no_match;
+    pub use up::reovim_upcall_opt_ret_completion_type_error as completion_type_error;
+    pub use up::reovim_upcall_opt_ret_error_message as error_message;
+    pub use up::reovim_upcall_opt_ret_excmd_get_argt as excmd_get_argt;
+    pub use up::reovim_upcall_opt_ret_excmd_get_cmdidx as excmd_get_cmdidx;
+    pub use up::reovim_upcall_opt_ret_execute_cmd as execute_cmd;
+    pub use up::reovim_upcall_opt_ret_expand_argopt as expand_argopt;
+    pub use up::reovim_upcall_opt_ret_expand_env_save_opt as expand_env_save_opt;
+    pub use up::reovim_upcall_opt_ret_expand_environment as expand_environment;
+    pub use up::reovim_upcall_opt_ret_expand_findfunc as expand_findfunc;
+    pub use up::reovim_upcall_opt_ret_expand_tags as expand_tags;
+    pub use up::reovim_upcall_opt_ret_expand_wildcards as expand_wildcards;
+    pub use up::reovim_upcall_opt_ret_expand_wildcards_eval as expand_wildcards_eval;
+    pub use up::reovim_upcall_opt_ret_find_help_tags as find_help_tags;
+    pub use up::reovim_upcall_opt_ret_get_echo_hl_id as get_echo_hl_id;
     pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
+        // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
         unsafe { up::reovim_upcall_opt_ret_get_fileformat_name(context, index) }
     }
-    pub unsafe extern "C-unwind" fn init_window_config(config: *mut c_void) {
-        unsafe { up::reovim_upcall_opt_ret_init_window_config(config) }
-    }
-    pub unsafe extern "C-unwind" fn last_search_pattern() -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_ret_last_search_pattern() }
-    }
-    pub unsafe extern "C-unwind" fn last_search_pattern_len() -> usize {
-        unsafe { up::reovim_upcall_opt_ret_last_search_pattern_len() }
-    }
-    pub unsafe extern "C-unwind" fn last_set_msg(a0: OptionContext) {
-        unsafe { up::reovim_upcall_opt_ret_last_set_msg(a0) }
-    }
-    pub unsafe extern "C-unwind" fn match_user(a0: *mut u8) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_match_user(a0) }
-    }
-    pub unsafe extern "C-unwind" fn ptr2cells(a0: *const u8) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_ptr2cells(a0) }
-    }
-    pub unsafe extern "C-unwind" fn pum_display(
-        a0: *mut PopupItem,
-        a1: i32,
-        a2: i32,
-        a3: bool,
-        a4: i32,
-    ) {
-        unsafe { up::reovim_upcall_opt_ret_pum_display(a0, a1, a2, a3, a4) }
-    }
+    pub use up::reovim_upcall_opt_ret_init_window_config as init_window_config;
+    pub use up::reovim_upcall_opt_ret_last_search_pattern as last_search_pattern;
+    pub use up::reovim_upcall_opt_ret_last_search_pattern_len as last_search_pattern_len;
+    pub use up::reovim_upcall_opt_ret_last_set_msg as last_set_msg;
+    pub use up::reovim_upcall_opt_ret_match_user as match_user;
+    pub use up::reovim_upcall_opt_ret_ptr2cells as ptr2cells;
+    pub use up::reovim_upcall_opt_ret_pum_display as pum_display;
     pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
+        // SAFETY: Caller passes a valid NUL-terminated string pointer.
         unsafe { up::reovim_upcall_opt_ret_rem_backslash(a0) }
     }
-    pub unsafe extern "C-unwind" fn sb_text_start_cmdline() {
-        unsafe { up::reovim_upcall_opt_ret_sb_text_start_cmdline() }
-    }
-    pub unsafe extern "C-unwind" fn set_context_for_expression(
-        a0: *mut c_void,
-        a1: *const u8,
-        a2: i32,
-    ) {
-        unsafe { up::reovim_upcall_opt_ret_set_context_for_expression(a0, a1, a2) }
-    }
-    pub unsafe extern "C-unwind" fn set_context_in_autocmd(
-        a0: *mut c_void,
-        a1: *mut u8,
-        a2: bool,
-    ) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_ret_set_context_in_autocmd(a0, a1, a2) }
-    }
-    pub unsafe extern "C-unwind" fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_ret_skip_cmd_arg(a0, a1) }
-    }
-    pub unsafe extern "C-unwind" fn transchar(a0: i32) -> *mut u8 {
-        unsafe { up::reovim_upcall_opt_ret_transchar(a0) }
-    }
-    pub unsafe extern "C-unwind" fn translate(ext: *const u8) -> *const u8 {
-        unsafe { up::reovim_upcall_opt_ret_translate(ext) }
-    }
-    pub unsafe extern "C-unwind" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
-        unsafe { up::reovim_upcall_opt_ret_u_undo_and_forget(a0, a1) }
-    }
-    pub unsafe extern "C-unwind" fn undo_cmdmod(a0: *mut c_void) {
-        unsafe { up::reovim_upcall_opt_ret_undo_cmdmod(a0) }
-    }
-    pub unsafe extern "C-unwind" fn vim_isprintc(a0: i32) -> bool {
-        unsafe { up::reovim_upcall_opt_ret_vim_isprintc(a0) }
-    }
-    pub unsafe extern "C-unwind" fn vim_iswordc(a0: i32) -> bool {
-        unsafe { up::reovim_upcall_opt_ret_vim_iswordc(a0) }
-    }
-    pub unsafe extern "C-unwind" fn vim_strsize(a0: *const u8) -> i32 {
-        unsafe { up::reovim_upcall_opt_ret_vim_strsize(a0) }
-    }
-    pub unsafe extern "C-unwind" fn viml_parser_destroy(a0: *mut c_void) {
-        unsafe { up::reovim_upcall_opt_ret_viml_parser_destroy(a0) }
-    }
-    pub unsafe extern "C-unwind" fn viml_pexpr_free_ast(
-        a0: crate::value::abi_types::CommandExprAst,
-    ) {
-        unsafe { up::reovim_upcall_opt_ret_viml_pexpr_free_ast(a0) }
-    }
-    pub unsafe extern "C-unwind" fn viml_pexpr_parse(
-        a0: *mut c_void,
-        a1: i32,
-    ) -> crate::value::abi_types::CommandExprAst {
-        unsafe { up::reovim_upcall_opt_ret_viml_pexpr_parse(a0, a1) }
-    }
+    pub use up::reovim_upcall_opt_ret_sb_text_start_cmdline as sb_text_start_cmdline;
+    pub use up::reovim_upcall_opt_ret_set_context_for_expression as set_context_for_expression;
+    pub use up::reovim_upcall_opt_ret_set_context_in_autocmd as set_context_in_autocmd;
+    pub use up::reovim_upcall_opt_ret_skip_cmd_arg as skip_cmd_arg;
+    pub use up::reovim_upcall_opt_ret_transchar as transchar;
+    pub use up::reovim_upcall_opt_ret_translate as translate;
+    pub use up::reovim_upcall_opt_ret_u_undo_and_forget as u_undo_and_forget;
+    pub use up::reovim_upcall_opt_ret_undo_cmdmod as undo_cmdmod;
+    pub use up::reovim_upcall_opt_ret_vim_isprintc as vim_isprintc;
+    pub use up::reovim_upcall_opt_ret_vim_iswordc as vim_iswordc;
+    pub use up::reovim_upcall_opt_ret_vim_strsize as vim_strsize;
+    pub use up::reovim_upcall_opt_ret_viml_parser_destroy as viml_parser_destroy;
+    pub use up::reovim_upcall_opt_ret_viml_pexpr_free_ast as viml_pexpr_free_ast;
+    pub use up::reovim_upcall_opt_ret_viml_pexpr_parse as viml_pexpr_parse;
     pub unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
+        // SAFETY: Allocates `a0` bytes via the editor allocator.
         unsafe { up::reovim_upcall_opt_ret_xmalloc(a0) }
     }
 }
