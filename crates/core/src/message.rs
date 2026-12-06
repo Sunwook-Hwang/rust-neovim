@@ -513,20 +513,43 @@ unsafe fn special_arena(
         output
     }
 }
-unsafe fn special_buffer(mut text: *const u8, mut output: *mut u8, mut length: usize) {
+/// Pure Safe Rust bounded writer for translated special-key fragments into `out`.
+/// Always NUL-terminates when `out` is non-empty; returns bytes written excluding NUL.
+fn copy_special_parts_into<'a>(
+    out: &mut [u8],
+    mut next_part: impl FnMut() -> Option<&'a [u8]>,
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut written = 0usize;
+    while let Some(part) = next_part() {
+        if out.len() - written <= part.len() {
+            break;
+        }
+        out[written..written + part.len()].copy_from_slice(part);
+        written += part.len();
+    }
+    out[written] = 0;
+    written
+}
+
+unsafe fn special_buffer(mut text: *const u8, output: *mut u8, length: usize) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        while *text != 0 {
-            let part = special_text(&mut text, false, false);
-            let size = crate::garray::string_len(part);
-            if length <= size {
-                break;
-            }
-            ptr::copy_nonoverlapping(part, output, size);
-            output = output.add(size);
-            length -= size;
+        if length == 0 {
+            return;
         }
-        *output = 0;
+        let out = core::slice::from_raw_parts_mut(output, length);
+        let _ = copy_special_parts_into(out, || {
+            if *text == 0 {
+                None
+            } else {
+                let part = special_text(&mut text, false, false);
+                let size = crate::garray::string_len(part);
+                Some(core::slice::from_raw_parts(part, size))
+            }
+        });
     }
 }
 export!(reovim_str2special,(cursor:*mut *const u8,spaces:bool,less:bool)->*const u8, {special_text(cursor,spaces,less)});
@@ -747,24 +770,32 @@ unsafe fn put_character(code: i32, highlight: i32) {
         puts(buffer.as_ptr(), highlight, false);
     }
 }
+/// Pure Safe Rust decimal `i32` formatter into a 20-byte NUL-terminated buffer.
+/// Returns the starting index of the formatted string within `buffer`.
+fn format_i32_cstr(number: i32, buffer: &mut [u8; 20]) -> usize {
+    buffer[19] = 0;
+    let mut index = 19;
+    let mut value = number.unsigned_abs();
+    loop {
+        index -= 1;
+        buffer[index] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if number < 0 {
+        index -= 1;
+        buffer[index] = b'-';
+    }
+    index
+}
+
 unsafe fn out_number(number: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut buffer = [0u8; 20];
-        let mut index = 19;
-        let mut value = number.unsigned_abs();
-        loop {
-            index -= 1;
-            buffer[index] = b'0' + (value % 10) as u8;
-            value /= 10;
-            if value == 0 {
-                break;
-            }
-        }
-        if number < 0 {
-            index -= 1;
-            buffer[index] = b'-';
-        }
+        let index = format_i32_cstr(number, &mut buffer);
         puts(buffer.as_ptr().add(index), 0, false);
     }
 }
@@ -830,7 +861,7 @@ export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*co
 export!(reovim_msg_outtrans_special,(text:*const u8,spaces:bool,maximum:i32)->i32, {out_special(text,spaces,maximum)});
 export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(), {out_long(text,highlight)});
 
-unsafe fn empty_array() -> crate::script::api_object::ApiArray {
+fn empty_array() -> crate::script::api_object::ApiArray {
     crate::script::api_object::ApiArray {
         size: 0,
         capacity: 0,
@@ -859,7 +890,7 @@ unsafe fn array_push(
         (*array).size += 1;
     }
 }
-unsafe fn integer(value: i64) -> crate::script::api_object::ApiObject {
+fn integer(value: i64) -> crate::script::api_object::ApiObject {
     crate::script::api_object::ApiObject {
         kind: 2,
         data: crate::script::api_object::ApiData { integer: value },
@@ -5213,5 +5244,25 @@ mod tests {
             0
         );
         assert_eq!(&short, b"abc");
+    }
+
+    #[test]
+    fn format_i32_cstr_and_copy_special_parts_into_work() {
+        let mut buf = [0xffu8; 20];
+        let idx = super::format_i32_cstr(0, &mut buf);
+        assert_eq!(&buf[idx..], b"0\0");
+        let idx = super::format_i32_cstr(-42, &mut buf);
+        assert_eq!(&buf[idx..], b"-42\0");
+        let idx = super::format_i32_cstr(i32::MIN, &mut buf);
+        assert_eq!(&buf[idx..], b"-2147483648\0");
+
+        let parts: [&[u8]; 3] = [b"<CR>", b"abc", b"<Esc>"];
+        let mut iter = parts.into_iter();
+        let mut out = [0xffu8; 10];
+        let n = super::copy_special_parts_into(&mut out, || iter.next());
+        assert_eq!(&out[..n + 1], b"<CR>abc\0");
+
+        assert_eq!(super::empty_array().size, 0);
+        assert_eq!(super::integer(7).kind, 2);
     }
 }
