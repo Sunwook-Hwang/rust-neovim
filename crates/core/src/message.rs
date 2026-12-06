@@ -3598,37 +3598,60 @@ unsafe fn copy_character(text: *const u8, output: *mut u8, lower: bool) -> i32 {
         }
     }
 }
+/// Pure Safe Rust measurement of `:confirm` dialog button and hotkey buffer sizes,
+/// recording which button slots (up to 30) declare an explicit `&` hotkey.
+fn measure_dialog_buttons(
+    buttons: &[u8],
+    hotkeys: &mut [bool; 30],
+    mb_maxbytes: usize,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> (usize, usize) {
+    let mut hotkey_length = mb_maxbytes;
+    hotkeys[0] = false;
+    let mut button_length = 0usize;
+    let mut index = 0usize;
+    let mut pos = 0usize;
+    while pos < buttons.len() {
+        if buttons[pos] == b'\n' {
+            button_length += 3;
+            hotkey_length += mb_maxbytes;
+            if index < 29 {
+                index += 1;
+                hotkeys[index] = false;
+            }
+        } else if buttons[pos] == b'&' {
+            pos += 1;
+            button_length += 1;
+            if index < 29 {
+                hotkeys[index] = true;
+            }
+            if pos >= buttons.len() {
+                break;
+            }
+        }
+        let step = char_len(&buttons[pos..]).clamp(1, buttons.len() - pos);
+        pos += step;
+    }
+    button_length += buttons.len() + 3;
+    hotkey_length += 1;
+    if !hotkeys[0] {
+        button_length += 2;
+    }
+    (button_length, hotkey_length)
+}
+
 unsafe fn dialog_alloc(text: *const u8, buttons: *const u8, hotkeys: *mut bool) -> *mut u8 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        let mut hotkey_length = retired::MB_MAXBYTES;
-        *hotkeys = false;
-        let mut button_length = 0;
-        let mut index = 0;
-        let mut cursor = buttons;
-        while *cursor != 0 {
-            if *cursor == 10 {
-                button_length += 3;
-                hotkey_length += retired::MB_MAXBYTES;
-                if index < 29 {
-                    index += 1;
-                    *hotkeys.add(index) = false;
-                }
-            } else if *cursor == b'&' {
-                cursor = cursor.add(1);
-                button_length += 1;
-                if index < 29 {
-                    *hotkeys.add(index) = true;
-                }
-            }
-            cursor = cursor.add(crate::utf8::reovim_utf_ptr2len(cursor) as usize);
-        }
+        let buttons_bytes = core::ffi::CStr::from_ptr(buttons.cast()).to_bytes();
+        let hotkeys_arr = &mut *hotkeys.cast::<[bool; 30]>();
+        let (button_length, hotkey_length) = measure_dialog_buttons(
+            buttons_bytes,
+            hotkeys_arr,
+            retired::MB_MAXBYTES as usize,
+            |s| crate::utf8::reovim_utf_ptr2len(s.as_ptr()) as usize,
+        );
         let text_length = crate::garray::string_len(text) + 3;
-        button_length += crate::garray::string_len(buttons) + 3;
-        hotkey_length += 1;
-        if !*hotkeys {
-            button_length += 2;
-        }
         *host::confirm_text() = reovim_base::allocation::ops::malloc(text_length).cast();
         snprintf(
             *host::confirm_text(),
@@ -3642,7 +3665,7 @@ unsafe fn dialog_alloc(text: *const u8, buttons: *const u8, hotkeys: *mut bool) 
         );
         reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
         *host::confirm_buttons() = reovim_base::allocation::ops::malloc(button_length).cast();
-        reovim_base::allocation::ops::malloc(hotkey_length as usize).cast()
+        reovim_base::allocation::ops::malloc(hotkey_length).cast()
     }
 }
 unsafe fn confirm_hotkeys(
@@ -3757,16 +3780,13 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
                 break;
             }
             let code = crate::value::mbyte::reovim_mb_tolower(code);
-            let mut selected = 1;
-            let mut index = 0;
-            while *hotkeys.add(index) != 0 {
-                if crate::utf8::reovim_utf_ptr2char(hotkeys.add(index)) == code {
-                    break;
-                }
-                index += cluster(hotkeys.add(index), 0, false) as usize;
-                selected += 1;
-            }
-            if *hotkeys.add(index) != 0 {
+            let hotkeys_bytes = core::ffi::CStr::from_ptr(hotkeys.cast()).to_bytes();
+            if let Some(selected) = find_dialog_hotkey(
+                hotkeys_bytes,
+                code,
+                |s| crate::utf8::reovim_utf_ptr2char(s.as_ptr()),
+                |s| cluster(s.as_ptr(), 0, false) as usize,
+            ) {
                 result = selected;
                 break;
             }
@@ -4722,6 +4742,26 @@ pub fn format_into_stack_buf<const N: usize>(
 // - 1 host table: `reovim_message_core_host` (move to `message/retired.rs` on C removal).
 // - 2 internal helpers (`reovim_semsgv`, `reovim_message_format`): drop with `message.c`.
 
+/// Pure Safe Rust 1-based hotkey lookup in a `:confirm` dialog hotkey string.
+fn find_dialog_hotkey(
+    hotkeys: &[u8],
+    target: i32,
+    read_char: impl Fn(&[u8]) -> i32,
+    step: impl Fn(&[u8]) -> usize,
+) -> Option<i32> {
+    let mut selected = 1i32;
+    let mut index = 0usize;
+    while index < hotkeys.len() {
+        let rest = &hotkeys[index..];
+        if read_char(rest) == target {
+            return Some(selected);
+        }
+        index += step(rest).clamp(1, rest.len());
+        selected += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5264,5 +5304,38 @@ mod tests {
 
         assert_eq!(super::empty_array().size, 0);
         assert_eq!(super::integer(7).kind, 2);
+    }
+
+    #[test]
+    fn dialog_button_measurement_and_hotkey_lookup_work() {
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let utf8_char = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or_else(|| i32::from(s[0]), |c| c as i32)
+        };
+        let mut hotkeys = [false; 30];
+        let (btn_len, hk_len) =
+            super::measure_dialog_buttons(b"&Yes\n&No\nCancel", &mut hotkeys, 6, utf8_len);
+        assert!(hotkeys[0]);
+        assert!(hotkeys[1]);
+        assert!(!hotkeys[2]);
+        assert_eq!(hk_len, 19);
+        assert_eq!(btn_len, b"&Yes\n&No\nCancel".len() + 3 + 6 + 2);
+
+        assert_eq!(
+            super::find_dialog_hotkey(b"ync", i32::from(b'n'), utf8_char, utf8_len),
+            Some(2)
+        );
+        assert_eq!(
+            super::find_dialog_hotkey(b"ync", i32::from(b'x'), utf8_char, utf8_len),
+            None
+        );
     }
 }
