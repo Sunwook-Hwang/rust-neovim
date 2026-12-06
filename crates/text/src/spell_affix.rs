@@ -537,6 +537,7 @@ pub fn has_non_ascii_byte(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b >= 128)
 }
 pub unsafe fn non_ascii(s: *const u8) -> bool {
+    // SAFETY: Caller passes either null or a valid NUL-terminated string pointer.
     unsafe { !s.is_null() && has_non_ascii_byte(CStr::from_ptr(s.cast()).to_bytes()) }
 }
 unsafe fn is_rule(items: *const *mut u8, itemcnt: i32, name: *const u8, mincount: i32) -> bool {
