@@ -73,14 +73,7 @@ unsafe fn len(s: *const u8) -> i32 {
 }
 unsafe fn in_str(s: *const u8, byte: i32) -> bool {
     unsafe {
-        let mut p = s;
-        while *p != 0 {
-            if i32::from(*p) == byte {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
+        crate::spell_characters::byte_in_cstr_bytes(CStr::from_ptr(s.cast()).to_bytes(), byte)
     }
 }
 /// Whether a word with compound flag `flag` can follow the compound words so far.
@@ -183,33 +176,36 @@ pub unsafe fn badword_captype(word: *const u8, end: *const u8) -> i32 {
         flags
     }
 }
+/// Pure Safe Rust decoder for suggestion-table word offsets (exact inverse of
+/// `spell_sugtable::encode_sug_offset`). Returns `(decoded_offset, bytes_consumed)`.
+pub fn decode_sug_offset(bytes: &[u8]) -> Option<(i32, usize)> {
+    let c = i32::from(*bytes.first()?);
+    if c & 0x80 == 0x00 {
+        Some((c - 1, 1))
+    } else if c & 0xc0 == 0x80 {
+        let b1 = i32::from(*bytes.get(1)?);
+        Some((((c & 0x3f) - 1) * 255 + (b1 - 1), 2))
+    } else if c & 0xe0 == 0xc0 {
+        let b2 = i32::from(*bytes.get(1)?);
+        let b1 = i32::from(*bytes.get(2)?);
+        let n = ((c & 0x1f) - 1) * 255 + (b2 - 1);
+        Some((n * 255 + (b1 - 1), 3))
+    } else {
+        let b3 = i32::from(*bytes.get(1)?);
+        let b2 = i32::from(*bytes.get(2)?);
+        let b1 = i32::from(*bytes.get(3)?);
+        let n = ((c & 0x0f) - 1) * 255 + (b3 - 1);
+        let n = n * 255 + (b2 - 1);
+        Some((n * 255 + (b1 - 1), 4))
+    }
+}
 /// Opposite of offset2bytes(): read a word number from the suggestion table.
 pub unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
     unsafe {
-        let mut p = *pp;
-        let mut next = || {
-            let b = i32::from(*p);
-            p = p.add(1);
-            b
-        };
-        let c = next();
-        let nr = if c & 0x80 == 0x00 {
-            // 1 byte
-            c - 1
-        } else if c & 0xc0 == 0x80 {
-            // 2 bytes
-            ((c & 0x3f) - 1) * 255 + (next() - 1)
-        } else if c & 0xe0 == 0xc0 {
-            // 3 bytes
-            let n = ((c & 0x1f) - 1) * 255 + (next() - 1);
-            n * 255 + (next() - 1)
-        } else {
-            // 4 bytes
-            let n = ((c & 0x0f) - 1) * 255 + (next() - 1);
-            let n = n * 255 + (next() - 1);
-            n * 255 + (next() - 1)
-        };
-        *pp = p;
+        let p = *pp;
+        let raw = CStr::from_ptr(p.cast()).to_bytes();
+        let (nr, consumed) = decode_sug_offset(raw).unwrap_or((0, 0));
+        *pp = p.add(consumed);
         nr
     }
 }
@@ -620,5 +616,35 @@ pub unsafe fn edit_score_limit(
         } else {
             minscore
         }
+    }
+}
+
+#[cfg(test)]
+mod spell_suggest_score_safe_tests {
+    use super::decode_sug_offset;
+    use crate::spell_sugtable::encode_sug_offset;
+
+    #[test]
+    fn sug_offset_encode_decode_roundtrips_all_width_tiers() {
+        let samples: &[(i32, usize)] = &[
+            (0, 1),
+            (126, 1),
+            (127, 2),
+            (255, 2),
+            (16_064, 2),
+            (16_065, 3),
+            (100_000, 3),
+            (2_015_774, 3),
+            (2_015_775, 4),
+            (10_000_000, 4),
+        ];
+        for &(nr, expected_len) in samples {
+            let mut buf = [0u8; 4];
+            let len = encode_sug_offset(nr, &mut buf);
+            assert_eq!(len, expected_len, "encoded length for {nr}");
+            assert!(!buf[..len].contains(&0), "encoded bytes must be NUL-free");
+            assert_eq!(decode_sug_offset(&buf[..len]), Some((nr, len)));
+        }
+        assert_eq!(decode_sug_offset(&[]), None);
     }
 }

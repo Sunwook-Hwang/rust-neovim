@@ -14,6 +14,11 @@ unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
         lua_tolstring(state, 1, length)
     }
 }
+/// Pure Safe Rust padded Base64 output length for an input of `input_len` bytes.
+pub const fn base64_encoded_len(input_len: usize) -> usize {
+    input_len.div_ceil(3) * 4
+}
+
 unsafe extern "C-unwind" fn reovim_lua_base64_encode(state: *mut State) -> i32 {
     // SAFETY: `state` is a valid LuaJIT state; `source` validates arg 1 and `encoded` is freed after pushing.
     unsafe {
@@ -23,7 +28,7 @@ unsafe extern "C-unwind" fn reovim_lua_base64_encode(state: *mut State) -> i32 {
         debug_assert!(!encoded.is_null());
         // The codec already determines the padded output length. Avoid Lua's
         // NUL scan; the Base64 alphabet cannot contain embedded NUL bytes.
-        lua_pushlstring(state, encoded, length.div_ceil(3) * 4);
+        lua_pushlstring(state, encoded, base64_encoded_len(length));
         codec::free(encoded.cast());
         1
     }
@@ -76,5 +81,20 @@ pub unsafe extern "C-unwind" fn entry_luaopen_base64(state: *mut State) -> i32 {
         lua_createtable(state, 0, 0);
         luaL_register(state, ptr::null(), BASE64_FUNCTIONS.0.as_ptr().cast());
         1
+    }
+}
+
+#[cfg(test)]
+mod base64_safe_tests {
+    use super::base64_encoded_len;
+
+    #[test]
+    fn base64_encoded_len_matches_rfc4648_padding() {
+        assert_eq!(base64_encoded_len(0), 0);
+        assert_eq!(base64_encoded_len(1), 4);
+        assert_eq!(base64_encoded_len(2), 4);
+        assert_eq!(base64_encoded_len(3), 4);
+        assert_eq!(base64_encoded_len(4), 8);
+        assert_eq!(base64_encoded_len(6), 8);
     }
 }

@@ -102,30 +102,20 @@ unsafe fn equal(a: *const u8, b: *const u8, n: i32) -> bool {
         cstr_prefix_eq(left, right, n.max(0) as usize)
     }
 }
+/// Pure Safe Rust ascending-byte binary search over a spell trie node's child byte slice.
+#[inline]
+pub fn find_sorted_child(children: &[u8], code: u8) -> Option<usize> {
+    children.binary_search(&code).ok()
+}
 // Preserve the Native ascending-byte tree search, including an empty child range.
 #[inline]
 unsafe fn child(bytes: *const u8, first: i32, len: i32, code: u8) -> Option<i32> {
+    if len <= 0 {
+        return None;
+    }
     unsafe {
-        let mut lo = first;
-        let mut hi = first + len - 1;
-        while lo < hi {
-            let middle = (lo + hi) / 2;
-            let b = *bytes.add(middle as usize);
-            if b > code {
-                hi = middle - 1;
-            } else if b < code {
-                lo = middle + 1;
-            } else {
-                lo = middle;
-                hi = middle;
-                break;
-            }
-        }
-        if hi < lo || *bytes.add(lo as usize) != code {
-            None
-        } else {
-            Some(lo)
-        }
+        let slice = core::slice::from_raw_parts(bytes.add(first as usize), len as usize);
+        find_sorted_child(slice, code).map(|off| first + off as i32)
     }
 }
 unsafe fn corresponding(folded: *mut u8, original: *mut u8, len: i32) -> *mut u8 {
@@ -726,3 +716,17 @@ export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*m
 export!(reovim_spell_lookup_word,find,(m:*mut MatchInfo,n:i32)->());
 export!(reovim_spell_lookup_prefix,prefix,(m:*mut MatchInfo,n:i32)->());
 export!(reovim_spell_lookup_more,more,(m:*mut MatchInfo)->i32);
+
+#[cfg(test)]
+mod spell_lookup_safe_tests {
+    use super::find_sorted_child;
+
+    #[test]
+    fn find_sorted_child_locates_bytes_and_handles_empty_slices() {
+        assert_eq!(find_sorted_child(b"acegz", b'a'), Some(0));
+        assert_eq!(find_sorted_child(b"acegz", b'e'), Some(2));
+        assert_eq!(find_sorted_child(b"acegz", b'z'), Some(4));
+        assert_eq!(find_sorted_child(b"acegz", b'b'), None);
+        assert_eq!(find_sorted_child(b"", b'a'), None);
+    }
+}

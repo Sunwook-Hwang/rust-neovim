@@ -84,36 +84,35 @@ pub unsafe fn clear(node: *mut Node) {
         }
     }
 }
-/// Write `nr` as one to four bytes without a NUL byte; returns the number of bytes.
-unsafe fn offset_bytes(nr: i32, buf: *mut u8) -> i32 {
-    unsafe {
-        let b1 = nr % 255 + 1;
-        let mut rem = nr / 255;
-        let b2 = rem % 255 + 1;
-        rem /= 255;
-        let b3 = rem % 255 + 1;
-        let b4 = rem / 255 + 1;
-        if b4 > 1 || b3 > 0x1f {
-            *buf = (0xe0 + b4) as u8;
-            *buf.add(1) = b3 as u8;
-            *buf.add(2) = b2 as u8;
-            *buf.add(3) = b1 as u8;
-            return 4;
-        }
-        if b3 > 1 || b2 > 0x3f {
-            *buf = (0xc0 + b3) as u8;
-            *buf.add(1) = b2 as u8;
-            *buf.add(2) = b1 as u8;
-            return 3;
-        }
-        if b2 > 1 || b1 > 0x7f {
-            *buf = (0x80 + b2) as u8;
-            *buf.add(1) = b1 as u8;
-            return 2;
-        }
-        *buf = b1 as u8;
-        1
+/// Pure Safe Rust encoder for suggestion-table word offsets: writes `nr` as 1..=4 non-NUL bytes
+/// into `out` and returns the encoded byte length.
+pub fn encode_sug_offset(nr: i32, out: &mut [u8; 4]) -> usize {
+    let b1 = nr % 255 + 1;
+    let mut rem = nr / 255;
+    let b2 = rem % 255 + 1;
+    rem /= 255;
+    let b3 = rem % 255 + 1;
+    let b4 = rem / 255 + 1;
+    if b4 > 1 || b3 > 0x1f {
+        out[0] = (0xe0 + b4) as u8;
+        out[1] = b3 as u8;
+        out[2] = b2 as u8;
+        out[3] = b1 as u8;
+        return 4;
     }
+    if b3 > 1 || b2 > 0x3f {
+        out[0] = (0xc0 + b3) as u8;
+        out[1] = b2 as u8;
+        out[2] = b1 as u8;
+        return 3;
+    }
+    if b2 > 1 || b1 > 0x7f {
+        out[0] = (0x80 + b2) as u8;
+        out[1] = b1 as u8;
+        return 2;
+    }
+    out[0] = b1 as u8;
+    1
 }
 /// Fill the table for one node and its children; returns the next word number or -1.
 unsafe fn fill(spin: *mut c_void, node: *mut Node, startwordnr: i32, gap: *mut GArray) -> i32 {
@@ -132,7 +131,14 @@ unsafe fn fill(spin: *mut c_void, node: *mut Node, startwordnr: i32, gap: *mut G
                     // Compute the offset from the previous nr and store the offset in bytes.
                     nr = nr.wrapping_sub(prev_nr);
                     prev_nr = prev_nr.wrapping_add(nr);
-                    (*gap).len += offset_bytes(nr, (*gap).data.add((*gap).len as usize));
+                    let mut encoded = [0u8; 4];
+                    let n = encode_sug_offset(nr, &mut encoded);
+                    ptr::copy_nonoverlapping(
+                        encoded.as_ptr(),
+                        (*gap).data.add((*gap).len as usize),
+                        n,
+                    );
+                    (*gap).len += n as i32;
                     np = (*np).sibling;
                 }
                 // add the NUL byte
