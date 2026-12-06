@@ -491,7 +491,7 @@ unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -
         if *(*retired::p_sel()) == b'e'
             && (*retired::VIsual_active())
             && (*retired::VIsual_mode()) == i32::from(b'v')
-            && (*retired::VIsual_select_exclu_adj())
+            && reovim_base::editor_globals::visual_select_exclu_adj() != 0
         {
             retired::reovim_textobject_native_unadjust_for_sel();
         }

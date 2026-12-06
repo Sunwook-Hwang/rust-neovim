@@ -95,7 +95,7 @@ pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) 
         }
         *index(h) = arg;
         if arg == count(h) - 1 && current_list(h) == h.global {
-            *h.had_last = true;
+            reovim_base::editor_globals::set_arg_had_last(true);
         }
         let win = *crate::value::window::host::current_win();
         let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);

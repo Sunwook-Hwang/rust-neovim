@@ -66,10 +66,6 @@ fn command_modifiers() -> *mut c_void {
     retired::cmdmod.get().cast()
 }
 #[inline(always)]
-fn minimum_log_level() -> *mut i32 {
-    retired::g_min_log_level.get().cast()
-}
-#[inline(always)]
 fn modifier_flags() -> [i32; 11] {
     retired::MODIFIER_FLAGS
 }
@@ -695,9 +691,9 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     if flags & modifier_flags()[2] != 0 {
         flags |= modifier_flags()[1];
     }
-    let saved_log = *minimum_log_level();
+    let saved_log = reovim_base::editor_globals::g_min_log_level();
     if log_level >= 0 {
-        *minimum_log_level() = log_level;
+        reovim_base::editor_globals::set_g_min_log_level(log_level);
     }
     let mut saved = ScopeStorage([core::mem::MaybeUninit::uninit(); 512]);
     ptr::copy_nonoverlapping(
@@ -749,7 +745,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         COMMAND_SIZE,
     );
     if log_level >= 0 {
-        *minimum_log_level() = saved_log;
+        reovim_base::editor_globals::set_g_min_log_level(saved_log);
     }
     if status != 0 {
         return lua_error(state);

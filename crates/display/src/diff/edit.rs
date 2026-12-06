@@ -186,9 +186,7 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
             *crate::startup::globals_retired::need_diff_redraw
                 .get()
                 .cast::<bool>() = true;
-            *crate::startup::globals_retired::diff_need_scrollbind
-                .get()
-                .cast::<bool>() = true;
+            reovim_base::editor_globals::set_diff_need_scrollbind(true);
         }
     }
 }

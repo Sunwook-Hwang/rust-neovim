@@ -17,9 +17,7 @@ pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
 pub(super) use super::super::spell::entry_luaopen_spell as luaopen_spell;
 pub(super) use super::super::xdiff::entry_nlua_xdl_diff as nlua_xdl_diff;
 pub(super) use crate::ex_eval::retired::c_aborting as aborting;
-pub(super) use crate::startup::globals_retired::{
-    buffer_handles, cmdmod, curbuf, g_min_log_level, window_handles,
-};
+pub(super) use crate::startup::globals_retired::{buffer_handles, cmdmod, curbuf, window_handles};
 
 // External C / LuaJIT / vendored library functions.
 pub(super) use crate::ffi::luajit::lua_pushvfstring;

@@ -67,10 +67,6 @@ pub(crate) const EQUAL_DIRECTION: *const *mut u8 = crate::value::window::eval_re
     .get()
     .cast_const()
     .cast();
-/// `&postponed_split_tab`
-pub(crate) const POSTPONED_TAB: *mut i32 = crate::value::window::eval_retired::postponed_split_tab
-    .get()
-    .cast();
 /// `&globaldir`
 pub(crate) const GLOBAL_DIR: *mut *mut u8 =
     crate::value::window::eval_retired::globaldir.get().cast();

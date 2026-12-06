@@ -621,9 +621,9 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             );
         } else {
             command.push(0);
-            *crate::value::normal_mode::host::tag_at_cursor() = true;
+            reovim_base::editor_globals::set_g_tag_at_cursor(1);
             crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr());
-            *crate::value::normal_mode::host::tag_at_cursor() = false;
+            reovim_base::editor_globals::set_g_tag_at_cursor(0);
             if keyword && !ex && !help {
                 *crate::value::normal_mode::host::restart_edit() = i32::from(b'i');
                 crate::value::normal_mode::retired::callbacks::keyword_terminal_map();

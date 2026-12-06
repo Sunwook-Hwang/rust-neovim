@@ -194,7 +194,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             script.write(*current_script);
             filename = *super::retired::hosts::autocmd_fname_ptr();
             pattern = *super::retired::hosts::autocmd_match_ptr();
-            full = *super::retired::hosts::autocmd_fname_full_ptr();
+            full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             buffer_number = reovim_base::editor_globals::autocmd_bufnr();
             userfunc::reovim_user_save_funccal(entry.as_mut_ptr());
             *current_script = (*scope).script;
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             (*stack).len += 1;
             *super::retired::hosts::autocmd_fname_ptr() = (*scope).filename;
             *super::retired::hosts::autocmd_match_ptr() = (*scope).pattern;
-            *super::retired::hosts::autocmd_fname_full_ptr() = (*scope).full;
+            reovim_base::editor_globals::set_autocmd_fname_full(i32::from((*scope).full));
             reovim_base::editor_globals::set_autocmd_bufnr((*scope).buffer);
             userfunc::reovim_user_set_current_funccal((*scope).call.cast());
         }
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
             (*stack).len -= 1;
             *super::retired::hosts::autocmd_fname_ptr() = filename;
             *super::retired::hosts::autocmd_match_ptr() = pattern;
-            *super::retired::hosts::autocmd_fname_full_ptr() = full;
+            reovim_base::editor_globals::set_autocmd_fname_full(i32::from(full));
             reovim_base::editor_globals::set_autocmd_bufnr(buffer_number);
             userfunc::reovim_user_restore_funccal();
         }

@@ -33,7 +33,6 @@ struct Host {
     global: *mut ArgList,
     max_id: *mut i32,
     locked: *mut bool,
-    had_last: *mut bool,
     interrupted: *const bool,
     lock_error: unsafe extern "C" fn(),
     adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
@@ -182,7 +181,7 @@ unsafe extern "C" fn reovim_arglist_set(
         }
         reovim_xfree(files.cast());
         if list == h.global {
-            *h.had_last = false;
+            reovim_base::editor_globals::set_arg_had_last(false);
         }
     }
 }
@@ -342,9 +341,6 @@ pub mod retired {
                 .get()
                 .cast::<i32>(),
             locked: ARGLIST_LOCKED.get(),
-            had_last: crate::startup::globals_retired::arg_had_last
-                .get()
-                .cast::<bool>(),
             interrupted: crate::startup::globals_retired::got_int
                 .get()
                 .cast_const()

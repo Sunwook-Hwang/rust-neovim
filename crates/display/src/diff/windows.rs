@@ -203,10 +203,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .field(reovim_state::typed_refs::win::FOLDCOLUMN);
         release(*column);
-        let diff_foldcolumn = *crate::startup::globals_retired::diff_foldcolumn
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let diff_foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
         *column = copy_text(format_diff_foldcolumn(diff_foldcolumn).as_ptr());
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)

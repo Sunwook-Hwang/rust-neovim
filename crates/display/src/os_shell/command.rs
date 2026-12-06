@@ -247,17 +247,17 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
             return ptr::null_mut();
         }
         let command = reovim_filter_command(cmd, input, temp, false);
-        *crate::startup::globals_retired::no_check_timestamps
-            .get()
-            .cast::<i32>() += 1;
+        reovim_base::editor_globals::set_no_check_timestamps(
+            reovim_base::editor_globals::no_check_timestamps() + 1,
+        );
         reovim_call_shell(
             command,
             SHELL_OPT_DO_OUT | SHELL_OPT_EXPAND | flags,
             ptr::null_mut(),
         );
-        *crate::startup::globals_retired::no_check_timestamps
-            .get()
-            .cast::<i32>() -= 1;
+        reovim_base::editor_globals::set_no_check_timestamps(
+            reovim_base::editor_globals::no_check_timestamps() - 1,
+        );
         free(command);
         let output = read_temp(temp, ret_len);
         free(temp);

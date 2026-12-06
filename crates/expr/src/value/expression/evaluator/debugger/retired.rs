@@ -107,10 +107,6 @@ pub(super) fn redir_off() -> *mut bool {
     crate::startup::globals_retired::redir_off.get().cast()
 }
 #[inline]
-pub(super) fn debug_did_msg() -> *mut bool {
-    crate::startup::globals_retired::debug_did_msg.get().cast()
-}
-#[inline]
 pub(super) fn need_wait_return() -> *mut bool {
     crate::startup::globals_retired::need_wait_return
         .get()

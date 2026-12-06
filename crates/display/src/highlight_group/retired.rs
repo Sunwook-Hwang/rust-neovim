@@ -3319,10 +3319,6 @@ pub(super) mod host_fns {
         globals_retired::normal_bg.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn normal_cterm_fg() -> *mut i32 {
-        globals_retired::cterm_normal_fg_color.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn had_both() -> bool {
         HAD_BOTH.with(Cell::get)
     }

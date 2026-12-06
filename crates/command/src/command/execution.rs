@@ -79,7 +79,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
 ) -> *mut u8 {
     unsafe {
         let saved_register = reovim_base::editor_globals::reg_executing();
-        let saved_pending = *normal_native::pending_register();
+        let saved_pending = reovim_base::editor_globals::pending_end_reg_executing();
         let mut e: Exarg = core::mem::zeroed();
         e.line1 = 1;
         e.line2 = 1;
@@ -439,7 +439,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         reovim_undo_cmdmod(dispatch_native::modifiers());
         ptr::copy_nonoverlapping(saved_mods.as_ptr(), dispatch_native::modifiers(), 1);
         reovim_base::editor_globals::set_reg_executing(saved_register);
-        *normal_native::pending_register() = saved_pending;
+        reovim_base::editor_globals::set_pending_end_reg_executing(saved_pending);
         if !e.nextcmd.is_null() && *e.nextcmd == 0 {
             e.nextcmd = ptr::null_mut();
         }

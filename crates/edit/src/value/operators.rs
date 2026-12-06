@@ -3720,10 +3720,7 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                 && *(oap).cast::<u8>().add(61).cast::<bool>()
             {
                 *(oap).cast::<u8>().add(4).cast::<i32>() =
-                    *crate::startup::globals_retired::VIsual_select_reg
-                        .get()
-                        .cast_const()
-                        .cast::<i32>();
+                    reovim_base::editor_globals::visual_select_reg();
             }
         }
 

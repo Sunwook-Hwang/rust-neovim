@@ -78,11 +78,6 @@ fn file() -> *mut *mut c_void {
         .get()
         .cast::<*mut c_void>()
 }
-fn register() -> *mut i32 {
-    crate::startup::globals_retired::redir_reg
-        .get()
-        .cast::<i32>()
-}
 fn variable() -> *mut bool {
     crate::startup::globals_retired::redir_vname
         .get()
@@ -133,7 +128,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
             super::ex_docmd_retired::fclose(*file());
             *file() = ptr::null_mut();
         }
-        *register() = 0;
+        reovim_base::editor_globals::set_redir_reg(0);
         if *variable() {
             super::ex_docmd_retired::var_redir_stop();
             *variable() = false;
@@ -176,17 +171,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                 if super::ex_docmd_retired::valid_yank_reg(i32::from(reg as i8), true)
                     && reg != b'_'
                 {
-                    *register() = i32::from(reg);
+                    reovim_base::editor_globals::set_redir_reg(i32::from(reg));
                     if clear {
                         super::ex_docmd_retired::write_reg_contents(
-                            *register(),
+                            reovim_base::editor_globals::redir_reg(),
                             c"".as_ptr().cast(),
                             0,
                             0,
                         );
                     }
                 } else {
-                    *register() = 0;
+                    reovim_base::editor_globals::set_redir_reg(0);
                     semsg_fmt(
                         c"E475: Invalid argument: %s".as_ptr().cast(),
                         &[FormatArg::Str((*e).arg)],
@@ -195,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
             }
             RedirTarget::RegisterInvalid => {
                 reovim_cmd_close_redirection();
-                *register() = 0;
+                reovim_base::editor_globals::set_redir_reg(0);
                 semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
                     &[FormatArg::Str((*e).arg)],
@@ -217,7 +212,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                 );
             }
         }
-        if !(*file()).is_null() || *register() != 0 || *variable() {
+        if !(*file()).is_null() || reovim_base::editor_globals::redir_reg() != 0 || *variable() {
             *off() = false;
         }
     }

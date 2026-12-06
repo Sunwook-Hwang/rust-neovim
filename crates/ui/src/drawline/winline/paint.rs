@@ -117,7 +117,7 @@ pub(super) unsafe fn kernel_paint(
             let orig_high = line.character_attribute;
             if orig_low != 0 {
                 let cur_normal_bg = *crate::highlight_group::normal_bg();
-                let cur_normal_cterm_bg = *crate::highlight_group::normal_cterm_bg();
+                let cur_normal_cterm_bg = reovim_base::editor_globals::cterm_normal_bg_color();
                 let cur_rgb = crate::ui::reovim_ui_rgb_attached();
                 let cur_epoch = crate::highlight::core::hl_table_epoch();
                 if orig_low == low_cache.low

@@ -109,7 +109,7 @@ pub(crate) unsafe fn reovim_tag_function(
         (*argv.add(2)).data.dict = dict;
         (*argv.add(3)).kind = 0;
         let mut n = 0;
-        if *super::retired::g_tag_at_cursor_ptr() {
+        if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
             flags_string[n] = b'c';
             n += 1;
         }

@@ -1316,11 +1316,6 @@ pub(crate) mod feature_native {
             .get()
             .cast::<i32>()
     }
-    pub(crate) fn postponed_tab() -> *mut i32 {
-        crate::startup::globals_retired::postponed_split_tab
-            .get()
-            .cast::<i32>()
-    }
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn find(
         ptr: *mut u8,
@@ -1510,11 +1505,6 @@ pub mod filename_native {
             .cast_const()
             .cast::<*mut u8>()
     }
-    pub(crate) fn autocmd_full() -> *mut bool {
-        crate::startup::globals_retired::autocmd_fname_full
-            .get()
-            .cast::<bool>()
-    }
     pub(crate) fn autocmd_match() -> *const *mut u8 {
         crate::startup::globals_retired::autocmd_match
             .get()
@@ -1647,18 +1637,6 @@ pub mod normal_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) fn pending_register() -> *mut bool {
-        crate::startup::globals_retired::pending_end_reg_executing
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
-    pub fn force_restart() -> *mut bool {
-        crate::startup::globals_retired::force_restart_edit
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn type_buffer() -> *const crate::value::abi_types::TypeBuffer {
         (crate::startup::globals_retired::typebuf
             .get()
@@ -1686,12 +1664,6 @@ pub mod normal_native {
             .cast::<i32>()
     }
     #[inline]
-    pub(crate) fn postponed_tab() -> *mut i32 {
-        crate::startup::globals_retired::postponed_split_tab
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn modifier_split() -> *const i32 {
         (crate::startup::globals_retired::cmdmod
             .get()
@@ -1710,12 +1682,6 @@ pub mod normal_native {
         .cast::<u8>()
         .wrapping_add(8)
         .cast()
-    }
-    #[inline]
-    pub(crate) fn synced() -> *mut bool {
-        crate::startup::globals_retired::did_syncbind
-            .get()
-            .cast::<bool>()
     }
     #[inline]
     pub(crate) fn check_stack() -> *mut bool {

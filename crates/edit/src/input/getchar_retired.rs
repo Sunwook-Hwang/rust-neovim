@@ -332,12 +332,6 @@ pub mod buffer_hf {
         reovim_recording_state.get()
     }
     #[inline(always)]
-    pub(crate) fn debug_message() -> *mut bool {
-        crate::startup::globals_retired::debug_did_msg
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn mapping_tick() -> *mut i32 {
         crate::startup::globals_retired::maptick.get().cast::<i32>()
     }
@@ -365,12 +359,6 @@ pub mod buffer_hf {
             .get()
             .cast_const()
             .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn pending_register_end() -> *mut bool {
-        crate::startup::globals_retired::pending_end_reg_executing
-            .get()
-            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn disable_available() -> *const bool {
@@ -464,15 +452,10 @@ pub mod buffer_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn input_error_flags() -> [*mut bool; 2] {
-        [
-            crate::startup::globals_retired::did_outofmem_msg
-                .get()
-                .cast::<bool>(),
-            crate::startup::globals_retired::did_swapwrite_msg
-                .get()
-                .cast::<bool>(),
-        ]
+    pub(crate) fn input_error_flags() -> [*mut bool; 1] {
+        [crate::startup::globals_retired::did_swapwrite_msg
+            .get()
+            .cast::<bool>()]
     }
     #[inline(always)]
     pub(crate) fn last_get_recorded() -> *mut usize {

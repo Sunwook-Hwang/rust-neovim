@@ -450,18 +450,8 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
                 super::reg_hf::registers().add(index.max(0) as usize)
             };
             super::super::clipboard::reovim_clipboard_get(name, &mut reg, true);
-            if name
-                == value::mbyte::reovim_mb_tolower(
-                    *crate::startup::globals_retired::redir_reg
-                        .get()
-                        .cast_const()
-                        .cast::<i32>(),
-                )
-                || (*crate::startup::globals_retired::redir_reg
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    == 34
+            if name == value::mbyte::reovim_mb_tolower(reovim_base::editor_globals::redir_reg())
+                || (reovim_base::editor_globals::redir_reg() == 34
                     && reg == *super::reg_hf::previous())
             {
                 continue;

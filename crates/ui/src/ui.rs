@@ -1062,9 +1062,7 @@ pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena) -> ApiArray {
 /// Host references native beep state, options and event services.
 pub unsafe extern "C" fn reovim_vim_beep(value: u32) {
     unsafe {
-        *crate::startup::globals_retired::called_vim_beep
-            .get()
-            .cast::<bool>() = true;
+        reovim_base::editor_globals::set_called_vim_beep(true);
         if *crate::startup::globals_retired::emsg_silent
             .get()
             .cast_const()
@@ -1260,14 +1258,8 @@ unsafe fn may_set_colors() {
                             .cast_const()
                             .cast::<i32>(),
                         &reovim_base::editor_globals::normal_sp(),
-                        crate::startup::globals_retired::cterm_normal_fg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
-                        crate::startup::globals_retired::cterm_normal_bg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::cterm_normal_fg_color(),
+                        &reovim_base::editor_globals::cterm_normal_bg_color(),
                     ])[0],
                 ),
                 i64::from(
@@ -1281,14 +1273,8 @@ unsafe fn may_set_colors() {
                             .cast_const()
                             .cast::<i32>(),
                         &reovim_base::editor_globals::normal_sp(),
-                        crate::startup::globals_retired::cterm_normal_fg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
-                        crate::startup::globals_retired::cterm_normal_bg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::cterm_normal_fg_color(),
+                        &reovim_base::editor_globals::cterm_normal_bg_color(),
                     ])[1],
                 ),
                 i64::from(
@@ -1302,14 +1288,8 @@ unsafe fn may_set_colors() {
                             .cast_const()
                             .cast::<i32>(),
                         &reovim_base::editor_globals::normal_sp(),
-                        crate::startup::globals_retired::cterm_normal_fg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
-                        crate::startup::globals_retired::cterm_normal_bg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::cterm_normal_fg_color(),
+                        &reovim_base::editor_globals::cterm_normal_bg_color(),
                     ])[2],
                 ),
                 i64::from(
@@ -1323,14 +1303,8 @@ unsafe fn may_set_colors() {
                             .cast_const()
                             .cast::<i32>(),
                         &reovim_base::editor_globals::normal_sp(),
-                        crate::startup::globals_retired::cterm_normal_fg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
-                        crate::startup::globals_retired::cterm_normal_bg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::cterm_normal_fg_color(),
+                        &reovim_base::editor_globals::cterm_normal_bg_color(),
                     ])[3],
                 ),
                 i64::from(
@@ -1344,14 +1318,8 @@ unsafe fn may_set_colors() {
                             .cast_const()
                             .cast::<i32>(),
                         &reovim_base::editor_globals::normal_sp(),
-                        crate::startup::globals_retired::cterm_normal_fg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
-                        crate::startup::globals_retired::cterm_normal_bg_color
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::cterm_normal_fg_color(),
+                        &reovim_base::editor_globals::cterm_normal_bg_color(),
                     ])[4],
                 ),
             );

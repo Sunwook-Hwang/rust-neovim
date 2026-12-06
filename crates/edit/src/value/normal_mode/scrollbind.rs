@@ -126,8 +126,8 @@ pub(super) unsafe fn do_check_scrollbind(check: bool) {
                 != 0
         {
             let previous = *PREVIOUS.get();
-            if *crate::value::normal_mode::host::did_syncbind() {
-                *crate::value::normal_mode::host::did_syncbind() = false;
+            if reovim_base::editor_globals::did_syncbind() {
+                reovim_base::editor_globals::set_did_syncbind(false);
             } else if win == previous.window {
                 let left = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::LEFTCOL);

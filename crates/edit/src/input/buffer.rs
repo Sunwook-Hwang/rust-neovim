@@ -1161,7 +1161,7 @@ unsafe fn record(characters: *const u8, length: usize) {
             (*state).length = 0;
         }
         sync_undo();
-        *buffer_hf::debug_message() = false;
+        reovim_base::editor_globals::set_debug_did_msg(0);
         *buffer_hf::mapping_tick() = (*buffer_hf::mapping_tick()).wrapping_add(1);
     }
 }
@@ -1221,9 +1221,9 @@ export!(reovim_vungetc,(character:i32)->(),h,{
     *buffer_hf::old_stuffed().cast_mut() = i32::from(reovim_base::editor_globals::key_stuffed());
 });
 export!(reovim_check_end_reg_executing,(advance:bool)->(),h,{
-    if reovim_base::editor_globals::reg_executing()!=0 && ((*buffer_hf::type_buffer()).mapped==0 || *buffer_hf::pending_register_end()) {
-        if advance { reovim_base::editor_globals::set_reg_executing(0);*buffer_hf::pending_register_end()=false; }
-        else { *buffer_hf::pending_register_end()=true; }
+    if reovim_base::editor_globals::reg_executing()!=0 && ((*buffer_hf::type_buffer()).mapped==0 || reovim_base::editor_globals::pending_end_reg_executing()!=0) {
+        if advance { reovim_base::editor_globals::set_reg_executing(0);reovim_base::editor_globals::set_pending_end_reg_executing(0); }
+        else { reovim_base::editor_globals::set_pending_end_reg_executing(1); }
     }
 });
 export!(reovim_before_blocking,()->(),h,{
@@ -1421,7 +1421,7 @@ export!(reovim_paste_repeat,(count:i32)->(),h,{
 export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     let mut length=0;let mut escape=false;let change=(*buffer_hf::type_buffer()).changed;
     if wait== -1 || wait>100 {host::flush_ui();}
-    if *crate::input::state::state_hf::mode()!=8193 {for flag in buffer_hf::input_error_flags() {*flag=false;}}
+    if *crate::input::state::state_hf::mode()!=8193 {reovim_base::editor_globals::set_did_outofmem_msg(false);for flag in buffer_hf::input_error_flags() {*flag=false;}}
     let mut read= -1;
     while *buffer_hf::current_script()>=0 && read<=0 && !reovim_base::editor_globals::ignore_script() {
         let mut byte=0u8;

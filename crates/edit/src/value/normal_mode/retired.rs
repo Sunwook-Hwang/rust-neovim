@@ -1770,10 +1770,6 @@ pub(crate) mod host_retired {
         globals::restart_edit.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_select_reg() -> *mut i32 {
-        globals::VIsual_select_reg.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
         globals::State.get().cast()
     }
@@ -1788,10 +1784,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn selection() -> *const *const u8 {
         globals::p_sel.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_select_exclu_adj() -> *mut bool {
-        globals::VIsual_select_exclu_adj.get().cast()
     }
     #[inline(always)]
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {
@@ -1854,20 +1846,12 @@ pub(crate) mod host_retired {
         globals::p_sbo.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn did_syncbind() -> *mut bool {
-        globals::did_syncbind.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn smarttab() -> *const i32 {
         globals::p_sta.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn keywordprg() -> *const *const u8 {
         globals::p_kp.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn tag_at_cursor() -> *mut bool {
-        globals::g_tag_at_cursor.get().cast()
     }
     #[inline(always)]
     pub(crate) fn change_events() -> *const crate::value::normal_events::NormalEvents {

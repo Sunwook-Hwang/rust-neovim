@@ -186,7 +186,7 @@ export!(reovim_reset_VIsual,reset_visual,() -> ());
 /// @return  true when backed up to the previous line.
 unsafe fn unadjust_for_sel_inner(pp: *mut Pos) -> bool {
     unsafe {
-        *host::visual_select_exclu_adj() = false;
+        reovim_base::editor_globals::set_visual_select_exclu_adj(0);
 
         if (*pp).extra > 0 {
             (*pp).extra -= 1;
@@ -239,7 +239,7 @@ unsafe fn adjust_for_sel(cap: *mut c_void) {
         {
             crate::value::normal_mode::retired::inc_cursor();
             *field::<bool>(load(cap, 0_usize), 17_usize) = false;
-            *host::visual_select_exclu_adj() = true;
+            reovim_base::editor_globals::set_visual_select_exclu_adj(1);
         }
     }
 }
@@ -284,7 +284,7 @@ export!(reovim_may_clear_cmdline,may_clear_cmdline,() -> ());
 /// do_pending_operator().
 unsafe fn end_visual_mode() {
     unsafe {
-        *host::visual_select_exclu_adj() = false;
+        reovim_base::editor_globals::set_visual_select_exclu_adj(0);
         *host::visual_active() = false;
         // mouse state and the saved Visual area for "gv"
         crate::value::normal_mode::retired::callbacks::end_visual_save();
@@ -1234,7 +1234,7 @@ unsafe fn nv_csearch(cap: *mut c_void) {
         if **host::selection() == b'e'
             && *host::visual_active()
             && *host::visual_mode() == i32::from(b'v')
-            && *host::visual_select_exclu_adj()
+            && reovim_base::editor_globals::visual_select_exclu_adj() != 0
         {
             unadjust_for_sel();
             cursor_dec = true;
@@ -1842,7 +1842,7 @@ unsafe fn nv_select(cap: *mut c_void) {
     unsafe {
         if *host::visual_active() {
             *host::visual_select() = true;
-            *host::visual_select_reg() = 0;
+            reovim_base::editor_globals::set_visual_select_reg(0);
         } else if reovim_base::editor_globals::visual_reselect() != 0 {
             *field::<i32>(cap, 16_usize) = i32::from(b'v'); // fake "gv" command
             *arg(cap) = 1;
@@ -2777,7 +2777,7 @@ unsafe fn nv_gv_cmd(cap: *mut c_void) {
         // start Select mode.
         if *arg(cap) != 0 {
             *host::visual_select() = true;
-            *host::visual_select_reg() = 0;
+            reovim_base::editor_globals::set_visual_select_reg(0);
         } else {
             may_start_select(i32::from(b'c'));
         }

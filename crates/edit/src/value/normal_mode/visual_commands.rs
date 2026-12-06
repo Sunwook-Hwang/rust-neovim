@@ -113,7 +113,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             {
                 (*cap).count_one += 1;
             } else {
-                *crate::value::normal_mode::host::visual_select_exclu_adj() = false;
+                reovim_base::editor_globals::set_visual_select_exclu_adj(0);
             }
             if (*cap).count > 0 {
                 (*cap).count_one -= 1;

@@ -518,8 +518,10 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     owned = result;
                 }
                 10 => {
-                    if !(*native::autocmd_name()).is_null() && !*native::autocmd_full() {
-                        *native::autocmd_full() = true;
+                    if !(*native::autocmd_name()).is_null()
+                        && reovim_base::editor_globals::autocmd_fname_full() == 0
+                    {
+                        reovim_base::editor_globals::set_autocmd_fname_full(1);
                         result = full_name_save(*native::autocmd_name(), false);
                         crate::text::reovim_text_strlcpy(
                             *native::autocmd_name(),

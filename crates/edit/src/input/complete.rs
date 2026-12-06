@@ -3372,11 +3372,11 @@ export!(reovim_spell_back_to_badword,()->(),{
     if (*completion_cursor()).col!=previous.col {crate::input::edit::arrow::reovim_start_arrow(&mut previous);}
 });
 export!(reovim_get_next_tag_completion,()->(),{
-    let old= *host::ignore_case();*host::ignore_case().cast_mut()=host::case_insensitive((*host::pattern()).data);*host::tag_at_cursor()=true;
+    let old= *host::ignore_case();*host::ignore_case().cast_mut()=host::case_insensitive((*host::pattern()).data);reovim_base::editor_globals::set_g_tag_at_cursor(1);
     let mut count=0;let mut matches=ptr::null_mut();let flags=host::tag_flags()[0]|if *host::mode()!=0 {host::tag_flags()[1]} else {0};
     let filename=field::<*mut u8>(*host::current_buffer(),host::buffer_filename_offset());
     if host::find_tags((*host::pattern()).data,&mut count,&mut matches,flags,host::tag_flags()[2],filename)==1 && count>0 {reovim_ins_compl_add_matches(count,matches,*host::ignore_case());}
-    *host::tag_at_cursor()=false;*host::ignore_case().cast_mut()=old;
+    reovim_base::editor_globals::set_g_tag_at_cursor(0);*host::ignore_case().cast_mut()=old;
 });
 
 unsafe fn previous_character(line: *mut u8, text: *mut u8) -> *mut u8 {

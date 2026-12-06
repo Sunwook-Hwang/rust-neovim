@@ -41,7 +41,7 @@ pub const COLORS_COUNT: usize = 708;
 pub(crate) use host::*;
 pub use host::{
     colors, inactive_attributes, include_default, include_link, include_none, normal_bg,
-    normal_cterm_bg, user_attributes,
+    user_attributes,
 };
 pub(crate) mod host {
     pub use super::retired::host_fns::*;
@@ -87,12 +87,6 @@ pub(crate) mod host {
         crate::startup::globals_retired::include_link
             .get()
             .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub fn normal_cterm_bg() -> *mut i32 {
-        crate::startup::globals_retired::cterm_normal_bg_color
-            .get()
             .cast()
     }
     #[inline(always)]
@@ -942,8 +936,8 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         update_script(ptr::addr_of_mut!((*g).script_context));
         (*g).attr = crate::highlight::core::hl_get_syn_attr(0, id, attrs);
         if core::ffi::CStr::from_ptr((*g).uppercase_name.cast()).to_bytes() == b"NORMAL" {
-            *host::normal_cterm_fg() = (*g).cterm_fg;
-            *host::normal_cterm_bg() = (*g).cterm_bg;
+            reovim_base::editor_globals::set_cterm_normal_fg_color((*g).cterm_fg);
+            reovim_base::editor_globals::set_cterm_normal_bg_color((*g).cterm_bg);
             let changed = *host::normal_bg_mut() != (*g).rgb_bg
                 || *host::normal_fg_mut() != (*g).rgb_fg
                 || reovim_base::editor_globals::normal_sp() != (*g).rgb_sp;
@@ -1147,7 +1141,7 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
                 };
                 (*group(index)).cterm_fg = color.wrapping_add(1);
                 if normal {
-                    *host::normal_cterm_fg() = color.wrapping_add(1);
+                    reovim_base::editor_globals::set_cterm_normal_fg_color(color.wrapping_add(1));
                 }
             }
         }
@@ -1173,7 +1167,7 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
                 };
                 (*group(index)).cterm_bg = color.wrapping_add(1);
                 if normal {
-                    *host::normal_cterm_bg() = color.wrapping_add(1);
+                    reovim_base::editor_globals::set_cterm_normal_bg_color(color.wrapping_add(1));
                 }
             }
         }
@@ -2039,8 +2033,8 @@ pub unsafe extern "C" fn restore_terminal_colors() {
         *host::normal_fg_mut() = -1;
         *host::normal_bg_mut() = -1;
         reovim_base::editor_globals::set_normal_sp(-1);
-        *host::normal_cterm_fg() = 0;
-        *host::normal_cterm_bg() = 0;
+        reovim_base::editor_globals::set_cterm_normal_fg_color(0);
+        reovim_base::editor_globals::set_cterm_normal_bg_color(0);
     }
 }
 pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bool, init: bool) {
@@ -2272,8 +2266,10 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
                             match classify_cterm_color_arg(&argument[..argument_length]) {
                                 CtermColorArg::Number(n) => color = n,
                                 CtermColorArg::NormalFg => {
-                                    if *host::normal_cterm_fg() != 0 {
-                                        color = *host::normal_cterm_fg() - 1;
+                                    if reovim_base::editor_globals::cterm_normal_fg_color() != 0 {
+                                        color =
+                                            reovim_base::editor_globals::cterm_normal_fg_color()
+                                                - 1;
                                     } else {
                                         command_error(10, ptr::null());
                                         error = true;
@@ -2281,8 +2277,10 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
                                     }
                                 }
                                 CtermColorArg::NormalBg => {
-                                    if *host::normal_cterm_bg() > 0 {
-                                        color = *host::normal_cterm_bg() - 1;
+                                    if reovim_base::editor_globals::cterm_normal_bg_color() > 0 {
+                                        color =
+                                            reovim_base::editor_globals::cterm_normal_bg_color()
+                                                - 1;
                                     } else {
                                         command_error(11, ptr::null());
                                         error = true;
@@ -2311,12 +2309,16 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
                             if foreground {
                                 (*group(index)).cterm_fg = color.wrapping_add(1);
                                 if normal {
-                                    *host::normal_cterm_fg() = color.wrapping_add(1);
+                                    reovim_base::editor_globals::set_cterm_normal_fg_color(
+                                        color.wrapping_add(1),
+                                    );
                                 }
                             } else {
                                 (*group(index)).cterm_bg = color.wrapping_add(1);
                                 if normal {
-                                    *host::normal_cterm_bg() = color.wrapping_add(1);
+                                    reovim_base::editor_globals::set_cterm_normal_bg_color(
+                                        color.wrapping_add(1),
+                                    );
                                     if !crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached()
                                         && color >= 0
                                     {

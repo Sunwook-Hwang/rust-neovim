@@ -146,14 +146,14 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, called_emsg, capture_ga, cmdline_row, cmdmod, cmdmsg_rl,
     default_grid, did_emsg, did_wait_return, dy_flags, e_invarg, emsg_assert_fails_context,
-    emsg_assert_fails_lnum, emsg_assert_fails_msg, emsg_off, emsg_silent, ex_exitval, exiting,
-    global_busy, got_int, in_assert_fails, keep_msg, keep_msg_hl_id, lines_left, main_loop,
-    msg_buf, msg_col, msg_did_scroll, msg_ext_overwrite, msg_ext_skip_verbose, msg_grid_adj,
-    msg_grid_pos, msg_grid_scroll_discount, msg_no_more, msg_nowait, msg_row, msg_scroll,
-    msg_scrolled, msg_scrolled_at_flush, msg_scrolled_ign, msg_silent, need_clr_eos,
-    need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more,
-    p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, redir_reg,
-    redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, silent_mode,
+    emsg_assert_fails_lnum, emsg_assert_fails_msg, emsg_off, emsg_silent, exiting, global_busy,
+    got_int, in_assert_fails, keep_msg, keep_msg_hl_id, lines_left, main_loop, msg_buf, msg_col,
+    msg_did_scroll, msg_ext_overwrite, msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos,
+    msg_grid_scroll_discount, msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled,
+    msg_scrolled_at_flush, msg_scrolled_ign, msg_silent, need_clr_eos, need_wait_return,
+    nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
+    p_verbose, quit_more, rdb_flags, redir_fd, redir_off, redir_vname, redraw_cmdline,
+    redrawing_cmdline, resize_events, silent_mode,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
@@ -519,10 +519,6 @@ pub mod host_fns {
         super::redir_fd.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn redirect_register() -> *const i32 {
-        super::redir_reg.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn redirect_variable() -> *const bool {
         super::redir_vname.get().cast_const().cast()
     }
@@ -766,10 +762,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn assert_context() -> *mut *mut u8 {
         super::emsg_assert_fails_context.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn exit_value() -> *mut i32 {
-        super::ex_exitval.get().cast()
     }
     #[inline(always)]
     pub(crate) fn error_bell() -> *const i32 {

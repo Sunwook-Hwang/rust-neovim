@@ -19,7 +19,7 @@ use crate::ffi::libc_ext::fputs;
 use crate::os_time::entry_os_localtime as os_localtime;
 use crate::paths::path_tail;
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
-use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
+use crate::startup::globals_retired::{g_stats, ui_client_channel_id};
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str as get_vim_var_str;
@@ -172,7 +172,7 @@ pub(super) unsafe fn log_text(
             &record,
             &streams,
             skipped,
-            *(g_min_log_level.get().cast_const().cast::<i32>()),
+            reovim_base::editor_globals::g_min_log_level(),
             cleanup,
         )
     }

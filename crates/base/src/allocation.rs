@@ -186,16 +186,13 @@ pub mod ops {
     pub unsafe fn mark_outofmem_reported() -> bool {
         // SAFETY: main-thread Neovim OOM reporting globals (`did_outofmem_msg`, `emsg_silent`).
         unsafe {
-            let reported = crate::startup::globals_retired::did_outofmem_msg
-                .get()
-                .cast::<bool>();
-            if *reported {
+            if crate::editor_globals::did_outofmem_msg() {
                 return false;
             }
             *crate::startup::globals_retired::emsg_silent
                 .get()
                 .cast::<i32>() = 0;
-            *reported = true;
+            crate::editor_globals::set_did_outofmem_msg(true);
             true
         }
     }

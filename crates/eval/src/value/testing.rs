@@ -76,14 +76,14 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
         let mut number = [0; 65];
         let command = reovim_tv_get_string_buf_chk(args, number.as_mut_ptr());
         let mut result = 0;
-        (*retired::called_vim_beep()) = false;
+        reovim_base::editor_globals::set_called_vim_beep(false);
         (*retired::suppress_errthrow()) = true;
         (*retired::emsg_silent()) = 0;
         retired::do_cmdline_cmd(command);
         if if no_beep {
-            *retired::called_vim_beep()
+            reovim_base::editor_globals::called_vim_beep()
         } else {
-            !(*retired::called_vim_beep())
+            !reovim_base::editor_globals::called_vim_beep()
         } {
             let mut array = core::mem::MaybeUninit::<GArray>::uninit();
             reovim_testing_prepare(array.as_mut_ptr());

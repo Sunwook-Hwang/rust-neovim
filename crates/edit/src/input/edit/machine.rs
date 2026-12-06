@@ -514,7 +514,7 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
                 *crate::startup::globals_retired::restart_edit
                     .get()
                     .cast::<i32>() = 105;
-                *super::retired::force_restart_edit() = true;
+                reovim_base::editor_globals::set_force_restart_edit(1);
                 return false;
             }
             return terminal_enter();

@@ -71,13 +71,6 @@ pub(crate) fn VIsual_mode() -> *mut i32 {
 }
 #[allow(non_snake_case)]
 #[inline]
-pub(crate) fn VIsual_select_exclu_adj() -> *mut bool {
-    crate::startup::globals_retired::VIsual_select_exclu_adj
-        .get()
-        .cast()
-}
-#[allow(non_snake_case)]
-#[inline]
 pub(crate) fn VIsual() -> *mut Position {
     crate::startup::globals_retired::VIsual.get().cast()
 }

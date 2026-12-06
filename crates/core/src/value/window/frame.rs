@@ -2680,7 +2680,7 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
         last_status(false);
         crate::value::window::frame::reovim_win_float_update_statusline();
         win_comp_pos();
-        *super::host::diff_scrollbind() = true;
+        reovim_base::editor_globals::set_diff_need_scrollbind(true);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_reset_dragwin();
         if i64::from(load::<i32>(
             *super::host::current_tab(),
@@ -4005,7 +4005,7 @@ unsafe fn may_open_tabpage() -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let number = if *super::host::tab_modifier() == 0 {
-            *super::POSTPONED_TAB
+            reovim_base::editor_globals::postponed_split_tab()
         } else {
             *super::host::tab_modifier()
         };
@@ -4013,7 +4013,7 @@ unsafe fn may_open_tabpage() -> i32 {
             return 0;
         }
         *super::host::tab_modifier() = 0;
-        *super::POSTPONED_TAB = 0;
+        reovim_base::editor_globals::set_postponed_split_tab(0);
         let status =
             i32::from(!win_new_tabpage(number, ptr::null(), true, ptr::null_mut()).is_null());
         if status != 0 {

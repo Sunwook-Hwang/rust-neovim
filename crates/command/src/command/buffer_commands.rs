@@ -101,12 +101,6 @@ pub(crate) fn previous_window() -> *const *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn no_check() -> *mut i32 {
-    crate::startup::globals_retired::no_check_timestamps
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn emsg_off() -> *mut i32 {
     crate::startup::globals_retired::emsg_off
         .get()
@@ -447,8 +441,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_filename() -> i32 {
 /// Native timestamp callbacks may change current state; suppression is restored afterward.
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_checktime(e: *mut Exarg) {
     unsafe {
-        let saved = *no_check();
-        *no_check() = 0;
+        let saved = reovim_base::editor_globals::no_check_timestamps();
+        reovim_base::editor_globals::set_no_check_timestamps(0);
         if (*e).addr_count == 0 {
             super::ex_cmds_retired::check_timestamps(0);
         } else {
@@ -457,7 +451,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_checktime(e: *mut Exarg) {
                 super::ex_cmds_retired::reovim_buffer_check_timestamp(b);
             }
         }
-        *no_check() = saved;
+        reovim_base::editor_globals::set_no_check_timestamps(saved);
     }
 }
 unsafe fn argument_count() -> i32 {

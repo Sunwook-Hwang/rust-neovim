@@ -405,8 +405,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_regist
             // the unnamed register is 0
             reg = 0;
         }
-        *globals::VIsual_select_reg.get().cast::<i32>() =
-            if valid_yank_reg(reg, true) { reg } else { 0 };
+        reovim_base::editor_globals::set_visual_select_reg(if valid_yank_reg(reg, true) {
+            reg
+        } else {
+            0
+        });
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tildeop() -> bool {

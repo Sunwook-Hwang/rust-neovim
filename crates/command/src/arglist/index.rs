@@ -54,7 +54,7 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
         }
         if invalid {
             if index != count - 1
-                && !*h.had_last
+                && !reovim_base::editor_globals::arg_had_last()
                 && count > 0
                 && index < count
                 && matches_buffer(
@@ -66,10 +66,10 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
                     h,
                 )
             {
-                *h.had_last = true;
+                reovim_base::editor_globals::set_arg_had_last(true);
             }
         } else if index == count - 1 {
-            *h.had_last = true;
+            reovim_base::editor_globals::set_arg_had_last(true);
         }
     }
 }

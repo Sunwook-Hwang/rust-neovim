@@ -159,10 +159,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
     unsafe {
         reovim_base::editor_globals::set_postponed_split(-1);
         *native::postponed_flags() = *super::navigation::split();
-        *native::postponed_tab() = *native::split_tab();
+        reovim_base::editor_globals::set_postponed_split_tab(*native::split_tab());
         reovim_ex_tag_command(e, name(e).add(1));
         *native::postponed_flags() = 0;
-        *native::postponed_tab() = 0;
+        reovim_base::editor_globals::set_postponed_split_tab(0);
     }
 }
 /// # Safety

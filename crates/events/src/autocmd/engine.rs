@@ -160,7 +160,7 @@ pub(super) unsafe fn apply(
                 break 'run;
             }
             let saved_fname = *FILENAME;
-            let saved_full = *FILENAME_FULL;
+            let saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             let saved_number = reovim_base::editor_globals::autocmd_bufnr();
             let saved_match = *crate::autocmd::execution::MATCHED;
             let saved_busy = *BUSY;
@@ -186,7 +186,7 @@ pub(super) unsafe fn apply(
             }
             let mut short_src = ptr::null_mut();
             let mut full = ptr::null_mut();
-            *FILENAME_FULL = false;
+            reovim_base::editor_globals::set_autocmd_fname_full(0);
             reovim_base::editor_globals::set_autocmd_bufnr(if buf.is_null() {
                 0
             } else {
@@ -211,7 +211,7 @@ pub(super) unsafe fn apply(
             } else {
                 short_src = fname;
                 if flags & NO_EXPAND != 0 {
-                    *FILENAME_FULL = true;
+                    reovim_base::editor_globals::set_autocmd_fname_full(1);
                 } else {
                     full = super::retired::FullName_save(fname, false);
                     FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -339,7 +339,7 @@ pub(super) unsafe fn apply(
             super::retired::estack_pop();
             reovim_base::array_host::free((*FILENAME).cast());
             *FILENAME = saved_fname;
-            *FILENAME_FULL = saved_full;
+            reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
             reovim_base::editor_globals::set_autocmd_bufnr(saved_number);
             *crate::autocmd::execution::MATCHED.cast_mut() = saved_match;
             *crate::autocmd::execution::SCRIPT = saved_script;
@@ -435,10 +435,6 @@ pub(crate) const SHELL_BUSY: *mut bool = crate::autocmd::retired::reovim_autocmd
 /// `&autocmd_fname`
 pub(crate) const FILENAME: *mut *mut u8 =
     crate::startup::globals_retired::autocmd_fname.get().cast();
-/// `&autocmd_fname_full`
-pub(crate) const FILENAME_FULL: *mut bool = crate::startup::globals_retired::autocmd_fname_full
-    .get()
-    .cast();
 /// `&autocmd_busy`
 pub(crate) const BUSY: *mut bool = crate::startup::globals_retired::autocmd_busy.get().cast();
 /// `&ENGINE_FLAGS`

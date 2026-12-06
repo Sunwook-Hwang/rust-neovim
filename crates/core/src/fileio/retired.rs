@@ -471,13 +471,6 @@ pub(super) fn ro_locked_offset() -> usize {
     crate::options::BUFFER_READ_LOCK
 }
 
-pub(super) fn no_check_timestamps_ptr() -> *const i32 {
-    globals_retired::no_check_timestamps
-        .get()
-        .cast_const()
-        .cast()
-}
-
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
     globals_retired::did_check_timestamps.get().cast()
 }

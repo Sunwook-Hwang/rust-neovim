@@ -49,7 +49,7 @@ impl Reason {
 }
 pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
     unsafe {
-        if *retired::no_check_timestamps_ptr() > 0 {
+        if reovim_base::editor_globals::no_check_timestamps() > 0 {
             return 0;
         }
         if focus != 0 && *retired::did_check_timestamps_ptr() {

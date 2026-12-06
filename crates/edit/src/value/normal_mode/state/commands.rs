@@ -259,7 +259,7 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
         {
             if reovim_base::editor_globals::restart_visual_select() == 1 {
                 *crate::value::normal_mode::host::visual_select() = true;
-                *crate::value::normal_mode::host::visual_select_reg() = 0;
+                reovim_base::editor_globals::set_visual_select_reg(0);
                 crate::value::normal_mode::retired::may_trigger_modechanged();
                 crate::value::normal_mode::retired::callbacks::show_mode();
                 reovim_base::editor_globals::set_restart_visual_select(0);

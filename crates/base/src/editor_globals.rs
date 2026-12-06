@@ -99,6 +99,26 @@ static V_DYING: AtomicI32 = AtomicI32::new(0);
 static VGETC_CHAR: AtomicI32 = AtomicI32::new(0);
 static VGETC_MOD_MASK: AtomicI32 = AtomicI32::new(0);
 static WANT_GARBAGE_COLLECT: AtomicBool = AtomicBool::new(false);
+static ARG_HAD_LAST: AtomicBool = AtomicBool::new(false);
+static AUTOCMD_FNAME_FULL: AtomicI32 = AtomicI32::new(0);
+static CALLED_VIM_BEEP: AtomicBool = AtomicBool::new(false);
+static CTERM_NORMAL_BG_COLOR: AtomicI32 = AtomicI32::new(0);
+static CTERM_NORMAL_FG_COLOR: AtomicI32 = AtomicI32::new(0);
+static DEBUG_DID_MSG: AtomicI32 = AtomicI32::new(0);
+static DID_OUTOFMEM_MSG: AtomicBool = AtomicBool::new(false);
+static DID_SYNCBIND: AtomicBool = AtomicBool::new(false);
+static DIFF_FOLDCOLUMN: AtomicI32 = AtomicI32::new(2);
+static DIFF_NEED_SCROLLBIND: AtomicBool = AtomicBool::new(false);
+static EX_EXITVAL: AtomicI32 = AtomicI32::new(0);
+static FORCE_RESTART_EDIT: AtomicI32 = AtomicI32::new(0);
+static G_MIN_LOG_LEVEL: AtomicI32 = AtomicI32::new(3);
+static G_TAG_AT_CURSOR: AtomicI32 = AtomicI32::new(0);
+static NO_CHECK_TIMESTAMPS: AtomicI32 = AtomicI32::new(0);
+static PENDING_END_REG_EXECUTING: AtomicI32 = AtomicI32::new(0);
+static POSTPONED_SPLIT_TAB: AtomicI32 = AtomicI32::new(0);
+static REDIR_REG: AtomicI32 = AtomicI32::new(0);
+static VISUAL_SELECT_EXCLU_ADJ: AtomicI32 = AtomicI32::new(0);
+static VISUAL_SELECT_REG: AtomicI32 = AtomicI32::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -1252,6 +1272,246 @@ pub fn set_want_garbage_collect(value: bool) {
     WANT_GARBAGE_COLLECT.store(value, Ordering::Relaxed);
 }
 
+/// Whether the last argument in the arglist has been edited (`arg_had_last`).
+#[inline]
+pub fn arg_had_last() -> bool {
+    ARG_HAD_LAST.load(Ordering::Relaxed)
+}
+
+/// Set `arg_had_last`.
+#[inline]
+pub fn set_arg_had_last(value: bool) {
+    ARG_HAD_LAST.store(value, Ordering::Relaxed);
+}
+
+/// Whether `autocmd_fname` is already a full path (`autocmd_fname_full`).
+#[inline]
+pub fn autocmd_fname_full() -> i32 {
+    AUTOCMD_FNAME_FULL.load(Ordering::Relaxed)
+}
+
+/// Set `autocmd_fname_full`.
+#[inline]
+pub fn set_autocmd_fname_full(value: i32) {
+    AUTOCMD_FNAME_FULL.store(value, Ordering::Relaxed);
+}
+
+/// Whether `vim_beep()` was called (`called_vim_beep`).
+#[inline]
+pub fn called_vim_beep() -> bool {
+    CALLED_VIM_BEEP.load(Ordering::Relaxed)
+}
+
+/// Set `called_vim_beep`.
+#[inline]
+pub fn set_called_vim_beep(value: bool) {
+    CALLED_VIM_BEEP.store(value, Ordering::Relaxed);
+}
+
+/// Normal background color for cterm (`cterm_normal_bg_color`).
+#[inline]
+pub fn cterm_normal_bg_color() -> i32 {
+    CTERM_NORMAL_BG_COLOR.load(Ordering::Relaxed)
+}
+
+/// Set `cterm_normal_bg_color`.
+#[inline]
+pub fn set_cterm_normal_bg_color(value: i32) {
+    CTERM_NORMAL_BG_COLOR.store(value, Ordering::Relaxed);
+}
+
+/// Normal foreground color for cterm (`cterm_normal_fg_color`).
+#[inline]
+pub fn cterm_normal_fg_color() -> i32 {
+    CTERM_NORMAL_FG_COLOR.load(Ordering::Relaxed)
+}
+
+/// Set `cterm_normal_fg_color`.
+#[inline]
+pub fn set_cterm_normal_fg_color(value: i32) {
+    CTERM_NORMAL_FG_COLOR.store(value, Ordering::Relaxed);
+}
+
+/// Whether debugger already printed a message (`debug_did_msg`).
+#[inline]
+pub fn debug_did_msg() -> i32 {
+    DEBUG_DID_MSG.load(Ordering::Relaxed)
+}
+
+/// Set `debug_did_msg`.
+#[inline]
+pub fn set_debug_did_msg(value: i32) {
+    DEBUG_DID_MSG.store(value, Ordering::Relaxed);
+}
+
+/// Whether out-of-memory message has been shown (`did_outofmem_msg`).
+#[inline]
+pub fn did_outofmem_msg() -> bool {
+    DID_OUTOFMEM_MSG.load(Ordering::Relaxed)
+}
+
+/// Set `did_outofmem_msg`.
+#[inline]
+pub fn set_did_outofmem_msg(value: bool) {
+    DID_OUTOFMEM_MSG.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:syncbind` was executed (`did_syncbind`).
+#[inline]
+pub fn did_syncbind() -> bool {
+    DID_SYNCBIND.load(Ordering::Relaxed)
+}
+
+/// Set `did_syncbind`.
+#[inline]
+pub fn set_did_syncbind(value: bool) {
+    DID_SYNCBIND.store(value, Ordering::Relaxed);
+}
+
+/// Foldcolumn width for diff mode (`diff_foldcolumn`, default `2`).
+#[inline]
+pub fn diff_foldcolumn() -> i32 {
+    DIFF_FOLDCOLUMN.load(Ordering::Relaxed)
+}
+
+/// Set `diff_foldcolumn`.
+#[inline]
+pub fn set_diff_foldcolumn(value: i32) {
+    DIFF_FOLDCOLUMN.store(value, Ordering::Relaxed);
+}
+
+/// Whether diff mode needs scrollbind update (`diff_need_scrollbind`).
+#[inline]
+pub fn diff_need_scrollbind() -> bool {
+    DIFF_NEED_SCROLLBIND.load(Ordering::Relaxed)
+}
+
+/// Set `diff_need_scrollbind`.
+#[inline]
+pub fn set_diff_need_scrollbind(value: bool) {
+    DIFF_NEED_SCROLLBIND.store(value, Ordering::Relaxed);
+}
+
+/// Exit value for Ex mode (`ex_exitval`).
+#[inline]
+pub fn ex_exitval() -> i32 {
+    EX_EXITVAL.load(Ordering::Relaxed)
+}
+
+/// Set `ex_exitval`.
+#[inline]
+pub fn set_ex_exitval(value: i32) {
+    EX_EXITVAL.store(value, Ordering::Relaxed);
+}
+
+/// Force restarting Insert mode (`force_restart_edit`).
+#[inline]
+pub fn force_restart_edit() -> i32 {
+    FORCE_RESTART_EDIT.load(Ordering::Relaxed)
+}
+
+/// Set `force_restart_edit`.
+#[inline]
+pub fn set_force_restart_edit(value: i32) {
+    FORCE_RESTART_EDIT.store(value, Ordering::Relaxed);
+}
+
+/// Minimum log level (`g_min_log_level`, default `3`).
+#[inline]
+pub fn g_min_log_level() -> i32 {
+    G_MIN_LOG_LEVEL.load(Ordering::Relaxed)
+}
+
+/// Set `g_min_log_level`.
+#[inline]
+pub fn set_g_min_log_level(value: i32) {
+    G_MIN_LOG_LEVEL.store(value, Ordering::Relaxed);
+}
+
+/// Whether tag jump originated at cursor (`g_tag_at_cursor`).
+#[inline]
+pub fn g_tag_at_cursor() -> i32 {
+    G_TAG_AT_CURSOR.load(Ordering::Relaxed)
+}
+
+/// Set `g_tag_at_cursor`.
+#[inline]
+pub fn set_g_tag_at_cursor(value: i32) {
+    G_TAG_AT_CURSOR.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count suppressing timestamp checks (`no_check_timestamps`).
+#[inline]
+pub fn no_check_timestamps() -> i32 {
+    NO_CHECK_TIMESTAMPS.load(Ordering::Relaxed)
+}
+
+/// Set `no_check_timestamps`.
+#[inline]
+pub fn set_no_check_timestamps(value: i32) {
+    NO_CHECK_TIMESTAMPS.store(value, Ordering::Relaxed);
+}
+
+/// Pending register name to end executing (`pending_end_reg_executing`).
+#[inline]
+pub fn pending_end_reg_executing() -> i32 {
+    PENDING_END_REG_EXECUTING.load(Ordering::Relaxed)
+}
+
+/// Set `pending_end_reg_executing`.
+#[inline]
+pub fn set_pending_end_reg_executing(value: i32) {
+    PENDING_END_REG_EXECUTING.store(value, Ordering::Relaxed);
+}
+
+/// Tabpage number for postponed split (`postponed_split_tab`).
+#[inline]
+pub fn postponed_split_tab() -> i32 {
+    POSTPONED_SPLIT_TAB.load(Ordering::Relaxed)
+}
+
+/// Set `postponed_split_tab`.
+#[inline]
+pub fn set_postponed_split_tab(value: i32) {
+    POSTPONED_SPLIT_TAB.store(value, Ordering::Relaxed);
+}
+
+/// Register name for `:redir` (`redir_reg`).
+#[inline]
+pub fn redir_reg() -> i32 {
+    REDIR_REG.load(Ordering::Relaxed)
+}
+
+/// Set `redir_reg`.
+#[inline]
+pub fn set_redir_reg(value: i32) {
+    REDIR_REG.store(value, Ordering::Relaxed);
+}
+
+/// Exclusive selection adjustment in Select mode (`VIsual_select_exclu_adj`).
+#[inline]
+pub fn visual_select_exclu_adj() -> i32 {
+    VISUAL_SELECT_EXCLU_ADJ.load(Ordering::Relaxed)
+}
+
+/// Set `VIsual_select_exclu_adj`.
+#[inline]
+pub fn set_visual_select_exclu_adj(value: i32) {
+    VISUAL_SELECT_EXCLU_ADJ.store(value, Ordering::Relaxed);
+}
+
+/// Register name for Select mode paste (`VIsual_select_reg`).
+#[inline]
+pub fn visual_select_reg() -> i32 {
+    VISUAL_SELECT_REG.load(Ordering::Relaxed)
+}
+
+/// Set `VIsual_select_reg`.
+#[inline]
+pub fn set_visual_select_reg(value: i32) {
+    VISUAL_SELECT_REG.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1662,5 +1922,90 @@ mod tests {
         set_want_garbage_collect(true);
         assert!(want_garbage_collect());
         set_want_garbage_collect(false);
+    }
+
+    #[test]
+    fn pillar_a9_scalar_globals_roundtrip() {
+        assert_eq!(diff_foldcolumn(), 2);
+        set_diff_foldcolumn(4);
+        assert_eq!(diff_foldcolumn(), 4);
+        set_diff_foldcolumn(2);
+
+        assert_eq!(g_min_log_level(), 3);
+        set_g_min_log_level(1);
+        assert_eq!(g_min_log_level(), 1);
+        set_g_min_log_level(3);
+
+        set_arg_had_last(true);
+        assert!(arg_had_last());
+        set_arg_had_last(false);
+
+        set_autocmd_fname_full(1);
+        assert_eq!(autocmd_fname_full(), 1);
+        set_autocmd_fname_full(0);
+
+        set_called_vim_beep(true);
+        assert!(called_vim_beep());
+        set_called_vim_beep(false);
+
+        set_cterm_normal_bg_color(8);
+        assert_eq!(cterm_normal_bg_color(), 8);
+        set_cterm_normal_bg_color(0);
+
+        set_cterm_normal_fg_color(7);
+        assert_eq!(cterm_normal_fg_color(), 7);
+        set_cterm_normal_fg_color(0);
+
+        set_debug_did_msg(1);
+        assert_eq!(debug_did_msg(), 1);
+        set_debug_did_msg(0);
+
+        set_did_outofmem_msg(true);
+        assert!(did_outofmem_msg());
+        set_did_outofmem_msg(false);
+
+        set_did_syncbind(true);
+        assert!(did_syncbind());
+        set_did_syncbind(false);
+
+        set_diff_need_scrollbind(true);
+        assert!(diff_need_scrollbind());
+        set_diff_need_scrollbind(false);
+
+        set_ex_exitval(1);
+        assert_eq!(ex_exitval(), 1);
+        set_ex_exitval(0);
+
+        set_force_restart_edit(b'i' as i32);
+        assert_eq!(force_restart_edit(), b'i' as i32);
+        set_force_restart_edit(0);
+
+        set_g_tag_at_cursor(1);
+        assert_eq!(g_tag_at_cursor(), 1);
+        set_g_tag_at_cursor(0);
+
+        set_no_check_timestamps(1);
+        assert_eq!(no_check_timestamps(), 1);
+        set_no_check_timestamps(0);
+
+        set_pending_end_reg_executing(b'q' as i32);
+        assert_eq!(pending_end_reg_executing(), b'q' as i32);
+        set_pending_end_reg_executing(0);
+
+        set_postponed_split_tab(2);
+        assert_eq!(postponed_split_tab(), 2);
+        set_postponed_split_tab(0);
+
+        set_redir_reg(b'a' as i32);
+        assert_eq!(redir_reg(), b'a' as i32);
+        set_redir_reg(0);
+
+        set_visual_select_exclu_adj(1);
+        assert_eq!(visual_select_exclu_adj(), 1);
+        set_visual_select_exclu_adj(0);
+
+        set_visual_select_reg(b'"' as i32);
+        assert_eq!(visual_select_reg(), b'"' as i32);
+        set_visual_select_reg(0);
     }
 }

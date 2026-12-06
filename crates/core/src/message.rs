@@ -1146,7 +1146,7 @@ unsafe fn redirecting() -> bool {
     unsafe {
         !(*host::redirect_file()).is_null()
             || **host::verbose_file() != 0
-            || *host::redirect_register() != 0
+            || reovim_base::editor_globals::redir_reg() != 0
             || *host::redirect_variable()
             || !(*host::capture()).is_null()
     }
@@ -1169,9 +1169,9 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
                 if !(*host::capture()).is_null() {
                     crate::garray::reovim_ga_concat_len(*host::capture(), c" ".as_ptr().cast(), 1);
                 }
-                if *host::redirect_register() != 0 {
+                if reovim_base::editor_globals::redir_reg() != 0 {
                     crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                        *host::redirect_register(),
+                        reovim_base::editor_globals::redir_reg(),
                         c" ".as_ptr().cast(),
                         1,
                         1,
@@ -1198,9 +1198,9 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
         if !(*host::capture()).is_null() {
             crate::garray::reovim_ga_concat_len(*host::capture(), text, length);
         }
-        if *host::redirect_register() != 0 {
+        if reovim_base::editor_globals::redir_reg() != 0 {
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                *host::redirect_register(),
+                reovim_base::editor_globals::redir_reg(),
                 cursor,
                 length as isize,
                 1,
@@ -1211,7 +1211,7 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
         }
         while *cursor != 0 && (maximum < 0 || (cursor.offset_from(text) as i32 as isize) < maximum)
         {
-            if *host::redirect_register() == 0
+            if reovim_base::editor_globals::redir_reg() == 0
                 && !*host::redirect_variable()
                 && (*host::capture()).is_null()
                 && !(*host::redirect_file()).is_null()
@@ -2968,7 +2968,7 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
                 (*source_frame()).name,
                 (*source_frame()).line,
             );
-            *host::exit_value() = 1;
+            reovim_base::editor_globals::set_ex_exitval(1);
             *host::silent() = 0;
             reovim_base::editor_globals::set_cmd_silent(false);
             if *host::global_busy() != 0 {

@@ -259,7 +259,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                     advance = false;
                 }
                 if arg == (*args).len - 1 {
-                    *globals_retired::arg_had_last.get().cast::<bool>() = true;
+                    reovim_base::editor_globals::set_arg_had_last(true);
                 }
                 arg += 1;
             }

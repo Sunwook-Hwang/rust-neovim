@@ -58,7 +58,8 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         ptr::addr_of_mut!((*saved).finish).write(*native::finish());
         ptr::addr_of_mut!((*saved).count).write(reovim_base::editor_globals::opcount());
         ptr::addr_of_mut!((*saved).register).write(reovim_base::editor_globals::reg_executing());
-        ptr::addr_of_mut!((*saved).pending_register).write(*native::pending_register());
+        ptr::addr_of_mut!((*saved).pending_register)
+            .write(reovim_base::editor_globals::pending_end_reg_executing() != 0);
         *native::scroll() = 0;
         *native::restart() = 0;
         native::save_typeahead(ptr::addr_of_mut!((*saved).typeahead));
@@ -71,15 +72,17 @@ pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
     unsafe {
         native::restore_typeahead(ptr::addr_of_mut!((*saved).typeahead));
         *native::scroll() = (*saved).scroll;
-        if *native::force_restart() {
-            *native::force_restart() = false;
+        if reovim_base::editor_globals::force_restart_edit() != 0 {
+            reovim_base::editor_globals::set_force_restart_edit(0);
         } else {
             *native::restart() = (*saved).restart;
         }
         *native::finish() = (*saved).finish;
         reovim_base::editor_globals::set_opcount((*saved).count);
         reovim_base::editor_globals::set_reg_executing((*saved).register);
-        *native::pending_register() = (*saved).pending_register;
+        reovim_base::editor_globals::set_pending_end_reg_executing(i32::from(
+            (*saved).pending_register,
+        ));
         reovim_base::editor_globals::set_msg_didout(
             reovim_base::editor_globals::msg_didout() | (*saved).did_out,
         );
@@ -313,14 +316,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
             emsg(filename_error_text(13));
         } else if (*e).skip == 0 {
             *native::postponed_flags() = *native::modifier_split();
-            *native::postponed_tab() = *native::modifier_tab();
+            reovim_base::editor_globals::set_postponed_split_tab(*native::modifier_tab());
             super::ex_docmd_retired::do_window(
                 i32::from(*(*e).arg as i8),
                 if (*e).addr_count > 0 { (*e).line2 } else { 0 },
                 extra,
             );
             *native::postponed_flags() = 0;
-            *native::postponed_tab() = 0;
+            reovim_base::editor_globals::set_postponed_split_tab(0);
         }
     }
 }
@@ -362,7 +365,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind() {
             w = read(w, 5);
         }
         if *super::slot_at::<i32>(win(), native::offsets(), 1) != 0 {
-            *native::synced() = true;
+            reovim_base::editor_globals::set_did_syncbind(true);
             super::ex_docmd_retired::checkpcmark();
             if old != (*cursor()).line {
                 super::ex_docmd_retired::ins_typebuf(

@@ -683,7 +683,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::redir_off()) = true;
         (*retired::State()) = MODE_NORMAL;
         reovim_base::editor_globals::set_debug_mode(true);
-        if !(*retired::debug_did_msg()) {
+        if reovim_base::editor_globals::debug_did_msg() == 0 {
             retired::reovim_debugger_native_message(13, 0, ptr::null(), ptr::null());
         }
         let oldval = retired::debug_oldval_ptr();
@@ -837,7 +837,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::msg_silent()) = saved_silent_message;
         (*retired::emsg_silent()) = saved_silent_error;
         (*retired::redir_off()) = saved_redirection;
-        (*retired::debug_did_msg()) = true;
+        reovim_base::editor_globals::set_debug_did_msg(1);
     }
 }
 

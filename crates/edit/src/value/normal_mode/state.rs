@@ -539,9 +539,9 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
                 crate::value::normal_mode::retired::callbacks::update_diffs();
                 *field::<i32>(*crate::value::window::host::current_tab(), 164_usize) = 0;
             }
-            if *crate::value::window::host::diff_scrollbind() {
+            if reovim_base::editor_globals::diff_need_scrollbind() {
                 scrollbind::check_scrollbind(0, 0);
-                *crate::value::window::host::diff_scrollbind() = false;
+                reovim_base::editor_globals::set_diff_need_scrollbind(false);
             }
             normal_check_folds(s);
             normal_redraw(s);

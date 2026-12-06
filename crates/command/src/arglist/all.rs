@@ -297,7 +297,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                 break;
             }
             if s.list == h.global && i == (*h.global).entries.len - 1 {
-                *h.had_last = true;
+                reovim_base::editor_globals::set_arg_had_last(true);
             }
             let mut stop = false;
             if *s.opened.add(i as usize) > 0 {

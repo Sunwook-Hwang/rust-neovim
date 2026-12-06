@@ -867,7 +867,6 @@ use crate::startup::globals_retired::curtab;
 use crate::startup::globals_retired::curwin;
 pub(crate) use crate::startup::globals_retired::default_grid;
 use crate::startup::globals_retired::default_gridview;
-use crate::startup::globals_retired::diff_need_scrollbind;
 pub(crate) use crate::startup::globals_retired::e_invarg;
 use crate::startup::globals_retired::empty_string_option;
 pub(crate) use crate::startup::globals_retired::exiting;
@@ -937,7 +936,6 @@ pub(crate) use crate::startup::globals_retired::p_wiw;
 use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
-pub(crate) use crate::startup::globals_retired::postponed_split_tab;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::globals_retired::redraw_cmdline;
 use crate::startup::globals_retired::redraw_tabline;
@@ -1218,10 +1216,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn restart_edit() -> *mut i32 {
         super::restart_edit.get().cast()
-    }
-    #[inline(always)]
-    pub fn diff_scrollbind() -> *mut bool {
-        super::diff_need_scrollbind.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_win() -> *mut *mut c_void {

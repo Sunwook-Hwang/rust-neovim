@@ -109,11 +109,7 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
         super::set_exiting(true);
         time_finish();
         if reovim_base::editor_globals::exmode_active() {
-            status = status.wrapping_add(
-                *crate::startup::globals_retired::ex_exitval
-                    .get()
-                    .cast::<i32>(),
-            );
+            status = status.wrapping_add(reovim_base::editor_globals::ex_exitval());
         }
         reovim_exit_set_status(status);
         if reovim_exit_reason_empty() {

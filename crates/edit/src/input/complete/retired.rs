@@ -889,12 +889,6 @@ pub mod host_retired {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub fn tag_at_cursor() -> *mut bool {
-        crate::startup::globals_retired::g_tag_at_cursor
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn tag_flags() -> [i32; 3] {
         [78, 32, 300]
     }

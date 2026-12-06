@@ -31,12 +31,6 @@ pub(super) use crate::value::typval_retired::{
 };
 
 #[inline]
-pub(super) fn called_vim_beep() -> *mut bool {
-    crate::startup::globals_retired::called_vim_beep
-        .get()
-        .cast()
-}
-#[inline]
 pub(super) fn suppress_errthrow() -> *mut bool {
     crate::startup::globals_retired::suppress_errthrow
         .get()

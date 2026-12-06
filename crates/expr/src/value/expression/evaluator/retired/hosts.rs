@@ -88,10 +88,6 @@ pub(crate) const fn autocmd_match_ptr() -> *mut *mut u8 {
     globals::autocmd_match.get().cast()
 }
 #[inline]
-pub(crate) const fn autocmd_fname_full_ptr() -> *mut bool {
-    globals::autocmd_fname_full.get().cast()
-}
-#[inline]
 pub(crate) const fn provider_call_nesting_ptr() -> *mut i32 {
     globals::provider_call_nesting.get().cast()
 }

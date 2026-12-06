@@ -21,13 +21,6 @@ pub(crate) fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_lifecycle_ids.as_ptr()
 }
 #[inline(always)]
-pub(crate) fn had_last() -> *const bool {
-    crate::startup::globals_retired::arg_had_last
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn quit_more() -> *mut i32 {
     super::ex_docmd_retired::quitmore.get()
 }
@@ -80,7 +73,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_more(message: bool, force: bool
         if !force
             && only_one_window()
             && arguments() > 1
-            && !*self::had_last()
+            && !reovim_base::editor_globals::arg_had_last()
             && n > 0
             && *self::quit_more() == 0
         {
