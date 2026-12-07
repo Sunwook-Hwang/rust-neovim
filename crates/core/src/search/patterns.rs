@@ -3747,7 +3747,7 @@ unsafe fn time_limit(msec: i64) -> u64 {
     }
 }
 use crate::message::reovim_msg_putchar as message_char;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline as goto_cmdline;
+use crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline as goto_cmdline;
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 fn format_i32_padded(dst: &mut [u8], value: i32, width: usize, suffix: &[u8]) -> usize {
     if dst.is_empty() {
@@ -3863,7 +3863,7 @@ unsafe fn command_ui(step: i32, text: *mut u8) {
                 crate::message::reovim_msg_outtrans(text, 0, false);
                 crate::message::reovim_msg_clr_eos();
                 crate::message::reovim_msg_check();
-                crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(false);
+                crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(false);
                 crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
                 crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
                 *crate::message::host::nowait() = true;

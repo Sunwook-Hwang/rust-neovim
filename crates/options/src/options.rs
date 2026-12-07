@@ -1762,7 +1762,7 @@ option_cb!(reovim_expand_set_opt_callback, (context:*mut c_void, index:i32) -> *
 export!(reovim_expand_set_opt_generic, (args:*mut OptionExpand, getter:OptionGetter, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     *COMPLETION_ORIGINAL = if (*args).include_original { (*args).value } else { ptr::null_mut() };
     *COMPLETION_GETTER = Some(getter);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_expand_generic(c"".as_ptr().cast(),(*args).context,(*args).regex.cast(),matches,matches_count,crate::options::retired::expand_set_opt_callback,false);
+    crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(c"".as_ptr().cast(),(*args).context,(*args).regex.cast(),matches,matches_count,crate::options::retired::expand_set_opt_callback,false);
     *COMPLETION_ORIGINAL = ptr::null_mut();
     *COMPLETION_GETTER = None;
     1
@@ -3336,7 +3336,7 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
     let boolean = load::<i32>(option,OPTION_TYPE) == 0;
     if next == b'?' || (prefix == 1 && !matches!(next,b'=' | b':' | b'&' | b'<') && !boolean) {
         if *shown { crate::options::host::message_character(10); }
-        else { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()); crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(true); *shown = true; }
+        else { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()); crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(true); *shown = true; }
         reovim_showoneopt(option,flags);
         if *OPTION_VERBOSE > 0 {
             if variable == load::<*mut c_void>(option,OPTION_VAR) {

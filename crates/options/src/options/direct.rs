@@ -148,7 +148,7 @@ pub(super) mod host_fns {
     host_forward!(completion_word_end(ptr: *mut u8) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end);
     host_forward!(completion_use_popup(needed: bool) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum);
     host_forward!(prompt_generation() -> u32 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id);
-    host_forward!(completion_initialize(xp: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_expand_init);
+    host_forward!(completion_initialize(xp: *mut c_void) => crate::upcalls_features::reovim_upcall_feat_cmp_expand_init);
     host_forward!(cmdline_init_search(state: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch);
     host_forward!(cmdline_ui_hide(abort: bool) => crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide);
     host_forward!(no_search_highlight(flag: bool) => crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch);

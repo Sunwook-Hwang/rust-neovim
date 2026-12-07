@@ -367,22 +367,15 @@ pub mod upcall_exports {
     // Moved directly from upcall_exports_l4.rs (zero double-hop):
     cmp_e!(reovim_upcall_l4e_compl_use_pum, (a: bool) -> bool, cob::reovim_cmdline_compl_use_pum(a));
     cmp_e!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32, cob::reovim_get_cmdline_last_prompt_id());
-    cmp_e!(reovim_upcall_l4e_expand_init, (a: *mut c_void), cob::reovim_ExpandInit(a));
     cmp_e!(reovim_upcall_l4e_init_incsearch, (a: *mut c_void), cob::reovim_init_incsearch_state(a));
     cmp_e!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a));
     cmp_e!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim());
-    cmp_e!(reovim_upcall_l4e_expand_generic, (a: *const u8, b: *mut c_void, c: *mut c_void, d: *mut *mut *mut u8, e: *mut i32, f: OptionGetter, g: bool), co::reovim_ExpandGeneric(a, b, c.cast(), d, e, f, g));
     cmp_e!(reovim_upcall_l4e_set_ctx_wildcard, (a: *mut c_void, b: *const u8, c: bool, d: *mut c_void, e: *mut i32), co::reovim_set_context_for_wildcard_arg(a, b, c, d, e));
-    cmp_e!(reovim_upcall_l4e_gotocmdline, (a: bool), co::reovim_gotocmdline(a));
     cmp_e!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut i32, cog::c_reovim_cmdline_edit_key());
     cmp_e!(reovim_upcall_l4e_globpath, (a: *mut u8, b: *mut u8, c: *mut crate::garray::GArray, d: i32, e: bool), cor::globpath(a, b, c, d, e));
     cmp_e!(reovim_upcall_l4e_cmdline_init, (), cob::cmdline_init());
     cmp_e!(reovim_upcall_l4e_ex_comclear, (a: *mut c_void), couc::ex_comclear(a));
-    cmp_e!(reovim_upcall_l4e_expand_one, (a: *mut c_void, b: *mut u8, c: *mut u8, d: i32, e: i32) -> *mut u8, co::reovim_ExpandOne(a, b, c, d, e));
-    cmp_e!(reovim_upcall_l4e_expand_cleanup, (a: *mut c_void), co::reovim_ExpandCleanup(a));
     cmp_e!(reovim_upcall_l4e_is_in_cmdwin, () -> bool, cob::reovim_is_in_cmdwin());
-    cmp_e!(reovim_upcall_l4e_text_or_buf_locked, () -> bool, co::reovim_text_or_buf_locked());
-    cmp_e!(reovim_upcall_l4e_curbuf_locked, () -> bool, co::reovim_curbuf_locked());
     cmp_e!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
 
     // Facade shims:

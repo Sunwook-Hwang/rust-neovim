@@ -30,21 +30,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_check_arg_idx(a: V);
     pub fn reovim_upcall_l4e_compl_use_pum(a: B) -> B;
     pub fn reovim_upcall_l4e_cmdline_last_prompt_id() -> u32;
-    pub fn reovim_upcall_l4e_expand_init(a: V);
     pub fn reovim_upcall_l4e_init_incsearch(a: V);
     pub fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub fn reovim_upcall_l4e_check_opt_wim() -> N;
-    pub fn reovim_upcall_l4e_expand_generic(
-        a: U,
-        b: V,
-        c: V,
-        d: *mut *mut *mut u8,
-        e: *mut N,
-        f: crate::options::OptionGetter,
-        g: B,
-    );
     pub fn reovim_upcall_l4e_set_ctx_wildcard(a: V, b: U, c: B, d: V, e: *mut N);
-    pub fn reovim_upcall_l4e_gotocmdline(a: B);
     pub fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
     pub fn reovim_upcall_l4e_globpath(
         a: *mut u8,
@@ -55,11 +44,7 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l4e_cmdline_init();
     pub fn reovim_upcall_l4e_ex_comclear(a: V);
-    pub fn reovim_upcall_l4e_expand_one(a: V, b: *mut u8, c: *mut u8, d: N, e: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_expand_cleanup(a: V);
     pub fn reovim_upcall_l4e_is_in_cmdwin() -> B;
-    pub fn reovim_upcall_l4e_text_or_buf_locked() -> B;
-    pub fn reovim_upcall_l4e_curbuf_locked() -> B;
     pub fn reovim_upcall_l4e_uc_clear(a: V);
     pub fn reovim_upcall_l4e_aborting() -> B;
     pub fn reovim_upcall_l4e_should_abort(a: N) -> B;

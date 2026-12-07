@@ -57,18 +57,12 @@ pub(super) unsafe fn expand(
             && crate::paths::reovim_path_wild(filename, PATH_FLAGS, 0)
             && crate::text_unicode::entry_vim_strchr(filename, b'`' as i32).is_null()
         {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_expand_init(frame);
+            crate::completion::boundary::reovim_ExpandInit(frame);
             *frame
                 .cast::<u8>()
                 .add(crate::options::EXPAND_CONTEXT)
                 .cast::<i32>() = 2;
-            expanded = crate::upcalls_l4_eval::reovim_upcall_l4e_expand_one(
-                frame,
-                filename,
-                ptr::null_mut(),
-                65,
-                2,
-            );
+            expanded = crate::completion::reovim_ExpandOne(frame, filename, ptr::null_mut(), 65, 2);
             if !expanded.is_null() {
                 filename = expanded;
             }

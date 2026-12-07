@@ -98,17 +98,12 @@ fn first_win_live<'a>(
     }
 }
 
-unsafe fn first_win_ref(tp: TabpageRef) -> Option<WindowRef> {
-    // SAFETY: Caller guarantees `tp` is a live `tabpage_T` on the main thread.
-    unsafe { first_win_live(tp.as_live()).map(reovim_base::typed_refs::LiveWindow::raw) }
-}
-
 unsafe fn first(tp: *mut c_void) -> *mut c_void {
     let Some(tab) = TabpageRef::from_raw(tp) else {
         return ptr::null_mut();
     };
     // SAFETY: `tab` is non-null and caller guarantees it points to a live `tabpage_T`.
-    unsafe { first_win_ref(tab).map_or(ptr::null_mut(), WindowRef::as_ptr) }
+    unsafe { first_win_live(tab.as_live()).map_or(ptr::null_mut(), |w| w.as_ptr()) }
 }
 
 /// Pure Safe Rust check whether `wp` has a window number in `tp`.
@@ -128,17 +123,12 @@ fn win_has_winnr_live(
     is_window_numbered(is_current, hidden, focusable)
 }
 
-unsafe fn win_has_winnr_ref(wp: WindowRef, tp: TabpageRef) -> bool {
-    // SAFETY: Caller guarantees `wp` and `tp` are live `win_T`/`tabpage_T` on the main thread.
-    unsafe { win_has_winnr_live(wp.as_live(), tp.as_live()) }
-}
-
 unsafe fn win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool {
     let (Some(win), Some(tab)) = (WindowRef::from_raw(wp), TabpageRef::from_raw(tp)) else {
         return false;
     };
     // SAFETY: `win` and `tab` are non-null live editor structs on the main thread.
-    unsafe { win_has_winnr_ref(win, tab) }
+    unsafe { win_has_winnr_live(win.as_live(), tab.as_live()) }
 }
 export!(reovim_win_has_winnr,win_has_winnr,(wp:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn win_getid(args: *mut Value) -> i32 {
@@ -223,17 +213,17 @@ unsafe fn win_id2win(args: *mut Value) -> i32 {
     unsafe {
         let id = number(args) as i32;
         let mut n = 1;
-        let Some(tab) = TabpageRef::from_raw(*host::current_tab()) else {
+        let Some(tab) = host::curtab_live() else {
             return 0;
         };
-        let mut cur = first_win_ref(tab);
+        let mut cur = first_win_live(tab);
         while let Some(win) = cur {
-            let visible = win_has_winnr_ref(win, tab);
-            if load::<i32>(win.as_ptr(), crate::value::window::WIN_HANDLE) == id {
+            let visible = win_has_winnr_live(win, tab);
+            if win.handle() == id {
                 return if visible { n } else { 0 };
             }
             n += i32::from(visible);
-            cur = WindowRef::from_raw(load(win.as_ptr(), crate::value::window::WIN_NEXT));
+            cur = win.next();
         }
         0
     }

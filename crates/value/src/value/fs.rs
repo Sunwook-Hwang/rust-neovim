@@ -1195,9 +1195,9 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
     }
     let pattern = control::reovim_value_get_string(args).cast_mut();
     if (*result).kind == STRING {
-        (*result).data.string = crate::upcalls_l4_eval::reovim_upcall_l4e_expand_one(expansion, pattern, ptr::null_mut(), options, 6);
+        (*result).data.string = crate::upcalls_features::reovim_upcall_feat_cmp_expand_one(expansion, pattern, ptr::null_mut(), options, 6);
     } else {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_expand_one(expansion, pattern, ptr::null_mut(), options, 8);
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_one(expansion, pattern, ptr::null_mut(), options, 8);
         let count = retired::fs_expand_count(expansion);
         list_alloc_ret(result, count as isize);
         for index in 0..count as usize {
@@ -1206,7 +1206,7 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
                 -1,
             );
         }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_expand_cleanup(expansion);
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_cleanup(expansion);
     }
 });
 filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{

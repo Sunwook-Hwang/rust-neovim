@@ -775,11 +775,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_l4e_compl_use_pum
 );
 check_upcall_same!(
-    reovim_upcall_l4e_curbuf_locked,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked,
-    reovim_features::upcall_exports::reovim_upcall_l4e_curbuf_locked
-);
-check_upcall_same!(
     reovim_upcall_l4e_do_in_runtimepath,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_do_in_runtimepath
@@ -805,26 +800,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_l4e_ex_comclear
 );
 check_upcall_same!(
-    reovim_upcall_l4e_expand_cleanup,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_cleanup,
-    reovim_features::upcall_exports::reovim_upcall_l4e_expand_cleanup
-);
-check_upcall_same!(
-    reovim_upcall_l4e_expand_generic,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_generic,
-    reovim_features::upcall_exports::reovim_upcall_l4e_expand_generic
-);
-check_upcall_same!(
-    reovim_upcall_l4e_expand_init,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_init,
-    reovim_features::upcall_exports::reovim_upcall_l4e_expand_init
-);
-check_upcall_same!(
-    reovim_upcall_l4e_expand_one,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_one,
-    reovim_features::upcall_exports::reovim_upcall_l4e_expand_one
-);
-check_upcall_same!(
     reovim_upcall_l4e_expand_packadd_dir,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_expand_packadd_dir
@@ -843,11 +818,6 @@ check_upcall_same!(
     reovim_upcall_l4e_globpath,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_globpath,
     reovim_features::upcall_exports::reovim_upcall_l4e_globpath
-);
-check_upcall_same!(
-    reovim_upcall_l4e_gotocmdline,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline,
-    reovim_features::upcall_exports::reovim_upcall_l4e_gotocmdline
 );
 check_upcall_same!(
     reovim_upcall_l4e_init_incsearch,
@@ -943,11 +913,6 @@ check_upcall_same!(
     reovim_upcall_l4e_should_abort,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_should_abort,
     reovim_features::reovim_upcall_l4e_should_abort
-);
-check_upcall_same!(
-    reovim_upcall_l4e_text_or_buf_locked,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked,
-    reovim_features::upcall_exports::reovim_upcall_l4e_text_or_buf_locked
 );
 check_upcall_same!(
     reovim_upcall_l4e_time_finish,
