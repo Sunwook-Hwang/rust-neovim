@@ -136,6 +136,13 @@ impl StatusBuilderGuard {
     }
 
     #[inline(always)]
+    pub(super) fn get_mut(&mut self) -> &mut StatusBuilder {
+        self.builder
+            .as_deref_mut()
+            .expect("StatusBuilderGuard holds an active builder")
+    }
+
+    #[inline(always)]
     pub(super) fn as_ptr(&mut self) -> *mut StatusBuilder {
         &mut **self.builder.as_mut().expect("status builder guard active")
     }

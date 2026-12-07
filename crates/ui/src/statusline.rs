@@ -2904,8 +2904,7 @@ mod layout_tests {
             assert_eq!(retired::builder_ptr(), inner_ptr);
         }
         assert_eq!(retired::builder_ptr(), outer_ptr);
-        // SAFETY: `outer` exclusively owns its `StatusBuilder` for the duration of this guard.
-        let builder = unsafe { &mut *outer_ptr };
+        let builder = outer.get_mut();
         let initial_cap = builder.capacity;
         assert!(initial_cap >= 20);
         builder.grow();

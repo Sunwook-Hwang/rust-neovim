@@ -117,8 +117,7 @@ impl BufferWordIndex {
 
     #[inline]
     pub(crate) fn word_ptr(&self, e: &WordEntry) -> *const u8 {
-        // SAFETY: `e.off` is within `self.arena` and every word is NUL-terminated.
-        unsafe { self.arena.as_ptr().add(e.off as usize) }
+        self.arena[e.off as usize..].as_ptr()
     }
 
     #[inline]
