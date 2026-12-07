@@ -3,16 +3,15 @@
 use super::posix as libc;
 use core::ffi::{CStr, c_void};
 use core::mem::{MaybeUninit, size_of};
-use core::ptr;
 
 use crate::ffi::{libuv, luajit};
 use crate::lua::converter::State;
 
 use super::{
-    CallbackSlot, HandleKind, Method, ReqKind, context, error, handle, req, result, stream,
+    CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, context, error, handle, req, stream,
 };
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_tcp", luv_new_tcp),
     (c"tcp_open", luv_tcp_open),
     (c"tcp_nodelay", luv_tcp_nodelay),
@@ -27,7 +26,7 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"socketpair", luv_socketpair),
 ];
 
-pub(super) const METHODS: &[Method] = &[
+pub(super) const METHODS: &[SafeMethod] = &[
     (c"open", luv_tcp_open),
     (c"nodelay", luv_tcp_nodelay),
     (c"keepalive", luv_tcp_keepalive),
@@ -119,143 +118,141 @@ pub(super) unsafe fn push_sockaddr(l: *mut State, storage: &libc::sockaddr_stora
     }
 }
 
-fn parse_af_flags(l: *mut State, idx: i32) -> Option<u32> {
-    // SAFETY: The live Lua stack provides a terminated string for a validated string argument.
-    unsafe {
-        let kind = luajit::lua_type(l, idx);
-        if kind <= super::NIL {
-            return None;
-        }
-        if luajit::lua_isnumber(l, idx) != 0 {
-            return Some(luajit::lua_tointeger(l, idx) as u32);
-        }
-        if kind != super::STRING {
-            luajit::luaL_argerror(l, idx, c"expected string or integer".as_ptr().cast());
-            return None;
-        }
-
-        let name = luajit::lua_tolstring(l, idx, ptr::null_mut());
-        let Some(family) = parse_address_family(CStr::from_ptr(name.cast()).to_bytes()) else {
-            let message = luajit::lua_pushfstring(
-                l,
-                c"invalid or unknown address family: '%s'".as_ptr().cast(),
-                name,
-            );
-            luajit::luaL_argerror(l, idx, message);
-            return Some(libc::AF_UNSPEC as u32);
-        };
-        Some(family as u32)
+fn parse_af_flags(s: LuvStack, idx: i32) -> Option<u32> {
+    let kind = s.type_at(idx);
+    if kind <= super::NIL {
+        return None;
     }
+    if s.is_number(idx) {
+        return Some(s.to_integer(idx) as u32);
+    }
+    if kind != super::STRING {
+        s.arg_error(idx, c"expected string or integer");
+    }
+    let bytes = s.bytes_at(idx);
+    let Some(family) = parse_address_family(bytes) else {
+        let name = String::from_utf8_lossy(bytes);
+        s.raise_error(&format!("invalid or unknown address family: '{name}'"));
+    };
+    Some(family as u32)
 }
 
-unsafe extern "C-unwind" fn luv_new_tcp(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
+fn luv_new_tcp(s: LuvStack) -> i32 {
+    let flags = parse_af_flags(s, 1);
+    // SAFETY: `s.raw()` is a live Lua state; `handle::alloc` and `uv_tcp_init*` initialize the handle.
     unsafe {
-        let ctx = context(l);
-        let flags = parse_af_flags(l, 1);
-        let raw = handle::alloc(l, HandleKind::Tcp);
+        let ctx = context(s.raw());
+        let raw = handle::alloc(s.raw(), HandleKind::Tcp);
         let ret = match flags {
             Some(f) => libuv::uv_tcp_init_ex((*ctx).loop_, raw, f),
             None => libuv::uv_tcp_init((*ctx).loop_, raw),
         };
         if ret < 0 {
-            handle::discard_uninitialized(l, raw);
-            return error(l, ret);
+            handle::discard_uninitialized(s.raw(), raw);
+            return s.push_error(ret);
         }
-        handle::setup(l, ctx, raw, HandleKind::Tcp);
-        1
+        handle::setup(s.raw(), ctx, raw, HandleKind::Tcp);
     }
+    1
 }
 
-unsafe extern "C-unwind" fn luv_tcp_open(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        let sock = luajit::luaL_checkinteger(l, 2) as i32;
-        result(l, libuv::uv_tcp_open(raw, sock))
-    }
+fn luv_tcp_open(s: LuvStack) -> i32 {
+    let sock = s.check_integer(2) as i32;
+    // SAFETY: `handle::check_kind` validates `uv_tcp`.
+    let status =
+        unsafe { libuv::uv_tcp_open(handle::check_kind(s.raw(), 1, HandleKind::Tcp), sock) };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_tcp_nodelay(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        luajit::luaL_checktype(l, 2, 1); // LUA_TBOOLEAN
-        let enable = luajit::lua_toboolean(l, 2);
-        result(l, libuv::uv_tcp_nodelay(raw, enable))
-    }
+fn luv_tcp_nodelay(s: LuvStack) -> i32 {
+    s.check_type(2, 1); // LUA_TBOOLEAN
+    let enable = i32::from(s.to_bool(2));
+    // SAFETY: `handle::check_kind` validates `uv_tcp`.
+    let status =
+        unsafe { libuv::uv_tcp_nodelay(handle::check_kind(s.raw(), 1, HandleKind::Tcp), enable) };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_tcp_keepalive(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        luajit::luaL_checktype(l, 2, 1); // LUA_TBOOLEAN
-        let enable = luajit::lua_toboolean(l, 2);
-        let delay = if enable != 0 && luajit::lua_gettop(l) >= 3 && luajit::lua_type(l, 3) > 0 {
-            luajit::luaL_checkinteger(l, 3) as u32
-        } else {
-            0
-        };
-        result(l, libuv::uv_tcp_keepalive(raw, enable, delay))
-    }
+fn luv_tcp_keepalive(s: LuvStack) -> i32 {
+    s.check_type(2, 1); // LUA_TBOOLEAN
+    let enable = i32::from(s.to_bool(2));
+    let delay = if enable != 0 && s.get_top() >= 3 && s.type_at(3) > 0 {
+        s.check_integer(3) as u32
+    } else {
+        0
+    };
+    // SAFETY: `handle::check_kind` validates `uv_tcp`.
+    let status = unsafe {
+        libuv::uv_tcp_keepalive(
+            handle::check_kind(s.raw(), 1, HandleKind::Tcp),
+            enable,
+            delay,
+        )
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_tcp_simultaneous_accepts(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        luajit::luaL_checktype(l, 2, 1);
-        let enable = luajit::lua_toboolean(l, 2);
-        result(l, libuv::uv_tcp_simultaneous_accepts(raw, enable))
-    }
+fn luv_tcp_simultaneous_accepts(s: LuvStack) -> i32 {
+    s.check_type(2, 1);
+    let enable = i32::from(s.to_bool(2));
+    // SAFETY: `handle::check_kind` validates `uv_tcp`.
+    let status = unsafe {
+        libuv::uv_tcp_simultaneous_accepts(handle::check_kind(s.raw(), 1, HandleKind::Tcp), enable)
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_tcp_bind(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        let host = super::check_address_string(l, 2);
-        let port = luajit::luaL_checkinteger(l, 3) as i32;
-        let mut addr = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-        check_address(l, host, port, addr.as_mut_ptr());
-        let mut flags = 0u32;
-        if luajit::lua_gettop(l) >= 4 && luajit::lua_type(l, 4) == 5 {
-            luajit::lua_getfield(l, 4, c"ipv6only".as_ptr().cast());
-            if luajit::lua_toboolean(l, -1) != 0 {
-                flags |= 1; // UV_TCP_IPV6ONLY
-            }
-            luajit::lua_settop(l, -2);
+fn parse_tcp_bind_flags(s: LuvStack, idx: i32) -> u32 {
+    let mut flags = 0u32;
+    if s.get_top() >= idx && s.type_at(idx) == 5 {
+        s.get_field(idx, c"ipv6only");
+        if s.to_bool(-1) {
+            flags |= 1; // UV_TCP_IPV6ONLY
         }
-        result(l, libuv::uv_tcp_bind(raw, addr.as_ptr().cast(), flags))
+        s.set_top(-2);
     }
+    flags
 }
 
-unsafe extern "C-unwind" fn luv_tcp_getsockname(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
+fn luv_tcp_bind(s: LuvStack) -> i32 {
+    let port = s.check_integer(3) as i32;
+    let flags = parse_tcp_bind_flags(s, 4);
+    let mut addr = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+    // SAFETY: `handle::check_kind` validates `uv_tcp` and `check_address` initializes `addr`.
+    let status = unsafe {
+        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let host = super::check_address_string(s.raw(), 2);
+        check_address(s.raw(), host, port, addr.as_mut_ptr());
+        libuv::uv_tcp_bind(raw, addr.as_ptr().cast(), flags)
+    };
+    s.push_result(status)
+}
+
+fn luv_tcp_getsockname(s: LuvStack) -> i32 {
+    let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+    let mut len = size_of::<libc::sockaddr_storage>() as i32;
+    // SAFETY: `handle::check_kind` validates `uv_tcp` and `storage` is writable.
     unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-        let mut len = size_of::<libc::sockaddr_storage>() as i32;
+        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
         let ret = libuv::uv_tcp_getsockname(raw, storage.as_mut_ptr().cast(), &mut len);
         if ret < 0 {
-            return error(l, ret);
+            return s.push_error(ret);
         }
-        push_sockaddr(l, storage.assume_init_ref())
+        push_sockaddr(s.raw(), storage.assume_init_ref())
     }
 }
 
-unsafe extern "C-unwind" fn luv_tcp_getpeername(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
+fn luv_tcp_getpeername(s: LuvStack) -> i32 {
+    let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+    let mut len = size_of::<libc::sockaddr_storage>() as i32;
+    // SAFETY: `handle::check_kind` validates `uv_tcp` and `storage` is writable.
     unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-        let mut len = size_of::<libc::sockaddr_storage>() as i32;
+        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
         let ret = libuv::uv_tcp_getpeername(raw, storage.as_mut_ptr().cast(), &mut len);
         if ret < 0 {
-            return error(l, ret);
+            return s.push_error(ret);
         }
-        push_sockaddr(l, storage.assume_init_ref())
+        push_sockaddr(s.raw(), storage.assume_init_ref())
     }
 }
 
@@ -264,26 +261,26 @@ unsafe extern "C" fn tcp_connect_cb(raw_req: *mut c_void, status: i32) {
     unsafe { stream::complete(raw_req, status) };
 }
 
-unsafe extern "C-unwind" fn luv_tcp_connect(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
+fn luv_tcp_connect(s: LuvStack) -> i32 {
+    let port = s.check_integer(3) as i32;
+    let mut addr = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+    // SAFETY: `handle::check_kind` validates `uv_tcp`; `req::alloc` roots the request.
     unsafe {
-        let ctx = context(l);
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        let host = super::check_address_string(l, 2);
-        let port = luajit::luaL_checkinteger(l, 3) as i32;
-        let mut addr = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-        check_address(l, host, port, addr.as_mut_ptr());
-        let cb_ref = req::continuation(l, 4);
-        let raw_req = req::alloc(l, ctx, ReqKind::Connect, cb_ref);
+        let ctx = context(s.raw());
+        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let host = super::check_address_string(s.raw(), 2);
+        check_address(s.raw(), host, port, addr.as_mut_ptr());
+        let cb_ref = req::continuation(s.raw(), 4);
+        let raw_req = req::alloc(s.raw(), ctx, ReqKind::Connect, cb_ref);
         let ret = libuv::uv_tcp_connect(raw_req, raw, addr.as_ptr().cast(), tcp_connect_cb);
         if ret < 0 {
             let data = req::detach(raw_req);
-            req::cleanup(l, data);
-            luajit::lua_settop(l, -2);
-            return error(l, ret);
+            req::cleanup(s.raw(), data);
+            s.set_top(-2);
+            return s.push_error(ret);
         }
-        1
     }
+    1
 }
 
 unsafe extern "C" fn tcp_close_reset_cb(raw: *mut c_void) {
@@ -296,105 +293,83 @@ unsafe extern "C" fn tcp_close_reset_cb(raw: *mut c_void) {
     }
 }
 
-unsafe extern "C-unwind" fn luv_tcp_close_reset(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_tcp`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Tcp);
-        if luajit::lua_gettop(l) >= 2 && luajit::lua_type(l, 2) > 0 {
-            handle::set_callback(l, handle::data(raw), CallbackSlot::Close, 2);
+fn luv_tcp_close_reset(s: LuvStack) -> i32 {
+    let has_cb = s.get_top() >= 2 && s.type_at(2) > 0;
+    // SAFETY: `handle::check_kind` validates `uv_tcp`.
+    let status = unsafe {
+        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        if has_cb {
+            handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Close, 2);
         }
-        result(l, libuv::uv_tcp_close_reset(raw, Some(tcp_close_reset_cb)))
-    }
+        libuv::uv_tcp_close_reset(raw, Some(tcp_close_reset_cb))
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_tcp_write_queue_size(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `stream::check` validates stream handle.
-    unsafe {
-        let raw = stream::check(l, 1);
-        luajit::lua_pushinteger(l, libuv::uv_stream_get_write_queue_size(raw) as isize);
-        1
-    }
+fn luv_tcp_write_queue_size(s: LuvStack) -> i32 {
+    // SAFETY: `stream::check` validates the live stream handle.
+    let size = unsafe { libuv::uv_stream_get_write_queue_size(stream::check(s.raw(), 1)) };
+    s.push_integer(size as isize);
+    1
 }
 
-unsafe extern "C-unwind" fn luv_socketpair(l: *mut State) -> i32 {
+fn parse_socketpair_args(s: LuvStack) -> (i32, i32, [i32; 2]) {
     const UV_NONBLOCK_PIPE: i32 = 64;
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let socktype = match luajit::lua_type(l, 1) {
-            t if t <= 0 => libc::SOCK_STREAM,
-            3 => luajit::lua_tointeger(l, 1) as i32,
-            4 => {
-                let mut len = 0usize;
-                let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-                let Some(kind) = parse_socket_type(core::slice::from_raw_parts(ptr, len)) else {
-                    luajit::luaL_argerror(l, 1, c"invalid socket type".as_ptr().cast());
-                    return 0;
-                };
-                kind
+    let socktype = match s.type_at(1) {
+        t if t <= 0 => libc::SOCK_STREAM,
+        3 => s.to_integer(1) as i32,
+        4 => match parse_socket_type(s.check_lstring(1)) {
+            Some(kind) => kind,
+            None => s.arg_error(1, c"invalid socket type"),
+        },
+        _ => s.arg_error(1, c"socket type must be string or integer if set"),
+    };
+    let protocol = match s.type_at(2) {
+        t if t <= 0 => 0,
+        3 => s.to_integer(2) as i32,
+        4 => match parse_ip_protocol(s.check_lstring(2)) {
+            Some(proto) => proto,
+            None => s.arg_error(2, c"invalid protocol"),
+        },
+        _ => s.arg_error(2, c"protocol must be string or integer if set"),
+    };
+    let mut flags = [0i32; 2];
+    for (i, idx) in [(0usize, 3i32), (1usize, 4i32)] {
+        if s.type_at(idx) == 5 {
+            s.get_field(idx, c"nonblock");
+            if s.to_bool(-1) {
+                flags[i] |= UV_NONBLOCK_PIPE;
             }
-            _ => {
-                luajit::luaL_argerror(
-                    l,
-                    1,
-                    c"socket type must be string or integer if set"
-                        .as_ptr()
-                        .cast(),
-                );
-                return 0;
-            }
-        };
-        let protocol = match luajit::lua_type(l, 2) {
-            t if t <= 0 => 0,
-            3 => luajit::lua_tointeger(l, 2) as i32,
-            4 => {
-                let mut len = 0usize;
-                let ptr = luajit::luaL_checklstring(l, 2, &mut len);
-                let Some(proto) = parse_ip_protocol(core::slice::from_raw_parts(ptr, len)) else {
-                    luajit::luaL_argerror(l, 2, c"invalid protocol".as_ptr().cast());
-                    return 0;
-                };
-                proto
-            }
-            _ => {
-                luajit::luaL_argerror(
-                    l,
-                    2,
-                    c"protocol must be string or integer if set".as_ptr().cast(),
-                );
-                return 0;
-            }
-        };
-        let mut flags = [0i32; 2];
-        for (i, idx) in [(0usize, 3i32), (1usize, 4i32)] {
-            if luajit::lua_type(l, idx) == 5 {
-                luajit::lua_getfield(l, idx, c"nonblock".as_ptr().cast());
-                if luajit::lua_toboolean(l, -1) != 0 {
-                    flags[i] |= UV_NONBLOCK_PIPE;
-                }
-                luajit::lua_settop(l, -2);
-            } else if luajit::lua_type(l, idx) > 0 {
-                luajit::luaL_argerror(l, idx, c"table or nil expected".as_ptr().cast());
-                return 0;
-            }
+            s.set_top(-2);
+        } else if s.type_at(idx) > 0 {
+            s.arg_error(idx, c"table or nil expected");
         }
-        let mut socks = [0i32; 2];
-        let ret = crate::runtime_rs::uv::native::helpers::uv_socketpair(
+    }
+    (socktype, protocol, flags)
+}
+
+fn luv_socketpair(s: LuvStack) -> i32 {
+    let (socktype, protocol, flags) = parse_socketpair_args(s);
+    let mut socks = [0i32; 2];
+    // SAFETY: `socks` is a writable 2-element `i32` array.
+    let ret = unsafe {
+        crate::runtime_rs::uv::native::helpers::uv_socketpair(
             socktype,
             protocol,
             socks.as_mut_ptr(),
             flags[0],
             flags[1],
-        );
-        if ret < 0 {
-            return error(l, ret);
-        }
-        luajit::lua_createtable(l, 2, 0);
-        luajit::lua_pushinteger(l, socks[0] as isize);
-        luajit::lua_rawseti(l, -2, 1);
-        luajit::lua_pushinteger(l, socks[1] as isize);
-        luajit::lua_rawseti(l, -2, 2);
-        1
+        )
+    };
+    if ret < 0 {
+        return s.push_error(ret);
     }
+    s.create_table(2, 0);
+    s.push_integer(socks[0] as isize);
+    s.raw_seti(-2, 1);
+    s.push_integer(socks[1] as isize);
+    s.raw_seti(-2, 2);
+    1
 }
 
 /// Pure Safe Rust parser for `luv` address family names (`"unix"`, `"inet"`, `"inet6"`, etc.).

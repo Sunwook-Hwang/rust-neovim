@@ -1,8 +1,8 @@
 //! Lua terminal handles and virtual-terminal state.
 
-use super::{HandleKind, Method, context, error, handle, result};
-use crate::{ffi::luajit as lua, lua::converter::State, runtime_rs::uv::luv_pipe_tty as uv};
-use core::{ffi::CStr, ptr};
+use super::{HandleKind, LuvStack, SafeMethod, context, handle};
+use crate::runtime_rs::uv::luv_pipe_tty as uv;
+use core::ffi::CStr;
 
 const KIND: HandleKind = HandleKind::Tty;
 
@@ -56,102 +56,77 @@ impl UvVtermState {
     }
 }
 
-unsafe extern "C-unwind" fn new(l: *mut State) -> i32 {
+fn new(s: LuvStack) -> i32 {
+    let fd = s.check_integer(1) as i32;
+    s.check_type(2, 1); // LUA_TBOOLEAN
+    let readable = i32::from(s.to_bool(2));
     // SAFETY: Lua validates the args before creating aligned UV_TTY storage.
     unsafe {
-        let ctx = context(l);
-        let fd = lua::luaL_checkinteger(l, 1) as i32;
-        lua::luaL_checktype(l, 2, 1); // LUA_TBOOLEAN
-        let readable = lua::lua_toboolean(l, 2);
-        let h = handle::alloc(l, KIND);
+        let ctx = context(s.raw());
+        let h = handle::alloc(s.raw(), KIND);
         let status = uv::tty_init((*ctx).loop_, h, fd, readable);
         if status < 0 {
-            handle::discard_uninitialized(l, h);
-            return error(l, status);
+            handle::discard_uninitialized(s.raw(), h);
+            return s.push_error(status);
         }
-        handle::setup(l, ctx, h, KIND);
-        1
+        handle::setup(s.raw(), ctx, h, KIND);
     }
+    1
 }
 
-unsafe extern "C-unwind" fn set_mode(l: *mut State) -> i32 {
-    // SAFETY: Lua validates the handle and mode, and the option array ends in null.
-    unsafe {
-        let h = handle::check_kind(l, 1, KIND);
-        let mode = if lua::lua_isnumber(l, 2) != 0 {
-            let Some(mode) = UvTtyMode::from_i32(lua::lua_tonumber(l, 2) as i32) else {
-                return lua::luaL_argerror(l, 2, c"Unknown tty mode value".as_ptr().cast());
-            };
-            mode as i32
-        } else {
-            let options = [
-                c"normal".as_ptr().cast(),
-                c"raw".as_ptr().cast(),
-                c"io".as_ptr().cast(),
-                c"raw_vt".as_ptr().cast(),
-                ptr::null(),
-            ];
-            lua::luaL_checkoption(l, 2, ptr::null(), options.as_ptr())
+fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {
+    if s.is_number(idx) {
+        let Some(mode) = UvTtyMode::from_i32(s.to_number(idx) as i32) else {
+            s.arg_error(idx, c"Unknown tty mode value");
         };
-        result(l, uv::tty_set_mode(h, mode))
+        mode as i32
+    } else {
+        s.check_option(idx, &[c"normal", c"raw", c"io", c"raw_vt"])
     }
 }
 
-unsafe extern "C-unwind" fn reset_mode(l: *mut State) -> i32 {
-    // SAFETY: Lua supplies the live state receiving the native status.
-    unsafe { result(l, uv::tty_reset_mode()) }
+fn set_mode(s: LuvStack) -> i32 {
+    let mode = parse_tty_mode(s, 2);
+    // SAFETY: `handle::check_kind` validates the live `uv_tty_t` handle.
+    let status = unsafe { uv::tty_set_mode(handle::check_kind(s.raw(), 1, KIND), mode) };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn get_winsize(l: *mut State) -> i32 {
+fn reset_mode(s: LuvStack) -> i32 {
+    s.push_result(uv::tty_reset_mode())
+}
+
+fn get_winsize(s: LuvStack) -> i32 {
     // SAFETY: The concrete TTY handle is validated before the native query.
-    unsafe {
-        let h = handle::check_kind(l, 1, KIND);
-        match uv::tty_winsize(h) {
-            Ok((width, height)) => {
-                lua::lua_pushinteger(l, width as isize);
-                lua::lua_pushinteger(l, height as isize);
-                2
-            }
-            Err(status) => error(l, status),
+    match unsafe { uv::tty_winsize(handle::check_kind(s.raw(), 1, KIND)) } {
+        Ok((width, height)) => {
+            s.push_integer(width as isize);
+            s.push_integer(height as isize);
+            2
         }
+        Err(status) => s.push_error(status),
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn set_vterm_state(l: *mut State) -> i32 {
-    // SAFETY: Lua checks the two native enumeration values in a null-terminated option array.
-    unsafe {
-        let options = [
-            c"supported".as_ptr().cast(),
-            c"unsupported".as_ptr().cast(),
-            ptr::null(),
-        ];
-        uv::tty_set_vterm_state(lua::luaL_checkoption(l, 1, ptr::null(), options.as_ptr()));
-        0
-    }
+pub(super) fn set_vterm_state(s: LuvStack) -> i32 {
+    let state = s.check_option(1, &[c"supported", c"unsupported"]);
+    uv::tty_set_vterm_state(state);
+    0
 }
 
-pub(super) unsafe extern "C-unwind" fn get_vterm_state(l: *mut State) -> i32 {
-    // SAFETY: Lua supplies the live state receiving either a static name or the error.
-    unsafe {
-        let name = match uv::tty_get_vterm_state() {
-            Ok(value) => match UvVtermState::from_i32(value) {
-                Some(state) => state.as_cstr(),
-                None => {
-                    return lua::luaL_error(
-                        l,
-                        c"unexpected uv_tty_vtermstate: %d".as_ptr().cast(),
-                        value,
-                    );
-                }
-            },
-            Err(status) => return error(l, status),
-        };
-        lua::lua_pushstring(l, name.as_ptr().cast());
-        1
-    }
+pub(super) fn get_vterm_state(s: LuvStack) -> i32 {
+    let value = match uv::tty_get_vterm_state() {
+        Ok(value) => value,
+        Err(status) => return s.push_error(status),
+    };
+    let Some(state) = UvVtermState::from_i32(value) else {
+        s.raise_error(&format!("unexpected uv_tty_vtermstate: {value}"));
+    };
+    s.push_cstr(state.as_cstr());
+    1
 }
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_tty", new),
     (c"tty_set_mode", set_mode),
     (c"tty_reset_mode", reset_mode),
@@ -159,7 +134,7 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"tty_set_vterm_state", set_vterm_state),
     (c"tty_get_vterm_state", get_vterm_state),
 ];
-pub(super) const METHODS: &[Method] = &[(c"set_mode", set_mode), (c"get_winsize", get_winsize)];
+pub(super) const METHODS: &[SafeMethod] = &[(c"set_mode", set_mode), (c"get_winsize", get_winsize)];
 
 #[cfg(test)]
 mod tty_safe_tests {

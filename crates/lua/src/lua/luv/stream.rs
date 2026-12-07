@@ -357,11 +357,13 @@ pub(super) const MODULE_FUNCTIONS: &[SafeMethod] = &[
     (c"stream_get_write_queue_size", queue_size),
 ];
 
-#[inline(never)]
-pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {
-    // SAFETY: Caller guarantees `l` is a valid live `lua_State*`.
-    let s = unsafe { LuvStack::from_raw(l) };
-    handle::register_metatable_with_safe(s, kind, methods, &[]);
+pub(super) fn register_metatable_with_safe(
+    s: LuvStack,
+    kind: HandleKind,
+    methods: &[Method],
+    safe_methods: &[SafeMethod],
+) {
+    handle::register_metatable_with_safe(s, kind, methods, safe_methods);
     s.get_registry_field(c"uv_stream");
     s.get_registry_field(kind.metatable());
     s.get_field(-1, c"__index");
@@ -374,6 +376,14 @@ pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods
     s.push_bool(true);
     s.raw_set(-3);
     s.set_top(-2);
+}
+
+#[cfg(test)]
+#[inline(never)]
+pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {
+    // SAFETY: Caller guarantees `l` is a valid live `lua_State*`.
+    let s = unsafe { LuvStack::from_raw(l) };
+    register_metatable_with_safe(s, kind, methods, &[]);
 }
 
 #[cfg(test)]

@@ -95,8 +95,8 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
             (HandleKind::Pipe, pipe::FUNCTIONS, pipe::METHODS),
             (HandleKind::Tty, tty::FUNCTIONS, tty::METHODS),
         ] {
-            register_functions(l, funcs);
-            stream::register_metatable(l, kind, methods);
+            super::register_safe_functions(l, funcs);
+            stream::register_metatable_with_safe(s, kind, &[], methods);
         }
         super::f1::register(l);
     }

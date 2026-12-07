@@ -9,7 +9,7 @@ use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 
 use super::posix as libc;
-use super::{Method, NOREF, ReqKind, context, error, push_status, req};
+use super::{LuvStack, NOREF, ReqKind, SafeMethod, context, push_status, req};
 
 const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
@@ -28,7 +28,7 @@ pub(super) struct UvGetNameInfo {
     retcode: i32,
 }
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"getaddrinfo", luv_getaddrinfo),
     (c"getnameinfo", luv_getnameinfo),
 ];
@@ -156,129 +156,105 @@ unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut
     }
 }
 
-unsafe extern "C-unwind" fn luv_getaddrinfo(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        let mut len = 0usize;
-        let node: *const u8 = if luajit::lua_type(l, 1) <= 0 {
-            ptr::null()
-        } else {
-            super::check_address_string(l, 1)
-        };
-        let mut service: *const u8 = if luajit::lua_type(l, 2) <= 0 {
-            ptr::null()
-        } else {
-            super::check_address_string(l, 2)
-        };
+fn parse_addrinfo_hints(s: LuvStack, hints: &mut libc::addrinfo) -> bool {
+    // family
+    s.get_field(3, c"family");
+    match s.type_at(-1) {
+        LUA_TNUMBER => hints.ai_family = s.to_integer(-1) as i32,
+        LUA_TSTRING => hints.ai_family = af_string_to_num(s.bytes_at(-1)),
+        t if t <= 0 => hints.ai_family = libc::AF_UNSPEC,
+        _ => s.arg_error(3, c"family hint must be string if set"),
+    }
+    s.set_top(-2);
 
-        let mut hints = MaybeUninit::<libc::addrinfo>::zeroed().assume_init();
-        let has_hints = if luajit::lua_type(l, 3) <= 0 {
-            false
-        } else {
-            luajit::luaL_checktype(l, 3, LUA_TTABLE);
-            true
-        };
+    // socktype
+    s.get_field(3, c"socktype");
+    match s.type_at(-1) {
+        LUA_TNUMBER => hints.ai_socktype = s.to_integer(-1) as i32,
+        LUA_TSTRING => hints.ai_socktype = sock_string_to_num(s.bytes_at(-1)),
+        t if t <= 0 => {}
+        _ => s.arg_error(3, c"socktype hint must be string if set"),
+    }
+    s.set_top(-2);
 
-        if has_hints {
-            // family
-            luajit::lua_getfield(l, 3, c"family".as_ptr().cast());
-            match luajit::lua_type(l, -1) {
-                LUA_TNUMBER => hints.ai_family = luajit::lua_tointeger(l, -1) as i32,
-                LUA_TSTRING => {
-                    let p = luajit::lua_tolstring(l, -1, &mut len);
-                    hints.ai_family = af_string_to_num(core::slice::from_raw_parts(p, len));
-                }
-                t if t <= 0 => hints.ai_family = libc::AF_UNSPEC,
-                _ => {
-                    luajit::luaL_argerror(
-                        l,
-                        3,
-                        c"family hint must be string if set".as_ptr().cast(),
-                    );
-                    return 0;
-                }
+    // protocol
+    s.get_field(3, c"protocol");
+    match s.type_at(-1) {
+        LUA_TNUMBER => hints.ai_protocol = s.to_integer(-1) as i32,
+        LUA_TSTRING => {
+            let proto = proto_string_to_num(s.bytes_at(-1));
+            if proto < 0 {
+                s.arg_error(3, c"invalid protocol");
             }
-            luajit::lua_settop(l, -2);
-
-            // socktype
-            luajit::lua_getfield(l, 3, c"socktype".as_ptr().cast());
-            match luajit::lua_type(l, -1) {
-                LUA_TNUMBER => hints.ai_socktype = luajit::lua_tointeger(l, -1) as i32,
-                LUA_TSTRING => {
-                    let p = luajit::lua_tolstring(l, -1, &mut len);
-                    hints.ai_socktype = sock_string_to_num(core::slice::from_raw_parts(p, len));
-                }
-                t if t <= 0 => {}
-                _ => {
-                    luajit::luaL_argerror(
-                        l,
-                        3,
-                        c"socktype hint must be string if set".as_ptr().cast(),
-                    );
-                    return 0;
-                }
-            }
-            luajit::lua_settop(l, -2);
-
-            // protocol
-            luajit::lua_getfield(l, 3, c"protocol".as_ptr().cast());
-            match luajit::lua_type(l, -1) {
-                LUA_TNUMBER => hints.ai_protocol = luajit::lua_tointeger(l, -1) as i32,
-                LUA_TSTRING => {
-                    let p = luajit::lua_tolstring(l, -1, &mut len);
-                    let proto = proto_string_to_num(core::slice::from_raw_parts(p, len));
-                    if proto < 0 {
-                        luajit::luaL_argerror(l, 3, c"invalid protocol".as_ptr().cast());
-                        return 0;
-                    }
-                    hints.ai_protocol = proto;
-                }
-                t if t <= 0 => {}
-                _ => {
-                    luajit::luaL_argerror(
-                        l,
-                        3,
-                        c"protocol hint must be string if set".as_ptr().cast(),
-                    );
-                    return 0;
-                }
-            }
-            luajit::lua_settop(l, -2);
-
-            // boolean flags
-            for (field, flag) in [
-                (c"addrconfig", libc::AI_ADDRCONFIG),
-                (c"v4mapped", libc::AI_V4MAPPED),
-                (c"all", libc::AI_ALL),
-                (c"numerichost", libc::AI_NUMERICHOST),
-                (c"passive", libc::AI_PASSIVE),
-                (c"canonname", libc::AI_CANONNAME),
-            ] {
-                luajit::lua_getfield(l, 3, field.as_ptr().cast());
-                if luajit::lua_toboolean(l, -1) != 0 {
-                    hints.ai_flags |= flag;
-                }
-                luajit::lua_settop(l, -2);
-            }
-
-            luajit::lua_getfield(l, 3, c"numericserv".as_ptr().cast());
-            if luajit::lua_toboolean(l, -1) != 0 {
-                hints.ai_flags |= libc::AI_NUMERICSERV;
-                if service.is_null() {
-                    service = c"00".as_ptr().cast();
-                }
-            }
-            luajit::lua_settop(l, -2);
+            hints.ai_protocol = proto;
         }
+        t if t <= 0 => {}
+        _ => s.arg_error(3, c"protocol hint must be string if set"),
+    }
+    s.set_top(-2);
 
+    // boolean flags
+    for (field, flag) in [
+        (c"addrconfig", libc::AI_ADDRCONFIG),
+        (c"v4mapped", libc::AI_V4MAPPED),
+        (c"all", libc::AI_ALL),
+        (c"numerichost", libc::AI_NUMERICHOST),
+        (c"passive", libc::AI_PASSIVE),
+        (c"canonname", libc::AI_CANONNAME),
+    ] {
+        s.get_field(3, field);
+        if s.to_bool(-1) {
+            hints.ai_flags |= flag;
+        }
+        s.set_top(-2);
+    }
+
+    s.get_field(3, c"numericserv");
+    let numericserv = s.to_bool(-1);
+    if numericserv {
+        hints.ai_flags |= libc::AI_NUMERICSERV;
+    }
+    s.set_top(-2);
+    numericserv
+}
+
+fn luv_getaddrinfo(s: LuvStack) -> i32 {
+    let has_hints = if s.type_at(3) <= 0 {
+        false
+    } else {
+        s.check_type(3, LUA_TTABLE);
+        true
+    };
+    // SAFETY: `libc::addrinfo` is a POD C struct valid when zero-initialized.
+    let mut hints = unsafe { MaybeUninit::<libc::addrinfo>::zeroed().assume_init() };
+    let numericserv = if has_hints {
+        parse_addrinfo_hints(s, &mut hints)
+    } else {
+        false
+    };
+    // SAFETY: `s.raw()` is a live Lua state; `node`/`service` are rooted on the stack.
+    unsafe {
+        let ctx = context(s.raw());
+        let node: *const u8 = if s.type_at(1) <= 0 {
+            ptr::null()
+        } else {
+            super::check_address_string(s.raw(), 1)
+        };
+        let mut service: *const u8 = if s.type_at(2) <= 0 {
+            ptr::null()
+        } else {
+            super::check_address_string(s.raw(), 2)
+        };
+        if numericserv && service.is_null() {
+            service = c"00".as_ptr().cast();
+        }
         let hints_ptr: *const c_void = if has_hints {
             (&raw const hints).cast()
         } else {
             ptr::null()
         };
-        let cb_ref = req::continuation(l, 4);
-        let raw_req = req::alloc(l, ctx, ReqKind::GetAddrInfo, cb_ref);
+        let cb_ref = req::continuation(s.raw(), 4);
+        let raw_req = req::alloc(s.raw(), ctx, ReqKind::GetAddrInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             ptr::null()
         } else {
@@ -287,22 +263,22 @@ unsafe extern "C-unwind" fn luv_getaddrinfo(l: *mut State) -> i32 {
         let ret = libuv::uv_getaddrinfo((*ctx).loop_, raw_req, cb, node, service, hints_ptr);
         if ret < 0 {
             let data = req::detach(raw_req);
-            req::cleanup(l, data);
-            luajit::lua_settop(l, -2);
-            return error(l, ret);
+            req::cleanup(s.raw(), data);
+            s.set_top(-2);
+            return s.push_error(ret);
         }
         if cb_ref == NOREF {
             let ai = (*raw_req.cast::<UvGetAddrInfo>()).addrinfo;
             let data = req::detach(raw_req);
-            luajit::lua_settop(l, -2);
-            push_addrinfo_list(l, ai.cast());
+            s.set_top(-2);
+            push_addrinfo_list(s.raw(), ai.cast());
             if !ai.is_null() {
                 libuv::uv_freeaddrinfo(ai.cast());
             }
-            req::cleanup(l, data);
+            req::cleanup(s.raw(), data);
         }
-        1
     }
+    1
 }
 
 unsafe extern "C" fn getnameinfo_cb(
@@ -341,39 +317,38 @@ unsafe extern "C" fn getnameinfo_cb(
     }
 }
 
-unsafe extern "C-unwind" fn luv_getnameinfo(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; arg 1 is a table `{ ip?, port?, family? }`.
+fn luv_getnameinfo(s: LuvStack) -> i32 {
+    s.check_type(1, LUA_TTABLE);
+    s.get_field(1, c"port");
+    let port = match s.type_at(-1) {
+        LUA_TNUMBER => s.to_integer(-1) as i32,
+        t if t <= 0 => 0,
+        _ => s.arg_error(1, c"port property must be integer if set"),
+    };
+    s.set_top(-2);
+
+    s.get_field(1, c"family");
+    let explicit_family = match s.type_at(-1) {
+        LUA_TNUMBER => Some(s.to_integer(-1) as i32),
+        LUA_TSTRING => Some(af_string_to_num(s.bytes_at(-1))),
+        t if t <= 0 => None,
+        _ => s.arg_error(1, c"family must be string if set"),
+    };
+    s.set_top(-2);
+
+    // SAFETY: `s.raw()` is a live Lua state; arg 1 is a validated table.
     unsafe {
-        let ctx = context(l);
-        luajit::luaL_checktype(l, 1, LUA_TTABLE);
+        let ctx = context(s.raw());
         let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed().assume_init();
         let mut len = 0usize;
 
-        luajit::lua_getfield(l, 1, c"ip".as_ptr().cast());
-        let ip: *const c_char = match luajit::lua_type(l, -1) {
-            LUA_TSTRING => luajit::lua_tolstring(l, -1, &mut len).cast(),
+        s.get_field(1, c"ip");
+        let ip: *const c_char = match s.type_at(-1) {
+            LUA_TSTRING => luajit::lua_tolstring(s.raw(), -1, &mut len).cast(),
             t if t <= 0 => ptr::null(),
-            _ => {
-                luajit::luaL_argerror(l, 1, c"ip property must be string if set".as_ptr().cast());
-                return 0;
-            }
+            _ => s.arg_error(1, c"ip property must be string if set"),
         };
-        luajit::lua_settop(l, -2);
-
-        luajit::lua_getfield(l, 1, c"port".as_ptr().cast());
-        let port = match luajit::lua_type(l, -1) {
-            LUA_TNUMBER => luajit::lua_tointeger(l, -1) as i32,
-            t if t <= 0 => 0,
-            _ => {
-                luajit::luaL_argerror(
-                    l,
-                    1,
-                    c"port property must be integer if set".as_ptr().cast(),
-                );
-                return 0;
-            }
-        };
-        luajit::lua_settop(l, -2);
+        s.set_top(-2);
 
         if !ip.is_null() || port != 0 {
             let ip_c = if ip.is_null() {
@@ -386,28 +361,15 @@ unsafe extern "C-unwind" fn luv_getnameinfo(l: *mut State) -> i32 {
             } else if libuv::uv_ip6_addr(ip_c, port, (&raw mut storage).cast()) == 0 {
                 storage.ss_family = libc::AF_INET6 as _;
             } else {
-                luajit::luaL_argerror(l, 1, c"Invalid ip address or port".as_ptr().cast());
-                return 0;
+                s.arg_error(1, c"Invalid ip address or port");
             }
         }
-
-        luajit::lua_getfield(l, 1, c"family".as_ptr().cast());
-        match luajit::lua_type(l, -1) {
-            LUA_TNUMBER => storage.ss_family = luajit::lua_tointeger(l, -1) as _,
-            LUA_TSTRING => {
-                let p = luajit::lua_tolstring(l, -1, &mut len);
-                storage.ss_family = af_string_to_num(core::slice::from_raw_parts(p, len)) as _;
-            }
-            t if t <= 0 => {}
-            _ => {
-                luajit::luaL_argerror(l, 1, c"family must be string if set".as_ptr().cast());
-                return 0;
-            }
+        if let Some(fam) = explicit_family {
+            storage.ss_family = fam as _;
         }
-        luajit::lua_settop(l, -2);
 
-        let cb_ref = req::continuation(l, 2);
-        let raw_req = req::alloc(l, ctx, ReqKind::GetNameInfo, cb_ref);
+        let cb_ref = req::continuation(s.raw(), 2);
+        let raw_req = req::alloc(s.raw(), ctx, ReqKind::GetNameInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             None
         } else {
@@ -419,21 +381,21 @@ unsafe extern "C-unwind" fn luv_getnameinfo(l: *mut State) -> i32 {
         let ret = libuv::uv_getnameinfo((*ctx).loop_, raw_req, cb, (&raw const storage).cast(), 0);
         if ret < 0 {
             let data = req::detach(raw_req);
-            req::cleanup(l, data);
-            luajit::lua_settop(l, -2);
-            return error(l, ret);
+            req::cleanup(s.raw(), data);
+            s.set_top(-2);
+            return s.push_error(ret);
         }
         if cb_ref == NOREF {
             let gni = &*raw_req.cast::<UvGetNameInfo>();
             let data = req::detach(raw_req);
-            luajit::lua_settop(l, -2);
-            luajit::lua_pushstring(l, gni.host.as_ptr().cast());
-            luajit::lua_pushstring(l, gni.service.as_ptr().cast());
-            req::cleanup(l, data);
+            s.set_top(-2);
+            luajit::lua_pushstring(s.raw(), gni.host.as_ptr().cast());
+            luajit::lua_pushstring(s.raw(), gni.service.as_ptr().cast());
+            req::cleanup(s.raw(), data);
             return 2;
         }
-        1
     }
+    1
 }
 
 #[cfg(test)]

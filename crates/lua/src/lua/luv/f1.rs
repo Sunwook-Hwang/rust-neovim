@@ -78,33 +78,18 @@ const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
 /// Register all `f1`-owned `luv` tables, metatables, and module functions.
 ///
 enum ModuleKind {
-    Stream(super::HandleKind),
     Plain,
 }
 
 struct ModuleSpec {
     kind: ModuleKind,
-    methods: &'static [Method],
     functions: &'static [Method],
 }
 
-const F1_MODULES: &[ModuleSpec] = &[
-    ModuleSpec {
-        kind: ModuleKind::Plain,
-        methods: &[],
-        functions: loop_api::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Stream(super::HandleKind::Tcp),
-        methods: tcp::METHODS,
-        functions: tcp::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Plain,
-        methods: &[],
-        functions: dns::FUNCTIONS,
-    },
-];
+const F1_MODULES: &[ModuleSpec] = &[ModuleSpec {
+    kind: ModuleKind::Plain,
+    functions: loop_api::FUNCTIONS,
+}];
 
 const F1_SAFE_HANDLE_MODULES: &[(
     super::HandleKind,
@@ -140,9 +125,6 @@ pub(super) unsafe fn register(l: *mut State) {
         register_safe_functions(l, STATELESS_SAFE_FUNCTIONS);
         for spec in F1_MODULES {
             match spec.kind {
-                ModuleKind::Stream(kind) => {
-                    super::stream::register_metatable(l, kind, spec.methods)
-                }
                 ModuleKind::Plain => {}
             }
             register_functions(l, spec.functions);
@@ -153,6 +135,9 @@ pub(super) unsafe fn register(l: *mut State) {
             super::handle::register_metatable_with_safe(s, kind, &[], methods);
             register_safe_functions(l, functions);
         }
+        super::stream::register_metatable_with_safe(s, super::HandleKind::Tcp, &[], tcp::METHODS);
+        register_safe_functions(l, tcp::FUNCTIONS);
+        register_safe_functions(l, dns::FUNCTIONS);
         thread::register(s);
     }
 }
@@ -163,17 +148,12 @@ mod f1_module_spec_tests {
 
     #[test]
     fn f1_module_specs_match_kind_invariants() {
-        assert_eq!(F1_MODULES.len(), 3);
+        assert_eq!(F1_MODULES.len(), 1);
         assert_eq!(F1_SAFE_HANDLE_MODULES.len(), 7);
         for spec in F1_MODULES {
             assert!(!spec.functions.is_empty());
             match spec.kind {
-                ModuleKind::Stream(_) => {
-                    assert!(!spec.methods.is_empty());
-                }
-                ModuleKind::Plain => {
-                    assert!(spec.methods.is_empty());
-                }
+                ModuleKind::Plain => {}
             }
         }
     }
