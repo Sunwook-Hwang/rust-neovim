@@ -833,14 +833,17 @@ pub mod host_fns {
 
     // --- UI / Screen / Compositor / Grid ---
     #[inline]
-    pub(crate) unsafe fn ui_tabline() -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_TABLINE) }
+    fn ui_has(ext: i32) -> bool {
+        // SAFETY: Main-thread UI extension capability query.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(ext) }
     }
     #[inline]
-    pub(crate) unsafe fn multigrid() -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_MULTIGRID) }
+    pub(crate) fn ui_tabline() -> bool {
+        ui_has(K_UI_TABLINE)
+    }
+    #[inline]
+    pub(crate) fn multigrid() -> bool {
+        ui_has(K_UI_MULTIGRID)
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid as check_cursor_grid;
     #[inline]
@@ -986,19 +989,21 @@ pub mod host_fns {
     }
     pub(crate) use crate::options::reovim_buf_copy_options as copy_buffer_options_flags;
     #[inline]
-    pub(crate) unsafe fn fileinfo_silent() -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::options::reovim_shortmess(SHM_FILEINFO) }
+    fn shortmess_flag(flag: i32) -> bool {
+        // SAFETY: Main-thread `'shortmess'` option flag query.
+        unsafe { crate::options::reovim_shortmess(flag) }
     }
     #[inline]
-    pub(crate) unsafe fn shortmessage_modified() -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::options::reovim_shortmess(SHM_MOD) }
+    pub(crate) fn fileinfo_silent() -> bool {
+        shortmess_flag(SHM_FILEINFO)
     }
     #[inline]
-    pub(crate) unsafe fn shortmessage_readonly() -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::options::reovim_shortmess(SHM_RO) }
+    pub(crate) fn shortmessage_modified() -> bool {
+        shortmess_flag(SHM_MOD)
+    }
+    #[inline]
+    pub(crate) fn shortmessage_readonly() -> bool {
+        shortmess_flag(SHM_RO)
     }
     pub(crate) use crate::options::reovim_do_set as modeline_do_set;
     pub(crate) use crate::options::reovim_shortmess as write_shortmessage;

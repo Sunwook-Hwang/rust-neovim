@@ -1335,69 +1335,89 @@ unsafe fn frame2win(fr: *mut c_void) -> *mut c_void {
     ptr::null_mut()
 }
 export!(reovim_frame2win,frame2win,(fr:*mut c_void)->*mut c_void);
-unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
-            return load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == wp;
-        }
-        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        while !child.is_null() {
-            if frame_has_win(child, wp) {
-                return true;
-            }
-            child = load(child, crate::value::window::FRAME_NEXT)
-        }
-        false
+/// Pure Safe Rust recursive search for `target` inside a live frame subtree.
+fn frame_has_win_live(fr: reovim_base::typed_refs::LiveFrame<'_>, target: WindowRef) -> bool {
+    if fr.is_leaf() {
+        return fr.win().map(reovim_base::typed_refs::LiveWindow::raw) == Some(target);
     }
+    let mut child = fr.child();
+    while let Some(c) = child {
+        if frame_has_win_live(c, target) {
+            return true;
+        }
+        child = c.next();
+    }
+    false
+}
+
+unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
+    let Some(target) = WindowRef::from_raw(wp) else {
+        return false;
+    };
+    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
+    let Some(live_fr) = (unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }) else {
+        return false;
+    };
+    frame_has_win_live(live_fr, target)
 }
 use frame_has_win as frame_has_win_host;
 export!(reovim_frame_has_win,frame_has_win_host,(fr:*mut c_void,wp:*mut c_void)->bool);
-unsafe fn is_bottom_win(wp: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut fr = load::<*mut c_void>(wp, crate::value::window::WIN_FRAME);
-        loop {
-            let parent = load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT);
-            if parent.is_null() {
-                return true;
-            }
-            if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 2
-                && !load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT).is_null()
-            {
-                return false;
-            }
-            fr = parent
+
+/// Pure Safe Rust check whether `wp` sits at the bottom of its frame hierarchy.
+fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
+    let Some(mut fr) = wp.frame() else {
+        return true;
+    };
+    while let Some(parent) = fr.parent() {
+        if parent.layout() == Some(reovim_base::typed_refs::FrameLayout::Col) && fr.next().is_some()
+        {
+            return false;
         }
+        fr = parent;
     }
+    true
+}
+
+unsafe fn is_bottom_win(wp: *mut c_void) -> bool {
+    // SAFETY: Caller guarantees `wp` is a live `win_T` on the main thread.
+    let Some(live_wp) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(wp) }) else {
+        return true;
+    };
+    is_bottom_win_live(live_wp)
 }
 export!(reovim_is_bottom_win,is_bottom_win,(wp:*mut c_void)->bool);
-unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
-    let height = HEIGHT;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-        if !wp.is_null() {
-            return load::<i32>(
-                wp,
-                if height {
-                    crate::value::window::WIN_FIXHEIGHT
-                } else {
-                    WIN_FIXWIDTH
-                },
-            ) != 0;
-        }
-        let any = load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 };
-        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        while !child.is_null() {
-            let fixed = fixed_frame::<HEIGHT>(child);
-            if fixed == any {
-                return any;
-            }
-            child = load(child, crate::value::window::FRAME_NEXT)
-        }
-        !any
+
+/// Pure Safe Rust check whether a frame subtree has fixed height (`HEIGHT = true`) or fixed width.
+fn fixed_frame_live<const HEIGHT: bool>(fr: reovim_base::typed_refs::LiveFrame<'_>) -> bool {
+    if let Some(wp) = fr.win() {
+        return if HEIGHT {
+            wp.fixheight()
+        } else {
+            wp.fixwidth()
+        };
     }
+    let any_layout = if HEIGHT {
+        reovim_base::typed_refs::FrameLayout::Row
+    } else {
+        reovim_base::typed_refs::FrameLayout::Col
+    };
+    let any = fr.layout() == Some(any_layout);
+    let mut child = fr.child();
+    while let Some(c) = child {
+        if fixed_frame_live::<HEIGHT>(c) == any {
+            return any;
+        }
+        child = c.next();
+    }
+    !any
+}
+
+unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
+    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
+    let Some(live_fr) = (unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }) else {
+        return false;
+    };
+    fixed_frame_live::<HEIGHT>(live_fr)
 }
 unsafe fn frame_fixed_height(fr: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1585,31 +1605,33 @@ unsafe fn lastwin_nofloating(tp: *mut c_void) -> *mut c_void {
     ptr::null_mut()
 }
 export!(reovim_lastwin_nofloating,lastwin_nofloating,(tp:*mut c_void)->*mut c_void);
-unsafe fn win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        *tab = 0;
-        *win = 0;
-        let mut tp = *host::first_tab();
-        let mut t = 1;
-        while !tp.is_null() {
-            let mut wp = first(tp);
-            let mut w = 1;
-            while !wp.is_null() {
-                let visible = win_has_winnr(wp, tp);
-                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
-                    if visible {
-                        *tab = t;
-                        *win = w
-                    }
-                    return;
-                }
-                w += i32::from(visible);
-                wp = load(wp, crate::value::window::WIN_NEXT)
+/// Pure Safe Rust lookup of `(tabnr, winnr)` for window handle `id`.
+fn win_get_tabwin_live(id: i32) -> (i32, i32) {
+    let mut tab_cur = host::firsttab_live();
+    let mut t = 1;
+    while let Some(tp) = tab_cur {
+        let mut win_cur = first_win_live(tp);
+        let mut w = 1;
+        while let Some(wp) = win_cur {
+            let visible = win_has_winnr_live(wp, tp);
+            if wp.handle() == id {
+                return if visible { (t, w) } else { (0, 0) };
             }
-            tp = load(tp, crate::value::window::TAB_NEXT);
-            t += 1
+            w += i32::from(visible);
+            win_cur = wp.next();
         }
+        tab_cur = tp.next();
+        t += 1;
+    }
+    (0, 0)
+}
+
+unsafe fn win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
+    let (t, w) = win_get_tabwin_live(id);
+    // SAFETY: Caller provides writable `tab` and `win` out-pointers.
+    unsafe {
+        *tab = t;
+        *win = w;
     }
 }
 export!(reovim_win_get_tabwin,win_get_tabwin,(id:i32,tab:*mut i32,win:*mut i32)->());
