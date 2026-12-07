@@ -91,12 +91,10 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
         if super::arrow::reovim_stop_arrow() == 0 {
             return true;
         }
-        *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si_back
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_did_ai(false);
+        reovim_base::editor_globals::set_did_si(false);
+        reovim_base::editor_globals::set_can_si(false);
+        reovim_base::editor_globals::set_can_si_back(false);
         crate::input::buffer::reovim_AppendToRedobuff(c"\t".as_ptr().cast());
         let mut padding = if *super::retired::p_sta() != 0 && in_indent {
             let width = shift();

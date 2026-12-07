@@ -177,6 +177,18 @@ static NEED_MAKETITLE: AtomicI32 = AtomicI32::new(1);
 static NO_U_SYNC: AtomicI32 = AtomicI32::new(0);
 static ORIG_LINE_COUNT: AtomicI32 = AtomicI32::new(0);
 static SEARCH_HL_HAS_CURSOR_LNUM: AtomicI32 = AtomicI32::new(0);
+static AUTOCMD_BUSY: AtomicI32 = AtomicI32::new(0);
+static CAN_SI: AtomicBool = AtomicBool::new(false);
+static CAN_SI_BACK: AtomicBool = AtomicBool::new(false);
+static DID_AI: AtomicBool = AtomicBool::new(false);
+static DID_SI: AtomicBool = AtomicBool::new(false);
+static INHIBIT_DELETE_COUNT: AtomicI32 = AtomicI32::new(0);
+static KM_STOPSEL: AtomicBool = AtomicBool::new(false);
+static MAGIC_OVERRULED: AtomicI32 = AtomicI32::new(0);
+static RU_WID: AtomicI32 = AtomicI32::new(0);
+static SEARCH_LAST_LINE: AtomicI32 = AtomicI32::new(i32::MAX);
+static SILENT_MODE: AtomicBool = AtomicBool::new(false);
+static VR_LINES_CHANGED: AtomicI32 = AtomicI32::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2272,6 +2284,150 @@ pub fn set_search_hl_has_cursor_lnum(value: i32) {
     SEARCH_HL_HAS_CURSOR_LNUM.store(value, Ordering::Relaxed);
 }
 
+/// Nesting count of executing autocommands (`autocmd_busy`).
+#[inline]
+pub fn autocmd_busy() -> i32 {
+    AUTOCMD_BUSY.load(Ordering::Relaxed)
+}
+
+/// Set `autocmd_busy`.
+#[inline]
+pub fn set_autocmd_busy(value: i32) {
+    AUTOCMD_BUSY.store(value, Ordering::Relaxed);
+}
+
+/// Whether smartindent can be applied (`can_si`).
+#[inline]
+pub fn can_si() -> bool {
+    CAN_SI.load(Ordering::Relaxed)
+}
+
+/// Set `can_si`.
+#[inline]
+pub fn set_can_si(value: bool) {
+    CAN_SI.store(value, Ordering::Relaxed);
+}
+
+/// Whether smartindent can unindent on backspace (`can_si_back`).
+#[inline]
+pub fn can_si_back() -> bool {
+    CAN_SI_BACK.load(Ordering::Relaxed)
+}
+
+/// Set `can_si_back`.
+#[inline]
+pub fn set_can_si_back(value: bool) {
+    CAN_SI_BACK.store(value, Ordering::Relaxed);
+}
+
+/// Whether autoindent was applied on the current line (`did_ai`).
+#[inline]
+pub fn did_ai() -> bool {
+    DID_AI.load(Ordering::Relaxed)
+}
+
+/// Set `did_ai`.
+#[inline]
+pub fn set_did_ai(value: bool) {
+    DID_AI.store(value, Ordering::Relaxed);
+}
+
+/// Whether smartindent was applied on the current line (`did_si`).
+#[inline]
+pub fn did_si() -> bool {
+    DID_SI.load(Ordering::Relaxed)
+}
+
+/// Set `did_si`.
+#[inline]
+pub fn set_did_si(value: bool) {
+    DID_SI.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count inhibiting buffer line deletion (`inhibit_delete_count`).
+#[inline]
+pub fn inhibit_delete_count() -> i32 {
+    INHIBIT_DELETE_COUNT.load(Ordering::Relaxed)
+}
+
+/// Set `inhibit_delete_count`.
+#[inline]
+pub fn set_inhibit_delete_count(value: i32) {
+    INHIBIT_DELETE_COUNT.store(value, Ordering::Relaxed);
+}
+
+/// Whether `'keymodel'` includes `stopsel` (`km_stopsel`).
+#[inline]
+pub fn km_stopsel() -> bool {
+    KM_STOPSEL.load(Ordering::Relaxed)
+}
+
+/// Set `km_stopsel`.
+#[inline]
+pub fn set_km_stopsel(value: bool) {
+    KM_STOPSEL.store(value, Ordering::Relaxed);
+}
+
+/// Overruled `'magic'` setting (`magic_overruled`).
+#[inline]
+pub fn magic_overruled() -> i32 {
+    MAGIC_OVERRULED.load(Ordering::Relaxed)
+}
+
+/// Set `magic_overruled`.
+#[inline]
+pub fn set_magic_overruled(value: i32) {
+    MAGIC_OVERRULED.store(value, Ordering::Relaxed);
+}
+
+/// Width of `'ruler'` (`ru_wid`).
+#[inline]
+pub fn ru_wid() -> i32 {
+    RU_WID.load(Ordering::Relaxed)
+}
+
+/// Set `ru_wid`.
+#[inline]
+pub fn set_ru_wid(value: i32) {
+    RU_WID.store(value, Ordering::Relaxed);
+}
+
+/// Last line for search highlighting (`search_last_line`, default `i32::MAX`).
+#[inline]
+pub fn search_last_line() -> i32 {
+    SEARCH_LAST_LINE.load(Ordering::Relaxed)
+}
+
+/// Set `search_last_line`.
+#[inline]
+pub fn set_search_last_line(value: i32) {
+    SEARCH_LAST_LINE.store(value, Ordering::Relaxed);
+}
+
+/// Whether started in silent Ex mode (`-s`, `silent_mode`).
+#[inline]
+pub fn silent_mode() -> bool {
+    SILENT_MODE.load(Ordering::Relaxed)
+}
+
+/// Set `silent_mode`.
+#[inline]
+pub fn set_silent_mode(value: bool) {
+    SILENT_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Virtual-replace lines changed counter (`vr_lines_changed`).
+#[inline]
+pub fn vr_lines_changed() -> i32 {
+    VR_LINES_CHANGED.load(Ordering::Relaxed)
+}
+
+/// Set `vr_lines_changed`.
+#[inline]
+pub fn set_vr_lines_changed(value: i32) {
+    VR_LINES_CHANGED.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3017,5 +3173,57 @@ mod tests {
         set_search_hl_has_cursor_lnum(5);
         assert_eq!(search_hl_has_cursor_lnum(), 5);
         set_search_hl_has_cursor_lnum(0);
+    }
+
+    #[test]
+    fn pillar_a14_scalar_globals_roundtrip() {
+        assert_eq!(search_last_line(), i32::MAX);
+        set_search_last_line(50);
+        assert_eq!(search_last_line(), 50);
+        set_search_last_line(i32::MAX);
+
+        set_autocmd_busy(1);
+        assert_eq!(autocmd_busy(), 1);
+        set_autocmd_busy(0);
+
+        set_can_si(true);
+        assert!(can_si());
+        set_can_si(false);
+
+        set_can_si_back(true);
+        assert!(can_si_back());
+        set_can_si_back(false);
+
+        set_did_ai(true);
+        assert!(did_ai());
+        set_did_ai(false);
+
+        set_did_si(true);
+        assert!(did_si());
+        set_did_si(false);
+
+        set_inhibit_delete_count(1);
+        assert_eq!(inhibit_delete_count(), 1);
+        set_inhibit_delete_count(0);
+
+        set_km_stopsel(true);
+        assert!(km_stopsel());
+        set_km_stopsel(false);
+
+        set_magic_overruled(1);
+        assert_eq!(magic_overruled(), 1);
+        set_magic_overruled(0);
+
+        set_ru_wid(20);
+        assert_eq!(ru_wid(), 20);
+        set_ru_wid(0);
+
+        set_silent_mode(true);
+        assert!(silent_mode());
+        set_silent_mode(false);
+
+        set_vr_lines_changed(3);
+        assert_eq!(vr_lines_changed(), 3);
+        set_vr_lines_changed(0);
     }
 }

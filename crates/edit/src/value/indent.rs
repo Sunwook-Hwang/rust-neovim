@@ -23,10 +23,6 @@ mod host {
             .cast()
     }
     #[inline(always)]
-    pub(super) fn did_ai() -> *mut bool {
-        crate::startup::globals_retired::did_ai.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn lispwords() -> *const *mut u8 {
         crate::startup::globals_retired::p_lispwords
             .get()
@@ -52,18 +48,6 @@ mod host {
     #[inline(always)]
     pub(super) fn did_throw() -> *mut bool {
         crate::startup::globals_retired::did_throw.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn did_si() -> *mut bool {
-        crate::startup::globals_retired::did_si.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn can_si() -> *mut bool {
-        crate::startup::globals_retired::can_si.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn can_si_back() -> *mut bool {
-        crate::startup::globals_retired::can_si_back.get().cast()
     }
     #[inline(always)]
     pub(super) fn debug() -> *const *mut u8 {
@@ -713,7 +697,7 @@ unsafe fn fixthisline(get: unsafe extern "C" fn() -> i32) {
         }
         retired::entry_change_indent(1, amount, 0, true);
         if retired::linewhite((*cursor()).line) {
-            *host::did_ai() = true;
+            reovim_base::editor_globals::set_did_ai(true);
         }
     }
 }
@@ -936,8 +920,9 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
 export!(reovim_copy_indent,copy_indent,(size:i32,src:*mut u8) -> bool);
 unsafe fn ins_try_si(c: i32) {
     unsafe {
-        if ((*host::did_si() || *host::can_si_back()) && c == 123)
-            || (*host::can_si() && c == 125 && inindent(0))
+        if ((reovim_base::editor_globals::did_si() || reovim_base::editor_globals::can_si_back())
+            && c == 123)
+            || (reovim_base::editor_globals::can_si() && c == 125 && inindent(0))
         {
             let matched = if c == 125 {
                 retired::native_edit_findmatch(123)
@@ -973,7 +958,7 @@ unsafe fn ins_try_si(c: i32) {
                 }
             } else if (*cursor()).col > 0 {
                 let mut change = true;
-                if c == 123 && *host::can_si_back() && (*cursor()).line > 1 {
+                if c == 123 && reovim_base::editor_globals::can_si_back() && (*cursor()).line > 1 {
                     let old = *cursor();
                     let indent = retired::entry_get_indent_lnum((*cursor()).line);
                     while (*cursor()).line > 1 {
@@ -997,7 +982,7 @@ unsafe fn ins_try_si(c: i32) {
                 }
             }
         }
-        if (*cursor()).col > 0 && *host::can_si() && c == 35 && inindent(0) {
+        if (*cursor()).col > 0 && reovim_base::editor_globals::can_si() && c == 35 && inindent(0) {
             reovim_base::editor_globals::set_old_indent(retired::entry_get_indent_lnum(
                 (*cursor()).line,
             ));

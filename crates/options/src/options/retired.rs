@@ -44,8 +44,6 @@ use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::global_busy;
 use crate::startup::globals_retired::got_int;
 use crate::startup::globals_retired::km_startsel;
-pub(crate) use crate::startup::globals_retired::km_stopsel;
-use crate::startup::globals_retired::magic_overruled;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_no_more;
 use crate::startup::globals_retired::msg_silent;
@@ -160,15 +158,12 @@ use crate::startup::globals_retired::quit_more;
 use crate::startup::globals_retired::redir_off;
 use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::redrawing_cmdline;
-pub(crate) use crate::startup::globals_retired::ru_wid;
 pub(crate) use crate::startup::globals_retired::sandbox;
 use crate::startup::globals_retired::save_p_ls;
 use crate::startup::globals_retired::save_p_wmh;
-use crate::startup::globals_retired::search_last_line;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 pub(crate) use crate::startup::globals_retired::secure;
-pub(crate) use crate::startup::globals_retired::silent_mode;
 pub(crate) use crate::startup::globals_retired::spo_flags;
 pub(crate) use crate::startup::globals_retired::ssop_flags;
 pub(crate) use crate::startup::globals_retired::starting;
@@ -1753,10 +1748,6 @@ pub(super) mod host_fns {
         p_ffs.get().cast()
     }
     #[inline(always)]
-    pub fn magic_override() -> *const i32 {
-        (magic_overruled.get().cast_const()).cast()
-    }
-    #[inline(always)]
     pub fn state() -> *const i32 {
         State.get().cast_const().cast()
     }
@@ -1990,10 +1981,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn completion_special_contexts() -> *const i32 {
         COMPLETION_SPECIAL_CONTEXTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn completion_search_last() -> *const i32 {
-        search_last_line.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn completion_interrupt() -> *mut bool {

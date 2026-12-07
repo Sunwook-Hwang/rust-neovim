@@ -227,11 +227,7 @@ pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
             if !matches!(vimrc_bytes, b"NONE" | b"NORC") && !source(vimrc, false) {
                 host::startup_unreadable(vimrc);
             }
-        } else if !*globals_retired::silent_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        } else if !reovim_base::editor_globals::silent_mode() {
             do_system_initialization();
             if do_user_initialization() {
                 diagnostics::do_exrc_initialization();

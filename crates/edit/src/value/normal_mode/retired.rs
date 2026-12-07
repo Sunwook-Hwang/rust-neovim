@@ -1798,10 +1798,6 @@ pub(crate) mod host_retired {
         globals::km_startsel.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn stop_selection_keys() -> *const bool {
-        globals::km_stopsel.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn did_timestamps() -> *mut bool {
         globals::did_check_timestamps.get().cast()
     }

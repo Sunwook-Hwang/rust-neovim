@@ -934,17 +934,6 @@ pub mod host_retired {
         259
     }
     #[inline(always)]
-    pub fn indentation_flags() -> [*mut bool; 4] {
-        [
-            crate::startup::globals_retired::did_ai.get().cast::<bool>(),
-            crate::startup::globals_retired::did_si.get().cast::<bool>(),
-            crate::startup::globals_retired::can_si.get().cast::<bool>(),
-            crate::startup::globals_retired::can_si_back
-                .get()
-                .cast::<bool>(),
-        ]
-    }
-    #[inline(always)]
     pub fn comments_offset() -> usize {
         10224
     }

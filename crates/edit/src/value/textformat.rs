@@ -488,10 +488,10 @@ unsafe fn internal_format(
             haveto_redraw = true;
             retired::set_can_cindent(true);
             // moved the cursor, don't autoindent or cindent now
-            (*retired::did_ai()) = false;
-            (*retired::did_si()) = false;
-            (*retired::can_si()) = false;
-            (*retired::can_si_back()) = false;
+            reovim_base::editor_globals::set_did_ai(false);
+            reovim_base::editor_globals::set_did_si(false);
+            reovim_base::editor_globals::set_can_si(false);
+            reovim_base::editor_globals::set_can_si_back(false);
             retired::line_breakcheck();
         }
 

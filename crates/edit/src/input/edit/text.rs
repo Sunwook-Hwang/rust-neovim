@@ -126,7 +126,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
   if internal{internal_format(width,second_indent,flags,character==0,character);}
  }
  if character==0{return;}
- if *crate::startup::globals_retired::did_ai.get().cast::<bool>()&&character== reovim_base::editor_globals::end_comment_pending(){
+ if reovim_base::editor_globals::did_ai()&&character== reovim_base::editor_globals::end_comment_pending(){
   let mut leader=[0u8;50];let line=super::arrow::current_line();let mut option=core::ptr::null_mut();
   let length=crate::storage::change::leader::reovim_change_leader_length(line,&mut option,false,true);
   if length>0&&!CStr::from_ptr(option.cast()).to_bytes().iter().all(|byte|*byte!=b'm'){
@@ -142,7 +142,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
    }
   }
  }
- reovim_base::editor_globals::set_end_comment_pending(0);*crate::startup::globals_retired::did_ai.get().cast::<bool>()=false;*crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;
+ reovim_base::editor_globals::set_end_comment_pending(0);reovim_base::editor_globals::set_did_ai(false);reovim_base::editor_globals::set_did_si(false);reovim_base::editor_globals::set_can_si(false);reovim_base::editor_globals::set_can_si_back(false);
  if !special(character)&&crate::text_unicode::reovim_text_charlen(character)==1&&!has_event(CHARACTER_PRE_EVENT)
   &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc()!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&*crate::startup::globals_retired::p_ri.get().cast::<i32>()==0{
   let mut text=[0u8;101];let mut column=0;text[0]=character as u8;let mut length=1usize;if width>0{column=super::ui::reovim_get_nolist_virtcol();}
@@ -257,9 +257,9 @@ if super::arrow::reovim_stop_arrow()==0{return;}buffer::reovim_AppendCharToRedob
   if last==94{reovim_base::editor_globals::set_old_indent(crate::value::indent::reovim_indent_size_ts(super::arrow::current_line(),*super::buffer().add(crate::value::indent::retired::B_P_TS).cast::<i64>(),*super::buffer().add(crate::value::indent::retired::B_P_VTS_ARRAY).cast::<*mut i32>()));}1
  }else if character==4{3}else{2};
  let mut context:CharacterSizeContext=core::mem::zeroed();crate::value::indent::reovim_change_indent(typ,0,1,true,core::ptr::addr_of_mut!(context).cast());
- if *crate::startup::globals_retired::did_ai.get().cast::<bool>(){let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t'){p=p.add(1);}
- if *p!=0{*crate::startup::globals_retired::did_ai.get().cast::<bool>()=false;}}
- *crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;*crate::input::edit::edit_hf::cindent()=false;
+ if reovim_base::editor_globals::did_ai(){let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t'){p=p.add(1);}
+ if *p!=0{reovim_base::editor_globals::set_did_ai(false);}}
+ reovim_base::editor_globals::set_did_si(false);reovim_base::editor_globals::set_can_si(false);reovim_base::editor_globals::set_can_si_back(false);*crate::input::edit::edit_hf::cindent()=false;
 });
 
 pub(crate) use crate::cursor::viewport::scroll::reovim_scrolldown_clamp as scroll_down;

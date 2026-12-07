@@ -1755,8 +1755,9 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
         let mut l = ostart.col;
         if motion_type == MT_LINE_WISE {
             l = 0;
-            *crate::startup::globals_retired::can_si.get().cast::<bool>() =
-                crate::value::indent::retired::entry_may_do_si();
+            reovim_base::editor_globals::set_can_si(
+                crate::value::indent::retired::entry_may_do_si(),
+            );
         }
 
         // First delete the text in the region.  In an empty buffer only need to
@@ -3876,7 +3877,7 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                             != 0
                         {
                             crate::input::edit::retired::entry_beginline(0x01);
-                            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = true;
+                            reovim_base::editor_globals::set_did_ai(true);
                             reovim_base::editor_globals::set_ai_col(
                                 (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                     *crate::startup::globals_retired::curwin

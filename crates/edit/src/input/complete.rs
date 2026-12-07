@@ -3554,8 +3554,8 @@ export!(reovim_ins_compl_prep,(character:i32)->bool,{
 });
 
 export!(reovim_ins_compl_start,()->i32,{
-    let did_indent= *host::indentation_flags()[0];for flag in host::indentation_flags() {*flag=false;}
-    if crate::input::edit::arrow::reovim_stop_arrow()==0 {*host::indentation_flags()[0]=did_indent;return 0;}
+    let did_indent= reovim_base::editor_globals::did_ai();reovim_base::editor_globals::set_did_ai(false);reovim_base::editor_globals::set_did_si(false);reovim_base::editor_globals::set_can_si(false);reovim_base::editor_globals::set_can_si_back(false);
+    if crate::input::edit::arrow::reovim_stop_arrow()==0 {reovim_base::editor_globals::set_did_ai(did_indent);return 0;}
     let mut line=host::current_line();let column=(*completion_cursor()).col;*host::pending()=0;*host::completion_line().cast_mut()=(*completion_cursor()).line;
     if *host::continuation() & 6==6 && *host::continuation_mode()== *host::mode() {reovim_ins_compl_continue_search(line);} else {*host::continuation().cast_mut() &= 32;}
     let mut start=0;
@@ -3564,7 +3564,7 @@ export!(reovim_ins_compl_start,()->i32,{
     }
     let mut invalid=false;
     if reovim_compl_get_info(line,start,column,&mut invalid)==0 {
-        if matches!(*host::mode(),12|13) || (*host::mode()==266 && (*local_function(*host::current_buffer(),2)!=0 || **host::global_thesaurus()!=0)) {*host::indentation_flags()[0]=did_indent;}return 0;
+        if matches!(*host::mode(),12|13) || (*host::mode()==266 && (*local_function(*host::current_buffer(),2)!=0 || **host::global_thesaurus()!=0)) {reovim_base::editor_globals::set_did_ai(did_indent);}return 0;
     }
     if invalid {line=host::current_line();}
     if *host::continuation() & 1!=0 {
@@ -3580,9 +3580,9 @@ export!(reovim_ins_compl_start,()->i32,{
     reovim_ins_compl_fixRedoBufForLeader(ptr::null_mut());clear_string(host::original());clear_extmarks();
     let size= *host::length() as usize;let text=crate::allocation::xmalloc(size+1).cast::<u8>();ptr::copy_nonoverlapping(line.add(*host::column() as usize),text,size);*text.add(size)=0;*host::original()=ApiString{data:text,size};tail::reovim_save_orig_extmarks();
     let flags=1|if *host::ignore_case()!=0 {16} else {0};
-    if reovim_ins_compl_add(text,size as i32,ptr::null_mut(),ptr::null(),false,ptr::null_mut(),0,flags,false,ptr::null(),i32::MIN)!=1 {clear_string(host::pattern());clear_string(host::original());clear_extmarks();*host::indentation_flags()[0]=did_indent;return 0;}
+    if reovim_ins_compl_add(text,size as i32,ptr::null_mut(),ptr::null(),false,ptr::null_mut(),0,flags,false,ptr::null(),i32::MIN)!=1 {clear_string(host::pattern());clear_string(host::original());clear_extmarks();reovim_base::editor_globals::set_did_ai(did_indent);return 0;}
     if !host::suppress_menu() && !*host::autocomplete() {*host::extra_submode()=crate::options::retired::translate(c"-- Searching...".as_ptr().cast()).cast_mut();reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);host::show_mode();*host::extra_submode()=ptr::null_mut();crate::input::buffer::host::flush_ui();}
-    *host::indentation_flags()[0]=did_indent;1
+    reovim_base::editor_globals::set_did_ai(did_indent);1
 });
 export!(reovim_ins_compl_show_statusmsg,()->(),{
     if (**host::first()).next== *host::first() {let message=if *host::continuation() & 1!=0 && *host::length()>1 {host::status_errors()[0]} else {host::status_errors()[1]};*host::extra_submode()=crate::options::retired::translate(message).cast_mut();reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[0]);}

@@ -354,10 +354,10 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                         }
                     }
                     if last == b'{' {
-                        *glob::DID_SI.ptr() = true;
+                        reovim_base::editor_globals::set_did_si(true);
                         w.no_si = true;
                     } else if last != b';' && last != b'}' && retired::cin_is_cinword(text) {
-                        *glob::DID_SI.ptr() = true;
+                        reovim_base::editor_globals::set_did_si(true);
                     }
                 }
             } else {
@@ -375,17 +375,17 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                 }
                 let line_bytes = CStr::from_ptr(text.cast()).to_bytes();
                 if line_bytes.get(skip_white_offset(line_bytes)) == Some(&b'}') {
-                    *glob::DID_SI.ptr() = true;
+                    reovim_base::editor_globals::set_did_si(true);
                 } else {
-                    *glob::CAN_SI_BACK.ptr() = true;
+                    reovim_base::editor_globals::set_can_si_back(true);
                 }
             }
             *cursor() = old;
         }
         if do_si {
-            *glob::CAN_SI.ptr() = true;
+            reovim_base::editor_globals::set_can_si(true);
         }
-        *glob::DID_AI.ptr() = true;
+        reovim_base::editor_globals::set_did_ai(true);
     }
 }
 
@@ -613,15 +613,15 @@ unsafe fn comment(
                 *w.leader.add(w.lead_len as usize) = 0;
             }
             w.new_column = w.lead_len;
-            if w.new_indent != 0 || *glob::DID_SI.ptr() {
+            if w.new_indent != 0 || reovim_base::editor_globals::did_si() {
                 let lead_slice = core::slice::from_raw_parts(w.leader, w.lead_len.max(0) as usize);
                 let skip = skip_white_offset(lead_slice);
                 w.lead_len -= skip as i32;
                 w.new_column -= skip as i32;
                 w.leader = w.leader.add(skip);
             }
-            *glob::DID_SI.ptr() = false;
-            *glob::CAN_SI.ptr() = false;
+            reovim_base::editor_globals::set_did_si(false);
+            reovim_base::editor_globals::set_can_si(false);
         } else if let Some(comment_end_off) = plan.comment_end_off
             && saved_bytes.get(comment_end_off..comment_end_off + 2) == Some(b"*/")
             && (option(buf::AUTOINDENT) != 0 || do_si)
@@ -707,9 +707,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             *w.extra = 0;
         }
         crate::undo::reovim_undo_clear_line(current());
-        *glob::DID_SI.ptr() = false;
+        reovim_base::editor_globals::set_did_si(false);
         reovim_base::editor_globals::set_ai_col(0);
-        w.truncate = dir == retired::FORWARD && *glob::DID_AI.ptr();
+        w.truncate = dir == retired::FORWARD && reovim_base::editor_globals::did_ai();
         smart(&mut w, dir, flags, second, do_si);
         let do_cindent = *glob::PASTE.ptr() == 0
             && (option(buf::CINDENT) != 0
@@ -754,7 +754,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             ptr::copy_nonoverlapping(w.extra, w.leader.add(len), string_len(w.extra) + 1);
             w.extra = w.leader;
-            *glob::DID_AI.ptr() = true;
+            reovim_base::editor_globals::set_did_ai(true);
             less_cols -= w.lead_len;
         } else {
             reovim_base::editor_globals::set_end_comment_pending(0);
@@ -805,20 +805,26 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 appended = true;
             } else {
                 (*cursor()).line += 1;
-                if (*cursor()).line >= (*glob::INSSTART.ptr()).line + *glob::VR_LINES_CHANGED.ptr()
+                if (*cursor()).line
+                    >= (*glob::INSSTART.ptr()).line
+                        + reovim_base::editor_globals::vr_lines_changed()
                 {
                     crate::undo::reovim_undo_save_cursor();
-                    *glob::VR_LINES_CHANGED.ptr() += 1;
+                    reovim_base::editor_globals::set_vr_lines_changed(
+                        reovim_base::editor_globals::vr_lines_changed() + 1,
+                    );
                 }
                 memline::reovim_ml_replace_current((*cursor()).line, w.extra, true);
                 views::reovim_change_bytes((*cursor()).line, 0);
                 (*cursor()).line -= 1;
                 appended = false;
             }
-            *glob::INHIBIT_DELETE_COUNT.ptr() += 1;
-            if w.new_indent != 0 || *glob::DID_SI.ptr() {
+            reovim_base::editor_globals::set_inhibit_delete_count(
+                reovim_base::editor_globals::inhibit_delete_count() + 1,
+            );
+            if w.new_indent != 0 || reovim_base::editor_globals::did_si() {
                 (*cursor()).line += 1;
-                if *glob::DID_SI.ptr() {
+                if reovim_base::editor_globals::did_si() {
                     let sw = retired::get_sw_value(current());
                     if *glob::SHIFTROUND.ptr() != 0 {
                         w.new_indent -= w.new_indent % sw;
@@ -840,10 +846,12 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 }
                 w.new_column += (*cursor()).col;
                 if w.no_si {
-                    *glob::DID_SI.ptr() = false;
+                    reovim_base::editor_globals::set_did_si(false);
                 }
             }
-            *glob::INHIBIT_DELETE_COUNT.ptr() -= 1;
+            reovim_base::editor_globals::set_inhibit_delete_count(
+                reovim_base::editor_globals::inhibit_delete_count() - 1,
+            );
             if is_normal_replace(*glob::STATE.ptr()) {
                 while w.lead_len > 0 {
                     retired::replace_push_nul();

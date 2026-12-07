@@ -102,7 +102,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fs_replace_stdin_to_conin();
     // PR A4i (`memline` core)
     pub fn reovim_upcall_l2_ml_curbuf_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l2_ml_inhibit_ptr() -> *const i32;
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
     pub fn reovim_upcall_l2_ml_get_fileformat(buf: *mut c_void) -> i32;

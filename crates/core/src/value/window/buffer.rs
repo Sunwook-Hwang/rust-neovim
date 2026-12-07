@@ -1818,7 +1818,7 @@ unsafe fn free_buffer(buffer: *mut c_void) {
                 crate::allocation::xfree(load(mark, super::FMARK_ADDITIONAL));
             }
         }
-        if *super::host::autocmd_busy() {
+        if reovim_base::editor_globals::autocmd_busy() != 0 {
             ptr::write_bytes(
                 field::<u8>(buffer, super::BUFFER_NAMED_MARKS),
                 0,

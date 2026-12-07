@@ -71,13 +71,6 @@ pub(crate) mod os_hf {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn silent() -> *const bool {
-        crate::startup::globals_retired::silent_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn hold_triggered() -> *mut bool {
         crate::startup::globals_retired::did_cursorhold
             .get()
@@ -398,7 +391,7 @@ export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
     let mut count=0;let event_key=os_hf::event_key();loop {*bytes.add(count)=event_key[*os_hf::event_index() as usize];count+=1;*os_hf::event_index()=(*os_hf::event_index()+1)%3;if *os_hf::event_index()==0 || count>=maximum as usize {break;}}count as i32
 });
 export!(reovim_read_error_exit,()->!,_h,{
-    if *os_hf::silent() {retired::getout(0);}
+    if reovim_base::editor_globals::silent_mode() {retired::getout(0);}
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
     crate::event::lifecycle::leave::reovim_preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
 });
@@ -427,7 +420,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     else {
         let started=os_hf::clock();*os_hf::hold_time()=(*os_hf::hold_time()).min(*os_hf::hold_option() as i32);result=reovim_inbuf_poll(*os_hf::hold_option() as i32-*os_hf::hold_time(),events);
         if result==0 {
-            if *os_hf::stream_closed() && *os_hf::silent() {reovim_read_error_exit();}reovim_reset_cursorhold_wait(change);
+            if *os_hf::stream_closed() && reovim_base::editor_globals::silent_mode() {reovim_read_error_exit();}reovim_reset_cursorhold_wait(change);
             if os_hf::trigger_hold() && !super::buffer::reovim_typebuf_changed(change) {reovim_create_cursorhold_event(events== *crate::input::state::state_hf::events());}
             else {super::buffer::reovim_before_blocking();result=reovim_inbuf_poll(-1,events);}
         } else {*os_hf::hold_time()+=(os_hf::clock().wrapping_sub(started)/1_000_000) as i32;}

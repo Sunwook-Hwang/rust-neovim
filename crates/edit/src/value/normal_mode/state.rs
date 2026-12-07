@@ -175,7 +175,7 @@ unsafe fn refresh_index(s: *mut NormalState) {
 
 unsafe fn normal_handle_special_visual_command(s: *mut NormalState) -> bool {
     unsafe {
-        if *crate::value::normal_mode::host::stop_selection_keys()
+        if reovim_base::editor_globals::km_stopsel()
             && (*crate::value::normal_mode::host::commands().add((*s).idx as usize)).flags & NV_STS
                 != 0
             && reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT == 0

@@ -132,7 +132,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                     match letter {
                         0 => {
                             if reovim_base::editor_globals::exmode_active() {
-                                *globals_retired::silent_mode.get().cast::<bool>() = true;
+                                reovim_base::editor_globals::set_silent_mode(true);
                                 p.no_swap_file = 1;
                             } else {
                                 if p.edit_type > EDIT_STDIN {
@@ -250,7 +250,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             *globals_retired::recoverymode.get().cast::<bool>() = true;
                         }
                         b's' if reovim_base::editor_globals::exmode_active() => {
-                            *globals_retired::silent_mode.get().cast::<bool>() = true;
+                            reovim_base::editor_globals::set_silent_mode(true);
                             p.no_swap_file = 1;
                             default_shada();
                         }
@@ -318,7 +318,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             b'i' => host::scan_set_string(host::K_OPT_SHADAFILE, value),
                             b'l' => {
                                 reovim_base::editor_globals::set_headless_mode(true);
-                                *globals_retired::silent_mode.get().cast::<bool>() = true;
+                                reovim_base::editor_globals::set_silent_mode(true);
                                 *globals_retired::p_verbose.get().cast::<i64>() = 1;
                                 p.no_swap_file = 1;
                                 if p.use_vimrc.is_null() {
@@ -360,11 +360,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
             index += 1;
         }
         if reovim_base::editor_globals::embedded_mode()
-            && (*globals_retired::silent_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
-                || !p.luaf.is_null())
+            && (reovim_base::editor_globals::silent_mode() || !p.luaf.is_null())
         {
             fail(Error::EmbedConflict, ptr::null());
         }

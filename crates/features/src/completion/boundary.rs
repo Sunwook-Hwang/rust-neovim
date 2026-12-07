@@ -92,7 +92,7 @@ internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(), {
     *field::<i32>(state,*offsets.add(9))=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::HANDLE);
     for i in [0,1,6] {field::<Position>(state,*offsets.add(i)).write(cursor);}
     for i in [2,5] {*field::<bool>(state,*offsets.add(i))=false;}
-    *field::<i32>(state,*offsets.add(4))= *crate::options::host::magic_override();
+    *field::<i32>(state,*offsets.add(4))= reovim_base::editor_globals::magic_overruled();
     field::<Position>(state,*offsets.add(7)).write(Position{line:0,col:0,extra:0});
     save_view(window,field::<c_void>(state,*offsets.add(8)));save_view(window,field::<c_void>(state,*offsets.add(3)));
 });

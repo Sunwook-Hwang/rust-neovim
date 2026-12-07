@@ -63,7 +63,7 @@ unsafe fn destroy(commands: *mut Commands) {
 }
 pub(super) unsafe fn cleanup() {
     unsafe {
-        if *BUSY || !*NEED_CLEAN {
+        if reovim_base::editor_globals::autocmd_busy() != 0 || !*NEED_CLEAN {
             return;
         }
         for event in 0..COUNT {
@@ -147,7 +147,7 @@ export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
     // `au_cleanup()`, and `size == 0` decides whether dispatch (which runs that cleanup) and
     // `has_event` see the event.
     let mut success=DEAD_IDS.with_borrow(|ids| ids.contains(&id));
-    let compact=!*BUSY;
+    let compact=reovim_base::editor_globals::autocmd_busy()==0;
     for event in 0..COUNT {
         let commands=COMMANDS.add(event as usize);
         let mut kept=0;
@@ -239,11 +239,6 @@ pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacit
 pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get().cast();
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
-/// `&autocmd_busy`
-pub(crate) const BUSY: *const bool = crate::startup::globals_retired::autocmd_busy
-    .get()
-    .cast_const()
-    .cast();
 /// `&au_need_clean`
 pub(crate) const NEED_CLEAN: *mut bool = crate::autocmd::retired::au_need_clean.get();
 /// `&map_augroup_name_to_id`

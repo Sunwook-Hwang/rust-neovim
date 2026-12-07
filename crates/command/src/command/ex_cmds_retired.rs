@@ -414,12 +414,6 @@ pub(crate) mod printing_native {
         (&raw const reovim_printing_ids).cast()
     }
     #[inline(always)]
-    pub(crate) fn silent() -> *mut bool {
-        crate::startup::globals_retired::silent_mode
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn busy() -> *mut i32 {
         crate::startup::globals_retired::global_busy
             .get()
@@ -631,12 +625,6 @@ pub(crate) mod shell_native {
             .get()
             .cast_const()
             .cast::<i32>()
-    }
-    pub(crate) fn autocmd_busy() -> *const bool {
-        crate::startup::globals_retired::autocmd_busy
-            .get()
-            .cast_const()
-            .cast::<bool>()
     }
     pub(crate) fn message_silent() -> *const i32 {
         crate::startup::globals_retired::msg_silent

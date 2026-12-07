@@ -38,8 +38,6 @@ pub(crate) const KEYMODEL: *mut *mut u8 = crate::options::retired::p_km.get().ca
 pub(crate) const VERBOSE_FILE: *mut *mut u8 = crate::options::retired::p_vfile.get();
 /// `&p_cot`
 pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = crate::options::retired::p_cot.get().cast();
-/// `&km_stopsel`
-pub(crate) const KEYMODEL_STOP: *mut bool = crate::options::retired::km_stopsel.get().cast();
 /// `&VIsual_active`
 pub(crate) const VISUAL_ACTIVE: *const bool =
     (crate::options::retired::VIsual_active.get().cast_const()).cast();
@@ -218,8 +216,6 @@ pub(crate) const RULER_FORMAT: *mut *mut u8 = crate::options::retired::p_ruf
     .cast_const()
     .cast_mut()
     .cast();
-/// `&ru_wid`
-pub(crate) const RULER_WIDTH: *mut i32 = crate::options::retired::ru_wid.get().cast();
 /// `reovim_local_option_fields`
 pub(crate) const LOCAL_OPTION_FIELDS: *const LocalOptionField =
     crate::options::retired::LOCAL_OPTION_FIELDS.as_ptr();
@@ -289,8 +285,6 @@ pub(crate) const DELETE_COMBINE: *mut i32 = crate::options::retired::p_deco.get(
 pub(crate) const BINARY_GLOBAL: *mut i32 = crate::options::retired::p_bin.get().cast();
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
-/// `&silent_mode`
-pub(crate) const OPTION_SILENT: *mut bool = crate::options::retired::silent_mode.get().cast();
 /// `&p_verbose`
 pub(crate) const OPTION_VERBOSE: *const i64 =
     (crate::options::retired::p_verbose.get().cast_const()).cast();

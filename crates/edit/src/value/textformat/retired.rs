@@ -105,22 +105,6 @@ pub(super) fn Insstart() -> *mut Position {
     crate::startup::globals_retired::Insstart.get().cast()
 }
 #[inline]
-pub(super) fn did_ai() -> *mut bool {
-    crate::startup::globals_retired::did_ai.get().cast()
-}
-#[inline]
-pub(super) fn did_si() -> *mut bool {
-    crate::startup::globals_retired::did_si.get().cast()
-}
-#[inline]
-pub(super) fn can_si() -> *mut bool {
-    crate::startup::globals_retired::can_si.get().cast()
-}
-#[inline]
-pub(super) fn can_si_back() -> *mut bool {
-    crate::startup::globals_retired::can_si_back.get().cast()
-}
-#[inline]
 pub(super) fn saved_cursor() -> *mut Position {
     crate::startup::globals_retired::saved_cursor.get().cast()
 }

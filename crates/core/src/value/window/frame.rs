@@ -4657,7 +4657,7 @@ unsafe fn win_free(window: *mut c_void, tab: *mut c_void) {
         if win_valid_any_tab(window) {
             win_remove(window, tab);
         }
-        if *super::host::autocmd_busy() {
+        if reovim_base::editor_globals::autocmd_busy() != 0 {
             *field::<*mut c_void>(window, crate::value::window::WIN_NEXT) =
                 *super::PENDING_FREE_WIN;
             *super::PENDING_FREE_WIN = window;
@@ -4910,7 +4910,7 @@ unsafe fn close_others(message: i32, force: i32) {
     unsafe {
         let old = *super::host::current_win();
         if load::<bool>(old, crate::value::window::WIN_FLOATING) {
-            if message != 0 && !*super::host::autocmd_busy() {
+            if message != 0 && reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::host::close_others_message(0);
             }
             return;
@@ -4918,7 +4918,7 @@ unsafe fn close_others(message: i32, force: i32) {
         if one_window(*super::host::first_win(), ptr::null_mut())
             && !load::<bool>(*super::host::last_win(), crate::value::window::WIN_FLOATING)
         {
-            if message != 0 && !*super::host::autocmd_busy() {
+            if message != 0 && reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::host::close_others_message(1);
             }
             return;

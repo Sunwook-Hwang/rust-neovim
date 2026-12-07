@@ -150,7 +150,7 @@ use crate::startup::globals_retired::{
     msg_did_scroll, msg_grid_adj, msg_grid_pos, msg_no_more, msg_nowait, msg_row, msg_scroll,
     msg_scrolled, msg_silent, need_clr_eos, need_wait_return, nvim_testing, on_print, p_arshape,
     p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags,
-    redir_fd, redir_off, redraw_cmdline, redrawing_cmdline, resize_events, silent_mode,
+    redir_fd, redir_off, redraw_cmdline, redrawing_cmdline, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
@@ -518,10 +518,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn print_callback() -> *mut crate::value::Callback {
         super::on_print.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn silent_mode() -> *const bool {
-        super::silent_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn verbose_level() -> *const i64 {

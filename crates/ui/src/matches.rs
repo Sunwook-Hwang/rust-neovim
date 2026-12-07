@@ -84,10 +84,6 @@ pub(crate) fn redraw_time() -> *const i64 {
     retired::p_rdt.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn last_line() -> *const i32 {
-    retired::search_last_line.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn compatibility() -> *const *const u8 {
     retired::p_cpo.get().cast_const().cast()
 }
@@ -310,7 +306,8 @@ pub unsafe fn next_search_hl(
     unsafe {
         let before = reovim_base::editor_globals::called_emsg();
         let mut matched = 0;
-        if (n < reovim_base::editor_globals::search_first_line() || n > *last_line())
+        if (n < reovim_base::editor_globals::search_first_line()
+            || n > reovim_base::editor_globals::search_last_line())
             && item.is_null()
         {
             (*s).line = 0;

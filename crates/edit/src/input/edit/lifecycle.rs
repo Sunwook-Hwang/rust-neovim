@@ -141,7 +141,7 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
             check_auto_format(true);
             // Re-read the current window/buffer after each formatting or deletion service.
             if no_move == 0
-                && *crate::startup::globals_retired::did_ai.get().cast::<bool>()
+                && reovim_base::editor_globals::did_ai()
                 && (escape != 0
                     || (!compatibility_indent(
                         *crate::startup::globals_retired::p_cpo
@@ -185,12 +185,10 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
                 }
             }
         }
-        *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si_back
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_did_ai(false);
+        reovim_base::editor_globals::set_did_si(false);
+        reovim_base::editor_globals::set_can_si(false);
+        reovim_base::editor_globals::set_can_si_back(false);
         if !end.is_null() {
             *buffer().add(MARKS[0]).cast::<Position>() =
                 *(crate::startup::globals_retired::Insstart

@@ -52,7 +52,9 @@ pub(super) unsafe fn apply(
             {
                 break 'run;
             }
-            if *BUSY && !(force || *crate::autocmd::execution::NESTED) {
+            if reovim_base::editor_globals::autocmd_busy() != 0
+                && !(force || *crate::autocmd::execution::NESTED)
+            {
                 break 'run;
             }
             if crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
@@ -135,7 +137,7 @@ pub(super) unsafe fn apply(
                 // Keep every observable side effect upstream `apply_autocmds_group` performs
                 // when `aucmd_next` finds no matching handler:
                 *SHELL_BUSY = false;
-                if *BUSY {
+                if reovim_base::editor_globals::autocmd_busy() != 0 {
                     if flags & FILETYPE != 0
                         && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0
                     {
@@ -163,7 +165,7 @@ pub(super) unsafe fn apply(
             let saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             let saved_number = reovim_base::editor_globals::autocmd_bufnr();
             let saved_match = *crate::autocmd::execution::MATCHED;
-            let saved_busy = *BUSY;
+            let saved_busy = reovim_base::editor_globals::autocmd_busy();
             let saved_nested = *crate::autocmd::execution::NESTED;
             let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0;
             let old_buffer = *super::CURRENT_BUFFER;
@@ -258,7 +260,7 @@ pub(super) unsafe fn apply(
             super::retired::save_funccal(call.as_mut_ptr().cast());
             let mut redo = MaybeUninit::<SavedRedo>::uninit();
             let mut saved_redo = false;
-            if !*BUSY {
+            if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::save_search_patterns();
                 if !super::retired::ins_compl_active() {
                     super::retired::saveRedobuff(redo.as_mut_ptr().cast());
@@ -267,7 +269,7 @@ pub(super) unsafe fn apply(
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) =
                     *field::<bool>(*super::CURRENT_BUFFER, BUFFER[2]);
             }
-            *BUSY = true;
+            reovim_base::editor_globals::set_autocmd_busy(1);
             *SHELL_BUSY = flags & SHELL != 0;
             *NESTING += 1;
             // FileType counts for did_filetype() / :setf only if 'filetype' is set (Neovim #41711).
@@ -331,7 +333,7 @@ pub(super) unsafe fn apply(
                 }
             }
             *REDRAW_DISABLED -= 1;
-            *BUSY = saved_busy;
+            reovim_base::editor_globals::set_autocmd_busy(saved_busy);
             *SHELL_BUSY = false;
             *crate::autocmd::execution::NESTED = saved_nested;
             execution::release_stack_name(&apc);
@@ -351,7 +353,7 @@ pub(super) unsafe fn apply(
             reovim_base::array_host::free(pack.cast());
             reovim_base::array_host::free(full.cast());
             *NESTING -= 1;
-            if !*BUSY {
+            if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::restore_search_patterns();
                 if saved_redo {
                     super::retired::restoreRedobuff(redo.as_mut_ptr().cast());
@@ -435,8 +437,6 @@ pub(crate) const SHELL_BUSY: *mut bool = crate::autocmd::retired::reovim_autocmd
 /// `&autocmd_fname`
 pub(crate) const FILENAME: *mut *mut u8 =
     crate::startup::globals_retired::autocmd_fname.get().cast();
-/// `&autocmd_busy`
-pub(crate) const BUSY: *mut bool = crate::startup::globals_retired::autocmd_busy.get().cast();
 /// `&ENGINE_FLAGS`
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`

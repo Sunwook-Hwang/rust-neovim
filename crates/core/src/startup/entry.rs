@@ -225,10 +225,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
         let builtin = host::entry_has_terminal()
             && !reovim_base::editor_globals::headless_mode()
             && !reovim_base::editor_globals::embedded_mode()
-            && !*globals_retired::silent_mode
-                .get()
-                .cast_const()
-                .cast::<bool>();
+            && !reovim_base::editor_globals::silent_mode();
         if (*params).remote != 0 {
             remote::remote_request(
                 params,
@@ -291,12 +288,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         }
         *globals_retired::RedrawingDisabled.get().cast::<i32>() += 1;
         host::entry_unbuffer_stdout();
-        reovim_base::editor_globals::set_full_screen(
-            !*globals_retired::silent_mode
-                .get()
-                .cast_const()
-                .cast::<bool>(),
-        );
+        reovim_base::editor_globals::set_full_screen(!reovim_base::editor_globals::silent_mode());
         win_init_size();
         if (*params).diff_mode != 0 {
             host::entry_diff_first_window();
@@ -313,10 +305,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         reovim_base::editor_globals::set_debug_break_level((*params).use_debug_break_level);
         if !reovim_base::editor_globals::stdin_isatty()
             && !(*params).input_istext
-            && *globals_retired::silent_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && reovim_base::editor_globals::silent_mode()
             && reovim_base::editor_globals::exmode_active()
         {
             input_start();
@@ -384,11 +373,7 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
         if (*params).no_swap_file != 0 {
             *globals_retired::p_uc.get().cast::<i64>() = 0;
         }
-        if *globals_retired::silent_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::silent_mode() {
             *globals_retired::p_ut.get().cast::<i64>() = 1;
         }
         let p_shada = *globals_retired::p_shada

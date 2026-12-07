@@ -187,8 +187,8 @@ pub(crate) unsafe fn reovim_tag_jump(
                     crate::value::window::WIN_SET_CURSWANT,
                 ) = 1;
                 reovim_base::editor_globals::set_postponed_split(0);
-                let old_magic = *super::retired::magic_overruled_ptr();
-                *super::retired::magic_overruled_ptr() = MAGIC_OFF;
+                let old_magic = reovim_base::editor_globals::magic_overruled();
+                reovim_base::editor_globals::set_magic_overruled(MAGIC_OFF);
                 let old_highlight = reovim_base::editor_globals::no_hlsearch();
                 let flags = if crate::text_unicode::entry_vim_strchr(
                     *crate::search::patterns::retired::cpo(),
@@ -320,7 +320,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     *secure = old_secure;
                     *super::retired::sandbox_ptr() -= 1;
                 }
-                *super::retired::magic_overruled_ptr() = old_magic;
+                reovim_base::editor_globals::set_magic_overruled(old_magic);
                 if flags != 0 {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(old_highlight);
                 }

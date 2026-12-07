@@ -119,31 +119,23 @@ pub(super) mod glob {
     pub(in super::super) const RIGHTLEFT: GlobalKey<i32> = GlobalKey::new(7);
     pub(in super::super) const MSG_SILENT: GlobalKey<i32> = GlobalKey::new(8);
     pub(in super::super) const CPO: GlobalKey<*const u8> = GlobalKey::new(9);
-    pub(in super::super) const AUTOCMD_BUSY: GlobalKey<bool> = GlobalKey::new(10);
     pub(in super::super) const ROWS: GlobalKey<i32> = GlobalKey::new(11);
     pub(in super::super) const MSG_ROW: GlobalKey<i32> = GlobalKey::new(12);
     pub(in super::super) const MSG_COL: GlobalKey<i32> = GlobalKey::new(13);
     pub(in super::super) const REDRAW_CMDLINE: GlobalKey<bool> = GlobalKey::new(14);
     pub(in super::super) const MSG_SCROLL: GlobalKey<i32> = GlobalKey::new(15);
-    pub(in super::super) const SILENT_MODE: GlobalKey<bool> = GlobalKey::new(16);
     pub(in super::super) const EMSG_SILENT: GlobalKey<i32> = GlobalKey::new(17);
     pub(in super::super) const IN_ASSERT_FAILS: GlobalKey<bool> = GlobalKey::new(18);
     pub(in super::super) const NEED_WAIT_RETURN: GlobalKey<bool> = GlobalKey::new(20);
     pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);
     pub(in super::super) const CURRENT_TAB: GlobalKey<*mut c_void> = GlobalKey::new(22);
     pub(in super::super) const INSSTART: GlobalKey<Position> = GlobalKey::new(23);
-    pub(in super::super) const CAN_SI: GlobalKey<bool> = GlobalKey::new(25);
-    pub(in super::super) const CAN_SI_BACK: GlobalKey<bool> = GlobalKey::new(26);
     pub(in super::super) const CMDMOD: GlobalKey<i32> = GlobalKey::new(27);
-    pub(in super::super) const DID_AI: GlobalKey<bool> = GlobalKey::new(28);
-    pub(in super::super) const DID_SI: GlobalKey<bool> = GlobalKey::new(29);
-    pub(in super::super) const INHIBIT_DELETE_COUNT: GlobalKey<i32> = GlobalKey::new(31);
     pub(in super::super) const LAST_CURSORMOVED: GlobalKey<Position> = GlobalKey::new(32);
     pub(in super::super) const LAST_CURSORMOVED_WIN: GlobalKey<*mut c_void> = GlobalKey::new(33);
     pub(in super::super) const PASTE: GlobalKey<i32> = GlobalKey::new(35);
     pub(in super::super) const SHIFTROUND: GlobalKey<i32> = GlobalKey::new(36);
     pub(in super::super) const REDRAW_NOT_ALLOWED: GlobalKey<bool> = GlobalKey::new(37);
-    pub(in super::super) const VR_LINES_CHANGED: GlobalKey<i32> = GlobalKey::new(39);
 }
 
 /// `extern "C"` bridge for `grapheme::reovim_utfc_ptr2len*` callbacks.

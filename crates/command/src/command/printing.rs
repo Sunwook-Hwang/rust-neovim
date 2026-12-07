@@ -250,11 +250,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
     first: bool,
 ) {
     unsafe {
-        let saved = *super::ex_cmds_retired::printing_native::silent();
+        let saved = reovim_base::editor_globals::silent_mode();
         if crate::message::reovim_message_filtered(crate::storage::memline::reovim_ml_get(line)) {
             return;
         }
-        *super::ex_cmds_retired::printing_native::silent() = false;
+        reovim_base::editor_globals::set_silent_mode(false);
         reovim_base::editor_globals::set_info_message(true);
         if (*super::ex_cmds_retired::printing_native::busy() == 0
             || *super::ex_cmds_retired::printing_native::need_kind())
@@ -269,7 +269,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
         reovim_print_line_body(line, number, list);
         if saved {
             crate::message::msg_putchar(i32::from(b'\n'));
-            *super::ex_cmds_retired::printing_native::silent() = saved;
+            reovim_base::editor_globals::set_silent_mode(saved);
         }
         reovim_base::editor_globals::set_info_message(false);
     }

@@ -203,7 +203,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     *crate::input::state::state_hf::mode().cast_mut() = old;
                 }
             }
-            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
+            reovim_base::editor_globals::set_did_ai(false);
         } else {
             if *(crate::input::edit::retired::revins_on
                 .get()
@@ -441,13 +441,11 @@ pub unsafe extern "C" fn reovim_ins_bs(
             }
             did = true;
         }
-        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si_back
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_did_si(false);
+        reovim_base::editor_globals::set_can_si(false);
+        reovim_base::editor_globals::set_can_si_back(false);
         if (*cursor()).col <= 1 {
-            *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
+            reovim_base::editor_globals::set_did_ai(false);
         }
         if fix {
             crate::value::indent::reovim_fix_indent();

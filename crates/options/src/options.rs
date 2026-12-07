@@ -367,7 +367,7 @@ option_cb!(reovim_did_set_keymodel, (args:*mut OptionSet) -> *const u8, {
     let error = reovim_did_set_str_generic(args);
     if !error.is_null() { return error; }
     let value = bytes(*KEYMODEL);
-    *KEYMODEL_STOP = value.contains(&b'o');
+    reovim_base::editor_globals::set_km_stopsel(value.contains(&b'o'));
     *crate::options::host::keymodel_start() = value.contains(&b'a');
     ptr::null()
 });
@@ -473,7 +473,7 @@ export!(reovim_fill_culopt_flags, (value:*mut u8, window:*mut c_void) -> i32, {
     1
 });
 export!(reovim_magic_isset, () -> bool, {
-    match *crate::options::host::magic_override() { 1 => true, 2 => false, _ => *MAGIC != 0 }
+    match reovim_base::editor_globals::magic_overruled() { 1 => true, 2 => false, _ => *MAGIC != 0 }
 });
 option_safe!(reovim_can_bs, (kind:i32) -> bool, {
     if kind == b's' as i32 && crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(*crate::value::window::host::current_buf(), 4) { return false; }
@@ -1825,7 +1825,7 @@ option_cb!(reovim_get_eventignore_name, (context:*mut c_void, index:i32) -> *mut
 export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bool, column:bool) -> *const u8, {
     let window = (*args).window;
     let variable = (*args).variable.cast::<*mut u8>();
-    if ruler { *RULER_WIDTH = 0; }
+    if ruler { reovim_base::editor_globals::set_ru_wid(0); }
     else if column { *WindowRef::from_raw_unchecked(window).field(win::NRWIDTH_LINES) = 0; }
     let mut result = ptr::null();
     let mut value = *variable;
@@ -1846,7 +1846,7 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
         let width = crate::options::host::digits_int(&mut value,true,0);
         if width != 0 && *value == b'(' {
             result = reovim_check_stl_option(*RULER_FORMAT);
-            if result.is_null() { *RULER_WIDTH = width; }
+            if result.is_null() { reovim_base::editor_globals::set_ru_wid(width); }
             else if *(*variable).add(1) != b'!' { result = reovim_check_stl_option(*RULER_FORMAT); }
         } else if *(*variable).add(1) != b'!' { result = reovim_check_stl_option(*RULER_FORMAT); }
     } else if ruler || *value != b'%' || *value.add(1) != b'!' { result = reovim_check_stl_option(value); }
@@ -3240,8 +3240,8 @@ option_cb!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, {
 });
 
 export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
-    let silent = *OPTION_SILENT;
-    *OPTION_SILENT = false;
+    let silent = reovim_base::editor_globals::silent_mode();
+    reovim_base::editor_globals::set_silent_mode(false);
     reovim_base::editor_globals::set_info_message(true);
     let variable = reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win());
     let boolean = load::<i32>(option,OPTION_TYPE) == 0;
@@ -3256,7 +3256,7 @@ export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
         reovim_option_value2string(option,flags);
         if *crate::options::host::name_buffer() != 0 { crate::options::host::message_text(crate::options::host::name_buffer(),bytes(crate::options::host::name_buffer()).len() as i32,0,false); }
     }
-    *OPTION_SILENT = silent;
+    reovim_base::editor_globals::set_silent_mode(silent);
     reovim_base::editor_globals::set_info_message(false);
 });
 export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
@@ -3409,11 +3409,11 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
             argument = crate::text::reovim_text_skipwhite(argument);
         }
     }
-    if *OPTION_SILENT && shown {
-        *OPTION_SILENT = false;
+    if reovim_base::editor_globals::silent_mode() && shown {
+        reovim_base::editor_globals::set_silent_mode(false);
         reovim_base::editor_globals::set_info_message(true);
         crate::options::host::message_character(10);
-        *OPTION_SILENT = true;
+        reovim_base::editor_globals::set_silent_mode(true);
         reovim_base::editor_globals::set_info_message(false);
     }
     1

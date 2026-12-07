@@ -2,8 +2,8 @@
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
     reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_get_fileformat,
-    reovim_upcall_l2_ml_inhibit_ptr, reovim_upcall_l2_ml_open_buffer,
-    reovim_upcall_l2_ml_utf_head_off, reovim_upcall_l2_ml_utfc_ptr2len,
+    reovim_upcall_l2_ml_open_buffer, reovim_upcall_l2_ml_utf_head_off,
+    reovim_upcall_l2_ml_utfc_ptr2len,
 };
 use reovim_base::{
     Position,
@@ -116,11 +116,6 @@ pub const DELETED_BYTES2: usize = 12720;
 pub fn current() -> *mut *mut c_void {
     // SAFETY: Delegates to `reovim_upcall_l2_ml_curbuf_ptr`.
     unsafe { reovim_upcall_l2_ml_curbuf_ptr() }
-}
-#[inline(always)]
-pub fn inhibit() -> *const i32 {
-    // SAFETY: Delegates to `reovim_upcall_l2_ml_inhibit_ptr`.
-    unsafe { reovim_upcall_l2_ml_inhibit_ptr() }
 }
 #[inline(always)]
 pub fn recursive() -> i32 {
@@ -643,7 +638,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_length(b: *mut c_void, n: i32) -> 
 pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, mut len: isize) {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
-        if *inhibit() != 0 {
+        if reovim_base::editor_globals::inhibit_delete_count() != 0 {
             return;
         }
         if (0..=16).contains(&len) {
@@ -2404,7 +2399,7 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             if k > 0 {
                 let end = first + k - 1;
                 let buf_ref = BufferRef::from_raw_unchecked(b);
-                if *inhibit() == 0 {
+                if reovim_base::editor_globals::inhibit_delete_count() == 0 {
                     for ln in first..=end {
                         if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, ln) {
                             reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize);
@@ -2476,7 +2471,7 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
             let lo_start = *indices(d).add((index + k - 1) as usize) & MASK;
             let total_bytes = hi_end.wrapping_sub(lo_start);
             let buf_ref = BufferRef::from_raw_unchecked(b);
-            if *inhibit() == 0 {
+            if reovim_base::editor_globals::inhibit_delete_count() == 0 {
                 if !buf_ref.read(buf::UPDATE_NEED_CODEPOINTS) {
                     let bytes = total_bytes as usize;
                     buf_ref.write(

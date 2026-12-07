@@ -99,7 +99,7 @@ builtin!(reovim_builtin_state, (args, ret), {
     if crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending() {
         state_char(array, include, b'o');
     }
-    if *bfr::autocmd_busy() {
+    if reovim_base::editor_globals::autocmd_busy() != 0 {
         state_char(array, include, b'x');
     }
     if crate::value::expression::evaluator::funcs_retired::native::ins_compl_active() {

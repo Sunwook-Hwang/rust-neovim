@@ -75,13 +75,6 @@ pub(crate) fn typebuf_length() -> *const i32 {
         .cast()
 }
 #[inline(always)]
-pub(crate) fn autocmd_busy() -> *const bool {
-    crate::startup::globals_retired::autocmd_busy
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn message_scrolled() -> *const i32 {
     msg_scrolled.get().cast_const().cast()
 }

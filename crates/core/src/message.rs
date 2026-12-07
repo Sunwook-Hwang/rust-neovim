@@ -1267,12 +1267,12 @@ unsafe fn console(text: *const u8, maximum: isize) {
         let mut cursor = text;
         while (maximum < 0 || cursor.offset_from(text) < maximum) && *cursor != 0 {
             let length = crate::utf8::byte_length(cursor, usize::MAX);
-            if !(*host::silent_mode() && *host::verbose_level() == 0) {
+            if !(reovim_base::editor_globals::silent_mode() && *host::verbose_level() == 0) {
                 let mut buffer = [0u8; 7];
                 let offset = usize::from(
                     *cursor == b'\n'
                         && !reovim_base::editor_globals::info_message()
-                        && !*host::silent_mode()
+                        && !reovim_base::editor_globals::silent_mode()
                         && !reovim_base::editor_globals::headless_mode(),
                 );
                 if offset != 0 {
@@ -3775,7 +3775,7 @@ unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> *mut
 unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: bool) -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::silent_mode() {
+        if reovim_base::editor_globals::silent_mode() {
             return default;
         }
         let saved_silent = *host::silent();

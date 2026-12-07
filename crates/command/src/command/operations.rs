@@ -55,12 +55,6 @@ pub(crate) fn interrupted() -> *mut bool {
         .get()
         .cast::<bool>()
 }
-#[inline(always)]
-fn magic() -> *mut i32 {
-    crate::startup::globals_retired::magic_overruled
-        .get()
-        .cast::<i32>()
-}
 use crate::storage::undo::retired::entry_u_write_undo as write;
 unsafe fn operation_error(kind: i32, arg: *const u8) {
     unsafe {
@@ -332,10 +326,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg) {
 /// Magic override remains live and is restored after the original substitute callback.
 pub unsafe extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg) {
     unsafe {
-        let saved = *magic();
-        *magic() = if (*e).cmdidx == id(7) { id(15) } else { id(16) };
+        let saved = reovim_base::editor_globals::magic_overruled();
+        reovim_base::editor_globals::set_magic_overruled(if (*e).cmdidx == id(7) {
+            id(15)
+        } else {
+            id(16)
+        });
         super::ex_docmd_retired::ex_substitute(e);
-        *magic() = saved;
+        reovim_base::editor_globals::set_magic_overruled(saved);
     }
 }
 /// # Safety
@@ -346,10 +344,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_submagic_preview(
     buffer: i32,
 ) -> i32 {
     unsafe {
-        let saved = *magic();
-        *magic() = if (*e).cmdidx == id(7) { id(15) } else { id(16) };
+        let saved = reovim_base::editor_globals::magic_overruled();
+        reovim_base::editor_globals::set_magic_overruled(if (*e).cmdidx == id(7) {
+            id(15)
+        } else {
+            id(16)
+        });
         let result = super::ex_docmd_retired::ex_substitute_preview(e, namespace, buffer);
-        *magic() = saved;
+        reovim_base::editor_globals::set_magic_overruled(saved);
         result
     }
 }

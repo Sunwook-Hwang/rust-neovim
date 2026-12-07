@@ -853,7 +853,6 @@ pub(crate) use crate::startup::globals_retired::au_new_curbuf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
-use crate::startup::globals_retired::autocmd_busy;
 use crate::startup::globals_retired::buffer_handles;
 pub(crate) use crate::startup::globals_retired::cmdline_row;
 use crate::startup::globals_retired::cmdline_win;
@@ -1248,10 +1247,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn cmdwin_buffer() -> *mut *mut c_void {
         super::cmdwin_buf.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn autocmd_busy() -> *const bool {
-        super::autocmd_busy.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn message_row() -> *mut i32 {

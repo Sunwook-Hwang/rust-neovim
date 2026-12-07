@@ -475,13 +475,6 @@ pub(crate) const SHOW_COLUMNS: i32 = 10;
 pub(crate) mod rh_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn autoindent() -> *const bool {
-        crate::startup::globals_retired::did_ai
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn timeout() -> *const i32 {
         crate::startup::globals_retired::p_timeout
             .get()
@@ -579,7 +572,7 @@ unsafe fn escape_position() -> (i32, i32) {
                 while matches!(*tail, b' ' | b'\t') {
                     tail = tail.add(1);
                 }
-                if *rh_hf::autoindent() && *tail == 0 {
+                if reovim_base::editor_globals::did_ai() && *tail == 0 {
                     *column() = 0;
                     let end = line.add((*cursor).col as usize);
                     let mut context: super::edit::text::CharacterSizeContext = core::mem::zeroed();

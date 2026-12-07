@@ -10,7 +10,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
         let buf_ref = BufferRef::from_raw_unchecked(buffer);
         if !buf_ref.read(buf::WARNED)
             && !crate::undo::reovim_undo_buffer_changed(*crate::memline::current())
-            && !*glob::AUTOCMD_BUSY.ptr()
+            && reovim_base::editor_globals::autocmd_busy() == 0
             && buf_ref.read(buf::READONLY) != 0
         {
             *buf_ref.field(buf::READ_LOCK) += 1;
@@ -26,7 +26,10 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             retired::readonly_warning();
             retired::msg_clr_eos();
             retired::msg_end();
-            if *glob::MSG_SILENT.ptr() == 0 && !*glob::SILENT_MODE.ptr() && retired::active() {
+            if *glob::MSG_SILENT.ptr() == 0
+                && !reovim_base::editor_globals::silent_mode()
+                && retired::active()
+            {
                 retired::msg_delay(1002, true);
             }
             buf_ref.write(buf::WARNED, true);

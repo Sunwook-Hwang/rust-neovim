@@ -325,7 +325,6 @@ pub mod native {
     #[cfg(windows)]
     pub(crate) use crate::os_win_pty::pty_proc_resize;
     pub(crate) use crate::startup::globals_retired::State;
-    pub(crate) use crate::startup::globals_retired::autocmd_busy;
     pub(crate) use crate::startup::globals_retired::curbuf;
     pub(crate) use crate::startup::globals_retired::curwin;
     pub(crate) use crate::startup::globals_retired::e_invarg;

@@ -368,15 +368,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_curbuf_ptr() -> *mut *mut c_
     crate::startup::globals_retired::curbuf.get().cast()
 }
 
-/// Returns pointer to `inhibit_delete_count` for `reovim-storage::memline`.
-#[unsafe(export_name = "reovim_upcall_l2_ml_inhibit_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_inhibit_ptr() -> *const i32 {
-    crate::startup::globals_retired::inhibit_delete_count
-        .get()
-        .cast_const()
-        .cast()
-}
-
 /// Reports a memline internal error for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_error")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64) {

@@ -73,7 +73,7 @@ pub unsafe extern "C" fn reovim_insert_do_complete(state: *mut InsertState) {
         }
         reovim_base::editor_globals::add_disable_fold_update(-1);
         *crate::input::edit::retired::compl_busy.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si.get().cast::<bool>() = may_smart_indent();
+        reovim_base::editor_globals::set_can_si(may_smart_indent());
     }
 }
 /// # Safety
@@ -271,12 +271,10 @@ pub unsafe extern "C" fn reovim_ins_del() {
         } else if crate::input::edit::lifecycle::delete_character(false) == 0 {
             crate::input::edit::movement::beep(BACKSPACE_BEEP);
         }
-        *crate::startup::globals_retired::did_ai.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::did_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si.get().cast::<bool>() = false;
-        *crate::startup::globals_retired::can_si_back
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_did_ai(false);
+        reovim_base::editor_globals::set_did_si(false);
+        reovim_base::editor_globals::set_can_si(false);
+        reovim_base::editor_globals::set_can_si_back(false);
         super::super::buffer::reovim_AppendCharToRedobuff(DELETE_KEY);
     }
 }

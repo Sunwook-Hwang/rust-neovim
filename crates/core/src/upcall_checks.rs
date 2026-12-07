@@ -458,10 +458,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_ml_curbuf_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut c_void =
         crate::upcall_exports_l2::reovim_upcall_l2_ml_curbuf_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_ml_inhibit_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_ml_inhibit_ptr;
     let _: unsafe extern "C-unwind" fn(i32, *mut c_void, i64) =
         reovim_storage::upcalls::reovim_upcall_l2_ml_error;
     let _: unsafe extern "C-unwind" fn(i32, *mut c_void, i64) =

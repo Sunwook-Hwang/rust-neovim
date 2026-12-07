@@ -849,7 +849,11 @@ pub unsafe extern "C" fn reovim_comp_col() {
         reovim_base::editor_globals::set_ru_col(0);
         if *h.ruler() != 0 {
             reovim_base::editor_globals::set_ru_col(
-                (if *RULER_WIDTH != 0 { *RULER_WIDTH } else { 17 }) + 1,
+                (if reovim_base::editor_globals::ru_wid() != 0 {
+                    reovim_base::editor_globals::ru_wid()
+                } else {
+                    17
+                }) + 1,
             );
             if !status {
                 reovim_base::editor_globals::set_sc_col(reovim_base::editor_globals::ru_col());

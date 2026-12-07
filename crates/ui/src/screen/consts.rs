@@ -76,11 +76,6 @@ pub(crate) const TITLE: *const i32 = crate::startup::globals_retired::p_title
     .cast();
 /// `VV_ECHOSPACE`
 pub(crate) const ECHO_SPACE_INDEX: i32 = 87;
-/// `&ru_wid`
-pub(crate) const RULER_WIDTH: *const i32 = crate::startup::globals_retired::ru_wid
-    .get()
-    .cast_const()
-    .cast();
 /// `{ offsetof(win_T, w_p_fcs_chars.vert), offsetof(win_T, w_p_fcs_chars.horiz), offsetof(win_T, w_p_fcs_chars.verthoriz), offsetof(win_T, w_p_fcs_chars.vertright), offsetof(win_T, w_p_fcs_chars.vertleft), offsetof(win_T, w_p_fcs_chars.horizdown), offsetof(win_T, w_p_fcs_chars.horizup) }`
 pub(crate) const WIN_SEPARATOR_CHARS: [usize; 7] = [304, 292, 316, 312, 308, 300, 296];
 /// `HLF_C`

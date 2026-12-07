@@ -62,7 +62,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         }
         crate::message::msg_putchar(13);
         crate::message::msg_putchar(10);
-        if *native::warning() != 0 && !*native::autocmd_busy() && *native::message_silent() == 0 {
+        if *native::warning() != 0
+            && reovim_base::editor_globals::autocmd_busy() == 0
+            && *native::message_silent() == 0
+        {
             let mut buffer = *super::ranges::first_buffer();
             while !buffer.is_null() {
                 if super::ex_cmds_retired::bufIsChanged(buffer) {
