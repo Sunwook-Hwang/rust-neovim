@@ -2771,36 +2771,55 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
 }
 export!(reovim_enter_tabpage,enter_tabpage,(tab:*mut c_void,old_buffer:*mut c_void,enter:bool,leave:bool)->());
 
+/// Pure Safe Rust predecessor lookup in the intrusive tabpage singly-linked list.
+fn find_prev_tabpage<'a>(
+    first: reovim_base::typed_refs::LiveTabpage<'a>,
+    target: TabpageRef,
+) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+    let mut candidate = first;
+    while let Some(next) = candidate.next() {
+        if next.raw() == target {
+            return Some(candidate);
+        }
+        candidate = next;
+    }
+    None
+}
+
 unsafe fn win_init_empty(window: *mut c_void) {
+    use reovim_base::typed_refs::win;
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         crate::value::window::eval_retired::reovim_window_redraw_level(
             window,
             crate::value::window::UPDATE_INVALID,
         );
-        *field::<i32>(window, crate::value::window::WIN_LINES_VALID) = 0;
+        if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
+            live_win.write(win::LINES_VALID, 0);
+            live_win.write(win::CURSWANT, 0);
+            live_win.write(win::TOPLINE, 1);
+            live_win.write(win::TOPFILL, 0);
+            live_win.write(win::BOTLINE, 2);
+            live_win.write(win::VALID, 0);
+            if let Some(buf) = live_win.as_ref().buffer() {
+                live_win.write(
+                    win::SYNTAX,
+                    field::<u8>(buf.as_ptr(), super::BUF_SYNTAX).cast(),
+                );
+            }
+        }
         *field::<crate::value::mbyte::Position>(window, super::host::win_cursor()) =
             crate::value::mbyte::Position {
                 line: 1,
                 col: 0,
                 extra: 0,
             };
-        *field::<i32>(window, crate::value::window::WIN_CURSWANT) = 0;
         let mark = field::<crate::value::mbyte::Position>(window, super::WIN_PCMARK);
         (*mark).line = 1;
         (*mark).col = 0;
         let previous = field::<crate::value::mbyte::Position>(window, super::WIN_PREV_PCMARK);
         (*previous).line = 0;
         (*previous).col = 0;
-        *field::<i32>(window, crate::value::window::WIN_TOPLINE) = 1;
-        *field::<i32>(window, crate::value::window::WIN_TOPFILL) = 0;
-        *field::<i32>(window, crate::value::window::WIN_BOTLINE) = 2;
-        *field::<i32>(window, crate::value::window::WIN_VALID) = 0;
-        *field::<*mut c_void>(window, super::WIN_SYNTAX) = field::<u8>(
-            load(window, crate::value::window::WIN_BUFFER),
-            super::BUF_SYNTAX,
-        )
-        .cast();
     }
 }
 export!(reovim_win_init_empty,win_init_empty,(window:*mut c_void)->());
@@ -2821,6 +2840,7 @@ unsafe fn win_init_some(new: *mut c_void, old: *mut c_void) {
 }
 export!(reovim_win_init_some,win_init_some,(new:*mut c_void,old:*mut c_void)->());
 unsafe fn free_tabpage(tab: *mut c_void) {
+    use reovim_base::typed_refs::{LiveTabpage, tab as tab_fields};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         retired::reovim_window_delete_tab_handle(tab);
@@ -2828,36 +2848,45 @@ unsafe fn free_tabpage(tab: *mut c_void) {
         for index in 0..super::SNAPSHOT_COUNT {
             clear_snapshot(tab, index);
         }
-        let variables = load::<*mut Dict>(tab, crate::value::window::TAB_VARS);
-        super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
-        crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
-        super::host::unref_var_dict(variables);
-        if tab == *super::host::lastused_tab() {
-            *super::host::lastused_tab() = ptr::null_mut();
+        if let Some(live_tab) = LiveTabpage::from_raw(tab) {
+            let variables = live_tab.read(tab_fields::VARS).cast::<Dict>();
+            super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
+            crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
+            super::host::unref_var_dict(variables);
+            if tab == *super::host::lastused_tab() {
+                *super::host::lastused_tab() = ptr::null_mut();
+            }
+            crate::allocation::xfree(live_tab.read(tab_fields::LOCALDIR).cast());
+            crate::allocation::xfree(live_tab.read(tab_fields::PREVDIR).cast());
         }
-        crate::allocation::xfree(load(tab, crate::value::window::TAB_LOCALDIR));
-        crate::allocation::xfree(load(tab, super::TAB_PREVDIR));
         crate::allocation::xfree(tab);
     }
 }
 export!(reovim_free_tabpage,free_tabpage,(tab:*mut c_void)->());
 unsafe fn close_tabpage(tab: *mut c_void) {
+    use reovim_base::typed_refs::{LiveTabpage, tab as tab_fields};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let Some(live_tab) = LiveTabpage::from_raw(tab) else {
+            return;
+        };
+        let tab_next_ptr = live_tab.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
         let previous = if tab == *super::host::first_tab() {
-            *super::host::first_tab() = load(tab, crate::value::window::TAB_NEXT);
+            *super::host::first_tab() = tab_next_ptr;
             *super::host::first_tab()
         } else {
-            let mut candidate = *super::host::first_tab();
-            while !candidate.is_null()
-                && load::<*mut c_void>(candidate, crate::value::window::TAB_NEXT) != tab
-            {
-                candidate = load(candidate, crate::value::window::TAB_NEXT);
+            let candidate = LiveTabpage::from_raw(*super::host::first_tab())
+                .and_then(|first| find_prev_tabpage(first, live_tab.raw()));
+            debug_assert!(candidate.is_some());
+            if let Some(prev_tp) = candidate {
+                prev_tp
+                    .raw()
+                    .as_live_mut()
+                    .write(tab_fields::NEXT, tab_next_ptr);
+                prev_tp.as_ptr()
+            } else {
+                ptr::null_mut()
             }
-            debug_assert!(!candidate.is_null());
-            *field::<*mut c_void>(candidate, crate::value::window::TAB_NEXT) =
-                load(tab, crate::value::window::TAB_NEXT);
-            candidate
         };
         goto_tabpage_tp(previous, false, false);
         free_tabpage(tab);
