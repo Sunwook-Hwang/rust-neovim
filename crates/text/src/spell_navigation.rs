@@ -11,7 +11,7 @@ use crate::{
         reovim_upcall_l3_decor_state_push as decor_state_push,
         reovim_upcall_l3_got_int_ptr as got_int_ptr,
         reovim_upcall_l3_ml_get_length as ml_get_length,
-        reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn, reovim_upcall_l3_p_ws_val as p_ws_val,
+        reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
         reovim_upcall_l3_regex_exec_end as regex_exec_end,
         reovim_upcall_l3_syn_can_spell as syn_can_spell,
         reovim_upcall_l3_utf_head_off as utf_head_off,
@@ -261,7 +261,7 @@ unsafe fn move_to(
                 if dir == -1 {
                     if n > 1 {
                         n -= 1;
-                    } else if p_ws_val() == 0 {
+                    } else if *p_ws_ptr() == 0 {
                         break;
                     } else {
                         n = lines(w);
@@ -272,7 +272,7 @@ unsafe fn move_to(
                 } else {
                     if n < lines(w) {
                         n += 1;
-                    } else if p_ws_val() == 0 {
+                    } else if *p_ws_ptr() == 0 {
                         break;
                     } else {
                         n = 1;

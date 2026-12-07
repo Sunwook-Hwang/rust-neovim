@@ -172,7 +172,6 @@ unsafe extern "C-unwind" {
         endpoint: *mut u8,
     ) -> bool;
     pub fn reovim_upcall_l3_ml_get_length(buf: *mut c_void, lnum: i32) -> i32;
-    pub fn reovim_upcall_l3_p_ws_val() -> i32;
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub fn reovim_upcall_l3_sugcmd_message(kind: i32, len: i32, ptr: *const u8);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;

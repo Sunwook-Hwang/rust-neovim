@@ -113,24 +113,6 @@ mod upcall_exports {
         unsafe { crate::autocmd::context::autocmd_window_needed(buf) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_ev_ac_has_event_by_name")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_has_event_by_name(
-        name_ptr: *const u8,
-        name_len: usize,
-    ) -> bool {
-        // SAFETY: Caller passes valid UTF-8 slice `(name_ptr, name_len)`.
-        let target = unsafe { core::slice::from_raw_parts(name_ptr, name_len) };
-        ar::EVENT_NAMES
-            .iter()
-            .find(|e| {
-                // SAFETY: `EVENT_NAMES` entries point at static C strings of `length` bytes.
-                let name = unsafe { core::slice::from_raw_parts(e.name, e.length) };
-                name == target
-            })
-            // SAFETY: main thread; `has_event` reads the autocmd table for a valid event id.
-            .is_none_or(|e| unsafe { crate::autocmd::dispatch::direct::has_event(e.event.abs()) })
-    }
-
     // --- F4: event/{channel,rpc_channel} ---
     use crate::allocation::{Arena, Block};
     use crate::event::channel as ch;

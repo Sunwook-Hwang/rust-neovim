@@ -606,18 +606,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
     }
 }
 
-/// Returns global `'cpoptions'` pointer for `reovim-storage::paths::file_search::init`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_p_cpo")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_p_cpo() -> *mut u8 {
-    // SAFETY: `p_cpo` is a process-global option string pointer.
-    unsafe {
-        *crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
-}
-
 /// Reports invalid path depth/syntax error for `reovim-storage::paths::file_search::init`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_init_error")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_init_error(invalid_depth: bool) {

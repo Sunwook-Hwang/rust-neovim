@@ -197,8 +197,11 @@ unsafe fn prepare(
         if *path == b'.'
             && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
             && ((*ctx).tag == 0
-                || reovim_text_strchr(crate::upcalls::reovim_upcall_l2_fs_p_cpo(), i32::from(b'd'))
-                    .is_null())
+                || reovim_text_strchr(
+                    *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr(),
+                    i32::from(b'd'),
+                )
+                .is_null())
             && !related.is_null()
         {
             let n = reovim_path_tail(related, flags, isalpha).offset_from(related) as usize;

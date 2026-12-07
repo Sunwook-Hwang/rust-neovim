@@ -99,7 +99,6 @@ check_upcall_ev!(reovim_upcall_ev_ac_getnextac, (i32, *mut c_void, i32, bool) ->
 check_upcall_ev!(reovim_upcall_ev_ac_do_termresponse_autocmd, (ApiString));
 check_upcall_ev!(reovim_upcall_ev_ac_dump_fire_stats, ());
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_window_needed, (*mut c_void) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_has_event_by_name, (*const u8, usize) -> bool);
 
 // --- F4: event/{channel,rpc_channel} ---
 check_upcall_ev!(reovim_upcall_ev_ch_init, ());

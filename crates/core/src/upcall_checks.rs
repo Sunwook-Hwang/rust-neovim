@@ -540,10 +540,6 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*mut c_void, bool, *mut u8) -> bool =
         crate::upcall_exports_l2::reovim_upcall_l2_path_regexec_ic;
     // PR A4l (`paths/file_search` 5 submodules)
-    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
-        reovim_storage::upcalls::reovim_upcall_l2_fs_p_cpo;
-    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
-        crate::upcall_exports_l2::reovim_upcall_l2_fs_p_cpo;
     let _: unsafe extern "C-unwind" fn(bool) =
         reovim_storage::upcalls::reovim_upcall_l2_fs_init_error;
     let _: unsafe extern "C-unwind" fn(bool) =
@@ -922,9 +918,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_ml_get_length;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_ml_get_length;
-    let _: unsafe extern "C-unwind" fn() -> i32 = reovim_text::upcalls::reovim_upcall_l3_p_ws_val;
-    let _: unsafe extern "C-unwind" fn() -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_p_ws_val;
     let _: unsafe extern "C-unwind" fn(bool) = reovim_text::upcalls::reovim_upcall_l3_nav_wrap_warn;
     let _: unsafe extern "C-unwind" fn(bool) =
         crate::upcall_exports_l3::reovim_upcall_l3_nav_wrap_warn;

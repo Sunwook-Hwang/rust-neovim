@@ -819,12 +819,6 @@ mod l2_upcall_exports {
         unsafe { msg_ext_set_kind(kind) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_puts")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_puts(text: *const u8) {
-        // SAFETY: Caller passes valid NUL-terminated text.
-        unsafe { msg_puts(text) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_error")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_error(id: i32) {
         // SAFETY: Delegates to `reovim_undo_native_error`.

@@ -925,14 +925,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_length(buf: *mut c_void,
 }
 
 /// # Safety
-/// Reads `*p_ws_ptr()` for `reovim-text::spell_navigation`.
-#[unsafe(export_name = "reovim_upcall_l3_p_ws_val")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_ws_val() -> i32 {
-    // SAFETY: `p_ws` is a static global `i32`.
-    unsafe { *crate::spell::retired::p_ws_ptr() }
-}
-
-/// # Safety
 /// Emits the wrap-around navigation warning unless `shortmess` contains `'s'`.
 #[unsafe(export_name = "reovim_upcall_l3_nav_wrap_warn")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
