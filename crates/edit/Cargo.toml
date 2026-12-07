@@ -10,5 +10,6 @@ publish = false
 reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
+reovim-display = { path = "../display" }
 reovim-eval = { path = "../eval" }
 reovim-state = { path = "../state" }

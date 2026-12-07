@@ -241,6 +241,7 @@ version = "0.1.0"
 dependencies = [
  "reovim-base",
  "reovim-command",
+ "reovim-display",
  "reovim-eval",
  "reovim-features",
  "reovim-state",

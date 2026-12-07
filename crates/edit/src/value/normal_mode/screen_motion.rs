@@ -282,8 +282,7 @@ unsafe fn nv_scroll(cap: *mut Command) {
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::BOTLINE)
         };
-        let concealed =
-            || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w);
+        let concealed = || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w);
         let hidden =
             |row| crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, row, true);
         let fold = |n, a, b| crate::fold::reovim_fold_has(w, n, a, b);

@@ -70,10 +70,9 @@ pub(super) struct Layout {
 use crate::{
     autocmd::retired::has_autocmd,
     message::retired::msg::{verbose_enter, verbose_leave},
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_x_dbg_find_breakpoint as dbg_find_breakpoint,
-        reovim_upcall_l4e_x_has_profiling as has_profiling,
-    },
+};
+use reovim_expr::value::expression::evaluator::debugger::retired::{
+    entry_dbg_find_breakpoint as dbg_find_breakpoint, entry_has_profiling as has_profiling,
 };
 
 unsafe fn autocmd(event: i32, name: *mut u8) -> bool {

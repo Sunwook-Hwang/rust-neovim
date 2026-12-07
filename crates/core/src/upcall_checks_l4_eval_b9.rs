@@ -27,7 +27,6 @@ c!(reovim_upcall_l4e_x_partial_name, (*mut Partial) -> *mut u8);
 c!(reovim_upcall_l4e_x_var_wrong_func_name, (U, B) -> B);
 c!(reovim_upcall_l4e_x_global_dict, () -> *mut Dict);
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
-c!(reovim_upcall_l4e_x_eval_to_number, (*mut u8, B) -> i64);
 c!(reovim_upcall_l4e_x_eval_to_bool, (CV, *mut u8, *mut B, V, B, B) -> B);
 c!(
     reovim_upcall_l4e_x_fill_evalarg_from_eap,
@@ -52,11 +51,8 @@ c!(reovim_upcall_l4e_x_get_user_var_name, (CV, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_del_menutrans_vars, ());
 c!(reovim_upcall_l4e_x_ex_breakadd, (*mut ExCommand));
 c!(reovim_upcall_l4e_x_dbg_check_skipped, (*mut ExCommand) -> B);
-c!(reovim_upcall_l4e_x_dbg_find_breakpoint, (B, *mut u8, N) -> N);
-c!(reovim_upcall_l4e_x_has_profiling, (B, *mut u8, *mut B) -> B);
 c!(reovim_upcall_l4e_x_get_expr_name, (V, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_get_function_name, (V, N) -> *mut u8);
-c!(reovim_upcall_l4e_x_vars_new_script, (N));
 c!(reovim_upcall_l4e_x_modify_fname, (*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N);
 
 // Moved from `upcall_exports_l4.rs` (state) with `value::expression`.

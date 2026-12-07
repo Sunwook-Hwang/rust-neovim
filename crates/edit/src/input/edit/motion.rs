@@ -25,7 +25,7 @@ pub(crate) unsafe fn fold_window(
 }
 pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
 pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line as conceal_line;
-pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed as concealed;
+pub(crate) use reovim_display::decoration_lifecycle::reovim_win_lines_concealed as concealed;
 
 pub(crate) unsafe fn window() -> *mut u8 {
     unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }

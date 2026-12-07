@@ -392,7 +392,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_var_wrong_func_name(name: U, new_var: B) -> B;
     pub fn reovim_upcall_l4e_x_global_dict() -> *mut Dict;
     pub fn reovim_upcall_l4e_x_get_copy_id() -> N;
-    pub fn reovim_upcall_l4e_x_eval_to_number(expr: *mut u8, simple: B) -> i64;
     pub fn reovim_upcall_l4e_x_eval_to_bool(
         _h: CV,
         arg: *mut u8,
@@ -445,11 +444,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_del_menutrans_vars();
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
     pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut ExCommand) -> B;
-    pub fn reovim_upcall_l4e_x_dbg_find_breakpoint(file: B, fname: *mut u8, after: N) -> N;
-    pub fn reovim_upcall_l4e_x_has_profiling(file: B, fname: *mut u8, fp: *mut B) -> B;
     pub fn reovim_upcall_l4e_x_get_expr_name(xp: V, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4e_x_get_function_name(xp: V, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_vars_new_script(index: N);
     pub fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
@@ -547,7 +543,6 @@ mod link_test_stubs {
         reovim_upcall_l0_escape_text(U, U, core::ffi::c_char, B) -> *mut u8;
         reovim_upcall_l3_text_fname(N) -> B;
         vim_isprintc(N) -> B;
-        reovim_upcall_l4e_x_vars_new_script(N);
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_tv_check_for_number_arg(*const Tv, N) -> N;
@@ -559,7 +554,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_var_wrong_func_name(U, B) -> B;
         reovim_upcall_l4e_x_global_dict() -> *mut Dict;
         reovim_upcall_l4e_x_get_copy_id() -> N;
-        reovim_upcall_l4e_x_eval_to_number(*mut u8, B) -> i64;
         reovim_upcall_l4e_x_eval_to_bool(CV, *mut u8, *mut B, V, B, B) -> B;
         reovim_upcall_l4e_x_fill_evalarg_from_eap(CV, *mut EvalArg, V, B);
         reovim_upcall_l4e_x_clear_evalarg(CV, *mut EvalArg, V);
@@ -581,8 +575,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_del_menutrans_vars();
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
         reovim_upcall_l4e_x_dbg_check_skipped(*mut ExCommand) -> B;
-        reovim_upcall_l4e_x_dbg_find_breakpoint(B, *mut u8, N) -> N;
-        reovim_upcall_l4e_x_has_profiling(B, *mut u8, *mut B) -> B;
         reovim_upcall_l4e_x_get_expr_name(V, N) -> *mut u8;
         reovim_upcall_l4e_x_get_function_name(V, N) -> *mut u8;
         reovim_upcall_l4e_alist_unlink(V);

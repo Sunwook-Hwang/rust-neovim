@@ -57,7 +57,9 @@ pub(crate) unsafe fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32
                 .add((*script_items.get()).len as usize)
                 .write(item);
             (*script_items.get()).len += 1;
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_vars_new_script((*script_items.get()).len);
+            reovim_expr::value::expression::evaluator::vars::reovim_vars_new_script(
+                (*script_items.get()).len,
+            );
             field::<bool>(item, layout.profiling).write(false);
         }
         let item = script(id);

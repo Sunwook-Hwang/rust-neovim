@@ -648,7 +648,7 @@ pub(crate) mod host {
     ) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_delete(
+            reovim_display::extmark::native::extmark_splice_delete(
                 buffer,
                 row,
                 start,
@@ -892,9 +892,9 @@ pub(crate) mod host {
     }
     pub(crate) use crate::search::patterns::reovim_search_for_exact_line as exact_line_search;
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as fuzzy_string;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str_in_line as fuzzy_in_line;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_search_for_match as fuzzy_search;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redraw_line;
+    pub(crate) use reovim_display::fuzzy::reovim_fuzzy_match_str_in_line as fuzzy_in_line;
+    pub(crate) use reovim_display::fuzzy::reovim_search_for_fuzzy_match as fuzzy_search;
 
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height as popup_height;
     use crate::value::cindent::cursor as position;
@@ -960,8 +960,8 @@ pub(crate) mod host {
         unsafe { crate::storage::memline::reovim_ml_get((*position()).line) }
     }
     pub(crate) use crate::input::buffer::host::internal_error;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2attr as highlight;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear as clear_popup;
+    pub(crate) use reovim_display::highlight_group::boundary::reovim_group_syn_name2attr as highlight;
     #[inline]
     pub(crate) unsafe fn dictionary_string(
         dict: *const Dict,

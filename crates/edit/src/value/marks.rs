@@ -1962,9 +1962,7 @@ unsafe fn mark_adjust_buf(
                 }
             }
         });
-        crate::upcalls_l4_display::reovim_upcall_l4d_diff_mark_adjust(
-            b, first, last, amount, after,
-        );
+        reovim_display::diff::reovim_diff_mark_adjust(b, first, last, amount, after);
         let items = load::<*mut *mut c_void>(b, MARKHOST_BUF_WININFO_DATA);
         for i in 0..load::<usize>(b, MARKHOST_BUF_WININFO_LEN) {
             let p = field::<Position>(*items.add(i), MARKHOST_INFO_MARK);

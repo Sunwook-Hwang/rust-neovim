@@ -55,8 +55,10 @@ unsafe fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
         source_files(dir, b"/plugin/**/*");
         let mut expr = *b"g:did_load_filetypes\0";
         if opt
-            && crate::upcalls_l4_eval::reovim_upcall_l4e_x_eval_to_number(expr.as_mut_ptr(), false)
-                > 0
+            && reovim_expr::value::expression::evaluator::reovim_eval_to_number(
+                expr.as_mut_ptr(),
+                false,
+            ) > 0
         {
             do_cmdline_cmd(c"augroup filetypedetect".as_ptr().cast());
             source_files(dir, b"/ftdetect/*");

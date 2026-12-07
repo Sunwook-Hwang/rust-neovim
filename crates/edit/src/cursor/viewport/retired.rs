@@ -10,10 +10,10 @@ use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
 
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
-pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_get_corresponding_line as diff_get_corresponding_line;
 pub(super) use crate::value::normal_mode::retired::{
     entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
 };
+pub(super) use reovim_display::diff::retired::diff_get_corresponding_line;
 
 // File-scope state of the retired C file: the window and cursor position
 // `do_check_cursorbind` saw last.

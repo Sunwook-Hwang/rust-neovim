@@ -111,7 +111,7 @@ unsafe fn top_offset(w: *mut c_void) -> bool {
         let top = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::TOPLINE);
         if i64::from((*position(w)).line) < i64::from(top) + so
-            || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w)
+            || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w)
         {
             let mut lo = LineOffset {
                 line: (*position(w)).line,
@@ -507,7 +507,7 @@ unsafe fn correct(w: *mut c_void) {
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .read(reovim_state::typed_refs::win::BOTLINE),
                 ) - below_wanted
-            && !crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w)
+            && !reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w)
         {
             return;
         }
@@ -854,7 +854,7 @@ unsafe fn up(w: *mut c_void, count: i32, byfold: bool) -> bool {
                 .read(reovim_state::typed_refs::win::SMOOTHSCROLL)
                 != 0;
         if sms
-            || (byfold && crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w))
+            || (byfold && reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w))
             || plines::reovim_win_may_fill(w)
         {
             let width1 = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -1823,9 +1823,7 @@ unsafe fn page(
                         .read(reovim_state::typed_refs::win::VIEW_HEIGHT)
                     + count
                     > length
-                    || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(
-                        current(),
-                    ))
+                    || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(current()))
             {
                 let mut n = correct_topline(
                     current(),
@@ -2380,7 +2378,7 @@ unsafe fn update_top(w: *mut c_void) {
                     - 1)
                 .max(2);
                 let mut n = 0i64;
-                if crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w) {
+                if reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w) {
                     let mut line = (*position(w)).line;
                     while i64::from(line)
                         < i64::from(
@@ -2453,7 +2451,7 @@ unsafe fn update_top(w: *mut c_void) {
                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                                 .read(reovim_state::typed_refs::win::BOTLINE),
                         ) - *so
-                        || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w)
+                        || reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w)
                     {
                         let mut n = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                             .read(reovim_state::typed_refs::win::EMPTY_ROWS);
@@ -2493,7 +2491,7 @@ unsafe fn update_top(w: *mut c_void) {
                 }
                 if check_bot {
                     let mut n = 0i64;
-                    if crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w) {
+                    if reovim_display::decoration_lifecycle::reovim_win_lines_concealed(w) {
                         let mut line = (*position(w)).line;
                         while i64::from(line)
                             >= i64::from(

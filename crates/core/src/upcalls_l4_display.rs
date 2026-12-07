@@ -15,17 +15,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_diff_invalidate(buf: V);
     pub fn reovim_upcall_l4d_diff_win_options(wp: V, addbuf: B);
     pub fn reovim_upcall_l4d_diff_clear(tp: V);
-    pub fn reovim_upcall_l4d_diff_set_topline(fromwin: V, towin: V);
     pub fn reovim_upcall_l4d_diff_internal() -> N;
     pub fn reovim_upcall_l4d_diff_update_line(lnum: N);
-    pub fn reovim_upcall_l4d_diff_check_fill(wp: V, lnum: N) -> N;
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
-    pub fn reovim_upcall_l4d_diffopt_filler() -> B;
-    pub fn reovim_upcall_l4d_nv_diffgetput(put: B, count: usize);
-    pub fn reovim_upcall_l4d_diff_move_to(dir: N, count: N) -> N;
-    pub fn reovim_upcall_l4d_diff_get_corresponding_line(buf1: V, lnum1: N) -> N;
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: V) -> N;
-    pub fn reovim_upcall_l4d_diff_mark_adjust(buf: V, first: N, last: N, amount: N, after: N);
     pub fn reovim_upcall_l4d_ex_diffupdate(eap: V);
     pub fn reovim_upcall_l4d_ex_diffpatch(eap: V);
     pub fn reovim_upcall_l4d_ex_diffsplit(eap: V);
@@ -43,23 +36,6 @@ unsafe extern "C-unwind" {
         maximum_matches: N,
     ) -> B;
     pub fn reovim_upcall_l4d_fuzzy_match_str(text: *mut u8, pattern: *const u8) -> N;
-    pub fn reovim_upcall_l4d_fuzzy_match_str_in_line(
-        text: *mut *mut u8,
-        pattern: *mut u8,
-        length: *mut N,
-        position: *mut crate::value::mbyte::Position,
-        score: *mut N,
-    ) -> B;
-    pub fn reovim_upcall_l4d_fuzzy_search_for_match(
-        buffer: V,
-        position: *mut crate::value::mbyte::Position,
-        pattern: *mut u8,
-        direction: N,
-        start: *mut crate::value::mbyte::Position,
-        length: *mut N,
-        text: *mut *mut u8,
-        score: *mut N,
-    ) -> B;
     pub fn reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
         fuzzy: V,
         matches: *mut *mut *mut u8,
@@ -70,7 +46,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_hg_syn_check_group(name: *const u8, len: usize) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
-    pub fn reovim_upcall_l4d_hg_syn_name2attr(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub fn reovim_upcall_l4d_hg_syn_ns_id2attr(ns_id: N, hl_id: N, optional: *mut B) -> N;
     pub fn reovim_upcall_l4d_hg_syn_get_final_id(hl_id: N) -> N;
@@ -108,16 +83,6 @@ unsafe extern "C-unwind" {
         new_col: N,
         undo: N,
     );
-    pub fn reovim_upcall_l4d_em_splice_delete(
-        buf: V,
-        l_row: N,
-        l_col: N,
-        u_row: N,
-        u_col: N,
-        uvp: *mut crate::decoration::NativeVec<crate::extmark::UndoObject>,
-        only_copy: B,
-        op: N,
-    );
     pub fn reovim_upcall_l4d_em_move_region(
         buf: V,
         start_row: N,
@@ -149,17 +114,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_decor_clear_virttext(
         text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>,
     );
-    pub fn reovim_upcall_l4d_decor_win_lines_concealed(w: V) -> B;
     pub fn reovim_upcall_l4d_decor_conceal_line(w: V, row: N, check_cursor: B) -> B;
-    pub fn reovim_upcall_l4d_decor_virt_lines(
-        window: V,
-        start: N,
-        end: N,
-        below: *mut N,
-        lines: *mut crate::decoration::NativeVec<crate::decoration::VirtLine>,
-        apply_folds: B,
-    ) -> N;
-    pub fn reovim_upcall_l4d_decor_visible_ns(namespace: u32, window: V) -> B;
     pub fn reovim_upcall_l2_path_get_cmd_output(
         cmd: *mut u8,
         infile: *mut u8,
@@ -246,17 +201,10 @@ mod link_test_stubs {
         reovim_upcall_l4d_diff_invalidate(V);
         reovim_upcall_l4d_diff_win_options(V, B);
         reovim_upcall_l4d_diff_clear(V);
-        reovim_upcall_l4d_diff_set_topline(V, V);
         reovim_upcall_l4d_diff_internal() -> N;
         reovim_upcall_l4d_diff_update_line(N);
-        reovim_upcall_l4d_diff_check_fill(V, N) -> N;
         reovim_upcall_l4d_diff_infold(V, N) -> B;
-        reovim_upcall_l4d_diffopt_filler() -> B;
-        reovim_upcall_l4d_nv_diffgetput(B, usize);
-        reovim_upcall_l4d_diff_move_to(N, N) -> N;
-        reovim_upcall_l4d_diff_get_corresponding_line(V, N) -> N;
         reovim_upcall_l4d_diff_lnum_win(N, V) -> N;
-        reovim_upcall_l4d_diff_mark_adjust(V, N, N, N, N);
         reovim_upcall_l4d_ex_diffupdate(V);
         reovim_upcall_l4d_ex_diffpatch(V);
         reovim_upcall_l4d_ex_diffsplit(V);
@@ -269,14 +217,11 @@ mod link_test_stubs {
         f_matchfuzzypos(*mut Value, *mut Value, V);
         reovim_upcall_l4d_fuzzy_match(*mut u8, *const u8, B, *mut N, *mut u32, N) -> B;
         reovim_upcall_l4d_fuzzy_match_str(*mut u8, *const u8) -> N;
-        reovim_upcall_l4d_fuzzy_match_str_in_line(*mut *mut u8, *mut u8, *mut N, *mut crate::value::mbyte::Position, *mut N) -> B;
-        reovim_upcall_l4d_fuzzy_search_for_match(V, *mut crate::value::mbyte::Position, *mut u8, N, *mut crate::value::mbyte::Position, *mut N, *mut *mut u8, *mut N) -> B;
         reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(V, *mut *mut *mut u8, N, B);
         reovim_upcall_l4d_fuzzy_dump_stats();
         reovim_upcall_l4d_hg_syn_check_group(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;
-        reovim_upcall_l4d_hg_syn_name2attr(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_id2attr(N) -> N;
         reovim_upcall_l4d_hg_syn_ns_id2attr(N, N, *mut B) -> N;
         reovim_upcall_l4d_hg_syn_get_final_id(N) -> N;
@@ -301,7 +246,6 @@ mod link_test_stubs {
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
         reovim_upcall_l4d_em_splice(V, N, N, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_splice_cols(V, N, N, N, N, N);
-        reovim_upcall_l4d_em_splice_delete(V, N, N, N, N, *mut crate::decoration::NativeVec<crate::extmark::UndoObject>, B, N);
         reovim_upcall_l4d_em_move_region(V, N, N, isize, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_adjust(V, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(crate::extmark::UndoObject, B);
@@ -312,11 +256,8 @@ mod link_test_stubs {
         reovim_upcall_l4d_decor_free_all_mem();
         reovim_upcall_l4d_decor_next_virt_text_chunk(crate::decoration::NativeVec<crate::decoration::VirtChunk>, *mut usize, *mut N) -> *mut u8;
         reovim_upcall_l4d_decor_clear_virttext(*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>);
-        reovim_upcall_l4d_decor_win_lines_concealed(V) -> B;
         reovim_upcall_l4d_decor_conceal_line(V, N, B) -> B;
         reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset(V, N, N, crate::decoration::MarkPos, crate::decoration::MarkPos, N);
-        reovim_upcall_l4d_decor_virt_lines(V, N, N, *mut N, *mut crate::decoration::NativeVec<crate::decoration::VirtLine>, B) -> N;
-        reovim_upcall_l4d_decor_visible_ns(u32, V) -> B;
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
         reovim_upcall_l2_path_os_expand_wildcards(N, *mut *mut u8, *mut N, *mut *mut *mut u8, N) -> N;
         reovim_upcall_l4d_os_call_shell(*mut u8, N, *mut u8) -> N;

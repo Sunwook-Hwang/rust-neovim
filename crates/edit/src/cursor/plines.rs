@@ -309,10 +309,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
                 if mark.pos.col == col
                     && mark.flags & crate::marktree::INVALID == 0
-                    && crate::upcalls_l4_display::reovim_upcall_l4d_decor_visible_ns(
-                        mark.namespace,
-                        w,
-                    )
+                    && reovim_display::decoration_retired::visible_namespace(mark.namespace, w)
                 {
                     // Native MT_FLAG_DECOR_EXT is bit 7; the union layout is checked with MarkKey.
                     let decor = ptr::read(
@@ -949,7 +946,7 @@ pub(crate) unsafe fn vvcol(
 }
 unsafe fn fill(w: *mut c_void, n: i32) -> i32 {
     unsafe {
-        let count = crate::upcalls_l4_display::reovim_upcall_l4d_decor_virt_lines(
+        let count = reovim_display::decoration::reovim_decor_virt_lines(
             w,
             n - 1,
             n,
@@ -1131,7 +1128,7 @@ export!(reovim_plines_m_win,(w:*mut c_void,first:i32,last:i32,maximum:i32)->i32,
     if first==reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(w)).read(reovim_state::typed_refs::buf::LINES)+1 {count+=fill(w,first);}count.min(maximum)
 });
 export!(reovim_plines_m_win_fill,(w:*mut c_void,first:i32,last:i32)->i32,{
-    let mut count=last-first+1+crate::upcalls_l4_display::reovim_upcall_l4d_decor_virt_lines(w, first-1, last, ptr::null_mut(), ptr::null_mut(), false);
+    let mut count=last-first+1+reovim_display::decoration::reovim_decor_virt_lines(w, first-1, last, ptr::null_mut(), ptr::null_mut(), false);
     if self::retired::diffopt_filler() {for n in first..=last {count+=self::retired::diff_check_fill(w,n).max(0);}}count.max(0)
 });
 export!(reovim_plines_win_col,(w:*mut c_void,n:i32,column:isize)->i32,{

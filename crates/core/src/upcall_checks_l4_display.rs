@@ -63,17 +63,10 @@ c!(reovim_upcall_l4d_diff_buf_add, (V));
 c!(reovim_upcall_l4d_diff_invalidate, (V));
 c!(reovim_upcall_l4d_diff_win_options, (V, B));
 c!(reovim_upcall_l4d_diff_clear, (V));
-c!(reovim_upcall_l4d_diff_set_topline, (V, V));
 c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
-c!(reovim_upcall_l4d_diff_check_fill, (V, N) -> N);
 c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);
-c!(reovim_upcall_l4d_diffopt_filler, () -> B);
-c!(reovim_upcall_l4d_nv_diffgetput, (B, usize));
-c!(reovim_upcall_l4d_diff_move_to, (N, N) -> N);
-c!(reovim_upcall_l4d_diff_get_corresponding_line, (V, N) -> N);
 c!(reovim_upcall_l4d_diff_lnum_win, (N, V) -> N);
-c!(reovim_upcall_l4d_diff_mark_adjust, (V, N, N, N, N));
 c!(reovim_upcall_l4d_ex_diffupdate, (V));
 c!(reovim_upcall_l4d_ex_diffpatch, (V));
 c!(reovim_upcall_l4d_ex_diffsplit, (V));
@@ -86,8 +79,6 @@ c!(reovim_upcall_l4d_f_diff_hlID, (*mut Value, *mut Value));
 // L4 display (`fuzzy`) upcalls.
 c!(reovim_upcall_l4d_fuzzy_match, (*mut u8, *const u8, B, *mut N, *mut u32, N) -> B);
 c!(reovim_upcall_l4d_fuzzy_match_str, (*mut u8, *const u8) -> N);
-c!(reovim_upcall_l4d_fuzzy_match_str_in_line, (*mut *mut u8, *mut u8, *mut N, *mut crate::value::mbyte::Position, *mut N) -> B);
-c!(reovim_upcall_l4d_fuzzy_search_for_match, (V, *mut crate::value::mbyte::Position, *mut u8, N, *mut crate::value::mbyte::Position, *mut N, *mut *mut u8, *mut N) -> B);
 c!(
     reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches,
     (V, *mut *mut *mut u8, N, B)
@@ -100,7 +91,6 @@ c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
 c!(reovim_upcall_l4d_hg_syn_check_group, (*const u8, usize) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2id, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2id_len, (*const u8, usize) -> N);
-c!(reovim_upcall_l4d_hg_syn_name2attr, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_syn_id2attr, (N) -> N);
 c!(reovim_upcall_l4d_hg_syn_ns_id2attr, (N, N, *mut B) -> N);
 c!(reovim_upcall_l4d_hg_syn_get_final_id, (N) -> N);
@@ -140,19 +130,6 @@ c!(
 );
 c!(reovim_upcall_l4d_em_splice_cols, (V, N, N, N, N, N));
 c!(
-    reovim_upcall_l4d_em_splice_delete,
-    (
-        V,
-        N,
-        N,
-        N,
-        N,
-        *mut crate::decoration::NativeVec<crate::extmark::UndoObject>,
-        B,
-        N
-    )
-);
-c!(
     reovim_upcall_l4d_em_move_region,
     (V, N, N, isize, N, N, isize, N, N, isize, N)
 );
@@ -180,7 +157,6 @@ c!(
     reovim_upcall_l4d_decor_clear_virttext,
     (*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>)
 );
-c!(reovim_upcall_l4d_decor_win_lines_concealed, (V) -> B);
 c!(reovim_upcall_l4d_decor_conceal_line, (V, N, B) -> B);
 c!(
     reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset,
@@ -193,8 +169,6 @@ c!(
         N
     )
 );
-c!(reovim_upcall_l4d_decor_virt_lines, (V, N, N, *mut N, *mut crate::decoration::NativeVec<crate::decoration::VirtLine>, B) -> N);
-c!(reovim_upcall_l4d_decor_visible_ns, (u32, V) -> B);
 
 // L4 display (`os_shell`) upcalls.
 c!(reovim_upcall_l2_path_get_cmd_output, (*mut u8, *mut u8, N, *mut usize) -> *mut u8);

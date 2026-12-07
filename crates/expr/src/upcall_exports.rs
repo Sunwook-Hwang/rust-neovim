@@ -42,7 +42,6 @@ e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reo
 e!(reovim_upcall_l4e_x_var_wrong_func_name, (name: U, new_var: B) -> B, ee::reovim_var_wrong_func_name(name, new_var));
 e!(reovim_upcall_l4e_x_global_dict, () -> *mut Dict, crate::value::expression::evaluator::eval_host::global_dict());
 e!(reovim_upcall_l4e_x_get_copy_id, () -> N, ee::reovim_get_copyID());
-e!(reovim_upcall_l4e_x_eval_to_number, (expr: *mut u8, simple: B) -> i64, ee::reovim_eval_to_number(expr, simple));
 e!(reovim_upcall_l4e_x_eval_to_bool, (_h: CV, arg: *mut u8, error: *mut B, cmd: V, skip: B, simple: B) -> B, ee::reovim_eval_to_bool(arg, error, cmd, skip, simple));
 e!(reovim_upcall_l4e_x_fill_evalarg_from_eap, (_h: CV, arg: *mut EvalArg, cmd: V, skip: B), ee::reovim_fill_evalarg_from_eap(arg, cmd, skip));
 e!(reovim_upcall_l4e_x_clear_evalarg, (_h: CV, arg: *mut EvalArg, cmd: V), ee::reovim_clear_evalarg(arg, cmd));
@@ -68,11 +67,8 @@ e!(
 );
 e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakadd(eap));
 e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, edr::entry_dbg_check_skipped(eap));
-e!(reovim_upcall_l4e_x_dbg_find_breakpoint, (file: B, fname: *mut u8, after: N) -> N, edr::entry_dbg_find_breakpoint(file, fname, after));
-e!(reovim_upcall_l4e_x_has_profiling, (file: B, fname: *mut u8, fp: *mut B) -> B, edr::entry_has_profiling(file, fname, fp));
 e!(reovim_upcall_l4e_x_get_expr_name, (xp: V, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
 e!(reovim_upcall_l4e_x_get_function_name, (xp: V, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));
-e!(reovim_upcall_l4e_x_vars_new_script, (index: N), evv::reovim_vars_new_script(index));
 e!(reovim_upcall_l4e_x_modify_fname, (a: *mut u8, b: B, c: *mut usize, d: *mut *mut u8, e: *mut *mut u8, f: *mut usize) -> N, crate::value::fs::retired::entry_modify_fname(a, b, c, d, e, f));
 
 /// C-name exports for the builtin-function table entries defined here: the generated table in
