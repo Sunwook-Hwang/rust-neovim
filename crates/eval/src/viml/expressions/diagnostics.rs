@@ -262,37 +262,6 @@ pub unsafe extern "C" fn reovim_viml_token_string(
     }
 }
 use crate::ffi::libc_ext::fprintf;
-/// # Safety
-/// Link, prefix, stream and node-name host table are live and initialized.
-#[allow(dead_code)]
-pub(crate) unsafe fn reovim_viml_debug_node(link: *const *const Node, prefix: *const u8) {
-    unsafe {
-        let node = *link;
-        if node.is_null() {
-            fprintf(
-                crate::viml::retired::stderr,
-                c"%s %p : NULL\n".as_ptr().cast(),
-                prefix,
-                link.cast::<c_void>(),
-            );
-        } else {
-            fprintf(
-                crate::viml::retired::stderr,
-                c"%s %p : %p : %s : %zu:%zu:%zu\n".as_ptr().cast(),
-                prefix,
-                link.cast::<c_void>(),
-                node.cast::<c_void>(),
-                *(&raw const crate::viml::expressions::retired::east_node_type_tab
-                    as *const *const u8)
-                    .add((*node).kind as usize),
-                (*node).start.line,
-                (*node).start.column,
-                (*node).length,
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
