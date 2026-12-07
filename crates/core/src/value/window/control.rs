@@ -67,14 +67,22 @@ pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
     }
 }
 control!(reovim_only_one_window,()->bool,{
- if !load::<*mut c_void>(*super::host::first_tab(),crate::value::window::TAB_NEXT).is_null(){return false;}
- let mut count=0;let mut w=*super::host::first_win();
- while !w.is_null(){
-  let b=load::<*mut c_void>(w,crate::value::window::WIN_BUFFER);
-  if !b.is_null()&&(!((eval_retired::reovim_window_help_buffer(b)&&!eval_retired::reovim_window_help_buffer(*super::host::current_buf()))||load::<bool>(w,crate::value::window::WIN_FLOATING)||load::<i32>(w,crate::value::window::WIN_PREVIEW)!=0)||w==*super::host::current_win())&&!crate::value::window::eval_retired::reovim_window_aucmd(w){count+=1;}
-  w=load(w,crate::value::window::WIN_NEXT);
+ if super::host::firsttab_live().and_then(|t| t.next()).is_some() { return false; }
+ let curwin = super::host::curwin_live();
+ let curbuf_is_help = eval_retired::reovim_window_help_buffer(*super::host::current_buf());
+ let mut count = 0;
+ for w_ref in super::host::windows_iter() {
+  let w = w_ref.as_live();
+  if let Some(b) = w.buffer() {
+   let is_aux = (eval_retired::reovim_window_help_buffer(b.as_ptr()) && !curbuf_is_help)
+    || w.is_floating()
+    || load::<i32>(w.as_ptr(), crate::value::window::WIN_PREVIEW) != 0;
+   if (!is_aux || Some(w) == curwin) && !crate::value::window::eval_retired::reovim_window_aucmd(w.as_ptr()) {
+    count += 1;
+   }
+  }
  }
- count<=1
+ count <= 1
 });
 pub extern "C" fn reovim_prevwin_curwin() -> *mut c_void {
     if reovim_base::editor_globals::cmdwin_type() != 0

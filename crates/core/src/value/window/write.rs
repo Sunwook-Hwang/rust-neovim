@@ -2264,4 +2264,27 @@ mod write_layout_tests {
             [24, 8, 0, 8, 16, 20]
         );
     }
+
+    #[test]
+    fn make_bom_bytes_covers_latin1_utf8_and_utf16_utf32() {
+        let mut buf = [0u8; 4];
+        assert_eq!(super::make_bom_bytes(&mut buf, 0), 0);
+        assert_eq!(super::make_bom_bytes(&mut buf, super::FIO_LATIN1), 0);
+        assert_eq!(super::make_bom_bytes(&mut buf, super::FIO_UTF8), 3);
+        assert_eq!(&buf[..3], &[0xef, 0xbb, 0xbf]);
+        assert_eq!(super::make_bom_bytes(&mut buf, super::FIO_UCS2), 2);
+        assert_eq!(&buf[..2], &[0xfe, 0xff]);
+        assert_eq!(
+            super::make_bom_bytes(&mut buf, super::FIO_UCS2 | super::FIO_ENDIAN_L),
+            2
+        );
+        assert_eq!(&buf[..2], &[0xff, 0xfe]);
+        assert_eq!(super::make_bom_bytes(&mut buf, super::FIO_UCS4), 4);
+        assert_eq!(&buf[..4], &[0x00, 0x00, 0xfe, 0xff]);
+        assert_eq!(
+            super::make_bom_bytes(&mut buf, super::FIO_UCS4 | super::FIO_ENDIAN_L),
+            4
+        );
+        assert_eq!(&buf[..4], &[0xff, 0xfe, 0x00, 0x00]);
+    }
 }

@@ -506,25 +506,36 @@ unsafe fn clear_clicks(wp: *mut c_void, bar: bool) {
         *field::<*mut c_void>(wp, off) = ptr::null_mut();
     }
 }
+/// Pure Safe Rust statusline removal state update on a live window.
+/// Returns `Some(new_height)` when the window height must be grown by 1 instead of adding a separator.
+fn remove_status_line_live(win: &mut LiveWindowMut<'_>, separator: bool) -> Option<i32> {
+    win.set_status_height(0);
+    if separator {
+        win.set_hsep(1);
+        None
+    } else {
+        let r = win.as_ref();
+        let current = if r.is_floating() {
+            r.view_height()
+        } else {
+            r.height()
+        };
+        Some(current + 1)
+    }
+}
+
 unsafe fn win_remove_status_line(wp: *mut c_void, separator: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        *field::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT) = 0;
-        if separator {
-            *field::<i32>(wp, crate::value::window::WIN_HSEP) = 1
-        } else {
-            let off = if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
-                crate::value::window::WIN_VIEW_HEIGHT
-            } else {
-                crate::value::window::WIN_HEIGHT
-            };
-            win_new_height(wp, load::<i32>(wp, off) + 1)
+        if let Some(mut live_win) = LiveWindowMut::from_raw(wp)
+            && let Some(new_height) = remove_status_line_live(&mut live_win, separator)
+        {
+            win_new_height(wp, new_height);
         }
         super::host::comp_col();
         clear_clicks(wp, false)
     }
 }
-export!(reovim_win_remove_status_line,win_remove_status_line,(wp:*mut c_void,separator:bool)->());
 /// Pure Safe Rust upward traversal to locate a horizontally resizable frame.
 fn find_horizontally_resizable_frame_live<'a>(
     mut fr: LiveFrame<'a>,

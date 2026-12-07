@@ -602,29 +602,40 @@ kernel!(value_float, reovim_tv_get_float, (tv: *const Value) -> f64, {
         (crate::value::typval_retired::reovim_value_message)(error.as_ptr().cast()); 0.0
     }
 });
+/// Pure Safe Rust decimal `i64` formatter into a NUL-terminated byte slice.
+/// Returns the number of non-NUL bytes written (0 if `dst` is empty).
+#[inline]
+pub fn format_i64_into(dst: &mut [u8], number: i64) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let mut digits = [0u8; 21];
+    let mut n = number.unsigned_abs();
+    let mut i = digits.len();
+    loop {
+        i -= 1;
+        digits[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if number < 0 {
+        i -= 1;
+        digits[i] = b'-';
+    }
+    let text = &digits[i..];
+    let len = text.len().min(dst.len() - 1);
+    dst[..len].copy_from_slice(&text[..len]);
+    dst[len] = 0;
+    len
+}
+
 #[inline]
 pub unsafe fn write_number(buf: *mut u8, number: i64) {
-    // SAFETY: the C NUMBUFLEN output holds every i64 decimal representation plus NUL.
-    unsafe {
-        let mut digits = [0u8; 20];
-        let mut n = number.unsigned_abs();
-        let mut i = 20;
-        loop {
-            i -= 1;
-            digits[i] = b'0' + (n % 10) as u8;
-            n /= 10;
-            if n == 0 {
-                break;
-            }
-        }
-        let mut out = buf;
-        if number < 0 {
-            *out = b'-';
-            out = out.add(1);
-        }
-        ptr::copy_nonoverlapping(digits.as_ptr().add(i), out, 20 - i);
-        *out.add(20 - i) = 0;
-    }
+    // SAFETY: Caller passes a writable `NUMBUFLEN` (>= 22) byte buffer.
+    let dst = unsafe { core::slice::from_raw_parts_mut(buf, 22) };
+    let _ = format_i64_into(dst, number);
 }
 kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8, {
     // SAFETY: output has NUMBUFLEN bytes; tables and tagged values are borrowed from C.
@@ -1772,5 +1783,26 @@ mod layout_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn format_i64_into_covers_extremes_and_truncation() {
+        let mut buf = [0u8; 32];
+        for (val, expected) in [
+            (0i64, &b"0"[..]),
+            (42, b"42"),
+            (-1, b"-1"),
+            (i64::MAX, b"9223372036854775807"),
+            (i64::MIN, b"-9223372036854775808"),
+        ] {
+            let n = format_i64_into(&mut buf, val);
+            assert_eq!(n, expected.len());
+            assert_eq!(&buf[..n], expected);
+            assert_eq!(buf[n], 0);
+        }
+        let mut tiny = [0xAAu8; 4];
+        assert_eq!(format_i64_into(&mut tiny, -12345), 3);
+        assert_eq!(&tiny, b"-12\0");
+        assert_eq!(format_i64_into(&mut [], 7), 0);
     }
 }
