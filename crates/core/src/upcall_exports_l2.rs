@@ -4,30 +4,6 @@ use core::ffi::c_void;
 use core::mem;
 
 /// # Safety
-/// Forwards `read_eintr` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_read_eintr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_read_eintr(
-    fd: i32,
-    buf: *mut c_void,
-    size: usize,
-) -> isize {
-    // SAFETY: caller upholds `read_eintr` file-descriptor and buffer contract.
-    unsafe { crate::fileio::retired::c_read_eintr(fd, buf, size) }
-}
-
-/// # Safety
-/// Forwards `write_eintr` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_write_eintr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_write_eintr(
-    fd: i32,
-    buf: *mut c_void,
-    size: usize,
-) -> isize {
-    // SAFETY: caller upholds `write_eintr` file-descriptor and buffer contract.
-    unsafe { crate::fileio::retired::c_write_eintr(fd, buf.cast_const(), size) }
-}
-
-/// # Safety
 /// Forwards `os_fsync` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_fsync")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
@@ -47,16 +23,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
         } else {
             0
         }
-    }
-}
-
-/// # Safety
-/// Sets `FD_CLOEXEC` on open descriptor `fd`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_cloexec")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_cloexec(fd: i32) {
-    // SAFETY: caller supplies an open file descriptor.
-    unsafe {
-        crate::filesystem::descriptors::os_set_cloexec(fd);
     }
 }
 

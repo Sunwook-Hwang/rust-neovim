@@ -155,7 +155,7 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l3_starting_val() -> i32;
     pub fn reovim_upcall_l4e_do_cmdline_cmd(cmd: *const u8);
-    pub fn reovim_upcall_l3_bufref_init(bufref: *mut c_void, buf: *mut c_void);
+    pub fn reovim_upcall_l2s_set_bufref(bufref: *mut c_void, buf: *mut c_void);
     pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
     pub fn reovim_upcall_l6s_redraw_later(w: *mut c_void, kind: i32);
     pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
@@ -173,7 +173,6 @@ unsafe extern "C-unwind" {
         input: *mut u8,
         endpoint: *mut u8,
     ) -> bool;
-    pub fn reovim_upcall_l3_ml_get_length(buf: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub fn reovim_upcall_l3_sugcmd_message(kind: i32, len: i32, ptr: *const u8);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
@@ -221,7 +220,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_native_message_arg(msg: *const u8, arg: *const u8);
     pub fn reovim_upcall_l5e_i_native_tabstop() -> i32;
     // L3 regex engine upcalls.
-    pub fn reovim_upcall_l3_regex_isprintc(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
     pub fn reovim_upcall_l3_regex_message_arg(msg: *const u8, arg: *const u8);

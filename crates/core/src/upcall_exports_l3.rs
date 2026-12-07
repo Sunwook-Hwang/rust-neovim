@@ -810,22 +810,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_starting_val() -> i32 {
 }
 
 /// # Safety
-/// Initializes a `storage::buffer::Reference` for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_bufref_init")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_init(
-    bufref: *mut c_void,
-    buf: *mut c_void,
-) {
-    // SAFETY: caller guarantees `bufref` points to a valid `storage::buffer::Reference`.
-    unsafe {
-        crate::storage::buffer::reovim_buffer_reference(
-            bufref.cast::<crate::storage::buffer::Reference>(),
-            buf,
-        );
-    }
-}
-
-/// # Safety
 /// Checks both `reovim_bufref_valid` and `reovim_win_valid_any_tab` for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_bufref_and_win_valid")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_and_win_valid(
@@ -856,14 +840,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_end(
         *prog = matched.prog.cast();
         hit
     }
-}
-
-/// # Safety
-/// Forwards `memline::reovim_ml_get_length` for `reovim-text::spell_navigation`.
-#[unsafe(export_name = "reovim_upcall_l3_ml_get_length")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_length(buf: *mut c_void, lnum: i32) -> i32 {
-    // SAFETY: caller guarantees `buf` is a live buffer pointer and `lnum` is a valid 1-based line.
-    unsafe { crate::storage::memline::reovim_ml_get_length(buf, lnum) }
 }
 
 /// # Safety
@@ -1097,14 +1073,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_iemsg(msg: *const u8) {
     unsafe {
         crate::message::reovim_iemsg(msg);
     }
-}
-
-/// # Safety
-/// Forwards `mbyte::isprintc_direct` for `reovim-text::regex_engine`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_isprintc")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_isprintc(c: i32) -> bool {
-    // SAFETY: pure codepoint printability lookup.
-    unsafe { crate::value::mbyte::isprintc_direct(c) }
 }
 
 /// # Safety

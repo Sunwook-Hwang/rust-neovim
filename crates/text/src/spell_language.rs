@@ -9,10 +9,10 @@ use crate::{
     spell_models::{Language, Slang},
     upcalls::{
         reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
+        reovim_upcall_l2s_set_bufref as bufref_init,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
-        reovim_upcall_l3_bufref_init as bufref_init, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-        reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
-        reovim_upcall_l3_fnamecmp as fnamecmp,
+        reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_expand_env as expand_env,
+        reovim_upcall_l3_firstwin_ptr as firstwin_ptr, reovim_upcall_l3_fnamecmp as fnamecmp,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_smsg_s as smsg_s, reovim_upcall_l3_smsg_sss as smsg_sss,
         reovim_upcall_l3_starting_val as starting_val, reovim_upcall_l3_vim_regcomp as vim_regcomp,

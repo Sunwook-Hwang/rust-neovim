@@ -15,9 +15,7 @@ unsafe extern "C-unwind" {
     /// `ga_concat_len(gap, s, len)` of `garray_retired.rs`.
     pub fn ga_concat_len(gap: *mut GArray, s: *const u8, len: usize);
     /// `read_eintr` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_read_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     /// `write_eintr` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     /// `os_fsync` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
     /// `os_remove` callback for `memfile`.
@@ -26,7 +24,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
     /// `link_exists` callback for `memfile`.
     /// `cloexec` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_cloexec(fd: i32);
     /// `os_breakcheck` callback for `memfile`.
     /// `os_char_avail` callback for `memfile`.
     pub fn reovim_upcall_l5i_os_char_avail() -> bool;
@@ -57,7 +54,6 @@ unsafe extern "C-unwind" {
         flags: *mut i32,
     );
     /// `memline::reovim_ml_get_length` callback for `diff_engine`.
-    pub fn reovim_upcall_l3_ml_get_length(buffer: *mut c_void, lnum: i32) -> i32;
     /// `options::reovim_default_fileformat` callback for `fileio_read_lines`.
     pub fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.

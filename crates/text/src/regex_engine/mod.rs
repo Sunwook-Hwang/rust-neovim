@@ -68,7 +68,6 @@ pub(crate) unsafe fn getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 
 }
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_iemsg as internal_message;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_is_ident as is_ident;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_isprintc as is_print;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_message_arg as message_arg;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_sub_error as reovim_regex_sub_error;
@@ -82,6 +81,7 @@ pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
 pub(crate) use boundaries::reovim_regex_word as is_word;
 pub(crate) use garray::reovim_ga_grow as grow;
 pub(crate) use reovim_base::grapheme::utf_iscomposing_legacy as iscomposing;
+pub(crate) use reovim_base::upcalls::vim_isprintc as is_print;
 
 #[inline(always)]
 pub const fn bt_program_offset() -> usize {

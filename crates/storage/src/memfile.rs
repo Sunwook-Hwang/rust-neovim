@@ -597,7 +597,15 @@ pub unsafe extern "C-unwind" fn reovim_mf_read(m: *const MemFile, b: *mut Block)
             return 0;
         }
         let size = block_byte_len_checked((*b).pages, page);
-        if read_eintr((*m).fd, (*b).data, size as usize) as u32 != size {
+        if crate::filesystem_descriptors::reovim_fileio_read_eintr(
+            (*m).fd,
+            (*b).data.cast(),
+            size as usize,
+            crate::filesystem_buffered::errno_ptr(),
+            4, // EINTR
+        ) as u32
+            != size
+        {
             error(3);
             return 0;
         }
@@ -637,7 +645,15 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(m: *mut MemFile, b: *mut Block) 
                     } else {
                         (*other).data
                     };
-                    if write_eintr((*m).fd, data, size as usize) as u32 == size {
+                    if crate::filesystem_descriptors::reovim_fileio_write_eintr(
+                        (*m).fd,
+                        data.cast(),
+                        size as usize,
+                        crate::filesystem_buffered::errno_ptr(),
+                        4, // EINTR
+                    ) as u32
+                        == size
+                    {
                         break;
                     }
                 }
@@ -791,7 +807,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
             reovim_mf_free_names(m);
             return false;
         }
-        cloexec((*m).fd);
+        let _ = crate::filesystem_descriptors::os_set_cloexec((*m).fd);
         true
     }
 }
@@ -801,10 +817,8 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
 use crate::ffi::libc_ext::{close, lseek};
 use crate::filesystem_descriptors::reovim_os_open as os_open;
 use crate::upcalls::{
-    reovim_upcall_l2_mf_block_size as block_size, reovim_upcall_l2_mf_cloexec as cloexec,
-    reovim_upcall_l2_mf_error as error, reovim_upcall_l2_mf_full_name_save as FullName_save,
-    reovim_upcall_l2_mf_os_fsync as os_fsync, reovim_upcall_l2_mf_read_eintr as read_eintr,
-    reovim_upcall_l2_mf_write_eintr as write_eintr,
+    reovim_upcall_l2_mf_block_size as block_size, reovim_upcall_l2_mf_error as error,
+    reovim_upcall_l2_mf_full_name_save as FullName_save, reovim_upcall_l2_mf_os_fsync as os_fsync,
     reovim_upcall_l2_path_link_exists as link_exists, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
     reovim_upcall_l2s_storage_open_file as ml_open_file, reovim_upcall_l3_os_remove as os_remove,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
