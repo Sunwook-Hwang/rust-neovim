@@ -1269,36 +1269,36 @@ unsafe fn f_getwinposy(_a: *mut Value, r: *mut Value, _d: *mut c_void) {
 }
 export!(reovim_f_getwinposy,f_getwinposy,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn tabpage_win_valid(tp: *mut c_void, win: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if win.is_null() {
-            return false;
+    let Some(target_win) = WindowRef::from_raw(win) else {
+        return false;
+    };
+    // SAFETY: Caller guarantees `tp` is a live `tabpage_T` on the main thread.
+    let Some(live_tp) = (unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp) }) else {
+        return false;
+    };
+    let mut cur = first_win_live(live_tp);
+    while let Some(wp) = cur {
+        if wp.raw() == target_win {
+            return true;
         }
-        let mut wp = first(tp);
-        while !wp.is_null() {
-            if wp == win {
-                return true;
-            }
-            wp = load(wp, crate::value::window::WIN_NEXT)
-        }
-        false
+        cur = wp.next();
     }
+    false
 }
 export!(reovim_tabpage_win_valid,tabpage_win_valid,(tp:*mut c_void,win:*mut c_void)->bool);
-unsafe fn win_find_by_handle(id: i32) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut wp = *host::first_win();
-        while !wp.is_null() {
-            if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
-                return wp;
-            }
-            wp = load(wp, crate::value::window::WIN_NEXT)
+fn win_find_by_handle(id: i32) -> *mut c_void {
+    let mut cur = host::firstwin_live();
+    while let Some(wp) = cur {
+        if wp.handle() == id {
+            return wp.as_ptr();
         }
-        ptr::null_mut()
+        cur = wp.next();
     }
+    ptr::null_mut()
 }
-export!(reovim_win_find_by_handle,win_find_by_handle,(id:i32)->*mut c_void);
+pub fn reovim_win_find_by_handle(id: i32) -> *mut c_void {
+    win_find_by_handle(id)
+}
 fn win_count() -> i32 {
     host::windows_iter().count() as i32
 }
@@ -1306,29 +1306,33 @@ pub fn reovim_win_count() -> i32 {
     win_count()
 }
 unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let first = if tp.is_null() {
-            *host::first_win()
-        } else {
-            load(tp, crate::value::window::TAB_FIRST)
-        };
-        let next = load::<*mut c_void>(win, crate::value::window::WIN_NEXT);
-        first == win && (next.is_null() || load::<bool>(next, crate::value::window::WIN_FLOATING))
-    }
+    // SAFETY: Caller guarantees `win` (and non-null `tp`) are live on the main thread.
+    let Some(live_win) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(win) }) else {
+        return false;
+    };
+    let first = if tp.is_null() {
+        host::firstwin_live()
+    } else {
+        // SAFETY: Caller guarantees non-null `tp` is a live `tabpage_T`.
+        unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp) }
+            .and_then(reovim_base::typed_refs::LiveTabpage::first_win)
+    };
+    first == Some(live_win)
+        && live_win
+            .next()
+            .is_none_or(reovim_base::typed_refs::LiveWindow::is_floating)
 }
 export!(reovim_one_window,one_window,(win:*mut c_void,tp:*mut c_void)->bool);
-unsafe fn frame2win(mut fr: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        loop {
-            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-            if !wp.is_null() {
-                return wp;
-            }
-            fr = load(fr, crate::value::window::FRAME_CHILD)
+unsafe fn frame2win(fr: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
+    let mut cur = unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) };
+    while let Some(frame) = cur {
+        if let Some(wp) = frame.win() {
+            return wp.as_ptr();
         }
+        cur = frame.child();
     }
+    ptr::null_mut()
 }
 export!(reovim_frame2win,frame2win,(fr:*mut c_void)->*mut c_void);
 unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
@@ -1481,24 +1485,26 @@ fn tabpage_index(target: *mut c_void) -> i32 {
 pub fn reovim_tabpage_index(target: *mut c_void) -> i32 {
     tabpage_index(target)
 }
-unsafe fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut tp = *host::first_tab();
-        while !tp.is_null() {
-            let mut wp = first(tp);
-            while !wp.is_null() {
-                if wp == target {
-                    return tp;
-                }
-                wp = load(wp, crate::value::window::WIN_NEXT)
+fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
+    let Some(target_win) = WindowRef::from_raw(target) else {
+        return ptr::null_mut();
+    };
+    let mut tab_cur = host::firsttab_live();
+    while let Some(tp) = tab_cur {
+        let mut win_cur = first_win_live(tp);
+        while let Some(wp) = win_cur {
+            if wp.raw() == target_win {
+                return tp.as_ptr();
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
+            win_cur = wp.next();
         }
-        ptr::null_mut()
+        tab_cur = tp.next();
     }
+    ptr::null_mut()
 }
-export!(reovim_win_find_tabpage,win_find_tabpage,(target:*mut c_void)->*mut c_void);
+pub fn reovim_win_find_tabpage(target: *mut c_void) -> *mut c_void {
+    win_find_tabpage(target)
+}
 unsafe fn frame_append(after: *mut c_void, fr: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1563,18 +1569,20 @@ unsafe fn set_fraction(wp: *mut c_void) {
 }
 export!(reovim_set_fraction,set_fraction,(wp:*mut c_void)->());
 unsafe fn lastwin_nofloating(tp: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut wp = if tp.is_null() {
-            *host::last_win()
-        } else {
-            load(tp, TAB_LAST)
-        };
-        while load::<bool>(wp, crate::value::window::WIN_FLOATING) {
-            wp = load(wp, crate::value::window::WIN_PREV)
+    let mut cur = if tp.is_null() {
+        host::lastwin_live()
+    } else {
+        // SAFETY: Caller guarantees non-null `tp` is a live `tabpage_T` on the main thread.
+        unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp) }
+            .and_then(reovim_base::typed_refs::LiveTabpage::last_win)
+    };
+    while let Some(wp) = cur {
+        if !wp.is_floating() {
+            return wp.as_ptr();
         }
-        wp
+        cur = wp.prev();
     }
+    ptr::null_mut()
 }
 export!(reovim_lastwin_nofloating,lastwin_nofloating,(tp:*mut c_void)->*mut c_void);
 unsafe fn win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
@@ -2451,6 +2459,11 @@ pub mod host {
     #[inline]
     pub fn firstwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         live_global(first_win())
+    }
+
+    #[inline]
+    pub fn lastwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+        live_global(last_win())
     }
 
     #[inline]

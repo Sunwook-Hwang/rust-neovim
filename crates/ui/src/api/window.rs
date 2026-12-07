@@ -864,7 +864,7 @@ pub fn win_call<T>(
         return Err(api_error_message(&mut err));
     }
     // SAFETY: `p` is a live window pointer.
-    let t = unsafe { window::reovim_win_find_tabpage(p) };
+    let t = window::reovim_win_find_tabpage(p);
 
     let mut guard = WinCallGuard {
         scratch: WinExecute(mem::MaybeUninit::uninit()),
