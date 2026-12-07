@@ -49,7 +49,7 @@ pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
             return 2;
         }
         let mut total =
-            frame_minheight(load(tab, crate::value::window::TAB_FRAME), ptr::null_mut())
+            frame_minimum::<true>(load(tab, crate::value::window::TAB_FRAME), ptr::null_mut())
                 + tabline_height()
                 + global_stl_height();
         if (if tab == *super::host::current_tab() {

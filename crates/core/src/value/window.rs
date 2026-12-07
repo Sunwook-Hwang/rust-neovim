@@ -417,25 +417,31 @@ unsafe fn get_winnr(tp: *mut c_void, arg: *mut Value) -> i32 {
                     let count = (strtol(text, &mut end, 10) as i32).max(1);
                     let tail = CStr::from_ptr(end.cast()).to_bytes();
                     match tail {
-                        b"j" => {
-                            twin = crate::value::window::frame::reovim_win_vert_neighbor(
-                                tp, twin, false, count,
-                            )
-                        }
-                        b"k" => {
-                            twin = crate::value::window::frame::reovim_win_vert_neighbor(
-                                tp, twin, true, count,
-                            )
-                        }
-                        b"h" => {
-                            twin = crate::value::window::frame::reovim_win_horz_neighbor(
-                                tp, twin, true, count,
-                            )
-                        }
-                        b"l" => {
-                            twin = crate::value::window::frame::reovim_win_horz_neighbor(
-                                tp, twin, false, count,
-                            )
+                        b"j" | b"k" | b"h" | b"l" => {
+                            let Some(live_tp) = reovim_base::typed_refs::LiveTabpage::from_raw(tp)
+                            else {
+                                return 0;
+                            };
+                            let Some(live_win) =
+                                reovim_base::typed_refs::LiveWindow::from_raw(twin)
+                            else {
+                                return 0;
+                            };
+                            let found = match tail {
+                                b"j" => frame::neighbor_frame_live::<true>(
+                                    live_tp, live_win, false, count,
+                                ),
+                                b"k" => frame::neighbor_frame_live::<true>(
+                                    live_tp, live_win, true, count,
+                                ),
+                                b"h" => frame::neighbor_frame_live::<false>(
+                                    live_tp, live_win, true, count,
+                                ),
+                                _ => frame::neighbor_frame_live::<false>(
+                                    live_tp, live_win, false, count,
+                                ),
+                            };
+                            twin = found.map_or(ptr::null_mut(), |w| w.as_ptr());
                         }
                         _ => {
                             host::error(
@@ -1351,18 +1357,22 @@ unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
     one_window_live(live_win, live_tp)
 }
 export!(reovim_one_window,one_window,(win:*mut c_void,tp:*mut c_void)->bool);
+pub(super) fn frame2win_live(
+    mut fr: reovim_base::typed_refs::LiveFrame<'_>,
+) -> Option<reovim_base::typed_refs::LiveWindow<'_>> {
+    loop {
+        if let Some(wp) = fr.win() {
+            return Some(wp);
+        }
+        fr = fr.child()?;
+    }
+}
 unsafe fn frame2win(fr: *mut c_void) -> *mut c_void {
     // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
-    let mut cur = unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) };
-    while let Some(frame) = cur {
-        if let Some(wp) = frame.win() {
-            return wp.as_ptr();
-        }
-        cur = frame.child();
-    }
-    ptr::null_mut()
+    unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }
+        .and_then(frame2win_live)
+        .map_or(ptr::null_mut(), |wp| wp.as_ptr())
 }
-export!(reovim_frame2win,frame2win,(fr:*mut c_void)->*mut c_void);
 /// Pure Safe Rust recursive search for `target` inside a live frame subtree.
 fn frame_has_win_live(fr: reovim_base::typed_refs::LiveFrame<'_>, target: WindowRef) -> bool {
     if fr.is_leaf() {
@@ -1378,21 +1388,8 @@ fn frame_has_win_live(fr: reovim_base::typed_refs::LiveFrame<'_>, target: Window
     false
 }
 
-unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
-    let Some(target) = WindowRef::from_raw(wp) else {
-        return false;
-    };
-    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
-    let Some(live_fr) = (unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }) else {
-        return false;
-    };
-    frame_has_win_live(live_fr, target)
-}
-use frame_has_win as frame_has_win_host;
-export!(reovim_frame_has_win,frame_has_win_host,(fr:*mut c_void,wp:*mut c_void)->bool);
-
 /// Pure Safe Rust check whether `wp` sits at the bottom of its frame hierarchy.
-fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
+pub(super) fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
     let Some(mut fr) = wp.frame() else {
         return true;
     };
@@ -1405,15 +1402,6 @@ fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
     }
     true
 }
-
-unsafe fn is_bottom_win(wp: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `wp` is a live `win_T` on the main thread.
-    let Some(live_wp) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(wp) }) else {
-        return true;
-    };
-    is_bottom_win_live(live_wp)
-}
-export!(reovim_is_bottom_win,is_bottom_win,(wp:*mut c_void)->bool);
 
 /// Pure Safe Rust check whether a frame subtree has fixed height (`HEIGHT = true`) or fixed width.
 fn fixed_frame_live<const HEIGHT: bool>(fr: reovim_base::typed_refs::LiveFrame<'_>) -> bool {
@@ -1447,29 +1435,23 @@ unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
     };
     fixed_frame_live::<HEIGHT>(live_fr)
 }
-unsafe fn frame_fix_width(wp: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        *field::<i32>(
-            load(wp, crate::value::window::WIN_FRAME),
-            crate::value::window::FRAME_WIDTH,
-        ) = load::<i32>(wp, crate::value::window::WIN_WIDTH)
-            + load::<i32>(wp, crate::value::window::WIN_VSEP)
+/// Pure Safe Rust sync of a leaf window's enclosing frame width to `w_width + w_vsep`.
+pub(super) fn frame_fix_width_live(wp: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
+    use reovim_base::typed_refs::{FrameTag, win};
+    let width = wp.as_ref().width() + wp.as_ref().vsep();
+    if let Some(mut fr) = wp.linked_mut::<FrameTag>(win::FRAME) {
+        fr.set_width(width);
     }
 }
-export!(reovim_frame_fix_width,frame_fix_width,(wp:*mut c_void)->());
-unsafe fn frame_fix_height(wp: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        *field::<i32>(
-            load(wp, crate::value::window::WIN_FRAME),
-            crate::value::window::FRAME_HEIGHT,
-        ) = load::<i32>(wp, crate::value::window::WIN_HEIGHT)
-            + load::<i32>(wp, crate::value::window::WIN_HSEP)
-            + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT)
+
+/// Pure Safe Rust sync of a leaf window's enclosing frame height to `w_height + w_hsep + w_status_height`.
+pub(super) fn frame_fix_height_live(wp: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
+    use reovim_base::typed_refs::{FrameTag, win};
+    let height = wp.as_ref().height() + wp.as_ref().hsep() + wp.as_ref().status_height();
+    if let Some(mut fr) = wp.linked_mut::<FrameTag>(win::FRAME) {
+        fr.set_height(height);
     }
 }
-export!(reovim_frame_fix_height,frame_fix_height,(wp:*mut c_void)->());
 unsafe fn unuse_tabpage(tp: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1724,61 +1706,72 @@ unsafe fn clear_snapshot_rec(fr: *mut c_void) {
     }
 }
 export!(reovim_clear_snapshot_rec,clear_snapshot_rec,(fr:*mut c_void)->());
-unsafe fn get_snapshot_curwin_rec(fr: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        for off in [
-            crate::value::window::FRAME_NEXT,
-            crate::value::window::FRAME_CHILD,
-        ] {
-            let child = load::<*mut c_void>(fr, off);
-            if !child.is_null() {
-                let wp = get_snapshot_curwin_rec(child);
-                if !wp.is_null() {
-                    return wp;
-                }
-            }
+/// Pure Safe Rust check whether `target` is a live window in `tab`.
+pub(super) fn tabpage_win_valid_live(
+    tab: reovim_base::typed_refs::LiveTabpage<'_>,
+    target: WindowRef,
+) -> bool {
+    let mut cur = first_win_live(tab);
+    while let Some(w) = cur {
+        if w.raw() == target {
+            return true;
         }
-        load(fr, crate::value::window::FRAME_WIN)
+        cur = w.next();
     }
+    false
 }
-use get_snapshot_curwin_rec as get_snapshot_curwin_rec_host;
-export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec_host,(fr:*mut c_void)->*mut c_void);
+
+/// Pure Safe Rust recursive search for the saved current window in a snapshot frame tree.
+fn get_snapshot_curwin_rec_live<'a>(
+    fr: reovim_base::typed_refs::LiveFrame<'a>,
+) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    if let Some(next) = fr.next()
+        && let Some(wp) = get_snapshot_curwin_rec_live(next)
+    {
+        return Some(wp);
+    }
+    if let Some(child) = fr.child()
+        && let Some(wp) = get_snapshot_curwin_rec_live(child)
+    {
+        return Some(wp);
+    }
+    fr.win()
+}
 unsafe fn get_snapshot_curwin(index: i32) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let fr = *field::<*mut c_void>(*host::current_tab(), TAB_SNAPSHOT).offset(index as isize);
-        if fr.is_null() {
-            ptr::null_mut()
-        } else {
-            get_snapshot_curwin_rec(fr)
-        }
+        reovim_base::typed_refs::LiveFrame::from_raw(fr)
+            .and_then(get_snapshot_curwin_rec_live)
+            .map_or(ptr::null_mut(), |wp| wp.as_ptr())
     }
 }
 export!(reovim_get_snapshot_curwin,get_snapshot_curwin,(index:i32)->*mut c_void);
-unsafe fn check_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if load::<u8>(sn, crate::value::window::FRAME_LAYOUT)
-            != load::<u8>(fr, crate::value::window::FRAME_LAYOUT)
-        {
-            return 0;
-        }
-        for off in [
-            crate::value::window::FRAME_NEXT,
-            crate::value::window::FRAME_CHILD,
-        ] {
-            let a = load::<*mut c_void>(sn, off);
-            let b = load::<*mut c_void>(fr, off);
-            if a.is_null() != b.is_null() || (!a.is_null() && check_snapshot_rec(a, b) == 0) {
-                return 0;
-            }
-        }
-        let wp = load::<*mut c_void>(sn, crate::value::window::FRAME_WIN);
-        i32::from(wp.is_null() || tabpage_win_valid(*host::current_tab(), wp))
+
+/// Pure Safe Rust structural verification that snapshot tree `sn` matches live frame tree `fr`
+/// and every referenced window is still valid in the current tabpage.
+fn check_snapshot_rec_live(
+    sn: reovim_base::typed_refs::LiveFrame<'_>,
+    fr: reovim_base::typed_refs::LiveFrame<'_>,
+) -> bool {
+    if sn.layout_raw() != fr.layout_raw() {
+        return false;
+    }
+    match (sn.next(), fr.next()) {
+        (Some(a), Some(b)) if check_snapshot_rec_live(a, b) => {}
+        (None, None) => {}
+        _ => return false,
+    }
+    match (sn.child(), fr.child()) {
+        (Some(a), Some(b)) if check_snapshot_rec_live(a, b) => {}
+        (None, None) => {}
+        _ => return false,
+    }
+    match sn.win() {
+        None => true,
+        Some(wp) => host::curtab_live().is_some_and(|ct| tabpage_win_valid_live(ct, wp.raw())),
     }
 }
-export!(reovim_check_snapshot_rec,check_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->i32);
 /// Pure Safe Rust check that `fr` (and, when laid out along the orthogonal axis, all its
 /// immediate children) match `value` on the requested dimension (`height == true` -> height,
 /// `false` -> width).
@@ -1850,16 +1843,6 @@ unsafe fn frame_minimum<const HEIGHT: bool>(fr: *mut c_void, next: *mut c_void) 
     };
     frame_minimum_live::<HEIGHT>(live_fr, live_next)
 }
-unsafe fn frame_minheight(fr: *mut c_void, next: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_minimum::<true>(fr, next) }
-}
-export!(reovim_frame_minheight,frame_minheight,(fr:*mut c_void,next:*mut c_void)->i32);
-unsafe fn frame_minwidth(fr: *mut c_void, next: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_minimum::<false>(fr, next) }
-}
-export!(reovim_frame_minwidth,frame_minwidth,(fr:*mut c_void,next:*mut c_void)->i32);
 unsafe fn win_new_height(wp: *mut c_void, height: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1942,7 +1925,7 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
             let mut extra = width - load::<i32>(fr, crate::value::window::FRAME_WIDTH);
             if extra < 0 {
                 while !child.is_null() {
-                    let minimum = frame_minwidth(child, ptr::null_mut());
+                    let minimum = frame_minimum::<false>(child, ptr::null_mut());
                     let old = load::<i32>(child, crate::value::window::FRAME_WIDTH);
                     if old + extra < minimum {
                         extra += old - minimum;
@@ -2142,7 +2125,7 @@ unsafe fn frame_new_height(
         }
         let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
-            if is_bottom_win(wp) {
+            if reovim_base::typed_refs::LiveWindow::from_raw(wp).is_none_or(is_bottom_win_live) {
                 *field::<i32>(wp, crate::value::window::WIN_HSEP) = 0
             }
             win_new_height(
@@ -2190,7 +2173,7 @@ unsafe fn frame_new_height(
             let mut extra = height - load::<i32>(fr, crate::value::window::FRAME_HEIGHT);
             if extra < 0 {
                 while !child.is_null() {
-                    let minimum = frame_minheight(child, ptr::null_mut());
+                    let minimum = frame_minimum::<true>(child, ptr::null_mut());
                     let old = load::<i32>(child, crate::value::window::FRAME_HEIGHT);
                     if old + extra < minimum {
                         extra += old - minimum;
@@ -2285,15 +2268,6 @@ fn frame_comp_pos_live(
         }
     }
 }
-unsafe fn frame_comp_pos(fr: *mut c_void, row: *mut i32, col: *mut i32) {
-    // SAFETY: Caller passes a live `frame_T` and valid writable `row`/`col` pointers.
-    unsafe {
-        if let Some(mut live_fr) = reovim_base::typed_refs::LiveFrameMut::from_raw(fr) {
-            frame_comp_pos_live(&mut live_fr, &mut *row, &mut *col);
-        }
-    }
-}
-export!(reovim_frame_comp_pos,frame_comp_pos,(fr:*mut c_void,row:*mut i32,col:*mut i32)->());
 fn win_comp_pos() -> i32 {
     let mut row = tabline_height();
     let mut col = 0;
@@ -2382,7 +2356,11 @@ unsafe fn restore_snapshot(index: i32, close: i32) {
                 == load::<i32>(fr, crate::value::window::FRAME_WIDTH)
             && load::<i32>(sn, crate::value::window::FRAME_HEIGHT)
                 == load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
-            && check_snapshot_rec(sn, fr) == 1
+            && let (Some(live_sn), Some(live_fr)) = (
+                reovim_base::typed_refs::LiveFrame::from_raw(sn),
+                reovim_base::typed_refs::LiveFrame::from_raw(fr),
+            )
+            && check_snapshot_rec_live(live_sn, live_fr)
         {
             let wp = restore_snapshot_rec(sn, fr);
             win_comp_pos();
@@ -2691,6 +2669,16 @@ pub mod host {
     #[inline]
     pub fn last_win_id_val() -> i32 {
         read_global(super::retired::reovim_window_last_win_id())
+    }
+
+    #[inline]
+    pub fn split_below_val() -> bool {
+        read_global(split_below()) != 0
+    }
+
+    #[inline]
+    pub fn split_right_val() -> bool {
+        read_global(split_right()) != 0
     }
 
     #[inline]
