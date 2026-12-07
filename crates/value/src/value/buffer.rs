@@ -331,21 +331,20 @@ unsafe fn buf_win_common(a: *mut Value, ret: *mut Value, get_nr: bool) {
         }
     }
 }
-unsafe fn all_windows(mut visit: impl FnMut(*mut c_void)) {
-    unsafe {
-        let mut t = *first_tab();
-        while !t.is_null() {
-            let mut w = if t == *current_tab() {
-                *first_win()
-            } else {
-                load::<*mut c_void>(t, tab_firstwin())
-            };
-            while !w.is_null() {
-                visit(w);
-                w = load(w, win_next());
-            }
-            t = load(t, tab_next());
+fn all_windows(mut visit: impl FnMut(*mut c_void)) {
+    let cur_tab = crate::value::window::host::curtab_live();
+    let mut tab = crate::value::window::host::firsttab_live();
+    while let Some(live_tab) = tab {
+        let mut win = if Some(live_tab) == cur_tab {
+            crate::value::window::host::firstwin_live()
+        } else {
+            live_tab.first_win()
+        };
+        while let Some(live_win) = win {
+            visit(live_win.as_ptr());
+            win = live_win.next();
         }
+        tab = live_tab.next();
     }
 }
 unsafe fn get_buffer_info(b: *mut c_void) -> *mut Dict {
