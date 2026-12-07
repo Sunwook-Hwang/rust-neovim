@@ -3,9 +3,9 @@
 use crate::spell_dictionary::reovim_spell_dictionary_open;
 use crate::spell_wordtree::{Node, OFF_SI_FOLDROOT, at};
 use crate::upcalls::{
-    reovim_upcall_l3_fast_breakcheck as fast_breakcheck,
     reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
+    reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck,
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::{allocation, garray, garray::GArray};

@@ -51,17 +51,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
 }
 
 /// # Safety
-/// Checks if `name` exists (including symlinks) via `os_fileinfo_link`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_link_exists")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_link_exists(name: *const u8) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `name`.
-    unsafe {
-        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
-        crate::filesystem::reovim_os_fileinfo_link(name, info.as_mut_ptr())
-    }
-}
-
-/// # Safety
 /// Sets `FD_CLOEXEC` on open descriptor `fd`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_cloexec")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_cloexec(fd: i32) {
@@ -88,17 +77,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
 ) -> *mut u8 {
     // SAFETY: caller guarantees NUL-terminated `fname`.
     unsafe { crate::paths::retired::entry_full_name_save(fname, force) }
-}
-
-/// # Safety
-/// Forwards `ml_get_buf` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_ml_get_buf")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_ml_get_buf(
-    buf: *mut c_void,
-    lnum: i32,
-) -> *mut u8 {
-    // SAFETY: caller guarantees valid `buf_T` pointer and line number.
-    unsafe { crate::storage::memline::native::ml_get_buf(buf, lnum) }
 }
 
 /// # Safety
@@ -299,12 +277,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
     unsafe { crate::os_win_console::reovim_os_replace_stdin_to_conin() }
 }
 
-/// Returns mutable pointer to global `curbuf` for `reovim-storage::memline`.
-#[unsafe(export_name = "reovim_upcall_l2_ml_curbuf_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_curbuf_ptr() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-
 /// Reports a memline internal error for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_error")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64) {
@@ -324,15 +296,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_get_fileformat(buf: *mut c_void) -> i32 {
     // SAFETY: Caller passes a valid buffer pointer.
     unsafe { crate::options::option_retired::c_get_fileformat(buf) }
-}
-
-/// Computes grapheme cluster byte length for `reovim-storage::memline`.
-#[unsafe(export_name = "reovim_upcall_l2_ml_utfc_ptr2len")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_utfc_ptr2len(text: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer.
-    unsafe {
-        crate::grapheme::reovim_utfc_ptr2len(text, crate::value::mbyte::retired::utf_composinglike)
-    }
 }
 
 /// Returns global `'encoding'` pointer for `reovim-storage::fileio_encoding`.
@@ -366,12 +329,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_fencs() -> *mut u8 {
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8 {
     // SAFETY: `p_ffs` is a process-global option string pointer.
     unsafe { *crate::options::host::fileformats() }
-}
-
-/// Returns mutable pointer to `got_int` for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_got_int_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_got_int_ptr() -> *mut bool {
-    crate::startup::globals_retired::got_int.get().cast()
 }
 
 /// Returns canonical encoding properties for `reovim-storage::fileio_encoding`.
@@ -657,12 +614,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
             crate::ffi::libc_ext::strcmp,
         )
     }
-}
-
-/// Returns whether Arabic shaping is enabled for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_arabic_shaping")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_arabic_shaping() -> bool {
-    crate::value::mbyte::arabic_shaping()
 }
 
 /// Returns mutable pointer to `emsg_silent` for `reovim-storage::paths`.

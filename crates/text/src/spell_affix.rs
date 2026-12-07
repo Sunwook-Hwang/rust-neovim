@@ -5,8 +5,7 @@ use crate::{
     spell_wordtree::{self as wordtree, at},
     upcalls::{
         reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
-        reovim_upcall_l3_got_int_ptr as got_int_ptr,
-        reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
+        reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
         reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_spell_affix_conv_active as reovim_spell_affix_conv_active,
@@ -17,6 +16,7 @@ use crate::{
         reovim_upcall_l3_utf_head_off as utf_head_off,
         reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len, reovim_upcall_l3_vim_fgets as vim_fgets,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
+        reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     },
 };
 use core::{

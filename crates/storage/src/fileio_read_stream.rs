@@ -11,14 +11,14 @@ use crate::memline::{
 use crate::upcalls::{
     reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_exarg_info,
     reovim_upcall_l2_fileio_get_fileformat_force as reovim_get_fileformat_force,
-    reovim_upcall_l2_fileio_got_int_ptr, reovim_upcall_l2_fileio_has_undofile as has_undofile,
-    reovim_upcall_l2_fileio_iconv_close,
+    reovim_upcall_l2_fileio_has_undofile as has_undofile, reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
     reovim_upcall_l2_fileio_p_ccv as p_ccv, reovim_upcall_l2_fileio_p_fencs as p_fencs,
-    reovim_upcall_l2_fileio_p_ffs as p_ffs, reovim_upcall_l2_ml_curbuf_ptr,
-    reovim_upcall_l2_ml_get_fileformat as reovim_get_fileformat, reovim_upcall_l3_emsg,
-    reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
-    reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
+    reovim_upcall_l2_fileio_p_ffs as p_ffs,
+    reovim_upcall_l2_ml_get_fileformat as reovim_get_fileformat, reovim_upcall_l3_curbuf_ptr,
+    reovim_upcall_l3_emsg, reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
+    reovim_upcall_l3_got_int_ptr, reovim_upcall_l3_os_remove as reovim_os_remove,
+    reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
 use reovim_base::{
@@ -159,7 +159,7 @@ enum Action {
 impl<'a> Stream<'a> {
     pub unsafe fn new(input: &'a mut Input) -> Self {
         unsafe {
-            let current = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+            let current = BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr());
             // All fields here are C integer, boolean, byte or pointer storage.
             let mut state: Output = core::mem::zeroed();
             state.fd = input.fd;
@@ -220,7 +220,7 @@ impl<'a> Stream<'a> {
     }
     unsafe fn prepare(&mut self) -> Action {
         unsafe {
-            let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+            let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr());
             let mut _bad_char = 0i32;
             let mut force_ff = 0i32;
             let mut _force_enc_ptr = ptr::null_mut();
@@ -363,8 +363,7 @@ impl<'a> Stream<'a> {
                 self.buffer_col = 0;
                 self.buffer_line += 1;
                 if self.buffer_line > self.input.from {
-                    if BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr())
-                        .read(buf::EOL)
+                    if BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr()).read(buf::EOL)
                         == 0
                     {
                         total -= 1;
@@ -378,7 +377,7 @@ impl<'a> Stream<'a> {
     unsafe fn refill(&mut self, can_retry: bool) -> Action {
         // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
         unsafe {
-            let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+            let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr());
             let b = &mut self.block;
             if !self.reuse {
                 b.size = (0x10000 + b.linerest).min(0x100000);
@@ -575,7 +574,7 @@ impl<'a> Stream<'a> {
                 return false;
             }
 
-            let current = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+            let current = BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr());
             if current.read(buf::BINARY) != 0 {
                 return false;
             }
@@ -936,7 +935,7 @@ impl<'a> Stream<'a> {
                     self.skip = self.input.skip;
                     self.state.remaining = self.input.count;
                     self.block.carry_len = 0;
-                    let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr());
+                    let curbuf = BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr());
                     let b_ffname = curbuf.read(buf::FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
@@ -957,7 +956,7 @@ impl<'a> Stream<'a> {
                         break 'retry;
                     }
                 }
-                while !self.state.error && !*reovim_upcall_l2_fileio_got_int_ptr() {
+                while !self.state.error && !*reovim_upcall_l3_got_int_ptr() {
                     match self.refill(can_retry) {
                         Action::Stop => break 'retry,
                         Action::Retry => {

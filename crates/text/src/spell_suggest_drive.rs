@@ -11,12 +11,12 @@ use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
 use crate::upcalls::{
     reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-    reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_p_sps_ptr as p_sps_ptr, reovim_upcall_l3_plain_vgetc as plain_vgetc,
     reovim_upcall_l3_semsg_str as semsg_str,
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
     reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l5i_os_breakcheck as os_breakcheck,
+    reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};

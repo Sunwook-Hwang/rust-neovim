@@ -1,9 +1,8 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
-    reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_get_fileformat,
-    reovim_upcall_l2_ml_open_buffer, reovim_upcall_l2_ml_utfc_ptr2len,
-    reovim_upcall_l3_utf_head_off,
+    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_get_fileformat, reovim_upcall_l2_ml_open_buffer,
+    reovim_upcall_l3_curbuf_ptr, reovim_upcall_l3_utf_head_off, reovim_upcall_l3_utfc_ptr2len,
 };
 use reovim_base::{
     Position,
@@ -114,8 +113,8 @@ pub const DELETED_BYTES2: usize = 12720;
 
 #[inline(always)]
 pub fn current() -> *mut *mut c_void {
-    // SAFETY: Delegates to `reovim_upcall_l2_ml_curbuf_ptr`.
-    unsafe { reovim_upcall_l2_ml_curbuf_ptr() }
+    // SAFETY: Delegates to `reovim_upcall_l3_curbuf_ptr`.
+    unsafe { reovim_upcall_l3_curbuf_ptr() }
 }
 #[inline(always)]
 pub fn recursive() -> i32 {
@@ -2701,7 +2700,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(p: *mut Position) -> i32 {
         if (*p).col != i32::MAX {
             let text = reovim_ml_position(p);
             if *text != 0 {
-                let len = reovim_upcall_l2_ml_utfc_ptr2len(text);
+                let len = reovim_upcall_l3_utfc_ptr2len(text);
                 (*p).col += len;
                 return if *text.add(len as usize) != 0 { 0 } else { 2 };
             }

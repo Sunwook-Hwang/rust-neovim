@@ -6,8 +6,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l3_p_verbose_ptr() -> *mut i64;
     pub fn reovim_upcall_l3_got_int_ptr() -> *mut bool;
-    pub fn reovim_upcall_l3_veryfast_breakcheck();
-    pub fn reovim_upcall_l3_fast_breakcheck();
+    pub fn reovim_upcall_l5i_os_veryfast_breakcheck();
+    pub fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;
     pub fn reovim_upcall_l3_spell_wordtree_compressing();
     pub fn reovim_upcall_l3_spell_wordtree_compressed(
@@ -59,7 +59,6 @@ unsafe extern "C-unwind" {
         flags: i32,
     ) -> *mut crate::regex_types::Prog;
     pub fn reovim_upcall_l3_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool;
-    pub fn reovim_upcall_l3_line_breakcheck();
     pub fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8;
     pub fn reovim_upcall_l3_spell_affix_reading(spin: *mut c_void, fname: *const u8);
     pub fn reovim_upcall_l3_spell_affix_conv_active(spin: *mut c_void) -> bool;

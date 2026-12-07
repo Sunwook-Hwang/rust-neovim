@@ -10,9 +10,8 @@ use crate::spell_wordtree::{
 };
 use crate::upcalls::{
     reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_os_time as os_time, reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
-    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_os_time as os_time,
+    reovim_upcall_l3_p_enc_ptr as p_enc_ptr, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_regex_exec_program as regex_exec_program,
     reovim_upcall_l3_spell_affix_conv_active as reovim_spell_affix_conv_active,
     reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
@@ -24,6 +23,7 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_wordfile_reading_words as reovim_spell_wordfile_reading_words,
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l3_vim_fgets as vim_fgets,
+    reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::{
     ffi::{CStr, c_void},

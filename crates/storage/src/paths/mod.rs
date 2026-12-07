@@ -16,7 +16,7 @@ pub mod wildcard;
 pub(crate) mod retired {
     use super::compare;
     use super::*;
-    use crate::upcalls::reovim_upcall_l2_ml_curbuf_ptr;
+    use crate::upcalls::reovim_upcall_l3_curbuf_ptr;
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
@@ -81,13 +81,13 @@ pub(crate) mod retired {
 
     pub(super) unsafe extern "C" fn path_local_option() -> *mut u8 {
         // SAFETY: `curbuf` is live and `buf::PATH` is the verified offset of `b_p_path`.
-        unsafe { BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr()).read(buf::PATH) }
+        unsafe { BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr()).read(buf::PATH) }
     }
 
     pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
         // SAFETY: `curbuf` is live and `buf::FULL_NAME` is the verified offset of `b_ffname`.
         unsafe {
-            BufferRef::from_raw_unchecked(*reovim_upcall_l2_ml_curbuf_ptr())
+            BufferRef::from_raw_unchecked(*reovim_upcall_l3_curbuf_ptr())
                 .read(buf::FULL_NAME)
                 .cast_const()
         }

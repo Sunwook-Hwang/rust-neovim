@@ -150,7 +150,7 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
                 0,
                 false,
                 state.breaks,
-                crate::upcalls::reovim_upcall_l2_path_arabic_shaping(),
+                crate::upcalls::reovim_upcall_l3_regex_arabic_shaping(),
             ) as usize
         };
         let filechar = |c: u8| {

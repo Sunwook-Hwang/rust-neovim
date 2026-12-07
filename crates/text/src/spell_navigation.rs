@@ -9,14 +9,14 @@ use crate::{
         reovim_upcall_l3_decor_spell_col as decor_spell_col,
         reovim_upcall_l3_decor_state_pop as decor_state_pop,
         reovim_upcall_l3_decor_state_push as decor_state_push,
-        reovim_upcall_l3_got_int_ptr as got_int_ptr,
-        reovim_upcall_l3_line_breakcheck as line_breakcheck,
-        reovim_upcall_l3_ml_get_buf as ml_get_buf, reovim_upcall_l3_ml_get_length as ml_get_length,
+        reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_ml_get_buf as ml_get_buf,
+        reovim_upcall_l3_ml_get_length as ml_get_length,
         reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn, reovim_upcall_l3_p_ws_val as p_ws_val,
         reovim_upcall_l3_regex_exec_end as regex_exec_end,
         reovim_upcall_l3_syn_can_spell as syn_can_spell,
         reovim_upcall_l3_syntax_present as syntax_present,
         reovim_upcall_l3_utf_head_off as utf_head_off,
+        reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     },
 };
 use core::{ffi::c_void, mem, ptr};

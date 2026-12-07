@@ -180,7 +180,7 @@ impl Expansion {
                     0,
                     false,
                     utf8proc_grapheme_break_stateful,
-                    crate::upcalls::reovim_upcall_l2_path_arabic_shaping(),
+                    crate::upcalls::reovim_upcall_l3_regex_arabic_shaping(),
                 ) as usize;
                 ptr::copy_nonoverlapping(p, buf.add(index), n);
                 index += n;
@@ -205,7 +205,7 @@ impl Expansion {
             let before = (*self.gap).len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
-                if crate::upcalls::reovim_upcall_l2_fileio_got_int_ptr().read_volatile() {
+                if crate::upcalls::reovim_upcall_l3_got_int_ptr().read_volatile() {
                     return 0;
                 }
             }

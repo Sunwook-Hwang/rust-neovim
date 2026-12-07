@@ -25,22 +25,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_got_int_ptr() -> *mut bool {
 }
 
 /// # Safety
-/// Forwards `reovim_veryfast_breakcheck` for `reovim-text::spell_wordtree`.
-#[unsafe(export_name = "reovim_upcall_l3_veryfast_breakcheck")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_veryfast_breakcheck() {
-    // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_veryfast_breakcheck() }
-}
-
-/// # Safety
-/// Forwards `reovim_fast_breakcheck` for `reovim-text::spell_sugtable`.
-#[unsafe(export_name = "reovim_upcall_l3_fast_breakcheck")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_fast_breakcheck() {
-    // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
-}
-
-/// # Safety
 /// Forwards `utfc_ptr2len` for `reovim-text::spell_wordtree`.
 #[unsafe(export_name = "reovim_upcall_l3_utfc_ptr2len")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32 {
@@ -289,14 +273,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_vim_fgets(
 ) -> bool {
     // SAFETY: caller guarantees `buf` holds `size` bytes and `fp` is a valid `FILE*`.
     unsafe { crate::fileio::vim_fgets(buf, size, fp) }
-}
-
-/// # Safety
-/// Forwards `reovim_line_breakcheck` for `reovim-text::spell_affix`.
-#[unsafe(export_name = "reovim_upcall_l3_line_breakcheck")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_line_breakcheck() {
-    // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
 }
 
 /// # Safety

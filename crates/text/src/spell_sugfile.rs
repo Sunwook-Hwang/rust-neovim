@@ -16,14 +16,14 @@ use crate::spell_wordtree::{
 use crate::spell_write::{self as write, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr, reovim_upcall_l3_semsg_str as semsg_str,
-    reovim_upcall_l3_smsg_u as smsg_u,
+    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l3_semsg_str as semsg_str, reovim_upcall_l3_smsg_u as smsg_u,
     reovim_upcall_l3_spell_sugfile_line as reovim_spell_sugfile_line,
     reovim_upcall_l3_spell_sugfile_line_count as reovim_spell_sugfile_line_count,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
+    reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::libc_ext::{fclose, fputc, fwrite};

@@ -158,7 +158,7 @@ pub unsafe extern "C" fn reovim_path_simplify(
 ) -> usize {
     // SAFETY: Caller passes a valid writable NUL-terminated path string `name`.
     unsafe {
-        let arabic = crate::upcalls::reovim_upcall_l2_path_arabic_shaping();
+        let arabic = crate::upcalls::reovim_upcall_l3_regex_arabic_shaping();
         let sep = |i| separator(i32::from(*name.add(i)), flags, false);
         let skip_separators = |mut i| {
             while sep(i) {

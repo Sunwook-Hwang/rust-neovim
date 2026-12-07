@@ -6,7 +6,7 @@ use crate::upcalls::{
     reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_spell_wordtree_compressed as reovim_spell_wordtree_compressed,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
-    reovim_upcall_l3_veryfast_breakcheck as veryfast_breakcheck,
+    reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::SyncCell;
