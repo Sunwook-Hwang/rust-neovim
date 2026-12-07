@@ -38,8 +38,13 @@ unsafe extern "C" fn reovim_log_payload_str(
 
 unsafe extern "C" fn reovim_log_recursive(name: *const u8, line: i32) {
     let mut buf = [0u8; 256];
-    let n = retired_prep::format_recursive_log_error(&mut buf, name, line);
     unsafe {
+        let who = if name.is_null() {
+            std::borrow::Cow::Borrowed("(null)")
+        } else {
+            core::ffi::CStr::from_ptr(name.cast()).to_string_lossy()
+        };
+        let n = retired_prep::format_recursive_log_error(&mut buf, &who, line);
         crate::message::msg_schedule_semsg_bytes(&buf[..n]);
     }
 }
@@ -100,11 +105,9 @@ unsafe extern "C" fn reovim_log_emit_str(
 unsafe extern "C" fn reovim_warn_log_dir(dir: *const c_char, error: c_int) {
     let mut buf = [0u8; 512];
     unsafe {
-        let n = retired_prep::format_log_dir_warning(
-            &mut buf,
-            dir.cast(),
-            UvError(error).message_ptr(),
-        );
+        let dir_s = super::cstr_lossy(dir.cast());
+        let err_s = super::cstr_lossy(UvError(error).message_ptr());
+        let n = retired_prep::format_log_dir_warning(&mut buf, &dir_s, &err_s);
         let _ = log_text(
             LOGLVL_WRN,
             ptr::null(),

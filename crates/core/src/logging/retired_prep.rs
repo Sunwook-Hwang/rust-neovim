@@ -18,31 +18,18 @@
 
 #![allow(dead_code)]
 
-use core::ffi::CStr;
-
-/// Formats the recursive-log error scheduled by `reovim_log_recursive` in `log.c`:
-/// `E5430: <name>:<line>: recursive log!`
-pub(crate) fn format_recursive_log_error(buf: &mut [u8; 256], name: *const u8, line: i32) -> usize {
-    let who = if name.is_null() {
-        std::borrow::Cow::Borrowed("(null)")
-    } else {
-        unsafe { CStr::from_ptr(name.cast()).to_string_lossy() }
-    };
+/// Formats the recursive-log error scheduled by `reovim_log_recursive`:
+/// `E5430: <who>:<line>: recursive log!`
+pub(crate) fn format_recursive_log_error(buf: &mut [u8; 256], who: &str, line: i32) -> usize {
     crate::message::format_into_stack_buf(buf, format_args!("E5430: {who}:{line}: recursive log!"))
 }
 
-/// Formats the log-directory creation warning emitted by `reovim_warn_log_dir` in `log.c`:
+/// Formats the log-directory creation warning emitted by `reovim_warn_log_dir`:
 /// `Failed to create directory <dir> for writing logs: <err>`
-pub(crate) fn format_log_dir_warning(
-    buf: &mut [u8; 512],
-    dir: *const u8,
-    err_str: *const u8,
-) -> usize {
-    let dir_s = unsafe { super::cstr_lossy(dir) };
-    let err_s = unsafe { super::cstr_lossy(err_str) };
+pub(crate) fn format_log_dir_warning(buf: &mut [u8; 512], dir: &str, err_str: &str) -> usize {
     crate::message::format_into_stack_buf(
         buf,
-        format_args!("Failed to create directory {dir_s} for writing logs: {err_s}"),
+        format_args!("Failed to create directory {dir} for writing logs: {err_str}"),
     )
 }
 
@@ -53,7 +40,7 @@ mod tests {
     #[test]
     fn test_format_recursive_log_error() {
         let mut buf = [0u8; 256];
-        let n = format_recursive_log_error(&mut buf, c"do_log".as_ptr().cast(), 42);
+        let n = format_recursive_log_error(&mut buf, "do_log", 42);
         assert_eq!(&buf[..n], b"E5430: do_log:42: recursive log!");
         assert_eq!(buf[n], 0);
     }
@@ -61,11 +48,7 @@ mod tests {
     #[test]
     fn test_format_log_dir_warning() {
         let mut buf = [0u8; 512];
-        let n = format_log_dir_warning(
-            &mut buf,
-            c"/tmp/nvim".as_ptr().cast(),
-            c"Permission denied".as_ptr().cast(),
-        );
+        let n = format_log_dir_warning(&mut buf, "/tmp/nvim", "Permission denied");
         assert_eq!(
             &buf[..n],
             b"Failed to create directory /tmp/nvim for writing logs: Permission denied"

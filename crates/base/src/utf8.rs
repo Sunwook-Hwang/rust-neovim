@@ -246,36 +246,27 @@ mod tests {
             // Includes invalid continuation and NUL boundaries at every byte.
             for tail in [0u8, 0x7f, 0x80, 0xbf, 0xc0, 0xff] {
                 bytes[2..6].fill(tail);
-                // SAFETY: `bytes` is 7 bytes with NUL terminator at `bytes[6]`.
-                unsafe {
-                    assert_eq!(
-                        decode_with_length(bytes.as_ptr()),
-                        (
-                            byte_length(bytes.as_ptr(), usize::MAX),
-                            reovim_utf_ptr2char(bytes.as_ptr())
-                        )
-                    );
-                }
+                let (len, ch) = decode_with_length_slice(&bytes);
+                assert_eq!(len, byte_length_slice(&bytes));
+                assert_eq!(
+                    decode_bounded_slice(&bytes).unwrap_or((1, i32::from(bytes[0]))),
+                    (len, ch)
+                );
             }
         }
     }
 
     #[test]
     fn bounded_lengths_keep_empty_and_incomplete_input_semantics() {
-        // SAFETY: all leads are readable, with bounded or terminated input.
-        unsafe {
-            assert_eq!(reovim_utf_ptr2len(c"".as_ptr().cast()), 0);
-            assert_eq!(reovim_utf_ptr2len_len(c"".as_ptr().cast(), 0), 1);
-            for size in [-1, 0, 1, 2] {
-                assert_eq!(reovim_utf_ptr2len_len(b"\xe2\x82".as_ptr(), size), 3);
-            }
-            assert_eq!(reovim_utf_ptr2len_len(b"\xe2X".as_ptr(), 2), 1);
-        }
+        assert_eq!(byte_length_slice(b""), 0);
+        assert_eq!(byte_length_slice(b"\0"), 1);
+        assert_eq!(byte_length_slice(b"\xe2\x82"), 3);
+        assert_eq!(byte_length_slice(b"\xe2X"), 1);
     }
 
     #[test]
     fn skip_valid_stops_where_bounded_length_rejects() {
-        // Reference: the per-byte loop file reading runs with utf_ptr2len_len.
+        // Reference: the per-byte loop file reading runs with byte_length_slice.
         fn reference(bytes: &[u8]) -> usize {
             let mut at = 0;
             while at < bytes.len() {
@@ -284,12 +275,11 @@ mod tests {
                     continue;
                 }
                 let todo = bytes.len() - at;
-                // SAFETY: bytes[at..] holds todo readable bytes.
-                let len = unsafe { reovim_utf_ptr2len_len(bytes[at..].as_ptr(), todo as c_int) };
-                if len == 1 || len as usize > todo {
+                let len = byte_length_slice(&bytes[at..]);
+                if len == 1 || len > todo {
                     return at;
                 }
-                at += len as usize;
+                at += len;
             }
             at
         }
@@ -322,32 +312,21 @@ mod tests {
                 (seed >> 8) as usize % (bytes.len() + 1)
             };
             let bytes = &bytes[..cut];
-            let range = bytes.as_ptr_range();
-            // SAFETY: start..end is the readable slice.
-            let stop = unsafe { reovim_utf_skip_valid(range.start, range.end) };
-            assert_eq!(
-                stop as usize - range.start as usize,
-                reference(bytes),
-                "{bytes:x?}"
-            );
+            assert_eq!(skip_valid_utf8(bytes), reference(bytes), "{bytes:x?}");
         }
     }
 
     #[test]
     fn preserves_overlong_surrogate_and_legacy_values() {
         for (bytes, expected) in [
-            (c"\xc0\x80", 0),
-            (c"\xed\xa0\x80", 0xd800),
-            (c"\xf8\x88\x80\x80\x80", 0x200000),
-            (c"\xfd\xbf\xbf\xbf\xbf\xbf", 0x7fffffff),
-            (c"\xe2\x82", 0xe2),
-            (c"\xff", 0xff),
+            (b"\xc0\x80".as_slice(), 0),
+            (b"\xed\xa0\x80".as_slice(), 0xd800),
+            (b"\xf8\x88\x80\x80\x80".as_slice(), 0x200000),
+            (b"\xfd\xbf\xbf\xbf\xbf\xbf".as_slice(), 0x7fffffff),
+            (b"\xe2\x82".as_slice(), 0xe2),
+            (b"\xff".as_slice(), 0xff),
         ] {
-            assert_eq!(
-                // SAFETY: each C string literal is NUL-terminated.
-                unsafe { reovim_utf_ptr2char(bytes.as_ptr().cast()) },
-                expected
-            );
+            assert_eq!(decode_with_length_slice(bytes).1, expected);
         }
     }
 
