@@ -29,46 +29,18 @@ mod tests {
         assert!(!separator(b':' as i32, WINDOWS | BACKSLASH, true));
         assert!(separator(b':' as i32, WINDOWS | BACKSLASH, false));
 
-        // SAFETY: all test byte slices are NUL-terminated static/stack buffers.
-        unsafe {
-            let unix_path = b"a/b/c\0";
-            assert_eq!(
-                CStr::from_ptr(tail(unix_path.as_ptr(), UNIX, ascii_alpha).cast()),
-                c"c"
-            );
-
-            let win_path = b"C:\\dir\\file\0";
-            assert_eq!(
-                CStr::from_ptr(tail(win_path.as_ptr(), WINDOWS | BACKSLASH, ascii_alpha).cast()),
-                c"file"
-            );
-
-            let root_slashes = b"//\0";
-            assert_eq!(
-                CStr::from_ptr(tail(root_slashes.as_ptr(), UNIX, ascii_alpha).cast()),
-                c""
-            );
-
-            let mut unix_sep_buf = *b"a/b/c\0";
-            assert_eq!(
-                CStr::from_ptr(
-                    reovim_path_tail_sep(unix_sep_buf.as_mut_ptr(), UNIX, ascii_alpha).cast()
-                ),
-                c"/c"
-            );
-            let mut win_sep_buf = *b"C:\\dir\\file\0";
-            assert_eq!(
-                CStr::from_ptr(
-                    reovim_path_tail_sep(
-                        win_sep_buf.as_mut_ptr(),
-                        WINDOWS | BACKSLASH,
-                        ascii_alpha
-                    )
-                    .cast()
-                ),
-                c"\\file"
-            );
-        }
+        let is_alpha = |b: u8| b.is_ascii_alphabetic();
+        assert_eq!(tail_bytes(b"a/b/c", UNIX, is_alpha), b"c");
+        assert_eq!(
+            tail_bytes(b"C:\\dir\\file", WINDOWS | BACKSLASH, is_alpha),
+            b"file"
+        );
+        assert_eq!(tail_bytes(b"//", UNIX, is_alpha), b"");
+        assert_eq!(tail_sep_bytes(b"a/b/c", UNIX, is_alpha), b"/c");
+        assert_eq!(
+            tail_sep_bytes(b"C:\\dir\\file", WINDOWS | BACKSLASH, is_alpha),
+            b"\\file"
+        );
     }
 
     #[test]

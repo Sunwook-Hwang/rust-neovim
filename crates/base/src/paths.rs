@@ -53,6 +53,17 @@ fn past_head_offset(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bo
 }
 
 #[inline]
+pub fn tail_bytes(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> &[u8] {
+    let head_end = past_head_offset(bytes, flags, is_alpha);
+    &bytes[tail_offset(bytes, head_end, flags)..]
+}
+
+#[inline]
+pub fn tail_sep_bytes(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> &[u8] {
+    &bytes[tail_sep_offset(bytes, flags, is_alpha)..]
+}
+
+#[inline]
 fn tail_sep_offset(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> usize {
     let head_end = past_head_offset(bytes, flags, is_alpha);
     let mut last = tail_offset(bytes, head_end, flags);
