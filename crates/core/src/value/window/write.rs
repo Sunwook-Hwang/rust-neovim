@@ -174,20 +174,18 @@ fn ucs2bytes(mut code: u32, flags: i32) -> ([u8; 4], usize, bool) {
     }
     (buf, len, error)
 }
-unsafe fn make_bom(buffer: *mut u8, name: *mut u8) -> i32 {
-    unsafe {
-        let flags = eval_retired::get_fio_flags(name);
-        if flags == FIO_LATIN1 || flags == 0 {
-            return 0;
-        }
-        if flags == FIO_UTF8 {
-            ptr::copy_nonoverlapping([0xef, 0xbb, 0xbf].as_ptr(), buffer, 3);
-            return 3;
-        }
-        let (bytes, len, _) = ucs2bytes(0xfeff, flags);
-        ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, len);
-        len as i32
+/// Pure Safe Rust BOM byte encoder for `flags` (`FIO_UTF8`, UTF-16/32).
+fn make_bom_bytes(dst: &mut [u8], flags: i32) -> usize {
+    if flags == FIO_LATIN1 || flags == 0 {
+        return 0;
     }
+    if flags == FIO_UTF8 {
+        dst[..3].copy_from_slice(&[0xef, 0xbb, 0xbf]);
+        return 3;
+    }
+    let (bytes, len, _) = ucs2bytes(0xfeff, flags);
+    dst[..len].copy_from_slice(&bytes[..len]);
+    len
 }
 unsafe fn buf_write_convert_with_iconv(state: *mut c_void,
     buffer: *mut *mut u8,
@@ -1647,7 +1645,8 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     && binary == 0
                     && (!append || permissions < 0)
                 {
-                    state.len = make_bom(bytes, encoding);
+                    let bom_flags = eval_retired::get_fio_flags(encoding);
+                    state.len = make_bom_bytes(core::slice::from_raw_parts_mut(bytes, 4), bom_flags) as i32;
                     if state.len > 0 {
                         state.flags = FIO_NOCONVERT | write_flags;
                         if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {

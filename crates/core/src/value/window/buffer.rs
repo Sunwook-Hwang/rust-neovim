@@ -170,14 +170,13 @@ unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
     }
 }
 export!(reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
-unsafe fn wininfo_other_tab_diff(info: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live `wininfo_T` pointer on the main thread.
-    unsafe {
-        load::<i32>(info, super::INFO_DIFF) != 0
-            && !tabpage_win_valid(*super::host::current_tab(), load(info, super::INFO_WINDOW))
-    }
+/// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
+fn wininfo_other_tab_diff_live(diff: i32, win: Option<WindowRef>) -> bool {
+    diff != 0
+        && !super::host::curtab_live()
+            .zip(win)
+            .is_some_and(|(ct, w)| tabpage_win_valid_live(ct, w))
 }
-export!(reovim_wininfo_other_tab_diff,wininfo_other_tab_diff,(info:*mut c_void)->bool);
 unsafe fn find_wininfo(buffer: *mut c_void, options: bool, skip_diff: bool) -> *mut c_void {
     // SAFETY: Caller guarantees `buffer` is a live `buf_T` with initialized `b_wininfo` list.
     unsafe {
@@ -197,7 +196,12 @@ unsafe fn find_wininfo(buffer: *mut c_void, options: bool, skip_diff: bool) -> *
         let cur_win = *super::host::current_win();
         for &info in infos {
             let same_window = load::<*mut c_void>(info, super::INFO_WINDOW) == cur_win;
-            let other_tab_diff = same_window && skip_diff && wininfo_other_tab_diff(info);
+            let other_tab_diff = same_window
+                && skip_diff
+                && wininfo_other_tab_diff_live(
+                    load::<i32>(info, super::INFO_DIFF),
+                    WindowRef::from_raw(load(info, super::INFO_WINDOW)),
+                );
             let optset = options && load::<bool>(info, super::INFO_OPTSET);
             if matches_wininfo_primary(same_window, skip_diff, other_tab_diff, options, optset) {
                 return info;
@@ -206,7 +210,10 @@ unsafe fn find_wininfo(buffer: *mut c_void, options: bool, skip_diff: bool) -> *
         if skip_diff {
             for &info in infos {
                 let window = load::<*mut c_void>(info, super::INFO_WINDOW);
-                let other_tab_diff = wininfo_other_tab_diff(info);
+                let other_tab_diff = wininfo_other_tab_diff_live(
+                    load::<i32>(info, super::INFO_DIFF),
+                    WindowRef::from_raw(load(info, super::INFO_WINDOW)),
+                );
                 let optset = options && load::<bool>(info, super::INFO_OPTSET);
                 let same_buffer = reovim_base::typed_refs::LiveWindow::from_raw(window)
                     .and_then(reovim_base::typed_refs::LiveWindow::buffer)
@@ -612,14 +619,9 @@ unsafe fn buf_set_file_id(buffer: *mut c_void) {
     }
 }
 export!(reovim_buf_set_file_id,buf_set_file_id,(buffer:*mut c_void)->());
-unsafe fn buf_same_file_id(buffer: *mut c_void, id: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        load::<bool>(buffer, super::BUFFER_FILE_ID_VALID)
-            && load::<BufferFileId>(buffer, super::BUFFER_FILE_ID) == *id.cast::<BufferFileId>()
-    }
+fn buf_same_file_id_live(valid: bool, buf_id: BufferFileId, id: &BufferFileId) -> bool {
+    valid && buf_id == *id
 }
-export!(reovim_buf_same_file_id,buf_same_file_id,(buffer:*mut c_void,id:*mut c_void)->bool);
 unsafe fn otherfile_buf(buffer: *mut c_void,
     filename: *mut u8,
     mut id: *mut c_void,
@@ -642,9 +644,18 @@ unsafe fn otherfile_buf(buffer: *mut c_void,
         if !valid {
             return true;
         }
-        if buf_same_file_id(buffer, id) {
+        let target_id = &*id.cast::<BufferFileId>();
+        if buf_same_file_id_live(
+            load::<bool>(buffer, super::BUFFER_FILE_ID_VALID),
+            load::<BufferFileId>(buffer, super::BUFFER_FILE_ID),
+            target_id,
+        ) {
             buf_set_file_id(buffer);
-            if buf_same_file_id(buffer, id) {
+            if buf_same_file_id_live(
+                load::<bool>(buffer, super::BUFFER_FILE_ID_VALID),
+                load::<BufferFileId>(buffer, super::BUFFER_FILE_ID),
+                target_id,
+            ) {
                 return false;
             }
         }
@@ -1732,7 +1743,9 @@ unsafe fn buf_freeall(buffer: *mut c_void, flags: i32) {
         }
         let mut tab = *super::host::first_tab();
         while !tab.is_null() {
-            let mut window = first(tab);
+            let mut window = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+                .and_then(first_win_of_tab)
+                .map_or(ptr::null_mut(), |w| w.as_ptr());
             while !window.is_null() {
                 if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
                     super::host::clear_folds(window);
@@ -1941,7 +1954,9 @@ unsafe fn setfname(buffer: *mut c_void,
                 let mut in_use = false;
                 let mut tab = *super::host::first_tab();
                 while !tab.is_null() {
-                    let mut window = first(tab);
+                    let mut window = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+                .and_then(first_win_of_tab)
+                .map_or(ptr::null_mut(), |w| w.as_ptr());
                     while !window.is_null() {
                         if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == other {
                             in_use = true;
@@ -2928,7 +2943,9 @@ unsafe fn close_buffer(window: *mut c_void,
             }
             let mut tab = *super::host::first_tab();
             while !tab.is_null() {
-                let mut other_window = first(tab);
+                let mut other_window = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+                .and_then(first_win_of_tab)
+                .map_or(ptr::null_mut(), |w| w.as_ptr());
                 while !other_window.is_null() {
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(other_window,
                         load(buffer, crate::value::window::BUF_NUMBER));

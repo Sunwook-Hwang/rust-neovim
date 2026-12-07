@@ -164,29 +164,6 @@ fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u
     buf
 }
 
-fn intable_slice(table: &[Interval], c: i32) -> bool {
-    let Some(first) = table.first() else {
-        return false;
-    };
-    if c < first.first {
-        return false;
-    }
-    let mut low = 0;
-    let mut high = table.len();
-    while low < high {
-        let mid = low + (high - low) / 2;
-        let item = &table[mid];
-        if item.last < c {
-            low = mid + 1;
-        } else if item.first > c {
-            high = mid;
-        } else {
-            return true;
-        }
-    }
-    false
-}
-
 unsafe fn duplicate(s: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
@@ -202,19 +179,11 @@ fn enc_canon_search_bytes(name: &[u8]) -> i32 {
         .position(|entry| entry.name.to_bytes() == name)
         .map_or(-1, |i| i as i32)
 }
-unsafe fn enc_canon_search(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    unsafe { enc_canon_search_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes()) }
-}
 fn enc_alias_search_bytes(name: &[u8]) -> i32 {
     retired::mbyte_hf::aliases()
         .iter()
         .find(|entry| entry.name.to_bytes() == name)
         .map_or(-1, |entry| entry.canonical)
-}
-unsafe fn enc_alias_search(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    unsafe { enc_alias_search_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes()) }
 }
 unsafe fn enc_canon_props(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name.
@@ -322,25 +291,6 @@ fn mb_tolower(c: i32) -> i32 {
             retired::mbyte_hf::unicode_lower(c)
         }
     }
-}
-unsafe fn schar_from_buf_first(buf: *const u8, len: usize, first: bool) -> u32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if first {
-            let mut prefixed = [0u8; 32];
-            prefixed[0] = b' ';
-            ptr::copy_nonoverlapping(buf, prefixed.as_mut_ptr().add(1), len);
-            retired::mbyte_hf::store(prefixed.as_ptr(), len + 1)
-        } else {
-            retired::mbyte_hf::store(buf, len)
-        }
-    }
-}
-unsafe fn intable(table: *const Interval, len: usize, c: i32) -> bool {
-    assert!(len > 0);
-    // SAFETY: Caller passes a valid sorted `Interval` table of `len` elements.
-    let slice = unsafe { core::slice::from_raw_parts(table, len) };
-    intable_slice(slice, c)
 }
 unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
     unsafe {
@@ -497,8 +447,6 @@ unsafe fn mb_check_adjust_col(window: *mut c_void) {
         }
     }
 }
-export!(reovim_enc_canon_search, enc_canon_search, (name: *const u8) -> i32);
-export!(reovim_enc_alias_search, enc_alias_search, (name: *const u8) -> i32);
 export!(reovim_enc_canon_props, enc_canon_props, (name: *const u8) -> i32);
 export!(reovim_enc_canonize, enc_canonize, (name: *mut u8) -> *mut u8);
 export!(reovim_enc_locale, enc_locale, () -> *mut u8);
@@ -510,8 +458,6 @@ pub extern "C" fn reovim_mb_toupper(c: i32) -> i32 {
 pub extern "C" fn reovim_mb_tolower(c: i32) -> i32 {
     mb_tolower(c)
 }
-export!(reovim_schar_from_buf_first, schar_from_buf_first, (buf: *const u8, len: usize, first: bool) -> u32);
-export!(reovim_intable, intable, (table: *const Interval, len: usize, c: i32) -> bool);
 export!(reovim_utf_head_off, utf_head_off, (base: *const u8, p: *const u8) -> i32);
 export!(reovim_mb_off_next, mb_off_next, (base: *const u8, p: *const u8) -> i32);
 export!(reovim_show_utf8, show_utf8, () -> ());
@@ -913,7 +859,6 @@ unsafe fn utf_find_illegal() {
 }
 export!(reovim_my_iconv_open, my_iconv_open, (to: *mut u8, from: *mut u8) -> *mut c_void);
 export!(reovim_convert_setup_ext, convert_setup_ext, (conv: *mut Conversion, from: *mut u8, from_unicode: bool, to: *mut u8, to_unicode: bool) -> i32);
-export!(reovim_iconv_string, iconv_string, (conv: *const Conversion, text: *const u8, len: usize, unconverted: *mut usize, converted: *mut usize) -> *mut u8);
 export!(reovim_string_convert_ext, string_convert_ext, (conv: *const Conversion, text: *mut u8, len: *mut usize, unconverted: *mut usize) -> *mut u8);
 export!(reovim_f_iconv, f_iconv, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 export!(reovim_utf_find_illegal, utf_find_illegal, () -> ());
@@ -1282,8 +1227,8 @@ pub mod direct {
 #[cfg(test)]
 mod tests {
     use super::{
-        Interval, encoding_prefix_len, fallback_encoding_props, intable_slice,
-        normalize_encoding_name, normalize_locale_encoding,
+        encoding_prefix_len, fallback_encoding_props, normalize_encoding_name,
+        normalize_locale_encoding,
     };
 
     #[test]
@@ -1332,31 +1277,5 @@ mod tests {
             .unwrap()
             .to_bytes();
         assert_eq!(plain_str, b"utf-8");
-    }
-
-    #[test]
-    fn intable_slice_binary_searches_sorted_intervals() {
-        let table = [
-            Interval {
-                first: 0x0300,
-                last: 0x036F,
-            },
-            Interval {
-                first: 0x1100,
-                last: 0x115F,
-            },
-            Interval {
-                first: 0x200B,
-                last: 0x200B,
-            },
-        ];
-        assert!(!intable_slice(&[], 0x0300));
-        assert!(!intable_slice(&table, 0x02FF));
-        assert!(intable_slice(&table, 0x0300));
-        assert!(intable_slice(&table, 0x036F));
-        assert!(!intable_slice(&table, 0x0370));
-        assert!(intable_slice(&table, 0x1120));
-        assert!(intable_slice(&table, 0x200B));
-        assert!(!intable_slice(&table, 0x200C));
     }
 }

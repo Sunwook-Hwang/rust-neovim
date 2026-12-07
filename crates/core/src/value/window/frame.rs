@@ -1694,7 +1694,7 @@ unsafe fn check_window_scroll_resize(
             (crate::value::window::WIN_SKIPCOL, super::WIN_LAST_SKIPCOL),
         ];
         let mut totals = [0i32; 6];
-        let mut window = first(*super::host::current_tab());
+        let mut window = *super::host::first_win();
         while !window.is_null() {
             if load::<bool>(window, crate::value::window::WIN_FLOATING)
                 && load::<i32>(window, super::WIN_LAST_TOPLINE) == 0
@@ -1783,7 +1783,7 @@ unsafe fn win_size_save(array: *mut GArray) {
         let data = (*array).data.cast::<i32>();
         *data = (rows_available() as i32) + global_stl_height() - last_stl_height(false);
         let mut index = 1;
-        for window in WindowIter::from_raw(first(*super::host::current_tab())) {
+        for window in WindowIter::from_raw(*super::host::first_win()) {
             let live_w = window.as_live();
             *data.add(index) = live_w.outer_width();
             *data.add(index + 1) = live_w.height();
@@ -1803,7 +1803,7 @@ unsafe fn win_size_restore(array: *mut GArray) {
         {
             for _ in 0..2 {
                 let mut index = 1;
-                for window in WindowIter::from_raw(first(*super::host::current_tab())) {
+                for window in WindowIter::from_raw(*super::host::first_win()) {
                     let width = *data.add(index);
                     let height = *data.add(index + 1);
                     index += 2;
@@ -2159,7 +2159,7 @@ unsafe fn win_fix_scroll(resize: bool) {
             return;
         }
         reovim_base::editor_globals::set_skip_update_topline(true);
-        let mut window = first(*super::host::current_tab());
+        let mut window = *super::host::first_win();
         while !window.is_null() {
             let height = load::<i32>(window, crate::value::window::WIN_HEIGHT);
             let previous_height = load::<i32>(window, super::WIN_PREV_HEIGHT);
@@ -2422,7 +2422,7 @@ unsafe fn buf_jump_open_win(buffer: *mut c_void) -> *mut c_void {
             enter_window(cur.as_ptr(), false);
             return cur.as_ptr();
         }
-        for wp in WindowIter::from_raw(first(*super::host::current_tab())) {
+        for wp in WindowIter::from_raw(*super::host::first_win()) {
             if wp.as_live().buffer().map(|b| b.raw()) == Some(target_buf) {
                 enter_window(wp.as_ptr(), false);
                 return wp.as_ptr();
@@ -2447,7 +2447,9 @@ unsafe fn buf_jump_open_tab(buffer: *mut c_void) -> *mut c_void {
             if Some(tab) == cur_tab {
                 continue;
             }
-            for wp in WindowIter::from_raw(first(tab.as_ptr())) {
+            for wp in WindowIter::from_raw(
+                first_win_of_tab(tab.as_live()).map_or(ptr::null_mut(), |w| w.as_ptr()),
+            ) {
                 if wp.as_live().buffer().map(|b| b.raw()) == Some(target_buf) {
                     goto_tabpage_win(tab.as_ptr(), wp.as_ptr());
                     return if *super::host::current_win() == wp.as_ptr() {
@@ -3027,7 +3029,9 @@ unsafe fn win_ui_flush(validate: bool) {
     unsafe {
         let mut tab = *super::host::first_tab();
         while !tab.is_null() {
-            let mut window = first(tab);
+            let mut window = reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+                .and_then(first_win_of_tab)
+                .map_or(ptr::null_mut(), |w| w.as_ptr());
             while !window.is_null() {
                 if (load::<bool>(window, super::WIN_POS_CHANGED)
                     || load::<bool>(window, super::GRID_PENDING))
@@ -5858,7 +5862,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
             && *super::host::current_tab() == previous_tab
         {
             let mut count = 0;
-            let mut current = first(*super::host::current_tab());
+            let mut current = *super::host::first_win();
             while !current.is_null() {
                 count += i32::from(load::<i32>(current, crate::value::window::WIN_DIFF) != 0);
                 current = load(current, crate::value::window::WIN_NEXT);
@@ -6101,7 +6105,9 @@ unsafe fn win_new_float(
                     crate::value::window::WIN_FLOATING,
                 )
             {
-                let mut candidate = first(owner);
+                let mut candidate = reovim_base::typed_refs::LiveTabpage::from_raw(owner)
+                    .and_then(first_win_of_tab)
+                    .map_or(ptr::null_mut(), |w| w.as_ptr());
                 let mut other = false;
                 while !candidate.is_null() {
                     if load::<bool>(candidate, crate::value::window::WIN_FLOATING) {
@@ -6887,7 +6893,7 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 super::host::command(c"pclose".as_ptr().cast());
             }
             80 => {
-                let mut window = first(*super::host::current_tab());
+                let mut window = *super::host::first_win();
                 while !window.is_null()
                     && load::<i32>(window, crate::value::window::WIN_PREVIEW) == 0
                 {

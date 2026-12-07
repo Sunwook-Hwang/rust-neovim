@@ -108,14 +108,6 @@ fn first_win_live_mut<'a>(
     }
 }
 
-unsafe fn first(tp: *mut c_void) -> *mut c_void {
-    let Some(tab) = TabpageRef::from_raw(tp) else {
-        return ptr::null_mut();
-    };
-    // SAFETY: `tab` is non-null and caller guarantees it points to a live `tabpage_T`.
-    unsafe { first_win_live(tab.as_live()).map_or(ptr::null_mut(), |w| w.as_ptr()) }
-}
-
 /// Pure Safe Rust check whether `wp` has a window number in `tp`.
 fn win_has_winnr_live(
     wp: reovim_base::typed_refs::LiveWindow<'_>,
@@ -141,48 +133,43 @@ unsafe fn win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool {
     unsafe { win_has_winnr_live(win.as_live(), tab.as_live()) }
 }
 export!(reovim_win_has_winnr,win_has_winnr,(wp:*mut c_void,tp:*mut c_void)->bool);
-unsafe fn win_getid(args: *mut Value) -> i32 {
-    // SAFETY: Caller passes valid `typval_T` argument array on the main thread.
-    unsafe {
-        if (*args).kind == UNKNOWN {
-            return host::curwin_live().map_or(0, |w| w.handle());
-        }
-        let mut n = number(args) as i32;
-        if n <= 0 {
-            return 0;
-        }
-        let tab = if (*args.add(1)).kind != UNKNOWN {
-            let mut tabnr = number(args.add(1)) as i32;
-            let mut tp = host::firsttab_live();
-            while let Some(cur) = tp {
-                tabnr -= 1;
-                if tabnr == 0 {
-                    break;
-                }
-                tp = cur.next();
-            }
-            let Some(found) = tp else {
-                return -1;
-            };
-            found
-        } else {
-            let Some(cur) = host::curtab_live() else {
-                return 0;
-            };
-            cur
-        };
-        let mut cur = first_win_live(tab);
-        while let Some(win) = cur {
-            n -= i32::from(win_has_winnr_live(win, tab));
-            if n == 0 {
-                return win.handle();
-            }
-            cur = win.next();
-        }
-        0
+/// Pure Safe Rust `win_getid([nr [, tabnr]])` lookup.
+fn win_getid_live(nr: Option<i32>, tab_nr: Option<i32>) -> i32 {
+    let Some(mut n) = nr else {
+        return host::curwin_live().map_or(0, |w| w.handle());
+    };
+    if n <= 0 {
+        return 0;
     }
+    let tab = if let Some(mut tabnr) = tab_nr {
+        let mut tp = host::firsttab_live();
+        while let Some(cur) = tp {
+            tabnr -= 1;
+            if tabnr == 0 {
+                break;
+            }
+            tp = cur.next();
+        }
+        let Some(found) = tp else {
+            return -1;
+        };
+        found
+    } else {
+        let Some(cur) = host::curtab_live() else {
+            return 0;
+        };
+        cur
+    };
+    let mut cur = first_win_live(tab);
+    while let Some(win) = cur {
+        n -= i32::from(win_has_winnr_live(win, tab));
+        if n == 0 {
+            return win.handle();
+        }
+        cur = win.next();
+    }
+    0
 }
-export!(reovim_win_getid,win_getid,(args:*mut Value)->i32);
 
 /// Pure Safe Rust lookup of `(WindowRef, TabpageRef)` by window handle `id`.
 fn win_id_to_refs(id: i32) -> Option<(WindowRef, TabpageRef)> {
@@ -266,7 +253,9 @@ unsafe fn find_win_by_nr(arg: *mut Value, mut tp: *mut c_void) -> *mut c_void {
         if tp.is_null() {
             tp = *host::current_tab()
         }
-        let mut wp = first(tp);
+        let mut wp = reovim_base::typed_refs::LiveTabpage::from_raw(tp)
+            .and_then(first_win_live)
+            .map_or(ptr::null_mut(), |w| w.as_ptr());
         while !wp.is_null() {
             if nr >= 1000 {
                 if load::<i32>(wp, crate::value::window::WIN_HANDLE) == nr {
@@ -449,7 +438,9 @@ unsafe fn get_winnr(tp: *mut c_void, arg: *mut Value) -> i32 {
             return 0;
         }
         nr = 0;
-        let mut wp = first(tp);
+        let mut wp = reovim_base::typed_refs::LiveTabpage::from_raw(tp)
+            .and_then(first_win_live)
+            .map_or(ptr::null_mut(), |w| w.as_ptr());
         while !wp.is_null() {
             nr += i32::from(win_has_winnr(wp, tp));
             if wp == twin {
@@ -523,7 +514,9 @@ unsafe fn get_tabpage_info(tp: *mut c_void, index: i32) -> *mut Dict {
         let d = reovim_tv_dict_alloc();
         dict_nr(d, c"tabnr", i64::from(index));
         let l = reovim_tv_list_alloc(-2);
-        let mut wp = first(tp);
+        let mut wp = reovim_base::typed_refs::LiveTabpage::from_raw(tp)
+            .and_then(first_win_live)
+            .map_or(ptr::null_mut(), |w| w.as_ptr());
         while !wp.is_null() {
             reovim_tv_list_append_number(
                 l,
@@ -585,7 +578,9 @@ unsafe fn f_getwininfo(a: *mut Value, r: *mut Value, _d: *mut c_void) {
         while !tp.is_null() {
             tab = tab.wrapping_add(1);
             let mut win = 0i16;
-            let mut wp = first(tp);
+            let mut wp = reovim_base::typed_refs::LiveTabpage::from_raw(tp)
+                .and_then(first_win_live)
+                .map_or(ptr::null_mut(), |w| w.as_ptr());
             while !wp.is_null() {
                 let visible = win_has_winnr(wp, tp);
                 win = win.wrapping_add(i16::from(visible));
@@ -664,7 +659,19 @@ unsafe fn f_win_findbuf(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 export!(reovim_f_win_findbuf,f_win_findbuf,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_getid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { (*r).data.number = i64::from(win_getid(a)) }
+    unsafe {
+        let nr = if (*a).kind == UNKNOWN {
+            None
+        } else {
+            Some(number(a) as i32)
+        };
+        let tab_nr = if nr.is_some() && (*a.add(1)).kind != UNKNOWN {
+            Some(number(a.add(1)) as i32)
+        } else {
+            None
+        };
+        (*r).data.number = i64::from(win_getid_live(nr, tab_nr));
+    }
 }
 export!(reovim_f_win_getid,f_win_getid,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_id2win(a: *mut Value, r: *mut Value, _d: *mut c_void) {
