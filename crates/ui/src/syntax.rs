@@ -1406,16 +1406,6 @@ fn clamp_pos_zero(pos: &mut Pos, limit: Pos) {
         clamp_pos(pos, limit);
     }
 }
-unsafe fn limit_pos(pos: *mut Pos, limit: *mut Pos) {
-    // SAFETY: `limit_pos` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { clamp_pos(&mut *pos, *limit) }
-}
-export!(reovim_limit_pos,limit_pos,(pos:*mut Pos,limit:*mut Pos)->());
-unsafe fn limit_pos_zero(pos: *mut Pos, limit: *mut Pos) {
-    // SAFETY: `limit_pos_zero` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { clamp_pos_zero(&mut *pos, *limit) }
-}
-export!(reovim_limit_pos_zero,limit_pos_zero,(pos:*mut Pos,limit:*mut Pos)->());
 unsafe fn check_keepend() {
     // SAFETY: `check_keepend` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -1434,9 +1424,9 @@ unsafe fn check_keepend() {
         while i < ((*syn_hf::runtime_state()).current_state).len {
             let si = item(i);
             if max.line != 0 {
-                limit_pos_zero(ptr::addr_of_mut!((*si).match_end), &mut max);
-                limit_pos_zero(ptr::addr_of_mut!((*si).highlight_end), &mut highlight);
-                limit_pos_zero(ptr::addr_of_mut!((*si).end_of_end), &mut max);
+                clamp_pos_zero(&mut (*si).match_end, max);
+                clamp_pos_zero(&mut (*si).highlight_end, highlight);
+                clamp_pos_zero(&mut (*si).end_of_end, max);
                 (*si).ends = 1;
             }
             if (*si).ends != 0 && (*si).flags & HL_KEEPEND != 0 {
@@ -1614,16 +1604,6 @@ unsafe fn syn_getcurline() -> *mut u8 {
     }
 }
 export!(reovim_syn_getcurline,syn_getcurline,()->*mut u8);
-unsafe fn syn_getcurline_len() -> i32 {
-    // SAFETY: `syn_getcurline_len` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        syn_hf::line_len(
-            (*syn_hf::runtime_state()).syn_buf,
-            (*syn_hf::runtime_state()).current_lnum,
-        )
-    }
-}
-export!(reovim_syn_getcurline_len,syn_getcurline_len,()->i32);
 unsafe fn syn_finish_line(syncing: bool) -> bool {
     // SAFETY: `syn_finish_line` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -2971,21 +2951,6 @@ unsafe fn check_keyword_id(
     }
 }
 export!(reovim_check_keyword_id,check_keyword_id,(line:*mut u8,start:i32,end:*mut i32,flags:*mut i32,next:*mut *mut i16,si:*mut StateItem,cchar:*mut i32)->i32);
-unsafe fn syn_compare_stub(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: `syn_compare_stub` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        let left = *a.cast::<i16>();
-        let right = *b.cast::<i16>();
-        if left > right {
-            1
-        } else if left < right {
-            -1
-        } else {
-            0
-        }
-    }
-}
-export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
 use crate::ffi::libc_ext::strcmp;
 
 /// Pure Safe Rust formatter for a single-`%s` C format template (preserving raw non-UTF-8 bytes).
@@ -3393,35 +3358,6 @@ unsafe fn syn_combine_list_slice(first: *mut *mut i16, second: &[i16], operation
     }
 }
 
-unsafe fn syn_combine_list(first: *mut *mut i16, second: *mut *mut i16, operation: i32) {
-    // SAFETY: `first` and `second` point to nullable `0`-terminated native `i16` lists.
-    unsafe {
-        if (*second).is_null() {
-            return;
-        }
-        if (*first).is_null() || operation == 1 {
-            if operation == 1 {
-                crate::allocation::xfree((*first).cast());
-            }
-            if operation == 1 || operation == 2 {
-                *first = *second;
-            } else {
-                crate::allocation::xfree((*second).cast());
-            }
-            return;
-        }
-        let merged = merge_id_lists(
-            id_list_slice(*first),
-            id_list_slice(*second),
-            operation == 2,
-        );
-        let output = alloc_id_list(&merged, false);
-        crate::allocation::xfree((*first).cast());
-        crate::allocation::xfree((*second).cast());
-        *first = output;
-    }
-}
-export!(reovim_syn_combine_list,syn_combine_list,(first:*mut *mut i16,second:*mut *mut i16,operation:i32)->());
 unsafe fn syn_incl_toplevel(id: i32, flags: *mut i32) {
     // SAFETY: `flags` is a valid writable flag slot and `window_block()` is live.
     unsafe {
@@ -3440,14 +3376,6 @@ unsafe fn syn_incl_toplevel(id: i32, flags: *mut i32) {
     }
 }
 export!(reovim_syn_incl_toplevel,syn_incl_toplevel,(id:i32,flags:*mut i32)->());
-unsafe fn syn_scl_name2id(name: *mut u8) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated cluster name and `window_block()` is live.
-    unsafe {
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        find_cluster_id_slice(window_block(), bytes)
-    }
-}
-export!(reovim_syn_scl_name2id,syn_scl_name2id,(name:*mut u8)->i32);
 unsafe fn syn_scl_namen2id(name: *mut u8, length: i32) -> i32 {
     // SAFETY: `name` has at least `length` readable bytes and `window_block()` is live.
     unsafe {
@@ -3569,16 +3497,6 @@ fn compare_syntime_totals(a: u64, b: u64) -> i32 {
         1
     }
 }
-unsafe fn syn_compare_syntime(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: `syn_compare_syntime` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        compare_syntime_totals(
-            (*a.cast::<TimeEntry>()).total,
-            (*b.cast::<TimeEntry>()).total,
-        )
-    }
-}
-export!(reovim_syn_compare_syntime,syn_compare_syntime,(a:*const c_void,b:*const c_void)->i32);
 fn syntime_arg_name(index: i32) -> Option<&'static core::ffi::CStr> {
     match index {
         0 => Some(c"on"),
@@ -4241,7 +4159,7 @@ unsafe fn find_endpos(
             if (*end_end).line == (*start).line && (*end_end).col < (*start).col {
                 (*end_end).col = (*start).col;
             }
-            limit_pos(end_end, match_end);
+            clamp_pos(&mut *end_end, *match_end);
             if (*pat).match_id != (*pat).syn.id && (*pat).match_id != 0 {
                 *end_index = best_index;
                 *highlight_end = if i32::from((*pat).off_flags) & (1 << (5 + 7)) != 0 {
@@ -4253,7 +4171,7 @@ unsafe fn find_endpos(
                 if (*highlight_end).line == (*start).line && (*highlight_end).col < (*start).col {
                     (*highlight_end).col = (*start).col;
                 }
-                limit_pos(highlight_end, match_end);
+                clamp_pos(&mut *highlight_end, *match_end);
                 *match_end = *highlight_end;
             } else {
                 *end_index = 0;
@@ -5149,15 +5067,14 @@ unsafe fn syn_cmd_cluster(args: *mut c_void, _syncing: i32) {
                     syn_hf::error(5, rest);
                     break;
                 }
-                if id >= 0 {
-                    syn_combine_list(
+                if id >= 0 && !list.is_null() {
+                    syn_combine_list_slice(
                         ptr::addr_of_mut!((*cluster(window_block(), id)).list),
-                        &mut list,
+                        id_list_slice(list),
                         op,
                     );
-                } else {
-                    crate::allocation::xfree(list.cast());
                 }
+                crate::allocation::xfree(list.cast());
                 found = true;
             }
             if found {
@@ -6371,7 +6288,7 @@ unsafe fn syn_current_attr(
                             {
                                 hl_start.col = start;
                             }
-                            limit_pos_zero(&mut hl_end, &mut end);
+                            clamp_pos_zero(&mut hl_end, end);
                             (*syn_hf::runtime_state()).next_match_idx = idx;
                             (*syn_hf::runtime_state()).next_match_col = start;
                             (*syn_hf::runtime_state()).next_match_m_endpos = end;
