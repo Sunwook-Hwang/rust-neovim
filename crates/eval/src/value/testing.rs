@@ -295,76 +295,79 @@ pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
         crate::allocation::xfree(source.cast());
     }
 }
-/// # Safety
-/// Text has at least length readable bytes; multi-byte characters fit the Native buffer.
-pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, length: i32) {
-    // SAFETY: Caller guarantees `array` is initialized and `text` has `length` readable bytes.
-    unsafe {
-        if length > 1 {
-            let mut buffer = [0u8; 65];
-            ptr::copy(text, buffer.as_mut_ptr(), length as usize);
-            buffer[length as usize] = 0;
-            garray::reovim_ga_concat_len(array, buffer.as_ptr(), length as usize);
-            return;
-        }
-        let escaped = match *text {
-            8 => Some(c"\\b"),
-            27 => Some(c"\\e"),
-            12 => Some(c"\\f"),
-            10 => Some(c"\\n"),
-            9 => Some(c"\\t"),
-            13 => Some(c"\\r"),
-            b'\\' => Some(c"\\\\"),
-            _ => None,
-        };
-        if let Some(escaped) = escaped {
-            garray::reovim_ga_concat(array, escaped.as_ptr().cast());
-        } else if *text < b' ' || *text == 127 {
+/// Appends a single character (1-byte ASCII or multi-byte UTF-8 sequence) to `out`,
+/// escaping control characters and backslashes in Vim's `assert_*` diagnostic format.
+fn push_escaped_char(out: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.len() > 1 {
+        out.extend_from_slice(bytes);
+        return;
+    }
+    let Some(&b) = bytes.first() else {
+        return;
+    };
+    match b {
+        8 => out.extend_from_slice(b"\\b"),
+        27 => out.extend_from_slice(b"\\e"),
+        12 => out.extend_from_slice(b"\\f"),
+        10 => out.extend_from_slice(b"\\n"),
+        9 => out.extend_from_slice(b"\\t"),
+        13 => out.extend_from_slice(b"\\r"),
+        b'\\' => out.extend_from_slice(b"\\\\"),
+        b if b < b' ' || b == 127 => {
             const HEX: &[u8; 16] = b"0123456789abcdef";
-            let buffer = [
-                b'\\',
-                b'x',
-                HEX[(*text >> 4) as usize],
-                HEX[(*text & 15) as usize],
-            ];
-            garray::reovim_ga_concat_len(array, buffer.as_ptr(), 4);
-        } else {
-            garray::reovim_ga_append(array, *text);
+            out.extend_from_slice(&[b'\\', b'x', HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
         }
+        b => out.push(b),
     }
 }
-/// # Safety
-/// Text is NULL or a terminated Native byte string; no owned Rust state spans callbacks.
-pub(super) unsafe fn reovim_testing_shorten(array: *mut GArray, mut text: *const u8) {
-    // SAFETY: Caller guarantees `array` is initialized and `text` is NULL or NUL-terminated.
-    unsafe {
-        if text.is_null() {
-            garray::reovim_ga_concat(array, c"NULL".as_ptr().cast());
-            return;
+
+/// Formats `text` for `assert_*` diagnostics, escaping control characters and collapsing
+/// runs of more than 20 identical characters into `\[<char> occurs <N> times]`.
+fn format_shortened_text(text: Option<&[u8]>) -> Vec<u8> {
+    let Some(mut rest) = text else {
+        return b"NULL".to_vec();
+    };
+    let mut out = Vec::with_capacity(rest.len());
+    while !rest.is_empty() {
+        let char_len = match core::str::from_utf8(rest) {
+            Ok(s) => s.chars().next().map_or(1, char::len_utf8),
+            Err(e) => {
+                if e.valid_up_to() > 0 {
+                    rest[..e.valid_up_to()]
+                        .iter()
+                        .next()
+                        .and_then(|_| {
+                            core::str::from_utf8(&rest[..e.valid_up_to()])
+                                .ok()
+                                .and_then(|s| s.chars().next())
+                                .map(char::len_utf8)
+                        })
+                        .unwrap_or(1)
+                } else {
+                    1
+                }
+            }
+        };
+        let unit = &rest[..char_len];
+        let mut repeats = 1usize;
+        let mut next = &rest[char_len..];
+        while next.starts_with(unit) {
+            repeats += 1;
+            next = &next[char_len..];
         }
-        while *text != 0 {
-            let mut repeats = 1i32;
-            let mut next = text;
-            let character = crate::text_unicode::reovim_text_char_adv(&mut next);
-            let length = next.offset_from(text) as i32;
-            while *next != 0 && character == crate::utf8::reovim_utf_ptr2char(next) {
-                repeats = repeats.wrapping_add(1);
-                next = next.add(length as usize);
-            }
-            if repeats > 20 {
-                garray::reovim_ga_concat(array, c"\\[".as_ptr().cast());
-                reovim_testing_escape(array, text, length);
-                garray::reovim_ga_concat(array, c" occurs ".as_ptr().cast());
-                let count_text = format!("{repeats}");
-                garray::reovim_ga_concat_len(array, count_text.as_ptr(), count_text.len());
-                garray::reovim_ga_concat(array, c" times]".as_ptr().cast());
-                text = next;
-            } else {
-                reovim_testing_escape(array, text, length);
-                text = text.add(length as usize);
-            }
+        if repeats > 20 {
+            out.extend_from_slice(b"\\[");
+            push_escaped_char(&mut out, unit);
+            out.extend_from_slice(b" occurs ");
+            out.extend_from_slice(repeats.to_string().as_bytes());
+            out.extend_from_slice(b" times]");
+            rest = next;
+        } else {
+            push_escaped_char(&mut out, unit);
+            rest = &rest[char_len..];
         }
     }
+    out
 }
 /// # Safety
 /// Optional message and compared values follow Native assertion tag/ownership rules.
@@ -459,13 +462,20 @@ pub(super) unsafe fn reovim_testing_fill(
                 }
             }
             let text = retired::encode_tv2string(expected, ptr::null_mut());
-            reovim_testing_shorten(array, text);
+            let shortened = format_shortened_text(
+                (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes()),
+            );
+            garray::reovim_ga_concat_len(array, shortened.as_ptr(), shortened.len());
             crate::allocation::xfree(text.cast());
         } else {
             if kind == 4 {
                 garray::reovim_ga_concat(array, c"'".as_ptr().cast());
             }
-            reovim_testing_shorten(array, expected_text);
+            let shortened = format_shortened_text(
+                (!expected_text.is_null())
+                    .then(|| core::ffi::CStr::from_ptr(expected_text.cast()).to_bytes()),
+            );
+            garray::reovim_ga_concat_len(array, shortened.as_ptr(), shortened.len());
             if kind == 4 {
                 garray::reovim_ga_concat(array, c"'".as_ptr().cast());
             }
@@ -482,7 +492,10 @@ pub(super) unsafe fn reovim_testing_fill(
                 .cast(),
             );
             let text = retired::encode_tv2string(actual, ptr::null_mut());
-            reovim_testing_shorten(array, text);
+            let shortened = format_shortened_text(
+                (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes()),
+            );
+            garray::reovim_ga_concat_len(array, shortened.as_ptr(), shortened.len());
             crate::allocation::xfree(text.cast());
             if omitted != 0 {
                 let suffix = if omitted == 1 { "" } else { "s" };
@@ -826,5 +839,58 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         if wrong != 0 {
             retired::emsg(wrong_argument_msg(wrong).as_ptr().cast());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_shortened_text, push_escaped_char};
+
+    #[test]
+    fn push_escaped_char_formats_controls_and_utf8() {
+        let mut out = Vec::new();
+        for ch in [
+            b"\x08".as_slice(),
+            b"\x1b",
+            b"\x0c",
+            b"\n",
+            b"\t",
+            b"\r",
+            b"\\",
+            b"\x01",
+            b"\x7f",
+            b"A",
+            "한".as_bytes(),
+        ] {
+            push_escaped_char(&mut out, ch);
+        }
+        assert_eq!(out, "\\b\\e\\f\\n\\t\\r\\\\\\x01\\x7fA한".as_bytes());
+    }
+
+    #[test]
+    fn format_shortened_text_handles_null_escapes_and_repeats() {
+        assert_eq!(format_shortened_text(None), b"NULL");
+        assert_eq!(format_shortened_text(Some(b"a\nb\tc")), b"a\\nb\\tc");
+
+        let twenty = vec![b'x'; 20];
+        assert_eq!(format_shortened_text(Some(&twenty)), twenty);
+
+        let twenty_one = vec![b'x'; 21];
+        assert_eq!(
+            format_shortened_text(Some(&twenty_one)),
+            b"\\[x occurs 21 times]"
+        );
+
+        let repeated_tabs = vec![b'\t'; 25];
+        assert_eq!(
+            format_shortened_text(Some(&repeated_tabs)),
+            b"\\[\\t occurs 25 times]"
+        );
+
+        let repeated_utf8 = "한".repeat(22);
+        assert_eq!(
+            format_shortened_text(Some(repeated_utf8.as_bytes())),
+            "\\[한 occurs 22 times]".as_bytes()
+        );
     }
 }
