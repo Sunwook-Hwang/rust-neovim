@@ -1173,30 +1173,6 @@ export!(reovim_win_text_height,(w:*mut c_void,start:i32,start_col:i64,end:*mut i
     *end=current;*end_col=last_col;if !fill_out.is_null() {*fill_out=total_fill;}total_fill+total_height
 });
 
-/// # Safety
-/// Output is writable for capacity usize values or null for a size query.
-pub unsafe extern "C" fn reovim_plines_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<Context>(),
-        core::mem::align_of::<Context>(),
-        core::mem::offset_of!(Context, window),
-        core::mem::offset_of!(Context, line),
-        core::mem::offset_of!(Context, tabstop),
-        core::mem::offset_of!(Context, indent_width),
-        core::mem::offset_of!(Context, virtual_row),
-        core::mem::offset_of!(Context, left_width),
-        core::mem::offset_of!(Context, right_width),
-        core::mem::offset_of!(Context, maximum_head),
-        core::mem::offset_of!(Context, iterator),
-    ];
-    if !out.is_null() && capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
-
 pub mod retired;
 
 #[cfg(test)]

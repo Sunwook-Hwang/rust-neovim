@@ -377,11 +377,6 @@ macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
 pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
-/// # Safety
-/// Returns a static NUL-terminated command name or null.
-pub unsafe extern "C" fn reovim_qf_intake_name(cmd: i32, group: usize) -> *mut u8 {
-    name(cmd, group)
-}
 export!(reovim_qf_intake_file,file,(e:*mut Exarg)->());
 export!(reovim_qf_intake_buffer_args,buffer_args,(e:*mut Exarg,out:*mut *mut c_void,first:*mut i32,last:*mut i32)->i32);
 export!(reovim_qf_intake_buffer,buffer,(e:*mut Exarg)->());

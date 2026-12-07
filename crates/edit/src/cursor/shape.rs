@@ -352,30 +352,4 @@ shape!(reovim_cursor_get_mode_idx,()->i32,_h,{
  }else if *finish_operator_ptr(){7}else if *visual_ptr(){if **selection_ptr()==b'e'{8}else{1}}else{0}
 });
 
-/// # Safety
-/// `out` points to `capacity` writable size values.
-pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<Entry>(),
-        core::mem::align_of::<Entry>(),
-        core::mem::offset_of!(Entry, full_name),
-        core::mem::offset_of!(Entry, shape),
-        core::mem::offset_of!(Entry, mouse_shape),
-        core::mem::offset_of!(Entry, percentage),
-        core::mem::offset_of!(Entry, blinkwait),
-        core::mem::offset_of!(Entry, blinkon),
-        core::mem::offset_of!(Entry, blinkoff),
-        core::mem::offset_of!(Entry, id),
-        core::mem::offset_of!(Entry, language_id),
-        core::mem::offset_of!(Entry, name),
-        core::mem::offset_of!(Entry, used_for),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}
-
 pub use reovim_parse_shape_opt as parse_shape_opt;

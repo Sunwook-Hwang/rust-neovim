@@ -291,10 +291,6 @@ fn format_errorfile_candidate(
     pos
 }
 
-pub unsafe extern "C" fn reovim_qf_make_name(cmd: i32) -> *mut u8 {
-    name(cmd)
-}
-
 #[cfg(test)]
 mod make_format_tests {
     use super::format_quoted_command;

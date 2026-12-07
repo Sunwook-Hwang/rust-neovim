@@ -4017,30 +4017,6 @@ export!(reovim_ins_compl_get_exp,(initial:*mut crate::value::mbyte::Position)->i
     }count
 });
 
-/// Sort initialized filename indices without crossing the native comparator bridge.
-///
-/// # Safety
-/// `indices` contains `length` initialized entries in independent writable storage.
-/// Each entry is nonnegative and indexes an initialized score in `scores`.
-pub unsafe extern "C" fn reovim_sort_filename_indices(
-    indices: *mut i32,
-    length: usize,
-    scores: *const i32,
-) {
-    if length < 2 {
-        return;
-    }
-    // SAFETY: Caller guarantees `indices` has `length` entries indexing valid `scores`.
-    unsafe {
-        let slice = core::slice::from_raw_parts_mut(indices, length);
-        slice.sort_unstable_by(|&a, &b| {
-            let sa = *scores.add(a as usize);
-            let sb = *scores.add(b as usize);
-            sb.cmp(&sa).then_with(|| a.cmp(&b))
-        });
-    }
-}
-
 export!(reovim_compare_scores,(left:*const c_void,right:*const c_void)->i32,{
     let a= *left.cast::<i32>();let b= *right.cast::<i32>();let score_a= *(*host::fuzzy_scores()).add(a as usize);let score_b= *(*host::fuzzy_scores()).add(b as usize);
     if score_a==score_b {if a==b {0} else if a<b {-1} else {1}} else if score_a>score_b {-1} else {1}

@@ -692,26 +692,6 @@ unsafe fn sort_strings<const FUNCTIONS: bool>(matches: *mut StringMatch, count: 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_str_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        string_order::<false>(&*left.cast::<StringMatch>(), &*right.cast::<StringMatch>()) as i32
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_func_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        string_order::<true>(&*left.cast::<StringMatch>(), &*right.cast::<StringMatch>()) as i32
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_fuzzy_match_str_sort(matches: *mut StringMatch, count: i32) {
     unsafe {
         sort_strings::<false>(matches, count);

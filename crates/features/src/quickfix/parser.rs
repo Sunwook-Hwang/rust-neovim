@@ -461,10 +461,6 @@ export!(reovim_qf_efm_scanf,scanf,(input:*mut *const u8,base:*const u8,len:i32,o
 export!(reovim_qf_efm_prefix,prefix,(input:*const u8,info:*mut Format)->*const u8);
 export!(reovim_qf_efm_compile,compile_pattern,(input:*const u8,len:i32,info:*mut Format,out:*mut u8)->i32);
 export!(reovim_qf_efm_free,free_formats,(slot:*mut *mut Format)->());
-pub unsafe extern "C" fn reovim_qf_efm_buffer_size(input: *const u8) -> usize {
-    // SAFETY: `input` is a NUL-terminated errorformat string.
-    unsafe { buffer_size(core::ffi::CStr::from_ptr(input.cast()).to_bytes()) }
-}
 /// # Safety
 /// Input is terminated;the returned byte length must fit the Native int contract.
 pub use self::part_length as reovim_qf_efm_part_length;

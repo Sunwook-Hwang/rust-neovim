@@ -149,28 +149,6 @@ pub(crate) fn format_uc_modifiers(
 }
 
 /// # Safety
-/// Output is NULL or a writable NUL string with sufficient capacity; text and flag are valid.
-pub unsafe extern "C" fn reovim_add_cmd_modifier(
-    output: *mut u8,
-    text: *const u8,
-    multiple: *mut bool,
-) -> usize {
-    // SAFETY: Caller passes valid `text` and `multiple` pointers, and either NULL or a writable
-    // NUL-terminated `output` buffer with sufficient capacity.
-    unsafe {
-        let slice = bytes(text);
-        let mut out = Vec::with_capacity(slice.len() + 1);
-        append_modifier(&mut out, slice, &mut *multiple);
-        if !output.is_null() {
-            let pos = bytes(output).len();
-            ptr::copy_nonoverlapping(out.as_ptr(), output.add(pos), out.len());
-            *output.add(pos + out.len()) = 0;
-        }
-        out.len()
-    }
-}
-
-/// # Safety
 /// Output is NULL or a writable NUL string with sufficient capacity; state and flag are valid.
 pub unsafe extern "C" fn reovim_add_win_cmd_modifiers(
     output: *mut u8,

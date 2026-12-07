@@ -49,11 +49,6 @@ pub extern "C" fn reovim_profile_self(own: u64, total: u64, children: u64) -> u6
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_get_wait(wait: *const u64) -> u64 {
-    unsafe { *wait }
-}
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
     unsafe {
         *wait = time;
