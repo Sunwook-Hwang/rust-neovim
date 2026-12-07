@@ -444,9 +444,7 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) -> bool =
         crate::upcall_exports_l2::reovim_upcall_l2_pat_regexec_file;
     let _: unsafe extern "C-unwind" fn(*mut c_void) =
-        reovim_storage::upcalls::reovim_upcall_l2_pat_regfree;
-    let _: unsafe extern "C-unwind" fn(*mut c_void) =
-        crate::upcall_exports_l2::reovim_upcall_l2_pat_regfree;
+        reovim_storage::upcalls::reovim_upcall_l3_regex_free_program;
     // PR A4k (`paths` core 9 modules)
     let _: unsafe extern "C-unwind" fn(*const u8, *mut *mut u8, bool) -> bool =
         reovim_storage::upcalls::reovim_upcall_l2_path_os_can_exe;
@@ -867,10 +865,8 @@ const _: () = {
         let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> bool =
             crate::upcall_exports_l3::reovim_upcall_l3_same_file_nonunix;
     }
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut c_void) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_autocmd_spellfilemissing;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut c_void) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_autocmd_spellfilemissing;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool =
+        reovim_text::upcalls::reovim_upcall_ev_ac_apply_autocmds;
     let _: unsafe extern "C-unwind" fn() -> i32 =
         reovim_text::upcalls::reovim_upcall_l3_starting_val;
     let _: unsafe extern "C-unwind" fn() -> i32 =

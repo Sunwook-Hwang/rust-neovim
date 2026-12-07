@@ -374,15 +374,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regexec_file(
     }
 }
 
-/// Frees a compiled file pattern regex for `reovim-storage::fileio_patterns`.
-#[unsafe(export_name = "reovim_upcall_l2_pat_regfree")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regfree(prog: *mut c_void) {
-    // SAFETY: Caller passes a compiled `Prog` allocated by `reovim_upcall_l2_pat_regcomp`.
-    unsafe {
-        crate::options::host::completion_free_regex(prog.cast());
-    }
-}
-
 /// Checks if `name` is executable for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_can_exe")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_can_exe(

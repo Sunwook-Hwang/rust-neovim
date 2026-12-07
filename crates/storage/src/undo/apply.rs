@@ -260,7 +260,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         if (*cursor()).line <= (*state(current())).count {
             if (*header).cursor.line == (*cursor()).line {
                 (*cursor()).col = (*header).cursor.col;
-                if crate::upcalls::reovim_upcall_l2_undo_virtual_active(*retired::curwin_ptr())
+                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(*retired::curwin_ptr())
                     && (*header).cursor_column >= 0
                 {
                     crate::upcalls::reovim_upcall_l5c_coladvance(

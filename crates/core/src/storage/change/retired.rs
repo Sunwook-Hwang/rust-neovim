@@ -3,7 +3,7 @@
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
 use super::{leader, notify, open, views};
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem};
 use reovim_base::typed_refs::BufferRef;
 
 pub(super) use crate::message::{
@@ -23,7 +23,6 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthi
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, mb_prevptr};
 
 // Values of the C enums/macros the ported callbacks used.
-pub(super) const EVENT_FILECHANGEDRO: i32 = 51;
 pub(super) const HLF_W: i32 = 26;
 pub(super) const VV_WARNINGMSG: i32 = 4;
 pub(super) const K_MT_META_INLINE: usize = 0;
@@ -63,18 +62,6 @@ pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
         let tree = buf_ref.as_ptr().cast::<u8>().add(views::B_MARKTREE);
         let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
         *meta.add(marktree_meta_slot(kind))
-    }
-}
-pub(super) unsafe extern "C-unwind" fn readonly_event(buffer: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T*` on the main thread.
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            EVENT_FILECHANGEDRO,
-            ptr::null(),
-            ptr::null(),
-            false,
-            buffer,
-        );
     }
 }
 pub(super) unsafe extern "C-unwind" fn readonly_warning() {
@@ -221,12 +208,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_invalid_count(count: i32) {
         // SAFETY: L2 upcall reporting invalid byte delete count on the main thread.
         unsafe { invalid_count(count) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_event")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_event(buf: *mut c_void) {
-        // SAFETY: L2 upcall firing `FileChangedRO` for live `buf_T*`.
-        unsafe { readonly_event(buf) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_warning")]

@@ -802,26 +802,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
 }
 
 /// # Safety
-/// Dispatches `EVENT_SPELLFILEMISSING` autocmd for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_autocmd_spellfilemissing")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_autocmd_spellfilemissing(
-    lang: *mut u8,
-    fname: *mut u8,
-    buf: *mut c_void,
-) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `lang`, `fname`, and live `buf`.
-    unsafe {
-        crate::autocmd::dispatch::reovim_autocmd_apply(
-            crate::spell::retired::EVENT_SPELLFILEMISSING,
-            lang,
-            fname,
-            false,
-            buf,
-        )
-    }
-}
-
-/// # Safety
 /// Reads `*starting_ptr()` for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_starting_val")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_starting_val() -> i32 {

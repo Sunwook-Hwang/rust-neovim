@@ -168,7 +168,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         }
         reovim_xfree(current.cast());
         reovim_ga_clear_strings(&mut dirs);
-        crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
+        crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
         if sort {
             reovim_ga_remove_duplicate_strings(gap);
         }

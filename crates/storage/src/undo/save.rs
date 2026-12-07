@@ -137,7 +137,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).bottom_entry = ptr::null_mut();
             (*header).cursor = *cursor();
             (*header).cursor_column =
-                if crate::upcalls::reovim_upcall_l2_undo_virtual_active(*retired::curwin_ptr())
+                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(*retired::curwin_ptr())
                     && (*cursor()).extra > 0
                 {
                     crate::upcalls::reovim_upcall_l5c_getviscol()

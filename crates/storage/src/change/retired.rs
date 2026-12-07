@@ -8,6 +8,7 @@ use reovim_base::{
 };
 
 pub(super) use crate::upcalls::{
+    reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
     reovim_upcall_feat_fold_find_wl_entry as find_wl_entry,
     reovim_upcall_feat_fold_has_any_folding as has_folding,
     reovim_upcall_feat_fold_has_folding_win as fold, reovim_upcall_feat_fold_update as foldUpdate,
@@ -17,16 +18,13 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_mb_prevptr as mb_prevptr, reovim_upcall_l2_chg_msg_clr_eos as msg_clr_eos,
     reovim_upcall_l2_chg_msg_delay as msg_delay,
     reovim_upcall_l2_chg_open_lisp_indent as open_lisp_indent,
-    reovim_upcall_l2_chg_readonly_event as readonly_event,
     reovim_upcall_l2_chg_readonly_warning as readonly_warning,
     reovim_upcall_l2_chg_update_changes as update_changes,
     reovim_upcall_l2_chg_wait_return as wait_return,
     reovim_upcall_l2_chg_window_redraw_line as window_redraw_line,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
     reovim_upcall_l2_undo_global_ptr as undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
-    reovim_upcall_l2_undo_msg_start as msg_start,
-    reovim_upcall_l2_undo_virtual_active as virtual_active,
-    reovim_upcall_l2s_buffer_type as buffer_type,
+    reovim_upcall_l2_undo_msg_start as msg_start, reovim_upcall_l2s_buffer_type as buffer_type,
     reovim_upcall_l2s_storage_open_file as storage_open_file,
     reovim_upcall_l2s_storage_set_flags as storage_set_flags,
     reovim_upcall_l3_check_linecomment as check_linecomment,
@@ -68,6 +66,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l5i_edit_prompt_text as prompt_text,
     reovim_upcall_l5i_edit_replace_push as replace_push,
     reovim_upcall_l5i_edit_replace_push_nul as replace_push_nul,
+    reovim_upcall_l5i_st_virtual_active as virtual_active,
     reovim_upcall_l6s_redraw_buf_status_later as redraw_buf_status_later,
     reovim_upcall_l6s_redraw_later as redraw_later,
     reovim_upcall_l6s_set_must_redraw as set_must_redraw, reovim_upcall_l6s_showmode as showmode,

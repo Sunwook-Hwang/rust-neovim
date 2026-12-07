@@ -1,6 +1,6 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
-    reovim_upcall_l2_pat_regexec_file, reovim_upcall_l2_pat_regfree, reovim_upcall_l3_emsg,
+    reovim_upcall_l2_pat_regexec_file, reovim_upcall_l3_emsg, reovim_upcall_l3_regex_free_program,
     reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
 };
 use core::{ffi::c_void, ptr, slice};
@@ -207,7 +207,7 @@ pub unsafe fn matches(
                 reovim_upcall_l2_pat_regexec_file(p, tail)
             };
         if prog.is_null() {
-            reovim_upcall_l2_pat_regfree(p);
+            reovim_upcall_l3_regex_free_program(p);
         } else {
             *prog = p;
         }
@@ -323,7 +323,7 @@ unsafe fn free_progs(progs: Vec<(*mut c_void, i32)>) {
     for (prog, _) in progs {
         if !prog.is_null() {
             // SAFETY: `prog` was compiled by `compile_list` and is no longer referenced.
-            unsafe { reovim_upcall_l2_pat_regfree(prog) };
+            unsafe { reovim_upcall_l3_regex_free_program(prog) };
         }
     }
 }

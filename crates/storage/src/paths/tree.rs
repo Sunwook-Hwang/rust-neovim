@@ -446,7 +446,7 @@ impl Expansion {
             }
             reovim_xfree(buf.cast());
             if !prog.is_null() {
-                crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
+                crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
             }
             let count = ((*self.gap).len - before) as usize;
             if count > 0

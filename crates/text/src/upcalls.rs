@@ -146,9 +146,11 @@ unsafe extern "C-unwind" {
         cb: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
         cookie: *mut c_void,
     ) -> i32;
-    pub fn reovim_upcall_l3_autocmd_spellfilemissing(
+    pub fn reovim_upcall_ev_ac_apply_autocmds(
+        event: i32,
         lang: *mut u8,
         fname: *mut u8,
+        force: bool,
         buf: *mut c_void,
     ) -> bool;
     pub fn reovim_upcall_l3_starting_val() -> i32;

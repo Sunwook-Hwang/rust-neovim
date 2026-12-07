@@ -74,11 +74,12 @@ pub(super) use crate::filesystem_descriptors::{
     reovim_os_fopen as os_fopen, reovim_os_open as os_open,
 };
 pub(super) use crate::upcalls::{
+    reovim_upcall_ev_ac_block_autocmds as block_autocmds,
+    reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,
     reovim_upcall_feat_cmp_text_locked as text_locked,
     reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg,
     reovim_upcall_feat_fold_open_cursor as foldOpenCursor,
     reovim_upcall_l2_mf_os_fsync as os_fsync, reovim_upcall_l2_mf_read_eintr as read_eintr,
-    reovim_upcall_l2_undo_block_autocmds as block_autocmds,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
     reovim_upcall_l2_undo_messaging as messaging, reovim_upcall_l2_undo_msg_end as msg_end,
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
@@ -98,7 +99,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_native_summary as reovim_undo_native_summary,
     reovim_upcall_l2_undo_native_time_error as reovim_undo_native_time_error,
     reovim_upcall_l2_undo_os_getperm as os_getperm, reovim_upcall_l2_undo_os_setperm as os_setperm,
-    reovim_upcall_l2_undo_unblock_autocmds as unblock_autocmds,
     reovim_upcall_l2_undo_update_tick as update_tick,
     reovim_upcall_l2_undo_update_unload as update_unload,
     reovim_upcall_l2s_buffer_empty as buffer_empty, reovim_upcall_l2s_buffer_type as buffer_type,

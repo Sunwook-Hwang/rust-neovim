@@ -129,7 +129,7 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
     pub fn reovim_upcall_l2_pat_regexec_file(prog: *mut c_void, line: *mut u8) -> bool;
-    pub fn reovim_upcall_l2_pat_regfree(prog: *mut c_void);
+    pub fn reovim_upcall_l3_regex_free_program(prog: *mut c_void);
     // PR A4k (`paths` core 9 modules)
     pub fn reovim_upcall_l4e_globpath(
         a: *mut u8,
@@ -228,11 +228,11 @@ unsafe extern "C-unwind" {
         new_col: i32,
         undo: i32,
     );
-    pub fn reovim_upcall_l2_undo_virtual_active(wp: *mut c_void) -> bool;
+    pub fn reovim_upcall_l5i_st_virtual_active(wp: *mut c_void) -> bool;
     pub fn reovim_upcall_l5e_m_setpcmark();
     pub fn reovim_upcall_l2_undo_concat_fnames(f1: *const u8, f2: *const u8, sep: bool) -> *mut u8;
-    pub fn reovim_upcall_l2_undo_block_autocmds();
-    pub fn reovim_upcall_l2_undo_unblock_autocmds();
+    pub fn reovim_upcall_ev_ac_block_autocmds();
+    pub fn reovim_upcall_ev_ac_unblock_autocmds();
     pub fn reovim_upcall_feat_fold_open_cursor();
     pub fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_undo_os_setperm(name: *const u8, perm: i32) -> i32;
@@ -379,7 +379,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);
     pub fn reovim_upcall_l2_chg_wait_return(redraw: i32);
     pub fn reovim_upcall_l2_chg_invalid_count(count: i32);
-    pub fn reovim_upcall_l2_chg_readonly_event(buf: *mut c_void);
+    pub fn reovim_upcall_ev_ac_apply_autocmds(
+        event: i32,
+        fname: *mut u8,
+        fname_io: *mut u8,
+        force: bool,
+        buf: *mut c_void,
+    ) -> bool;
     pub fn reovim_upcall_l2_chg_readonly_warning();
     pub fn reovim_upcall_l6u_active() -> usize;
     pub fn reovim_upcall_l6u_has(ext: i32) -> bool;

@@ -14,7 +14,13 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             && buf_ref.read(buf::READONLY) != 0
         {
             *buf_ref.field(buf::READ_LOCK) += 1;
-            retired::readonly_event(buffer);
+            retired::apply_autocmds(
+                51,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                false,
+                buffer,
+            );
             *buf_ref.field(buf::READ_LOCK) -= 1;
             if buf_ref.read(buf::READONLY) == 0 {
                 return;

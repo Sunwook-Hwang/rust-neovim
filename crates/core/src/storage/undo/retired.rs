@@ -39,7 +39,6 @@ pub use crate::message::{
 };
 
 use crate::allocation::xfree;
-pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
 use crate::filesystem::attributes::{
     reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
     reovim_os_set_acl as os_set_acl,
@@ -677,12 +676,6 @@ mod l2_upcall_exports {
         }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_virtual_active")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_virtual_active(wp: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid window pointer.
-        unsafe { crate::value::window::eval_retired::reovim_window_virtual_active(wp) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_concat_fnames")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_concat_fnames(
         f1: *const u8,
@@ -691,18 +684,6 @@ mod l2_upcall_exports {
     ) -> *mut u8 {
         // SAFETY: Caller passes valid NUL-terminated path strings.
         unsafe { crate::storage::memline::native::concat_fnames(f1, f2, sep) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_block_autocmds")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_block_autocmds() {
-        // SAFETY: Delegates to `block_autocmds`.
-        unsafe { block_autocmds() }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_unblock_autocmds")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_unblock_autocmds() {
-        // SAFETY: Delegates to `unblock_autocmds`.
-        unsafe { unblock_autocmds() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_os_getperm")]

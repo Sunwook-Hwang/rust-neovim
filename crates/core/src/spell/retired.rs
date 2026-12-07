@@ -154,7 +154,6 @@ pub const HLF_SPB: i32 = 37;
 pub const HLF_SPC: i32 = 38;
 pub const HLF_SPR: i32 = 39;
 pub const HLF_SPL: i32 = 40;
-pub(crate) const EVENT_SPELLFILEMISSING: i32 = 106;
 const OPT_SPELLFILE: i32 = 285;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;

@@ -8,7 +8,7 @@ use crate::{
     spell_file_read,
     spell_models::{Language, Slang},
     upcalls::{
-        reovim_upcall_l3_autocmd_spellfilemissing as autocmd_spellfilemissing,
+        reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
         reovim_upcall_l3_bufref_init as bufref_init, reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
@@ -186,9 +186,11 @@ unsafe fn load(lang: *mut u8) {
                 if result == 0
                     && state.sl_lang[0] != 0
                     && round == 1
-                    && autocmd_spellfilemissing(
+                    && apply_autocmds(
+                        106,
                         lang,
                         *field(current_buffer(), OFF_B_FNAME),
+                        false,
                         current_buffer(),
                     )
                 {

@@ -853,7 +853,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
             } else {
                 let directory_length = super::host::title_path_tail(filename).offset_from(filename) as usize;
                 debug_assert!(directory_length < crate::value::window::PATH_SIZE);
-                let mut temporary = Vec::<u8>::with_capacity(crate::value::window::PATH_SIZE);
+                let mut temporary = vec![0u8; crate::value::window::PATH_SIZE];
                 let temporary_name = temporary.as_mut_ptr();
                 ptr::copy_nonoverlapping(filename, temporary_name, directory_length);
                 *temporary_name.add(directory_length) = 0;
