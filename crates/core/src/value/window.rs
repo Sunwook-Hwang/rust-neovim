@@ -2571,6 +2571,11 @@ pub mod host {
     }
 
     #[inline]
+    pub fn prevwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+        live_global(prev_win())
+    }
+
+    #[inline]
     pub fn firstbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
         live_global(first_buffer())
     }

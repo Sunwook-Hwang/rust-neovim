@@ -73,17 +73,14 @@ control!(reovim_only_one_window,()->bool,{
  }
  count<=1
 });
-/// # Safety
-/// Host references live command-line state and windows.
-pub unsafe extern "C" fn reovim_prevwin_curwin() -> *mut c_void {
-    unsafe {
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_is_in_cmdwin()
-            && !(*super::host::prev_win()).is_null()
-        {
-            *super::host::prev_win()
-        } else {
-            *super::host::current_win()
-        }
+pub extern "C" fn reovim_prevwin_curwin() -> *mut c_void {
+    if reovim_base::editor_globals::cmdwin_type() != 0
+        && let Some(prev) = super::host::prevwin_live()
+    {
+        prev.as_ptr()
+    } else {
+        super::host::curwin_live()
+            .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
     }
 }
 control!(reovim_win_default_scroll,(window:*mut c_void)->i64,{default_scroll(window)});
