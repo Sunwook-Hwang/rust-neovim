@@ -218,38 +218,23 @@ fn win_id2wp(id: i32) -> *mut c_void {
 pub fn reovim_win_id2wp(id: i32) -> *mut c_void {
     win_id2wp(id)
 }
-unsafe fn win_id2win(args: *mut Value) -> i32 {
-    // SAFETY: Caller passes a valid `typval_T` argument on the main thread.
-    unsafe {
-        let id = number(args) as i32;
-        let mut n = 1;
-        let Some(tab) = host::curtab_live() else {
-            return 0;
-        };
-        let mut cur = first_win_live(tab);
-        while let Some(win) = cur {
-            let visible = win_has_winnr_live(win, tab);
-            if win.handle() == id {
-                return if visible { n } else { 0 };
-            }
-            n += i32::from(visible);
-            cur = win.next();
+/// Pure Safe Rust lookup of the 1-based window number for `id` in the current tabpage.
+fn win_id2win_live(id: i32) -> i32 {
+    let mut n = 1;
+    let Some(tab) = host::curtab_live() else {
+        return 0;
+    };
+    let mut cur = first_win_live(tab);
+    while let Some(win) = cur {
+        let visible = win_has_winnr_live(win, tab);
+        if win.handle() == id {
+            return if visible { n } else { 0 };
         }
-        0
+        n += i32::from(visible);
+        cur = win.next();
     }
+    0
 }
-export!(reovim_win_id2win,win_id2win,(args:*mut Value)->i32);
-unsafe fn win_id2tabwin(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let id = number(args) as i32;
-        let (tab, win) = win_get_tabwin_live(id);
-        let l = reovim_tv_list_alloc_ret(ret, 2);
-        reovim_tv_list_append_number(l, i64::from(tab));
-        reovim_tv_list_append_number(l, i64::from(win));
-    }
-}
-export!(reovim_win_id2tabwin,win_id2tabwin,(args:*mut Value,ret:*mut Value)->());
 unsafe fn win_findbuf(args: *mut Value, list: *mut List) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -684,12 +669,17 @@ unsafe fn f_win_getid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
 export!(reovim_f_win_getid,f_win_getid,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_id2win(a: *mut Value, r: *mut Value, _d: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { (*r).data.number = i64::from(win_id2win(a)) }
+    unsafe { (*r).data.number = i64::from(win_id2win_live(number(a) as i32)) }
 }
 export!(reovim_f_win_id2win,f_win_id2win,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_id2tabwin(a: *mut Value, r: *mut Value, _d: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { win_id2tabwin(a, r) }
+    unsafe {
+        let (tab, win) = win_get_tabwin_live(number(a) as i32);
+        let l = reovim_tv_list_alloc_ret(r, 2);
+        reovim_tv_list_append_number(l, i64::from(tab));
+        reovim_tv_list_append_number(l, i64::from(win));
+    }
 }
 export!(reovim_f_win_id2tabwin,f_win_id2tabwin,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_gotoid(a: *mut Value, r: *mut Value, _d: *mut c_void) {
@@ -1367,12 +1357,6 @@ pub(super) fn frame2win_live(
         fr = fr.child()?;
     }
 }
-unsafe fn frame2win(fr: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
-    unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }
-        .and_then(frame2win_live)
-        .map_or(ptr::null_mut(), |wp| wp.as_ptr())
-}
 /// Pure Safe Rust recursive search for `target` inside a live frame subtree.
 fn frame_has_win_live(fr: reovim_base::typed_refs::LiveFrame<'_>, target: WindowRef) -> bool {
     if fr.is_leaf() {
@@ -1428,13 +1412,6 @@ fn fixed_frame_live<const HEIGHT: bool>(fr: reovim_base::typed_refs::LiveFrame<'
     !any
 }
 
-unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
-    let Some(live_fr) = (unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }) else {
-        return false;
-    };
-    fixed_frame_live::<HEIGHT>(live_fr)
-}
 /// Pure Safe Rust sync of a leaf window's enclosing frame width to `w_width + w_vsep`.
 pub(super) fn frame_fix_width_live(wp: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
     use reovim_base::typed_refs::{FrameTag, win};
@@ -1796,7 +1773,7 @@ pub(super) fn frame_check_dimension_live(
 }
 pub(super) fn frame_minimum_live<const HEIGHT: bool>(
     fr: reovim_base::typed_refs::LiveFrame<'_>,
-    next: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    next: Option<WindowRef>,
 ) -> i32 {
     if let Some(wp) = fr.win() {
         let min = if HEIGHT {
@@ -1814,8 +1791,9 @@ pub(super) fn frame_minimum_live<const HEIGHT: bool>(
         } else {
             wp.vsep()
         };
-        let mut value = (if Some(wp) == next { wanted } else { min }) as i32 + extra;
-        if Some(wp) != next && Some(wp) == host::curwin_live() && next.is_none() && min == 0 {
+        let is_next = Some(wp.raw()) == next;
+        let mut value = (if is_next { wanted } else { min }) as i32 + extra;
+        if !is_next && Some(wp) == host::curwin_live() && next.is_none() && min == 0 {
             value += 1;
         }
         return value;
@@ -1829,19 +1807,6 @@ pub(super) fn frame_minimum_live<const HEIGHT: bool>(
         child = cur.next();
     }
     value
-}
-unsafe fn frame_minimum<const HEIGHT: bool>(fr: *mut c_void, next: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `fr` (and non-null `next`) are live on the editor main thread.
-    let Some(live_fr) = (unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }) else {
-        return 0;
-    };
-    let live_next = if next.is_null() {
-        None
-    } else {
-        // SAFETY: Caller guarantees non-null `next` is a live `win_T`.
-        unsafe { reovim_base::typed_refs::LiveWindow::from_raw(next) }
-    };
-    frame_minimum_live::<HEIGHT>(live_fr, live_next)
 }
 unsafe fn win_new_height(wp: *mut c_void, height: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1905,7 +1870,9 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
         } else {
             let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
-                while fixed_frame::<false>(child) {
+                while reovim_base::typed_refs::LiveFrame::from_raw(child)
+                    .is_some_and(fixed_frame_live::<false>)
+                {
                     child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
@@ -1917,7 +1884,9 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
                     child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
-                    while fixed_frame::<false>(child) {
+                    while reovim_base::typed_refs::LiveFrame::from_raw(child)
+                        .is_some_and(fixed_frame_live::<false>)
+                    {
                         child = load(child, FRAME_PREV)
                     }
                 }
@@ -1925,7 +1894,8 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
             let mut extra = width - load::<i32>(fr, crate::value::window::FRAME_WIDTH);
             if extra < 0 {
                 while !child.is_null() {
-                    let minimum = frame_minimum::<false>(child, ptr::null_mut());
+                    let minimum = reovim_base::typed_refs::LiveFrame::from_raw(child)
+                        .map_or(0, |f| frame_minimum_live::<false>(f, None));
                     let old = load::<i32>(child, crate::value::window::FRAME_WIDTH);
                     if old + extra < minimum {
                         extra += old - minimum;
@@ -1943,7 +1913,11 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
                                 FRAME_PREV
                             },
                         );
-                        if !fixed || child.is_null() || !fixed_frame::<false>(child) {
+                        if !fixed
+                            || child.is_null()
+                            || !reovim_base::typed_refs::LiveFrame::from_raw(child)
+                                .is_some_and(fixed_frame_live::<false>)
+                        {
                             break;
                         }
                     }
@@ -1996,12 +1970,6 @@ pub(super) fn frame_add_edge_live(
             };
             cur = next;
         }
-    }
-}
-pub(super) unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
-    // SAFETY: Caller guarantees `fr` is a live `frame_T*` on the editor main thread.
-    if let Some(mut live_fr) = unsafe { reovim_base::typed_refs::LiveFrameMut::from_raw(fr) } {
-        frame_add_edge_live(&mut live_fr, status);
     }
 }
 unsafe fn frame_set_vsep(fr: *mut c_void, add: bool) {
@@ -2153,7 +2121,9 @@ unsafe fn frame_new_height(
         } else {
             let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
-                while fixed_frame::<true>(child) {
+                while reovim_base::typed_refs::LiveFrame::from_raw(child)
+                    .is_some_and(fixed_frame_live::<true>)
+                {
                     child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
@@ -2165,7 +2135,9 @@ unsafe fn frame_new_height(
                     child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
-                    while fixed_frame::<true>(child) {
+                    while reovim_base::typed_refs::LiveFrame::from_raw(child)
+                        .is_some_and(fixed_frame_live::<true>)
+                    {
                         child = load(child, FRAME_PREV)
                     }
                 }
@@ -2173,7 +2145,8 @@ unsafe fn frame_new_height(
             let mut extra = height - load::<i32>(fr, crate::value::window::FRAME_HEIGHT);
             if extra < 0 {
                 while !child.is_null() {
-                    let minimum = frame_minimum::<true>(child, ptr::null_mut());
+                    let minimum = reovim_base::typed_refs::LiveFrame::from_raw(child)
+                        .map_or(0, |f| frame_minimum_live::<true>(f, None));
                     let old = load::<i32>(child, crate::value::window::FRAME_HEIGHT);
                     if old + extra < minimum {
                         extra += old - minimum;
@@ -2191,7 +2164,11 @@ unsafe fn frame_new_height(
                                 FRAME_PREV
                             },
                         );
-                        if !fixed || child.is_null() || !fixed_frame::<true>(child) {
+                        if !fixed
+                            || child.is_null()
+                            || !reovim_base::typed_refs::LiveFrame::from_raw(child)
+                                .is_some_and(fixed_frame_live::<true>)
+                        {
                             break;
                         }
                     }

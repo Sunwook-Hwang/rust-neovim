@@ -325,15 +325,14 @@ fn special_buffer_label_id(is_cmdwin: bool, bt_first: u8) -> i32 {
     }
 }
 
-unsafe fn buf_get_fname(buffer: *mut c_void) -> *const u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let name = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
-            .map_or(ptr::null_mut(), |b| b.read(reovim_base::typed_refs::buf::FNAME));
-        if name.is_null() { super::host::no_name() } else { name }
+fn buf_get_fname_live(buf: reovim_base::typed_refs::LiveBuffer<'_>) -> *mut u8 {
+    let name = buf.read(reovim_base::typed_refs::buf::FNAME);
+    if name.is_null() {
+        super::host::no_name()
+    } else {
+        name
     }
 }
-export!(reovim_buf_get_fname,buf_get_fname,(buffer:*mut c_void)->*const u8);
 unsafe fn clear_wininfo(buffer: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -489,22 +488,6 @@ pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_bt_nofilename,bt_nofilename,(buffer:*mut c_void)->bool);
-unsafe fn bt_nofileread(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if buffer.is_null() {
-            return false;
-        }
-        let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
-        let bt = if kind.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(kind.cast()).to_bytes()
-        };
-        buftype_has_no_fileread(bt)
-    }
-}
-export!(reovim_bt_nofileread,bt_nofileread,(buffer:*mut c_void)->bool);
 unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -559,7 +542,8 @@ unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
             ));
         }
         if name.is_null() {
-            buf_get_fname(buffer).cast_mut()
+            reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+                .map_or_else(super::host::no_name, buf_get_fname_live)
         } else {
             ptr::null_mut()
         }
@@ -709,25 +693,7 @@ unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
     }
 }
 export!(reovim_buflist_findname_exp,buflist_findname_exp,(filename:*mut u8)->*mut c_void);
-/// Pure Safe Rust descending timestamp comparator for `buf_time_compare`.
-#[inline]
-fn compare_buf_last_used(first: i64, second: i64) -> i32 {
-    match first.cmp(&second) {
-        core::cmp::Ordering::Equal => 0,
-        core::cmp::Ordering::Greater => -1,
-        core::cmp::Ordering::Less => 1,
-    }
-}
 
-unsafe fn buf_time_compare(first: *const c_void, second: *const c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let first = load::<i64>(*first.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
-        let second = load::<i64>(*second.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
-        compare_buf_last_used(first, second)
-    }
-}
-export!(reovim_buf_time_compare,buf_time_compare,(first:*const c_void,second:*const c_void)->i32);
 unsafe fn buflist_slash_adjust() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -2506,7 +2472,18 @@ unsafe fn open_buffer(stdin: bool, args: *mut c_void, mut flags: i32) -> i32 {
         };
         *field::<bool>(*super::host::current_buf(), crate::value::window::BUFFER_MODIFIED_SET) = false;
         *field::<i32>(*super::host::current_win(), crate::value::window::WIN_VALID) = 0;
-        if bt_nofileread(*super::host::current_buf()) {
+        let cur_buf = *super::host::current_buf();
+        let cur_bt = if cur_buf.is_null() {
+            &[][..]
+        } else {
+            let kind = load::<*const u8>(cur_buf, super::BUFFER_BUFTYPE);
+            if kind.is_null() {
+                &[][..]
+            } else {
+                CStr::from_ptr(kind.cast()).to_bytes()
+            }
+        };
+        if buftype_has_no_fileread(cur_bt) {
             flags |= crate::value::window::BUFFER_READ_NOFILE;
         }
         let mut fifo = false;
@@ -4267,9 +4244,6 @@ mod buffer_layout_tests {
         assert_eq!(calc_percentage(50, 100), 50);
         assert_eq!(calc_percentage(2_000_000, 4_000_000), 50);
 
-        assert_eq!(super::compare_buf_last_used(10, 10), 0);
-        assert_eq!(super::compare_buf_last_used(20, 10), -1);
-        assert_eq!(super::compare_buf_last_used(10, 20), 1);
 
         assert_eq!(super::special_buffer_label_id(true, b'p'), 2);
         assert_eq!(super::special_buffer_label_id(false, b'p'), 3);

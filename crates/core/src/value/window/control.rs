@@ -48,10 +48,13 @@ pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
         if (*super::host::first_win()).is_null() {
             return 2;
         }
-        let mut total =
-            frame_minimum::<true>(load(tab, crate::value::window::TAB_FRAME), ptr::null_mut())
-                + tabline_height()
-                + global_stl_height();
+        let mut total = reovim_base::typed_refs::LiveFrame::from_raw(load(
+            tab,
+            crate::value::window::TAB_FRAME,
+        ))
+        .map_or(0, |f| frame_minimum_live::<true>(f, None))
+            + tabline_height()
+            + global_stl_height();
         if (if tab == *super::host::current_tab() {
             *super::host::command_height()
         } else {
