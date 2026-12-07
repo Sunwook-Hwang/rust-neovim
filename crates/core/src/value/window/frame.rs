@@ -1607,48 +1607,73 @@ unsafe fn win_new_screen_cols() {
     }
 }
 export!(reovim_win_new_screen_cols,win_new_screen_cols,()->());
+/// Pure Safe Rust target and predecessor lookup for `tabpage_move`.
+/// Returns `None` if no move is needed or `cur` is not reachable from `first`.
+fn find_tabpage_move_target<'a>(
+    first: reovim_base::typed_refs::LiveTabpage<'a>,
+    cur: reovim_base::typed_refs::LiveTabpage<'a>,
+    nr: i32,
+) -> Option<(
+    reovim_base::typed_refs::LiveTabpage<'a>,
+    Option<reovim_base::typed_refs::LiveTabpage<'a>>,
+)> {
+    let mut target = first;
+    let mut n = 1;
+    while let Some(next) = target.next() {
+        if n >= nr {
+            break;
+        }
+        target = next;
+        n += 1;
+    }
+    if target == cur || (nr > 0 && target.next() == Some(cur)) {
+        return None;
+    }
+    let prev = if cur == first {
+        None
+    } else {
+        let mut p = first;
+        loop {
+            let next = p.next()?;
+            if next == cur {
+                break Some(p);
+            }
+            p = next;
+        }
+    };
+    Some((target, prev))
+}
+
 unsafe fn tabpage_move(nr: i32) {
+    use reovim_base::typed_refs::{LiveTabpage, tab};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let current = *super::host::current_tab();
-        if load::<*mut c_void>(*super::host::first_tab(), crate::value::window::TAB_NEXT).is_null()
-            || reovim_base::editor_globals::tabpage_move_disallowed() != 0
-        {
+        let Some(first) = LiveTabpage::from_raw(*super::host::first_tab()) else {
+            return;
+        };
+        if first.next().is_none() || reovim_base::editor_globals::tabpage_move_disallowed() != 0 {
             return;
         }
-        let mut target = *super::host::first_tab();
-        let mut n = 1;
-        while !load::<*mut c_void>(target, crate::value::window::TAB_NEXT).is_null() && n < nr {
-            target = load(target, crate::value::window::TAB_NEXT);
-            n += 1;
-        }
-        let target_next = load::<*mut c_void>(target, crate::value::window::TAB_NEXT);
-        if target == current || (nr > 0 && !target_next.is_null() && target_next == current) {
+        let Some(cur) = LiveTabpage::from_raw(*super::host::current_tab()) else {
             return;
-        }
-        if current == *super::host::first_tab() {
-            *super::host::first_tab() = load(current, crate::value::window::TAB_NEXT);
+        };
+        let Some((target, prev)) = find_tabpage_move_target(first, cur, nr) else {
+            return;
+        };
+        let cur_next_ptr = cur.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+        if let Some(prev_tp) = prev {
+            prev_tp.raw().as_live_mut().write(tab::NEXT, cur_next_ptr);
         } else {
-            let mut previous = *super::host::first_tab();
-            while !previous.is_null()
-                && load::<*mut c_void>(previous, crate::value::window::TAB_NEXT) != current
-            {
-                previous = load(previous, crate::value::window::TAB_NEXT);
-            }
-            if previous.is_null() {
-                return;
-            }
-            *field::<*mut c_void>(previous, crate::value::window::TAB_NEXT) =
-                load(current, crate::value::window::TAB_NEXT);
+            *super::host::first_tab() = cur_next_ptr;
         }
+        let mut cur_mut = cur.raw().as_live_mut();
         if nr <= 0 {
-            *field::<*mut c_void>(current, crate::value::window::TAB_NEXT) =
-                *super::host::first_tab();
-            *super::host::first_tab() = current;
+            cur_mut.write(tab::NEXT, *super::host::first_tab());
+            *super::host::first_tab() = cur.as_ptr();
         } else {
-            *field::<*mut c_void>(current, crate::value::window::TAB_NEXT) =
-                load(target, crate::value::window::TAB_NEXT);
-            *field::<*mut c_void>(target, crate::value::window::TAB_NEXT) = current;
+            let target_next_ptr = target.next().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+            cur_mut.write(tab::NEXT, target_next_ptr);
+            target.raw().as_live_mut().write(tab::NEXT, cur.as_ptr());
         }
         *super::host::redraw_tabline() = true;
     }
@@ -2780,13 +2805,17 @@ unsafe fn win_init_empty(window: *mut c_void) {
 }
 export!(reovim_win_init_empty,win_init_empty,(window:*mut c_void)->());
 unsafe fn win_init_some(new: *mut c_void, old: *mut c_void) {
+    use reovim_base::typed_refs::win;
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let arguments = load::<*mut c_void>(old, crate::value::window::WIN_ALIST);
-        *field::<*mut c_void>(new, crate::value::window::WIN_ALIST) = arguments;
-        *field::<i32>(arguments, super::ALIST_REFS) += 1;
-        *field::<i32>(new, crate::value::window::WIN_ARG_INDEX) =
-            load(old, crate::value::window::WIN_ARG_INDEX);
+        if let (Some(live_old), Some(mut live_new)) =
+            (LiveWindow::from_raw(old), LiveWindowMut::from_raw(new))
+        {
+            let arguments = live_old.read(win::ALIST);
+            live_new.write(win::ALIST, arguments);
+            *field::<i32>(arguments, super::ALIST_REFS) += 1;
+            live_new.write(win::ARG_INDEX, live_old.read(win::ARG_INDEX));
+        }
         super::host::copy_win_options(old, new);
     }
 }
