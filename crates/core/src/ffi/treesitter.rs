@@ -374,6 +374,12 @@ pub unsafe extern "C" fn input_cb(
     }
 }
 
+/// Returns `true` when `now_ns` has reached or exceeded `start_ns + budget_ns` (wrapping).
+#[inline(always)]
+pub fn ts_parser_progress_exceeded(start_ns: u64, budget_ns: u64, now_ns: u64) -> bool {
+    now_ns.wrapping_sub(start_ns) >= budget_ns
+}
+
 /// # Safety
 /// Payload has the two Native parser callback `u64` timing fields (`[start_ns, budget_ns]`).
 #[inline(always)]
@@ -382,7 +388,7 @@ pub unsafe extern "C" fn reovim_ts_parser_progress(
     clock: unsafe extern "C" fn() -> u64,
 ) -> bool {
     // SAFETY: `payload` points to two readable `u64` fields (`start_ns`, `budget_ns`).
-    unsafe { clock().wrapping_sub(*payload) >= *payload.add(1) }
+    unsafe { ts_parser_progress_exceeded(*payload, *payload.add(1), clock()) }
 }
 
 /// Shared Tree-sitter `TSParseOptions::progress_callback`.

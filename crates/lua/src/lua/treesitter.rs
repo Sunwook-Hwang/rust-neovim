@@ -1451,30 +1451,17 @@ crate::foundations::layout!(
 #[cfg(test)]
 mod parser_host_tests {
     use super::*;
-    use core::sync::atomic::{AtomicU64, Ordering};
-
-    static CLOCK: AtomicU64 = AtomicU64::new(0);
-
-    unsafe extern "C" fn fake_clock() -> u64 {
-        CLOCK.load(Ordering::Relaxed)
-    }
+    use crate::ffi::treesitter::ts_parser_progress_exceeded;
 
     #[test]
     fn parser_progress_respects_timeout_threshold_and_wrapping() {
-        let payload = [1_000u64, 500];
-        CLOCK.store(1_499, Ordering::Relaxed);
-        assert!(!unsafe { reovim_ts_parser_progress(payload.as_ptr(), fake_clock) });
-        CLOCK.store(1_500, Ordering::Relaxed);
-        assert!(unsafe { reovim_ts_parser_progress(payload.as_ptr(), fake_clock) });
-        CLOCK.store(2_000, Ordering::Relaxed);
-        assert!(unsafe { reovim_ts_parser_progress(payload.as_ptr(), fake_clock) });
+        assert!(!ts_parser_progress_exceeded(1_000, 500, 1_499));
+        assert!(ts_parser_progress_exceeded(1_000, 500, 1_500));
+        assert!(ts_parser_progress_exceeded(1_000, 500, 2_000));
 
         // Wrapping subtraction across u64::MAX.
-        let wrap_payload = [u64::MAX - 9, 20];
-        CLOCK.store(9, Ordering::Relaxed);
-        assert!(!unsafe { reovim_ts_parser_progress(wrap_payload.as_ptr(), fake_clock) });
-        CLOCK.store(10, Ordering::Relaxed);
-        assert!(unsafe { reovim_ts_parser_progress(wrap_payload.as_ptr(), fake_clock) });
+        assert!(!ts_parser_progress_exceeded(u64::MAX - 9, 20, 9));
+        assert!(ts_parser_progress_exceeded(u64::MAX - 9, 20, 10));
     }
 
     #[test]
