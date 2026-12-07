@@ -1179,22 +1179,6 @@ export!(reovim_unpack_uint_or_sint,integer_token,(token:Token,result:*mut i64)->
 export!(reovim_unpack_skip,skip,(data:*mut *const u8,size:*mut usize)->i32);
 export!(reovim_unpacker_push_additional_data,additional,(ad:*mut Bytes,data:*const u8,size:usize)->());
 export!(reovim_unpack_keydict,keydict,(value:*mut c_void,hash:Hash,ad:*mut Bytes,data:*mut *const u8,size:*mut usize,error:*mut *mut u8)->bool);
-/// # Safety
-/// Callback ABI matches Native mpack nodes.
-pub unsafe extern "C" fn reovim_unpacker_api_parse_exit(
-    _parser: *mut Parser,
-    _node: *mut Node,
-    _h: *const Host,
-) {
-}
-/// # Safety
-/// Callback ABI matches Native mpack nodes.
-pub unsafe extern "C" fn reovim_unpacker_parse_nop(
-    _parser: *mut Parser,
-    _node: *mut Node,
-    _h: *const Host,
-) {
-}
 
 pub use reovim_unpack_array as unpack_array;
 pub use reovim_unpack_integer as unpack_integer;

@@ -1,22 +1,13 @@
 //! Counted binary values and truncated text lines in editor-owned stdio streams.
-use crate::allocation::{reovim_time_to_bytes, reovim_xfree, reovim_xmallocz};
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 
-use crate::ffi::libc_ext::fwrite;
 #[cfg(test)]
-use crate::ffi::libc_ext::rewind;
-#[cfg(test)]
-use crate::ffi::libc_ext::{fclose, fopen};
-use crate::ffi::libc_ext::{feof, ferror, fgetc, fgets, fputc};
+use crate::ffi::libc_ext::{fclose, fopen, fwrite, rewind};
+use crate::ffi::libc_ext::{feof, ferror, fgetc, fgets};
 
 const EINTR: i32 = 4;
 
 use crate::filesystem_buffered::errno_ptr;
-
-#[inline]
-fn big_endian_byte(number: u64, byte_index_from_lsb: usize) -> u8 {
-    number.wrapping_shr((byte_index_from_lsb as u32).wrapping_mul(8)) as u8
-}
 
 #[inline]
 fn line_was_truncated(sentinel: u8) -> bool {
@@ -39,48 +30,6 @@ pub unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u
         value = (value << 8) | u64::from(byte as u8);
     }
     value as i64
-}
-
-pub unsafe extern "C" fn reovim_fileio_read_string(stream: *mut c_void, len: usize) -> *mut u8 {
-    // SAFETY: Caller passes a valid readable `FILE*` stream; `reovim_xmallocz(len)` allocates `len + 1` bytes.
-    unsafe {
-        let buf = reovim_xmallocz(len).cast::<u8>();
-        let out = core::slice::from_raw_parts_mut(buf, len);
-        for slot in out {
-            let byte = fgetc(stream);
-            if byte < 0 {
-                reovim_xfree(buf.cast());
-                return ptr::null_mut();
-            }
-            *slot = byte as u8;
-        }
-        buf
-    }
-}
-
-pub unsafe extern "C" fn reovim_fileio_put_bytes(
-    stream: *mut c_void,
-    number: u64,
-    len: usize,
-) -> bool {
-    for i in (0..len).rev() {
-        let byte = big_endian_byte(number, i);
-        // SAFETY: Caller passes a valid writable `FILE*` stream.
-        if unsafe { fputc(i32::from(byte), stream) } < 0 {
-            return false;
-        }
-    }
-    true
-}
-
-pub unsafe extern "C" fn reovim_fileio_put_time(stream: *mut c_void, time: i64) -> i32 {
-    let mut bytes = [0u8; 8];
-    // SAFETY: `bytes` is 8 writable bytes and `stream` is a valid writable `FILE*`.
-    unsafe {
-        reovim_time_to_bytes(time, bytes.as_mut_ptr());
-        // The pinned API compares the number of one-byte items written to one.
-        i32::from(fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stream) == 1)
-    }
 }
 
 pub unsafe extern "C" fn reovim_fileio_fgets(

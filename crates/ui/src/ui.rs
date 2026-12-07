@@ -1402,26 +1402,6 @@ unsafe fn excessive_errors(namespace: u32) {
     }
 }
 
-/// # Safety
-/// Output has capacity writable usize elements; Native callback storage shares this layout.
-pub unsafe extern "C" fn reovim_ui_event_callback_layout(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let fields = [
-        size_of::<EventCallback>(),
-        align_of::<EventCallback>(),
-        offset_of!(EventCallback, reference),
-        offset_of!(EventCallback, errors),
-        offset_of!(EventCallback, extensions),
-    ];
-    if capacity >= fields.len() && !out.is_null() {
-        unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), out, fields.len()) };
-    }
-    fields.len()
-}
-
 pub(crate) use reovim_do_autocmd_uienter_all as do_autocmd_uienter_all;
 pub(crate) use reovim_ui_busy_start as ui_busy_start;
 pub(crate) use reovim_ui_busy_stop as ui_busy_stop;

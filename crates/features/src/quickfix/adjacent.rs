@@ -279,18 +279,3 @@ export!(reovim_qf_below,below,(e:*mut Entry,n:i32,linewise:bool,index:*mut i32)-
 export!(reovim_qf_above,above,(e:*mut Entry,n:i32,linewise:bool,index:*mut i32)->());
 export!(reovim_qf_adjacent,adjacent,(l:*mut List,number:i32,p:*mut Position,n:i32,direction:i32,linewise:bool)->i32);
 export!(reovim_qf_nth_file_or_entry,nth_valid,(l:*mut List,n:usize,files:bool)->usize);
-/// # Safety
-/// Output has room for capacity elements and is writable.
-pub unsafe extern "C" fn reovim_qf_adjacent_layout(out: *mut usize, capacity: usize) -> usize {
-    let a = [
-        core::mem::size_of::<Position>(),
-        core::mem::align_of::<Position>(),
-        core::mem::offset_of!(Position, line),
-        core::mem::offset_of!(Position, col),
-        core::mem::offset_of!(Position, extra),
-    ];
-    if capacity >= a.len() {
-        unsafe { ptr::copy_nonoverlapping(a.as_ptr(), out, a.len()) }
-    }
-    a.len()
-}

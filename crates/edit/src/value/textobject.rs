@@ -314,15 +314,6 @@ unsafe fn inmacro(opt: *const u8, s: *const u8) -> bool {
     };
     inmacro_bytes(opt_bytes, line_bytes)
 }
-/// # Safety
-/// Both arguments are NUL-terminated strings.
-pub unsafe extern "C-unwind" fn reovim_inmacro(
-    opt: *const u8,
-    s: *const u8,
-    _host: *const c_void,
-) -> bool {
-    unsafe { inmacro(opt, s) }
-}
 
 /// Whether line "lnum" starts a section or paragraph.
 /// If "para" is '{' or '}' only check for sections.

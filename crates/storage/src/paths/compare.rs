@@ -175,15 +175,6 @@ pub unsafe extern "C" fn reovim_path_compare(
     unsafe { path_compare_inline(a, b, max, flags, ignore_case()) }
 }
 
-pub unsafe extern "C" fn reovim_path_compare_slots(
-    a: *const *const u8,
-    b: *const *const u8,
-    flags: u32,
-) -> i32 {
-    // SAFETY: Caller passes valid pointers to NUL-terminated path string pointers.
-    unsafe { reovim_path_compare(*a, *b, -1, flags) }
-}
-
 pub unsafe extern "C" fn reovim_path_same_directory(
     first: *mut u8,
     second: *mut u8,

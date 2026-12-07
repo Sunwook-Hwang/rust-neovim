@@ -66,6 +66,7 @@ fn push_without_white(bytes: &[u8], arena: &mut Vec<u8>) -> (usize, usize) {
     (start, arena.len())
 }
 
+#[cfg(test)]
 fn without_white<'a>(bytes: &[u8], out: &'a mut [u8; ROW]) -> &'a [u8] {
     let mut used = 0;
     for &byte in bytes.iter().take(ROW) {
@@ -236,6 +237,7 @@ impl BpMatcher {
 }
 
 // Longest common subsequence on already-bounded (`<= ROW - 1`, no `\n`) slices.
+#[cfg(test)]
 fn lcs_prepared(a: &[u8], b: &[u8]) -> i32 {
     let common_prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let a = &a[common_prefix..];
@@ -297,77 +299,18 @@ fn lcs_prepared(a: &[u8], b: &[u8]) -> i32 {
 }
 
 // Longest common subsequence, in bytes.
+#[cfg(test)]
 fn matching_chars(a: &[u8], b: &[u8]) -> i32 {
     lcs_prepared(prefix(a), prefix(b))
 }
 
+#[cfg(test)]
 fn matching_chars_iwhite(a: &[u8], b: &[u8]) -> i32 {
     let mut left = [0; ROW];
     let mut right = [0; ROW];
     let a = without_white(a, &mut left);
     let b = without_white(b, &mut right);
     lcs_prepared(&a[..a.len().min(ROW - 1)], &b[..b.len().min(ROW - 1)])
-}
-
-fn count_n_matched_chars(lines: &[Option<&[u8]>], white: bool) -> i32 {
-    let score = if white {
-        matching_chars_iwhite
-    } else {
-        matching_chars
-    };
-    let mut pairs = 0;
-    let mut sum = 0;
-    for (i, a) in lines.iter().enumerate() {
-        if let Some(a) = a {
-            for b in lines[i + 1..].iter().flatten() {
-                sum += score(a, b);
-                pairs += 1;
-            }
-        }
-    }
-    if pairs < 2 { sum } else { 2 * sum / pairs }
-}
-
-/// # Safety
-/// The file descriptor and its indicated bytes must be readable for this call.
-pub unsafe extern "C" fn reovim_linematch_line_len(file: *const File) -> usize {
-    // SAFETY: Caller guarantees `file` and its indicated bytes are readable.
-    let bytes = unsafe { (*file).bytes() };
-    line_len(bytes)
-}
-
-/// # Safety
-/// Both descriptors and their indicated bytes must be readable for this call.
-pub unsafe extern "C" fn reovim_linematch_matching_chars(a: *const File, b: *const File) -> i32 {
-    // SAFETY: Caller guarantees `a`, `b`, and their indicated bytes are readable.
-    let (a_bytes, b_bytes) = unsafe { ((*a).bytes(), (*b).bytes()) };
-    matching_chars(a_bytes, b_bytes)
-}
-
-/// # Safety
-/// Both descriptors and their indicated bytes must be readable for this call.
-pub unsafe extern "C" fn reovim_linematch_matching_chars_iwhite(
-    a: *const File,
-    b: *const File,
-) -> i32 {
-    // SAFETY: Caller guarantees `a`, `b`, and their indicated bytes are readable.
-    let (a_bytes, b_bytes) = unsafe { ((*a).bytes(), (*b).bytes()) };
-    matching_chars_iwhite(a_bytes, b_bytes)
-}
-
-/// # Safety
-/// The array holds at most eight live descriptors. A null data pointer denotes an absent line.
-pub unsafe extern "C" fn reovim_linematch_count_n_matched_chars(
-    files: *const *const File,
-    n: usize,
-    white: bool,
-) -> i32 {
-    let mut lines = [None; 8];
-    for (i, slot) in lines[..n].iter_mut().enumerate() {
-        // SAFETY: Caller guarantees `files` has `n <= 8` valid pointers to `File` descriptors.
-        *slot = unsafe { (**files.add(i)).optional_bytes() };
-    }
-    count_n_matched_chars(&lines[..n], white)
 }
 
 /// Computes the byte offset of 1-based `line` inside a newline-delimited byte buffer,
