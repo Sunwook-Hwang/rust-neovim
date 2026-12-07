@@ -1066,6 +1066,20 @@ impl<'a> LiveTabpageMut<'a> {
             fr.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
         );
     }
+
+    #[inline(always)]
+    pub fn into_next(self) -> Option<LiveTabpageMut<'a>> {
+        self.into_linked_mut(tab::NEXT)
+    }
+
+    #[inline(always)]
+    pub fn first_win_mut(&mut self) -> Option<LiveWindowMut<'_>> {
+        let raw = self.as_ref().read_linked::<WindowTag>(tab::FIRST)?.raw();
+        Some(LiveRefMut {
+            raw,
+            _life: PhantomData,
+        })
+    }
 }
 
 impl BufferRef {

@@ -1007,81 +1007,86 @@ fn clamp_lnum_for_lines(value: i32, max_lines: i32) -> (i32, bool) {
     }
 }
 
-unsafe fn check_lnums_both(current: bool, nested: bool) {
-    use crate::value::mbyte::Position;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(cur_buf) =
-            reovim_base::typed_refs::LiveBuffer::from_raw(*super::host::current_buf())
-        else {
-            return;
-        };
-        let cur_buf_ref = cur_buf.raw();
-        let cur_win_ref = WindowRef::from_raw(*super::host::current_win());
-        let lines = cur_buf.line_count();
-        for tp in TabpageIter::from_raw(*super::host::first_tab()) {
-            for wp_ref in WindowIter::from_raw(first(tp.as_ptr())) {
-                let live_wp = wp_ref.as_live();
-                if (current || Some(wp_ref) != cur_win_ref)
-                    && live_wp.buffer().map(|b| b.raw()) == Some(cur_buf_ref)
+fn check_lnums_both(current: bool, nested: bool) {
+    use reovim_base::typed_refs::win;
+    let Some(cur_buf) = super::host::curbuf_live() else {
+        return;
+    };
+    let cur_buf_ref = cur_buf.raw();
+    let cur_win_ref = super::host::curwin_live().map(|w| w.raw());
+    let lines = cur_buf.line_count();
+    let mut cur_tab = super::host::firsttab_live_mut();
+    while let Some(mut tp) = cur_tab {
+        let mut cur_win = first_win_live_mut(&mut tp);
+        while let Some(mut live_wp) = cur_win {
+            if (current || Some(live_wp.raw()) != cur_win_ref)
+                && live_wp.as_ref().buffer().map(|b| b.raw()) == Some(cur_buf_ref)
+            {
+                let mut cursor = live_wp.read(win::CURSOR);
+                let mut top = live_wp.as_ref().topline();
+                if !nested {
+                    live_wp.write(win::SAVED_CURSOR, cursor);
+                    live_wp.write(win::SAVED_TOPLINE, top);
+                }
+                let (new_line, adjust) = clamp_lnum_for_lines(cursor.line, lines);
+                cursor.line = new_line;
+                live_wp.write(win::CURSOR, cursor);
+                if adjust || !nested {
+                    live_wp.write(win::CORRECTED_CURSOR, cursor);
+                }
+                let (new_top, adjust) = clamp_lnum_for_lines(top, lines);
+                top = new_top;
+                live_wp.write(win::TOPLINE, top);
+                if adjust || !nested {
+                    live_wp.write(win::CORRECTED_TOPLINE, top);
+                }
+            }
+            cur_win = live_wp.into_next();
+        }
+        cur_tab = tp.into_next();
+    }
+}
+pub fn reovim_check_lnums_both(current: bool, nested: bool) {
+    check_lnums_both(current, nested);
+}
+fn reset_lnums() {
+    use reovim_base::typed_refs::win;
+    let cur_buf_ref = super::host::curbuf_live().map(|b| b.raw());
+    let mut cur_tab = super::host::firsttab_live_mut();
+    while let Some(mut tp) = cur_tab {
+        let mut cur_win = first_win_live_mut(&mut tp);
+        while let Some(mut live_wp) = cur_win {
+            if live_wp.as_ref().buffer().map(|b| b.raw()) == cur_buf_ref {
+                let corrected = live_wp.read(win::CORRECTED_CURSOR);
+                let cursor = live_wp.read(win::CURSOR);
+                let saved = live_wp.read(win::SAVED_CURSOR);
+                if (corrected.line, corrected.col, corrected.extra)
+                    == (cursor.line, cursor.col, cursor.extra)
+                    && saved.line != 0
                 {
-                    let wp = wp_ref.as_ptr();
-                    let cursor = field::<Position>(wp, super::host::win_cursor());
-                    let top = field::<i32>(wp, crate::value::window::WIN_TOPLINE);
-                    if !nested {
-                        *field::<Position>(wp, super::WIN_SAVED_CURSOR) = *cursor;
-                        *field::<i32>(wp, super::WIN_SAVED_TOPLINE) = *top;
-                    }
-                    let (new_line, adjust) = clamp_lnum_for_lines((*cursor).line, lines);
-                    (*cursor).line = new_line;
-                    if adjust || !nested {
-                        *field::<Position>(wp, super::WIN_CORRECTED_CURSOR) = *cursor;
-                    }
-                    let (new_top, adjust) = clamp_lnum_for_lines(*top, lines);
-                    *top = new_top;
-                    if adjust || !nested {
-                        *field::<i32>(wp, super::WIN_CORRECTED_TOPLINE) = *top;
-                    }
+                    live_wp.write(win::CURSOR, saved);
+                }
+                let top = live_wp.read(win::SAVED_TOPLINE);
+                if live_wp.read(win::CORRECTED_TOPLINE) == live_wp.as_ref().topline() && top != 0 {
+                    live_wp.write(win::TOPLINE, top);
+                }
+                if live_wp
+                    .as_ref()
+                    .buffer()
+                    .is_some_and(|b| top > b.line_count())
+                {
+                    let valid = live_wp.as_ref().valid() & !0x80;
+                    live_wp.write(win::VALID, valid);
                 }
             }
+            cur_win = live_wp.into_next();
         }
+        cur_tab = tp.into_next();
     }
 }
-export!(reovim_check_lnums_both,check_lnums_both,(current:bool,nested:bool)->());
-unsafe fn reset_lnums() {
-    use crate::value::mbyte::Position;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let cur_buf_ref = reovim_base::typed_refs::BufferRef::from_raw(*super::host::current_buf());
-        for tp in TabpageIter::from_raw(*super::host::first_tab()) {
-            for wp_ref in WindowIter::from_raw(first(tp.as_ptr())) {
-                let live_wp = wp_ref.as_live();
-                if live_wp.buffer().map(|b| b.raw()) == cur_buf_ref {
-                    let wp = wp_ref.as_ptr();
-                    let corrected = load::<Position>(wp, super::WIN_CORRECTED_CURSOR);
-                    let cursor = load::<Position>(wp, super::host::win_cursor());
-                    let saved = load::<Position>(wp, super::WIN_SAVED_CURSOR);
-                    if (corrected.line, corrected.col, corrected.extra)
-                        == (cursor.line, cursor.col, cursor.extra)
-                        && saved.line != 0
-                    {
-                        *field::<Position>(wp, super::host::win_cursor()) = saved;
-                    }
-                    let top = load::<i32>(wp, super::WIN_SAVED_TOPLINE);
-                    if load::<i32>(wp, super::WIN_CORRECTED_TOPLINE) == live_wp.topline()
-                        && top != 0
-                    {
-                        *field::<i32>(wp, crate::value::window::WIN_TOPLINE) = top;
-                    }
-                    if live_wp.buffer().is_some_and(|b| top > b.line_count()) {
-                        *field::<i32>(wp, crate::value::window::WIN_VALID) &= !0x80;
-                    }
-                }
-            }
-        }
-    }
+pub fn reovim_reset_lnums() {
+    reset_lnums();
 }
-export!(reovim_reset_lnums,reset_lnums,()->());
 
 /// Pure Safe Rust selection of the alternate tabpage when closing the current tabpage.
 fn alt_tabpage_live<'a>(

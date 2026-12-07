@@ -98,6 +98,16 @@ fn first_win_live<'a>(
     }
 }
 
+fn first_win_live_mut<'a>(
+    tp: &'a mut reovim_base::typed_refs::LiveTabpageMut<'_>,
+) -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
+    if Some(tp.as_ref()) == host::curtab_live() {
+        host::firstwin_live_mut()
+    } else {
+        tp.first_win_mut()
+    }
+}
+
 unsafe fn first(tp: *mut c_void) -> *mut c_void {
     let Some(tab) = TabpageRef::from_raw(tp) else {
         return ptr::null_mut();
@@ -2577,6 +2587,11 @@ pub mod host {
     #[inline]
     pub fn firsttab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
         live_global(first_tab())
+    }
+
+    #[inline]
+    pub fn firsttab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
+        live_global_mut(first_tab())
     }
 
     #[inline]

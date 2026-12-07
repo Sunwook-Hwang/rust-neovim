@@ -9,8 +9,12 @@ macro_rules! control {
  }
  };
 }
-control!(reovim_check_lnums,(current:bool)->(),{super::frame::reovim_check_lnums_both(current,false)});
-control!(reovim_check_lnums_nested,(current:bool)->(),{super::frame::reovim_check_lnums_both(current,true)});
+pub fn reovim_check_lnums(current: bool) {
+    super::frame::reovim_check_lnums_both(current, false);
+}
+pub fn reovim_check_lnums_nested(current: bool) {
+    super::frame::reovim_check_lnums_both(current, true);
+}
 control!(reovim_curwin_init,()->(),{super::frame::reovim_win_init_empty(*super::host::current_win())});
 control!(reovim_frames_locked,()->bool,{*retired::reovim_window_frame_lock()!=0});
 
