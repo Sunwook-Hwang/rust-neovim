@@ -5,7 +5,7 @@
 
 use super::{
     characters::{self, OFF_B_P_SPL, OFF_W_S},
-    commands, dictionary, language, lookup, sugfile, suggest_command, suggest_drive,
+    commands, dictionary, language, lookup, suggest_command, suggest_drive,
 };
 use crate::{
     environment::home::home_replace_c,
@@ -70,13 +70,6 @@ fn navigation_warning_text(backwards: bool) -> &'static CStr {
     } else {
         c"search hit BOTTOM, continuing at TOP"
     }
-}
-
-fn format_spell_ignored_msg(count: i32, buf: &mut [u8; 64]) -> usize {
-    crate::message::format_into_stack_buf(
-        buf,
-        format_args!("Ignored {count} words with non-ASCII characters"),
-    )
 }
 
 fn format_spell_only_suggestions(n: i32, buf: &mut [u8; 64]) -> usize {
@@ -202,20 +195,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards
     unsafe { reovim_give_warning(text.as_ptr().cast(), true, false) };
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, name: *const u8) {
-    let fmt = if notopen {
-        c"E484: Can't open file %s"
-    } else {
-        c"Reading spell file \"%s\""
-    };
-    // SAFETY: Caller passes a valid NUL-terminated `name` string matching `%s`.
-    unsafe {
-        verbose_enter();
-        crate::message::smsg_fmt(0, s(fmt), &[crate::message::FormatArg::Str(name)]);
-        verbose_leave();
-    }
-}
-
 pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
     // SAFETY: Runs on the main editor thread with live message globals.
     unsafe {
@@ -225,49 +204,6 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
         reovim_base::editor_globals::set_msg_didout(false);
         reovim_base::editor_globals::set_msg_col(0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressed(
-    spin: *mut c_void,
-    name: *const u8,
-    n: i32,
-    tot: i32,
-    perc: i64,
-) {
-    // SAFETY: Caller passes valid `spellinfo_T` `spin` and NUL-terminated `name` on the main thread.
-    unsafe {
-        let io = iobuff_ptr();
-        crate::message::format_to_buf(
-            io,
-            IOSIZE,
-            s(c"Compressed %s: %d of %d nodes; %d (%ld%%) remaining"),
-            &[
-                crate::message::FormatArg::Str(name),
-                crate::message::FormatArg::Signed(n as i64),
-                crate::message::FormatArg::Signed(tot as i64),
-                crate::message::FormatArg::Signed((tot - n) as i64),
-                crate::message::FormatArg::Signed(perc),
-            ],
-        );
-        sugfile::reovim_spell_sugfile_say(spin, io);
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
-    spin: *mut c_void,
-    fname: *const u8,
-) {
-    // SAFETY: Caller passes valid `spin` and NUL-terminated `fname` on the main thread.
-    unsafe {
-        let io = iobuff_ptr();
-        crate::message::format_to_buf(
-            io,
-            IOSIZE,
-            s(c"Reading affix file %s..."),
-            &[crate::message::FormatArg::Str(fname)],
-        );
-        sugfile::reovim_spell_sugfile_say(spin, io);
     }
 }
 
@@ -305,40 +241,6 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_fail(spin: *mut c_void) 
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
-    spin: *mut c_void,
-    fname: *const u8,
-) {
-    // SAFETY: Caller passes valid `spin` and NUL-terminated `fname` on the main thread.
-    unsafe {
-        let io = iobuff_ptr();
-        crate::message::format_to_buf(
-            io,
-            IOSIZE,
-            s(c"Reading dictionary file %s..."),
-            &[crate::message::FormatArg::Str(fname)],
-        );
-        sugfile::reovim_spell_sugfile_say(spin, io);
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
-    spin: *mut c_void,
-    fname: *const u8,
-) {
-    // SAFETY: Caller passes valid `spin` and NUL-terminated `fname` on the main thread.
-    unsafe {
-        let io = iobuff_ptr();
-        crate::message::format_to_buf(
-            io,
-            IOSIZE,
-            s(c"Reading word file %s..."),
-            &[crate::message::FormatArg::Str(fname)],
-        );
-        sugfile::reovim_spell_sugfile_say(spin, io);
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
     lnum: i32,
     count: i32,
@@ -363,20 +265,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
         reovim_base::editor_globals::set_msg_didout(false);
         reovim_base::editor_globals::set_msg_col(0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
-    spin: *mut c_void,
-    count: i32,
-) {
-    let mut buf = [0u8; 64];
-    let n = format_spell_ignored_msg(count, &mut buf);
-    // SAFETY: Called on the main thread with a valid `spin` and `IObuff` scratch buffer.
-    unsafe {
-        let io = iobuff_ptr();
-        crate::message::copy_bytes_to_buf(io, IOSIZE, &buf[..n]);
-        sugfile::reovim_spell_sugfile_say(spin, io);
     }
 }
 
@@ -678,8 +566,8 @@ pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_spell_ignored_msg, format_spell_only_suggestions, format_sugcommand_prompt,
-        format_wordlist_word_msg, navigation_warning_text,
+        format_spell_only_suggestions, format_sugcommand_prompt, format_wordlist_word_msg,
+        navigation_warning_text,
     };
 
     #[test]
@@ -693,8 +581,6 @@ mod tests {
             c"search hit BOTTOM, continuing at TOP"
         );
         let mut buf = [0u8; 64];
-        let n1 = format_spell_ignored_msg(7, &mut buf);
-        assert_eq!(&buf[..n1], b"Ignored 7 words with non-ASCII characters");
         let n2 = format_spell_only_suggestions(3, &mut buf);
         assert_eq!(&buf[..n2], b"Only 3 suggestions");
     }

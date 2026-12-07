@@ -9,7 +9,8 @@ use crate::{
         reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
-        reovim_upcall_l3_spell_file_reading as reovim_spell_file_reading,
+        reovim_upcall_l3_verbose_enter as verbose_enter,
+        reovim_upcall_l3_verbose_leave as verbose_leave,
         reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
         reovim_upcall_rt_estack_push as estack_push,
     },
@@ -1114,12 +1115,24 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
                     &[crate::spell_affix::FormatArg::Str(name)],
                 );
             } else if *p_verbose_ptr() > 2 {
-                reovim_spell_file_reading(true, name);
+                verbose_enter();
+                crate::spell_affix::smsg_fmt(
+                    0,
+                    c"E484: Can't open file %s".as_ptr().cast(),
+                    &[crate::spell_affix::FormatArg::Str(name)],
+                );
+                verbose_leave();
             }
             false
         } else {
             if *p_verbose_ptr() > 2 {
-                reovim_spell_file_reading(false, name);
+                verbose_enter();
+                crate::spell_affix::smsg_fmt(
+                    0,
+                    c"Reading spell file \"%s\"".as_ptr().cast(),
+                    &[crate::spell_affix::FormatArg::Str(name)],
+                );
+                verbose_leave();
             }
             p = if old.is_null() {
                 let q = dictionary::reovim_spell_dictionary_alloc(lang);

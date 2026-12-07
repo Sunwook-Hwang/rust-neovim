@@ -4,7 +4,6 @@ use crate::spell_characters::{reovim_spell_caps, reovim_spell_casefold};
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
-    reovim_upcall_l3_spell_wordtree_compressed as reovim_spell_wordtree_compressed,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
@@ -245,7 +244,16 @@ pub unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u8) {
             } else {
                 (tot - n) * 100 / tot
             };
-            reovim_spell_wordtree_compressed(spin, name, n, tot, i64::from(perc));
+            let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+            let mut msg = b"Compressed ".to_vec();
+            msg.extend_from_slice(name_bytes);
+            let tail = format!(
+                ": {n} of {tot} nodes; {} ({}%) remaining\0",
+                tot - n,
+                i64::from(perc)
+            );
+            msg.extend_from_slice(tail.as_bytes());
+            crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
         }
         hashtab::reovim_hash_clear(ht.as_mut_ptr());
     }

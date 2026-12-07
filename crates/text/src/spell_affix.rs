@@ -12,7 +12,6 @@ use crate::{
         reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
         reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
         reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
-        reovim_upcall_l3_spell_affix_reading as reovim_spell_affix_reading,
         reovim_upcall_l3_utf_head_off as utf_head_off,
         reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len, reovim_upcall_l3_vim_fgets as vim_fgets,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
@@ -1052,7 +1051,10 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             message(M_NOTOPEN, fname, 0, ptr::null());
             return ptr::null_mut();
         }
-        reovim_spell_affix_reading(spin, fname);
+        let mut msg = b"Reading affix file ".to_vec();
+        msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
+        msg.extend_from_slice(b"...\0");
+        crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
 
         // Only the first file's REP, REPSAL, SAL and MAP items are used.
         let rep: *mut GArray = at(spin, OFF_SI_REP);

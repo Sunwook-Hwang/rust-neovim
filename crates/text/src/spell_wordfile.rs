@@ -17,10 +17,7 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
-    reovim_upcall_l3_spell_wordfile_ignored as reovim_spell_wordfile_ignored,
     reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,
-    reovim_upcall_l3_spell_wordfile_reading_dic as reovim_spell_wordfile_reading_dic,
-    reovim_upcall_l3_spell_wordfile_reading_words as reovim_spell_wordfile_reading_words,
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l3_vim_fgets as vim_fgets,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
@@ -609,7 +606,10 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
         hashtab::reovim_hash_init(ht.as_mut_ptr());
         let ht = ht.as_mut_ptr();
 
-        reovim_spell_wordfile_reading_dic(spin, fname);
+        let mut msg = b"Reading dictionary file ".to_vec();
+        msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
+        msg.extend_from_slice(b"...\0");
+        crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
         // Start with a message for the first line.
         let msg_count: *mut i32 = at(spin, OFF_SI_MSG_COUNT);
         *msg_count = 999_999;
@@ -798,7 +798,10 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             message(M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
         }
-        reovim_spell_wordfile_reading_words(spin, fname);
+        let mut msg = b"Reading word file ".to_vec();
+        msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
+        msg.extend_from_slice(b"...\0");
+        crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
 
         while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr() {
             line_breakcheck();
@@ -908,7 +911,8 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
         allocation::reovim_xfree(pc.cast());
         fclose(fd);
         if ascii && non_ascii > 0 {
-            reovim_spell_wordfile_ignored(spin, non_ascii);
+            let msg = format!("Ignored {non_ascii} words with non-ASCII characters\0");
+            crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
         }
         retval
     }

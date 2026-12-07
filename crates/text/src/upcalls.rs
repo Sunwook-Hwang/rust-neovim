@@ -10,13 +10,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;
     pub fn reovim_upcall_l3_spell_wordtree_compressing();
-    pub fn reovim_upcall_l3_spell_wordtree_compressed(
-        spin: *mut c_void,
-        name: *const u8,
-        n: i32,
-        tot: i32,
-        perc: i64,
-    );
     pub fn reovim_upcall_l3_spell_sugtable_append(
         buf: *mut c_void,
         lnum: i32,
@@ -59,21 +52,16 @@ unsafe extern "C-unwind" {
     ) -> *mut crate::regex_types::Prog;
     pub fn reovim_upcall_l3_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8;
-    pub fn reovim_upcall_l3_spell_affix_reading(spin: *mut c_void, fname: *const u8);
     pub fn reovim_upcall_l3_spell_affix_conv_active(spin: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_spell_affix_convert(spin: *mut c_void, line: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l3_spell_affix_conv_setup_failed(spin: *mut c_void, enc: *mut u8) -> bool;
     pub fn reovim_upcall_l3_spell_affix_conv_fail(spin: *mut c_void);
     pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_os_time() -> u64;
-    pub fn reovim_upcall_l3_spell_wordfile_reading_dic(spin: *mut c_void, fname: *const u8);
-    pub fn reovim_upcall_l3_spell_wordfile_reading_words(spin: *mut c_void, fname: *const u8);
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
-    pub fn reovim_upcall_l3_spell_wordfile_ignored(spin: *mut c_void, count: i32);
     pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
     pub fn reovim_upcall_rt_estack_pop();
-    pub fn reovim_upcall_l3_spell_file_reading(notopen: bool, name: *const u8);
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool;
