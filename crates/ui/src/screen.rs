@@ -3415,33 +3415,6 @@ fn align_skip_column(skip: i32, first: i32, continuation: i32) -> i32 {
         first + (skip - first) / continuation * continuation
     }
 }
-#[cfg(test)]
-mod skip_column_tests {
-    use super::align_skip_column;
-    #[test]
-    fn arithmetic_matches_original_wrapped_row_boundaries() {
-        for first in 1..=80 {
-            for additional in [0, 1, 3, 8] {
-                let continuation = first + additional;
-                for skip in 1..=1200 {
-                    let mut column = first;
-                    let mut increment = first;
-                    while column < skip {
-                        increment = continuation;
-                        column += increment;
-                    }
-                    let original = if column == skip {
-                        column
-                    } else {
-                        column - increment
-                    };
-                    assert_eq!(align_skip_column(skip, first, continuation), original);
-                }
-            }
-        }
-        assert_eq!(align_skip_column(i32::MAX, 80, 88), 2147483616);
-    }
-}
 /// # Safety
 /// Screen dimensions and callback obey Native screen-size contracts.
 pub unsafe extern "C" fn reovim_check_screensize(
@@ -3547,5 +3520,29 @@ mod tests {
         assert_eq!(align_skip_column(0, 10, 8), 0);
         assert_eq!(align_skip_column(10, 10, 8), 10);
         assert_eq!(align_skip_column(18, 10, 8), 18);
+    }
+
+    #[test]
+    fn align_skip_column_matches_wrapped_row_boundaries() {
+        for first in 1..=80 {
+            for additional in [0, 1, 3, 8] {
+                let continuation = first + additional;
+                for skip in 1..=1200 {
+                    let mut column = first;
+                    let mut increment = first;
+                    while column < skip {
+                        increment = continuation;
+                        column += increment;
+                    }
+                    let original = if column == skip {
+                        column
+                    } else {
+                        column - increment
+                    };
+                    assert_eq!(align_skip_column(skip, first, continuation), original);
+                }
+            }
+        }
+        assert_eq!(align_skip_column(i32::MAX, 80, 88), 2147483616);
     }
 }

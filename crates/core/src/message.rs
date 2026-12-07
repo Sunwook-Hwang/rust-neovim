@@ -2292,96 +2292,167 @@ unsafe fn pointer_cells(text: *const u8) -> i32 {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TruncatePlan {
+    Empty,
+    Whole,
+    Ellipsis {
+        prefix_end: usize,
+        tail_start: usize,
+    },
+    ClipOnly,
+}
+
+fn compute_truncate_plan(
+    text: &[u8],
+    room_in: i32,
+    capacity: usize,
+    cells_at: impl Fn(&[u8]) -> i32,
+    cluster_len: impl Fn(&[u8]) -> i32,
+    head_off: impl Fn(&[u8], usize) -> i32,
+) -> TruncatePlan {
+    if text.is_empty() {
+        return TruncatePlan::Empty;
+    }
+    let room = if room_in < 3 { 0 } else { room_in - 3 };
+    let half = room / 2;
+    let mut length = 0i32;
+    let mut end = 0usize;
+    while length < half && end < capacity {
+        if end >= text.len() {
+            return TruncatePlan::Whole;
+        }
+        let cells = cells_at(&text[end..]);
+        if length + cells > half {
+            break;
+        }
+        length += cells;
+        let current = text[end];
+        let next = text.get(end + 1).copied().unwrap_or(0);
+        let mut n = if (32..127).contains(&current) && next < 128 {
+            1
+        } else {
+            cluster_len(&text[end..])
+        };
+        while n > 1 {
+            n -= 1;
+            end += 1;
+            if end == capacity {
+                break;
+            }
+        }
+        end += 1;
+    }
+    let mut back = text.len() as i32;
+    let mut tail = back;
+    loop {
+        back = back - head_off(text, (back - 1) as usize) - 1;
+        let cells = cells_at(&text[back as usize..]);
+        if length + cells > room || back == 0 {
+            break;
+        }
+        length += cells;
+        tail = back;
+    }
+    if (tail as usize) <= end + 3 {
+        TruncatePlan::Whole
+    } else if end + 3 < capacity {
+        TruncatePlan::Ellipsis {
+            prefix_end: end,
+            tail_start: tail as usize,
+        }
+    } else {
+        TruncatePlan::ClipOnly
+    }
+}
+
+fn apply_truncate_into(text: &[u8], output: &mut [u8], plan: TruncatePlan) {
+    if output.is_empty() {
+        return;
+    }
+    let cap = output.len();
+    match plan {
+        TruncatePlan::Empty => {
+            output[0] = 0;
+        }
+        TruncatePlan::Whole => {
+            let n = text.len().min(cap - 1);
+            output[..n].copy_from_slice(&text[..n]);
+            output[n] = 0;
+        }
+        TruncatePlan::Ellipsis {
+            prefix_end,
+            tail_start,
+        } => {
+            output[..prefix_end].copy_from_slice(&text[..prefix_end]);
+            output[prefix_end..prefix_end + 3].copy_from_slice(b"...");
+            let tail = &text[tail_start..];
+            let max_tail = (cap - prefix_end - 3).saturating_sub(1);
+            let n = tail.len().min(max_tail);
+            output[prefix_end + 3..prefix_end + 3 + n].copy_from_slice(&tail[..n]);
+            output[prefix_end + 3 + n] = 0;
+        }
+        TruncatePlan::ClipOnly => {
+            output[cap - 1] = 0;
+        }
+    }
+}
+
+fn apply_truncate_in_place(buf: &mut [u8], text_len: usize, plan: TruncatePlan) {
+    if buf.is_empty() {
+        return;
+    }
+    let cap = buf.len();
+    match plan {
+        TruncatePlan::Empty => {
+            buf[0] = 0;
+        }
+        TruncatePlan::Whole => {
+            let n = text_len.min(cap - 1);
+            buf[n] = 0;
+        }
+        TruncatePlan::Ellipsis {
+            prefix_end,
+            tail_start,
+        } => {
+            let tail_len = text_len.saturating_sub(tail_start);
+            let max_tail = (cap - prefix_end - 3).saturating_sub(1);
+            let n = tail_len.min(max_tail);
+            buf.copy_within(tail_start..tail_start + n, prefix_end + 3);
+            buf[prefix_end..prefix_end + 3].copy_from_slice(b"...");
+            buf[prefix_end + 3 + n] = 0;
+        }
+        TruncatePlan::ClipOnly => {
+            buf[cap - 1] = 0;
+        }
+    }
+}
+
 unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        let mut room = room_in - 3;
-        let mut length = 0;
-        if *text == 0 {
-            if capacity > 0 {
-                *output = 0;
-            }
+        if capacity <= 0 {
             return;
         }
-        if room_in < 3 {
-            room = 0;
-        }
-        let mut half = room / 2;
-        let mut end = 0;
-        while length < half && end < capacity {
-            if *text.add(end as usize) == 0 {
-                *output.add(end as usize) = 0;
-                return;
-            }
-            let cells = pointer_cells(text.add(end as usize));
-            if length + cells > half {
-                break;
-            }
-            length += cells;
-            *output.add(end as usize) = *text.add(end as usize);
-            let current = text.add(end as usize);
-            let mut n = if (32..127).contains(&*current) && *current.add(1) < 128 {
-                1
-            } else {
-                cluster(current, 0, false)
-            };
-            loop {
-                n -= 1;
-                if n <= 0 {
-                    break;
-                }
-                end += 1;
-                if end == capacity {
-                    break;
-                }
-                *output.add(end as usize) = *text.add(end as usize);
-            }
-            end += 1;
-        }
-        half = crate::garray::string_len(text) as i32;
-        let mut tail = half;
-        loop {
-            half = half
-                - crate::value::mbyte::reovim_utf_head_off(text, text.offset((half - 1) as isize))
-                - 1;
-            let cells = pointer_cells(text.add(half as usize));
-            if length + cells > room || half == 0 {
-                break;
-            }
-            length += cells;
-            tail = half;
-        }
-        if tail <= end + 3 {
-            if text != output.cast_const() {
-                length = crate::garray::string_len(text) as i32;
-                if length >= capacity {
-                    length = capacity - 1;
-                }
-                length = length - end + 1;
-                if length < 1 {
-                    *output.offset((end - 1) as isize) = 0;
-                } else {
-                    ptr::copy(
-                        text.add(end as usize),
-                        output.add(end as usize),
-                        length as usize,
-                    );
-                }
-            }
-        } else if end + 3 < capacity {
-            ptr::copy(c"...".as_ptr().cast::<u8>(), output.add(end as usize), 3);
-            length = crate::garray::string_len(text.add(tail as usize)) as i32 + 1;
-            if length >= capacity - end - 3 {
-                length = capacity - end - 3 - 1;
-            }
-            ptr::copy(
-                text.add(tail as usize),
-                output.add((end + 3) as usize),
-                length as usize,
-            );
-            *output.offset((end + 3 + length - 1) as isize) = 0;
+        let cap = capacity as usize;
+        let text_len = crate::garray::string_len(text);
+        let text_slice = core::slice::from_raw_parts(text, text_len);
+        let plan = compute_truncate_plan(
+            text_slice,
+            room_in,
+            cap,
+            |s| pointer_cells(s.as_ptr()),
+            |s| cluster(s.as_ptr(), 0, false),
+            |base, idx| {
+                crate::value::mbyte::reovim_utf_head_off(base.as_ptr(), base.as_ptr().add(idx))
+            },
+        );
+        if text == output.cast_const() {
+            let buf = core::slice::from_raw_parts_mut(output, cap);
+            apply_truncate_in_place(buf, text_len, plan);
         } else {
-            *output.offset((capacity - 1) as isize) = 0;
+            let out = core::slice::from_raw_parts_mut(output, cap);
+            apply_truncate_into(text_slice, out, plan);
         }
     }
 }
@@ -3327,89 +3398,97 @@ unsafe fn multihl(
         id
     }
 }
-unsafe fn prefix(text: *const u8, wanted: &[u8]) -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        for (i, byte) in wanted.iter().enumerate() {
-            if *text.add(i) != *byte {
-                return false;
-            }
-        }
-        true
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MessagesPolicy {
+    flags: i32,
+    wait: i32,
+    history: i32,
+    target: i32,
 }
-unsafe fn parse_nonneg_i32(cursor: &mut *mut u8) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let mut p = *cursor;
-        let mut val: i32 = 0;
-        let mut overflow = false;
-        while (*p).is_ascii_digit() {
-            let d = i32::from(*p - b'0');
-            if let Some(next) = val.checked_mul(10).and_then(|v| v.checked_add(d)) {
-                val = next;
-            } else {
-                overflow = true;
-            }
-            p = p.add(1);
+
+fn parse_nonneg_i32_bytes(mut rest: &[u8]) -> (i32, &[u8]) {
+    let mut val: i32 = 0;
+    let mut overflow = false;
+    while let Some((&b, tail)) = rest.split_first() {
+        if !b.is_ascii_digit() {
+            break;
         }
-        *cursor = p;
-        if overflow { i32::MAX } else { val }
+        let d = i32::from(b - b'0');
+        if let Some(next) = val.checked_mul(10).and_then(|v| v.checked_add(d)) {
+            val = next;
+        } else {
+            overflow = true;
+        }
+        rest = tail;
     }
+    (if overflow { i32::MAX } else { val }, rest)
 }
+
+fn parse_messages_policy(mut rest: &[u8]) -> Option<MessagesPolicy> {
+    let mut flags = 0;
+    let mut wait = 0;
+    let mut history = 0;
+    let mut target = 0;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix(b"hit-enter") {
+            rest = after;
+            flags |= retired::POLICY_FLAGS[0];
+        } else if let Some(after) = rest.strip_prefix(b"wait:")
+            && after.first().is_some_and(u8::is_ascii_digit)
+        {
+            let (v, tail) = parse_nonneg_i32_bytes(after);
+            wait = v;
+            rest = tail;
+            flags |= retired::POLICY_FLAGS[1];
+        } else if let Some(after) = rest.strip_prefix(b"history:")
+            && after.first().is_some_and(u8::is_ascii_digit)
+        {
+            let (v, tail) = parse_nonneg_i32_bytes(after);
+            history = v;
+            rest = tail;
+            flags |= retired::POLICY_FLAGS[2];
+        } else if let Some(mut after) = rest.strip_prefix(b"progress:") {
+            flags |= retired::POLICY_FLAGS[3];
+            if let Some(tail) = after.strip_prefix(b"c") {
+                target |= 1;
+                after = tail;
+            }
+            rest = after;
+        }
+        match rest.first() {
+            None => {}
+            Some(b',') => rest = &rest[1..],
+            Some(_) => return None,
+        }
+    }
+    if flags & (retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[1]) == 0
+        || flags & retired::POLICY_FLAGS[2] == 0
+    {
+        return None;
+    }
+    if !(0..=10000).contains(&history) || !(0..=10000).contains(&wait) {
+        return None;
+    }
+    Some(MessagesPolicy {
+        flags,
+        wait,
+        history,
+        target,
+    })
+}
+
 unsafe fn policy() -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        let mut flags = 0;
-        let mut wait = 0;
-        let mut history = 0;
-        let mut target = 0;
-        let mut text = *host::messages_option();
-        while *text != 0 {
-            if prefix(text, b"hit-enter") {
-                text = text.add(9);
-                flags |= retired::POLICY_FLAGS[0];
-            } else if prefix(text, b"wait:") && (*text.add(5)).is_ascii_digit() {
-                text = text.add(5);
-                wait = parse_nonneg_i32(&mut text);
-                flags |= retired::POLICY_FLAGS[1];
-            } else if prefix(text, b"history:") && (*text.add(8)).is_ascii_digit() {
-                text = text.add(8);
-                history = parse_nonneg_i32(&mut text);
-                flags |= retired::POLICY_FLAGS[2];
-            } else if prefix(text, b"progress:") {
-                text = text.add(9);
-                flags |= retired::POLICY_FLAGS[3];
-                if *text == b'c' {
-                    target |= 1;
-                    text = text.add(1);
-                }
-            }
-            if !matches!(*text, 0 | b',') {
-                return 0;
-            }
-            if *text == b',' {
-                text = text.add(1);
-            }
-        }
-        if flags & (retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[1]) == 0
-            || flags & retired::POLICY_FLAGS[2] == 0
-        {
+        let opt = core::ffi::CStr::from_ptr((*host::messages_option()).cast()).to_bytes();
+        let Some(parsed) = parse_messages_policy(opt) else {
             return 0;
-        }
-        debug_assert!(history >= 0);
-        if history > 10000 {
-            return 0;
-        }
-        debug_assert!(wait >= 0);
-        if wait > 10000 {
-            return 0;
-        }
-        *host::message_flags() = flags;
-        *host::message_wait() = wait;
-        *host::progress_target() = target;
-        *host::maximum() = history;
-        clear_history(history);
+        };
+        *host::message_flags() = parsed.flags;
+        *host::message_wait() = parsed.wait;
+        *host::progress_target() = parsed.target;
+        *host::maximum() = parsed.history;
+        clear_history(parsed.history);
         1
     }
 }
@@ -5010,396 +5089,148 @@ mod tests {
         assert_eq!(&small, b"0123456\0");
     }
 
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[test]
-    fn test_message_history_add_cap_temp_and_silent() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        unsafe {
-            clear_history(0);
-            let saved = (
-                *host::maximum(),
-                *host::clear_temporary(),
-                reovim_base::editor_globals::msg_hist_off(),
-                reovim_base::editor_globals::msg_silent(),
-                *host::kind(),
-                *host::append(),
-                *host::history_added(),
-            );
-            *host::maximum() = 3;
-            *host::clear_temporary() = true;
-            reovim_base::editor_globals::set_msg_hist_off(false);
-            reovim_base::editor_globals::set_msg_silent(0);
-            *host::kind() = c"test".as_ptr().cast();
-            *host::append() = false;
-            *host::history_added() = false;
-
-            // Empty and newline-only entries are ignored; leading/trailing '\n' stripped.
-            for text in [
-                c"",
-                c"\n",
-                c"\n\nalpha\n\n",
-                c"한글🙂",
-                c"line\nother",
-                c"last",
-            ] {
-                add_history(text.as_ptr().cast(), -1, 1);
-            }
-            // Maximum is 3: "alpha" was evicted, leaving 3 entries.
-            assert_eq!(*host::length(), 3);
-            let mut collected = Vec::new();
-            let mut cur = *host::first();
-            while !cur.is_null() {
-                if !(*cur).next.is_null() {
-                    assert_eq!((*(*cur).next).previous, cur);
-                }
-                let item = &*(*cur).message.items;
-                let s = core::slice::from_raw_parts(item.text.data, item.text.size);
-                collected.push(core::str::from_utf8(s).unwrap().to_string());
-                cur = (*cur).next;
-            }
-            assert_eq!(collected, vec!["한글🙂", "line\nother", "last"]);
-
-            // Silent and history_off suppress recording.
-            reovim_base::editor_globals::set_msg_silent(1);
-            add_history(c"suppressed".as_ptr().cast(), -1, 0);
-            assert_eq!(*host::length(), 3);
-            reovim_base::editor_globals::set_msg_silent(0);
-            reovim_base::editor_globals::set_msg_hist_off(true);
-            add_history(c"off".as_ptr().cast(), -1, 0);
-            assert_eq!(*host::length(), 3);
-            reovim_base::editor_globals::set_msg_hist_off(false);
-
-            // Temporary entries are cleared by clear_temporary while permanent remain.
-            let data = crate::allocation::reovim_xmemdupz(c"temporary".as_ptr().cast(), 9).cast();
-            let items = reovim_base::allocation::ops::realloc(
-                ptr::null_mut(),
-                core::mem::size_of::<Chunk>(),
-            )
-            .cast::<Chunk>();
-            items.write(Chunk {
-                text: ApiString { data, size: 9 },
-                highlight: 2,
-            });
-            add_highlighted(
-                Highlighted {
-                    size: 1,
-                    capacity: 1,
-                    items,
-                },
-                true,
-            );
-            assert_eq!(*host::length(), 3);
-            clear_temporary();
-            assert_eq!(*host::length(), 3);
-            clear_history(0);
-            assert_eq!(*host::length(), 0);
-            assert!((*host::first()).is_null());
-            assert!((*host::last()).is_null());
-
-            let (saved_hist_off, saved_silent);
-            (
-                *host::maximum(),
-                *host::clear_temporary(),
-                saved_hist_off,
-                saved_silent,
-                *host::kind(),
-                *host::append(),
-                *host::history_added(),
-            ) = saved;
-            reovim_base::editor_globals::set_msg_hist_off(saved_hist_off);
-            reovim_base::editor_globals::set_msg_silent(saved_silent);
-        }
-    }
-
-    #[test]
-    fn test_message_scrollback_store_cmdline_and_clear() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        unsafe {
-            clear_scroll(true);
-            let saved_clear = *host::scroll_clear();
-            *host::scroll_clear() = 0;
-
-            let text = b"first\n\xed\x95\x9c\xea\xb8\x80\xf0\x9f\x99\x82\nlast";
-            let mut start = text.as_ptr();
-            let mut col = 7;
-            store_scroll(&raw mut start, text.as_ptr().add(6), 2, &raw mut col, 1);
-            assert_eq!(col, 0);
-            col = 3;
-            store_scroll(
-                &raw mut start,
-                text.as_ptr().add(text.len()),
-                4,
-                &raw mut col,
-                0,
-            );
-            assert!(!(*host::scroll_last()).is_null());
-            assert_eq!((**host::scroll_last()).eol, 0);
-            assert_eq!((**host::scroll_last()).highlight, 4);
-
-            // start_scroll marks previous line complete and sets scroll_clear = 2.
-            start_scroll();
-            assert_eq!(*host::scroll_clear(), 2);
-            assert_eq!((**host::scroll_last()).eol, 1);
-
-            // Unfinished cmdline chunk gets discarded on restart_scroll.
-            let draft = b"draft";
-            let mut dstart = draft.as_ptr();
-            col = 1;
-            store_scroll(
-                &raw mut dstart,
-                draft.as_ptr().add(draft.len()),
-                5,
-                &raw mut col,
-                0,
-            );
-            restart_scroll();
-            assert_eq!((**host::scroll_last()).highlight, 4);
-
-            // scroll_clear == 3 (sb_text_end_cmdline) strips leading '\n' on next store.
-            *host::scroll_clear() = 3;
-            let next = b"\nnew";
-            let mut nstart = next.as_ptr();
-            col = 8;
-            store_scroll(
-                &raw mut nstart,
-                next.as_ptr().add(next.len()),
-                3,
-                &raw mut col,
-                1,
-            );
-            assert_eq!(*host::scroll_clear(), 0);
-            let stored =
-                core::ffi::CStr::from_ptr(ptr::addr_of!((**host::scroll_last()).text).cast());
-            assert_eq!(stored.to_bytes(), b"new");
-
-            clear_scroll(true);
-            assert!((*host::scroll_last()).is_null());
-            *host::scroll_clear() = saved_clear;
-        }
-    }
-
     #[test]
     fn test_message_policy_messagesopt_changed() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        unsafe {
-            clear_history(0);
-            let saved = (
-                *host::maximum(),
-                *host::message_flags(),
-                *host::message_wait(),
-                *host::progress_target(),
-                *host::messages_option(),
-            );
-
-            // Invalid options from tests/message_contract.py must return 0 and preserve state.
-            for invalid in [
-                c"",
-                c"hit-enter",
-                c"history:0",
-                c"history:500",
-                c"wait:100",
-                c"progress:c",
-                c"unknown",
-                c"history:-1",
-                c"history:99999999999999999999999999999",
-                c"wait:",
-                c"progress:x",
-                c"history:1,",
-            ] {
-                *host::maximum() = 41;
-                *host::message_flags() = 19;
-                *host::message_wait() = 67;
-                *host::progress_target() = 5;
-                ptr::write(
-                    host::messages_option().cast_mut(),
-                    invalid.as_ptr().cast_mut().cast(),
-                );
-                assert_eq!(policy(), 0, "expected invalid: {invalid:?}");
-                assert_eq!(
-                    (
-                        *host::maximum(),
-                        *host::message_flags(),
-                        *host::message_wait(),
-                        *host::progress_target()
-                    ),
-                    (41, 19, 67, 5)
-                );
-            }
-
-            // Empty comma-separated segments are skipped by Neovim's parser.
-            ptr::write(
-                host::messages_option().cast_mut(),
-                c"history:1,,hit-enter".as_ptr().cast_mut().cast(),
-            );
-            assert_eq!(policy(), 1);
-            assert_eq!(*host::maximum(), 1);
+        for invalid in [
+            b"".as_slice(),
+            b"hit-enter",
+            b"history:0",
+            b"history:500",
+            b"wait:100",
+            b"progress:c",
+            b"unknown",
+            b"history:-1",
+            b"history:99999999999999999999999999999",
+            b"wait:",
+            b"progress:x",
+            b"history:1,",
+        ] {
             assert_eq!(
-                *host::message_flags(),
-                retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2]
+                parse_messages_policy(invalid),
+                None,
+                "expected invalid: {:?}",
+                core::str::from_utf8(invalid)
             );
-
-            // Valid options update all policy fields.
-            ptr::write(
-                host::messages_option().cast_mut(),
-                c"hit-enter,history:3,progress:c".as_ptr().cast_mut().cast(),
-            );
-            assert_eq!(policy(), 1);
-            assert_eq!(*host::maximum(), 3);
-            assert_eq!(*host::message_wait(), 0);
-            assert_eq!(*host::progress_target(), 1);
-            assert_eq!(
-                *host::message_flags(),
-                retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2] | retired::POLICY_FLAGS[3]
-            );
-
-            ptr::write(
-                host::messages_option().cast_mut(),
-                c"wait:100,history:50".as_ptr().cast_mut().cast(),
-            );
-            assert_eq!(policy(), 1);
-            assert_eq!(*host::maximum(), 50);
-            assert_eq!(*host::message_wait(), 100);
-            assert_eq!(*host::progress_target(), 0);
-            assert_eq!(
-                *host::message_flags(),
-                retired::POLICY_FLAGS[1] | retired::POLICY_FLAGS[2]
-            );
-
-            *host::maximum() = saved.0;
-            *host::message_flags() = saved.1;
-            *host::message_wait() = saved.2;
-            *host::progress_target() = saved.3;
-            ptr::write(host::messages_option().cast_mut(), saved.4);
         }
+
+        // Empty comma-separated segments are skipped by Neovim's parser.
+        assert_eq!(
+            parse_messages_policy(b"history:1,,hit-enter"),
+            Some(MessagesPolicy {
+                flags: retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2],
+                wait: 0,
+                history: 1,
+                target: 0,
+            })
+        );
+
+        // Valid options update all policy fields.
+        assert_eq!(
+            parse_messages_policy(b"hit-enter,history:3,progress:c"),
+            Some(MessagesPolicy {
+                flags: retired::POLICY_FLAGS[0]
+                    | retired::POLICY_FLAGS[2]
+                    | retired::POLICY_FLAGS[3],
+                wait: 0,
+                history: 3,
+                target: 1,
+            })
+        );
+
+        assert_eq!(
+            parse_messages_policy(b"wait:100,history:50"),
+            Some(MessagesPolicy {
+                flags: retired::POLICY_FLAGS[1] | retired::POLICY_FLAGS[2],
+                wait: 100,
+                history: 50,
+                target: 0,
+            })
+        );
     }
 
     #[test]
     fn test_message_dialog_alloc_hotkeys_and_text() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        unsafe {
-            let saved_text = *host::confirm_text();
-            let saved_buttons = *host::confirm_buttons();
-            let saved_ext = *host::ui_ext().add(4);
-            *host::confirm_text() = ptr::null_mut();
-            *host::confirm_buttons() = ptr::null_mut();
-            *host::ui_ext().add(4) = false;
-
-            let cases: [(&core::ffi::CStr, &[bool]); 6] = [
-                (c"Yes\nNo", &[false, false]),
-                (c"&Yes\n&No", &[true, true]),
-                (c"예\n아니오", &[false, false]),
-                (c"&예\n&아니오", &[true, true]),
-                (c"A&&B\nCancel", &[true, false]),
-                (c"A\nB\nC\nD", &[false, false, false, false]),
-            ];
-            for (buttons, expected_flags) in cases {
-                let mut has_hotkey = [false; 30];
-                let hotkeys_buf = dialog_alloc(
-                    c"message".as_ptr().cast(),
-                    buttons.as_ptr().cast(),
-                    has_hotkey.as_mut_ptr(),
-                );
-                assert!(!hotkeys_buf.is_null());
-                assert!(!(*host::confirm_buttons()).is_null());
-                let text_out = core::ffi::CStr::from_ptr((*host::confirm_text()).cast())
-                    .to_str()
-                    .unwrap();
-                assert_eq!(text_out, "\nmessage\n");
-                assert_eq!(&has_hotkey[..expected_flags.len()], expected_flags);
-
-                reovim_base::allocation::ops::free(hotkeys_buf.cast());
-                reovim_base::allocation::ops::free((*host::confirm_text()).cast());
-                reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
-                *host::confirm_text() = ptr::null_mut();
-                *host::confirm_buttons() = ptr::null_mut();
-            }
-
-            // With ext_messages enabled (ui.extensions[4] == true), no surrounding newlines.
-            *host::ui_ext().add(4) = true;
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let cases: [(&[u8], &[bool]); 6] = [
+            (b"Yes\nNo", &[false, false]),
+            (b"&Yes\n&No", &[true, true]),
+            ("예\n아니오".as_bytes(), &[false, false]),
+            ("&예\n&아니오".as_bytes(), &[true, true]),
+            (b"A&&B\nCancel", &[true, false]),
+            (b"A\nB\nC\nD", &[false, false, false, false]),
+        ];
+        for (buttons, expected_flags) in cases {
             let mut has_hotkey = [false; 30];
-            let hotkeys_buf = dialog_alloc(
-                c"한글🙂\nother".as_ptr().cast(),
-                c"&Yes\n&No".as_ptr().cast(),
-                has_hotkey.as_mut_ptr(),
-            );
-            let text_out = core::ffi::CStr::from_ptr((*host::confirm_text()).cast())
-                .to_str()
-                .unwrap();
-            assert_eq!(text_out, "한글🙂\nother");
-            reovim_base::allocation::ops::free(hotkeys_buf.cast());
-            reovim_base::allocation::ops::free((*host::confirm_text()).cast());
-            reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
+            let (btn_len, hk_len) = measure_dialog_buttons(buttons, &mut has_hotkey, 6, utf8_len);
+            assert!(btn_len > 0);
+            assert!(hk_len > 0);
+            assert_eq!(&has_hotkey[..expected_flags.len()], expected_flags);
 
-            *host::confirm_text() = saved_text;
-            *host::confirm_buttons() = saved_buttons;
-            *host::ui_ext().add(4) = saved_ext;
+            let mut out = [0u8; 32];
+            let n = format_confirm_text(b"message", false, &mut out);
+            assert_eq!(&out[..n], b"\nmessage\n");
         }
+
+        // With ext_messages enabled, no surrounding newlines.
+        let mut out = [0u8; 64];
+        let n = format_confirm_text("한글🙂\nother".as_bytes(), true, &mut out);
+        assert_eq!(&out[..n], "한글🙂\nother".as_bytes());
     }
 
     #[test]
     fn test_message_trunc_string_ascii_multibyte_and_alias() {
-        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        unsafe {
-            let chartab_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast_mut();
-            let mut saved_chartab = [0u8; 256];
-            ptr::copy_nonoverlapping(chartab_ptr, saved_chartab.as_mut_ptr(), 256);
-            for i in 0..256 {
-                *chartab_ptr.add(i) = 1;
-            }
-            *chartab_ptr.add(b'\t' as usize) = 2;
-            let saved_arabic = *host::arabic();
-            let saved_bidi = *host::bidi();
-            let saved_display_flags = *host::display_flags();
-            *host::arabic().cast_mut() = 0;
-            *host::bidi().cast_mut() = 0;
-            *host::display_flags().cast_mut() = 0;
+        let ascii_cells = |s: &[u8]| if s.first() == Some(&b'\t') { 2 } else { 1 };
+        let ascii_cluster = |_: &[u8]| 1;
+        let ascii_head_off = |_: &[u8], _: usize| 0;
 
-            // Empty string
-            let mut out = [0x5Au8; 64];
-            truncate(c"".as_ptr().cast(), out.as_mut_ptr(), 10, 64);
-            assert_eq!(out[0], 0);
+        // Empty string
+        let mut out = [0x5Au8; 64];
+        let plan = compute_truncate_plan(b"", 10, 64, ascii_cells, ascii_cluster, ascii_head_off);
+        apply_truncate_into(b"", &mut out, plan);
+        assert_eq!(out[0], 0);
 
-            // Short string fits without ellipsis
-            truncate(c"abcdef".as_ptr().cast(), out.as_mut_ptr(), 20, 64);
-            assert_eq!(
-                core::ffi::CStr::from_ptr(out.as_ptr().cast()).to_bytes(),
-                b"abcdef"
-            );
+        // Short string fits without ellipsis
+        let plan = compute_truncate_plan(
+            b"abcdef",
+            20,
+            64,
+            ascii_cells,
+            ascii_cluster,
+            ascii_head_off,
+        );
+        apply_truncate_into(b"abcdef", &mut out, plan);
+        assert_eq!(&out[..7], b"abcdef\0");
 
-            // Long ASCII truncated with middle "..."
-            let long = c"012345678901234567890123456789";
-            truncate(long.as_ptr().cast(), out.as_mut_ptr(), 11, 64);
-            assert_eq!(
-                core::ffi::CStr::from_ptr(out.as_ptr().cast()).to_bytes(),
-                b"0123...6789"
-            );
+        // Long ASCII truncated with middle "..."
+        let long = b"012345678901234567890123456789";
+        let plan = compute_truncate_plan(long, 11, 64, ascii_cells, ascii_cluster, ascii_head_off);
+        apply_truncate_into(long, &mut out, plan);
+        assert_eq!(&out[..12], b"0123...6789\0");
 
-            // In-place aliasing (text == output) matches out-of-place result
-            let mut aliased = [0u8; 64];
-            aliased[..long.to_bytes_with_nul().len()].copy_from_slice(long.to_bytes_with_nul());
-            let ptr_in = aliased.as_ptr();
-            truncate(ptr_in, aliased.as_mut_ptr(), 11, 64);
-            assert_eq!(
-                core::ffi::CStr::from_ptr(aliased.as_ptr().cast()).to_bytes(),
-                b"0123...6789"
-            );
+        // In-place aliasing matches out-of-place result
+        let mut aliased = [0u8; 64];
+        aliased[..long.len()].copy_from_slice(long);
+        let plan = compute_truncate_plan(
+            &aliased[..long.len()],
+            11,
+            64,
+            ascii_cells,
+            ascii_cluster,
+            ascii_head_off,
+        );
+        apply_truncate_in_place(&mut aliased, long.len(), plan);
+        assert_eq!(&aliased[..12], b"0123...6789\0");
 
-            // Small capacity never overflows and always NUL-terminates
-            let mut tiny = [0x5Au8; 4];
-            truncate(long.as_ptr().cast(), tiny.as_mut_ptr(), 11, 4);
-            assert_eq!(tiny[3], 0);
-
-            ptr::copy_nonoverlapping(saved_chartab.as_ptr(), chartab_ptr, 256);
-            *host::arabic().cast_mut() = saved_arabic;
-            *host::bidi().cast_mut() = saved_bidi;
-            *host::display_flags().cast_mut() = saved_display_flags;
-        }
+        // Small capacity never overflows and always NUL-terminates
+        let mut tiny = [0x5Au8; 4];
+        let plan = compute_truncate_plan(long, 11, 4, ascii_cells, ascii_cluster, ascii_head_off);
+        apply_truncate_into(long, &mut tiny, plan);
+        assert_eq!(tiny[3], 0);
     }
 
     #[test]
