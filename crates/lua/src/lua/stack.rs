@@ -479,6 +479,142 @@ impl LuaStack {
         // `SafeLuaLReg` is ABI-identical to `luaL_Reg` because `LuaStack` is `#[repr(transparent)]`.
         unsafe { luaL_register(self.0, ptr::null(), regs.as_ptr().cast()) };
     }
+
+    #[inline]
+    pub(crate) fn ty(self, idx: i32) -> i32 {
+        self.type_at(idx)
+    }
+
+    #[inline]
+    pub(crate) fn int(self, idx: i32) -> i64 {
+        self.to_integer(idx) as i64
+    }
+
+    #[inline]
+    pub(crate) fn bool(self, idx: i32) -> bool {
+        self.to_bool(idx)
+    }
+
+    pub(crate) fn bytes(self, idx: i32) -> Option<Vec<u8>> {
+        if self.type_at(idx) != 4 {
+            return None;
+        }
+        Some(self.bytes_at(idx).to_vec())
+    }
+
+    pub(crate) fn str(self, idx: i32) -> Option<String> {
+        self.bytes(idx)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    #[inline]
+    pub(crate) fn push_str(self, s: &str) {
+        self.push_bytes(s.as_bytes());
+    }
+
+    #[inline]
+    pub(crate) fn push_int(self, n: i64) {
+        self.push_integer(n as isize);
+    }
+
+    pub(crate) fn table_str(self, idx: i32, key: &core::ffi::CStr) -> Option<String> {
+        self.get_field(idx, key);
+        let val = self.str(-1);
+        self.pop(1);
+        val
+    }
+
+    pub(crate) fn table_bool(self, idx: i32, key: &core::ffi::CStr, default: bool) -> bool {
+        self.get_field(idx, key);
+        let val = if self.type_at(-1) == 1 {
+            self.to_bool(-1)
+        } else {
+            default
+        };
+        self.pop(1);
+        val
+    }
+
+    pub(crate) fn table_int(self, idx: i32, key: &core::ffi::CStr) -> Option<i64> {
+        self.get_field(idx, key);
+        let val = if self.type_at(-1) == 3 {
+            Some(self.int(-1))
+        } else {
+            None
+        };
+        self.pop(1);
+        val
+    }
+
+    pub(crate) fn set_bytes_field(self, key: &core::ffi::CStr, val: &[u8]) {
+        self.push_bytes(val);
+        self.set_field(-2, key);
+    }
+
+    pub(crate) fn set_str_field(self, key: &core::ffi::CStr, val: &str) {
+        self.push_str(val);
+        self.set_field(-2, key);
+    }
+
+    pub(crate) fn set_int_field(self, key: &core::ffi::CStr, val: i64) {
+        self.push_int(val);
+        self.set_field(-2, key);
+    }
+
+    pub(crate) fn set_bool_field(self, key: &core::ffi::CStr, val: bool) {
+        self.push_bool(val);
+        self.set_field(-2, key);
+    }
+
+    /// Registers a subtable `vim.rvim.<subtable>` with safe `SafeLuaFn` callbacks
+    /// on the `vim` table at the top of the Lua stack.
+    pub(crate) fn register_rvim_safe_subtable(
+        self,
+        subtable: &core::ffi::CStr,
+        fns: &[(&core::ffi::CStr, SafeLuaFn)],
+    ) {
+        self.get_field(-1, c"rvim");
+        if self.type_at(-1) != 5 {
+            self.pop(1);
+            self.create_table(0, 4);
+            self.set_field(-2, c"rvim");
+            self.get_field(-1, c"rvim");
+        }
+        self.create_table(0, fns.len() as i32);
+        for &(name, func) in fns {
+            self.push_cclosure(func, 0);
+            self.set_field(-2, name);
+        }
+        self.set_field(-2, subtable);
+        self.pop(1);
+    }
+
+    /// Registers a subtable `vim.rvim.<subtable>` with raw C-unwind callbacks
+    /// on the `vim` table at the top of the Lua stack.
+    pub(crate) fn register_rvim_subtable(
+        self,
+        subtable: &core::ffi::CStr,
+        fns: &[(
+            &core::ffi::CStr,
+            unsafe extern "C-unwind" fn(*mut State) -> i32,
+        )],
+    ) {
+        self.get_field(-1, c"rvim");
+        if self.type_at(-1) != 5 {
+            self.pop(1);
+            self.create_table(0, 4);
+            self.set_field(-2, c"rvim");
+            self.get_field(-1, c"rvim");
+        }
+        self.create_table(0, fns.len() as i32);
+        for &(name, func) in fns {
+            // SAFETY: `self.0` is a live `lua_State*` and `func` is a valid C-unwind callback.
+            unsafe { lua_pushcclosure(self.0, func, 0) };
+            self.set_field(-2, name);
+        }
+        self.set_field(-2, subtable);
+        self.pop(1);
+    }
 }
 
 #[cfg(test)]
