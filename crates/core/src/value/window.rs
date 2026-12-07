@@ -438,7 +438,14 @@ unsafe fn get_winnr(tp: *mut c_void, arg: *mut Value) -> i32 {
                             )
                         }
                         _ => {
-                            host::error(0, text);
+                            host::error(
+                                0,
+                                if text.is_null() {
+                                    ""
+                                } else {
+                                    CStr::from_ptr(text.cast()).to_str().unwrap_or("")
+                                },
+                            );
                             nr = 0
                         }
                     }
@@ -627,7 +634,14 @@ unsafe fn f_tabpagenr(a: *mut Value, r: *mut Value, _d: *mut c_void) {
                         }
                     }
                     _ => {
-                        host::error(0, text);
+                        host::error(
+                            0,
+                            if text.is_null() {
+                                ""
+                            } else {
+                                CStr::from_ptr(text.cast()).to_str().unwrap_or("")
+                            },
+                        );
                         0
                     }
                 }
@@ -706,7 +720,7 @@ unsafe fn drag(a: *mut Value, r: *mut Value, status: bool) {
             return;
         }
         if !tabpage_win_valid(*host::current_tab(), wp) {
-            host::error(1, ptr::null());
+            host::error(1, "");
             return;
         }
         let offset = number(a.add(1)) as i32;
@@ -1200,7 +1214,7 @@ unsafe fn f_win_splitmove(a: *mut Value, r: *mut Value, _d: *mut c_void) {
             || !tabpage_win_valid(*host::current_tab(), target)
             || load::<bool>(target, crate::value::window::WIN_FLOATING)
         {
-            host::error(2, ptr::null());
+            host::error(2, "");
             return;
         }
         let mut flags = 0;
@@ -1237,7 +1251,7 @@ unsafe fn f_win_splitmove(a: *mut Value, r: *mut Value, _d: *mut c_void) {
                 (*r).data.number = 0
             }
         } else {
-            host::error(3, ptr::null())
+            host::error(3, "")
         }
         if old != *host::current_win() && tabpage_win_valid(*host::current_tab(), old) {
             crate::value::window::frame::reovim_win_goto(old)

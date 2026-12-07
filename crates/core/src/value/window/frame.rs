@@ -569,7 +569,7 @@ unsafe fn resize_frame_for_status(fr: *mut c_void) -> bool {
         };
         let wp = live_fr.win().map_or(ptr::null_mut(), |w| w.as_ptr());
         let Some(target) = LiveFrame::from_raw(find_horizontally_resizable_frame(fr)) else {
-            super::host::error(5, ptr::null());
+            super::host::error(5, "");
             return false;
         };
         if target != live_fr {
@@ -593,11 +593,11 @@ unsafe fn resize_frame_for_winbar(fr: *mut c_void) -> bool {
             return false;
         };
         let Some(target) = LiveFrame::from_raw(find_horizontally_resizable_frame(fr)) else {
-            super::host::error(5, ptr::null());
+            super::host::error(5, "");
             return false;
         };
         if target == live_fr {
-            super::host::error(5, ptr::null());
+            super::host::error(5, "");
             return false;
         }
         frame_new_height(target.as_ptr(), target.height() - 1, false, false, false);
@@ -689,7 +689,7 @@ unsafe fn set_winbar_win(wp: *mut c_void, room: bool, valid: bool) -> i32 {
         if live_wp.as_ref().bar_height() != bar {
             if bar == 1 && live_wp.as_ref().view_height() <= 1 {
                 if live_wp.as_ref().is_floating() {
-                    super::host::error(5, ptr::null());
+                    super::host::error(5, "");
                     return super::NOTDONE;
                 } else if !room
                     || !live_wp
@@ -2296,7 +2296,7 @@ unsafe fn did_set_winminheight(_args: *mut c_void) -> *const u8 {
             }
             *minimum -= 1;
             if first {
-                super::host::error(5, ptr::null());
+                super::host::error(5, "");
                 first = false;
             }
         }
@@ -2315,7 +2315,7 @@ unsafe fn did_set_winminwidth(_args: *mut c_void) -> *const u8 {
             }
             *minimum -= 1;
             if first {
-                super::host::error(5, ptr::null());
+                super::host::error(5, "");
                 first = false;
             }
         }
@@ -5001,7 +5001,7 @@ unsafe fn command_height() {
             && *retired::reovim_window_command_frame()
         {
             if frame.is_null() {
-                super::host::error(5, ptr::null());
+                super::host::error(5, "");
                 *super::host::command_height().cast_mut() = i64::from(old);
                 break;
             }
@@ -6183,7 +6183,7 @@ unsafe fn win_split_ins(
             if i64::from(load::<i32>(old, crate::value::window::WIN_HEIGHT))
                 <= *super::host::min_height()
             {
-                super::host::error(5, ptr::null());
+                super::host::error(5, "");
                 return ptr::null_mut();
             }
             need_status = 1;
@@ -6270,7 +6270,7 @@ unsafe fn win_split_ins(
         };
         needed += min_extent;
         if available < needed {
-            super::host::error(5, ptr::null());
+            super::host::error(5, "");
             return ptr::null_mut();
         }
         if !vertical {

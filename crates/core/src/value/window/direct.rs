@@ -1,6 +1,5 @@
 //! Direct Rust implementations of collapsed `WindowHost` callbacks.
 use super::*;
-use crate::runtime_rs::uv::error::UvError;
 use core::ffi::c_void;
 use reovim_base::SyncCell;
 
@@ -100,16 +99,6 @@ fn copy_cstr_into(dst: &mut [u8], src: &[u8]) -> usize {
     dst[..n].copy_from_slice(&src[..n]);
     dst[n] = 0;
     n
-}
-
-#[inline]
-unsafe fn cstr_copy(dst: *mut u8, cap: usize, src: &[u8]) -> usize {
-    if cap == 0 {
-        return 0;
-    }
-    // SAFETY: Caller provides writable `dst` of at least `cap` bytes.
-    let out = unsafe { core::slice::from_raw_parts_mut(dst, cap) };
-    copy_cstr_into(out, src)
 }
 
 #[inline]
@@ -407,66 +396,24 @@ pub mod host_fns {
         copy_cstr_into(text, formatted.as_bytes());
     }
     #[inline]
-    pub(crate) unsafe fn write_message_conversion_line(line: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        let existing = unsafe { CStr::from_ptr(super::IO_BUFFER.cast()) }
-            .to_bytes()
-            .len();
+    pub(crate) fn write_message_conversion_line(io_buf: &mut [u8], line: i32) {
+        let existing = io_buf.iter().position(|&b| b == 0).unwrap_or(io_buf.len());
         let added = format!(" in line {line};");
-        if existing < 1024 {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe {
-                cstr_copy(
-                    super::IO_BUFFER.add(existing),
-                    1024 - existing,
-                    added.as_bytes(),
-                );
-            }
+        if existing < io_buf.len() {
+            copy_cstr_into(&mut io_buf[existing..], added.as_bytes());
         }
     }
 
     // --- Messages & Errors ---
     #[inline]
-    pub(crate) unsafe fn error(kind: i32, text: *const u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    let s = if text.is_null() {
-                        ""
-                    } else {
-                        CStr::from_ptr(text.cast()).to_str().unwrap_or("")
-                    };
-                    emit_fmt_msg(&format!("E15: Invalid expression: \"{s}\""), true);
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E1308: Cannot resize a window in another tab page"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                2 => {
-                    crate::message::emsg(c"E957: Invalid window number".as_ptr().cast());
-                }
-                3 => {
-                    crate::message::emsg(
-                        c"E855: Autocommands caused command to abort"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                4 => {
-                    crate::message::emsg(
-                        c"E1513: Cannot switch buffer. 'winfixbuf' is enabled"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(c"E36: Not enough room".as_ptr().cast());
-                }
-            }
+    pub(crate) fn error(kind: i32, text: &str) {
+        match kind {
+            0 => emit_fmt_msg(&format!("E15: Invalid expression: \"{text}\""), true),
+            1 => emit_emsg(c"E1308: Cannot resize a window in another tab page"),
+            2 => emit_emsg(c"E957: Invalid window number"),
+            3 => emit_emsg(c"E855: Autocommands caused command to abort"),
+            4 => emit_emsg(c"E1513: Cannot switch buffer. 'winfixbuf' is enabled"),
+            _ => emit_emsg(c"E36: Not enough room"),
         }
     }
     #[inline]
@@ -574,7 +521,7 @@ pub mod host_fns {
         emit_emsg(c"E95: Buffer with this name already exists");
     }
     #[inline]
-    pub(crate) unsafe fn buffer_delete_error(action: i32) {
+    pub(crate) fn buffer_delete_error(io_buf: &mut [u8], action: i32) {
         let msg: &[u8] = if action == super::UNLOAD_BUFFER_ACTION {
             b"E515: No buffers were unloaded"
         } else if action == super::DELETE_BUFFER_ACTION {
@@ -582,10 +529,7 @@ pub mod host_fns {
         } else {
             b"E517: No buffers were wiped out"
         };
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            cstr_copy(super::IO_BUFFER, 1024, msg);
-        }
+        copy_cstr_into(io_buf, msg);
     }
     #[inline]
     pub(crate) fn buffer_delete_report(action: i32, count: i32) {
@@ -638,53 +582,23 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn switch_buffer_error(kind: i32, count: i32, buffer: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E84: No modified buffer found".as_ptr().cast());
-                }
-                1 => {
-                    crate::message::emsg(c"E85: There is no listed buffer".as_ptr().cast());
-                }
-                2 => {
-                    emit_fmt_msg(&format!("E86: Buffer {count} does not exist"), true);
-                }
-                3 => {
-                    crate::message::emsg(c"E87: Cannot go beyond last buffer".as_ptr().cast());
-                }
-                4 => {
-                    crate::message::emsg(c"E88: Cannot go before first buffer".as_ptr().cast());
-                }
-                5 => {
-                    let fnum = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
-                    emit_fmt_msg(
-                        &format!(
-                            "E89: No write since last change for buffer {fnum} (add ! to override)"
-                        ),
-                        true,
-                    );
-                }
-                6 => {
-                    let fname = load::<*const u8>(buffer, crate::value::window::BUF_FNAME);
-                    let s = if fname.is_null() {
-                        ""
-                    } else {
-                        CStr::from_ptr(fname.cast()).to_str().unwrap_or("")
-                    };
-                    emit_fmt_msg(
-                        &format!("E89: {s} will be killed (add ! to override)"),
-                        true,
-                    );
-                }
-                7 => {
-                    crate::message::emsg(
-                        c"E1546: Cannot switch to a closing buffer".as_ptr().cast(),
-                    );
-                }
-                _ => {}
-            }
+    pub(crate) fn switch_buffer_error(kind: i32, count: i32, fnum: i32, fname: &str) {
+        match kind {
+            0 => emit_emsg(c"E84: No modified buffer found"),
+            1 => emit_emsg(c"E85: There is no listed buffer"),
+            2 => emit_fmt_msg(&format!("E86: Buffer {count} does not exist"), true),
+            3 => emit_emsg(c"E87: Cannot go beyond last buffer"),
+            4 => emit_emsg(c"E88: Cannot go before first buffer"),
+            5 => emit_fmt_msg(
+                &format!("E89: No write since last change for buffer {fnum} (add ! to override)"),
+                true,
+            ),
+            6 => emit_fmt_msg(
+                &format!("E89: {fname} will be killed (add ! to override)"),
+                true,
+            ),
+            7 => emit_emsg(c"E1546: Cannot switch to a closing buffer"),
+            _ => {}
         }
     }
     #[inline]
@@ -1373,40 +1287,14 @@ pub mod host_fns {
         s.as_ptr().cast()
     }
     #[inline]
-    pub(crate) unsafe fn write_event_error(kind: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            match kind {
-                0 => {
-                    let bt = load::<*const u8>(
-                        *super::host::current_buf(),
-                        crate::value::window::CLEANUP_B_P_BT,
-                    );
-                    let s = if bt.is_null() {
-                        ""
-                    } else {
-                        CStr::from_ptr(bt.cast()).to_str().unwrap_or("")
-                    };
-                    emit_fmt_msg(
-                        &format!("E676: No matching autocommands for buftype={s} buffer"),
-                        true,
-                    );
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E203: Autocommands deleted or unloaded buffer to be written"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(
-                        c"E204: Autocommand changed number of lines in unexpected way"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-            }
+    pub(crate) fn write_event_error(kind: i32, buftype: &str) {
+        match kind {
+            0 => emit_fmt_msg(
+                &format!("E676: No matching autocommands for buftype={buftype} buffer"),
+                true,
+            ),
+            1 => emit_emsg(c"E203: Autocommands deleted or unloaded buffer to be written"),
+            _ => emit_emsg(c"E204: Autocommand changed number of lines in unexpected way"),
         }
     }
     #[inline]
@@ -1790,65 +1678,29 @@ pub mod host_fns {
         DEFAULT_FMARK.get().cast()
     }
     #[inline]
-    pub(crate) unsafe fn emit_write_error(kind: i32, num: *const u8, message: *mut u8, error: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            let msg_s = if message.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(message.cast()).to_str().unwrap_or("")
-            };
-            let num_s = if num.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(num.cast()).to_str().unwrap_or("")
-            };
-            let io_s = if super::IO_BUFFER.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(super::IO_BUFFER.cast())
-                    .to_str()
-                    .unwrap_or("")
-            };
-            let err_ptr = UvError(error).message_ptr();
-            let err_s = if err_ptr.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-            };
-            match kind {
-                0 => emit_fmt_msg(&format!("{num_s}: {io_s}{msg_s}: {err_s}"), true),
-                1 => emit_fmt_msg(&format!("{num_s}: {io_s}{msg_s}"), true),
-                2 => {
-                    let formatted = msg_s.replacen("%s", err_s, 1);
-                    emit_fmt_msg(&formatted, true);
-                }
-                _ => {
-                    crate::message::emsg(message);
-                }
+    pub(crate) fn emit_write_error(
+        kind: i32,
+        num: &str,
+        message: &str,
+        io_buf: &str,
+        err_msg: &str,
+    ) {
+        match kind {
+            0 => emit_fmt_msg(&format!("{num}: {io_buf}{message}: {err_msg}"), true),
+            1 => emit_fmt_msg(&format!("{num}: {io_buf}{message}"), true),
+            2 => {
+                let formatted = message.replacen("%s", err_msg, 1);
+                emit_fmt_msg(&formatted, true);
             }
+            _ => emit_fmt_msg(message, true),
         }
     }
     #[inline]
-    pub(crate) unsafe fn mkdir_backup_error(failed: *mut u8, error: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            let f_s = if failed.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(failed.cast()).to_str().unwrap_or("")
-            };
-            let err_ptr = UvError(error).message_ptr();
-            let err_s = if err_ptr.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-            };
-            emit_fmt_msg(
-                &format!("E303: Unable to create directory \"{f_s}\" for backup file: {err_s}"),
-                true,
-            );
-        }
+    pub(crate) fn mkdir_backup_error(failed: &str, err_msg: &str) {
+        emit_fmt_msg(
+            &format!("E303: Unable to create directory \"{failed}\" for backup file: {err_msg}"),
+            true,
+        );
     }
     #[inline]
     pub(crate) unsafe fn buffer_is_fifo(name: *mut u8) -> bool {

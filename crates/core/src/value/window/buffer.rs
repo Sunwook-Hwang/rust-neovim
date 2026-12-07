@@ -2447,7 +2447,10 @@ unsafe fn do_bufdel(command: i32,
             deleted += 1;
         }
         if deleted == 0 {
-            super::host::buffer_delete_error(command);
+            super::host::buffer_delete_error(
+                core::slice::from_raw_parts_mut(super::IO_BUFFER, 1024),
+                command,
+            );
             super::IO_BUFFER
         } else {
             if i64::from(deleted) >= *super::BUFFER_REPORT {
@@ -3634,7 +3637,7 @@ unsafe fn do_buffer_ext(action: i32,
                 }
             }
             if !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
-                super::host::switch_buffer_error(0, 0, ptr::null_mut());
+                super::host::switch_buffer_error(0, 0, 0, "");
                 return 0;
             }
         } else if start == super::BUFFER_FIRST_START && count != 0 {
@@ -3680,7 +3683,7 @@ unsafe fn do_buffer_ext(action: i32,
                     previous = ptr::null_mut();
                 }
                 if previous == buffer {
-                    super::host::switch_buffer_error(1, 0, ptr::null_mut());
+                    super::host::switch_buffer_error(1, 0, 0, "");
                     return 0;
                 }
             }
@@ -3688,13 +3691,14 @@ unsafe fn do_buffer_ext(action: i32,
         if buffer.is_null() {
             if start == super::BUFFER_FIRST_START {
                 if !unload {
-                    super::host::switch_buffer_error(2, count, ptr::null_mut());
+                    super::host::switch_buffer_error(2, count, 0, "");
                 }
             } else {
                 super::host::switch_buffer_error(
                     if direction == super::BUFFER_FORWARD { 3 } else { 4 },
                     0,
-                    ptr::null_mut(),
+                    0,
+                    "",
                 );
             }
             return 0;
@@ -3709,7 +3713,7 @@ unsafe fn do_buffer_ext(action: i32,
         if (action == super::GOTO_BUFFER_ACTION || action == super::SPLIT_BUFFER_ACTION)
             && load::<i32>(buffer, crate::value::window::BUFFER_FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG != 0
         {
-            super::host::switch_buffer_error(2, count, ptr::null_mut());
+            super::host::switch_buffer_error(2, count, 0, "");
             return 0;
         }
         if unload {
@@ -3736,7 +3740,12 @@ unsafe fn do_buffer_ext(action: i32,
                         return 0;
                     }
                 } else {
-                    super::host::switch_buffer_error(5, 0, buffer);
+                    super::host::switch_buffer_error(
+                        5,
+                        0,
+                        load::<i32>(buffer, crate::value::window::BUF_NUMBER),
+                        "",
+                    );
                     return 0;
                 }
             }
@@ -3747,7 +3756,13 @@ unsafe fn do_buffer_ext(action: i32,
                         return 0;
                     }
                 } else {
-                    super::host::switch_buffer_error(6, 0, buffer);
+                    let fname = load::<*const u8>(buffer, crate::value::window::BUF_FNAME);
+                    let fname_str = if fname.is_null() {
+                        ""
+                    } else {
+                        CStr::from_ptr(fname.cast()).to_str().unwrap_or("")
+                    };
+                    super::host::switch_buffer_error(6, 0, 0, fname_str);
                     return 0;
                 }
             }
@@ -3934,7 +3949,7 @@ unsafe fn do_buffer_ext(action: i32,
             return 1;
         }
         if buffer != *super::host::current_buf() && load::<i32>(buffer, super::BUFFER_SPLIT_LOCK) != 0 {
-            super::host::switch_buffer_error(7, 0, ptr::null_mut());
+            super::host::switch_buffer_error(7, 0, 0, "");
             return 0;
         }
         if action == super::SPLIT_BUFFER_ACTION && win_split(0, 0) == 0 {

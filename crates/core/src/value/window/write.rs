@@ -369,7 +369,30 @@ unsafe fn emit_err(error: *mut c_void) {
         } else {
             3
         };
-        super::host::emit_write_error(kind, number, message, argument);
+        let num_str = if number.is_null() {
+            ""
+        } else {
+            CStr::from_ptr(number.cast()).to_str().unwrap_or("")
+        };
+        let msg_str = if message.is_null() {
+            ""
+        } else {
+            CStr::from_ptr(message.cast()).to_str().unwrap_or("")
+        };
+        let io_str = if super::IO_BUFFER.is_null() {
+            ""
+        } else {
+            CStr::from_ptr(super::IO_BUFFER.cast())
+                .to_str()
+                .unwrap_or("")
+        };
+        let err_ptr = crate::runtime_rs::uv::error::UvError(argument).message_ptr();
+        let err_str = if err_ptr.is_null() {
+            ""
+        } else {
+            CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
+        };
+        super::host::emit_write_error(kind, num_str, msg_str, io_str, err_str);
         if load::<bool>(error, core::mem::offset_of!(WriteError, allocated)) {
             crate::allocation::xfree(message.cast());
         }
@@ -453,7 +476,18 @@ unsafe fn buf_get_backup_name(filename: *mut u8,
             let mut failed = ptr::null_mut();
             let result = super::host::mkdir_backup(super::IO_BUFFER, &mut failed);
             if result != 0 {
-                super::host::mkdir_backup_error(failed, result);
+                let failed_str = if failed.is_null() {
+                    ""
+                } else {
+                    CStr::from_ptr(failed.cast()).to_str().unwrap_or("")
+                };
+                let err_ptr = crate::runtime_rs::uv::error::UvError(result).message_ptr();
+                let err_str = if err_ptr.is_null() {
+                    ""
+                } else {
+                    CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
+                };
+                super::host::mkdir_backup_error(failed_str, err_str);
                 crate::allocation::xfree(failed.cast());
             }
         }
@@ -706,7 +740,16 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
             *super::host::no_wait_return() -= 1;
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
             if nofile_error {
-                super::host::write_event_error(0);
+                let bt = load::<*const u8>(
+                    *super::host::current_buf(),
+                    crate::value::window::CLEANUP_B_P_BT,
+                );
+                let bt_str = if bt.is_null() {
+                    ""
+                } else {
+                    CStr::from_ptr(bt.cast()).to_str().unwrap_or("")
+                };
+                super::host::write_event_error(0, bt_str);
             }
             if nofile_error || super::host::script_aborting() {
                 return 0;
@@ -736,7 +779,7 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
                 return 1;
             }
             if !super::host::script_aborting() {
-                super::host::write_event_error(1);
+                super::host::write_event_error(1, "");
             }
             return 0;
         }
@@ -751,7 +794,7 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
                 if *end < start {
                     *super::host::no_wait_return() -= 1;
                     reovim_base::editor_globals::set_msg_scroll(saved_scroll);
-                    super::host::write_event_error(2);
+                    super::host::write_event_error(2, "");
                     return 0;
                 }
             }
@@ -2003,7 +2046,10 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     write_message_append(c" CONVERSION ERROR");
                     space = true;
                     if state.error_line != 0 {
-                        super::host::write_message_conversion_line(state.error_line);
+                        super::host::write_message_conversion_line(
+                            core::slice::from_raw_parts_mut(super::IO_BUFFER, 1024),
+                            state.error_line,
+                        );
                     }
                 } else if not_converted {
                     write_message_append(c"[NOT converted]");
