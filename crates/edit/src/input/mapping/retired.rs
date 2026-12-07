@@ -102,14 +102,6 @@ pub(crate) mod host_retired {
         expand_buffer.get()
     }
     #[inline(always)]
-    pub(crate) fn message_column() -> *const i32 {
-        globals::msg_col.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn message_silent() -> *const i32 {
-        globals::msg_silent.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn verbose() -> *const i64 {
         globals::p_verbose.get().cast_const().cast()
     }

@@ -233,7 +233,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
         if taglen > (*crate::message::host::columns()).wrapping_sub(25) {
             taglen = i32::MAX;
         }
-        if *crate::message::host::column() == 0 {
+        if reovim_base::editor_globals::msg_col() == 0 {
             reovim_base::editor_globals::set_msg_didout(false);
         }
         crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast());
@@ -281,7 +281,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                 crate::message::reovim_msg_outtrans(full, 5, false);
                 crate::regex::free(full.cast());
             }
-            if *crate::message::host::column() > 0 {
+            if reovim_base::editor_globals::msg_col() > 0 {
                 crate::message::reovim_msg_putchar(10);
             }
             if *crate::message::host::interrupt() {
@@ -310,7 +310,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     }
                     let mut hl = 11;
                     while !matches!(*p, 0 | b'\r' | b'\n') {
-                        if (*crate::message::host::column()).wrapping_add(cells(p))
+                        if (reovim_base::editor_globals::msg_col()).wrapping_add(cells(p))
                             >= *crate::message::host::columns()
                         {
                             crate::message::reovim_msg_putchar(10);
@@ -329,7 +329,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                         }
                     }
                 }
-                if *crate::message::host::column() > 15 {
+                if reovim_base::editor_globals::msg_col() > 15 {
                     crate::message::reovim_msg_putchar(10);
                     if *crate::message::host::interrupt() {
                         break;
@@ -354,7 +354,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             }
             while p != end {
                 let width = if *p == b'\t' { 1 } else { cells(p) };
-                if (*crate::message::host::column()).wrapping_add(width)
+                if (reovim_base::editor_globals::msg_col()).wrapping_add(width)
                     > *crate::message::host::columns()
                 {
                     crate::message::reovim_msg_putchar(10);
@@ -379,7 +379,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     break;
                 }
             }
-            if *crate::message::host::column() != 0
+            if reovim_base::editor_globals::msg_col() != 0
                 && (!*crate::message::host::ui_ext().add(4) || i < count - 1)
             {
                 crate::message::reovim_msg_putchar(10);

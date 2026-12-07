@@ -267,8 +267,7 @@ pub(super) unsafe fn nv_zg_zw(cap: *mut Command, mut key: i32) -> i32 {
         }
         if word.is_null() {
             let old = *cursor();
-            let off = crate::options::host::completion_error_off();
-            *off += 1;
+            reovim_base::editor_globals::add_emsg_off(1);
             len = navigation::reovim_spell_navigation_move(
                 *crate::value::normal_mode::host::current_win(),
                 FORWARD,
@@ -276,7 +275,7 @@ pub(super) unsafe fn nv_zg_zw(cap: *mut Command, mut key: i32) -> i32 {
                 true,
                 ptr::null_mut(),
             );
-            *off -= 1;
+            reovim_base::editor_globals::add_emsg_off(-1);
             if len != 0 && (*cursor()).col <= old.col {
                 word = crate::value::normal_mode::retired::ml_get_pos(cursor());
             }

@@ -1739,9 +1739,9 @@ pub struct UserRuntime {
 }
 unsafe fn verbose_value(value: *mut Value, returning: bool) {
     unsafe {
-        *super::eval_host::emsg_off() += 1;
+        reovim_base::editor_globals::add_emsg_off(1);
         let owned = parser::reovim_encode_tv2string(value, ptr::null_mut());
-        *super::eval_host::emsg_off() -= 1;
+        reovim_base::editor_globals::add_emsg_off(-1);
         if !owned.is_null() {
             let mut buffer = [0u8; 480];
             let mut display = owned;

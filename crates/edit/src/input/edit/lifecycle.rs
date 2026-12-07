@@ -258,15 +258,13 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o() {
     unsafe {
         reovim_base::editor_globals::set_restart_visual_select(0);
         let mode = *crate::input::state::state_hf::mode();
-        *crate::startup::globals_retired::restart_edit
-            .get()
-            .cast::<i32>() = if mode & 0x200 != 0 {
+        reovim_base::editor_globals::set_restart_edit(if mode & 0x200 != 0 {
             86
         } else if mode & 0x100 != 0 {
             82
         } else {
             73
-        };
+        });
         reovim_base::editor_globals::set_ins_at_eol(
             if virtual_active(*crate::input::buffer::buffer_hf::current_window()) {
                 false

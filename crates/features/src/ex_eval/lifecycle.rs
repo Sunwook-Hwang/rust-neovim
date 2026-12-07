@@ -29,14 +29,14 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
         if *life::verbose() < 13 && reovim_base::editor_globals::debug_break_level() <= 0 {
             return;
         }
-        let silent = *life::silent();
+        let silent = reovim_base::editor_globals::msg_silent();
         let saved = if preserve_io {
             reovim_xstrdup(life::io())
         } else {
             ptr::null_mut()
         };
         if reovim_base::editor_globals::debug_break_level() > 0 {
-            *life::silent() = 0;
+            reovim_base::editor_globals::set_msg_silent(0);
         } else {
             (life::verbose_enter())();
         }
@@ -51,7 +51,7 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
         }
         *life::no_wait() -= 1;
         if reovim_base::editor_globals::debug_break_level() > 0 {
-            *life::silent() = silent;
+            reovim_base::editor_globals::set_msg_silent(silent);
         } else {
             (life::verbose_leave())();
         }

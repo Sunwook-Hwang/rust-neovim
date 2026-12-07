@@ -660,7 +660,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 (if dir == 1 { 112 } else { 80 }, 0)
             };
             super::retired::prep_redo(regname, count, 0, c1, 0, c2, 0);
-            if *crate::input::buffer::buffer_hf::restart_edit() != 0 {
+            if reovim_base::editor_globals::restart_edit() != 0 {
                 *paste_start = *position(*crate::value::window::host::current_win());
             }
             register::put::reovim_do_put(regname, reg, dir, count, i32::from(fixindent) | 2);
@@ -828,7 +828,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             && reovim_base::editor_globals::mode_displayed())
             || (*crate::value::window::host::visual_active()
                 && *showmode != 0
-                && *crate::value::window::host::message_silent() == 0
+                && reovim_base::editor_globals::msg_silent() == 0
                 && (!old_active || reovim_base::editor_globals::visual_mode() != old_mode))
         {
             reovim_base::editor_globals::set_redraw_cmdline(true);

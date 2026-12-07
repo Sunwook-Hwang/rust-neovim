@@ -394,9 +394,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                     && reovim_base::editor_globals::mod_mask() & 2 == 0
                 {
                     buffer::reovim_stuffcharReadbuff(23);
-                    *crate::startup::globals_retired::restart_edit
-                        .get()
-                        .cast::<i32>() = 65;
+                    reovim_base::editor_globals::set_restart_edit(65);
                     (*s).no_move = true;
                     (*s).count = 0;
                     return 0;

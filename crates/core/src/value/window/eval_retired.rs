@@ -882,11 +882,9 @@ pub(crate) use crate::startup::globals_retired::last_chdir_reason;
 pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
-pub(crate) use crate::startup::globals_retired::msg_col;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
 use crate::startup::globals_retired::msg_scrolled;
-use crate::startup::globals_retired::msg_silent;
 use crate::startup::globals_retired::need_wait_return;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 use crate::startup::globals_retired::no_wait_return;
@@ -935,7 +933,6 @@ pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::globals_retired::redraw_tabline;
-use crate::startup::globals_retired::restart_edit;
 pub(crate) use crate::startup::globals_retired::secure;
 pub(crate) use crate::startup::globals_retired::starting;
 use crate::startup::globals_retired::swb_flags;
@@ -1195,10 +1192,6 @@ pub mod host_fns {
         super::p_tpm.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn restart_edit() -> *mut i32 {
-        super::restart_edit.get().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_win() -> *mut *mut c_void {
         super::cmdline_win.get().cast()
     }
@@ -1259,10 +1252,6 @@ pub mod host_fns {
         super::p_sol.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn message_silent() -> *mut i32 {
-        super::msg_silent.get().cast()
-    }
-    #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
         super::p_fic.get().cast_const().cast()
     }
@@ -1281,10 +1270,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn message_wait_return() -> *const bool {
         super::need_wait_return.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn message_column() -> *const i32 {
-        super::msg_col.get().cast_const().cast()
     }
 }
 

@@ -1762,10 +1762,6 @@ pub(crate) mod host_retired {
         (&raw const FDO_IDS).cast()
     }
     #[inline(always)]
-    pub(crate) fn restart_edit() -> *mut i32 {
-        globals::restart_edit.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
         globals::State.get().cast()
     }

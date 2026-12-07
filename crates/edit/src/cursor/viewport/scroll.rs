@@ -1210,8 +1210,8 @@ unsafe fn cursor_bind() {
                     .field(reovim_state::typed_refs::win::CURSWANT) = want;
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
                     .field(reovim_state::typed_refs::win::SET_CURSWANT) = set_want;
-                let restart = *crate::value::window::host::restart_edit();
-                *crate::value::window::host::restart_edit() = 1;
+                let restart = reovim_base::editor_globals::restart_edit();
+                reovim_base::editor_globals::set_restart_edit(1);
                 crate::cursor::reovim_check_cursor(current());
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
                     .read(reovim_state::typed_refs::win::SCROLLBIND)
@@ -1219,7 +1219,7 @@ unsafe fn cursor_bind() {
                 {
                     reovim_validate_cursor(current());
                 }
-                *crate::value::window::host::restart_edit() = restart;
+                reovim_base::editor_globals::set_restart_edit(restart);
                 crate::value::marks::reovim_mark_mb_adjustpos(
                     *crate::value::window::host::current_buf(),
                     position(current()),

@@ -136,9 +136,9 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
                 }
             }
         };
-        let saved = *life::silent();
+        let saved = reovim_base::editor_globals::msg_silent();
         if reovim_base::editor_globals::debug_break_level() > 0 {
-            *life::silent() = 0;
+            reovim_base::editor_globals::set_msg_silent(0);
         }
         *life::no_wait() += 1;
         reovim_base::editor_globals::set_msg_scroll(1);
@@ -147,7 +147,7 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
         *life::command_row() = *life::message_row();
         *life::no_wait() -= 1;
         if reovim_base::editor_globals::debug_break_level() > 0 {
-            *life::silent() = saved;
+            reovim_base::editor_globals::set_msg_silent(saved);
         }
         if pending == 24 {
             reovim_base::allocation::ops::free(text.cast_mut().cast());

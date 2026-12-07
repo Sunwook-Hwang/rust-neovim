@@ -250,7 +250,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
             if *native::interrupted() {
                 break;
             }
-            if *native::message_col() > 0 {
+            if reovim_base::editor_globals::msg_col() > 0 {
                 msg_putchar(10);
             }
             let io_buf = core::slice::from_raw_parts_mut(

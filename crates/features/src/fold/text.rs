@@ -258,9 +258,7 @@ pub(super) unsafe fn get_text(
                     .get()
                     .cast::<crate::value::abi_types::ScriptContext>() =
                     *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
-                *crate::startup::globals_retired::emsg_off
-                    .get()
-                    .cast::<i32>() += 1;
+                reovim_base::editor_globals::add_emsg_off(1);
                 let mut object = ApiObject {
                     kind: 0,
                     data: ApiData { integer: 0 },
@@ -294,9 +292,7 @@ pub(super) unsafe fn get_text(
                     };
                 }
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(object);
-                *crate::startup::globals_retired::emsg_off
-                    .get()
-                    .cast::<i32>() -= 1;
+                reovim_base::editor_globals::add_emsg_off(-(1));
                 if result.is_null()
                     || *crate::startup::globals_retired::did_emsg
                         .get()

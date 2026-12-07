@@ -1609,31 +1609,36 @@ pub unsafe extern "C" fn list_header(
         let mut name_col = 0;
         let mut adjust = true;
         if !did_header {
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) || *host::message_column() > 0 {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
+                || reovim_base::editor_globals::msg_col() > 0
+            {
                 crate::message::reovim_msg_putchar(10);
             }
             if *host::interrupted() {
                 return true;
             }
             name_col = crate::message::reovim_msg_outtrans((*group(id - 1)).name, 0, false);
-            *host::message_column() = name_col;
+            reovim_base::editor_globals::set_msg_col(name_col);
             endcol = 15;
-        } else if (crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) || *host::message_silent() != 0)
+        } else if (crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
+            || reovim_base::editor_globals::msg_silent() != 0)
             && !force_newline
         {
             crate::message::reovim_msg_putchar(32);
             adjust = false;
-        } else if *host::message_column() + output_length + 1 >= *host::columns() || force_newline {
+        } else if reovim_base::editor_globals::msg_col() + output_length + 1 >= *host::columns()
+            || force_newline
+        {
             crate::message::reovim_msg_putchar(10);
             if *host::interrupted() {
                 return true;
             }
-        } else if *host::message_column() >= endcol {
+        } else if reovim_base::editor_globals::msg_col() >= endcol {
             newline = false;
         }
         if adjust {
-            if *host::message_column() >= endcol {
-                endcol = *host::message_column() + 1;
+            if reovim_base::editor_globals::msg_col() >= endcol {
+                endcol = reovim_base::editor_globals::msg_col() + 1;
             }
             crate::message::reovim_msg_advance(endcol);
         }

@@ -238,7 +238,7 @@ pub(crate) fn append_showcmd_tail(
 pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
     unsafe {
         if !enabled()
-            || *crate::message::host::silent() != 0
+            || reovim_base::editor_globals::msg_silent() != 0
             || reovim_base::editor_globals::ex_normal_busy() != 0
         {
             return false;

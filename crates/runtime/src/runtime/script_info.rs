@@ -71,7 +71,7 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
                     ],
                 );
                 if !message::reovim_message_filtered(h.io) {
-                    if *crate::startup::globals_retired::msg_col.get().cast::<i32>() > 0 {
+                    if reovim_base::editor_globals::msg_col() > 0 {
                         message::reovim_msg_putchar(10);
                     }
                     message::reovim_msg_outtrans(h.io, 0, false);

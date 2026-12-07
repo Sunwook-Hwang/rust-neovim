@@ -3482,7 +3482,7 @@ export!(reovim_set_ctrl_x_mode,(character:i32)->bool,{
         12=>*host::mode().cast_mut()=3,6=>*host::mode().cast_mut()=4,11=>*host::mode().cast_mut()=265,
         18=>{if super::buffer::reovim_vpeekc()!=b'=' as i32 {*host::mode().cast_mut()=19;}},
         20=>*host::mode().cast_mut()=266,21=>*host::mode().cast_mut()=12,15=>*host::mode().cast_mut()=13,
-        115|19=>{*host::mode().cast_mut()=14;*host::error_off()+=1;reovim_spell_back_to_badword();*host::error_off()-=1;},
+        115|19=>{*host::mode().cast_mut()=14;reovim_base::editor_globals::add_emsg_off(1);reovim_spell_back_to_badword();reovim_base::editor_globals::add_emsg_off(-1);},
         29=>*host::mode().cast_mut()=261,
         9=>*host::mode().cast_mut()=262,4=>*host::mode().cast_mut()=263,22|17=>*host::mode().cast_mut()=11,
         26=>{*host::mode().cast_mut()=0;*host::submode()=ptr::null_mut();reovim_base::editor_globals::set_redraw_mode(true);result=true;},
@@ -3876,11 +3876,11 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
     }
     let mut looped=false;let mut result;
     loop {
-        let mut continued=false;*crate::input::buffer::buffer_hf::message_silent().cast_mut()+=1;
+        let mut continued=false;reovim_base::editor_globals::add_msg_silent(1);
         result=if fuzzy_collect {i32::from(host::fuzzy_search((*state).buffer,(*state).current_position,leader,*host::direction(),start,&mut length,&mut text,&mut score))}
             else if matches!(*host::mode(),3|16) || *host::continuation() & 16!=0 {host::exact_line_search((*state).buffer,(*state).current_position,*host::direction(),(*host::pattern()).data)}
             else {host::word_search((*state).buffer,(*state).current_position,*host::direction(),(*host::pattern()).data,(*host::pattern()).size)};
-        *crate::input::buffer::buffer_hf::message_silent().cast_mut()-=1;
+        reovim_base::editor_globals::add_msg_silent(-(1));
         if !*host::started() || (*state).set_position {*host::started()=true;(*state).first_position= *(*state).current_position;(*state).last_position= *(*state).current_position;(*state).set_position=false;}
         else if (*state).first_position.line==(*state).last_position.line && (*state).first_position.col==(*state).last_position.col {result=0;}
         else {

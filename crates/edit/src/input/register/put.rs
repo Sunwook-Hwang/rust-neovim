@@ -773,7 +773,9 @@ pub unsafe extern "C" fn reovim_do_put(
                     }
                     *end() = *cursor();
                     (*end()).col -= head_offset;
-                    if total != 0 && (*super::reg_hf::restart_edit() != 0 || flags & 2 != 0) {
+                    if total != 0
+                        && (reovim_base::editor_globals::restart_edit() != 0 || flags & 2 != 0)
+                    {
                         (*cursor()).col += 1;
                     } else {
                         (*cursor()).col -= head_offset;

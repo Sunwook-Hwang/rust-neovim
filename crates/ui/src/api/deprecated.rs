@@ -624,7 +624,7 @@ unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
             } else {
                 crate::message::reovim_msg((*v).items, 0);
             }
-            if *crate::message::host::silent() == 0 {
+            if reovim_base::editor_globals::msg_silent() == 0 {
                 reovim_base::editor_globals::set_msg_didout(true);
             }
             (*v).size = 0;

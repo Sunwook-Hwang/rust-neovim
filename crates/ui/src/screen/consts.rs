@@ -114,11 +114,6 @@ pub(crate) const REDRAW_TIME: *const i64 = crate::startup::globals_retired::p_rd
     .get()
     .cast_const()
     .cast();
-/// `&msg_silent`
-pub(crate) const MESSAGE_SILENT: *const i32 = crate::startup::globals_retired::msg_silent
-    .get()
-    .cast_const()
-    .cast();
 /// `&KeyTyped`
 pub(crate) const KEY_TYPED: *const bool = crate::startup::globals_retired::KeyTyped
     .get()
@@ -188,11 +183,6 @@ pub(crate) const WIN_STATUS_EMPTY: usize = 740;
 pub(crate) const WIN_STATUS_VISUAL_POSITION: usize = 756;
 /// `&VIsual`
 pub(crate) const VISUAL_POSITION: *const CursorPosition = crate::startup::globals_retired::VIsual
-    .get()
-    .cast_const()
-    .cast();
-/// `&restart_edit`
-pub(crate) const RESTART_EDIT: *const i32 = crate::startup::globals_retired::restart_edit
     .get()
     .cast_const()
     .cast();

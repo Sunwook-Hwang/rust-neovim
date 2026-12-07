@@ -791,12 +791,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_arabic_shaping() -> bool {
     crate::value::mbyte::arabic_shaping()
 }
 
-/// Returns mutable pointer to `emsg_off` for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_emsg_off_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_emsg_off_ptr() -> *mut i32 {
-    crate::startup::globals_retired::emsg_off.get().cast()
-}
-
 /// Returns mutable pointer to `emsg_silent` for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_emsg_silent_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_emsg_silent_ptr() -> *mut i32 {

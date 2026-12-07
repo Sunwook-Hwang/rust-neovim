@@ -908,12 +908,6 @@ pub mod host_retired {
         s(c"E764: Option '%s' is not set")
     }
     #[inline(always)]
-    pub fn error_off() -> *mut i32 {
-        crate::startup::globals_retired::emsg_off
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn mode_keys() -> [i32; 2] {
         [-17003, -16715]
     }

@@ -2,11 +2,9 @@
 #[allow(unused_imports)]
 use self::capture_funcs_retired::*;
 use super::*;
-const MESSAGE_SILENT: *mut i32 = msg_silent.get().cast();
 const ERROR_SILENT: *mut i32 = emsg_silent.get().cast();
 const REDIRECT_OFF: *mut bool = redir_off.get().cast();
 const CAPTURE: *mut *mut GArray = capture_ga.get().cast();
-const COLUMN: *mut i32 = msg_col.get().cast();
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
 pub unsafe extern "C-unwind" fn reovim_execute_common(
@@ -15,12 +13,12 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
     offset: i32,
 ) {
     unsafe {
-        let saved_message = *MESSAGE_SILENT;
+        let saved_message = reovim_base::editor_globals::msg_silent();
         let saved_error = *ERROR_SILENT;
         let saved_no_redirect = reovim_base::editor_globals::emsg_noredir();
         let saved_redirect = *REDIRECT_OFF;
         let saved_capture = *CAPTURE;
-        let saved_column = *COLUMN;
+        let saved_column = reovim_base::editor_globals::msg_col();
         let mut echo = false;
         if super::eval_host::secure() {
             return;
@@ -35,21 +33,21 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
             let bytes = std::ffi::CStr::from_ptr(mode.cast()).to_bytes();
             echo = bytes.is_empty();
             if bytes.starts_with(b"silent") {
-                *MESSAGE_SILENT += 1;
+                reovim_base::editor_globals::add_msg_silent(1);
             }
             if bytes == b"silent!" {
                 *ERROR_SILENT = 1;
                 reovim_base::editor_globals::set_emsg_noredir(true);
             }
         } else {
-            *MESSAGE_SILENT += 1;
+            reovim_base::editor_globals::add_msg_silent(1);
         }
         let mut local = core::mem::MaybeUninit::<GArray>::uninit();
         garray::reovim_ga_init(local.as_mut_ptr(), 1, 80);
         *CAPTURE = local.as_mut_ptr();
         *REDIRECT_OFF = false;
         if !echo {
-            *COLUMN = 0;
+            reovim_base::editor_globals::set_msg_col(0);
         }
         let input = args.offset(offset as isize);
         if (*input).kind != LIST {
@@ -72,11 +70,11 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
                 crate::value::reovim_tv_list_unref(list);
             }
         }
-        *MESSAGE_SILENT = saved_message;
+        reovim_base::editor_globals::set_msg_silent(saved_message);
         *ERROR_SILENT = saved_error;
         reovim_base::editor_globals::set_emsg_noredir(saved_no_redirect);
         *REDIRECT_OFF = saved_redirect;
-        *COLUMN = if echo { 0 } else { saved_column };
+        reovim_base::editor_globals::set_msg_col(if echo { 0 } else { saved_column });
         garray::reovim_ga_append(*CAPTURE, 0);
         (*ret).kind = STRING;
         (*ret).data.string = (**CAPTURE).data;

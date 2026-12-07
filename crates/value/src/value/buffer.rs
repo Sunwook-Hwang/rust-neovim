@@ -31,10 +31,6 @@ fn visual_active() -> *mut bool {
     crate::startup::globals_retired::VIsual_active.get().cast()
 }
 #[inline(always)]
-fn emsg_off() -> *mut i32 {
-    crate::startup::globals_retired::emsg_off.get().cast()
-}
-#[inline(always)]
 fn did_emsg() -> *mut i32 {
     crate::startup::globals_retired::did_emsg.get().cast()
 }
@@ -287,9 +283,9 @@ unsafe fn f_bufnr(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
             if !retired::native_check_arg(a) {
                 return;
             }
-            *emsg_off() += 1;
+            reovim_base::editor_globals::add_emsg_off(1);
             b = retired::native_get_buf(a, false);
-            *emsg_off() -= 1;
+            reovim_base::editor_globals::add_emsg_off(-1);
         }
         let mut error = false;
         if b.is_null()

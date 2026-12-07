@@ -2474,7 +2474,7 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
         let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2) != 0;
         let source = whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
         ptr::write(script_context, super::retired::hosts::reovim_parser_window_context(window));
-        *eval_host::emsg_off() += 1;
+        reovim_base::editor_globals::add_emsg_off(1);
         if sandbox {
             *eval_host::sandbox().cast_mut() += 1;
         }
@@ -2506,7 +2506,7 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
             };
             clear_value(tv.as_mut_ptr());
         }
-        *eval_host::emsg_off() -= 1;
+        reovim_base::editor_globals::add_emsg_off(-1);
         if sandbox {
             *eval_host::sandbox().cast_mut() -= 1;
         }

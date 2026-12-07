@@ -641,10 +641,6 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn() -> bool =
         crate::upcall_exports_l2::reovim_upcall_l2_path_arabic_shaping;
     let _: unsafe extern "C-unwind" fn() -> *mut i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_path_emsg_off_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_path_emsg_off_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
         reovim_storage::upcalls::reovim_upcall_l2_path_emsg_silent_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_path_emsg_silent_ptr;

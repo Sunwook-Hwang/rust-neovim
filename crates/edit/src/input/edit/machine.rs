@@ -255,9 +255,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             && !reovim_base::editor_globals::stop_insert_mode()
         {
             reovim_base::editor_globals::set_stop_insert_mode(true);
-            *crate::startup::globals_retired::restart_edit
-                .get()
-                .cast::<i32>() = 73;
+            reovim_base::editor_globals::set_restart_edit(73);
             buffer::reovim_stuffcharReadbuff(NO_OP);
         }
         if reovim_base::editor_globals::stop_insert_mode()
@@ -509,9 +507,7 @@ pub unsafe extern "C" fn reovim_edit(command: i32, start_line: bool, count: i32)
         .is_null()
         {
             if reovim_base::editor_globals::ex_normal_busy() != 0 {
-                *crate::startup::globals_retired::restart_edit
-                    .get()
-                    .cast::<i32>() = 105;
+                reovim_base::editor_globals::set_restart_edit(105);
                 reovim_base::editor_globals::set_force_restart_edit(1);
                 return false;
             }

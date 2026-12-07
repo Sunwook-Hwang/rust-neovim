@@ -62,14 +62,14 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
             *native::verbose() = i64::from((*mods).verbose) - 1;
         }
         if (*mods).flags & (id(1) | id(2)) != 0 && (*mods).saved_silent == 0 {
-            (*mods).saved_silent = *native::silent() + 1;
+            (*mods).saved_silent = reovim_base::editor_globals::msg_silent() + 1;
             (*mods).saved_scroll = reovim_base::editor_globals::msg_scroll();
         }
         if (*mods).flags & id(1) != 0 {
-            *native::silent() += 1;
+            reovim_base::editor_globals::add_msg_silent(1);
         }
         if (*mods).flags & id(2) != 0 {
-            *native::silent() = 0;
+            reovim_base::editor_globals::set_msg_silent(0);
         }
         if (*mods).flags & id(3) != 0 {
             *native::error_silent() += 1;
@@ -105,13 +105,15 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
                 .cast(),
         );
         if (*mods).saved_silent > 0 {
-            if *native::errors() == 0 || *native::silent() > (*mods).saved_silent - 1 {
-                *native::silent() = (*mods).saved_silent - 1;
+            if *native::errors() == 0
+                || reovim_base::editor_globals::msg_silent() > (*mods).saved_silent - 1
+            {
+                reovim_base::editor_globals::set_msg_silent((*mods).saved_silent - 1);
             }
             *native::error_silent() = (*native::error_silent() - (*mods).error_silent).max(0);
             reovim_base::editor_globals::set_msg_scroll((*mods).saved_scroll);
             if super::ex_docmd_retired::redirecting() != 0 {
-                *native::message_col() = 0;
+                reovim_base::editor_globals::set_msg_col(0);
             }
             (*mods).saved_silent = 0;
             (*mods).error_silent = 0;

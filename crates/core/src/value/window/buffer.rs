@@ -2043,7 +2043,7 @@ unsafe fn enter_buffer(buffer: *mut c_void) {
             }
             open_buffer(false, ptr::null_mut(), 0);
         } else {
-            if *super::host::message_silent() == 0 && !super::host::fileinfo_silent() {
+            if reovim_base::editor_globals::msg_silent() == 0 && !super::host::fileinfo_silent() {
                 reovim_base::editor_globals::set_need_fileinfo(true);
             }
             eval_retired::reovim_buffer_check_timestamp(*super::host::current_buf());
@@ -3412,7 +3412,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         } else {
             let message = super::host::fileinfo_truncate(output);
-            if *super::host::restart_edit() != 0 || (*super::host::msg_scrolled() != 0 && !*super::host::message_wait_return()) {
+            if reovim_base::editor_globals::restart_edit() != 0 || (*super::host::msg_scrolled() != 0 && !*super::host::message_wait_return()) {
                 super::host::fileinfo_keep_message(message);
             }
         }
@@ -3505,7 +3505,7 @@ unsafe fn buflist_list(args: *mut c_void) {
                             b'F'
                         };
                     }
-                    if !eval_retired::reovim_buffer_messages_ui() || *super::host::message_column() > 0 {
+                    if !eval_retired::reovim_buffer_messages_ui() || reovim_base::editor_globals::msg_col() > 0 {
                         super::host::list_message_newline();
                     }
                     let number = load::<i32>(buffer, crate::value::window::BUF_NUMBER);

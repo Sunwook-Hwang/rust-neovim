@@ -622,7 +622,7 @@ unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
             (*matched).prog = ptr::null_mut();
             return;
         }
-        *retired::emsg_off() += 1;
+        reovim_base::editor_globals::add_emsg_off(1);
         search_regcomp(
             c"".as_ptr().cast_mut().cast(),
             0,
@@ -632,7 +632,7 @@ unsafe fn last_pat_prog(matched: *mut crate::regex::MultiMatch) {
             0x400,
             matched,
         );
-        *retired::emsg_off() -= 1;
+        reovim_base::editor_globals::add_emsg_off(-(1));
     }
 }
 export!(reovim_last_pat_prog,last_pat_prog,(matched:*mut crate::regex::MultiMatch) -> ());
@@ -1800,7 +1800,7 @@ unsafe fn show_pat_in_path(
     unsafe {
         if shown {
             message_char(10);
-        } else if *retired::message_silent() == 0 {
+        } else if reovim_base::editor_globals::msg_silent() == 0 {
             goto_cmdline(true);
         }
         if *crate::regex::got_int() {
@@ -2786,7 +2786,7 @@ unsafe fn do_search(
             let mut show_stats = false;
             if options & 2 != 0
                 && messaging()
-                && *retired::message_silent() == 0
+                && reovim_base::editor_globals::msg_silent() == 0
                 && (!reovim_base::editor_globals::cmd_silent() || !short_message(b'S'))
             {
                 let mut offset = [0u8; 40];

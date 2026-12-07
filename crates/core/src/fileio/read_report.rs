@@ -87,13 +87,13 @@ pub(super) unsafe fn report(
         let internal = source.stdin() || source.buffer();
         let mut shown = ptr::null_mut();
         if !internal {
-            if *crate::message::host::column() > 0 {
+            if reovim_base::editor_globals::msg_col() > 0 {
                 reovim_msg_putchar(i32::from(b'\r'));
             }
             shown = reovim_msg_trunc(buffer, false, 0);
         }
         if internal
-            || *crate::value::window::host::restart_edit() != 0
+            || reovim_base::editor_globals::restart_edit() != 0
             || (*crate::message::host::scrolled() != 0 && !*crate::message::host::wait_return())
         {
             reovim_set_keep_msg(shown, 0);

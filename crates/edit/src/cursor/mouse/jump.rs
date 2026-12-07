@@ -452,7 +452,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             reovim_base::editor_globals::set_visual_reselect(1);
             super::retired::may_start_select(i32::from(b'o'));
             super::reovim_setmouse();
-            if *showmode != 0 && *crate::value::window::host::message_silent() == 0 {
+            if *showmode != 0 && reovim_base::editor_globals::msg_silent() == 0 {
                 reovim_base::editor_globals::set_redraw_cmdline(true);
             }
         }

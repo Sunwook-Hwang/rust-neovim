@@ -193,9 +193,9 @@ pub(crate) unsafe fn reovim_debug_update_expression() {
 /// Expression evaluation can reenter, and Native message suppression is restored after return.
 pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
     unsafe {
-        (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_add(1);
+        reovim_base::editor_globals::add_emsg_off(1);
         let result = parser::reovim_eval_expr_ext((*entry).name, ptr::null_mut(), false);
-        (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_sub(1);
+        reovim_base::editor_globals::add_emsg_off(-1);
         result
     }
 }
@@ -666,7 +666,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         let saved_state = *retired::State();
         let saved_error = *retired::did_emsg();
         let saved_silent_command = reovim_base::editor_globals::cmd_silent();
-        let saved_silent_message = *retired::msg_silent();
+        let saved_silent_message = reovim_base::editor_globals::msg_silent();
         let saved_silent_error = *retired::emsg_silent();
         let saved_redirection = *retired::redir_off();
         let mut typeahead =
@@ -678,7 +678,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         (*retired::did_emsg()) = 0;
         reovim_base::editor_globals::set_cmd_silent(false);
-        (*retired::msg_silent()) = 0;
+        reovim_base::editor_globals::set_msg_silent(0);
         (*retired::emsg_silent()) = 0;
         (*retired::redir_off()) = true;
         (*retired::State()) = MODE_NORMAL;
@@ -834,7 +834,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         reovim_base::editor_globals::set_debug_mode(false);
         (*retired::did_emsg()) = saved_error;
         reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
-        (*retired::msg_silent()) = saved_silent_message;
+        reovim_base::editor_globals::set_msg_silent(saved_silent_message);
         (*retired::emsg_silent()) = saved_silent_error;
         (*retired::redir_off()) = saved_redirection;
         reovim_base::editor_globals::set_debug_did_msg(1);

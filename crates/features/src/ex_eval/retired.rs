@@ -474,12 +474,6 @@ pub mod life {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub fn silent() -> *mut i32 {
-        crate::startup::globals_retired::msg_silent
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn no_wait() -> *mut i32 {
         crate::startup::globals_retired::no_wait_return
             .get()

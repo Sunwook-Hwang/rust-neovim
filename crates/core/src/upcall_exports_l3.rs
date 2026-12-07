@@ -1127,7 +1127,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
     unsafe {
         let mut mouse_used = false;
         reovim_base::editor_globals::set_cmdmsg_rl(false);
-        *crate::message::host::column() = 0;
+        reovim_base::editor_globals::set_msg_col(0);
         let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
             core::ptr::null_mut(),
             0,

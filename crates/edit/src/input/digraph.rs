@@ -397,7 +397,7 @@ export!(reovim_putdigraph,(string:*mut u8)->(),h,{
 });
 unsafe fn header(text: *const u8) {
     unsafe {
-        if (*retired::msg_col_ptr()) > 0 {
+        if (reovim_base::editor_globals::msg_col()) > 0 {
             crate::input::put_character(10);
         }
         crate::input::output_translated(text, retired::HLF_CM, false);
@@ -423,11 +423,11 @@ unsafe fn print(entry: *const Digraph, previous: *mut i32) {
             }
             *previous = (*entry).result;
         }
-        if (*retired::msg_col_ptr()) > *crate::input::input_hf::columns() - 13 {
+        if (reovim_base::editor_globals::msg_col()) > *crate::input::input_hf::columns() - 13 {
             crate::input::put_character(10);
         }
-        if (*retired::msg_col_ptr()) % 13 != 0 {
-            advance_message(((*retired::msg_col_ptr()) / 13 + 1) * 13);
+        if (reovim_base::editor_globals::msg_col()) % 13 != 0 {
+            advance_message(((reovim_base::editor_globals::msg_col()) / 13 + 1) * 13);
         }
         let mut buffer = [0u8; 30];
         buffer[0] = (*entry).first;

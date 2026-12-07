@@ -625,7 +625,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr());
             reovim_base::editor_globals::set_g_tag_at_cursor(0);
             if keyword && !ex && !help {
-                *crate::value::normal_mode::host::restart_edit() = i32::from(b'i');
+                reovim_base::editor_globals::set_restart_edit(i32::from(b'i'));
                 crate::value::normal_mode::retired::callbacks::keyword_terminal_map();
             }
         }

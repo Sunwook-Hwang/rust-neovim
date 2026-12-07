@@ -1306,7 +1306,7 @@ evaluation!(eval_to_number, reovim_eval_to_number, (e, expr: *mut u8, simple: bo
     unsafe {
         let mut ret = core::mem::MaybeUninit::<Value>::uninit();
         let mut p = whitespace(expr);
-        *eval_host::emsg_off() += 1;
+        reovim_base::editor_globals::add_emsg_off(1);
         let mut result = if simple {
             may_call_simple_func(e, expr, ret.as_mut_ptr())
         } else {
@@ -1322,7 +1322,7 @@ evaluation!(eval_to_number, reovim_eval_to_number, (e, expr: *mut u8, simple: bo
             clear_value(ret.as_mut_ptr());
             n
         };
-        *eval_host::emsg_off() -= 1;
+        reovim_base::editor_globals::add_emsg_off(-1);
         number
     }
 });
@@ -3581,7 +3581,7 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
     unsafe {
         let mut done = false;
         let change_buffer = !buffer.is_null() && scope == 98;
-        *eval_host::emsg_off() += 1;
+        reovim_base::editor_globals::add_emsg_off(1);
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
         if !name.is_null() && !tab.is_null() && !win.is_null() && (scope != 98 || !buffer.is_null())
@@ -3645,7 +3645,7 @@ evaluation!(get_var_from, reovim_get_var_from, (e, name: *const u8, ret: *mut Va
         if !done && (*default).kind != UNKNOWN {
             copy_temporary(default, ret);
         }
-        *eval_host::emsg_off() -= 1;
+        reovim_base::editor_globals::add_emsg_off(-1);
     }
 });
 evaluation!(getwinvar, reovim_getwinvar, (e, args: *mut Value, ret: *mut Value, offset: i32) -> (), {

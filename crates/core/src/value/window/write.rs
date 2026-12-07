@@ -431,7 +431,7 @@ unsafe fn check_mtime(buffer: *mut c_void, info: *mut c_void) -> i32 {
             )
         {
             reovim_base::editor_globals::set_msg_scroll(1);
-            *super::host::message_silent() = 0;
+            reovim_base::editor_globals::set_msg_silent(0);
             super::host::write_changed_warning();
             if super::host::confirm_changed_write() == i32::from(b'n') {
                 return 0;

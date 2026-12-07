@@ -47,10 +47,6 @@ pub mod reg_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn restart_edit() -> *mut i32 {
-        crate::startup::globals_retired::restart_edit.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn last_executed() -> *mut i32 {
         retired::execreg_lastc.get()
     }
@@ -782,13 +778,13 @@ export!(reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
     *output.add(length)=0;output.cast()
 });
 export!(reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
-    let restart = *reg_hf::restart_edit();
+    let restart = reovim_base::editor_globals::restart_edit();
     if restart == 0 {
         return;
     }
     let mut bytes = reedit_typebuf_bytes(restart);
     if super::buffer::reovim_ins_typebuf(bytes.as_mut_ptr(), -1, 0, true, silent != 0) == 1 {
-        *reg_hf::restart_edit() = 0;
+        reovim_base::editor_globals::set_restart_edit(0);
     }
 });
 export!(reovim_put_in_typebuf,(text:*mut u8,escape:bool,colon:bool,silent:i32)->i32,h,{

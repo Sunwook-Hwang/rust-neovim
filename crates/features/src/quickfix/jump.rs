@@ -83,7 +83,7 @@ unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
                 lifecycle::reovim_qf_set_location(*crate::value::window::host::current_win(), s);
             }
         }
-        *crate::value::window::host::restart_edit() = 0;
+        reovim_base::editor_globals::set_restart_edit(0);
         1
     }
 }

@@ -36,10 +36,6 @@ pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(super) fn got_int() -> *mut bool {
     crate::startup::globals_retired::got_int.get().cast()
 }
-#[inline]
-pub(super) fn emsg_off() -> *mut i32 {
-    crate::startup::globals_retired::emsg_off.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
@@ -61,10 +57,6 @@ pub(super) fn State() -> *mut i32 {
 #[inline]
 pub(super) fn did_emsg() -> *mut i32 {
     crate::startup::globals_retired::did_emsg.get().cast()
-}
-#[inline]
-pub(super) fn msg_silent() -> *mut i32 {
-    crate::startup::globals_retired::msg_silent.get().cast()
 }
 #[inline]
 pub(super) fn emsg_silent() -> *mut i32 {

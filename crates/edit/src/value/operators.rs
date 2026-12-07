@@ -1039,7 +1039,8 @@ unsafe fn adjust_cursor_eol() {
             && ops_hf::gchar_cursor() == 0
             && (ve & 1) == 0
             && (ve & 2) == 0
-            && !(*ops_hf::restart_edit() != 0 || (*ops_hf::state() & MODE_INSERT) != 0);
+            && !(reovim_base::editor_globals::restart_edit() != 0
+                || (*ops_hf::state() & MODE_INSERT) != 0);
         if !adj_cursor {
             return;
         }
@@ -4677,9 +4678,9 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         let restart_edit_save = if *ops_hf::key_typed() {
                             0
                         } else {
-                            *ops_hf::restart_edit()
+                            reovim_base::editor_globals::restart_edit()
                         };
-                        *ops_hf::restart_edit() = 0;
+                        reovim_base::editor_globals::set_restart_edit(0);
 
                         // Restore linebreak, so that when the user edits it looks as before.
                         restore_lbr(lbr_saved);
@@ -4702,8 +4703,8 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                             // will call edit()
                             *c_retval |= CA_COMMAND_BUSY;
                         }
-                        if *ops_hf::restart_edit() == 0 {
-                            *ops_hf::restart_edit() = restart_edit_save;
+                        if reovim_base::editor_globals::restart_edit() == 0 {
+                            reovim_base::editor_globals::set_restart_edit(restart_edit_save);
                         }
                     }
                 }
@@ -4793,8 +4794,8 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         // This is a new edit command, not a restart.  Need to
                         // remember it to make i_CTRL-O work with mappings for
                         // Visual mode.  But do this only once.
-                        let restart_edit_save = *ops_hf::restart_edit();
-                        *ops_hf::restart_edit() = 0;
+                        let restart_edit_save = reovim_base::editor_globals::restart_edit();
+                        reovim_base::editor_globals::set_restart_edit(0);
 
                         // Restore linebreak, so that when the user edits it looks as before.
                         restore_lbr(lbr_saved);
@@ -4822,8 +4823,8 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         // the lines.
                         ops_hf::auto_format();
 
-                        if *ops_hf::restart_edit() == 0 {
-                            *ops_hf::restart_edit() = restart_edit_save;
+                        if reovim_base::editor_globals::restart_edit() == 0 {
+                            reovim_base::editor_globals::set_restart_edit(restart_edit_save);
                         } else {
                             *c_retval |= CA_COMMAND_BUSY;
                         }

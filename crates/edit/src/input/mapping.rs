@@ -435,7 +435,7 @@ fn hash(mode: i32, first: i32) -> usize {
 export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     if host::filter_message((*entry).keys) && host::filter_message((*entry).text)
         && ((*entry).description.is_null() || host::filter_message((*entry).description)) {return;}
-    if *host::message_column()>0 || *host::message_silent()!=0 {
+    if reovim_base::editor_globals::msg_col()>0 || reovim_base::editor_globals::msg_silent()!=0 {
         host::put_character(10);if *crate::input::input_hf::interrupted() {return;}
     }
     let mut modes=[0u8;7];reovim_map_mode_to_chars((*entry).mode,modes.as_mut_ptr());
@@ -1597,7 +1597,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     let replace=(*entry).replace_keycodes;
     reovim_base::editor_globals::add_expr_map_lock(1);host::set_character(character);
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
-    let saved_cursor=cursor.read();let saved_column= *host::message_column();let saved_row= *host::message_row();
+    let saved_cursor=cursor.read();let saved_column= reovim_base::editor_globals::msg_col();let saved_row= *host::message_row();
     let mut text=ptr::null_mut();
     let reference=(*entry).lua_reference;
     if reference!= -2 {
@@ -1612,7 +1612,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     } else {text=host::eval_string(expression,false,false);crate::input::free(expression.cast());}
     reovim_base::editor_globals::add_expr_map_lock(-1);
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();cursor.write(saved_cursor);
-    *host::message_column().cast_mut()=saved_column;*host::message_row()=saved_row;
+    reovim_base::editor_globals::set_msg_col(saved_column);*host::message_row()=saved_row;
     if text.is_null() {return ptr::null_mut();}
     let mut result=ptr::null_mut();
     if replace {crate::keycodes::reovim_replace_termcodes(text,CStr::from_ptr(text.cast()).count_bytes(),&mut result,0,2,ptr::null_mut(),*host::compatibility());}

@@ -68,10 +68,6 @@ pub(super) fn got_int() -> *mut bool {
     crate::startup::globals_retired::got_int.get().cast()
 }
 #[inline]
-pub(super) fn msg_col() -> *mut i32 {
-    crate::startup::globals_retired::msg_col.get().cast()
-}
-#[inline]
 pub(super) fn need_wait_return() -> *mut bool {
     crate::startup::globals_retired::need_wait_return
         .get()

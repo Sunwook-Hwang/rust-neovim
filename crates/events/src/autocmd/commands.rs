@@ -196,7 +196,7 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                 if *INTERRUPTED {
                     return;
                 }
-                if *COLUMN >= 14 {
+                if reovim_base::editor_globals::msg_col() >= 14 {
                     super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
                 }
                 super::retired::reovim_autocmd_command_message(7, ptr::null(), 14);
@@ -457,11 +457,6 @@ export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&got_int`
 pub(crate) const INTERRUPTED: *const bool = crate::startup::globals_retired::got_int
-    .get()
-    .cast_const()
-    .cast();
-/// `&msg_col`
-pub(crate) const COLUMN: *const i32 = crate::startup::globals_retired::msg_col
     .get()
     .cast_const()
     .cast();

@@ -178,7 +178,7 @@ pub unsafe fn select_swap(
                         }
                         0 => {
                             native::selection_message(1);
-                            if *lifecycle::silent() == 0 {
+                            if reovim_base::editor_globals::msg_silent() == 0 {
                                 *lifecycle::need_wait() = true;
                             }
                         }

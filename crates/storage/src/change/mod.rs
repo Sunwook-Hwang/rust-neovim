@@ -441,7 +441,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         if reached_eol
             && col > 0
             && fix
-            && *glob::RESTART.ptr() == 0
+            && reovim_base::editor_globals::restart_edit() == 0
             && retired::get_ve_flags(*window::current_win()) & VE_ONEMORE == 0
         {
             (*cursor()).col -= 1;
@@ -624,7 +624,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32);
         if *glob::SHOWMATCH.ptr() != 0
             && *glob::STATE.ptr() & MODE_INSERT != 0
-            && *glob::MSG_SILENT.ptr() == 0
+            && reovim_base::editor_globals::msg_silent() == 0
             && !retired::ins_compl_active()
         {
             retired::showmatch(crate::utf8::reovim_utf_ptr2char(text));

@@ -114,10 +114,6 @@ pub(crate) mod syn_hf {
         LAST_MATCHGROUP.with(|c| c.set(value));
     }
     #[inline(always)]
-    pub(crate) fn msg_col() -> *const i32 {
-        globals_retired::msg_col.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn columns() -> *const i32 {
         globals_retired::Columns.get().cast_const().cast()
     }
@@ -4046,8 +4042,8 @@ unsafe fn syn_list_cluster(index: i32) {
         let mut end_column = 15;
         syn_hf::putchar(i32::from(b'\n'));
         syn_hf::outtrans((*cluster(window_block(), index)).name);
-        if *syn_hf::msg_col() >= end_column {
-            end_column = *syn_hf::msg_col() + 1;
+        if reovim_base::editor_globals::msg_col() >= end_column {
+            end_column = reovim_base::editor_globals::msg_col() + 1;
         }
         if *syn_hf::columns() <= end_column {
             end_column = *syn_hf::columns() - 1;

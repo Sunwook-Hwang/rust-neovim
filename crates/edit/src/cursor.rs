@@ -33,13 +33,6 @@ fn state_ptr() -> *const i32 {
         .cast()
 }
 #[inline]
-fn restart_ptr() -> *const i32 {
-    crate::startup::globals_retired::restart_edit
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn visual_active_ptr() -> *const bool {
     crate::startup::globals_retired::VIsual_active
         .get()
@@ -84,7 +77,7 @@ unsafe fn one_more(w: *mut c_void, wcol: i32, flags: u32) -> bool {
     unsafe {
         let _ = w;
         *state_ptr() & (0x10 | 0x80) != 0
-            || *restart_ptr() != 0
+            || reovim_base::editor_globals::restart_edit() != 0
             || *visual_active_ptr() && **selection_ptr() != b'o'
             || flags & 8 != 0 && wcol < MAXCOL
     }

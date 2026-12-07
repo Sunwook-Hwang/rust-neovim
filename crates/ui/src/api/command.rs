@@ -1467,10 +1467,10 @@ unsafe fn execute(
                     growsize: 80,
                     data: ptr::null_mut(),
                 },
-                *crate::message::host::silent(),
+                reovim_base::editor_globals::msg_silent(),
                 *crate::message::host::redirect_off(),
                 *crate::message::host::capture(),
-                *crate::message::host::column(),
+                reovim_base::editor_globals::msg_col(),
             );
             if opts.output {
                 *crate::message::host::capture().cast_mut() = &mut capture;
@@ -1478,18 +1478,18 @@ unsafe fn execute(
             let mut saved = mem::zeroed();
             helpers::reovim_api_try_enter(&mut saved);
             if opts.output {
-                *crate::message::host::silent() += 1;
+                reovim_base::editor_globals::add_msg_silent(1);
                 *crate::message::host::redirect_off() = false;
-                *crate::message::host::column() = 0;
+                reovim_base::editor_globals::set_msg_col(0);
             }
             let context = helpers::reovim_api_api_set_sctx(id);
             dispatch::reovim_execute_cmd(&mut ea, (&mut info as *mut ParseInfo).cast(), false);
             *crate::api::helpers::helpers_hf::script() = context;
             if opts.output {
                 *crate::message::host::capture().cast_mut() = old_capture;
-                *crate::message::host::silent() = old_silent;
+                reovim_base::editor_globals::set_msg_silent(old_silent);
                 *crate::message::host::redirect_off() = old_redir;
-                *crate::message::host::column() = old_col;
+                reovim_base::editor_globals::set_msg_col(old_col);
             }
             helpers::reovim_api_try_leave(&saved, e);
             if (*e).kind == -1 && opts.output && capture.len > 1 {

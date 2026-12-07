@@ -641,7 +641,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_virtcol
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redraw() {
     unsafe {
         if *globals::p_smd.get().cast_const().cast::<i32>() != 0
-            && *globals::msg_silent.get().cast_const().cast::<i32>() == 0
+            && reovim_base::editor_globals::msg_silent() == 0
         {
             reovim_base::editor_globals::set_redraw_cmdline(true); // show visual mode later
         }
@@ -776,7 +776,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
     unsafe {
         crate::message::reovim_messaging()
-            && *globals::msg_silent.get().cast_const().cast::<i32>() == 0
+            && reovim_base::editor_globals::msg_silent() == 0
             && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT)
     }
 }

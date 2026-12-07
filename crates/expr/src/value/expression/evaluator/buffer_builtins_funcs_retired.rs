@@ -24,12 +24,6 @@ pub(super) fn compatibility() -> *mut *mut u8 {
 pub(super) fn empty() -> *mut u8 {
     empty_string_option.get().cast()
 }
-#[inline(always)]
-pub(super) fn emsg_off() -> *mut i32 {
-    crate::value::expression::evaluator::funcs_retired::native::emsg_off
-        .get()
-        .cast()
-}
 
 pub use super::{
     reovim_get_buf_arg as get_buf_arg, reovim_tv_get_buf as tv_get_buf,

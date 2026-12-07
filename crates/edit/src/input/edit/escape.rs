@@ -72,7 +72,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
         if !matches!(command, 114 | 118) {
             super::controller::reovim_ins_apply_autocmds(LEAVE_PRE_EVENT);
         }
-        if *crate::input::buffer::buffer_hf::restart_edit() == 0 && column == (*cursor()).col {
+        if reovim_base::editor_globals::restart_edit() == 0 && column == (*cursor()).col {
             *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::SET_WANT_OFFSET)
@@ -89,7 +89,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
         }
         if !no_move
             && ((*cursor()).col != 0 || (*cursor()).extra > 0)
-            && (*crate::input::buffer::buffer_hf::restart_edit() == 0
+            && (reovim_base::editor_globals::restart_edit() == 0
                 || (crate::input::edit::lifecycle::cursor_character() == 0
                     && !*crate::startup::globals_retired::VIsual_active
                         .get()
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                     == VIRTUAL_ALL
             {
                 super::motion::reovim_oneleft();
-                if *crate::input::buffer::buffer_hf::restart_edit() != 0 {
+                if reovim_base::editor_globals::restart_edit() != 0 {
                     (*cursor()).extra += 1;
                 }
             } else {
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
         mouse();
         crate::input::edit::controller::cursor_shape();
         if reovim_base::editor_globals::reg_recording() != 0
-            || *crate::input::buffer::buffer_hf::restart_edit() != 0
+            || reovim_base::editor_globals::restart_edit() != 0
         {
             crate::input::edit::controller::show_mode();
         } else if *(crate::startup::globals_retired::p_smd

@@ -1621,7 +1621,7 @@ variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,
     reovim_prepare_vimvar(index, old.as_mut_ptr());
     reovim_set_vim_var_string(index, word, -1);
     if *retired::var_runtime_host::verbose() == 0 {
-        *super::eval_host::emsg_off() += 1;
+        reovim_base::editor_globals::add_emsg_off(1);
     }
     adopt_option_context(3);
     let mut result = core::mem::MaybeUninit::<Value>::uninit();
@@ -1642,7 +1642,7 @@ variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,
         }
     }
     if *retired::var_runtime_host::verbose() == 0 {
-        *super::eval_host::emsg_off() -= 1;
+        reovim_base::editor_globals::add_emsg_off(-1);
     }
     crate::value::typval_retired::entry_tv_clear(slot(index));
     reovim_restore_vimvar(index, old.as_ptr());

@@ -54,7 +54,7 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
                 file,
             );
         }
-        if *crate::message::host::column() == 0 {
+        if reovim_base::editor_globals::msg_col() == 0 {
             reovim_base::editor_globals::set_msg_didout(false);
         }
         message::reovim_msg_start();

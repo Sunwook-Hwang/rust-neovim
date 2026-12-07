@@ -33,9 +33,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .get()
             .cast_const()
             .cast::<i32>()
-            .cast_mut() = *crate::startup::globals_retired::restart_edit
-            .get()
-            .cast::<i32>();
+            .cast_mut() = reovim_base::editor_globals::restart_edit();
         delay(true);
         *crate::input::edit::retired::update_Insstart_orig
             .get()
@@ -120,12 +118,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
         if !reovim_base::editor_globals::did_ai() {
             reovim_base::editor_globals::set_ai_col(0);
         }
-        if (*s).command_character != 0
-            && *crate::startup::globals_retired::restart_edit
-                .get()
-                .cast::<i32>()
-                == 0
-        {
+        if (*s).command_character != 0 && reovim_base::editor_globals::restart_edit() == 0 {
             buffer::reovim_ResetRedobuff();
             buffer::reovim_AppendNumberToRedobuff((*s).count);
             if matches!((*s).command_character, 86 | 118) {
@@ -201,12 +194,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast_const()
             .cast::<i32>()
             .cast_mut() = -1;
-        if *crate::startup::globals_retired::restart_edit
-            .get()
-            .cast::<i32>()
-            != 0
-            && buffer::reovim_stuff_empty()
-        {
+        if reovim_base::editor_globals::restart_edit() != 0 && buffer::reovim_stuff_empty() {
             reovim_base::editor_globals::set_arrow_used(
                 (*crate::startup::globals_retired::where_paste_started
                     .get()
@@ -214,9 +202,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 .line
                     == 0,
             );
-            *crate::startup::globals_retired::restart_edit
-                .get()
-                .cast::<i32>() = 0;
+            reovim_base::editor_globals::set_restart_edit(0);
             crate::input::edit::ui::validate_virtual(
                 *crate::input::buffer::buffer_hf::current_window(),
             );
@@ -274,11 +260,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast_const()
             .cast::<i32>())
             != 0
-            && *crate::startup::globals_retired::msg_silent
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                == 0
+            && reovim_base::editor_globals::msg_silent() == 0
         {
             (*s).index = crate::input::edit::controller::show_mode();
         }

@@ -145,11 +145,11 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdline_row, cmdmod, default_grid, did_emsg,
-    dy_flags, e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_off, emsg_silent,
-    exiting, got_int, in_assert_fails, keep_msg, main_loop, msg_buf, msg_col, msg_did_scroll,
-    msg_grid_adj, msg_grid_pos, msg_no_more, msg_nowait, msg_row, msg_scrolled, msg_silent,
-    need_clr_eos, need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt,
-    p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, resize_events,
+    dy_flags, e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_silent, exiting,
+    got_int, in_assert_fails, keep_msg, main_loop, msg_buf, msg_did_scroll, msg_grid_adj,
+    msg_grid_pos, msg_no_more, msg_nowait, msg_row, msg_scrolled, need_clr_eos, need_wait_return,
+    nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
+    p_verbose, quit_more, rdb_flags, redir_fd, redir_off, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -329,10 +329,6 @@ pub mod host_fns {
         super::DO_CLEAR_HIST_TEMP.get()
     }
     #[inline(always)]
-    pub fn silent() -> *mut i32 {
-        super::msg_silent.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn kind() -> *mut *const u8 {
         super::MSG_EXT_KIND.get()
     }
@@ -423,10 +419,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn interrupt() -> *mut bool {
         super::got_int.get().cast()
-    }
-    #[inline(always)]
-    pub fn column() -> *mut i32 {
-        super::msg_col.get().cast()
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {
@@ -670,10 +662,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn source_recursive() -> *mut bool {
         super::MESSAGE_SOURCE_RECURSIVE.get()
-    }
-    #[inline(always)]
-    pub(crate) fn error_off() -> *const i32 {
-        super::emsg_off.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn debug_option() -> *const *const u8 {

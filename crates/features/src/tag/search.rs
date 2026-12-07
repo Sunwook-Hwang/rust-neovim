@@ -106,10 +106,10 @@ pub(crate) unsafe fn reovim_tag_find(
         {
             (*(*s).pattern).len = *super::retired::p_tl_ptr() as i32;
         }
-        let saved_errors = *super::retired::emsg_off_ptr();
-        *super::retired::emsg_off_ptr() = 1;
+        let saved_errors = reovim_base::editor_globals::emsg_off();
+        reovim_base::editor_globals::set_emsg_off(1);
         super::prepare((*s).pattern, flags & 4 != 0);
-        *super::retired::emsg_off_ptr() = saved_errors;
+        reovim_base::editor_globals::set_emsg_off(saved_errors);
         let result = (|| {
             if flags & 4 != 0 && (*(*s).pattern).matched.prog.is_null() {
                 return 0;

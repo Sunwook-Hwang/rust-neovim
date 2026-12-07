@@ -42,8 +42,8 @@ pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name:
 pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8) {
     // SAFETY: Called on the main thread with valid buffer, NUL-terminated `name`, and `text` pointers.
     unsafe {
-        let prev = *crate::message::host::column();
-        if *crate::message::host::silent() != 0 {
+        let prev = reovim_base::editor_globals::msg_col();
+        if reovim_base::editor_globals::msg_silent() != 0 {
             return;
         }
         quoted(
@@ -69,7 +69,7 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
             reovim_msg_check_for_delay(false);
         }
         reovim_msg_start();
-        if prev != 0 && *crate::message::host::column() == 0 {
+        if prev != 0 && reovim_base::editor_globals::msg_col() == 0 {
             reovim_msg_putchar(i32::from(b'\r'));
         }
         reovim_base::editor_globals::set_msg_scroll(scroll);

@@ -247,7 +247,7 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
             crate::cursor::viewport::scroll::reovim_do_check_cursorbind();
         }
         let resume_edit = || {
-            *crate::value::normal_mode::host::restart_edit() != 0
+            reovim_base::editor_globals::restart_edit() != 0
                 && !*crate::value::normal_mode::host::visual_active()
                 && (*s).old_mapped_len == 0
         };
@@ -266,7 +266,7 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
             }
             if resume_edit() {
                 crate::value::normal_mode::retired::edit(
-                    *crate::value::normal_mode::host::restart_edit(),
+                    reovim_base::editor_globals::restart_edit(),
                     false,
                     1,
                 );
@@ -327,7 +327,7 @@ unsafe fn dispatch_command(s: *mut NormalState) -> bool {
         }
         if (*s).ca.character != *crate::value::normal_mode::host::keys().add(K_IGNORE) {
             reovim_base::editor_globals::set_msg_didout(false);
-            *crate::message::host::column() = 0;
+            reovim_base::editor_globals::set_msg_col(0);
         }
         (*s).old_pos = *cursor();
         if !*crate::value::normal_mode::host::visual_active()
@@ -364,7 +364,7 @@ pub(super) unsafe fn normal_execute(state: *mut VimState, key: i32) -> i32 {
             key,
             crate::input::state::reovim_get_real_state() != 0x40,
         );
-        if *crate::value::normal_mode::host::restart_edit() == 0 {
+        if reovim_base::editor_globals::restart_edit() == 0 {
             (*s).old_mapped_len = 0;
         } else if (*s).old_mapped_len != 0
             || (*crate::value::normal_mode::host::visual_active()
@@ -390,7 +390,7 @@ pub(super) unsafe fn normal_execute(state: *mut VimState, key: i32) -> i32 {
             if *crate::input::buffer::buffer_hf::key_typed() {
                 buffer::reovim_ungetchars(len);
             }
-            (*s).c = i32::from(if *crate::value::normal_mode::host::restart_edit() != 0 {
+            (*s).c = i32::from(if reovim_base::editor_globals::restart_edit() != 0 {
                 b'd'
             } else {
                 b'c'

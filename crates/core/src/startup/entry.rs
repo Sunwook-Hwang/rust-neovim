@@ -463,12 +463,7 @@ unsafe fn enter(params: *mut Params, remote: bool) {
             check_scrollbind(0, 0);
             host::startup_time_msg(c"diff scrollbinding".as_ptr());
         }
-        if *globals_retired::restart_edit
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
-        {
+        if reovim_base::editor_globals::restart_edit() != 0 {
             host::entry_stuff_nop();
         }
         if host::entry_unnamed_clipboard() {

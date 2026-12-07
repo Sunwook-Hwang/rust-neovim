@@ -549,7 +549,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
             super::ex_cmds_retired::check_cursor(window());
         }
         super::ex_cmds_retired::changed_line_abv_curs();
-        if *super::ex_cmds_retired::printing_native::message_col() == 0
+        if reovim_base::editor_globals::msg_col() == 0
             && *super::ex_cmds_retired::printing_native::scrolled() == 0
         {
             reovim_base::editor_globals::set_msg_didout(false);

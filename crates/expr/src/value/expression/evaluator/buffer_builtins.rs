@@ -21,11 +21,11 @@ if *name==b'$' && *name.add(1)==0{return *buffer_builtins_funcs_retired::last();
 });
 buffer_builtin!(tv_get_buf_from_arg,reovim_tv_get_buf_from_arg,(tv:*mut Value)->*mut c_void,{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{if !crate::value::expression::reovim_tv_check_str_or_nr(tv){return ptr::null_mut();}*buffer_builtins_funcs_retired::emsg_off()+=1;let buffer=tv_get_buf(tv,0);*buffer_builtins_funcs_retired::emsg_off()-=1;buffer}
+ unsafe{if !crate::value::expression::reovim_tv_check_str_or_nr(tv){return ptr::null_mut();}reovim_base::editor_globals::add_emsg_off(1);let buffer=tv_get_buf(tv,0);reovim_base::editor_globals::add_emsg_off(-1);buffer}
 });
 buffer_builtin!(get_buf_arg,reovim_get_buf_arg,(tv:*mut Value)->*mut c_void,{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{*buffer_builtins_funcs_retired::emsg_off()+=1;let buffer=tv_get_buf(tv,0);*buffer_builtins_funcs_retired::emsg_off()-=1;if buffer.is_null(){let mut numbuf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(tv,numbuf.as_mut_ptr());(crate::value::typval_retired::reovim_value_string_error)(c"E158: Invalid buffer name: %s".as_ptr().cast(),if text.is_null(){crate::value::host::empty()}else{text});}buffer}
+ unsafe{reovim_base::editor_globals::add_emsg_off(1);let buffer=tv_get_buf(tv,0);reovim_base::editor_globals::add_emsg_off(-1);if buffer.is_null(){let mut numbuf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(tv,numbuf.as_mut_ptr());(crate::value::typval_retired::reovim_value_string_error)(c"E158: Invalid buffer name: %s".as_ptr().cast(),if text.is_null(){crate::value::host::empty()}else{text});}buffer}
 });
 
 #[path = "buffer_builtins_funcs_retired.rs"]

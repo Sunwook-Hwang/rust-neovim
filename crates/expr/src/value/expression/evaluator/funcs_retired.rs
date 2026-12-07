@@ -130,9 +130,7 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::got_int;
     pub(crate) use crate::startup::globals_retired::lastbuf;
     pub(crate) use crate::startup::globals_retired::main_loop;
-    pub(crate) use crate::startup::globals_retired::msg_col;
     pub(crate) use crate::startup::globals_retired::msg_row;
-    pub(crate) use crate::startup::globals_retired::msg_silent;
     pub(crate) use crate::startup::globals_retired::on_print;
     pub(crate) use crate::startup::globals_retired::p_cpo;
     pub(crate) use crate::startup::globals_retired::p_magic;
@@ -327,7 +325,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::curbuf;
     pub(crate) use crate::startup::globals_retired::curwin;
     pub(crate) use crate::startup::globals_retired::e_invarg;
-    pub(crate) use crate::startup::globals_retired::emsg_off;
     pub(crate) use crate::startup::globals_retired::msg_scrolled;
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;

@@ -1041,7 +1041,7 @@ export!(reovim_redraw_ruler, () -> (), {
             crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
             status_hf::set_external_ruler(false);
         } else if status_hf::ruler_column_drawn() > 0 {
-            *s.message_col() = status_hf::ruler_column_drawn();
+            reovim_base::editor_globals::set_msg_col(status_hf::ruler_column_drawn());
             *s.message_row() = *s.rows() - 1;
             crate::message::reovim_msg_clr_eos();
         }

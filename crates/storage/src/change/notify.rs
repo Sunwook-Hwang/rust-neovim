@@ -21,12 +21,12 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             }
             retired::msg_start();
             if *glob::MSG_ROW.ptr() == *glob::ROWS.ptr() - 1 {
-                *glob::MSG_COL.ptr() = column;
+                reovim_base::editor_globals::set_msg_col(column);
             }
             retired::readonly_warning();
             retired::msg_clr_eos();
             retired::msg_end();
-            if *glob::MSG_SILENT.ptr() == 0
+            if reovim_base::editor_globals::msg_silent() == 0
                 && !reovim_base::editor_globals::silent_mode()
                 && retired::active()
             {

@@ -219,13 +219,6 @@ pub mod buffer_hf {
         last_recorded_len.get()
     }
     #[inline(always)]
-    pub(crate) fn restart_edit() -> *const i32 {
-        (crate::startup::globals_retired::restart_edit
-            .get()
-            .cast::<i32>())
-        .cast_const()
-    }
-    #[inline(always)]
     pub(crate) fn redo_block() -> *mut *mut Block {
         reovim_redo_block.get()
     }
@@ -411,13 +404,6 @@ pub mod buffer_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn message_silent() -> *const i32 {
-        crate::startup::globals_retired::msg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn show_command_state() -> *mut RecordingState {
         reovim_showcmd_state.get()
     }
@@ -505,14 +491,11 @@ pub mod buffer_hf {
         unsafe { &raw mut (*on_key_buf.get()).items }
     }
     #[inline(always)]
-    pub(crate) fn message_position() -> [*const i32; 2] {
-        [
-            (crate::startup::globals_retired::msg_row.get().cast::<i32>()).cast_const(),
-            crate::startup::globals_retired::msg_col
-                .get()
-                .cast_const()
-                .cast::<i32>(),
-        ]
+    pub(crate) fn message_row() -> *const i32 {
+        crate::startup::globals_retired::msg_row
+            .get()
+            .cast_const()
+            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn mouse_variables() -> [i32; 4] {

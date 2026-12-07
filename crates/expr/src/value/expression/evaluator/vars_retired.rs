@@ -616,10 +616,6 @@ pub mod eval_host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn emsg_off() -> *mut i32 {
-        globals_retired::emsg_off.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn evaluate_context() -> *mut EvalArg {
         globals_retired::EVALARG_EVALUATE.get().cast()
     }

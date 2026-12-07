@@ -51,7 +51,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
                 .cast_const()
                 .cast::<i32>()
                 != 0
-                && *crate::message::host::silent() == 0
+                && reovim_base::editor_globals::msg_silent() == 0
             {
                 reovim_base::editor_globals::set_redraw_cmdline(true);
             }
@@ -283,12 +283,12 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
                 (*cap).character = i32::from(b'd');
                 (*cap).next = 0;
                 (*oa).register = if cmd == b'P' { i32::from(b'_') } else { 0 };
-                *crate::message::host::silent() += 1;
+                reovim_base::editor_globals::add_msg_silent(1);
                 nv_operator(cap.cast());
                 crate::value::operators::reovim_do_pending_operator(cap.cast(), 0, false);
                 empty =
                     load::<i32>(*crate::value::normal_mode::host::current_buf(), 40_usize) & 1 != 0;
-                *crate::message::host::silent() -= 1;
+                reovim_base::editor_globals::add_msg_silent(-(1));
                 (*oa).register = name;
             }
             match reovim_base::editor_globals::visual_mode() {

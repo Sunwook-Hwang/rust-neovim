@@ -49,10 +49,6 @@ pub(crate) fn directory() -> *mut *mut u8 {
     crate::startup::globals_retired::p_dir.get().cast()
 }
 #[inline(always)]
-pub(crate) fn silent() -> *mut i32 {
-    crate::startup::globals_retired::msg_silent.get().cast()
-}
-#[inline(always)]
 pub(crate) fn no_wait() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return.get().cast()
 }
@@ -423,13 +419,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_all(mode: i32, delete: bool) {
 /// Current-buffer globals and message-silent state remain live across swap dialog callbacks.
 pub unsafe extern "C-unwind" fn reovim_storage_check_swap(newfile: bool) {
     unsafe {
-        let saved = *silent();
-        *silent() = 0;
+        let saved = reovim_base::editor_globals::msg_silent();
+        reovim_base::editor_globals::set_msg_silent(0);
         let b = *super::current();
         if boolean(b, B_MAY_SWAP) && (integer(b, B_P_RO) == 0 || !newfile) {
             reovim_storage_open_file(b);
         }
-        *silent() = saved;
+        reovim_base::editor_globals::set_msg_silent(saved);
     }
 }
 /// # Safety

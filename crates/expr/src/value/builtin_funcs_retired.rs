@@ -139,10 +139,6 @@ pub(crate) fn mark_sizes() -> [usize; 2] {
     [40, 48]
 }
 #[inline(always)]
-pub(crate) fn emsg_off() -> *mut i32 {
-    crate::startup::globals_retired::emsg_off.get().cast()
-}
-#[inline(always)]
 pub(crate) fn block_offsets() -> [usize; 4] {
     [0, 4, 8, 16]
 }

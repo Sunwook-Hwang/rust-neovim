@@ -422,13 +422,6 @@ pub(crate) mod printing_native {
         global_need_beginline.get()
     }
     #[inline(always)]
-    pub(crate) fn message_col() -> *const i32 {
-        crate::startup::globals_retired::msg_col
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn scrolled() -> *const i32 {
         crate::startup::globals_retired::msg_scrolled
             .get()
@@ -620,17 +613,8 @@ pub(crate) mod shell_native {
             .cast_const()
             .cast::<i32>()
     }
-    pub(crate) fn message_silent() -> *const i32 {
-        crate::startup::globals_retired::msg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
     pub(crate) fn message_row() -> *mut i32 {
         crate::startup::globals_retired::msg_row.get().cast::<i32>()
-    }
-    pub(crate) fn message_col() -> *mut i32 {
-        crate::startup::globals_retired::msg_col.get().cast::<i32>()
     }
     pub(crate) fn did_timestamps() -> *mut bool {
         crate::startup::globals_retired::did_check_timestamps

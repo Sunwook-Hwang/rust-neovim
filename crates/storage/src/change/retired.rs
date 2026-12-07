@@ -113,15 +113,12 @@ pub(super) mod glob {
 
     pub(in super::super) const REDRAW_TAB: GlobalKey<bool> = GlobalKey::new(0);
     pub(in super::super) const DELCOMBINE: GlobalKey<i32> = GlobalKey::new(3);
-    pub(in super::super) const RESTART: GlobalKey<i32> = GlobalKey::new(4);
     pub(in super::super) const STATE: GlobalKey<i32> = GlobalKey::new(5);
     pub(in super::super) const SHOWMATCH: GlobalKey<i32> = GlobalKey::new(6);
     pub(in super::super) const RIGHTLEFT: GlobalKey<i32> = GlobalKey::new(7);
-    pub(in super::super) const MSG_SILENT: GlobalKey<i32> = GlobalKey::new(8);
     pub(in super::super) const CPO: GlobalKey<*const u8> = GlobalKey::new(9);
     pub(in super::super) const ROWS: GlobalKey<i32> = GlobalKey::new(11);
     pub(in super::super) const MSG_ROW: GlobalKey<i32> = GlobalKey::new(12);
-    pub(in super::super) const MSG_COL: GlobalKey<i32> = GlobalKey::new(13);
     pub(in super::super) const EMSG_SILENT: GlobalKey<i32> = GlobalKey::new(17);
     pub(in super::super) const IN_ASSERT_FAILS: GlobalKey<bool> = GlobalKey::new(18);
     pub(in super::super) const NEED_WAIT_RETURN: GlobalKey<bool> = GlobalKey::new(20);

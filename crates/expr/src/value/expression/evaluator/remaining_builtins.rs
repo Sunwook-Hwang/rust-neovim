@@ -29,10 +29,6 @@ fn io() -> *mut u8 {
     funcs_retired::native::IObuff.get().cast()
 }
 #[inline(always)]
-fn emsg_off() -> *mut i32 {
-    funcs_retired::native::emsg_off.get().cast()
-}
-#[inline(always)]
 fn verbose() -> *const i64 {
     funcs_retired::native::p_verbose.get().cast_const().cast()
 }
@@ -177,7 +173,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(args: *mut Value, result: *m
         ex.argument_flags |= WILD_NOSPACE;
         let mut error = ptr::null();
         if silent {
-            *emsg_off() = (*emsg_off()).wrapping_add(1);
+            reovim_base::editor_globals::add_emsg_off(1);
         }
         if funcs_retired::native::expand_filename((&raw mut ex).cast(), &mut command, &mut error)
             == 0
@@ -188,7 +184,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(args: *mut Value, result: *m
             (crate::value::typval_retired::reovim_value_message)(error);
         }
         if silent {
-            *emsg_off() = (*emsg_off()).wrapping_sub(1);
+            reovim_base::editor_globals::add_emsg_off(-1);
         }
         (*result).data.string = command;
     }
@@ -224,7 +220,7 @@ pub unsafe extern "C" fn reovim_remaining_expand(
         let text = string(args, buffer.as_mut_ptr());
         if matches!(*text, b'%' | b'#' | b'<') {
             if *verbose() == 0 {
-                *emsg_off() = (*emsg_off()).wrapping_add(1);
+                reovim_base::editor_globals::add_emsg_off(1);
             }
             let mut length = 0;
             let mut message = ptr::null();
@@ -238,7 +234,7 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                 false,
             );
             if *verbose() == 0 {
-                *emsg_off() = (*emsg_off()).wrapping_sub(1);
+                reovim_base::editor_globals::add_emsg_off(-1);
             } else if !message.is_null() {
                 (crate::value::typval_retired::reovim_value_message)(message);
             }

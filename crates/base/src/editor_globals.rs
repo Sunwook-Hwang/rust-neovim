@@ -196,6 +196,10 @@ static REDRAW_CMDLINE: AtomicBool = AtomicBool::new(false);
 static REDRAWING_CMDLINE: AtomicBool = AtomicBool::new(false);
 static SAVE_P_LS: AtomicI32 = AtomicI32::new(-1);
 static SAVE_P_WMH: AtomicI32 = AtomicI32::new(-1);
+static EMSG_OFF: AtomicI32 = AtomicI32::new(0);
+static MSG_COL: AtomicI32 = AtomicI32::new(0);
+static MSG_SILENT: AtomicI32 = AtomicI32::new(0);
+static RESTART_EDIT: AtomicI32 = AtomicI32::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2519,6 +2523,66 @@ pub fn set_save_p_wmh(value: i32) {
     SAVE_P_WMH.store(value, Ordering::Relaxed);
 }
 
+/// Nesting count suppressing error messages (`emsg_off`).
+#[inline]
+pub fn emsg_off() -> i32 {
+    EMSG_OFF.load(Ordering::Relaxed)
+}
+
+/// Set `emsg_off`.
+#[inline]
+pub fn set_emsg_off(value: i32) {
+    EMSG_OFF.store(value, Ordering::Relaxed);
+}
+
+/// Adjust `emsg_off` by `delta`.
+#[inline]
+pub fn add_emsg_off(delta: i32) {
+    EMSG_OFF.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Current message column (`msg_col`).
+#[inline]
+pub fn msg_col() -> i32 {
+    MSG_COL.load(Ordering::Relaxed)
+}
+
+/// Set `msg_col`.
+#[inline]
+pub fn set_msg_col(value: i32) {
+    MSG_COL.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count for `:silent` (`msg_silent`).
+#[inline]
+pub fn msg_silent() -> i32 {
+    MSG_SILENT.load(Ordering::Relaxed)
+}
+
+/// Set `msg_silent`.
+#[inline]
+pub fn set_msg_silent(value: i32) {
+    MSG_SILENT.store(value, Ordering::Relaxed);
+}
+
+/// Adjust `msg_silent` by `delta`.
+#[inline]
+pub fn add_msg_silent(delta: i32) {
+    MSG_SILENT.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Insert/Replace mode restart command (`restart_edit`).
+#[inline]
+pub fn restart_edit() -> i32 {
+    RESTART_EDIT.load(Ordering::Relaxed)
+}
+
+/// Set `restart_edit`.
+#[inline]
+pub fn set_restart_edit(value: i32) {
+    RESTART_EDIT.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3349,5 +3413,26 @@ mod tests {
         set_redrawing_cmdline(true);
         assert!(redrawing_cmdline());
         set_redrawing_cmdline(false);
+    }
+
+    #[test]
+    fn pillar_a16_scalar_globals_roundtrip() {
+        add_emsg_off(1);
+        assert_eq!(emsg_off(), 1);
+        add_emsg_off(-1);
+        assert_eq!(emsg_off(), 0);
+
+        set_msg_col(12);
+        assert_eq!(msg_col(), 12);
+        set_msg_col(0);
+
+        add_msg_silent(1);
+        assert_eq!(msg_silent(), 1);
+        add_msg_silent(-1);
+        assert_eq!(msg_silent(), 0);
+
+        set_restart_edit(b'i' as i32);
+        assert_eq!(restart_edit(), b'i' as i32);
+        set_restart_edit(0);
     }
 }

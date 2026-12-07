@@ -279,7 +279,7 @@ export!(reovim_normal_check_interrupt,normal_check_interrupt,(s:*mut NormalState
 unsafe fn normal_check_safe_state(_s: *mut NormalState) {
     unsafe {
         crate::input::state::reovim_may_trigger_safestate(
-            !op_pending() && *crate::value::normal_mode::host::restart_edit() == 0,
+            !op_pending() && reovim_base::editor_globals::restart_edit() == 0,
         );
     }
 }
@@ -367,7 +367,7 @@ export!(reovim_normal_get_command_count,normal_get_command_count,(s:*mut NormalS
 unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
     unsafe {
         let pos = cursor();
-        let restart = *crate::value::normal_mode::host::restart_edit() != 0;
+        let restart = reovim_base::editor_globals::restart_edit() != 0;
         let same_visual_pos = *crate::value::normal_mode::host::visual_active()
             && (*s).old_pos.line == (*pos).line
             && (*s).old_pos.col == (*pos).col;
@@ -376,7 +376,7 @@ unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
             .cast_const()
             .cast::<i32>()
             != 0
-            && *crate::message::host::silent() == 0
+            && reovim_base::editor_globals::msg_silent() == 0
             && (restart || same_visual_pos)
             && (reovim_base::editor_globals::clear_cmdline()
                 || reovim_base::editor_globals::redraw_cmdline())
@@ -415,7 +415,7 @@ unsafe fn display_kept_message() {
 unsafe fn normal_redraw_mode_message(_s: *mut NormalState) {
     unsafe {
         let saved = *crate::value::normal_mode::host::state();
-        if *crate::value::normal_mode::host::restart_edit() != 0 {
+        if reovim_base::editor_globals::restart_edit() != 0 {
             *crate::value::normal_mode::host::state() = 0x10;
         }
         if reovim_base::editor_globals::must_redraw() != 0

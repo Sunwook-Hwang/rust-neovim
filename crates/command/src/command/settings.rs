@@ -208,9 +208,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg) {
     unsafe {
         if *(*e).arg == 0 {
             let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast());
-            *sn::errors_off() += 1;
+            reovim_base::editor_globals::add_emsg_off(1);
             let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
-            *sn::errors_off() -= 1;
+            reovim_base::editor_globals::add_emsg_off(-1);
             reovim_xfree(expr.cast());
             sn::kind(c"list_cmd".as_ptr().cast());
             if !p.is_null() {

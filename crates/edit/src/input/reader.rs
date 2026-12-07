@@ -910,7 +910,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
         }
         if advance
             && *rh_hf::show_mode() != 0
-            && *crate::input::buffer::buffer_hf::message_silent() == 0
+            && reovim_base::editor_globals::msg_silent() == 0
             && *crate::input::state::state_hf::mode() & 16 != 0
         {
             if character == 27

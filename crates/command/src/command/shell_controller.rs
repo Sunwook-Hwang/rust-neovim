@@ -64,7 +64,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         crate::message::msg_putchar(10);
         if *native::warning() != 0
             && reovim_base::editor_globals::autocmd_busy() == 0
-            && *native::message_silent() == 0
+            && reovim_base::editor_globals::msg_silent() == 0
         {
             let mut buffer = *super::ranges::first_buffer();
             while !buffer.is_null() {
@@ -77,15 +77,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
                 buffer = read(buffer, 0);
             }
         }
-        super::ex_cmds_retired::ui_cursor_goto(*native::message_row(), *native::message_col());
+        super::ex_cmds_retired::ui_cursor_goto(
+            *native::message_row(),
+            reovim_base::editor_globals::msg_col(),
+        );
         crate::os_shell::reovim_call_shell(cmd, flags, ptr::null_mut());
-        if *native::message_silent() == 0 {
+        if reovim_base::editor_globals::msg_silent() == 0 {
             reovim_base::editor_globals::set_msg_didout(true);
         }
         *native::did_timestamps() = false;
         reovim_base::editor_globals::set_need_check_timestamps(true);
         *native::message_row() = *super::ex_cmds_retired::printing_native::rows() - 1;
-        *native::message_col() = 0;
+        reovim_base::editor_globals::set_msg_col(0);
         crate::autocmd::apply_autocmds(
             id(0),
             ptr::null(),
@@ -208,7 +211,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
                 crate::message::reovim_msg_clr_eos();
                 super::ex_cmds_retired::ui_cursor_goto(
                     *native::message_row(),
-                    *native::message_col(),
+                    reovim_base::editor_globals::msg_col(),
                 );
                 reovim_do_shell(command, 0);
             } else {

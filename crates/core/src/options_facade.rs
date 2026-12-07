@@ -134,10 +134,6 @@ pub mod host {
         }
     }
     #[inline(always)]
-    pub fn completion_error_off() -> *mut i32 {
-        crate::startup::globals_retired::emsg_off.get().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_allow_reverse() -> *const i32 {
         crate::startup::globals_retired::p_ari
             .get()

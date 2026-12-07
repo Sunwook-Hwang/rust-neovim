@@ -104,7 +104,7 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         if filtered {
             return;
         }
-        if *crate::message::host::column() > 0 {
+        if reovim_base::editor_globals::msg_col() > 0 {
             message::reovim_msg_putchar(i32::from(b'\n'));
         }
         message::reovim_msg_outtrans(

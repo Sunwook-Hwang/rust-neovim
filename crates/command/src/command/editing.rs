@@ -255,7 +255,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
                             *editing_native::message_row() -= 1;
                         }
                     }
-                    *super::buffer_commands::message_col() = 0;
+                    reovim_base::editor_globals::set_msg_col(0);
                     super::ex_docmd_retired::print_line_no_prefix((*cursor()).line, false, false);
                     super::ex_docmd_retired::msg_clr_eos();
                 }

@@ -2609,11 +2609,13 @@ unsafe fn leaving_window(window: *mut c_void) {
             return;
         }
         *field::<i32>(buf_ptr, crate::value::window::BUF_PROMPT_INSERT) =
-            *super::host::restart_edit();
-        if *super::host::restart_edit() != 0 && reovim_base::editor_globals::mode_displayed() {
+            reovim_base::editor_globals::restart_edit();
+        if reovim_base::editor_globals::restart_edit() != 0
+            && reovim_base::editor_globals::mode_displayed()
+        {
             reovim_base::editor_globals::set_clear_cmdline(true);
         }
-        *super::host::restart_edit() = 0;
+        reovim_base::editor_globals::set_restart_edit(0);
         if *super::STATE & super::INSERT_MODE != 0
             && !reovim_base::editor_globals::stop_insert_mode()
         {
@@ -2642,7 +2644,7 @@ unsafe fn entering_window(window: *mut c_void) {
             reovim_base::editor_globals::set_stop_insert_mode(false);
         }
         if *super::STATE & super::INSERT_MODE == 0 {
-            *super::host::restart_edit() = insert;
+            reovim_base::editor_globals::set_restart_edit(insert);
         }
     }
 }
@@ -4727,7 +4729,7 @@ unsafe fn win_enter_ext(wp: *mut c_void, flags: i32) {
             crate::value::window::WIN_REDR_STATUS,
         ) = true;
         *super::host::redraw_tabline() = true;
-        if *super::host::restart_edit() != 0 {
+        if reovim_base::editor_globals::restart_edit() != 0 {
             crate::value::window::eval_retired::reovim_window_redraw_level(
                 *super::host::current_win(),
                 super::UPDATE_VALID,

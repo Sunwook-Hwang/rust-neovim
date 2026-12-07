@@ -261,9 +261,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         }
         state_enter((&raw mut s).cast());
         if !s.got_bsl_o {
-            *crate::startup::globals_retired::restart_edit
-                .get()
-                .cast::<i32>() = 0;
+            reovim_base::editor_globals::set_restart_edit(0);
         }
         *STATE = saved;
         *crate::startup::globals_retired::RedrawingDisabled
@@ -279,11 +277,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         if current() == s.term && !s.close {
             refresh::reovim_terminal_check_cursor();
         }
-        if *crate::startup::globals_retired::restart_edit
-            .get()
-            .cast::<i32>()
-            != 0
-        {
+        if reovim_base::editor_globals::restart_edit() != 0 {
             showmode();
         } else {
             unshowmode(true);
@@ -413,9 +407,7 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
                 14 if s.got_bsl => return 0,
                 15 if s.got_bsl => {
                     s.got_bsl_o = true;
-                    *crate::startup::globals_retired::restart_edit
-                        .get()
-                        .cast::<i32>() = i32::from(b'I');
+                    reovim_base::editor_globals::set_restart_edit(i32::from(b'I'));
                     return 0;
                 }
                 3 => {

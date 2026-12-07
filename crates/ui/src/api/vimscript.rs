@@ -99,10 +99,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
     unsafe {
         let output = (*o).output;
         let (silent, redirect, capture, column) = (
-            *crate::startup::globals_retired::msg_silent
-                .get()
-                .cast_const()
-                .cast::<i32>(),
+            reovim_base::editor_globals::msg_silent(),
             *crate::startup::globals_retired::redir_off
                 .get()
                 .cast_const()
@@ -111,10 +108,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
                 .get()
                 .cast_const()
                 .cast::<*mut GArray>(),
-            *crate::startup::globals_retired::msg_col
-                .get()
-                .cast_const()
-                .cast::<i32>(),
+            reovim_base::editor_globals::msg_col(),
         );
         let mut local = GArray {
             len: 0,
@@ -131,13 +125,11 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
         let mut state = mem::zeroed();
         begin(&mut state);
         if output {
-            *crate::startup::globals_retired::msg_silent
-                .get()
-                .cast::<i32>() += 1;
+            reovim_base::editor_globals::add_msg_silent(1);
             *crate::startup::globals_retired::redir_off
                 .get()
                 .cast::<bool>() = false;
-            *crate::startup::globals_retired::msg_col.get().cast::<i32>() = 0;
+            reovim_base::editor_globals::set_msg_col(0);
         }
         struct ExecCleanup {
             output: bool,
@@ -162,13 +154,11 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
                         *crate::startup::globals_retired::capture_ga
                             .get()
                             .cast::<*mut GArray>() = self.capture;
-                        *crate::startup::globals_retired::msg_silent
-                            .get()
-                            .cast::<i32>() = self.silent;
+                        reovim_base::editor_globals::set_msg_silent(self.silent);
                         *crate::startup::globals_retired::redir_off
                             .get()
                             .cast::<bool>() = self.redirect;
-                        *crate::startup::globals_retired::msg_col.get().cast::<i32>() = self.column;
+                        reovim_base::editor_globals::set_msg_col(self.column);
                     }
                     *crate::api::helpers::helpers_hf::script() = self.context;
                     end(&*self.state, self.err);
@@ -197,13 +187,11 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             *crate::startup::globals_retired::capture_ga
                 .get()
                 .cast::<*mut GArray>() = capture;
-            *crate::startup::globals_retired::msg_silent
-                .get()
-                .cast::<i32>() = silent;
+            reovim_base::editor_globals::set_msg_silent(silent);
             *crate::startup::globals_retired::redir_off
                 .get()
                 .cast::<bool>() = redirect;
-            *crate::startup::globals_retired::msg_col.get().cast::<i32>() = column;
+            reovim_base::editor_globals::set_msg_col(column);
         }
         *crate::api::helpers::helpers_hf::script() = context;
         end(&state, e);

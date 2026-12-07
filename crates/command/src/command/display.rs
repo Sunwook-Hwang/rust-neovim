@@ -27,12 +27,6 @@ pub(crate) fn command_mode() -> i32 {
     8
 }
 #[inline(always)]
-pub(crate) fn restart() -> *mut i32 {
-    crate::startup::globals_retired::restart_edit
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn visual() -> *const bool {
     crate::startup::globals_retired::VIsual_active
         .get()
@@ -55,10 +49,6 @@ pub(crate) fn disabled() -> *mut i32 {
 #[inline(always)]
 pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
-}
-#[inline(always)]
-pub(crate) fn message_column() -> *mut i32 {
-    crate::startup::globals_retired::msg_col.get().cast::<i32>()
 }
 #[inline(always)]
 pub(crate) fn wait_return() -> *mut bool {
@@ -94,16 +84,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
         if *self::state() & self::insert_mode() != 0 {
             return;
         }
-        *self::restart() = if (*e).cmdidx == id(0) {
+        reovim_base::editor_globals::set_restart_edit(if (*e).cmdidx == id(0) {
             i32::from(b'a')
         } else if (*e).cmdidx == id(1) {
             i32::from(b'R')
         } else {
             i32::from(b'V')
-        };
+        });
         if (*e).forceit == 0 {
             if (*e).cmdidx == id(0) {
-                *self::restart() = i32::from(b'i');
+                reovim_base::editor_globals::set_restart_edit(i32::from(b'i'));
             }
             *super::slot_at::<i32>(window(), self::offsets(), 1) = 0;
         }
@@ -116,7 +106,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
 /// Native insertion globals and mode-clearing callback remain live.
 pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
     unsafe {
-        *self::restart() = 0;
+        reovim_base::editor_globals::set_restart_edit(0);
         reovim_base::editor_globals::set_stop_insert_mode(true);
         super::ex_docmd_retired::clearmode();
     }
@@ -147,7 +137,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         *self::disabled() = disabled;
         *self::lazy() = lazy;
         reovim_base::editor_globals::set_msg_didout(false);
-        *self::message_column() = 0;
+        reovim_base::editor_globals::set_msg_col(0);
         *self::wait_return() = false;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }

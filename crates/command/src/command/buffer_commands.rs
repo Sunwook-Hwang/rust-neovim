@@ -77,10 +77,6 @@ pub(crate) fn command_row() -> *const i32 {
         .cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn message_col() -> *mut i32 {
-    crate::startup::globals_retired::msg_col.get().cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn no_wait() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return
         .get()
@@ -99,12 +95,6 @@ pub(crate) fn previous_window() -> *const *mut c_void {
         .get()
         .cast_const()
         .cast::<*mut c_void>()
-}
-#[inline(always)]
-pub(crate) fn emsg_off() -> *mut i32 {
-    crate::startup::globals_retired::emsg_off
-        .get()
-        .cast::<i32>()
 }
 unsafe fn buffer_message(kind: i32, arg: *const u8) -> bool {
     use crate::message::FormatArg;
@@ -536,7 +526,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unlo
         if !confirmed() {
             if reovim_base::editor_globals::vgetc_busy() > 0 {
                 *message_row() = *command_row();
-                *message_col() = 0;
+                reovim_base::editor_globals::set_msg_col(0);
                 reovim_base::editor_globals::set_msg_didout(false);
             }
             let emitted =
@@ -801,9 +791,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_drop(e: *mut Exarg) {
         }
         let mut split = false;
         if !super::ex_cmds_retired::buf_hide(current()) {
-            *emsg_off() += 1;
+            reovim_base::editor_globals::add_emsg_off(1);
             split = reovim_cmd_check_changed(current(), 1 | 16);
-            *emsg_off() -= 1;
+            reovim_base::editor_globals::add_emsg_off(-(1));
         }
         if split {
             (*e).cmdidx = id(19);

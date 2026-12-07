@@ -189,12 +189,12 @@ unsafe fn mode_string(buffer: *mut u8) {
             .is_null()
             {
                 push(b't');
-                if *state_hf::restart_edit() == 73 {
+                if reovim_base::editor_globals::restart_edit() == 73 {
                     push(b'T');
                 }
-            } else if [73, 82, 86].contains(&*state_hf::restart_edit()) {
+            } else if [73, 82, 86].contains(&reovim_base::editor_globals::restart_edit()) {
                 push(b'i');
-                push(*state_hf::restart_edit() as u8);
+                push(reovim_base::editor_globals::restart_edit() as u8);
             }
         }
         *buffer.add(index) = 0;

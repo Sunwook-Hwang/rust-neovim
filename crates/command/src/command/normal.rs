@@ -52,7 +52,7 @@ use native::id;
 pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
     unsafe {
         ptr::addr_of_mut!((*saved).scroll).write(reovim_base::editor_globals::msg_scroll());
-        ptr::addr_of_mut!((*saved).restart).write(*native::restart());
+        ptr::addr_of_mut!((*saved).restart).write(reovim_base::editor_globals::restart_edit());
         ptr::addr_of_mut!((*saved).did_out).write(reovim_base::editor_globals::msg_didout());
         ptr::addr_of_mut!((*saved).state).write(*native::state());
         ptr::addr_of_mut!((*saved).finish).write(*native::finish());
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         ptr::addr_of_mut!((*saved).pending_register)
             .write(reovim_base::editor_globals::pending_end_reg_executing() != 0);
         reovim_base::editor_globals::set_msg_scroll(0);
-        *native::restart() = 0;
+        reovim_base::editor_globals::set_restart_edit(0);
         native::save_typeahead(ptr::addr_of_mut!((*saved).typeahead));
         (*saved).typeahead.valid
     }
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
         if reovim_base::editor_globals::force_restart_edit() != 0 {
             reovim_base::editor_globals::set_force_restart_edit(0);
         } else {
-            *native::restart() = (*saved).restart;
+            reovim_base::editor_globals::set_restart_edit((*saved).restart);
         }
         *native::finish() = (*saved).finish;
         reovim_base::editor_globals::set_opcount((*saved).count);
@@ -395,7 +395,7 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
                 &[FormatArg::Unsigned(line as u64), FormatArg::Str(cmd)],
             );
         }
-        if *ex_life::silent() == 0 {
+        if reovim_base::editor_globals::msg_silent() == 0 {
             super::ex_docmd_retired::msg_puts(c"\n".as_ptr().cast());
         }
         super::ex_docmd_retired::verbose_leave_scroll();

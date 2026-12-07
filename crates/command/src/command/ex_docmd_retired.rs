@@ -1270,12 +1270,6 @@ pub(crate) mod setting_native {
         reovim_ex_setting_files.0.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn errors_off() -> *mut i32 {
-        crate::startup::globals_retired::emsg_off
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn search_highlight() -> *const i32 {
         crate::startup::globals_retired::p_hls
             .get()
@@ -1615,12 +1609,6 @@ pub mod normal_native {
         reovim_normal_command_ids[i]
     }
     #[inline]
-    pub(crate) fn restart() -> *mut i32 {
-        crate::startup::globals_retired::restart_edit
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn state() -> *mut i32 {
         crate::startup::globals_retired::State.get().cast::<i32>()
     }
@@ -1772,12 +1760,6 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<bool>()
     }
-    pub(crate) fn message_col() -> *const i32 {
-        crate::startup::globals_retired::msg_col
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
     pub(crate) unsafe fn detach(channel: u64, force: bool, error: *mut ApiError) {
         unsafe {
             let f: unsafe extern "C" fn(u64, bool, *mut ApiError) =
@@ -1835,12 +1817,6 @@ pub mod dispatch_native {
             .cast::<i64>()
     }
     #[inline]
-    pub(crate) fn silent() -> *mut i32 {
-        crate::startup::globals_retired::msg_silent
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn error_silent() -> *mut i32 {
         crate::startup::globals_retired::emsg_silent
             .get()
@@ -1852,10 +1828,6 @@ pub mod dispatch_native {
             .get()
             .cast_const()
             .cast::<i32>()
-    }
-    #[inline]
-    pub(crate) fn message_col() -> *mut i32 {
-        crate::startup::globals_retired::msg_col.get().cast::<i32>()
     }
     #[inline]
     pub(crate) fn eventignore() -> *const *mut u8 {

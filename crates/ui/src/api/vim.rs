@@ -1743,8 +1743,7 @@ unsafe fn put_text(
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(&mut saved);
         let visual = *crate::value::window::host::visual_active();
-        let silent = crate::message::host::silent();
-        *silent += 1;
+        reovim_base::editor_globals::add_msg_silent(1);
         register::put::reovim_do_put(
             0,
             &mut reg,
@@ -1752,7 +1751,7 @@ unsafe fn put_text(
             1,
             if follow { PUT_END } else { 0 },
         );
-        *silent -= 1;
+        reovim_base::editor_globals::add_msg_silent(-1);
         *crate::value::window::host::visual_active() = visual;
         helpers::reovim_api_try_leave(&saved, err);
     }

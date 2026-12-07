@@ -13,7 +13,7 @@ use reovim_base::SyncCell;
 
 use crate::startup::globals_retired::{
     State, VIsual_active, VIsual_select, curbuf, finish_op, got_int, last_mode, main_loop,
-    need_wait_return, restart_edit, typebuf, virtual_op,
+    need_wait_return, typebuf, virtual_op,
 };
 
 // offsetof(Loop, events)
@@ -86,10 +86,6 @@ pub(crate) mod state_hf {
     #[inline(always)]
     pub(crate) fn finish_operation() -> *const bool {
         finish_op.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn restart_edit() -> *const i32 {
-        super::restart_edit.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn buffer() -> *const *mut c_void {

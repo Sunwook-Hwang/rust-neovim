@@ -1041,8 +1041,8 @@ unsafe fn nv_down(cap: *mut c_void) {
             {
                 // In a prompt buffer a <CR> in the last line invokes the callback.
                 crate::value::normal_mode::retired::prompt_invoke_callback();
-                if *host::restart_edit() == 0 {
-                    *host::restart_edit() = i32::from(b'a');
+                if reovim_base::editor_globals::restart_edit() == 0 {
+                    reovim_base::editor_globals::set_restart_edit(i32::from(b'a'));
                 }
             } else {
                 set_motion(cap, MT_LINE_WISE);
@@ -1601,7 +1601,8 @@ unsafe fn nv_dot(cap: *mut c_void) {
         // CTRL-O <.> in insert mode.
         if !crate::value::normal_mode::retired::callbacks::redo(
             count0(cap),
-            *host::restart_edit() != 0 && !reovim_base::editor_globals::arrow_used(),
+            reovim_base::editor_globals::restart_edit() != 0
+                && !reovim_base::editor_globals::arrow_used(),
         ) {
             clearopbeep(oap(cap));
         }
@@ -1881,10 +1882,12 @@ unsafe fn nv_normal(cap: *mut c_void) {
         let nchar = load::<i32>(cap, 16_usize);
         if nchar == CTRL_N || nchar == CTRL_G {
             clearop(oap(cap));
-            if *host::restart_edit() != 0 && reovim_base::editor_globals::mode_displayed() {
+            if reovim_base::editor_globals::restart_edit() != 0
+                && reovim_base::editor_globals::mode_displayed()
+            {
                 reovim_base::editor_globals::set_clear_cmdline(true); // unshow mode later
             }
-            *host::restart_edit() = 0;
+            reovim_base::editor_globals::set_restart_edit(0);
             if reovim_base::editor_globals::cmdwin_type() != 0 {
                 reovim_base::editor_globals::set_cmdwin_result(CTRL_C);
             }
@@ -2243,8 +2246,8 @@ unsafe fn nv_event(cap: *mut c_void) {
         // the `input_get` in `state_enter`, but we call it now to make sure that
         // `state_handle_k_event` won't be blocked.
         reovim_base::editor_globals::set_may_garbage_collect(false);
-        let may_restart =
-            *host::restart_edit() != 0 || reovim_base::editor_globals::restart_visual_select() != 0;
+        let may_restart = reovim_base::editor_globals::restart_edit() != 0
+            || reovim_base::editor_globals::restart_visual_select() != 0;
         crate::value::normal_mode::retired::callbacks::handle_k_event();
         if may_restart {
             // Tricky: if restart_edit was set before the handler we are in ctrl-o mode,
@@ -2286,13 +2289,13 @@ unsafe fn invoke_edit(cap: *mut c_void, repl: i32, cmd: i32, startln: i32) {
         // it.
         let restart_edit_save =
             if repl != 0 || !crate::value::normal_mode::retired::callbacks::stuff_is_empty() {
-                *host::restart_edit()
+                reovim_base::editor_globals::restart_edit()
             } else {
                 0
             };
 
         // Always reset "restart_edit", this is not a restarted edit.
-        *host::restart_edit() = 0;
+        reovim_base::editor_globals::set_restart_edit(0);
 
         // Reset Changedtick_i, so that TextChangedI will only be triggered for stuff
         // from insert mode, for 'o/O' this has already been done in n_opencmd
@@ -2303,8 +2306,8 @@ unsafe fn invoke_edit(cap: *mut c_void, repl: i32, cmd: i32, startln: i32) {
             *field::<i32>(cap, 76_usize) |= CA_COMMAND_BUSY;
         }
 
-        if *host::restart_edit() == 0 {
-            *host::restart_edit() = restart_edit_save;
+        if reovim_base::editor_globals::restart_edit() == 0 {
+            reovim_base::editor_globals::set_restart_edit(restart_edit_save);
         }
     }
 }
@@ -2598,7 +2601,7 @@ unsafe fn nv_esc(cap: *mut c_void) {
 
         if *arg(cap) != 0 {
             // true for CTRL-C
-            if *host::restart_edit() == 0
+            if reovim_base::editor_globals::restart_edit() == 0
                 && reovim_base::editor_globals::cmdwin_type() == 0
                 && !*host::visual_active()
                 && no_reason
@@ -2606,10 +2609,10 @@ unsafe fn nv_esc(cap: *mut c_void) {
                 crate::value::normal_mode::retired::callbacks::exit_hint();
             }
 
-            if *host::restart_edit() != 0 {
+            if reovim_base::editor_globals::restart_edit() != 0 {
                 reovim_base::editor_globals::set_redraw_mode(true); // remove "-- (insert) --"
             }
-            *host::restart_edit() = 0;
+            reovim_base::editor_globals::set_restart_edit(0);
 
             if reovim_base::editor_globals::cmdwin_type() != 0 {
                 reovim_base::editor_globals::set_cmdwin_result(*host::keys().add(K_IGNORE));

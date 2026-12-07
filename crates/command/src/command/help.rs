@@ -57,12 +57,6 @@ fn key_typed() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-fn restart() -> *mut i32 {
-    crate::startup::globals_retired::restart_edit
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 fn modifier_tab() -> *const i32 {
     (crate::startup::globals_retired::cmdmod
         .get()
@@ -709,7 +703,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             }
         }
         if proceed {
-            *restart() = 0;
+            reovim_base::editor_globals::set_restart_edit(0);
             *key_typed() = old_key;
             retired::do_tag(tag, id(13), 1, 0, true);
             if empty != 0 && super::ranges::read::<i32>(buffer(), 3) != empty {

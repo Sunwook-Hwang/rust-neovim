@@ -351,10 +351,6 @@ pub fn smartcase() -> *const i32 {
     globals::p_scs.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn emsg_off() -> *mut i32 {
-    globals::emsg_off.get().cast()
-}
-#[inline(always)]
 pub fn wrapscan() -> *const i32 {
     globals::p_ws.get().cast_const().cast()
 }
@@ -405,10 +401,6 @@ pub fn max_search_count() -> *const i64 {
 #[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
     reovim_search_stat_cache.get()
-}
-#[inline(always)]
-pub fn message_silent() -> *const i32 {
-    globals::msg_silent.get().cast_const().cast()
 }
 #[inline(always)]
 pub fn match_lines() -> *mut i32 {

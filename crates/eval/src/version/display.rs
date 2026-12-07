@@ -39,10 +39,6 @@ const fn got_int_ptr() -> *const bool {
     globals_retired::got_int.get().cast_const().cast::<bool>()
 }
 
-const fn msg_col_ptr() -> *const i32 {
-    globals_retired::msg_col.get().cast_const().cast::<i32>()
-}
-
 const fn p_verbose_ptr() -> *const i64 {
     globals_retired::p_verbose.get().cast_const().cast::<i64>()
 }
@@ -64,7 +60,11 @@ pub unsafe extern "C-unwind" fn reovim_version_msg_wrap(s: *const u8, wrap: bool
     unsafe {
         let width = vim_strsize(s) + if wrap { 2 } else { 0 };
         let columns = *columns_ptr();
-        if !*got_int_ptr() && width < columns && *msg_col_ptr() + width >= columns && *s != b'\n' {
+        if !*got_int_ptr()
+            && width < columns
+            && reovim_base::editor_globals::msg_col() + width >= columns
+            && *s != b'\n'
+        {
             msg_putchar(10);
         }
         if !*got_int_ptr() {
@@ -104,7 +104,7 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
         if columns < width {
             for i in 0..count {
                 reovim_version_msg_wrap(*items.add(i as usize), i == current);
-                if *msg_col_ptr() > 0 && i + 1 < count {
+                if reovim_base::editor_globals::msg_col() > 0 && i + 1 < count {
                     msg_putchar(10);
                 }
             }
@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
             }
             let idx = i / cols + i % cols * rows;
             if idx >= count {
-                if *msg_col_ptr() > 0 {
+                if reovim_base::editor_globals::msg_col() > 0 {
                     if cur_row < rows {
                         msg_putchar(10);
                     }
@@ -135,12 +135,12 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
                 msg_putchar(93);
             }
             if (i + 1) % cols == 0 {
-                if *msg_col_ptr() > 0 && cur_row < rows {
+                if reovim_base::editor_globals::msg_col() > 0 && cur_row < rows {
                     msg_putchar(10);
                 }
                 cur_row += 1;
             } else {
-                while *msg_col_ptr() % width != 0 {
+                while reovim_base::editor_globals::msg_col() % width != 0 {
                     msg_putchar(32);
                 }
             }

@@ -111,12 +111,7 @@ pub unsafe fn reovim_execute_menu(
                 index = 5;
             } else if retired::get_real_state() & 2 != 0 {
                 index = 1;
-            } else if (state & 16 != 0
-                || *crate::startup::globals_retired::restart_edit
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0)
+            } else if (state & 16 != 0 || reovim_base::editor_globals::restart_edit() != 0)
                 && *crate::startup::globals_retired::current_sctx
                     .get()
                     .cast_const()

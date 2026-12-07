@@ -224,7 +224,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
         reovim_msg_puts(s(c"Compressing word tree..."));
         reovim_msg_clr_eos();
         reovim_base::editor_globals::set_msg_didout(false);
-        *globals_retired::msg_col.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_msg_col(0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
@@ -362,7 +362,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
         reovim_msg_outtrans_long(message.as_ptr(), 0);
         reovim_msg_clr_eos();
         reovim_base::editor_globals::set_msg_didout(false);
-        *globals_retired::msg_col.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_msg_col(0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }

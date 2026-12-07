@@ -39,10 +39,6 @@ const _: () = assert!(size_of::<Typval>() == 16);
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
 #[inline]
-fn restart_edit() -> *mut i32 {
-    crate::startup::globals_retired::restart_edit.get().cast()
-}
-#[inline]
 pub(super) fn finish_op() -> *mut bool {
     crate::startup::globals_retired::finish_op.get().cast()
 }
@@ -1415,10 +1411,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn buf_line_textlen() -> usize {
         BUF_ML_LINE_TEXTLEN
-    }
-    #[inline(always)]
-    pub(crate) fn restart_edit() -> *mut i32 {
-        &raw mut (*super::restart_edit())
     }
     pub(crate) use super::dec;
     pub(crate) use super::dec_cursor;

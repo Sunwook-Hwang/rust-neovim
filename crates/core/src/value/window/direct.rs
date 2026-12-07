@@ -1785,11 +1785,11 @@ pub mod host_fns {
         unsafe {
             let rows = *super::host::rows();
             *crate::message::host::message_row() = rows - 1;
-            *crate::message::host::column() = reovim_base::editor_globals::sc_col();
+            reovim_base::editor_globals::set_msg_col(reovim_base::editor_globals::sc_col());
             crate::message::reovim_msg_clr_eos_force();
             crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
             *crate::message::host::message_row() = rows - 1;
-            *crate::message::host::column() = 0;
+            reovim_base::editor_globals::set_msg_col(0);
         }
     }
     #[inline]

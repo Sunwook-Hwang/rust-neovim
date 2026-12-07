@@ -171,7 +171,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_eval(
         if filename || *p == b'<' {
             let mut used = 0;
             let mut ignored = ptr::null();
-            (*crate::upcalls::reovim_upcall_l2_path_emsg_off_ptr()) += 1;
+            reovim_base::editor_globals::add_emsg_off(1);
             evaluated = reovim_eval_filename(
                 p,
                 p,
@@ -181,7 +181,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_eval(
                 ptr::null_mut(),
                 true,
             );
-            (*crate::upcalls::reovim_upcall_l2_path_emsg_off_ptr()) -= 1;
+            reovim_base::editor_globals::add_emsg_off(-1);
             if !evaluated.is_null() {
                 star = equals(p.add(used), b"*");
                 p = reovim_base::text::concat_str_cstr(evaluated, p.add(used));

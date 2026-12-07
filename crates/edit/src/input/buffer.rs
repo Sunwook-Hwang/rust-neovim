@@ -260,7 +260,7 @@ export!(reovim_get_recorded,()->*mut u8,h,{
     let trimmed = trimmed_recorded_len(
         core::slice::from_raw_parts(output, length),
         *buffer_hf::last_recorded(),
-        *buffer_hf::restart_edit() != 0,
+        reovim_base::editor_globals::restart_edit() != 0,
     );
     *output.add(trimmed) = 0;
     output
@@ -1285,15 +1285,15 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
     reovim_save_typebuf();
     if directly {
         let mut operator=core::mem::MaybeUninit::<OperatorArguments>::uninit();
-        let saved_mode= *crate::input::state::state_hf::mode();let saved_restart= *buffer_hf::restart_edit();let saved_operation= *crate::input::state::state_hf::finish_operation();let saved_scroll= reovim_base::editor_globals::msg_scroll();
-        *crate::input::state::state_hf::mode().cast_mut()=1;reovim_base::editor_globals::set_msg_scroll(0);*buffer_hf::restart_edit().cast_mut()=0;
+        let saved_mode= *crate::input::state::state_hf::mode();let saved_restart= reovim_base::editor_globals::restart_edit();let saved_operation= *crate::input::state::state_hf::finish_operation();let saved_scroll= reovim_base::editor_globals::msg_scroll();
+        *crate::input::state::state_hf::mode().cast_mut()=1;reovim_base::editor_globals::set_msg_scroll(0);reovim_base::editor_globals::set_restart_edit(0);
         crate::value::operators::reovim_clear_oparg(operator.as_mut_ptr().cast());*crate::input::state::state_hf::finish_operation().cast_mut()=false;
         let old_script= *buffer_hf::current_script();
         loop {
             host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd(operator.as_mut_ptr().cast(),false);reovim_vpeekc();
             if *buffer_hf::current_script()<old_script {break;}
         }
-        *crate::input::state::state_hf::mode().cast_mut()=saved_mode;reovim_base::editor_globals::set_msg_scroll(saved_scroll);*buffer_hf::restart_edit().cast_mut()=saved_restart;*crate::input::state::state_hf::finish_operation().cast_mut()=saved_operation;
+        *crate::input::state::state_hf::mode().cast_mut()=saved_mode;reovim_base::editor_globals::set_msg_scroll(saved_scroll);reovim_base::editor_globals::set_restart_edit(saved_restart);*crate::input::state::state_hf::finish_operation().cast_mut()=saved_operation;
     }
 });
 
@@ -1346,7 +1346,7 @@ export!(reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
     0
 });
 export!(reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
-    if *buffer_hf::show_commands()==0 || *buffer_hf::message_silent()!=0 {return;}
+    if *buffer_hf::show_commands()==0 || reovim_base::editor_globals::msg_silent()!=0 {return;}
     let state=buffer_hf::show_command_state();if !reovim_gotchars_add_byte(state,byte) {return;}
     (*state).bytes[(*state).length]=0;(*state).length=0;
     let mut modifiers=0;let mut character=0;let mut text=(*state).bytes.as_ptr();
@@ -1522,7 +1522,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
     if cursor==b'h' {host::busy(true);}
     *buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()+=1;if !simplify {*buffer_hf::no_reduce().cast_mut()+=1;}
     let number=loop {
-        if cursor==b'm' || (cursor==0 && *buffer_hf::message_position()[1]>0) {host::cursor(*buffer_hf::message_position()[0],*buffer_hf::message_position()[1]);}
+        if cursor==b'm' || (cursor==0 && reovim_base::editor_globals::msg_col()>0) {host::cursor(*buffer_hf::message_row(),reovim_base::editor_globals::msg_col());}
         let number=if (*arguments).kind==0 || ((*arguments).kind==1 && (*arguments).data.number== -1) {
             if !reovim_char_avail() {
                 host::flush_ui();super::os::reovim_input_get(ptr::null_mut(),0,-1,(*buffer_hf::type_buffer()).changed,*crate::input::state::state_hf::events());

@@ -36,7 +36,6 @@ use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::did_emsg;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::emsg_off;
 use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
@@ -44,7 +43,6 @@ use crate::startup::globals_retired::got_int;
 use crate::startup::globals_retired::km_startsel;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_no_more;
-use crate::startup::globals_retired::msg_silent;
 use crate::startup::globals_retired::new_last_cmdline;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::opt_bkc_values;
@@ -1941,14 +1939,6 @@ pub(super) mod host_fns {
         STAR_LITERAL_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub fn completion_error_off() -> *mut i32 {
-        emsg_off.get().cast()
-    }
-    #[inline(always)]
-    pub fn completion_message_silent() -> *mut i32 {
-        msg_silent.get().cast()
-    }
-    #[inline(always)]
     pub fn completion_ignore_case() -> *const i32 {
         (p_ic.get().cast_const()).cast()
     }
@@ -2060,10 +2050,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdpreview_modifiers() -> *mut c_void {
         cmdmod.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdpreview_errors_off() -> *mut i32 {
-        emsg_off.get().cast()
     }
     #[inline(always)]
     pub fn cmdpreview_errors_silent() -> *mut i32 {
