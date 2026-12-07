@@ -54,7 +54,7 @@ use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
 pub(super) use crate::filesystem::reovim_os_getperm as os_getperm;
 pub(super) use crate::os_time::entry_os_localtime_r as os_localtime_r;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
-pub(super) use crate::storage::change::retired::{change_warning, changed};
+pub(super) use crate::storage::change::retired::changed;
 #[cfg(unix)]
 use crate::storage::memline::native::resolve_symlink;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_undo;
@@ -672,59 +672,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool {
         // SAFETY: Caller passes valid buffer pointer.
         unsafe { crate::value::window::reovim_bt_dontwrite(buf) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_change_format_differs")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_format_differs(
-        buf: *mut c_void,
-        check_empty: bool,
-    ) -> bool {
-        // SAFETY: Caller passes valid buffer pointer.
-        unsafe { crate::storage::change::reovim_change_format_differs(buf, check_empty) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_change_unchanged")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_unchanged(
-        buf: *mut c_void,
-        ff: bool,
-        empty: bool,
-    ) {
-        // SAFETY: Caller passes valid buffer pointer.
-        unsafe {
-            crate::storage::change::reovim_change_unchanged(buf, ff, empty);
-        }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_change_bytes")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_bytes(lnum: i32, col: i32) {
-        // SAFETY: Delegates to `change::views::reovim_change_bytes`.
-        unsafe {
-            crate::storage::change::views::reovim_change_bytes(lnum, col);
-        }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_change_lines")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_lines(
-        buf: *mut c_void,
-        l1: i32,
-        col: i32,
-        l2: i32,
-        xtra: i32,
-        ext: bool,
-    ) {
-        // SAFETY: Delegates to `change::views::reovim_change_lines`.
-        unsafe {
-            crate::storage::change::views::reovim_change_lines(buf, l1, col, l2, xtra, ext);
-        }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_change_warning")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_warning(
-        buf: *mut c_void,
-        col: i32,
-    ) {
-        // SAFETY: Delegates to `change_warning`.
-        unsafe { change_warning(buf, col) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_changed")]

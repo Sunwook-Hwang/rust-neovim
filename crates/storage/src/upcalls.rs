@@ -216,19 +216,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_undo_change_format_differs(buf: *mut c_void, check_empty: bool)
-    -> bool;
-    pub fn reovim_upcall_l2_undo_change_unchanged(buf: *mut c_void, ff: bool, empty: bool);
-    pub fn reovim_upcall_l2_undo_change_bytes(lnum: i32, col: i32);
-    pub fn reovim_upcall_l2_undo_change_lines(
-        buf: *mut c_void,
-        l1: i32,
-        col: i32,
-        l2: i32,
-        xtra: i32,
-        ext: bool,
-    );
-    pub fn reovim_upcall_l2_undo_change_warning(buf: *mut c_void, col: i32);
     pub fn reovim_upcall_l2_undo_changed(buf: *mut c_void);
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
     pub fn reovim_upcall_l2_undo_update_unload(buf: *mut c_void, reload: bool);

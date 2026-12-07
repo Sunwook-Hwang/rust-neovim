@@ -3,6 +3,13 @@
 
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
+pub(super) use crate::change::{
+    notify::reovim_change_warning as change_warning,
+    reovim_change_format_differs as change_format_differs,
+    reovim_change_unchanged as change_unchanged,
+    views::{reovim_change_bytes as change_bytes, reovim_change_lines as change_lines},
+};
+
 static U_NEWCOUNT: AtomicI32 = AtomicI32::new(0);
 static U_OLDCOUNT: AtomicI32 = AtomicI32::new(0);
 static UNDO_UNDOES: AtomicBool = AtomicBool::new(false);
@@ -73,14 +80,8 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_block_autocmds as block_autocmds,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
     reovim_upcall_l2_undo_buffer_empty as buffer_empty,
-    reovim_upcall_l2_undo_buffer_type as buffer_type,
-    reovim_upcall_l2_undo_change_bytes as change_bytes,
-    reovim_upcall_l2_undo_change_format_differs as change_format_differs,
-    reovim_upcall_l2_undo_change_lines as change_lines,
-    reovim_upcall_l2_undo_change_unchanged as change_unchanged,
-    reovim_upcall_l2_undo_change_warning as change_warning,
-    reovim_upcall_l2_undo_changed as changed, reovim_upcall_l2_undo_messaging as messaging,
-    reovim_upcall_l2_undo_msg_end as msg_end,
+    reovim_upcall_l2_undo_buffer_type as buffer_type, reovim_upcall_l2_undo_changed as changed,
+    reovim_upcall_l2_undo_messaging as messaging, reovim_upcall_l2_undo_msg_end as msg_end,
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l2_undo_msg_start as msg_start,
     reovim_upcall_l2_undo_native_apply_error as reovim_undo_native_apply_error,
