@@ -493,8 +493,12 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn clear_keep_msg() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn winfixbuf_error() {
+        emit_emsg(c"E1513: Cannot switch buffer. 'winfixbuf' is enabled");
+    }
+    #[inline]
+    pub(crate) fn clear_keep_msg() {
+        // SAFETY: Passing null clears `keep_msg` on the editor main thread.
         unsafe { crate::message::reovim_set_keep_msg(ptr::null(), 0) }
     }
     #[inline]
@@ -648,13 +652,13 @@ pub mod host_fns {
         unsafe { crate::message::reovim_set_keep_msg(text, 0) }
     }
     #[inline]
-    pub(crate) unsafe fn list_message_kind() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn list_message_kind() {
+        // SAFETY: Static NUL-terminated CStr on the editor main thread.
         unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast()) }
     }
     #[inline]
-    pub(crate) unsafe fn list_message_newline() {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn list_message_newline() {
+        // SAFETY: Emits newline character on the editor main thread.
         unsafe { crate::message::msg_putchar(b'\n' as i32) }
     }
     #[inline]
@@ -988,8 +992,8 @@ pub mod host_fns {
     pub(crate) use crate::options::reovim_copy_winopt as copy_options_raw;
     pub(crate) use crate::options::reovim_get_scrolloff_value as scrolloff;
     #[inline]
-    pub(crate) unsafe fn window_was_set() -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn window_was_set() -> bool {
+        // SAFETY: Main-thread option query.
         unsafe { crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW) }
     }
     pub(crate) use crate::options::lifecycle::reovim_get_bkc_flags as write_get_backup_options;

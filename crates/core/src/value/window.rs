@@ -1643,23 +1643,25 @@ unsafe fn win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
     }
 }
 export!(reovim_win_get_tabwin,win_get_tabwin,(id:i32,tab:*mut i32,win:*mut i32)->());
-unsafe fn check_can_set_curbuf_forceit(force: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if force == 0 && load::<i32>(*host::current_win(), crate::value::window::WIN_FIXBUF) != 0 {
-            host::error(4, ptr::null());
-            false
-        } else {
-            true
-        }
+fn check_can_set_curbuf_forceit(force: i32) -> bool {
+    if force == 0
+        && host::curwin_live().is_some_and(|w| w.read(reovim_base::typed_refs::win::FIXBUF) != 0)
+    {
+        host::winfixbuf_error();
+        false
+    } else {
+        true
     }
 }
-export!(reovim_check_can_set_curbuf_forceit,check_can_set_curbuf_forceit,(force:i32)->bool);
-unsafe fn check_can_set_curbuf_disabled() -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { check_can_set_curbuf_forceit(0) }
+pub fn reovim_check_can_set_curbuf_forceit(force: i32) -> bool {
+    check_can_set_curbuf_forceit(force)
 }
-export!(reovim_check_can_set_curbuf_disabled,check_can_set_curbuf_disabled,()->bool);
+fn check_can_set_curbuf_disabled() -> bool {
+    check_can_set_curbuf_forceit(0)
+}
+pub fn reovim_check_can_set_curbuf_disabled() -> bool {
+    check_can_set_curbuf_disabled()
+}
 unsafe fn make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
