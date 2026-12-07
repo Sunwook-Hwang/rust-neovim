@@ -14,7 +14,6 @@ use crate::{
         reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_expand_env as expand_env,
         reovim_upcall_l3_firstwin_ptr as firstwin_ptr, reovim_upcall_l3_fnamecmp as fnamecmp,
         reovim_upcall_l3_regex_free_program as regex_free_program,
-        reovim_upcall_l3_smsg_s as smsg_s, reovim_upcall_l3_smsg_sss as smsg_sss,
         reovim_upcall_l3_starting_val as starting_val, reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
         reovim_upcall_l4e_do_in_runtimepath as do_in_runtimepath,
@@ -217,13 +216,16 @@ unsafe fn load(lang: *mut u8) {
                 do_cmdline_cmd(command.as_ptr());
             } else {
                 let enc = characters::encoding();
-                smsg_sss(
+                crate::spell_affix::smsg_fmt(
+                    0,
                     c"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\""
                         .as_ptr()
                         .cast(),
-                    lang,
-                    enc,
-                    lang,
+                    &[
+                        crate::spell_affix::FormatArg::Str(lang),
+                        crate::spell_affix::FormatArg::Str(enc),
+                        crate::spell_affix::FormatArg::Str(lang),
+                    ],
                 );
             }
         } else if !state.sl_slang.is_null() {
@@ -373,9 +375,10 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                                         mask = 0;
                                     }
                                 } else {
-                                    smsg_s(
+                                    crate::spell_affix::smsg_fmt(
+                                        0,
                                         c"Warning: region %s not supported".as_ptr().cast(),
-                                        region,
+                                        &[crate::spell_affix::FormatArg::Str(region)],
                                     );
                                 }
                             } else {

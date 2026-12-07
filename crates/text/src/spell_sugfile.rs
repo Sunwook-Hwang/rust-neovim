@@ -17,7 +17,6 @@ use crate::spell_write::{self as write, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
-    reovim_upcall_l3_semsg_str as semsg_str, reovim_upcall_l3_smsg_u as smsg_u,
     reovim_upcall_l3_spell_sugfile_line as reovim_spell_sugfile_line,
     reovim_upcall_l3_spell_sugfile_line_count as reovim_spell_sugfile_line_count,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
@@ -130,9 +129,12 @@ unsafe fn fill_tree(spin: *mut c_void, slang: *mut Slang) -> i32 {
                 }
             }
         }
-        smsg_u(
+        crate::spell_affix::smsg_fmt(
+            0,
             c"Total number of words: %d".as_ptr().cast(),
-            u64::from(words_done),
+            &[crate::spell_affix::FormatArg::Unsigned(u64::from(
+                words_done,
+            ))],
         );
         OK
     }
@@ -141,7 +143,10 @@ unsafe fn write_file(spin: *mut c_void, fname: *const u8) {
     unsafe {
         let fd = os_fopen(fname, c"w".as_ptr().cast());
         if fd.is_null() {
-            semsg_str(c"E484: Can't open file %s".as_ptr().cast(), fname);
+            crate::spell_affix::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::spell_affix::FormatArg::Str(fname)],
+            );
             return;
         }
         let mut msg = b"Writing suggestion file ".to_vec();
@@ -236,9 +241,12 @@ pub unsafe fn make(spin: *mut c_void, wfname: *const u8) {
         say(spin, c"Performing soundfolding...".as_ptr().cast());
         if fill_tree(spin, slang) != FAIL && sugtable::make_table(spin) != FAIL {
             let buf = *at::<*mut c_void>(spin, OFF_SI_SPELLBUF);
-            smsg_u(
+            crate::spell_affix::smsg_fmt(
+                0,
                 c"Number of words after soundfolding: %d".as_ptr().cast(),
-                reovim_spell_sugfile_line_count(buf) as u64,
+                &[crate::spell_affix::FormatArg::Unsigned(
+                    reovim_spell_sugfile_line_count(buf) as u64,
+                )],
             );
 
             // Compress the soundfold trie.

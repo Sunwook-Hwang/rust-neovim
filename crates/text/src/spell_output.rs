@@ -21,8 +21,7 @@ use crate::{
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
         reovim_upcall_l3_out_iobuff_ptr as iobuff_ptr,
         reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_out_p_ic_val as p_ic_val,
-        reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr, reovim_upcall_l3_semsg_str as semsg_str,
-        reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
+        reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
         reovim_upcall_l4e_sub_message as sub_message,
         reovim_upcall_l5i_compl_add_infercase as compl_add_infercase,
@@ -583,7 +582,10 @@ unsafe fn replace() {
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast());
         if reovim_base::editor_globals::sub_nsubs() == 0 {
-            semsg_str(c"E753: Not found: %s".as_ptr().cast(), *repl_from.get());
+            crate::spell_affix::semsg_fmt(
+                c"E753: Not found: %s".as_ptr().cast(),
+                &[crate::spell_affix::FormatArg::Str(*repl_from.get())],
+            );
         } else {
             sub_message(false);
         }

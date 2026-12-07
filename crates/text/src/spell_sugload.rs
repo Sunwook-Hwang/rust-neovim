@@ -6,7 +6,7 @@ use crate::spell_models::{Language, Slang};
 use crate::spell_sugtable as sugtable;
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_fnamecmp as fnamecmp,
-    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_semsg_str as semsg_str,
+    reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
 use core::ptr;
@@ -115,7 +115,10 @@ pub unsafe fn load() {
                         M_MISMATCH => c"E781: .sug file doesn't match .spl file: %s",
                         _ => c"E782: Error while reading .sug file: %s",
                     };
-                    semsg_str(fmt.as_ptr().cast(), (*slang).sl_fname);
+                    crate::spell_affix::semsg_fmt(
+                        fmt.as_ptr().cast(),
+                        &[crate::spell_affix::FormatArg::Str((*slang).sl_fname)],
+                    );
                     if kind == M_READ_ERROR {
                         dictionary::reovim_spell_dictionary_suggestion_clear(slang);
                     }

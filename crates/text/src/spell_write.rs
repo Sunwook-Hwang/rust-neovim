@@ -10,10 +10,7 @@ use crate::spell_models::{
 };
 use crate::spell_sugtable as sugtable;
 use crate::spell_wordtree::{self as wordtree, Node, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, at};
-use crate::upcalls::{
-    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_semsg_str as semsg_str,
-};
+use crate::upcalls::{reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_os_fopen as os_fopen};
 use core::{ffi::c_void, ptr};
 use reovim_base::{garray::GArray, hashtab::HashTable, unicode};
 
@@ -214,7 +211,10 @@ pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
 
         let fd = os_fopen(fname, c"w".as_ptr().cast());
         if fd.is_null() {
-            semsg_str(c"E484: Can't open file %s".as_ptr().cast(), fname);
+            crate::spell_affix::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::spell_affix::FormatArg::Str(fname)],
+            );
             return FAIL;
         }
 

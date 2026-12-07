@@ -12,7 +12,7 @@ use crate::spell_sugload as sugload;
 use crate::upcalls::{
     reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_p_sps_ptr as p_sps_ptr, reovim_upcall_l3_semsg_str as semsg_str,
+    reovim_upcall_l3_p_sps_ptr as p_sps_ptr,
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
     reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
@@ -173,7 +173,10 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
         // Open the file.
         let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            semsg_str(c"E484: Can't open file %s".as_ptr().cast(), fname);
+            crate::spell_affix::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::spell_affix::FormatArg::Str(fname)],
+            );
             return;
         }
         // Read it line by line.

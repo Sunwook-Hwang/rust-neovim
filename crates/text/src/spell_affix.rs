@@ -238,37 +238,102 @@ pub(crate) enum FormatArg {
     Unsigned(u64),
 }
 
+enum SafeFmtArg<'a> {
+    Bytes(&'a [u8]),
+    Unsigned(u64),
+}
+
+/// Formats a C-style `%s`/`%u`/`%d`/`%x` format byte slice into a `Vec<u8>` in Safe Rust.
+fn format_c_bytes(fmt: &[u8], args: &[SafeFmtArg<'_>]) -> Vec<u8> {
+    use core::fmt::Write as _;
+    let mut out = Vec::with_capacity(fmt.len() + 32);
+    let mut i = 0;
+    let mut arg_idx = 0;
+    while i < fmt.len() {
+        if fmt[i] != b'%' {
+            out.push(fmt[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i >= fmt.len() {
+            out.push(b'%');
+            break;
+        }
+        if fmt[i] == b'%' {
+            out.push(b'%');
+            i += 1;
+            continue;
+        }
+        // Skip optional length modifiers (`l`, `ll`, `z`, `h`).
+        while i < fmt.len() && matches!(fmt[i], b'l' | b'z' | b'h') {
+            i += 1;
+        }
+        if i >= fmt.len() {
+            break;
+        }
+        let spec = fmt[i];
+        i += 1;
+        let arg = args.get(arg_idx);
+        arg_idx += 1;
+        match (spec, arg) {
+            (b's', Some(SafeFmtArg::Bytes(s))) => out.extend_from_slice(s),
+            (b'u' | b'd' | b'i', Some(SafeFmtArg::Unsigned(n))) => {
+                let mut tmp = String::new();
+                let _ = write!(tmp, "{n}");
+                out.extend_from_slice(tmp.as_bytes());
+            }
+            (b'x', Some(SafeFmtArg::Unsigned(n))) => {
+                let mut tmp = String::new();
+                let _ = write!(tmp, "{n:x}");
+                out.extend_from_slice(tmp.as_bytes());
+            }
+            (b'X', Some(SafeFmtArg::Unsigned(n))) => {
+                let mut tmp = String::new();
+                let _ = write!(tmp, "{n:X}");
+                out.extend_from_slice(tmp.as_bytes());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 pub(crate) unsafe fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
-    // SAFETY: Caller guarantees NUL-terminated format and string argument.
-    if let [FormatArg::Str(s1)] = *args {
-        unsafe { crate::upcalls::reovim_upcall_l3_semsg_str(fmt, s1) }
+    // SAFETY: Caller guarantees NUL-terminated format and string arguments.
+    unsafe {
+        let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
+        let safe_args: Vec<SafeFmtArg<'_>> = args
+            .iter()
+            .map(|a| match *a {
+                FormatArg::Str(p) if !p.is_null() => {
+                    SafeFmtArg::Bytes(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
+                }
+                FormatArg::Str(_) => SafeFmtArg::Bytes(b"(null)"),
+                FormatArg::Unsigned(n) => SafeFmtArg::Unsigned(n),
+            })
+            .collect();
+        let formatted = format_c_bytes(fmt_bytes, &safe_args);
+        crate::upcalls::reovim_upcall_l0_semsg_bytes(formatted.as_ptr(), formatted.len());
     }
 }
 
 pub(crate) unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
     // SAFETY: Caller guarantees NUL-terminated format and string arguments.
     unsafe {
-        match *args {
-            [FormatArg::Str(s1)] => crate::upcalls::reovim_upcall_l3_smsg_s(fmt, s1),
-            [FormatArg::Str(s1), FormatArg::Str(s2)] => {
-                crate::upcalls::reovim_upcall_l3_smsg_ss(fmt, s1, s2)
-            }
-            [FormatArg::Str(s1), FormatArg::Str(s2), FormatArg::Str(s3)] => {
-                crate::upcalls::reovim_upcall_l3_smsg_sss(fmt, s1, s2, s3)
-            }
-            [FormatArg::Str(s1), FormatArg::Unsigned(n)] => {
-                crate::upcalls::reovim_upcall_l3_smsg_su(fmt, s1, n)
-            }
-            [FormatArg::Unsigned(n), FormatArg::Str(s1)] => {
-                crate::upcalls::reovim_upcall_l3_smsg_us(fmt, n, s1)
-            }
-            [
-                FormatArg::Str(s1),
-                FormatArg::Unsigned(n),
-                FormatArg::Str(s2),
-            ] => crate::upcalls::reovim_upcall_l3_smsg_sus(fmt, s1, n, s2),
-            _ => {}
-        }
+        let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
+        let safe_args: Vec<SafeFmtArg<'_>> = args
+            .iter()
+            .map(|a| match *a {
+                FormatArg::Str(p) if !p.is_null() => {
+                    SafeFmtArg::Bytes(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
+                }
+                FormatArg::Str(_) => SafeFmtArg::Bytes(b"(null)"),
+                FormatArg::Unsigned(n) => SafeFmtArg::Unsigned(n),
+            })
+            .collect();
+        let formatted = format_c_bytes(fmt_bytes, &safe_args);
+        crate::upcalls::reovim_upcall_l3_smsg_bytes(formatted.as_ptr(), formatted.len());
     }
 }
 

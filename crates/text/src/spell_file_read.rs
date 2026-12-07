@@ -8,8 +8,7 @@ use crate::{
         reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_emsg as emsg,
         reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-        reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr, reovim_upcall_l3_semsg_ss as semsg_ss,
-        reovim_upcall_l3_semsg_str as semsg_str,
+        reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
         reovim_upcall_l3_spell_file_reading as reovim_spell_file_reading,
         reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
         reovim_upcall_rt_estack_push as estack_push,
@@ -959,10 +958,12 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                 return false;
             }
             OTHER => {
-                semsg_ss(
+                crate::spell_affix::semsg_fmt(
                     c"E5042: Failed to read spell file %s: %s".as_ptr().cast(),
-                    name,
-                    strerror(r.error),
+                    &[
+                        crate::spell_affix::FormatArg::Str(name),
+                        crate::spell_affix::FormatArg::Str(strerror(r.error)),
+                    ],
                 );
                 return false;
             }
@@ -1108,7 +1109,10 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
         let mut stack = false;
         let ok = if fd.is_null() {
             if !silent {
-                semsg_str(c"E484: Can't open file %s".as_ptr().cast(), name);
+                crate::spell_affix::semsg_fmt(
+                    c"E484: Can't open file %s".as_ptr().cast(),
+                    &[crate::spell_affix::FormatArg::Str(name)],
+                );
             } else if *p_verbose_ptr() > 2 {
                 reovim_spell_file_reading(true, name);
             }

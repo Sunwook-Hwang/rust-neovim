@@ -20,7 +20,6 @@ use crate::spell_write::{self as write, OFF_SI_ADD, OFF_SI_MEMTOT, OFF_SI_SUGTIM
 use crate::upcalls::{
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
-    reovim_upcall_l3_semsg_str as semsg_str, reovim_upcall_l3_semsg_u as semsg_u,
     reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
     reovim_upcall_l3_spell_builder_conv_none as reovim_spell_builder_conv_none,
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
@@ -124,9 +123,9 @@ pub unsafe fn build(
                     .cast(),
             );
         } else if incount > MAXREGIONS as i32 {
-            semsg_u(
+            crate::spell_affix::semsg_fmt(
                 c"E754: Only up to %d regions supported".as_ptr().cast(),
-                MAXREGIONS as u64,
+                &[crate::spell_affix::FormatArg::Unsigned(MAXREGIONS as u64)],
             );
         } else {
             let incount = incount as usize;
@@ -136,7 +135,10 @@ pub unsafe fn build(
                 return;
             }
             if os_isdir(wf) {
-                semsg_str(c"E17: \"%s\" is a directory".as_ptr().cast(), wf);
+                crate::spell_affix::semsg_fmt(
+                    c"E17: \"%s\" is a directory".as_ptr().cast(),
+                    &[crate::spell_affix::FormatArg::Str(wf)],
+                );
                 return;
             }
 
@@ -149,9 +151,9 @@ pub unsafe fn build(
                     let input = arg(first_in + i);
                     let len = input.len();
                     if strlen(path_tail(input.as_ptr())) < 5 || input[len - 3] != b'_' {
-                        semsg_str(
+                        crate::spell_affix::semsg_fmt(
                             c"E755: Invalid region in %s".as_ptr().cast(),
-                            input.as_ptr(),
+                            &[crate::spell_affix::FormatArg::Str(input.as_ptr())],
                         );
                         return;
                     }
