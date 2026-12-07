@@ -209,20 +209,12 @@ pub unsafe extern "C-unwind" fn ex_version(eap: *mut c_void) {
     }
 }
 
-pub unsafe extern "C-unwind" fn list_in_columns(
-    items: *const *const u8,
-    size: c_int,
-    current: c_int,
-) {
-    unsafe {
-        display::reovim_list_in_columns(items, size, current);
-    }
-}
+pub use display::reovim_list_in_columns as list_in_columns;
 
 pub unsafe extern "C-unwind" fn list_lua_version() {
     unsafe {
         let version = lua_version();
-        display::reovim_list_lua_version(version.as_ptr().cast());
+        crate::message::reovim_msg_puts(version.as_ptr().cast());
     }
 }
 
@@ -266,13 +258,13 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
         let fname = *buf.cast::<u8>().add(BUF_FNAME_OFFSET).cast::<*const u8>();
         let buf_handle = *buf.cast::<u8>().add(BUF_HANDLE_OFFSET).cast::<i32>();
         let win_handle = *win.cast::<u8>().add(WIN_HANDLE_OFFSET).cast::<i32>();
-        display::reovim_may_show_intro(
-            buf,
+        display::should_show_intro(
+            crate::storage::buffer::is_empty(buf),
             !fname.is_null(),
             buf_handle,
             win_handle == LOWEST_WIN_ID,
-            win,
-            p_shm,
+            crate::value::window::one_window_native(win, ptr::null_mut()),
+            core::ffi::CStr::from_ptr(p_shm).to_bytes(),
             SHM_INTRO,
         )
     }
@@ -307,6 +299,8 @@ pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_intro(_eap: *mut c_void) {
     unsafe {
-        display::reovim_ex_intro();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_clear();
+        intro_message(true);
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();
     }
 }

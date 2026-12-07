@@ -5,21 +5,17 @@ use crate::{
         msg_putchar, reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
     },
     os_shell::utfc_ptr2len,
-    storage::buffer::is_empty as buf_is_empty,
     text::vim_strsize,
     upcalls_l4_display::{
         reovim_upcall_l4d_hg_syn_id2attr as syn_id2attr,
         reovim_upcall_l4d_hg_syn_name2id as syn_name2id,
     },
-    upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
     upcalls_l6_grid::{
         reovim_upcall_l6g_grid_line_flush as grid_line_flush,
         reovim_upcall_l6g_grid_line_puts as grid_line_puts,
     },
-    upcalls_l6_screen::reovim_upcall_l6s_clear as screenclear,
     upcalls_l6_ui::reovim_upcall_l6u_has as ui_has,
     utf8::reovim_utf_ptr2char as utf_ptr2char,
-    value::window::one_window_native as one_window,
 };
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
@@ -222,44 +218,22 @@ pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
     }
 }
 
-/// # Safety
-/// `version` is a NUL-terminated string that outlives the call.
-pub unsafe extern "C-unwind" fn reovim_list_lua_version(version: *const u8) {
-    // SAFETY: the caller passes a live NUL-terminated string.
-    unsafe {
-        msg_puts(version);
-    }
-}
-
-/// # Safety
-/// Window and buffer are live editor objects and shortmess is a terminated option.
-pub unsafe extern "C" fn reovim_may_show_intro(
-    buf: *mut c_void,
+/// Pure Safe Rust predicate for whether the startup intro screen should be shown.
+pub fn should_show_intro(
+    buf_empty: bool,
     named: bool,
     buf_number: i32,
     first_win_id: bool,
-    win: *mut c_void,
-    shortmess: *const c_char,
+    single_window: bool,
+    shortmess: &[u8],
     intro_flag: u8,
 ) -> bool {
-    unsafe {
-        buf_is_empty(buf)
-            && !named
-            && buf_number == 1
-            && first_win_id
-            && one_window(win, ptr::null_mut())
-            && !CStr::from_ptr(shortmess).to_bytes().contains(&intro_flag)
-    }
-}
-
-/// # Safety
-/// The screen and editor input subsystem are initialized.
-pub unsafe extern "C-unwind" fn reovim_ex_intro() {
-    unsafe {
-        screenclear();
-        intro_message(true);
-        plain_vgetc();
-    }
+    buf_empty
+        && !named
+        && buf_number == 1
+        && first_win_id
+        && single_window
+        && !shortmess.contains(&intro_flag)
 }
 
 #[repr(C)]
@@ -381,5 +355,37 @@ pub unsafe extern "C" fn reovim_do_intro_line(
             p = p.add(len as usize);
         }
         grid_line_flush();
+    }
+}
+
+#[cfg(test)]
+mod intro_tests {
+    use super::should_show_intro;
+
+    #[test]
+    fn should_show_intro_checks_all_conditions() {
+        assert!(should_show_intro(
+            true,
+            false,
+            1,
+            true,
+            true,
+            b"filnxtToOF",
+            b'I'
+        ));
+        assert!(!should_show_intro(
+            true,
+            false,
+            1,
+            true,
+            true,
+            b"filnxtToOFI",
+            b'I'
+        ));
+        assert!(!should_show_intro(false, false, 1, true, true, b"", b'I'));
+        assert!(!should_show_intro(true, true, 1, true, true, b"", b'I'));
+        assert!(!should_show_intro(true, false, 2, true, true, b"", b'I'));
+        assert!(!should_show_intro(true, false, 1, false, true, b"", b'I'));
+        assert!(!should_show_intro(true, false, 1, true, false, b"", b'I'));
     }
 }
