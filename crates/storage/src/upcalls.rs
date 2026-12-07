@@ -248,7 +248,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_fold_open_cursor();
     pub fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_undo_os_setperm(name: *const u8, perm: i32) -> i32;
-    pub fn reovim_upcall_l2_undo_os_fsync(fd: i32) -> i32;
     pub fn reovim_upcall_l2_undo_os_time() -> u64;
     pub fn reovim_upcall_l2_undo_os_localtime_r(t: *const i64, tm: *mut c_void) -> *mut c_void;
     pub fn reovim_upcall_l2_undo_messaging() -> bool;
@@ -257,8 +256,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8);
     pub fn reovim_upcall_l2_undo_msg_putchar(c: i32);
     pub fn reovim_upcall_l2_undo_msg_puts(text: *const u8);
-    pub fn reovim_upcall_l2_undo_verbose_enter();
-    pub fn reovim_upcall_l2_undo_verbose_leave();
+    pub fn reovim_upcall_l3_verbose_enter();
+    pub fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l2_undo_native_error(id: i32);
     pub fn reovim_upcall_l2_undo_native_corruption(tag: *const u8, name: *const u8);
     pub fn reovim_upcall_l2_undo_native_replay_message(kind: i32);
@@ -405,11 +404,4 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_open_lisp_indent();
     pub fn reovim_upcall_l2_chg_mb_adjust_cursor();
     pub fn reovim_upcall_l2_chg_mb_prevptr(base: *mut u8, p: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l2_chg_utf_composinglike(
-        p1: *const u8,
-        p2: *const u8,
-        state: *mut i32,
-    ) -> bool;
-    pub fn reovim_upcall_l2_chg_utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub fn reovim_upcall_l2_chg_utfc_ptr2len(p: *const u8) -> i32;
 }

@@ -34,7 +34,6 @@ use crate::message::{
 };
 pub(super) use crate::message::{
     reovim_messaging as messaging, reovim_msg_end as msg_end, reovim_msg_putchar as msg_putchar,
-    reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
 };
 pub use crate::message::{
     reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
@@ -50,7 +49,7 @@ use crate::filesystem::attributes::{
 #[cfg(unix)]
 use crate::filesystem::operations::reovim_os_fchown as os_fchown;
 pub(super) use crate::filesystem::operations::{
-    os_fsync, os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_setperm as os_setperm,
+    os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_setperm as os_setperm,
 };
 #[cfg(unix)]
 use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
@@ -843,12 +842,6 @@ mod l2_upcall_exports {
         unsafe { os_setperm(name, perm) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_os_fsync")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_fsync(fd: i32) -> i32 {
-        // SAFETY: Caller passes valid open fd.
-        unsafe { os_fsync(fd) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_os_time")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_time() -> u64 {
         // SAFETY: Delegates to `os_time`.
@@ -898,18 +891,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_puts(text: *const u8) {
         // SAFETY: Caller passes valid NUL-terminated text.
         unsafe { msg_puts(text) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_verbose_enter")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_verbose_enter() {
-        // SAFETY: Delegates to `verbose_enter`.
-        unsafe { verbose_enter() }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_verbose_leave")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_verbose_leave() {
-        // SAFETY: Delegates to `verbose_leave`.
-        unsafe { verbose_leave() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_error")]

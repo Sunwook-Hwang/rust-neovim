@@ -32,7 +32,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(a: V) -> B;
     pub fn reovim_upcall_l5i_nm_do_nv_ident(a: N, b: N);
     pub fn reovim_upcall_l5i_nm_cursor_line_len() -> N;
-    pub fn reovim_upcall_l5i_nm_cursor_line_ptr() -> *mut u8;
     pub fn reovim_upcall_l5i_buf_beep_flush();
     pub fn reovim_upcall_l5i_buf_stuff_empty() -> B;
     pub fn reovim_upcall_l5i_buf_save_redobuff(a: V);

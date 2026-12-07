@@ -27,8 +27,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_ui_active as active,
     reovim_upcall_l2_chg_ui_ext_messages as external_messages,
     reovim_upcall_l2_chg_update_changes as update_changes,
-    reovim_upcall_l2_chg_utf_head_off as utf_head_off,
-    reovim_upcall_l2_chg_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l2_chg_wait_return as wait_return,
     reovim_upcall_l2_chg_window_redraw_line as window_redraw_line,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
@@ -42,6 +40,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l3_check_linecomment as check_linecomment,
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
+    reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l4d_diff_internal as diff_internal,
     reovim_upcall_l4d_diff_lnum_win as diff_lnum_win,
     reovim_upcall_l4d_diff_update_line as diff_update_line,
@@ -139,7 +138,7 @@ pub(super) unsafe extern "C" fn utf_composinglike(
     state: *mut i32,
 ) -> bool {
     // SAFETY: Caller passes valid UTF-8 byte pointers and mutable state per `utf_composinglike` ABI.
-    unsafe { reovim_upcall_l2_chg_utf_composinglike(p1, p2, state) }
+    unsafe { reovim_base::upcalls::reovim_upcall_l0_utf_composinglike(p1, p2, state) }
 }
 
 pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {

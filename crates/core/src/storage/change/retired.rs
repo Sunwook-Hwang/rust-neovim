@@ -31,9 +31,7 @@ pub(super) use crate::upcalls_l4_display::{
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
-pub(super) use crate::value::mbyte::retired::{
-    mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utfc_ptr2len,
-};
+pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, mb_prevptr};
 
 // Values of the C enums/macros the ported callbacks used.
 pub(super) const EVENT_FILECHANGEDRO: i32 = 51;
@@ -390,31 +388,6 @@ mod l2_upcall_exports {
     ) -> *mut u8 {
         // SAFETY: L2 upcall forwarding valid `base <= p` UTF-8 line pointers.
         unsafe { mb_prevptr(base, p) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_utf_composinglike")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_utf_composinglike(
-        p1: *const u8,
-        p2: *const u8,
-        state: *mut i32,
-    ) -> bool {
-        // SAFETY: L2 upcall forwarding valid UTF-8 pointers and grapheme state pointer.
-        unsafe { utf_composinglike(p1, p2, state) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_utf_head_off")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_utf_head_off(
-        base: *const u8,
-        p: *const u8,
-    ) -> i32 {
-        // SAFETY: L2 upcall forwarding valid `base <= p` UTF-8 line pointers.
-        unsafe { utf_head_off(base, p) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_utfc_ptr2len")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_utfc_ptr2len(p: *const u8) -> i32 {
-        // SAFETY: L2 upcall forwarding valid NUL-terminated UTF-8 pointer.
-        unsafe { utfc_ptr2len(p) }
     }
 }
 

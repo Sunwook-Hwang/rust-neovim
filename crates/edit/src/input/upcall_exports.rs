@@ -75,7 +75,6 @@ e!(reovim_upcall_l5i_nm_add_to_showcmd, (a: N) -> B, nm::showcmd::reovim_add_to_
 e!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: V) -> B, nm::state::reovim_check_text_or_curbuf_locked(a));
 e!(reovim_upcall_l5i_nm_do_nv_ident, (a: N, b: N), nm::ident::reovim_do_nv_ident(a, b));
 e!(reovim_upcall_l5i_nm_cursor_line_len, () -> N, nmr::get_cursor_line_len());
-e!(reovim_upcall_l5i_nm_cursor_line_ptr, () -> *mut u8, nmr::get_cursor_line_ptr().cast());
 e!(reovim_upcall_l5i_buf_beep_flush, (), ibr::beep_flush());
 e!(reovim_upcall_l5i_buf_stuff_empty, () -> B, ibr::stuff_empty());
 e!(reovim_upcall_l5i_buf_save_redobuff, (a: V), ibr::saveRedobuff(a.cast()));

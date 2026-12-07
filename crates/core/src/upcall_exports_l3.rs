@@ -1124,7 +1124,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_cursor_line(
         if !len_out.is_null() {
             *len_out = (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() as usize;
         }
-        (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>()
+        (crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr)().cast::<u8>()
     }
 }
 

@@ -12,8 +12,8 @@ use crate::{
         reovim_upcall_l4e_cmd_source_getter, reovim_upcall_l4e_do_cmdline as do_cmdline,
     },
     upcalls_l4_eval::{
-        reovim_upcall_l4e_x_restore_funccal as restore_funccal,
-        reovim_upcall_l4e_x_save_funccal as save_funccal,
+        reovim_upcall_l4e_e_restore_funccal as restore_funccal,
+        reovim_upcall_l4e_e_save_funccal as save_funccal,
     },
     value::{
         expr_types::SavedCall,
@@ -325,7 +325,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
             crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&mut wait);
         }
         let mut call = MaybeUninit::<SavedCall>::uninit();
-        save_funccal(call.as_mut_ptr());
+        save_funccal(call.as_mut_ptr().cast());
         let saved_context = *crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>();

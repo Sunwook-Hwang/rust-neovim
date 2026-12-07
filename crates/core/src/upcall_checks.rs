@@ -1008,10 +1008,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_is_file;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_expr::upcall_exports::reovim_upcall_l3_regex_is_file;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const c_void) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_regex_word_text;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const c_void) -> bool =
-        reovim_expr::upcall_exports::reovim_upcall_l3_regex_word_text;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =

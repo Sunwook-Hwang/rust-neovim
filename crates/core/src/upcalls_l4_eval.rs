@@ -5,10 +5,9 @@ use crate::value::abi_types::{
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
-type List = crate::value::List;
 type HashTable = crate::hashtab::HashTable;
 use crate::value::abi_types::ExCommand;
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial, SavedCall};
+use crate::value::expr_types::{Call, EvalArg, FuncExec, Partial};
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -460,10 +459,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_do_return(cmd: V, reanimate: B, is_cmd: B, value: V) -> B;
     pub fn reovim_upcall_l4e_x_get_return_cmd(value: V) -> *mut u8;
     pub fn reovim_upcall_l4e_x_get_user_func_name(ctx: V, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_save_funccal(entry: *mut SavedCall);
-    pub fn reovim_upcall_l4e_x_restore_funccal();
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
-    pub fn reovim_upcall_l4e_x_set_vim_var_list(idx: N, list: *mut List);
     pub fn reovim_upcall_l4e_x_get_user_var_name(expand: CV, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4e_x_del_menutrans_vars();
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
@@ -607,10 +603,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_do_return(V, B, B, V) -> B;
         reovim_upcall_l4e_x_get_return_cmd(V) -> *mut u8;
         reovim_upcall_l4e_x_get_user_func_name(V, N) -> *mut u8;
-        reovim_upcall_l4e_x_save_funccal(*mut SavedCall);
-        reovim_upcall_l4e_x_restore_funccal();
         reovim_upcall_l4e_x_set_vim_var_char(N);
-        reovim_upcall_l4e_x_set_vim_var_list(N, *mut List);
         reovim_upcall_l4e_x_get_user_var_name(CV, N) -> *mut u8;
         reovim_upcall_l4e_x_del_menutrans_vars();
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
@@ -691,7 +684,6 @@ mod link_test_stubs_split {
     crate::upcall_link_test_stubs! {
         reovim_upcall_l3_regex_is_ident(N) -> B;
         reovim_upcall_l3_regex_is_file(N) -> B;
-        reovim_upcall_l3_regex_word_text(*const u8, *const c_void) -> B;
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
         reovim_upcall_l4e_estack_push(N, *mut u8, N) -> V;

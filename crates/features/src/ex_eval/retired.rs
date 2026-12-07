@@ -172,7 +172,7 @@ unsafe extern "C-unwind" fn reovim_exception_set_string(
 
 unsafe extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
     unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_list(VV_STACKTRACE, list.cast())
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(VV_STACKTRACE, list.cast())
     }
 }
 

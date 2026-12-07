@@ -73,7 +73,7 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_message_arg as message_arg;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_sub_error as reovim_regex_sub_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_word_text as word_text;
+pub(crate) use crate::upcalls::reovim_upcall_l4e_t_vim_iswordp_buf as word_text;
 pub(crate) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as poll_breakcheck;
 pub(crate) use allocation::reovim_xcalloc as calloc;
 pub use allocation::reovim_xfree as free;

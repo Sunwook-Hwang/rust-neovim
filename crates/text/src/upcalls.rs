@@ -227,7 +227,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_regex_iemsg(msg: *const u8);
     pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
-    pub fn reovim_upcall_l3_regex_word_text(p: *const u8, buf: *const c_void) -> bool;
+    pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
     pub fn reovim_upcall_l3_regex_mark_position(
         buf: *mut c_void,
         win: *mut c_void,

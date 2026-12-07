@@ -59,14 +59,7 @@ e!(reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eur::entry_get_curr
 e!(reovim_upcall_l4e_x_do_return, (cmd: V, reanimate: B, is_cmd: B, value: V) -> B, eur::entry_do_return(cmd, reanimate, is_cmd, value));
 e!(reovim_upcall_l4e_x_get_return_cmd, (value: V) -> *mut u8, eur::entry_get_return_cmd(value));
 e!(reovim_upcall_l4e_x_get_user_func_name, (ctx: V, idx: N) -> *mut u8, eur::entry_get_user_func_name(ctx, idx));
-e!(reovim_upcall_l4e_x_save_funccal, (entry: *mut SavedCall), eu::direct::save_funccal(entry));
-e!(
-    reovim_upcall_l4e_x_restore_funccal,
-    (),
-    eu::direct::restore_funccal()
-);
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evr::entry_set_vim_var_char(c));
-e!(reovim_upcall_l4e_x_set_vim_var_list, (idx: N, list: *mut List), evr::entry_set_vim_var_list(idx, list));
 e!(reovim_upcall_l4e_x_get_user_var_name, (expand: CV, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
 e!(
     reovim_upcall_l4e_x_del_menutrans_vars,
@@ -396,17 +389,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_is_file(c: i32) -> bool {
         }
         (*crate::value::expression::text::chartab().add(c as usize) & 0x40) != 0
     }
-}
-
-/// # Safety
-/// Forwards `reovim_vim_iswordp_buf` for `reovim-text::regex_engine`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_word_text")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_word_text(
-    p: *const u8,
-    buf: *const c_void,
-) -> bool {
-    // SAFETY: caller guarantees valid UTF-8 pointer `p` and live `buf`.
-    unsafe { crate::value::expression::text::reovim_vim_iswordp_buf(p, buf.cast_mut()) }
 }
 
 /// # Safety

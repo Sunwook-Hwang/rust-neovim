@@ -34,7 +34,6 @@ c!(reovim_upcall_l5i_nm_add_to_showcmd, (N) -> B);
 c!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (V) -> B);
 c!(reovim_upcall_l5i_nm_do_nv_ident, (N, N));
 c!(reovim_upcall_l5i_nm_cursor_line_len, () -> N);
-c!(reovim_upcall_l5i_nm_cursor_line_ptr, () -> *mut u8);
 c!(reovim_upcall_l5i_buf_beep_flush, ());
 c!(reovim_upcall_l5i_buf_stuff_empty, () -> B);
 c!(reovim_upcall_l5i_buf_save_redobuff, (V));
