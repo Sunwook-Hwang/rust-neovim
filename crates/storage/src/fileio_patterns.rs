@@ -1,7 +1,7 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
-    reovim_upcall_l2_pat_regcomp, reovim_upcall_l2_pat_regexec_file, reovim_upcall_l2_pat_regfree,
-    reovim_upcall_l3_emsg, reovim_upcall_l4e_t_chartab,
+    reovim_upcall_l2_pat_regexec_file, reovim_upcall_l2_pat_regfree, reovim_upcall_l3_emsg,
+    reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
@@ -195,7 +195,7 @@ pub unsafe fn matches(
     // SAFETY: Caller passes valid pattern/prog and NUL-terminated path pointers.
     unsafe {
         let p = if prog.is_null() {
-            reovim_upcall_l2_pat_regcomp(pat, 1)
+            reovim_upcall_l3_vim_regcomp(pat, 1)
         } else {
             *prog
         };
@@ -279,7 +279,7 @@ pub unsafe fn matches_list(
                 let hit = if entry.failed {
                     matches(pat, ptr::null_mut(), full, short, tail, dirs)
                 } else {
-                    let prog = reovim_upcall_l2_pat_regcomp(pat, 1);
+                    let prog = reovim_upcall_l3_vim_regcomp(pat, 1);
                     if prog.is_null() {
                         entry.failed = true;
                         entry.pending = start;

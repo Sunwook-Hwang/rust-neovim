@@ -43,7 +43,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         if regex_pattern.is_null() {
             return;
         }
-        let prog = crate::upcalls::reovim_upcall_l2_pat_regcomp(regex_pattern, 3);
+        let prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(regex_pattern, 3);
         reovim_xfree(regex_pattern.cast());
         if prog.is_null() {
             return;

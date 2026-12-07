@@ -125,7 +125,7 @@ unsafe extern "C-unwind" {
         force_ff: *mut i32,
         force_enc_ptr: *mut *mut u8,
     );
-    pub fn reovim_upcall_l2_pat_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
+    pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
     pub fn reovim_upcall_l2_pat_regexec_file(prog: *mut c_void, line: *mut u8) -> bool;
     pub fn reovim_upcall_l2_pat_regfree(prog: *mut c_void);
     // PR A4k (`paths` core 9 modules)
@@ -210,9 +210,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_redraw_later(wp: *mut c_void, kind: i32);
     pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
     pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
-    pub fn reovim_upcall_l2_undo_curwin_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l2_undo_firstwin_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l2_undo_firstbuf_ptr() -> *mut *mut c_void;
+    pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
+    pub fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void;
+    pub fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
@@ -232,7 +232,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_changed(buf: *mut c_void);
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
     pub fn reovim_upcall_l2_undo_update_unload(buf: *mut c_void, reload: bool);
-    pub fn reovim_upcall_l2_undo_extmark_splice_cols(
+    pub fn reovim_upcall_l4d_em_splice_cols(
         buf: *mut c_void,
         start_row: i32,
         start_col: i32,
@@ -245,16 +245,16 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_concat_fnames(f1: *const u8, f2: *const u8, sep: bool) -> *mut u8;
     pub fn reovim_upcall_l2_undo_block_autocmds();
     pub fn reovim_upcall_l2_undo_unblock_autocmds();
-    pub fn reovim_upcall_l2_undo_fold_open_cursor();
+    pub fn reovim_upcall_feat_fold_open_cursor();
     pub fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_undo_os_setperm(name: *const u8, perm: i32) -> i32;
-    pub fn reovim_upcall_l2_undo_os_time() -> u64;
+    pub fn reovim_upcall_l3_os_time() -> u64;
     pub fn reovim_upcall_l2_undo_os_localtime_r(t: *const i64, tm: *mut c_void) -> *mut c_void;
     pub fn reovim_upcall_l2_undo_messaging() -> bool;
     pub fn reovim_upcall_l2_undo_msg_start();
     pub fn reovim_upcall_l2_undo_msg_end() -> bool;
     pub fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8);
-    pub fn reovim_upcall_l2_undo_msg_putchar(c: i32);
+    pub fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub fn reovim_upcall_l2_undo_msg_puts(text: *const u8);
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
@@ -364,7 +364,7 @@ unsafe extern "C-unwind" {
         removed: i64,
     );
     pub fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
-    pub fn reovim_upcall_l2_chg_extmark_adjust(
+    pub fn reovim_upcall_l4d_em_adjust(
         buf: *mut c_void,
         line1: i32,
         line2: i32,
@@ -372,7 +372,7 @@ unsafe extern "C-unwind" {
         amount_after: i32,
         undo: i32,
     );
-    pub fn reovim_upcall_l2_chg_extmark_splice(
+    pub fn reovim_upcall_l4d_em_splice(
         buf: *mut c_void,
         start_row: i32,
         start_col: i32,
@@ -384,8 +384,8 @@ unsafe extern "C-unwind" {
         new_byte: isize,
         undo: i32,
     );
-    pub fn reovim_upcall_l2_chg_find_wl_entry(wp: *mut c_void, lnum: i32) -> i32;
-    pub fn reovim_upcall_l2_chg_fold_update(wp: *mut c_void, top: i32, bot: i32);
+    pub fn reovim_upcall_feat_fold_find_wl_entry(wp: *mut c_void, lnum: i32) -> i32;
+    pub fn reovim_upcall_feat_fold_update(wp: *mut c_void, top: i32, bot: i32);
     pub fn reovim_upcall_l2_chg_has_folding(wp: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_chg_fold(
         wp: *mut c_void,
@@ -399,7 +399,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_invalid_count(count: i32);
     pub fn reovim_upcall_l2_chg_readonly_event(buf: *mut c_void);
     pub fn reovim_upcall_l2_chg_readonly_warning();
-    pub fn reovim_upcall_l2_chg_ui_active() -> bool;
+    pub fn reovim_upcall_l6u_active() -> usize;
     pub fn reovim_upcall_l2_chg_ui_ext_messages() -> bool;
     pub fn reovim_upcall_l2_chg_open_lisp_indent();
     pub fn reovim_upcall_l2_chg_mb_adjust_cursor();

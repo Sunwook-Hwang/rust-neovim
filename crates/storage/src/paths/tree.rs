@@ -248,7 +248,7 @@ impl Expansion {
                 }
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
                 (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) += silent;
-                let p = crate::upcalls::reovim_upcall_l2_pat_regcomp(
+                let p = crate::upcalls::reovim_upcall_l3_vim_regcomp(
                     pat,
                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 );
@@ -304,7 +304,7 @@ impl Expansion {
                                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
                                 (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) +=
                                     silent;
-                                prog = crate::upcalls::reovim_upcall_l2_pat_regcomp(
+                                prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
                                     pat,
                                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                                 );

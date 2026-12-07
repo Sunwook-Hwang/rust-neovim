@@ -32,9 +32,7 @@ use crate::message::{
     reovim_internal_error as internal_error, reovim_msg as msg, reovim_msg_puts_hl as msg_puts_hl,
     reovim_verb_msg as verb_msg,
 };
-pub(super) use crate::message::{
-    reovim_messaging as messaging, reovim_msg_end as msg_end, reovim_msg_putchar as msg_putchar,
-};
+pub(super) use crate::message::{reovim_messaging as messaging, reovim_msg_end as msg_end};
 pub use crate::message::{
     reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts as msg_puts,
     reovim_msg_start as msg_start,
@@ -54,12 +52,11 @@ pub(super) use crate::filesystem::operations::{
 #[cfg(unix)]
 use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
 pub(super) use crate::filesystem::reovim_os_getperm as os_getperm;
-pub(super) use crate::os_time::{entry_os_localtime_r as os_localtime_r, entry_os_time as os_time};
+pub(super) use crate::os_time::entry_os_localtime_r as os_localtime_r;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::storage::change::retired::{change_warning, changed};
 #[cfg(unix)]
 use crate::storage::memline::native::resolve_symlink;
-pub(super) use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as foldOpenCursor;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_undo;
 
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.
@@ -656,21 +653,6 @@ mod l2_upcall_exports {
         }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_curwin_ptr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_curwin_ptr() -> *mut *mut c_void {
-        crate::startup::globals_retired::curwin.get().cast()
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_firstwin_ptr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_firstwin_ptr() -> *mut *mut c_void {
-        crate::startup::globals_retired::firstwin.get().cast()
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_firstbuf_ptr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_firstbuf_ptr() -> *mut *mut c_void {
-        crate::startup::globals_retired::firstbuf.get().cast()
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_buffer_empty")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool {
         // SAFETY: Caller passes valid buffer pointer.
@@ -770,23 +752,6 @@ mod l2_upcall_exports {
         }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_extmark_splice_cols")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_extmark_splice_cols(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_col: i32,
-        new_col: i32,
-        undo: i32,
-    ) {
-        // SAFETY: Caller passes valid buffer pointer and coordinates.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
-                buf, start_row, start_col, old_col, new_col, undo,
-            );
-        }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_virtual_active")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_virtual_active(wp: *mut c_void) -> bool {
         // SAFETY: Caller passes valid window pointer.
@@ -821,12 +786,6 @@ mod l2_upcall_exports {
         unsafe { unblock_autocmds() }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_fold_open_cursor")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_fold_open_cursor() {
-        // SAFETY: Delegates to `foldOpenCursor`.
-        unsafe { foldOpenCursor() }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_os_getperm")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32 {
         // SAFETY: Caller passes valid NUL-terminated path.
@@ -840,12 +799,6 @@ mod l2_upcall_exports {
     ) -> i32 {
         // SAFETY: Caller passes valid NUL-terminated path.
         unsafe { os_setperm(name, perm) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_os_time")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_time() -> u64 {
-        // SAFETY: Delegates to `os_time`.
-        unsafe { os_time() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_os_localtime_r")]
@@ -879,12 +832,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8) {
         // SAFETY: Caller passes valid NUL-terminated kind string.
         unsafe { msg_ext_set_kind(kind) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_putchar")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_putchar(c: i32) {
-        // SAFETY: Delegates to `msg_putchar`.
-        unsafe { msg_putchar(c) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_msg_puts")]

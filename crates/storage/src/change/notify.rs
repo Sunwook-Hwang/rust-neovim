@@ -28,7 +28,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             retired::msg_end();
             if reovim_base::editor_globals::msg_silent() == 0
                 && !reovim_base::editor_globals::silent_mode()
-                && retired::active()
+                && retired::active() != 0
             {
                 retired::msg_delay(1002, true);
             }

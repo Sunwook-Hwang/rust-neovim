@@ -768,7 +768,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line() {
             current_buf().read(buf::U_LINE_PTR),
             true,
         );
-        crate::upcalls::reovim_upcall_l2_undo_extmark_splice_cols(
+        crate::upcalls::reovim_upcall_l4d_em_splice_cols(
             current(),
             current_buf().read(buf::U_LINE_LNUM) - 1,
             0,

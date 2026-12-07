@@ -383,16 +383,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_exarg_info(
     }
 }
 
-/// Compiles a file pattern regex for `reovim-storage::fileio_patterns`.
-#[unsafe(export_name = "reovim_upcall_l2_pat_regcomp")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regcomp(
-    pat: *mut u8,
-    magic: i32,
-) -> *mut c_void {
-    // SAFETY: Caller passes valid NUL-terminated regex pattern.
-    unsafe { crate::upcalls_l3::reovim_upcall_l3_vim_regcomp(pat, magic).cast() }
-}
-
 /// Executes a compiled file pattern regex respecting `'fileignorecase'`.
 #[unsafe(export_name = "reovim_upcall_l2_pat_regexec_file")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regexec_file(

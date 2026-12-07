@@ -20,17 +20,11 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as ge
 pub(super) use crate::startup::globals_retired::curbuf;
 
 pub(super) use crate::upcalls_features::{
-    reovim_upcall_feat_fold_find_wl_entry as find_wl_entry,
     reovim_upcall_feat_fold_has_any_folding as hasAnyFolding,
     reovim_upcall_feat_fold_has_folding_win as hasFoldingWin,
-    reovim_upcall_feat_fold_update as foldUpdate,
-};
-pub(super) use crate::upcalls_l4_display::{
-    reovim_upcall_l4d_em_adjust as extmark_adjust, reovim_upcall_l4d_em_splice as extmark_splice,
 };
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, mb_prevptr};
 
 // Values of the C enums/macros the ported callbacks used.
@@ -100,10 +94,6 @@ pub(super) unsafe extern "C-unwind" fn readonly_warning() {
         msg_puts_hl(warning, HLF_W, true);
         set_vim_var_string(VV_WARNINGMSG, warning, -1);
     }
-}
-pub(super) unsafe extern "C" fn active() -> bool {
-    // SAFETY: Queries UI active state on the main thread.
-    unsafe { ui_active() != 0 }
 }
 pub(super) use crate::upcalls_l6_ui::ui_has_messages as external_messages;
 pub(super) unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
@@ -250,60 +240,6 @@ mod l2_upcall_exports {
         unsafe { crate::value::window::eval_retired::reovim_window_redraw_line(buf, lnum) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_chg_extmark_adjust")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_extmark_adjust(
-        buf: *mut c_void,
-        line1: i32,
-        line2: i32,
-        amount: i32,
-        amount_after: i32,
-        undo: i32,
-    ) {
-        // SAFETY: L2 upcall forwarding live `buf_T*` and line adjustment range to `extmark_adjust`.
-        unsafe { extmark_adjust(buf, line1, line2, amount, amount_after, undo) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_extmark_splice")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_extmark_splice(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_row: i32,
-        old_col: i32,
-        old_byte: isize,
-        new_row: i32,
-        new_col: i32,
-        new_byte: isize,
-        undo: i32,
-    ) {
-        // SAFETY: the caller passes a live buffer pointer, which extmark_splice requires; the rest are plain row/col/byte values.
-        unsafe {
-            extmark_splice(
-                buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte,
-                undo,
-            );
-        }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_find_wl_entry")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_find_wl_entry(
-        wp: *mut c_void,
-        lnum: i32,
-    ) -> i32 {
-        // SAFETY: L2 upcall forwarding live `win_T*` and line number to `find_wl_entry`.
-        unsafe { find_wl_entry(wp, lnum) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_fold_update")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_fold_update(
-        wp: *mut c_void,
-        top: i32,
-        bot: i32,
-    ) {
-        // SAFETY: L2 upcall forwarding live `win_T*` and line range to `foldUpdate`.
-        unsafe { foldUpdate(wp, top, bot) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_chg_has_folding")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_has_folding(wp: *mut c_void) -> bool {
         // SAFETY: L2 upcall forwarding live `win_T*` to `has_folding`.
@@ -355,12 +291,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
         // SAFETY: L2 upcall emitting W10 readonly warning on the main thread.
         unsafe { readonly_warning() }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_ui_active")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_ui_active() -> bool {
-        // SAFETY: L2 upcall querying UI active flag on the main thread.
-        unsafe { active() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_ui_ext_messages")]
