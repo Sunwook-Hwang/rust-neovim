@@ -778,9 +778,12 @@ macro_rules! builtins {
         }
     )*};
 }
+pub fn win_id2wp(id: i32) -> *mut c_void {
+    super::reovim_win_id2wp(id)
+}
+
 entry! {
     win_has_winnr => reovim_win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool;
-    win_id2wp => reovim_win_id2wp(id: i32) -> *mut c_void;
     win_id2wp_tp => reovim_win_id2wp_tp(id: i32, tpp: *mut *mut c_void) -> *mut c_void;
     win_findbuf => reovim_win_findbuf(args: *mut Value, list: *mut List) -> ();
     find_win_by_nr => reovim_find_win_by_nr(arg: *mut Value, tp: *mut c_void) -> *mut c_void;

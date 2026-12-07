@@ -86,16 +86,21 @@ fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
     is_current || (!hidden && focusable)
 }
 
+/// Pure Safe Rust lookup of the first window in `tp` (using `firstwin` when `tp == curtab`).
+#[inline]
+fn first_win_live<'a>(
+    tp: reovim_base::typed_refs::LiveTabpage<'a>,
+) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    if host::curtab_live() == Some(tp) {
+        host::firstwin_live()
+    } else {
+        tp.first_win()
+    }
+}
+
 unsafe fn first_win_ref(tp: TabpageRef) -> Option<WindowRef> {
     // SAFETY: Caller guarantees `tp` is a live `tabpage_T` on the main thread.
-    unsafe {
-        let ptr = if tp.as_ptr() == *host::current_tab() {
-            *host::first_win()
-        } else {
-            load(tp.as_ptr(), crate::value::window::TAB_FIRST)
-        };
-        WindowRef::from_raw(ptr)
-    }
+    unsafe { first_win_live(tp.as_live()).map(reovim_base::typed_refs::LiveWindow::raw) }
 }
 
 unsafe fn first(tp: *mut c_void) -> *mut c_void {
@@ -106,21 +111,26 @@ unsafe fn first(tp: *mut c_void) -> *mut c_void {
     unsafe { first_win_ref(tab).map_or(ptr::null_mut(), WindowRef::as_ptr) }
 }
 
+/// Pure Safe Rust check whether `wp` has a window number in `tp`.
+fn win_has_winnr_live(
+    wp: reovim_base::typed_refs::LiveWindow<'_>,
+    tp: reovim_base::typed_refs::LiveTabpage<'_>,
+) -> bool {
+    use reovim_base::typed_refs::win;
+    let current = if host::curtab_live() == Some(tp) {
+        host::curwin_live()
+    } else {
+        tp.current_win()
+    };
+    let is_current = Some(wp) == current;
+    let hidden = !is_current && wp.read(win::HIDE);
+    let focusable = !is_current && !hidden && wp.read(win::FOCUSABLE);
+    is_window_numbered(is_current, hidden, focusable)
+}
+
 unsafe fn win_has_winnr_ref(wp: WindowRef, tp: TabpageRef) -> bool {
     // SAFETY: Caller guarantees `wp` and `tp` are live `win_T`/`tabpage_T` on the main thread.
-    unsafe {
-        let current = if tp.as_ptr() == *host::current_tab() {
-            *host::current_win()
-        } else {
-            load(tp.as_ptr(), crate::value::window::TAB_CURRENT)
-        };
-        let is_current = wp.as_ptr() == current;
-        let hidden = !is_current && load::<bool>(wp.as_ptr(), crate::value::window::WIN_HIDE);
-        let focusable = !is_current
-            && !hidden
-            && load::<bool>(wp.as_ptr(), crate::value::window::WIN_FOCUSABLE);
-        is_window_numbered(is_current, hidden, focusable)
-    }
+    unsafe { win_has_winnr_live(wp.as_live(), tp.as_live()) }
 }
 
 unsafe fn win_has_winnr(wp: *mut c_void, tp: *mut c_void) -> bool {
@@ -135,77 +145,79 @@ unsafe fn win_getid(args: *mut Value) -> i32 {
     // SAFETY: Caller passes valid `typval_T` argument array on the main thread.
     unsafe {
         if (*args).kind == UNKNOWN {
-            return load(*host::current_win(), crate::value::window::WIN_HANDLE);
+            return host::curwin_live().map_or(0, |w| w.handle());
         }
         let mut n = number(args) as i32;
         if n <= 0 {
             return 0;
         }
-        let mut tp = *host::current_tab();
-        if (*args.add(1)).kind != UNKNOWN {
+        let tab = if (*args.add(1)).kind != UNKNOWN {
             let mut tabnr = number(args.add(1)) as i32;
-            tp = *host::first_tab();
-            while !tp.is_null() {
+            let mut tp = host::firsttab_live();
+            while let Some(cur) = tp {
                 tabnr -= 1;
                 if tabnr == 0 {
                     break;
                 }
-                tp = load(tp, crate::value::window::TAB_NEXT)
+                tp = cur.next();
             }
-            if tp.is_null() {
+            let Some(found) = tp else {
                 return -1;
-            }
-        }
-        let Some(tab) = TabpageRef::from_raw(tp) else {
-            return 0;
+            };
+            found
+        } else {
+            let Some(cur) = host::curtab_live() else {
+                return 0;
+            };
+            cur
         };
-        let mut cur = first_win_ref(tab);
+        let mut cur = first_win_live(tab);
         while let Some(win) = cur {
-            n -= i32::from(win_has_winnr_ref(win, tab));
+            n -= i32::from(win_has_winnr_live(win, tab));
             if n == 0 {
-                return load(win.as_ptr(), crate::value::window::WIN_HANDLE);
+                return win.handle();
             }
-            cur = WindowRef::from_raw(load(win.as_ptr(), crate::value::window::WIN_NEXT));
+            cur = win.next();
         }
         0
     }
 }
 export!(reovim_win_getid,win_getid,(args:*mut Value)->i32);
-unsafe fn win_id_to_refs(id: i32) -> Option<(WindowRef, TabpageRef)> {
-    // SAFETY: Walks live tabpage and window intrusive lists on the main thread.
-    unsafe {
-        let mut tab_cur = TabpageRef::from_raw(*host::first_tab());
-        while let Some(tab) = tab_cur {
-            let mut win_cur = first_win_ref(tab);
-            while let Some(win) = win_cur {
-                if load::<i32>(win.as_ptr(), crate::value::window::WIN_HANDLE) == id {
-                    return Some((win, tab));
-                }
-                win_cur = WindowRef::from_raw(load(win.as_ptr(), crate::value::window::WIN_NEXT));
+
+/// Pure Safe Rust lookup of `(WindowRef, TabpageRef)` by window handle `id`.
+fn win_id_to_refs(id: i32) -> Option<(WindowRef, TabpageRef)> {
+    let mut tab_cur = host::firsttab_live();
+    while let Some(tab) = tab_cur {
+        let mut win_cur = first_win_live(tab);
+        while let Some(win) = win_cur {
+            if win.handle() == id {
+                return Some((win.raw(), tab.raw()));
             }
-            tab_cur = TabpageRef::from_raw(load(tab.as_ptr(), crate::value::window::TAB_NEXT));
+            win_cur = win.next();
         }
-        None
+        tab_cur = tab.next();
     }
+    None
 }
 unsafe fn win_id2wp_tp(id: i32, tpp: *mut *mut c_void) -> *mut c_void {
-    // SAFETY: `tpp` is null or writable; `win_id_to_refs` walks live editor lists on the main thread.
-    unsafe {
-        let Some((win, tab)) = win_id_to_refs(id) else {
-            return ptr::null_mut();
-        };
-        if !tpp.is_null() {
+    let Some((win, tab)) = win_id_to_refs(id) else {
+        return ptr::null_mut();
+    };
+    if !tpp.is_null() {
+        // SAFETY: Caller guarantees non-null `tpp` is writable.
+        unsafe {
             *tpp = tab.as_ptr();
         }
-        win.as_ptr()
     }
+    win.as_ptr()
 }
 export!(reovim_win_id2wp_tp,win_id2wp_tp,(id:i32,tpp:*mut *mut c_void)->*mut c_void);
-unsafe fn win_id2wp(id: i32) -> *mut c_void {
-    // SAFETY: Walks live editor lists on the main thread.
-    unsafe { win_id_to_refs(id).map_or(ptr::null_mut(), |(win, _)| win.as_ptr()) }
+fn win_id2wp(id: i32) -> *mut c_void {
+    win_id_to_refs(id).map_or(ptr::null_mut(), |(win, _)| win.as_ptr())
 }
-export!(reovim_win_id2wp,win_id2wp,(id:i32)->*mut c_void);
+pub fn reovim_win_id2wp(id: i32) -> *mut c_void {
+    win_id2wp(id)
+}
 unsafe fn win_id2win(args: *mut Value) -> i32 {
     // SAFETY: Caller passes a valid `typval_T` argument on the main thread.
     unsafe {
