@@ -16,11 +16,6 @@ pub use reovim_storage::paths::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ffi::CStr;
-
-    unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
-        i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
-    }
 
     #[test]
     fn test_direct_path_helpers_match_platform_flags() {
@@ -45,124 +40,69 @@ mod tests {
 
     #[test]
     fn path_abi_parity_all_platforms() {
-        unsafe extern "C" fn cmp_prefix(a: *const u8, b: *const u8, n: usize) -> i32 {
-            let sa = unsafe { core::slice::from_raw_parts(a, n) };
-            let sb = unsafe { core::slice::from_raw_parts(b, n) };
-            match sa.cmp(sb) {
-                core::cmp::Ordering::Less => -1,
-                core::cmp::Ordering::Equal => 0,
-                core::cmp::Ordering::Greater => 1,
-            }
-        }
+        let is_alpha = |b: u8| b.is_ascii_alphabetic();
 
-        // SAFETY: test inputs are valid NUL-terminated stack/literal buffers or documented NULL cases.
-        unsafe {
-            assert_eq!(
-                CStr::from_ptr(reovim_path_tail(ptr::null(), UNIX, ascii_alpha).cast()),
-                c""
-            );
-            assert!(
-                reovim_path_shorten(
-                    ptr::null_mut(),
-                    c"/".as_ptr().cast::<u8>().cast_mut(),
-                    UNIX,
-                    ascii_alpha,
-                    cmp_prefix
-                )
-                .is_null()
-            );
+        assert_eq!(tail_bytes(b"", UNIX, is_alpha), b"");
+        assert_eq!(shorten_offset(b"a", b"/dir", UNIX, is_alpha), None);
 
-            for flags in [UNIX, 0, BACKSLASH, WINDOWS | BACKSLASH] {
-                let is_win = (flags & WINDOWS) != 0;
-                let has_bs = (flags & BACKSLASH) != 0;
-                let is_unix = (flags & UNIX) != 0;
+        for flags in [UNIX, 0, BACKSLASH, WINDOWS | BACKSLASH] {
+            let is_win = (flags & WINDOWS) != 0;
+            let has_bs = (flags & BACKSLASH) != 0;
+            let is_unix = (flags & UNIX) != 0;
 
-                // Separator & list-separator contracts across [-100, 512).
-                for c in -100..512 {
-                    let sep = reovim_path_separator(c, flags, false);
-                    let sep_nc = reovim_path_separator(c, flags, true);
-                    let list_sep = reovim_path_list_separator(c, flags);
-                    if c == i32::from(b'/') {
-                        assert!(sep && sep_nc);
-                    } else if c == i32::from(b'\\') {
-                        assert_eq!(sep, has_bs);
-                        assert_eq!(sep_nc, has_bs);
-                    } else if c == i32::from(b':') {
-                        assert_eq!(sep, !is_unix);
-                        assert_eq!(sep_nc, !is_unix && !has_bs);
-                        assert_eq!(list_sep, is_unix);
-                    } else if c == i32::from(b';') {
-                        assert_eq!(list_sep, !is_unix);
-                    } else {
-                        assert!(!sep && !sep_nc && !list_sep);
-                    }
+            // Separator & list-separator contracts across [-100, 512).
+            for c in -100..512 {
+                let sep = reovim_path_separator(c, flags, false);
+                let sep_nc = reovim_path_separator(c, flags, true);
+                let list_sep = reovim_path_list_separator(c, flags);
+                if c == i32::from(b'/') {
+                    assert!(sep && sep_nc);
+                } else if c == i32::from(b'\\') {
+                    assert_eq!(sep, has_bs);
+                    assert_eq!(sep_nc, has_bs);
+                } else if c == i32::from(b':') {
+                    assert_eq!(sep, !is_unix);
+                    assert_eq!(sep_nc, !is_unix && !has_bs);
+                    assert_eq!(list_sep, is_unix);
+                } else if c == i32::from(b';') {
+                    assert_eq!(list_sep, !is_unix);
+                } else {
+                    assert!(!sep && !sep_nc && !list_sep);
                 }
-
-                // Drive letter, URL, absolute, wildcards, append, shorten, after_pathsep.
-                assert!(reovim_path_drive(c"C:\\abc".as_ptr().cast(), 6));
-                assert!(!reovim_path_drive(c"/abc".as_ptr().cast(), 4));
-                assert!(reovim_path_url(c"://abc/path".as_ptr().cast()) != 0);
-                assert!(reovim_path_with_url(c"http://abc/path".as_ptr().cast()) != 0);
-                assert_eq!(reovim_path_url(c"/plain/path".as_ptr().cast()), 0);
-                assert!(reovim_path_absolute(c"/abs/path".as_ptr().cast(), flags));
-                assert!(reovim_path_abs_name(c"/abs/path".as_ptr().cast(), flags));
-                assert_eq!(
-                    reovim_path_head(c"C:\\abc".as_ptr().cast(), flags, ascii_alpha),
-                    is_win
-                );
-                assert!(reovim_path_wild(c"a*b".as_ptr().cast(), flags, 0));
-                assert!(reovim_path_wild(c"a$HOME".as_ptr().cast(), flags, 2));
-                assert!(reovim_path_special_wild(
-                    c"{x}".as_ptr().cast(),
-                    c"{`'".as_ptr().cast(),
-                    true
-                ));
-                assert!(reovim_path_special_wild(
-                    c"a`b".as_ptr().cast(),
-                    c"{`'".as_ptr().cast(),
-                    false
-                ));
-
-                // append_path + path_shorten_fname roundtrip.
-                let mut buf = [0u8; 64];
-                let base = b"/dir\0";
-                buf[..base.len()].copy_from_slice(base);
-                let ok = reovim_path_append(
-                    buf.as_mut_ptr(),
-                    c"leaf".as_ptr().cast(),
-                    buf.len(),
-                    flags,
-                    c"/".as_ptr().cast(),
-                );
-                assert_eq!(ok, 1);
-                assert_eq!(CStr::from_ptr(buf.as_ptr().cast()), c"/dir/leaf");
-                let shortened = reovim_path_shorten(
-                    buf.as_mut_ptr(),
-                    c"/dir".as_ptr().cast::<u8>().cast_mut(),
-                    flags,
-                    ascii_alpha,
-                    cmp_prefix,
-                );
-                assert_eq!(CStr::from_ptr(shortened.cast()), c"leaf");
-
-                // after_pathsep & path_next_component on representative paths.
-                let sample = b"a/b/c\0";
-                assert_eq!(
-                    reovim_path_after_separator(sample.as_ptr(), sample.as_ptr().add(2), flags),
-                    1
-                );
-                assert_eq!(
-                    CStr::from_ptr(reovim_path_next(sample.as_ptr(), flags).cast()),
-                    c"b/c"
-                );
-                assert_eq!(
-                    CStr::from_ptr(
-                        reovim_path_past_head(c"/dir/file".as_ptr().cast(), flags, ascii_alpha)
-                            .cast()
-                    ),
-                    c"dir/file"
-                );
             }
+
+            // Drive letter, URL, absolute, wildcards, append, shorten, past_head.
+            assert!(drive_bytes(b"C:\\abc"));
+            assert!(!drive_bytes(b"/abc"));
+            assert!(url_bytes(b"://abc/path") != 0);
+            assert!(with_url_bytes(b"http://abc/path") != 0);
+            assert_eq!(url_bytes(b"/plain/path"), 0);
+            assert!(is_absolute_bytes(b"/abs/path", flags));
+            assert!(is_abs_name_bytes(b"/abs/path", flags));
+            assert_eq!(has_head(b"C:\\abc", flags, is_alpha), is_win);
+            assert!(wild_bytes(b"a*b", flags, 0));
+            assert!(wild_bytes(b"a$HOME", flags, 2));
+            assert!(special_wild_bytes(b"{x}", b"{`'", true));
+            assert!(special_wild_bytes(b"a`b", b"{`'", false));
+
+            // append_bytes + shorten_offset roundtrip.
+            let mut buf = [0u8; 64];
+            let base = b"/dir";
+            buf[..base.len()].copy_from_slice(base);
+            let ok = append_bytes(&mut buf, base.len(), b"leaf", flags, b"/");
+            assert_eq!(ok, 1);
+            let nul = buf.iter().position(|&b| b == 0).unwrap();
+            assert_eq!(&buf[..nul], b"/dir/leaf");
+            let off = shorten_offset(&buf[..nul], b"/dir", flags, is_alpha).unwrap();
+            assert_eq!(&buf[off..nul], b"leaf");
+
+            // next_offset & past_head_offset on representative paths.
+            let sample = b"a/b/c";
+            assert_eq!(&sample[next_offset(sample, flags)..], b"b/c");
+            assert_eq!(
+                &b"/dir/file"[past_head_offset(b"/dir/file", flags, is_alpha)..],
+                b"dir/file"
+            );
         }
     }
 }

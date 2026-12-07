@@ -30,7 +30,7 @@ unsafe fn c_bytes<'a>(p: *const u8) -> &'a [u8] {
 }
 
 #[inline]
-fn has_head(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> bool {
+pub fn has_head(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> bool {
     if flags & WINDOWS != 0 {
         bytes.len() >= 2 && is_alpha(bytes[0]) && bytes[1] == b':'
     } else {
@@ -41,7 +41,7 @@ fn has_head(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> b
 }
 
 #[inline]
-fn past_head_offset(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> usize {
+pub fn past_head_offset(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -> bool) -> usize {
     let mut i = 0;
     if flags & WINDOWS != 0 && bytes.len() >= 2 && is_alpha(bytes[0]) && bytes[1] == b':' {
         i = 2;
@@ -94,7 +94,7 @@ fn invocation_tail_bounds(
 }
 
 #[inline]
-fn is_absolute_bytes(bytes: &[u8], flags: u32) -> bool {
+pub fn is_absolute_bytes(bytes: &[u8], flags: u32) -> bool {
     if flags & WINDOWS != 0 {
         let Some(&b0) = bytes.first() else {
             return false;
@@ -110,7 +110,7 @@ fn is_absolute_bytes(bytes: &[u8], flags: u32) -> bool {
 }
 
 #[inline]
-fn is_abs_name_bytes(bytes: &[u8], flags: u32) -> bool {
+pub fn is_abs_name_bytes(bytes: &[u8], flags: u32) -> bool {
     with_url_bytes(bytes) != 0 || is_absolute_bytes(bytes, flags)
 }
 
@@ -166,7 +166,7 @@ fn shorten_dir_in_place(
 }
 
 #[inline]
-fn shorten_offset(
+pub fn shorten_offset(
     full: &[u8],
     dir: &[u8],
     flags: u32,
@@ -205,7 +205,7 @@ fn tail_offset(bytes: &[u8], head_end: usize, flags: u32) -> usize {
 }
 
 #[inline]
-fn next_offset(bytes: &[u8], flags: u32) -> usize {
+pub fn next_offset(bytes: &[u8], flags: u32) -> usize {
     if flags & UNIX != 0 {
         return match bytes.iter().position(|&b| b == b'/') {
             Some(pos) => pos + 1,
@@ -222,7 +222,7 @@ fn next_offset(bytes: &[u8], flags: u32) -> usize {
 }
 
 #[inline]
-fn drive_bytes(bytes: &[u8]) -> bool {
+pub fn drive_bytes(bytes: &[u8]) -> bool {
     bytes.len() >= 2
         && bytes[0].is_ascii_alphabetic()
         && matches!(bytes[1], b':' | b'|')
@@ -230,7 +230,7 @@ fn drive_bytes(bytes: &[u8]) -> bool {
 }
 
 #[inline]
-fn url_bytes(bytes: &[u8]) -> i32 {
+pub fn url_bytes(bytes: &[u8]) -> i32 {
     if bytes.starts_with(b":/") {
         1
     } else if bytes.starts_with(b":\\\\") {
@@ -241,7 +241,7 @@ fn url_bytes(bytes: &[u8]) -> i32 {
 }
 
 #[inline]
-fn with_url_bytes(bytes: &[u8]) -> i32 {
+pub fn with_url_bytes(bytes: &[u8]) -> i32 {
     if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] == b':' {
         return 0;
     }
@@ -259,7 +259,7 @@ fn with_url_bytes(bytes: &[u8]) -> i32 {
 }
 
 #[inline]
-fn wild_bytes(bytes: &[u8], flags: u32, mode: i32) -> bool {
+pub fn wild_bytes(bytes: &[u8], flags: u32, mode: i32) -> bool {
     let mut i = 0;
     while i < bytes.len() {
         let c = bytes[i];
@@ -285,7 +285,7 @@ fn wild_bytes(bytes: &[u8], flags: u32, mode: i32) -> bool {
 }
 
 #[inline]
-fn special_wild_bytes(bytes: &[u8], chars: &[u8], notfound: bool) -> bool {
+pub fn special_wild_bytes(bytes: &[u8], chars: &[u8], notfound: bool) -> bool {
     let mut i = 0;
     let mut check_braces = notfound;
     while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n') {
@@ -311,7 +311,13 @@ fn special_wild_bytes(bytes: &[u8], chars: &[u8], notfound: bool) -> bool {
 }
 
 #[inline]
-fn append_bytes(buf: &mut [u8], mut used: usize, extra: &[u8], flags: u32, pathsep: &[u8]) -> i32 {
+pub fn append_bytes(
+    buf: &mut [u8],
+    mut used: usize,
+    extra: &[u8],
+    flags: u32,
+    pathsep: &[u8],
+) -> i32 {
     if extra.is_empty() || extra == b"." {
         return 1;
     }
