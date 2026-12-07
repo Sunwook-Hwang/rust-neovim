@@ -24,8 +24,8 @@ use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
 use crate::runtime::retired::exestack;
 pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
 pub(crate) use crate::text::strings_retired::reovim_text_gettext;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_ex_breakadd as ex_breakadd;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_nr as set_vim_var_nr;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_x_func_tbl_get as func_tbl_get,
     reovim_upcall_l4e_x_get_current_funccal as get_current_funccal,

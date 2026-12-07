@@ -850,16 +850,6 @@ check_upcall_same!(
     reovim_eval::upcall_exports::reovim_upcall_l4e_min_vim_version
 );
 check_upcall_same!(
-    reovim_upcall_l4e_prof_child_enter,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_prof_child_enter,
-    reovim_features::reovim_upcall_l4e_prof_child_enter
-);
-check_upcall_same!(
-    reovim_upcall_l4e_prof_child_exit,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit,
-    reovim_features::reovim_upcall_l4e_prof_child_exit
-);
-check_upcall_same!(
     reovim_upcall_l4e_profile_divide,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_divide,
     reovim_features::reovim_upcall_l4e_profile_divide

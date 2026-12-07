@@ -53,8 +53,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_leave_cleanup(a: V);
     pub fn reovim_upcall_l4e_put_eol(a: V) -> N;
     pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
-    pub fn reovim_upcall_l4e_prof_child_enter(a: *mut u64);
-    pub fn reovim_upcall_l4e_prof_child_exit(a: *mut u64);
     pub fn reovim_upcall_l4e_profile_dump();
     pub fn reovim_upcall_l4e_time_finish();
     pub fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> B;
@@ -406,13 +404,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_body_end(a: V);
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
-    pub fn reovim_upcall_l4e_x_getdigits_int(cursor: *mut *mut u8, strict: B, default: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_check_for_number_arg(args: *const Tv, idx: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_check_for_string_or_number_arg(args: *const Tv, idx: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_check_for_string_or_list_arg(args: *const Tv, idx: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_dict2list(args: *mut Tv, ret: *mut Tv, what: N);
-    pub fn reovim_upcall_l4e_x_get_v_event(saved: *mut SavedEvent) -> *mut Dict;
-    pub fn reovim_upcall_l4e_x_restore_v_event(event: *mut Dict, saved: *mut SavedEvent);
     pub fn reovim_upcall_l4e_x_encode_tv2string(tv: *mut Tv, len: *mut usize) -> *mut u8;
     pub fn reovim_upcall_l4e_x_partial_name(partial: *mut Partial) -> *mut u8;
     pub fn reovim_upcall_l4e_x_var_wrong_func_name(name: U, new_var: B) -> B;
@@ -470,7 +465,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_restore_funccal();
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub fn reovim_upcall_l4e_x_set_vim_var_list(idx: N, list: *mut List);
-    pub fn reovim_upcall_l4e_x_set_vim_var_nr(idx: N, v: i64);
     pub fn reovim_upcall_l4e_x_get_user_var_name(expand: CV, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4e_x_del_menutrans_vars();
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
@@ -589,13 +583,10 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_vars_new_script(N);
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
-        reovim_upcall_l4e_x_getdigits_int(*mut *mut u8, B, N) -> N;
         reovim_upcall_l4e_x_tv_check_for_number_arg(*const Tv, N) -> N;
         reovim_upcall_l4e_x_tv_check_for_string_or_number_arg(*const Tv, N) -> N;
         reovim_upcall_l4e_x_tv_check_for_string_or_list_arg(*const Tv, N) -> N;
         reovim_upcall_l4e_x_tv_dict2list(*mut Tv, *mut Tv, N);
-        reovim_upcall_l4e_x_get_v_event(*mut SavedEvent) -> *mut Dict;
-        reovim_upcall_l4e_x_restore_v_event(*mut Dict, *mut SavedEvent);
         reovim_upcall_l4e_x_encode_tv2string(*mut Tv, *mut usize) -> *mut u8;
         reovim_upcall_l4e_x_partial_name(*mut Partial) -> *mut u8;
         reovim_upcall_l4e_x_var_wrong_func_name(U, B) -> B;
@@ -622,7 +613,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_restore_funccal();
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_x_set_vim_var_list(N, *mut List);
-        reovim_upcall_l4e_x_set_vim_var_nr(N, i64);
         reovim_upcall_l4e_x_get_user_var_name(CV, N) -> *mut u8;
         reovim_upcall_l4e_x_del_menutrans_vars();
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
@@ -632,7 +622,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_dbg_breakpoint(*mut u8, N);
         reovim_upcall_l4e_x_get_expr_name(V, N) -> *mut u8;
         reovim_upcall_l4e_x_get_function_name(V, N) -> *mut u8;
-        reovim_upcall_l3_do_cmdline_cmd(U);
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(V);
@@ -702,7 +691,6 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l3_regex_getdigits(*mut *mut u8, B, N) -> N;
         reovim_upcall_l3_regex_is_ident(N) -> B;
         reovim_upcall_l3_regex_is_file(N) -> B;
         reovim_upcall_l3_regex_word_text(*const u8, *const c_void) -> B;

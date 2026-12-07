@@ -282,8 +282,13 @@ pub(crate) unsafe fn reovim_ex_menu(
         let mut index = 0;
         if matches!(*scan, b' ' | b'\t') {
             while index < 10 && !matches!(*arg, b' ' | b'\t') {
-                priorities[index] =
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_x_getdigits_int(&mut arg, false, 0);
+                let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
+                    core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
+                    false,
+                    0,
+                );
+                arg = arg.add(consumed);
+                priorities[index] = val;
                 if priorities[index] == 0 {
                     priorities[index] = 500;
                 }

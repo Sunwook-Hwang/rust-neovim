@@ -141,7 +141,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     #[cfg(not(unix))]
     pub fn reovim_upcall_l3_same_file_nonunix(a: *const u8, b: *const u8) -> bool;
-    pub fn reovim_upcall_l3_do_in_runtimepath(
+    pub fn reovim_upcall_l4e_do_in_runtimepath(
         name: *const u8,
         flags: i32,
         cb: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
@@ -153,7 +153,7 @@ unsafe extern "C-unwind" {
         buf: *mut c_void,
     ) -> bool;
     pub fn reovim_upcall_l3_starting_val() -> i32;
-    pub fn reovim_upcall_l3_do_cmdline_cmd(cmd: *const u8);
+    pub fn reovim_upcall_l4e_do_cmdline_cmd(cmd: *const u8);
     pub fn reovim_upcall_l3_bufref_init(bufref: *mut c_void, buf: *mut c_void);
     pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
     pub fn reovim_upcall_l6s_redraw_later(w: *mut c_void, kind: i32);
@@ -226,7 +226,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
     pub fn reovim_upcall_l3_regex_message_arg(msg: *const u8, arg: *const u8);
     pub fn reovim_upcall_l3_regex_iemsg(msg: *const u8);
-    pub fn reovim_upcall_l3_regex_getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32;
     pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_word_text(p: *const u8, buf: *const c_void) -> bool;

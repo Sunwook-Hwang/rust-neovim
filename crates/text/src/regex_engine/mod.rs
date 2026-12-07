@@ -57,7 +57,15 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_mb_toupper as case_upper;
 pub(crate) use crate::upcalls::reovim_upcall_l3_ml_get_buf as get_line;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_bt_error as reovim_regex_bt_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_class_error as reovim_regex_class_error;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_getdigits as getdigits;
+pub(crate) unsafe fn getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated cursor pointer.
+    unsafe {
+        let slice = core::ffi::CStr::from_ptr((*pp).cast()).to_bytes();
+        let (val, consumed) = reovim_base::text::getdigits_i32_bytes(slice, strict, def);
+        *pp = (*pp).add(consumed);
+        val
+    }
+}
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_iemsg as internal_message;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_is_ident as is_ident;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_isprintc as is_print;

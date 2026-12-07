@@ -915,18 +915,6 @@ const _: () = {
         let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> bool =
             crate::upcall_exports_l3::reovim_upcall_l3_same_file_nonunix;
     }
-    let _: unsafe extern "C-unwind" fn(
-        *const u8,
-        i32,
-        unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        *mut c_void,
-    ) -> i32 = reovim_text::upcalls::reovim_upcall_l3_do_in_runtimepath;
-    let _: unsafe extern "C-unwind" fn(
-        *const u8,
-        i32,
-        unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        *mut c_void,
-    ) -> i32 = crate::upcall_exports_l3::reovim_upcall_l3_do_in_runtimepath;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut c_void) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_autocmd_spellfilemissing;
     let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut c_void) -> bool =
@@ -935,10 +923,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_starting_val;
     let _: unsafe extern "C-unwind" fn() -> i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_starting_val;
-    let _: unsafe extern "C-unwind" fn(*const u8) =
-        reovim_text::upcalls::reovim_upcall_l3_do_cmdline_cmd;
-    let _: unsafe extern "C-unwind" fn(*const u8) =
-        reovim_command::upcall_exports::reovim_upcall_l3_do_cmdline_cmd;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) =
         reovim_text::upcalls::reovim_upcall_l3_bufref_init;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) =
@@ -1036,10 +1020,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_p_cpo_ptr;
     let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_p_cpo_ptr;
-    let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_getdigits;
-    let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
-        reovim_expr::upcall_exports::reovim_upcall_l3_regex_getdigits;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_regex_is_ident;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =

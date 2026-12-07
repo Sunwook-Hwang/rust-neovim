@@ -60,8 +60,6 @@ cfr!(reovim_upcall_l4e_should_abort, (N) -> B);
 cfr!(reovim_upcall_l4e_cause_errthrow, (U, B, B, B, *mut B) -> B);
 cfr!(reovim_upcall_l4e_enter_cleanup, (V));
 cfr!(reovim_upcall_l4e_leave_cleanup, (V));
-cfr!(reovim_upcall_l4e_prof_child_enter, (*mut u64));
-cfr!(reovim_upcall_l4e_prof_child_exit, (*mut u64));
 cfr!(reovim_upcall_l4e_profile_dump, ());
 cfr!(reovim_upcall_l4e_time_finish, ());
 cfr!(reovim_upcall_l4e_profile_passed_limit, (u64) -> B);

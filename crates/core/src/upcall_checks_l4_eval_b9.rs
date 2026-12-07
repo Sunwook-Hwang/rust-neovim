@@ -18,16 +18,10 @@ macro_rules! c {
 }
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
-c!(reovim_upcall_l4e_x_getdigits_int, (*mut *mut u8, B, N) -> N);
 c!(reovim_upcall_l4e_x_tv_check_for_number_arg, (*const Tv, N) -> N);
 c!(reovim_upcall_l4e_x_tv_check_for_string_or_number_arg, (*const Tv, N) -> N);
 c!(reovim_upcall_l4e_x_tv_check_for_string_or_list_arg, (*const Tv, N) -> N);
 c!(reovim_upcall_l4e_x_tv_dict2list, (*mut Tv, *mut Tv, N));
-c!(reovim_upcall_l4e_x_get_v_event, (*mut SavedEvent) -> *mut Dict);
-c!(
-    reovim_upcall_l4e_x_restore_v_event,
-    (*mut Dict, *mut SavedEvent)
-);
 c!(reovim_upcall_l4e_x_encode_tv2string, (*mut Tv, *mut usize) -> *mut u8);
 c!(reovim_upcall_l4e_x_partial_name, (*mut Partial) -> *mut u8);
 c!(reovim_upcall_l4e_x_var_wrong_func_name, (U, B) -> B);
@@ -57,7 +51,6 @@ c!(reovim_upcall_l4e_x_save_funccal, (*mut SavedCall));
 c!(reovim_upcall_l4e_x_restore_funccal, ());
 c!(reovim_upcall_l4e_x_set_vim_var_char, (N));
 c!(reovim_upcall_l4e_x_set_vim_var_list, (N, *mut List));
-c!(reovim_upcall_l4e_x_set_vim_var_nr, (N, i64));
 c!(reovim_upcall_l4e_x_get_user_var_name, (CV, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_del_menutrans_vars, ());
 c!(reovim_upcall_l4e_x_ex_breakadd, (*mut ExCommand));

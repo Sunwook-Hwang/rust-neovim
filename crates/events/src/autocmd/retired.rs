@@ -92,14 +92,14 @@ pub(super) use crate::value::window::retired::win_remove;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 pub(super) use crate::paths::retired::entry_path_tail as path_tail;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_enter as prof_child_enter;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_exit as prof_child_exit;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_prompt as bt_prompt;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_funccal as restore_funccal;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_save_funccal as save_funccal;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_enter as prof_child_enter;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit as prof_child_exit;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_clear as vars_clear, reovim_upcall_l4e_v_set_cmdarg as set_cmdarg,
 };

@@ -829,14 +829,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_self(
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_pop(relative: u64) {
     unsafe { crate::profile_retired::time_pop(relative) }
 }
-#[unsafe(export_name = "reovim_upcall_l4e_prof_child_enter")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_prof_child_enter(a: *mut u64) {
-    unsafe { crate::profile_retired::prof_child_enter(a) }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_prof_child_exit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_prof_child_exit(a: *mut u64) {
-    unsafe { crate::profile_retired::prof_child_exit(a) }
-}
 #[unsafe(export_name = "reovim_upcall_l4e_time_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_init(a: *const u8, b: *const u8) {
     unsafe { crate::profile_retired::time_init(a, b) }

@@ -197,8 +197,13 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
                     return fail(6, ptr::null());
                 }
                 let mut end = value;
-                *default =
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_x_getdigits_int(&mut end, true, 0);
+                let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
+                    core::ffi::CStr::from_ptr(end.cast()).to_bytes(),
+                    true,
+                    0,
+                );
+                end = end.add(consumed);
+                *default = val;
                 *flags |= retired::ATTRIBUTE_MASKS[9];
                 if end != value.add(value_length) || value_length == 0 {
                     return fail(7, ptr::null());
@@ -219,8 +224,13 @@ pub unsafe extern "C" fn reovim_uc_scan_attr(
                     return fail(6, ptr::null());
                 }
                 let mut end = value;
-                *default =
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_x_getdigits_int(&mut end, true, 0);
+                let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
+                    core::ffi::CStr::from_ptr(end.cast()).to_bytes(),
+                    true,
+                    0,
+                );
+                end = end.add(consumed);
+                *default = val;
                 if end != value.add(value_length) {
                     return fail(7, ptr::null());
                 }

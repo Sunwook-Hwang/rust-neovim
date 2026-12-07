@@ -851,19 +851,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
 }
 
 /// # Safety
-/// Forwards `runtime::reovim_do_in_runtimepath` for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_do_in_runtimepath")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_do_in_runtimepath(
-    name: *const u8,
-    flags: i32,
-    cb: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-    cookie: *mut c_void,
-) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated `name` and valid callback/cookie.
-    unsafe { crate::runtime::reovim_do_in_runtimepath(name.cast_mut(), flags, cb, cookie) }
-}
-
-/// # Safety
 /// Dispatches `EVENT_SPELLFILEMISSING` autocmd for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_autocmd_spellfilemissing")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_autocmd_spellfilemissing(

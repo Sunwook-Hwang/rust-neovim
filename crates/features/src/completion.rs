@@ -3043,7 +3043,7 @@ internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
     if !crate::options::host::command_has_event(crate::options::COMMAND_CHANGED_EVENT) { return; }
     let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut saved = core::mem::MaybeUninit::<crate::value::abi_types::SavedEvent>::uninit();
-    let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_v_event(saved.as_mut_ptr());
+    let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
     let name = [first as u8,0];
     crate::value::reovim_tv_dict_add_str_len(dict,c"cmdtype".as_ptr().cast(),7,name.as_ptr(),-1);
     crate::value::reovim_tv_dict_add_nr(dict,c"cmdlevel".as_ptr().cast(),8,command_load::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),18) as i64);
@@ -3051,7 +3051,7 @@ internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
     let mut try_state = core::mem::MaybeUninit::<[usize;16]>::uninit();
     crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
     crate::options::host::autocommands(crate::options::COMMAND_CHANGED_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,*crate::value::window::host::current_buf());
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_restore_v_event(dict,saved.as_mut_ptr());
+    crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict,saved.as_mut_ptr());
     crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(),&mut error);
     if error.kind != -1 {
         if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::options::host::message_character(b'\n' as i32); }
@@ -4821,7 +4821,7 @@ unsafe fn command_prompt_event(
     unsafe {
         let mut saved = core::mem::MaybeUninit::<crate::value::abi_types::SavedEvent>::uninit();
         let dictionary =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_v_event(saved.as_mut_ptr());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
         crate::value::reovim_tv_dict_add_str_len(
             dictionary,
             c"cmdtype".as_ptr().cast(),
@@ -4858,7 +4858,7 @@ unsafe fn command_prompt_event(
             *crate::value::window::host::current_buf(),
         );
         if !leaving {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_restore_v_event(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(
                 dictionary,
                 saved.as_mut_ptr(),
             );
@@ -4870,7 +4870,7 @@ unsafe fn command_prompt_event(
             {
                 *state_field::<bool>(state, 18) = true;
             }
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_restore_v_event(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(
                 dictionary,
                 saved.as_mut_ptr(),
             );

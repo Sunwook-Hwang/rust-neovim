@@ -199,16 +199,6 @@ table_callback!(
     cm::ex_docmd_retired::ex_submagic_preview
 );
 
-/// # Safety
-/// Forwards `command::services::reovim_do_cmdline_cmd` for `reovim-text::spell_language` (defined here since B8 moved `command`).
-#[unsafe(export_name = "reovim_upcall_l3_do_cmdline_cmd")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_do_cmdline_cmd(cmd: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `cmd`.
-    unsafe {
-        cm::services::reovim_do_cmdline_cmd(cmd);
-    }
-}
-
 #[cfg(test)]
 mod getter_identity_tests {
     /// `do_cmdline` tells a user-function body from a sourced script by comparing the
