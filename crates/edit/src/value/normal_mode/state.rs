@@ -41,7 +41,6 @@ unsafe fn normal_state_init(s: *mut NormalState) {
         });
     }
 }
-export!(reovim_normal_state_init,normal_state_init,(s:*mut NormalState) -> ());
 
 unsafe fn normal_enter(cmdwin: bool, noexmode: bool) {
     unsafe {
@@ -88,7 +87,6 @@ unsafe fn normal_prepare(s: *mut NormalState) {
         }
     }
 }
-export!(reovim_normal_prepare,normal_prepare,(s:*mut NormalState) -> ());
 
 unsafe fn normal_cmd(oap: *mut OperatorArguments, toplevel: bool) {
     unsafe {
@@ -118,7 +116,6 @@ pub(super) unsafe fn check_text_locked(oa: *mut c_void) -> bool {
         true
     }
 }
-export!(reovim_check_text_locked,check_text_locked,(oa:*mut c_void) -> bool);
 
 pub(super) unsafe fn check_text_or_curbuf_locked(oa: *mut c_void) -> bool {
     unsafe {
@@ -159,7 +156,6 @@ unsafe fn normal_need_additional_char(s: *mut NormalState) -> bool {
                     && (pending || *crate::value::normal_mode::host::visual_active())))
     }
 }
-export!(reovim_normal_need_additional_char,normal_need_additional_char,(s:*mut NormalState) -> bool);
 
 unsafe fn refresh_index(s: *mut NormalState) {
     unsafe {
@@ -203,7 +199,6 @@ unsafe fn normal_handle_special_visual_command(s: *mut NormalState) -> bool {
         false
     }
 }
-export!(reovim_normal_handle_special_visual_command,normal_handle_special_visual_command,(s:*mut NormalState) -> bool);
 
 unsafe fn normal_invert_horizontal(s: *mut NormalState) {
     unsafe {
@@ -235,7 +230,6 @@ unsafe fn normal_invert_horizontal(s: *mut NormalState) {
         refresh_index(s);
     }
 }
-export!(reovim_normal_invert_horizontal,normal_invert_horizontal,(s:*mut NormalState) -> ());
 
 unsafe fn normal_check_stuff_buffer(_s: *mut NormalState) {
     unsafe {
@@ -250,7 +244,6 @@ unsafe fn normal_check_stuff_buffer(_s: *mut NormalState) {
         }
     }
 }
-export!(reovim_normal_check_stuff_buffer,normal_check_stuff_buffer,(s:*mut NormalState) -> ());
 
 unsafe fn normal_check_interrupt(s: *mut NormalState) {
     unsafe {
@@ -276,7 +269,6 @@ unsafe fn normal_check_interrupt(s: *mut NormalState) {
         }
     }
 }
-export!(reovim_normal_check_interrupt,normal_check_interrupt,(s:*mut NormalState) -> ());
 
 unsafe fn normal_check_safe_state(_s: *mut NormalState) {
     unsafe {
@@ -285,7 +277,6 @@ unsafe fn normal_check_safe_state(_s: *mut NormalState) {
         );
     }
 }
-export!(reovim_normal_check_safe_state,normal_check_safe_state,(s:*mut NormalState) -> ());
 
 unsafe fn normal_check_folds(_s: *mut NormalState) {
     unsafe {
@@ -300,7 +291,6 @@ unsafe fn normal_check_folds(_s: *mut NormalState) {
         }
     }
 }
-export!(reovim_normal_check_folds,normal_check_folds,(s:*mut NormalState) -> ());
 
 unsafe fn count_key(s: *mut NormalState, between_digits: bool) {
     unsafe {
@@ -364,7 +354,6 @@ unsafe fn normal_get_command_count(s: *mut NormalState) -> bool {
         false
     }
 }
-export!(reovim_normal_get_command_count,normal_get_command_count,(s:*mut NormalState) -> bool);
 
 unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
     unsafe {
@@ -402,7 +391,6 @@ unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
             && (*s).oa.operation == OP_NOP
     }
 }
-export!(reovim_normal_need_redraw_mode_message,normal_need_redraw_mode_message,(s:*mut NormalState)->bool);
 
 unsafe fn display_kept_message() {
     unsafe {
@@ -444,7 +432,6 @@ unsafe fn normal_redraw_mode_message(_s: *mut NormalState) {
         reovim_base::editor_globals::set_emsg_on_display(false);
     }
 }
-export!(reovim_normal_redraw_mode_message,normal_redraw_mode_message,(s:*mut NormalState)->());
 
 unsafe fn update_normal_cursor() {
     unsafe {

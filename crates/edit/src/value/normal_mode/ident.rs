@@ -8,33 +8,33 @@ const IDENT: i32 = 1;
 const STRING: i32 = 2;
 const EVAL: i32 = 4;
 
-unsafe fn find_is_eval_item(p: *const u8, col: *mut i32, nesting: *mut i32, dir: i32) -> bool {
-    unsafe {
-        let (open, close) = if dir < 0 { (b']', b'[') } else { (b'[', b']') };
-        if *p == open {
-            *nesting += 1;
-        }
-        if *nesting > 0 {
-            if *p == close {
-                *nesting -= 1;
-            }
-            return true;
-        }
-        if *p == b'.' {
-            return true;
-        }
-        let arrow = if dir < 0 {
-            *p == b'>' && *p.sub(1) == b'-'
-        } else {
-            *p == b'-' && *p.add(1) == b'>'
-        };
-        if arrow {
-            *col += dir;
-        }
-        arrow
+fn is_eval_item(bytes: &[u8], idx: usize, col: &mut i32, nesting: &mut i32, dir: i32) -> bool {
+    let Some(&ch) = bytes.get(idx) else {
+        return false;
+    };
+    let (open, close) = if dir < 0 { (b']', b'[') } else { (b'[', b']') };
+    if ch == open {
+        *nesting += 1;
     }
+    if *nesting > 0 {
+        if ch == close {
+            *nesting -= 1;
+        }
+        return true;
+    }
+    if ch == b'.' {
+        return true;
+    }
+    let arrow = if dir < 0 {
+        ch == b'>' && idx > 0 && bytes[idx - 1] == b'-'
+    } else {
+        ch == b'-' && bytes.get(idx + 1) == Some(&b'>')
+    };
+    if arrow {
+        *col += dir;
+    }
+    arrow
 }
-export!(reovim_find_is_eval_item,find_is_eval_item,(p:*const u8,col:*mut i32,nesting:*mut i32,dir:i32) -> bool);
 
 unsafe fn find_ident_at_pos(
     win: *mut c_void,
@@ -91,7 +91,15 @@ unsafe fn find_ident_at_pos(
                 let previous_kind = class(p);
                 if kind != previous_kind
                     && (pass == 0 || previous_kind == 0 || flags & IDENT != 0)
-                    && (!eval || prev == 0 || !find_is_eval_item(p, &mut prev, &mut nesting, -1))
+                    && (!eval
+                        || prev == 0
+                        || !is_eval_item(
+                            core::slice::from_raw_parts(line, (prev + 1) as usize),
+                            prev as usize,
+                            &mut prev,
+                            &mut nesting,
+                            -1,
+                        ))
                 {
                     break;
                 }
@@ -131,7 +139,15 @@ unsafe fn find_ident_at_pos(
                 current != 0
             };
             if !(matches
-                || eval && col <= cursor_offset && find_is_eval_item(p, &mut col, &mut nesting, 1))
+                || eval
+                    && col <= cursor_offset
+                    && is_eval_item(
+                        core::ffi::CStr::from_ptr(word.cast()).to_bytes(),
+                        col as usize,
+                        &mut col,
+                        &mut nesting,
+                        1,
+                    ))
             {
                 break;
             }
