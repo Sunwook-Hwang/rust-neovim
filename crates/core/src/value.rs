@@ -1294,24 +1294,82 @@ kernel!(blob_copy, reovim_tv_blob_copy, (from: *const Blob, tv: *mut Value) -> (
         }
     }
 });
+/// Pure Safe Rust normalization of a Vimscript blob slice `[n1..=n2]` (or `[n1..n2)` when
+/// `exclusive` is true). Returns `Some((start, count))` for non-empty slices, or `None` when empty.
+#[inline]
+pub fn resolve_blob_slice_range(
+    len: i32,
+    n1_arg: i64,
+    n2_arg: i64,
+    exclusive: bool,
+) -> Option<(usize, usize)> {
+    let len = i64::from(len);
+    let mut n1 = n1_arg;
+    let mut n2 = n2_arg;
+    if n1 < 0 {
+        n1 = len.wrapping_add(n1);
+        if n1 < 0 {
+            n1 = 0;
+        }
+    }
+    if n2 < 0 {
+        n2 = len.wrapping_add(n2);
+    } else if n2 >= len {
+        n2 = len - i64::from(!exclusive);
+    }
+    if exclusive {
+        n2 = n2.wrapping_sub(1);
+    }
+    if n1 >= len || n2 < 0 || n1 > n2 {
+        None
+    } else {
+        Some((n1 as usize, (n2 - n1 + 1) as usize))
+    }
+}
+
+/// Pure Safe Rust normalization of a Vimscript blob index.
+/// Returns `Ok(index)` when in bounds, or `Err(normalized_index)` for error reporting.
+#[inline]
+pub fn resolve_blob_index(len: i32, idx_arg: i64) -> Result<usize, i64> {
+    let mut idx = idx_arg;
+    if idx < 0 {
+        idx = i64::from(len).wrapping_add(idx);
+    }
+    if idx >= 0 && idx < i64::from(len) {
+        Ok(idx as usize)
+    } else {
+        Err(idx)
+    }
+}
+
+/// Pure Safe Rust bounds check for `tv_blob_check_index` (`0 <= idx <= len`).
+#[inline]
+pub fn validate_blob_index(len: i32, idx: i64) -> bool {
+    idx >= 0 && idx <= i64::from(len)
+}
+
+/// Pure Safe Rust upper-range check for `tv_blob_check_range` (`0 <= n2 < len && n2 >= n1`).
+#[inline]
+pub fn validate_blob_range(len: i32, n1: i64, n2: i64) -> bool {
+    n2 >= 0 && n2 < i64::from(len) && n2 >= n1
+}
+
 kernel!(blob_slice, reovim_tv_blob_slice, (blob: *const Blob, len: i32, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value) -> i32, {
     let _ = blob;
     // SAFETY: pinned C reads the source from rettv, including when blob differs; copies precede clear.
     unsafe {
-        let len = i64::from(len); let mut n1 = n1_arg; let mut n2 = n2_arg;
-        if n1 < 0 { n1 = len.wrapping_add(n1); if n1 < 0 { n1 = 0; } }
-        if n2 < 0 { n2 = len.wrapping_add(n2); }
-        else if n2 >= len { n2 = len - i64::from(!exclusive); }
-        if exclusive { n2 = n2.wrapping_sub(1); }
-        if n1 >= len || n2 < 0 || n1 > n2 {
-            clear_value(tv); (*tv).kind = BLOB; (*tv).data.blob = ptr::null_mut();
-        } else {
-            let new_blob = blob_alloc(); let count = (n2 - n1 + 1) as i32;
-            garray::grow(ptr::addr_of_mut!((*new_blob).array), count);
-            (*new_blob).array.len = count;
+        if let Some((start, count)) = resolve_blob_slice_range(len, n1_arg, n2_arg, exclusive) {
+            let new_blob = blob_alloc();
+            garray::grow(ptr::addr_of_mut!((*new_blob).array), count as i32);
+            (*new_blob).array.len = count as i32;
             let source = (*(*tv).data.blob).array.data;
-            ptr::copy_nonoverlapping(source.add(n1 as usize), (*new_blob).array.data, count as usize);
-            clear_value(tv); blob_set_ret(tv, new_blob);
+            ptr::copy_nonoverlapping(source.add(start), (*new_blob).array.data, count);
+            clear_value(tv);
+            blob_set_ret(tv, new_blob);
+        } else {
+            clear_value(tv);
+            (*tv).kind = BLOB;
+            (*tv).data.blob = ptr::null_mut();
         }
         1
     }
@@ -1320,11 +1378,19 @@ kernel!(blob_index, reovim_tv_blob_index, (blob: *const Blob, len: i32, idx_arg:
     let _ = blob;
     // SAFETY: normalized index is checked before reading the old blob and clearing its reference.
     unsafe {
-        let mut idx = idx_arg; if idx < 0 { idx = i64::from(len).wrapping_add(idx); }
-        if idx < i64::from(len) && idx >= 0 {
-            let value = *(*(*tv).data.blob).array.data.add(idx as usize);
-            clear_value(tv); (*tv).kind = NUMBER; (*tv).data.number = i64::from(value); 1
-        } else { (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), idx); 0 }
+        match resolve_blob_index(len, idx_arg) {
+            Ok(idx) => {
+                let value = *(*(*tv).data.blob).array.data.add(idx);
+                clear_value(tv);
+                (*tv).kind = NUMBER;
+                (*tv).data.number = i64::from(value);
+                1
+            }
+            Err(idx) => {
+                (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), idx);
+                0
+            }
+        }
     }
 });
 kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (blob: *const Blob, range: bool, n1: i64, n2: i64, exclusive: bool, tv: *mut Value) -> i32, {
@@ -1333,11 +1399,29 @@ kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (blob: *const Blob, ran
 });
 kernel!(blob_check_index, reovim_tv_blob_check_index, (len: i32, n1: i64, quiet: bool) -> i32, {
     // SAFETY: diagnostics borrow the original translated host error string.
-    unsafe { if n1 < 0 || n1 > i64::from(len) { if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), n1); } 0 } else { 1 } }
+    unsafe {
+        if !validate_blob_index(len, n1) {
+            if !quiet {
+                (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), n1);
+            }
+            0
+        } else {
+            1
+        }
+    }
 });
 kernel!(blob_check_range, reovim_tv_blob_check_range, (len: i32, n1: i64, n2: i64, quiet: bool) -> i32, {
     // SAFETY: preserves upper-range validation and intentionally does not validate n1 separately.
-    unsafe { if n2 < 0 || n2 >= i64::from(len) || n2 < n1 { if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), n2); } 0 } else { 1 } }
+    unsafe {
+        if !validate_blob_range(len, n1, n2) {
+            if !quiet {
+                (crate::value::typval_retired::reovim_value_number_error)(host::blob_index_error(), n2);
+            }
+            0
+        } else {
+            1
+        }
+    }
 });
 kernel!(blob_set_range, reovim_tv_blob_set_range, (dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32, {
     // SAFETY: valid destination range; self-assignment covers the entire Blob and leaves every byte unchanged.
@@ -1804,5 +1888,29 @@ mod layout_tests {
         assert_eq!(format_i64_into(&mut tiny, -12345), 3);
         assert_eq!(&tiny, b"-12\0");
         assert_eq!(format_i64_into(&mut [], 7), 0);
+    }
+
+    #[test]
+    fn blob_index_and_slice_range_helpers_match_vim_semantics() {
+        assert_eq!(resolve_blob_slice_range(5, 1, 3, false), Some((1, 3)));
+        assert_eq!(resolve_blob_slice_range(5, 1, 3, true), Some((1, 2)));
+        assert_eq!(resolve_blob_slice_range(5, -2, -1, false), Some((3, 2)));
+        assert_eq!(resolve_blob_slice_range(5, -10, 10, false), Some((0, 5)));
+        assert_eq!(resolve_blob_slice_range(5, 4, 2, false), None);
+        assert_eq!(resolve_blob_slice_range(0, 0, 0, false), None);
+
+        assert_eq!(resolve_blob_index(5, 0), Ok(0));
+        assert_eq!(resolve_blob_index(5, -1), Ok(4));
+        assert_eq!(resolve_blob_index(5, 5), Err(5));
+        assert_eq!(resolve_blob_index(5, -6), Err(-1));
+
+        assert!(validate_blob_index(5, 0));
+        assert!(validate_blob_index(5, 5));
+        assert!(!validate_blob_index(5, -1));
+        assert!(!validate_blob_index(5, 6));
+
+        assert!(validate_blob_range(5, 1, 4));
+        assert!(!validate_blob_range(5, 3, 2));
+        assert!(!validate_blob_range(5, 0, 5));
     }
 }

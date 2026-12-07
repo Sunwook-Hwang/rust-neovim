@@ -850,17 +850,29 @@ unsafe fn out_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
         result
     }
 }
+/// Pure Safe Rust split-width calculation for `msg_outtrans_long` middle-ellipsis truncation.
+/// Returns `Some(half_len)` when the string should be truncated as `prefix + "..." + suffix`.
+#[inline]
+fn plan_out_long_split(length: i32, room: i32, ext_messages: bool) -> Option<i32> {
+    if !ext_messages && length > room && room >= 20 {
+        Some((room - 3) / 2)
+    } else {
+        None
+    }
+}
+
 unsafe fn out_long(text: *const u8, highlight: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let length = crate::garray::string_len(text) as i32;
-        let mut shown = length;
-        let room = *host::columns() - reovim_base::editor_globals::msg_col();
-        if !*host::ui_ext().add(4) && length > room && room >= 20 {
-            shown = (room - 3) / 2;
-            outtrans_len(text, shown, highlight, false);
+        let room = host::columns_val() - reovim_base::editor_globals::msg_col();
+        let shown = if let Some(half) = plan_out_long_split(length, room, host::ui_ext_messages()) {
+            outtrans_len(text, half, highlight, false);
             puts(c"...".as_ptr().cast(), host::highlights()[0], false);
-        }
+            half
+        } else {
+            length
+        };
         outtrans_len(text.add((length - shown) as usize), shown, highlight, false);
     }
 }
@@ -2242,18 +2254,30 @@ unsafe fn end() -> bool {
         true
     }
 }
-unsafe fn delay(mut milliseconds: u64, ignore: bool) {
+/// Pure Safe Rust message delay resolution (`None` when ext_messages suppresses delay;
+/// clamped to `100ms` under test mode).
+#[inline]
+fn resolve_message_delay_ms(milliseconds: u64, testing: bool, ext_messages: bool) -> Option<u64> {
+    if ext_messages {
+        None
+    } else if testing {
+        Some(100)
+    } else {
+        Some(milliseconds)
+    }
+}
+
+unsafe fn delay(milliseconds: u64, ignore: bool) {
+    let Some(ms) =
+        resolve_message_delay_ms(milliseconds, host::testing_val(), host::ui_ext_messages())
+    else {
+        return;
+    };
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::ui_ext().add(4) {
-            return;
-        }
-        if *host::testing() {
-            milliseconds = 100;
-        }
-        retired::reovim_message_delay_log(milliseconds);
+        retired::reovim_message_delay_log(ms);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        retired::os_delay(milliseconds, ignore);
+        retired::os_delay(ms, ignore);
     }
 }
 export!(reovim_msg_start,()->(), {start()});
@@ -4533,6 +4557,16 @@ pub mod host {
     }
 
     #[inline]
+    pub(super) fn columns_val() -> i32 {
+        read_global(columns())
+    }
+
+    #[inline]
+    pub(super) fn testing_val() -> bool {
+        read_global(testing())
+    }
+
+    #[inline]
     pub(super) fn set_wait_return(value: bool) {
         write_global(wait_return(), value);
     }
@@ -5430,5 +5464,24 @@ mod tests {
         assert!(super::is_coffee_make_arg(b"coffee"));
         assert!(super::is_coffee_make_arg(b"coffee!"));
         assert!(!super::is_coffee_make_arg(b"tea"));
+    }
+
+    #[test]
+    fn out_long_split_and_message_delay_helpers_work() {
+        assert_eq!(super::plan_out_long_split(50, 20, false), Some(8));
+        assert_eq!(super::plan_out_long_split(20, 20, false), None);
+        assert_eq!(super::plan_out_long_split(50, 19, false), None);
+        assert_eq!(super::plan_out_long_split(50, 20, true), None);
+
+        assert_eq!(
+            super::resolve_message_delay_ms(1000, false, false),
+            Some(1000)
+        );
+        assert_eq!(
+            super::resolve_message_delay_ms(1000, true, false),
+            Some(100)
+        );
+        assert_eq!(super::resolve_message_delay_ms(1000, false, true), None);
+        assert_eq!(super::resolve_message_delay_ms(1000, true, true), None);
     }
 }
