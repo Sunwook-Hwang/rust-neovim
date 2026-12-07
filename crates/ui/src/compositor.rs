@@ -797,42 +797,6 @@ internal!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_gri
 internal!(reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h, row) });
 internal!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); });
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_render_layout_grid(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<Grid>(),
-        core::mem::align_of::<Grid>(),
-        core::mem::offset_of!(Grid, handle),
-        core::mem::offset_of!(Grid, chars),
-        core::mem::offset_of!(Grid, attrs),
-        core::mem::offset_of!(Grid, vcols),
-        core::mem::offset_of!(Grid, line_offset),
-        core::mem::offset_of!(Grid, dirty_col),
-        core::mem::offset_of!(Grid, rows),
-        core::mem::offset_of!(Grid, cols),
-        core::mem::offset_of!(Grid, valid),
-        core::mem::offset_of!(Grid, throttled),
-        core::mem::offset_of!(Grid, blending),
-        core::mem::offset_of!(Grid, mouse_enabled),
-        core::mem::offset_of!(Grid, zindex),
-        core::mem::offset_of!(Grid, comp_row),
-        core::mem::offset_of!(Grid, comp_col),
-        core::mem::offset_of!(Grid, comp_width),
-        core::mem::offset_of!(Grid, comp_height),
-        core::mem::offset_of!(Grid, comp_index),
-        core::mem::offset_of!(Grid, comp_disabled),
-        core::mem::offset_of!(Grid, pending_comp_index_update),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}
 export!(reovim_ui_comp_init, () -> (), h, {
  let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;*h.current()=h.default_grid();
 });

@@ -2405,45 +2405,6 @@ pub use highlight_command as reovim_do_highlight;
 /// Host references writable native normal-color state.
 pub use restore_terminal_colors as reovim_restore_cterm_colors;
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_render_layout_group(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<Group>(),
-        core::mem::align_of::<Group>(),
-        core::mem::offset_of!(Group, name),
-        core::mem::offset_of!(Group, uppercase_name),
-        core::mem::offset_of!(Group, cleared),
-        core::mem::offset_of!(Group, attr),
-        core::mem::offset_of!(Group, link),
-        core::mem::offset_of!(Group, default_link),
-        core::mem::offset_of!(Group, set),
-        core::mem::offset_of!(Group, default_context),
-        core::mem::offset_of!(Group, script_context),
-        core::mem::offset_of!(Group, cterm),
-        core::mem::offset_of!(Group, cterm_fg),
-        core::mem::offset_of!(Group, cterm_bg),
-        core::mem::offset_of!(Group, cterm_bold),
-        core::mem::offset_of!(Group, gui),
-        core::mem::offset_of!(Group, rgb_fg),
-        core::mem::offset_of!(Group, rgb_bg),
-        core::mem::offset_of!(Group, rgb_sp),
-        core::mem::offset_of!(Group, rgb_fg_index),
-        core::mem::offset_of!(Group, rgb_bg_index),
-        core::mem::offset_of!(Group, rgb_sp_index),
-        core::mem::offset_of!(Group, blend),
-        core::mem::offset_of!(Group, parent),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}
-
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_mode_uses_syn_id as cursor_uses_group;
 pub use reovim_init_highlight as init_highlight;
 pub use reovim_name_to_color as name_to_color;
