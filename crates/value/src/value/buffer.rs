@@ -535,12 +535,6 @@ unsafe fn f_getline(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
         get_buffer_lines(*current_buf(), start, end, retlist, ret);
     }
 }
-/// # Safety
-/// Output is writable for capacity usize values, or is null for a size query.
-pub unsafe extern "C" fn reovim_buffer_layout(out: *mut usize, capacity: usize) -> usize {
-    let _ = (out, capacity);
-    0
-}
 unsafe fn f_deletebufline(
     a: *mut Value,
     ret: *mut Value,

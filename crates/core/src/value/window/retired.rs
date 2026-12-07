@@ -31,8 +31,6 @@ const FR_ROW: i32 = 1;
 /// `LOGLVL_DBG` (`log.h`).
 const LOGLVL_DBG: i32 = 1;
 
-use crate::startup::globals_retired::e_cmdwin;
-use crate::startup::globals_retired::e_not_allowed_to_change_window_layout_in_this_autocmd;
 use crate::startup::globals_retired::tabpage_handles;
 use crate::startup::globals_retired::window_handles;
 unsafe fn map_put_ref_int_ptr_t(
@@ -201,24 +199,6 @@ pub unsafe extern "C" fn reovim_window_delete_tab_handle(p: *mut c_void) {
         map_del_int_ptr_t(tabpage_handles.get().cast(), handle, ptr::null_mut());
     }
 }
-pub unsafe extern "C" fn reovim_window_layout_error(p: *mut c_void, kind: i32) {
-    // SAFETY: Caller passes a valid `Error*`; `text` points to a static NUL-terminated error message.
-    unsafe {
-        let text: *const u8 = if let Some(msg) = layout_error_static_message(kind) {
-            msg.as_ptr().cast()
-        } else if kind == 1 {
-            (&raw const e_not_allowed_to_change_window_layout_in_this_autocmd).cast()
-        } else {
-            (&raw const e_cmdwin).cast()
-        };
-        crate::upcalls_l6_api::reovim_upcall_l6a_api_set_error_str(
-            p.cast(),
-            ERROR_TYPE_EXCEPTION,
-            text,
-        );
-    }
-}
-
 pub unsafe extern "C" fn did_set_winminheight(args: *mut OptionSet) -> *const u8 {
     // SAFETY: Caller passes a valid `optset_T*` on the main thread.
     unsafe { super::frame::reovim_did_set_winminheight(args.cast()) }

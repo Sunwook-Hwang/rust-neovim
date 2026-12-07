@@ -154,17 +154,6 @@ pub unsafe extern "C" fn log_frame(frame: *mut c_void) {
 /// # Safety
 /// The borrowed frame tree is live and trace is a non-mutating Native logging sink.
 pub use log_frame as reovim_log_frame_layout;
-/// # Safety
-/// Output is writable for capacity usize values or null for a size query.
-pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[1, 1];
-    if !out.is_null() && capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
 
 pub use reovim_only_one_window as only_one_window;
 pub(crate) use reovim_win_enter as win_enter;

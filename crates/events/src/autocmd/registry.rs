@@ -204,34 +204,6 @@ export!(reovim_autocmd_free_all, () -> (),|| {
     maps::reovim_map_destroy(IDS);
     super::registration::free_interned_regexes();
 });
-/// # Safety
-/// Output has room for `capacity` layout values.
-pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacity: usize) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let values = [
-        size_of::<Command>(),
-        align_of::<Command>(),
-        offset_of!(Command, pattern),
-        offset_of!(Command, id),
-        offset_of!(Command, desc),
-        offset_of!(Command, command),
-        offset_of!(Command, callback),
-        offset_of!(Command, script),
-        offset_of!(Command, once),
-        offset_of!(Command, nested),
-        size_of::<Commands>(),
-        align_of::<Commands>(),
-        offset_of!(Commands, size),
-        offset_of!(Commands, capacity),
-        offset_of!(Commands, items),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}
 
 // Compile-time values that replaced `RegistryHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.

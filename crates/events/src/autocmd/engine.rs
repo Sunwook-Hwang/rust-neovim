@@ -407,26 +407,6 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     unsafe { apply(event, fname, io, force, group, buf, eap, data) }
 }
 
-/// # Safety
-/// Output must have room for the provided capacity.
-pub unsafe extern "C" fn reovim_autocmd_engine_saved_layout(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let sizes = [
-        core::mem::size_of::<SavedCall>(),
-        core::mem::align_of::<SavedCall>(),
-        core::mem::size_of::<SavedRedo>(),
-        core::mem::align_of::<SavedRedo>(),
-    ];
-    if capacity >= 4 {
-        unsafe {
-            ptr::copy_nonoverlapping(sizes.as_ptr(), out, 4);
-        }
-    }
-    4
-}
-
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `&reovim_allocation_host`

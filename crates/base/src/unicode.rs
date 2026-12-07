@@ -203,17 +203,6 @@ pub fn cw_value_slice(c: i32, entries: &[CellInterval]) -> i32 {
         .map_or(0, |item| i32::from(item.width))
 }
 
-/// # Safety
-/// table is null or contains count nonoverlapping sorted intervals; nonnull count > 0.
-#[inline(always)]
-pub unsafe fn reovim_cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
-    if table.is_null() || count == 0 {
-        return 0;
-    }
-    // SAFETY: caller supplies the sorted table of `count` readable `CellInterval`s.
-    cw_value_slice(c, unsafe { core::slice::from_raw_parts(table, count) })
-}
-
 /// Safe pure display-width and property lookup.
 #[inline]
 pub fn cells_info_with<const SELECTOR: bool>(
