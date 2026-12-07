@@ -13,4 +13,5 @@ exitfree = []
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-expr = { path = "../expr" }
 reovim-state = { path = "../state" }

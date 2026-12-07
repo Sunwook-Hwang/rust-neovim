@@ -9,10 +9,6 @@ use crate::{
     text::case_compare::strcasecmp,
     upcalls::{nlua_exec_file, nlua_exec_ga},
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline,
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_e_restore_funccal as restore_funccal,
-        reovim_upcall_l4e_e_save_funccal as save_funccal,
-    },
     value::{
         expr_types::SavedCall,
         mbyte::{Conversion, convert_setup, string_convert},
@@ -73,6 +69,9 @@ use crate::{
 };
 use reovim_expr::value::expression::evaluator::debugger::retired::{
     entry_dbg_find_breakpoint as dbg_find_breakpoint, entry_has_profiling as has_profiling,
+};
+use reovim_expr::value::expression::evaluator::userfunc::retired::{
+    entry_restore_funccal as restore_funccal, entry_save_funccal as save_funccal,
 };
 
 unsafe fn autocmd(event: i32, name: *mut u8) -> bool {

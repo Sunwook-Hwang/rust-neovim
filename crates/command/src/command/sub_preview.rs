@@ -224,7 +224,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                     next += 1;
                 }
                 original_line = result.end.row;
-                crate::upcalls_l4_display::reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset(
+                reovim_display::decoration::reovim_bufhl_add_hl_pos_offset(
                     buffer,
                     namespace,
                     highlight,
@@ -233,7 +233,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                     column_width,
                 );
             }
-            crate::upcalls_l4_display::reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset(
+            reovim_display::decoration::reovim_bufhl_add_hl_pos_offset(
                 original,
                 namespace,
                 highlight,

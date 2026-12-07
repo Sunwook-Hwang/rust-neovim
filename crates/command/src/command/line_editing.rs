@@ -189,7 +189,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
                 &[crate::message::FormatArg::Unsigned(i64::from(count) as u64)],
             );
         }
-        crate::upcalls_l4_display::reovim_upcall_l4d_em_move_region(
+        reovim_display::extmark::native::extmark_move_region(
             *super::ranges::buffer(),
             first - 1,
             0,

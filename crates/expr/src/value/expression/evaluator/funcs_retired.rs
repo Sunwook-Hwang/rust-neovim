@@ -70,11 +70,6 @@ pub mod native {
     pub(crate) use crate::ffi::libc_ext::{mktime, strftime, strtoul, time};
     #[cfg(windows)]
     pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_color as highlight_color;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_exists as highlight_exists;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name_ext as get_highlight_name_ext;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_has_attr as highlight_has_attr;
-    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_get_final_id as syn_get_final_id;
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id as syn_name2id;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename as eval_vars;
@@ -90,6 +85,10 @@ pub mod native {
         reovim_upcall_l5i_reg_op_set_previous as op_reg_set_previous,
         reovim_upcall_l5i_reg_write_contents_ex as write_reg_contents_ex,
         reovim_upcall_l5i_reg_write_contents_lst as write_reg_contents_lst,
+    };
+    pub(crate) use reovim_display::highlight_group::retired::{
+        get_highlight_name_ext, highlight_color, highlight_exists, highlight_has_attr,
+        syn_get_final_id,
     };
     pub(crate) unsafe extern "C-unwind" fn get_yank_register(
         regname: i32,

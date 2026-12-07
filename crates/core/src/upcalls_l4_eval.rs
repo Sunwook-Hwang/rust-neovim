@@ -196,7 +196,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub fn reovim_upcall_l4e_t_buf_init_chartab(a: V, b: B) -> N;
     pub fn reovim_upcall_l4e_t_parse_isopt(a: U, b: V, c: B) -> N;
-    pub fn reovim_upcall_l4e_t_str_foldcase(a: U, b: N, c: *mut u8, d: N) -> *mut u8;
     pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_tv_nr(a: *mut crate::value::Value, b: *mut N) -> i64;
@@ -236,7 +235,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_set_type(a: N, b: N);
     pub fn reovim_upcall_l4e_v_set_tv(a: N, b: *mut crate::value::Value);
     pub fn reovim_upcall_l4e_v_set_char(a: N);
-    pub fn reovim_upcall_l4e_v_set_cmdarg(a: V, b: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l4e_v_clear(a: *mut crate::hashtab::HashTable);
     pub fn reovim_upcall_l4e_v_unref_dict(a: *mut crate::value::Dict);
     pub fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
@@ -280,7 +278,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_cb_copy(a: *mut Cb, b: *mut Cb);
     pub fn reovim_upcall_l4e_e_cb_free(a: *mut Cb);
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
-    pub fn reovim_upcall_l4e_e_cb_to_string(a: *mut Cb, b: V) -> *mut u8;
     pub fn reovim_upcall_l4e_e_cb_call(a: *mut Cb, b: N, c: *mut Tv, d: *mut Tv) -> B;
     pub fn reovim_upcall_l4e_e_cb_from_tv(a: *mut Cb, b: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
@@ -347,12 +344,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_user_get_scriptlocal_funcname(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l4e_e_func_ref(a: *mut u8);
     pub fn reovim_upcall_l4e_e_func_unref(a: *mut u8);
-    pub fn reovim_upcall_l4e_e_save_funccal(a: V);
-    pub fn reovim_upcall_l4e_e_restore_funccal();
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
-    pub fn reovim_upcall_l4e_e_get_optional_window(a: *mut Tv, b: N) -> *mut u8;
     pub fn reovim_upcall_l4e_e_execute_common(a: *mut Tv, b: *mut Tv, c: N);
     pub fn reovim_upcall_l4e_e_eexe_mod_op(a: *mut Tv, b: *mut Tv, c: U) -> N;
     pub fn reovim_upcall_l4e_e_value_check_lock(a: N, b: U, c: usize) -> B;
@@ -441,7 +435,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_x_get_user_func_name(ctx: V, idx: N) -> *mut u8;
     pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub fn reovim_upcall_l4e_x_get_user_var_name(expand: CV, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4e_x_del_menutrans_vars();
     pub fn reovim_upcall_l4e_x_ex_breakadd(eap: *mut ExCommand);
     pub fn reovim_upcall_l4e_x_dbg_check_skipped(eap: *mut ExCommand) -> B;
     pub fn reovim_upcall_l4e_x_get_expr_name(xp: V, idx: N) -> *mut u8;
@@ -478,7 +471,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_cb_copy(*mut Cb, *mut Cb);
         reovim_upcall_l4e_e_cb_free(*mut Cb);
         reovim_upcall_l4e_e_cb_from_tv(*mut Cb, *const Tv) -> B;
-        reovim_upcall_l4e_e_cb_to_string(*mut Cb, V) -> *mut u8;
         reovim_upcall_l4e_e_dump_userfunc_stats();
         reovim_upcall_l4e_e_eval_expr(V, V) -> V;
         reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
@@ -491,8 +483,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_last_set_msg(ScriptContext);
         reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
         reovim_upcall_l4e_e_partial_unref(V);
-        reovim_upcall_l4e_e_restore_funccal();
-        reovim_upcall_l4e_e_save_funccal(V);
         reovim_upcall_l4e_e_set_vim_var_list(N, *mut crate::value::List);
         reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
@@ -514,7 +504,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_ptr2cells(U) -> N;
         reovim_upcall_l4e_t_rem_backslash(U) -> B;
         reovim_upcall_l4e_t_shellescape(U, B, B) -> *mut u8;
-        reovim_upcall_l4e_t_str_foldcase(U, N, *mut u8, N) -> *mut u8;
         reovim_upcall_l4e_t_trans_characters(*mut u8, N);
         reovim_upcall_l4e_t_transchar(N) -> *mut u8;
         reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
@@ -534,7 +523,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;
         reovim_upcall_l4e_v_internal_str(U, *mut u8);
         reovim_upcall_l4e_v_reset_options();
-        reovim_upcall_l4e_v_set_cmdarg(V, *mut u8) -> *mut u8;
         reovim_upcall_l4e_v_set_nr(N, i64);
         reovim_upcall_l4e_v_set_str(N, U, isize);
         reovim_upcall_l4e_v_set_tv(N, *mut crate::value::Value);
@@ -572,7 +560,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_user_func_name(V, N) -> *mut u8;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_x_get_user_var_name(CV, N) -> *mut u8;
-        reovim_upcall_l4e_x_del_menutrans_vars();
         reovim_upcall_l4e_x_ex_breakadd(*mut ExCommand);
         reovim_upcall_l4e_x_dbg_check_skipped(*mut ExCommand) -> B;
         reovim_upcall_l4e_x_get_expr_name(V, N) -> *mut u8;

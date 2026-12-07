@@ -88,7 +88,6 @@ e!(reovim_upcall_l4d_hg_syn_name2id, (name: *const u8) -> N, crate::highlight_gr
 e!(reovim_upcall_l4d_hg_syn_name2id_len, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_name2id_len(name, len));
 e!(reovim_upcall_l4d_hg_syn_id2attr, (id: N) -> N, crate::highlight_group::boundary::reovim_group_syn_id2attr(id));
 e!(reovim_upcall_l4d_hg_syn_ns_id2attr, (ns_id: N, hl_id: N, optional: *mut B) -> N, crate::highlight_group::retired::syn_ns_id2attr(ns_id, hl_id, optional));
-e!(reovim_upcall_l4d_hg_syn_get_final_id, (hl_id: N) -> N, crate::highlight_group::retired::syn_get_final_id(hl_id));
 e!(
     reovim_upcall_l4d_hg_changed,
     (),
@@ -100,14 +99,8 @@ e!(
     (),
     crate::highlight_group::boundary::reovim_group_free_highlight()
 );
-e!(reovim_upcall_l4d_hg_do_highlight, (line: *const u8, forceit: B, init: B), crate::highlight_group::retired::do_highlight(line, forceit, init));
-e!(reovim_upcall_l4d_hg_load_colors, (name: *mut u8) -> N, crate::highlight_group::retired::load_colors(name));
 e!(reovim_upcall_l4d_hg_set_context_cmd, (xp: *mut u8, arg: *const u8), crate::highlight_group::retired::set_context_in_highlight_cmd(xp, arg));
 e!(reovim_upcall_l4d_hg_get_name, (xp: V, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
-e!(reovim_upcall_l4d_hg_get_name_ext, (xp: V, idx: N, skip_cleared: B) -> *const u8, crate::highlight_group::retired::get_highlight_name_ext(xp, idx, skip_cleared));
-e!(reovim_upcall_l4d_hg_color, (id: N, what: *const u8, modec: N) -> *const u8, crate::highlight_group::retired::highlight_color(id, what, modec));
-e!(reovim_upcall_l4d_hg_exists, (name: *const u8) -> N, crate::highlight_group::retired::highlight_exists(name));
-e!(reovim_upcall_l4d_hg_has_attr, (id: N, flag: N, modec: N) -> *const u8, crate::highlight_group::retired::highlight_has_attr(id, flag, modec));
 
 // Moved L2 highlight::core upcall exports.
 e!(
@@ -138,7 +131,6 @@ e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_ro
 // L4 display (`extmark`) upcall exports.
 e!(reovim_upcall_l4d_em_splice, (buf: V, start_row: N, start_col: N, old_row: N, old_col: N, old_byte: isize, new_row: N, new_col: N, new_byte: isize, undo: N), crate::extmark::native::extmark_splice(buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte, undo));
 e!(reovim_upcall_l4d_em_splice_cols, (buf: V, start_row: N, start_col: N, old_col: N, new_col: N, undo: N), crate::extmark::native::extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo));
-e!(reovim_upcall_l4d_em_move_region, (buf: V, start_row: N, start_col: N, start_byte: isize, extent_row: N, extent_col: N, extent_byte: isize, new_row: N, new_col: N, new_byte: isize, undo: N), crate::extmark::native::extmark_move_region(buf, start_row, start_col, start_byte, extent_row, extent_col, extent_byte, new_row, new_col, new_byte, undo));
 e!(reovim_upcall_l4d_em_adjust, (buf: V, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::native::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
 e!(reovim_upcall_l4d_em_apply_undo, (undo_info: crate::extmark::UndoObject, undo: B), crate::extmark::native::extmark_apply_undo(undo_info, undo));
 
@@ -184,7 +176,6 @@ e!(
 e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::reovim_next_virt_text_chunk(text, position, attr));
 e!(reovim_upcall_l4d_decor_clear_virttext, (text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>), crate::decoration::reovim_clear_virttext(text));
 e!(reovim_upcall_l4d_decor_conceal_line, (w: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
-e!(reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset, (buffer: V, namespace: N, highlight: N, start: crate::decoration::MarkPos, end: crate::decoration::MarkPos, offset: N), crate::decoration::reovim_bufhl_add_hl_pos_offset(buffer, namespace, highlight, start, end, offset));
 
 // L4 display (`os_shell`) upcall exports.
 e!(reovim_upcall_l2_path_get_cmd_output, (cmd: *mut u8, infile: *mut u8, flags: N, len: *mut usize) -> *mut u8, crate::os_shell::command::entry_get_cmd_output(cmd, infile, flags, len));

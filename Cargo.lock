@@ -197,6 +197,7 @@ name = "reovim-command"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-display",
  "reovim-expr",
  "reovim-features",
  "reovim-state",
@@ -263,6 +264,7 @@ name = "reovim-events"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-expr",
  "reovim-state",
 ]
 
@@ -271,6 +273,7 @@ name = "reovim-expr"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-display",
  "reovim-features",
  "reovim-state",
  "reovim-text",
@@ -368,6 +371,7 @@ dependencies = [
  "reovim-display",
  "reovim-edit",
  "reovim-eval",
+ "reovim-expr",
  "reovim-features",
  "reovim-state",
 ]

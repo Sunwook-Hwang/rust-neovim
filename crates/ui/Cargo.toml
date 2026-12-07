@@ -15,4 +15,5 @@ reovim-eval = { path = "../eval" }
 reovim-base = { path = "../base" }
 reovim-display = { path = "../display" }
 reovim-edit = { path = "../edit" }
+reovim-expr = { path = "../expr" }
 reovim-state = { path = "../state" }

@@ -499,13 +499,12 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_do_join as do_join;
 
 pub(crate) use crate::storage::buffer_retired::do_bufdel;
 pub(crate) use crate::storage::buffer_retired::maketitle;
-pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_do_highlight as do_highlight;
-pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_load_colors as load_colors;
 pub(crate) use crate::value::window::retired::close_others;
 pub(crate) use crate::value::window::retired::tabpage_move;
 pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
 pub(crate) use crate::value::window::retired::win_enter;
 pub(crate) use crate::value::window::retired::win_goto;
+pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_colors};
 /// The one `getexline` identity. `do_cmdline` and friends compare line getters by
 /// address (Neovim's `getline_equal(..., getexline)`), and normal mode passes
 /// `c_getexline` itself, so this must be the same function, not a wrapper.

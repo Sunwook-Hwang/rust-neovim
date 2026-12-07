@@ -75,7 +75,8 @@ pub unsafe fn matchadd_dict_arg(
 pub unsafe fn f_clearmatches(args: *mut Value, _ret: *mut Value) {
     unsafe {
         let w: *mut c_void =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_optional_window(args, 0).cast();
+            reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(args, 0)
+                .cast();
         if !w.is_null() {
             clear_matches(w)
         }
@@ -86,7 +87,8 @@ pub unsafe fn f_clearmatches(args: *mut Value, _ret: *mut Value) {
 pub unsafe fn f_getmatches(args: *mut Value, ret: *mut Value) {
     unsafe {
         let w: *mut c_void =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_optional_window(args, 0).cast();
+            reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(args, 0)
+                .cast();
         value::reovim_tv_list_alloc_ret(ret, -3);
         if w.is_null() {
             return;
@@ -141,7 +143,8 @@ pub unsafe fn f_getmatches(args: *mut Value, ret: *mut Value) {
 pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value) {
     unsafe {
         let window: *mut c_void =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_optional_window(args, 1).cast();
+            reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(args, 1)
+                .cast();
         (*ret).data.number = -1;
         if (*args).kind != 4 {
             report_match_error(9, 0, ptr::null());
@@ -361,7 +364,8 @@ pub unsafe fn f_matcharg(args: *mut Value, ret: *mut Value) {
 pub unsafe fn f_matchdelete(args: *mut Value, ret: *mut Value) {
     unsafe {
         let window: *mut c_void =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_optional_window(args, 1).cast();
+            reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(args, 1)
+                .cast();
         (*ret).data.number = if window.is_null() {
             -1
         } else {

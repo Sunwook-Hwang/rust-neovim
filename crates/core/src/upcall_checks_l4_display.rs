@@ -93,18 +93,11 @@ c!(reovim_upcall_l4d_hg_syn_name2id, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2id_len, (*const u8, usize) -> N);
 c!(reovim_upcall_l4d_hg_syn_id2attr, (N) -> N);
 c!(reovim_upcall_l4d_hg_syn_ns_id2attr, (N, N, *mut B) -> N);
-c!(reovim_upcall_l4d_hg_syn_get_final_id, (N) -> N);
 c!(reovim_upcall_l4d_hg_changed, ());
 c!(reovim_upcall_l4d_hg_init, (B, B));
 c!(reovim_upcall_l4d_hg_free_all, ());
-c!(reovim_upcall_l4d_hg_do_highlight, (*const u8, B, B));
-c!(reovim_upcall_l4d_hg_load_colors, (*mut u8) -> N);
 c!(reovim_upcall_l4d_hg_set_context_cmd, (*mut u8, *const u8));
 c!(reovim_upcall_l4d_hg_get_name, (V, N) -> *mut u8);
-c!(reovim_upcall_l4d_hg_get_name_ext, (V, N, B) -> *const u8);
-c!(reovim_upcall_l4d_hg_color, (N, *const u8, N) -> *const u8);
-c!(reovim_upcall_l4d_hg_exists, (*const u8) -> N);
-c!(reovim_upcall_l4d_hg_has_attr, (N, N, N) -> *const u8);
 
 // Moved L2 highlight_core upcalls.
 c_l2!(reovim_upcall_l2_hl_invalidate_blends, ());
@@ -129,10 +122,6 @@ c!(
     (V, N, N, N, N, isize, N, N, isize, N)
 );
 c!(reovim_upcall_l4d_em_splice_cols, (V, N, N, N, N, N));
-c!(
-    reovim_upcall_l4d_em_move_region,
-    (V, N, N, isize, N, N, isize, N, N, isize, N)
-);
 c!(reovim_upcall_l4d_em_adjust, (V, N, N, N, N, N));
 c!(
     reovim_upcall_l4d_em_apply_undo,
@@ -158,17 +147,6 @@ c!(
     (*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>)
 );
 c!(reovim_upcall_l4d_decor_conceal_line, (V, N, B) -> B);
-c!(
-    reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset,
-    (
-        V,
-        N,
-        N,
-        crate::decoration::MarkPos,
-        crate::decoration::MarkPos,
-        N
-    )
-);
 
 // L4 display (`os_shell`) upcalls.
 c!(reovim_upcall_l2_path_get_cmd_output, (*mut u8, *mut u8, N, *mut usize) -> *mut u8);

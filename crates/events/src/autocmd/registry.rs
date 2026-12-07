@@ -175,7 +175,7 @@ export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
 });
 export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
     if (*ac).command.is_null() {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
+        reovim_expr::value::expression::reovim_callback_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
     } else {
         let length=string_len((*ac).command)+1;
         let result=reovim_base::array_host::alloc(length).cast::<u8>();

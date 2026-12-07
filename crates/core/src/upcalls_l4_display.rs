@@ -48,18 +48,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
     pub fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub fn reovim_upcall_l4d_hg_syn_ns_id2attr(ns_id: N, hl_id: N, optional: *mut B) -> N;
-    pub fn reovim_upcall_l4d_hg_syn_get_final_id(hl_id: N) -> N;
     pub fn reovim_upcall_l4d_hg_changed();
     pub fn reovim_upcall_l4d_hg_init(both: B, reset: B);
     pub fn reovim_upcall_l4d_hg_free_all();
-    pub fn reovim_upcall_l4d_hg_do_highlight(line: *const u8, forceit: B, init: B);
-    pub fn reovim_upcall_l4d_hg_load_colors(name: *mut u8) -> N;
     pub fn reovim_upcall_l4d_hg_set_context_cmd(xp: *mut u8, arg: *const u8);
     pub fn reovim_upcall_l4d_hg_get_name(xp: V, idx: N) -> *mut u8;
-    pub fn reovim_upcall_l4d_hg_get_name_ext(xp: V, idx: N, skip_cleared: B) -> *const u8;
-    pub fn reovim_upcall_l4d_hg_color(id: N, what: *const u8, modec: N) -> *const u8;
-    pub fn reovim_upcall_l4d_hg_exists(name: *const u8) -> N;
-    pub fn reovim_upcall_l4d_hg_has_attr(id: N, flag: N, modec: N) -> *const u8;
     pub fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
     pub fn reovim_upcall_l4d_hl_init();
     pub fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
@@ -81,19 +74,6 @@ unsafe extern "C-unwind" {
         start_col: N,
         old_col: N,
         new_col: N,
-        undo: N,
-    );
-    pub fn reovim_upcall_l4d_em_move_region(
-        buf: V,
-        start_row: N,
-        start_col: N,
-        start_byte: isize,
-        extent_row: N,
-        extent_col: N,
-        extent_byte: isize,
-        new_row: N,
-        new_col: N,
-        new_byte: isize,
         undo: N,
     );
     pub fn reovim_upcall_l4d_em_adjust(
@@ -136,14 +116,6 @@ unsafe extern "C-unwind" {
         output: *mut *mut u8,
         nread: *mut usize,
     ) -> N;
-    pub fn reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset(
-        buffer: V,
-        namespace: N,
-        highlight: N,
-        start: crate::decoration::MarkPos,
-        end: crate::decoration::MarkPos,
-        offset: N,
-    );
 }
 
 // DirectSymbolIndex-resolved C-ABI wrappers for Ex commands and Vimscript builtins in `reovim-display`.
@@ -224,18 +196,11 @@ mod link_test_stubs {
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_id2attr(N) -> N;
         reovim_upcall_l4d_hg_syn_ns_id2attr(N, N, *mut B) -> N;
-        reovim_upcall_l4d_hg_syn_get_final_id(N) -> N;
         reovim_upcall_l4d_hg_changed();
         reovim_upcall_l4d_hg_init(B, B);
         reovim_upcall_l4d_hg_free_all();
-        reovim_upcall_l4d_hg_do_highlight(*const u8, B, B);
-        reovim_upcall_l4d_hg_load_colors(*mut u8) -> N;
         reovim_upcall_l4d_hg_set_context_cmd(*mut u8, *const u8);
         reovim_upcall_l4d_hg_get_name(V, N) -> *mut u8;
-        reovim_upcall_l4d_hg_get_name_ext(V, N, B) -> *const u8;
-        reovim_upcall_l4d_hg_color(N, *const u8, N) -> *const u8;
-        reovim_upcall_l4d_hg_exists(*const u8) -> N;
-        reovim_upcall_l4d_hg_has_attr(N, N, N) -> *const u8;
         reovim_upcall_l2_hl_invalidate_blends();
         reovim_upcall_l2_ns_hl_def(N, N, crate::highlight::HlAttrs, N, V);
         reovim_upcall_l2_dump_hl_inspect_stats();
@@ -246,7 +211,6 @@ mod link_test_stubs {
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
         reovim_upcall_l4d_em_splice(V, N, N, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_splice_cols(V, N, N, N, N, N);
-        reovim_upcall_l4d_em_move_region(V, N, N, isize, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_adjust(V, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(crate::extmark::UndoObject, B);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
@@ -257,7 +221,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_decor_next_virt_text_chunk(crate::decoration::NativeVec<crate::decoration::VirtChunk>, *mut usize, *mut N) -> *mut u8;
         reovim_upcall_l4d_decor_clear_virttext(*mut crate::decoration::NativeVec<crate::decoration::VirtChunk>);
         reovim_upcall_l4d_decor_conceal_line(V, N, B) -> B;
-        reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset(V, N, N, crate::decoration::MarkPos, crate::decoration::MarkPos, N);
         reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
         reovim_upcall_l2_path_os_expand_wildcards(N, *mut *mut u8, *mut N, *mut *mut *mut u8, N) -> N;
         reovim_upcall_l4d_os_call_shell(*mut u8, N, *mut u8) -> N;

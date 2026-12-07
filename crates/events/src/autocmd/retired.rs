@@ -98,11 +98,7 @@ pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_prompt as bt_prom
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_funccal as restore_funccal;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_save_funccal as save_funccal;
-pub(super) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_v_clear as vars_clear, reovim_upcall_l4e_v_set_cmdarg as set_cmdarg,
-};
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_get_nr as get_vim_var_nr, reovim_upcall_l4e_v_get_str as get_vim_var_str,
     reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
@@ -116,6 +112,10 @@ pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_f
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_copy_object as copy_object;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free as grid_free;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as ui_comp_remove_grid;
+pub(super) use reovim_expr::value::expression::evaluator::userfunc::retired::{
+    entry_restore_funccal as restore_funccal, entry_save_funccal as save_funccal,
+};
+pub(super) use reovim_expr::value::expression::evaluator::vars::retired::entry_set_cmdarg as set_cmdarg;
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event as restore_v_event;

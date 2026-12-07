@@ -10,5 +10,6 @@ exitfree = ["reovim-expr/exitfree", "reovim-state/exitfree"]
 [dependencies]
 reovim-features = { path = "../features" }
 reovim-base = { path = "../base" }
+reovim-display = { path = "../display" }
 reovim-expr = { path = "../expr" }
 reovim-state = { path = "../state" }
