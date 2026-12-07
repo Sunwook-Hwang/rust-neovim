@@ -1051,13 +1051,10 @@ unsafe fn flush_showmode() {
         }
     }
 }
-unsafe fn use_printf() -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        !reovim_base::editor_globals::embedded_mode()
-            && *host::ui_count() == 0
-            && !*host::ui_ext().add(4)
-    }
+fn use_printf() -> bool {
+    !reovim_base::editor_globals::embedded_mode()
+        && host::ui_count_val() == 0
+        && !host::ui_ext_messages()
 }
 unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool) {
     unsafe {
@@ -1115,7 +1112,9 @@ export!(reovim_msg_ext_emit_chunk,()->(), {emit_chunk()});
 export!(reovim_msg_ext_ui_flush,()->(), {flush_external()});
 export!(reovim_msg_ext_flush_showmode,()->(), {flush_showmode()});
 export!(reovim_msg_puts_len,(text:*const u8,length:isize,highlight:i32,history:bool)->(), {deliver(text,length,highlight,history)});
-export!(reovim_msg_use_printf,()->i32, {i32::from(use_printf())});
+pub extern "C-unwind" fn reovim_msg_use_printf() -> i32 {
+    i32::from(use_printf())
+}
 
 unsafe fn verbose_open() -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -1146,15 +1145,12 @@ unsafe fn verbose_stop() {
         *host::verbose_opened() = false;
     }
 }
-unsafe fn redirecting() -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        !(*host::redirect_file()).is_null()
-            || **host::verbose_file() != 0
-            || reovim_base::editor_globals::redir_reg() != 0
-            || (reovim_base::editor_globals::redir_vname() != 0)
-            || !(*host::capture()).is_null()
-    }
+fn redirecting() -> bool {
+    host::has_redirect_file()
+        || host::has_verbose_file()
+        || reovim_base::editor_globals::redir_reg() != 0
+        || (reovim_base::editor_globals::redir_vname() != 0)
+        || host::has_capture()
 }
 unsafe fn redirect(text: *const u8, maximum: isize) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -1313,13 +1309,14 @@ unsafe fn console(text: *const u8, maximum: isize) {
 }
 export!(reovim_verbose_open,()->i32, {verbose_open()});
 export!(reovim_verbose_stop,()->(), {verbose_stop()});
-export!(reovim_redirecting,()->i32, {i32::from(redirecting())});
+pub extern "C-unwind" fn reovim_redirecting() -> i32 {
+    i32::from(redirecting())
+}
 export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {redirect(text,maximum)});
 export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(), {console(text,maximum)});
 
-unsafe fn grid_highlight() -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe { *(*host::default_hl()).add(retired::HLF_MSG as usize) }
+fn grid_highlight() -> i32 {
+    host::default_hl_msg()
 }
 unsafe fn position_event(row: i32, scrolled: bool) {
     unsafe {
@@ -1361,9 +1358,8 @@ unsafe fn set_position(row: i32, scrolled: bool) {
         }
     }
 }
-unsafe fn use_grid() -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe { !(*host::default_grid()).chars.is_null() && !*host::ui_ext().add(4) }
+fn use_grid() -> bool {
+    host::default_grid_has_chars() && !host::ui_ext_messages()
 }
 unsafe fn validate_grid() {
     unsafe {
@@ -1444,17 +1440,13 @@ unsafe fn validate_grid() {
         }
     }
 }
-unsafe fn scroll_size() -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        *host::scrolled()
-            + *host::command_height() as i32
-            + i32::from(*host::command_height() > 0 || *host::scrolled() > 1)
-    }
+fn scroll_size() -> i32 {
+    let scrolled = host::scrolled_val();
+    let ch = host::command_height_val();
+    scrolled + ch as i32 + i32::from(ch > 0 || scrolled > 1)
 }
-unsafe fn throttle() -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe { use_grid() && *host::redraw_flags() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0 }
+fn throttle() -> bool {
+    use_grid() && host::redraw_flags_val() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0
 }
 unsafe fn scroll_up(may_throttle: bool, zero: bool) {
     unsafe {
@@ -1574,12 +1566,18 @@ unsafe fn reset_scroll() {
 }
 export!(reovim_ui_ext_msg_set_pos,(row:i32,scrolled:bool)->(), {position_event(row,scrolled)});
 export!(reovim_msg_grid_set_pos,(row:i32,scrolled:bool)->(), {set_position(row,scrolled)});
-export!(reovim_msg_use_grid,()->bool, {use_grid()});
+pub extern "C-unwind" fn reovim_msg_use_grid() -> bool {
+    use_grid()
+}
 export!(reovim_msg_grid_validate,()->(), {validate_grid()});
 export!(reovim_msg_line_flush,()->(), {line_flush()});
 export!(reovim_msg_cursor_goto,(row:i32,col:i32)->(), {cursor_goto(row,col)});
-export!(reovim_msg_scrollsize,()->i32, {scroll_size()});
-export!(reovim_msg_do_throttle,()->bool, {throttle()});
+pub extern "C-unwind" fn reovim_msg_scrollsize() -> i32 {
+    scroll_size()
+}
+pub extern "C-unwind" fn reovim_msg_do_throttle() -> bool {
+    throttle()
+}
 export!(reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(), {scroll_up(may_throttle,zero)});
 export!(reovim_msg_scroll_flush,()->(), {scroll_flush()});
 export!(reovim_msg_reset_scroll,()->(), {reset_scroll()});
@@ -1611,16 +1609,13 @@ unsafe fn cursor_goto(row: i32, col: i32) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto((*grid).handle, row, col);
     }
 }
-unsafe fn check() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if !*host::ui_ext().add(4)
-            && *host::message_row() == *host::rows() - 1
-            && reovim_base::editor_globals::msg_col() >= reovim_base::editor_globals::sc_col()
-        {
-            *host::wait_return() = true;
-            reovim_base::editor_globals::set_redraw_cmdline(true);
-        }
+fn check() {
+    if !host::ui_ext_messages()
+        && host::message_row_val() == host::rows_val() - 1
+        && reovim_base::editor_globals::msg_col() >= reovim_base::editor_globals::sc_col()
+    {
+        host::set_wait_return(true);
+        reovim_base::editor_globals::set_redraw_cmdline(true);
     }
 }
 unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bool) {
@@ -1837,7 +1832,9 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
     }
 }
 export!(reovim_msg_puts_display,(text:*const u8,maximum:i32,highlight:i32,recurse:i32)->(), {display(text,maximum,highlight,recurse!=0)});
-export!(reovim_msg_check,()->(), {check()});
+pub extern "C-unwind" fn reovim_msg_check() {
+    check()
+}
 
 unsafe fn clear_eos() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -2997,15 +2994,11 @@ export!(reovim_get_emsg_source,()->*mut u8, {error_source()});
 export!(reovim_get_emsg_lnum,()->*mut u8, {error_line()});
 export!(reovim_msg_source,(highlight:i32)->(), {source(highlight)});
 
-unsafe fn error_not_now() -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let debug = *host::debug_option();
-        (reovim_base::editor_globals::emsg_off() > 0
-            && crate::text_unicode::entry_vim_strchr(debug, 109).is_null()
-            && crate::text_unicode::entry_vim_strchr(debug, 116).is_null())
-            || reovim_base::editor_globals::emsg_skip() > 0
-    }
+fn error_not_now() -> bool {
+    (reovim_base::editor_globals::emsg_off() > 0
+        && !host::debug_option_contains(b'm')
+        && !host::debug_option_contains(b't'))
+        || reovim_base::editor_globals::emsg_skip() > 0
 }
 unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -3131,7 +3124,9 @@ unsafe fn internal_message(text: *const u8) {
         }
     }
 }
-export!(reovim_emsg_not_now,()->i32, {i32::from(error_not_now())});
+pub extern "C-unwind" fn reovim_emsg_not_now() -> i32 {
+    i32::from(error_not_now())
+}
 export!(reovim_emsg_multiline,(text:*const u8,kind:*const u8,highlight:i32,multiple:bool)->bool, {error(text,kind,highlight,multiple)});
 export!(reovim_emsg,(text:*const u8)->bool, {error(text,c"emsg".as_ptr().cast(),host::error_highlight(),false)});
 export!(reovim_iemsg,(text:*const u8)->(), {internal_message(text)});
@@ -3492,13 +3487,13 @@ unsafe fn policy() -> i32 {
         1
     }
 }
-unsafe fn string_object(text: ApiString) -> crate::script::api_object::ApiObject {
+fn string_object(text: ApiString) -> crate::script::api_object::ApiObject {
     crate::script::api_object::ApiObject {
         kind: 4,
         data: crate::script::api_object::ApiData { string: text },
     }
 }
-unsafe fn array_object(
+fn array_object(
     array: crate::script::api_object::ApiArray,
 ) -> crate::script::api_object::ApiObject {
     crate::script::api_object::ApiObject {
@@ -4489,6 +4484,105 @@ pub unsafe fn schedule_text(text: *const u8, multiple: bool) {
 
 pub mod host {
     pub use super::retired::host_fns::*;
+
+    #[inline]
+    fn read_global<T: Copy>(slot: *const T) -> T {
+        // SAFETY: Main-thread editor global scalar slot is initialized for the lifetime of the process.
+        unsafe { *slot }
+    }
+
+    #[inline]
+    fn write_global<T: Copy>(slot: *mut T, value: T) {
+        // SAFETY: Main-thread editor global scalar slot is exclusively accessed on the main thread.
+        unsafe { *slot = value }
+    }
+
+    #[inline]
+    pub(super) fn ui_count_val() -> usize {
+        read_global(ui_count())
+    }
+
+    #[inline]
+    pub(super) fn ui_ext_messages() -> bool {
+        read_global(ui_ext().wrapping_add(4))
+    }
+
+    #[inline]
+    pub(super) fn scrolled_val() -> i32 {
+        read_global(scrolled())
+    }
+
+    #[inline]
+    pub(super) fn command_height_val() -> i64 {
+        read_global(command_height())
+    }
+
+    #[inline]
+    pub(super) fn redraw_flags_val() -> u32 {
+        read_global(redraw_flags())
+    }
+
+    #[inline]
+    pub(super) fn message_row_val() -> i32 {
+        read_global(message_row())
+    }
+
+    #[inline]
+    pub(super) fn rows_val() -> i32 {
+        read_global(rows())
+    }
+
+    #[inline]
+    pub(super) fn set_wait_return(value: bool) {
+        write_global(wait_return(), value);
+    }
+
+    #[inline]
+    pub(super) fn has_redirect_file() -> bool {
+        !read_global(redirect_file()).is_null()
+    }
+
+    #[inline]
+    pub(super) fn has_capture() -> bool {
+        !read_global(capture()).is_null()
+    }
+
+    #[inline]
+    pub(super) fn has_verbose_file() -> bool {
+        let ptr = read_global(verbose_file());
+        !ptr.is_null() && read_global(ptr) != 0
+    }
+
+    #[inline]
+    pub(super) fn default_hl_msg() -> i32 {
+        read_global(read_global(default_hl()).wrapping_add(super::retired::HLF_MSG as usize))
+    }
+
+    #[inline]
+    pub(super) fn default_grid_has_chars() -> bool {
+        let grid = default_grid();
+        // SAFETY: `default_grid` is a live main-thread `ScreenGrid*`.
+        !grid.is_null() && unsafe { !(*grid).chars.is_null() }
+    }
+
+    #[inline]
+    pub(super) fn debug_option_contains(needle: u8) -> bool {
+        let mut ptr = read_global(debug_option());
+        if ptr.is_null() {
+            return false;
+        }
+        loop {
+            let b = read_global(ptr);
+            if b == 0 {
+                return false;
+            }
+            if b == needle {
+                return true;
+            }
+            ptr = ptr.wrapping_add(1);
+        }
+    }
+
     #[inline]
     pub(crate) unsafe fn mouse_position() {
         // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.

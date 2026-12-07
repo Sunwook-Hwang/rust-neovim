@@ -164,7 +164,9 @@ pub(super) mod host_fns {
     host_forward!(with_messages message_character(c: i32) => crate::message::reovim_msg_putchar);
     host_forward!(with_messages message_text(text: *const u8, len: i32, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans_len);
     host_forward!(with_messages message_advance(col: i32) => crate::message::reovim_msg_advance);
-    host_forward!(with_messages cmdline_message_check() => crate::message::reovim_msg_check);
+    pub extern "C" fn cmdline_message_check() {
+        crate::message::reovim_msg_check();
+    }
     host_forward!(with_messages cmdline_prompt_text(s: *const u8, hl: i32, hist: bool) => crate::message::reovim_msg_puts_hl);
     host_forward!(with_messages completion_display_text(s: *const u8, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans);
     host_forward!(with_messages completion_display_long(s: *const u8, hl: i32) => crate::message::reovim_msg_outtrans_long);
