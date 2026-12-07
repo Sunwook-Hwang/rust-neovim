@@ -341,64 +341,46 @@ pub unsafe fn reovim_utf_iscomposing_first(
 #[cfg(test)]
 mod tests {
     use super::*;
-    unsafe extern "C" fn never(_: *const u8, _: *const u8, _: *mut i32) -> bool {
-        false
-    }
     #[test]
     fn keeps_invalid_and_truncated_bytes_and_legacy_lengths() {
-        // SAFETY: inputs are NUL-terminated or bounded to their exact slice length.
-        unsafe {
-            assert_eq!(reovim_utfc_ptr2len_len(std::ptr::null(), -1, never), 0);
-            assert_eq!(reovim_utfc_ptr2len(c"".as_ptr().cast(), never), 0);
-            assert_eq!(reovim_utfc_ptr2len(c"A".as_ptr().cast(), never), 1);
-            assert_eq!(reovim_utfc_ptr2len(c"\xe2".as_ptr().cast(), never), 1);
-            assert_eq!(reovim_utfc_ptr2len_len(b"\xe2\x82".as_ptr(), 2, never), 1);
-            assert_eq!(
-                reovim_utfc_ptr2len(c"\xfc\x80\x80\x80\x80\x80".as_ptr().cast(), never),
-                6
-            );
-        }
+        let never_break = |_: i32, _: i32, _: &mut i32| false;
+        let always_break = |_: i32, _: i32, _: &mut i32| true;
+        assert_eq!(cluster_len_slice::<true>(b"", false, never_break), 0);
+        assert_eq!(cluster_len_slice::<true>(b"\0", false, never_break), 0);
+        assert_eq!(cluster_len_slice::<true>(b"A", false, never_break), 1);
+        assert_eq!(cluster_len_slice::<true>(b"\xe2", false, never_break), 1);
+        assert_eq!(
+            cluster_len_slice::<true>(b"\xe2\x82", false, never_break),
+            1
+        );
+        assert_eq!(
+            cluster_len_slice::<true>(b"\xfc\x80\x80\x80\x80\x80", false, always_break),
+            6
+        );
     }
     #[test]
     fn truncated_next_character_never_reaches_composing_callback() {
-        unsafe extern "C" fn must_not_call(_: *const u8, _: *const u8, _: *mut i32) -> bool {
-            panic!("incomplete character must be excluded")
-        }
-        // SAFETY: `b"a\xe2\x82"` has 3 readable bytes.
-        unsafe {
-            assert_eq!(
-                reovim_utfc_ptr2len_len(b"a\xe2\x82".as_ptr(), 3, must_not_call),
-                1
-            );
-        }
+        assert_eq!(
+            cluster_len_slice::<true>(b"a\xe2\x82", false, |_, _, _| {
+                panic!("incomplete character must be excluded")
+            }),
+            1
+        );
     }
     #[test]
     fn cluster_len_with_handles_ascii_fast_path_and_clusters() {
-        unsafe extern "C" fn always_break(_: i32, _: i32, _: *mut i32) -> bool {
-            true
-        }
-        unsafe extern "C" fn join_combining(_: i32, next: i32, _: *mut i32) -> bool {
-            next != 0x0301
-        }
-        // SAFETY: all test strings are NUL-terminated C literals.
-        unsafe {
-            assert_eq!(
-                cluster_len_with(c"".as_ptr().cast(), always_break, false),
-                0
-            );
-            assert_eq!(
-                cluster_len_with(c"ab".as_ptr().cast(), always_break, false),
-                1
-            );
-            assert_eq!(
-                cluster_len_with(c"─x".as_ptr().cast(), always_break, false),
-                3
-            );
-            assert_eq!(
-                cluster_len_with(c"e\u{0301}x".as_ptr().cast(), join_combining, false),
-                3
-            );
-        }
+        let always_break = |_: i32, _: i32, _: &mut i32| true;
+        let join_combining = |_: i32, next: i32, _: &mut i32| next != 0x0301;
+        assert_eq!(cluster_len_slice::<false>(b"", false, always_break), 0);
+        assert_eq!(cluster_len_slice::<false>(b"ab", false, always_break), 1);
+        assert_eq!(
+            cluster_len_slice::<false>("─x".as_bytes(), false, always_break),
+            3
+        );
+        assert_eq!(
+            cluster_len_slice::<false>("e\u{0301}x".as_bytes(), false, join_combining),
+            3
+        );
     }
 
     #[test]

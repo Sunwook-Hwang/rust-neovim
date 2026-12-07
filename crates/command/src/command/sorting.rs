@@ -115,21 +115,21 @@ const IDS: [i32; 8] = [1, 2, 4, 128, 1, 0, 1, 5];
 
 static SORTBUF1: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static SORTBUF2: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static SORT_NR: SyncCell<bool> = SyncCell::new(false);
-static SORT_RX: SyncCell<bool> = SyncCell::new(false);
-static SORT_FLT: SyncCell<bool> = SyncCell::new(false);
-static SORT_ABORT: SyncCell<bool> = SyncCell::new(false);
+static SORT_NR: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SORT_RX: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SORT_FLT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SORT_ABORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
 
 unsafe fn reset() {
     unsafe {
-        *SORT_ABORT.get() = false;
+        SORT_ABORT.store(false, core::sync::atomic::Ordering::Relaxed);
         *sort_lc.get() = false;
         *sort_ic.get() = false;
-        *SORT_NR.get() = false;
-        *SORT_RX.get() = false;
-        *SORT_FLT.get() = false;
+        SORT_NR.store(false, core::sync::atomic::Ordering::Relaxed);
+        SORT_RX.store(false, core::sync::atomic::Ordering::Relaxed);
+        SORT_FLT.store(false, core::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -151,7 +151,7 @@ unsafe fn bounds(line: *mut u8, len: i32, m: *mut Match) -> (i32, i32) {
         let mut end = len;
         if !pattern(m).is_null() {
             if crate::regex::reovim_vim_regexec_string(m, line, 0, false) {
-                if *SORT_RX.get() {
+                if SORT_RX.load(core::sync::atomic::Ordering::Relaxed) {
                     start = (*m).start[0].offset_from(line) as i32;
                     end = (*m).end[0].offset_from(line) as i32;
                 } else {
@@ -197,16 +197,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
     unsafe {
         let left = *a;
         let right = *b;
-        if *SORT_ABORT.get() {
+        if SORT_ABORT.load(core::sync::atomic::Ordering::Relaxed) {
             return 0;
         }
         fast_breakcheck();
         if *super::ex_cmds_retired::printing_native::interrupted() {
-            *SORT_ABORT.get() = true;
+            SORT_ABORT.store(true, core::sync::atomic::Ordering::Relaxed);
         }
-        let result = if *SORT_NR.get() {
+        let result = if SORT_NR.load(core::sync::atomic::Ordering::Relaxed) {
             compare_number_keys(left.key.number, right.key.number)
-        } else if *SORT_FLT.get() {
+        } else if SORT_FLT.load(core::sync::atomic::Ordering::Relaxed) {
             compare_float_keys(left.key.float, right.key.float)
         } else {
             let l = left.key.line;
@@ -261,13 +261,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                     SortFlagAction::Whitespace => {}
                     SortFlagAction::IgnoreCase => *sort_ic.get() = true,
                     SortFlagAction::Locale => *sort_lc.get() = true,
-                    SortFlagAction::PatternMatch => *SORT_RX.get() = true,
+                    SortFlagAction::PatternMatch => {
+                        SORT_RX.store(true, core::sync::atomic::Ordering::Relaxed)
+                    }
                     SortFlagAction::Numeric => {
-                        *SORT_NR.get() = true;
+                        SORT_NR.store(true, core::sync::atomic::Ordering::Relaxed);
                         formats += 1;
                     }
                     SortFlagAction::Float => {
-                        *SORT_FLT.get() = true;
+                        SORT_FLT.store(true, core::sync::atomic::Ordering::Relaxed);
                         formats += 1;
                     }
                     SortFlagAction::Binary => {
@@ -334,7 +336,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 sort_error(2, ptr::null());
                 break 'sort;
             }
-            *SORT_NR.get() |= numeric_format != 0;
+            if numeric_format != 0 {
+                SORT_NR.store(true, core::sync::atomic::Ordering::Relaxed);
+            }
             let mut line = (*e).line1;
             while line <= (*e).line2 {
                 let mut text = crate::storage::memline::reovim_ml_get(line);
@@ -342,12 +346,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 maximum = maximum.max(len);
                 let (start, end) = bounds(text, len, regexp);
                 let record = records.add((line - (*e).line1) as usize);
-                if *SORT_NR.get() || *SORT_FLT.get() {
+                if SORT_NR.load(core::sync::atomic::Ordering::Relaxed)
+                    || SORT_FLT.load(core::sync::atomic::Ordering::Relaxed)
+                {
                     let terminator = text.add(end as usize);
                     let saved = *terminator;
                     *terminator = 0;
                     let begin = text.add(start as usize);
-                    if *SORT_NR.get() {
+                    if SORT_NR.load(core::sync::atomic::Ordering::Relaxed) {
                         text = if numeric_format & IDS[2] != 0 {
                             reovim_text_skiptohex(begin)
                         } else if numeric_format & IDS[0] != 0 {
@@ -420,7 +426,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 size_of::<SortRecord>(),
                 sort_records_qsort_cmp,
             );
-            if *SORT_ABORT.get() {
+            if SORT_ABORT.load(core::sync::atomic::Ordering::Relaxed) {
                 break 'sort;
             }
             let mut old_bytes = 0isize;
@@ -532,7 +538,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     b' ' | b'\t' => {}
                     b'i' => *sort_ic.get() = true,
                     b'l' => *sort_lc.get() = true,
-                    b'r' => *SORT_RX.get() = true,
+                    b'r' => SORT_RX.store(true, core::sync::atomic::Ordering::Relaxed),
                     b'u' => {
                         if !duplicates {
                             unique = true;

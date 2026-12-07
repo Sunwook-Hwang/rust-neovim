@@ -513,8 +513,7 @@ unsafe fn create(
                 required(e, c"event");
                 break 'create;
             }
-            id = *NEXT_AUTOCMD_ID.get();
-            *NEXT_AUTOCMD_ID.get() = (*NEXT_AUTOCMD_ID.get()).wrapping_add(1);
+            id = NEXT_AUTOCMD_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             for i in 0..events.size {
                 let event = event(*events.items.add(i), e);
                 if (*e).kind != -1 {
@@ -955,7 +954,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
 }
 // `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
 // and API entry points live here.
-static NEXT_AUTOCMD_ID: SyncCell<i64> = SyncCell::new(1);
+static NEXT_AUTOCMD_ID: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(1);
 use crate::autocmd::retired::{
     apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group,
     aucmd_span_pattern, augroup_add, augroup_del, augroup_exists, augroup_find, augroup_name,
