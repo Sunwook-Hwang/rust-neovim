@@ -461,6 +461,87 @@ pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods
     register_metatable_with_safe(s, kind, methods, &[]);
 }
 
+/// Shared libuv callback for 0-argument event handles (`idle`, `check`, `prepare`, `timer`).
+pub(super) unsafe extern "C" fn simple_event_cb(raw: *mut c_void) {
+    // SAFETY: `raw` is an initialized libuv handle whose data was set by `handle::setup`.
+    unsafe {
+        let d = data(raw);
+        if !d.is_null() {
+            call_callback(d, CallbackSlot::Event, 0);
+        }
+    }
+}
+
+/// Allocate and initialize a simple loop handle (`idle`, `check`, `prepare`, `timer`).
+pub(super) fn init_simple_handle(
+    s: LuvStack,
+    kind: HandleKind,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
+) -> i32 {
+    // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
+    unsafe {
+        let ctx = super::context(s.raw());
+        let raw = alloc(s.raw(), kind);
+        let ret = init((*ctx).loop_, raw);
+        if ret < 0 {
+            discard_uninitialized(s.raw(), raw);
+            return s.push_error(ret);
+        }
+        setup(s.raw(), ctx, raw, kind);
+    }
+    1
+}
+
+/// Allocate and initialize a handle taking an integer fd/socket argument (`poll`, `socket_poll`).
+pub(super) fn init_fd_handle(
+    s: LuvStack,
+    kind: HandleKind,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> i32,
+) -> i32 {
+    let fd = s.check_integer(1) as i32;
+    // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
+    unsafe {
+        let ctx = super::context(s.raw());
+        let raw = alloc(s.raw(), kind);
+        let ret = init((*ctx).loop_, raw, fd);
+        if ret < 0 {
+            discard_uninitialized(s.raw(), raw);
+            return s.push_error(ret);
+        }
+        setup(s.raw(), ctx, raw, kind);
+    }
+    1
+}
+
+/// Start a simple 0-argument event handle (`idle`, `check`, `prepare`).
+pub(super) fn start_simple_handle(
+    s: LuvStack,
+    kind: HandleKind,
+    start: unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void)) -> i32,
+) -> i32 {
+    // SAFETY: `check_kind` validates the live handle before setting its callback and starting it.
+    let status = unsafe {
+        let raw = check_kind(s.raw(), 1, kind);
+        set_callback(s.raw(), data(raw), CallbackSlot::Event, 2);
+        start(raw, simple_event_cb)
+    };
+    s.push_result(status)
+}
+
+/// Invoke a 1-argument libuv status operation on a validated handle (`stop`, `again`, etc.).
+pub(super) fn run_handle_op(
+    s: LuvStack,
+    kind: HandleKind,
+    op: unsafe extern "C" fn(*mut c_void) -> i32,
+) -> i32 {
+    // SAFETY: `check_kind` validates the live handle before invoking `op`.
+    let status = unsafe {
+        let raw = check_kind(s.raw(), 1, kind);
+        op(raw)
+    };
+    s.push_result(status)
+}
+
 #[cfg(test)]
 mod handle_safe_tests {
     use super::{HandleKind, is_buffer_size_query, resolve_stack_index};

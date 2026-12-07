@@ -3,26 +3,23 @@
 use core::ffi::{CStr, c_void};
 
 use crate::ffi::{libuv, luajit};
-use crate::lua::converter::State;
 
-use super::{CallbackSlot, HandleKind, Method, context, error, handle, result};
+use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
 
 const UV_READABLE: i32 = 1;
 const UV_WRITABLE: i32 = 2;
 const UV_DISCONNECT: i32 = 4;
 const UV_PRIORITIZED: i32 = 8;
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_poll", luv_new_poll),
     (c"new_socket_poll", luv_new_socket_poll),
     (c"poll_start", luv_poll_start),
     (c"poll_stop", luv_poll_stop),
 ];
 
-pub(super) const METHODS: &[Method] = &[(c"start", luv_poll_start), (c"stop", luv_poll_stop)];
+pub(super) const METHODS: &[SafeMethod] = &[(c"start", luv_poll_start), (c"stop", luv_poll_stop)];
 
-/// Register `uv_poll` metatable and module functions.
-///
 pub fn parse_poll_events(spec: &[u8]) -> Option<i32> {
     match spec {
         b"r" => Some(UV_READABLE),
@@ -83,67 +80,35 @@ unsafe extern "C" fn poll_cb(raw: *mut c_void, status: i32, events: i32) {
     }
 }
 
-unsafe extern "C-unwind" fn luv_new_poll(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `luaL_checkinteger` validates fd.
-    unsafe {
-        let ctx = context(l);
-        let fd = luajit::luaL_checkinteger(l, 1) as i32;
-        let raw = handle::alloc(l, HandleKind::Poll);
-        let ret = libuv::uv_poll_init((*ctx).loop_, raw, fd);
-        if ret < 0 {
-            handle::discard_uninitialized(l, raw);
-            return error(l, ret);
+fn luv_new_poll(s: LuvStack) -> i32 {
+    handle::init_fd_handle(s, HandleKind::Poll, libuv::uv_poll_init)
+}
+
+fn luv_new_socket_poll(s: LuvStack) -> i32 {
+    handle::init_fd_handle(s, HandleKind::Poll, libuv::uv_poll_init_socket)
+}
+
+fn luv_poll_start(s: LuvStack) -> i32 {
+    let events = if s.type_at(2) <= 0 {
+        UV_READABLE | UV_WRITABLE
+    } else {
+        let spec = s.check_lstring(2);
+        match parse_poll_events(spec) {
+            Some(ev) => ev,
+            None => s.arg_error(2, c"invalid poll event option"),
         }
-        handle::setup(l, ctx, raw, HandleKind::Poll);
-        1
-    }
+    };
+    // SAFETY: `handle::check_kind` validates `uv_poll` before setting its callback and starting it.
+    let status = unsafe {
+        let raw = handle::check_kind(s.raw(), 1, HandleKind::Poll);
+        handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Event, 3);
+        libuv::uv_poll_start(raw, events, poll_cb)
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_new_socket_poll(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `luaL_checkinteger` validates socket fd.
-    unsafe {
-        let ctx = context(l);
-        let sock = luajit::luaL_checkinteger(l, 1) as i32;
-        let raw = handle::alloc(l, HandleKind::Poll);
-        let ret = libuv::uv_poll_init_socket((*ctx).loop_, raw, sock);
-        if ret < 0 {
-            handle::discard_uninitialized(l, raw);
-            return error(l, ret);
-        }
-        handle::setup(l, ctx, raw, HandleKind::Poll);
-        1
-    }
-}
-
-unsafe extern "C-unwind" fn luv_poll_start(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_poll`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Poll);
-        let events = if luajit::lua_type(l, 2) <= 0 {
-            UV_READABLE | UV_WRITABLE
-        } else {
-            let mut len = 0usize;
-            let ptr = luajit::luaL_checklstring(l, 2, &mut len);
-            let spec = core::slice::from_raw_parts(ptr, len);
-            match parse_poll_events(spec) {
-                Some(ev) => ev,
-                None => {
-                    luajit::luaL_argerror(l, 2, c"invalid poll event option".as_ptr().cast());
-                    return 0;
-                }
-            }
-        };
-        handle::set_callback(l, handle::data(raw), CallbackSlot::Event, 3);
-        result(l, libuv::uv_poll_start(raw, events, poll_cb))
-    }
-}
-
-unsafe extern "C-unwind" fn luv_poll_stop(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `handle::check_kind` validates `uv_poll`.
-    unsafe {
-        let raw = handle::check_kind(l, 1, HandleKind::Poll);
-        result(l, libuv::uv_poll_stop(raw))
-    }
+fn luv_poll_stop(s: LuvStack) -> i32 {
+    handle::run_handle_op(s, HandleKind::Poll, libuv::uv_poll_stop)
 }
 
 #[cfg(test)]

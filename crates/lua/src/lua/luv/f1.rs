@@ -78,7 +78,6 @@ const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
 /// Register all `f1`-owned `luv` tables, metatables, and module functions.
 ///
 enum ModuleKind {
-    Handle(super::HandleKind),
     Stream(super::HandleKind),
     Plain,
 }
@@ -90,36 +89,6 @@ struct ModuleSpec {
 }
 
 const F1_MODULES: &[ModuleSpec] = &[
-    ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Timer),
-        methods: timer::METHODS,
-        functions: timer::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Idle),
-        methods: idle::METHODS,
-        functions: idle::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Check),
-        methods: check::METHODS,
-        functions: check::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Prepare),
-        methods: prepare::METHODS,
-        functions: prepare::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Async),
-        methods: async_handle::METHODS,
-        functions: async_handle::FUNCTIONS,
-    },
-    ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Poll),
-        methods: poll::METHODS,
-        functions: poll::FUNCTIONS,
-    },
     ModuleSpec {
         kind: ModuleKind::Plain,
         methods: &[],
@@ -137,6 +106,28 @@ const F1_MODULES: &[ModuleSpec] = &[
     },
 ];
 
+const F1_SAFE_HANDLE_MODULES: &[(
+    super::HandleKind,
+    &[super::SafeMethod],
+    &[super::SafeMethod],
+)] = &[
+    (super::HandleKind::Timer, timer::METHODS, timer::FUNCTIONS),
+    (super::HandleKind::Idle, idle::METHODS, idle::FUNCTIONS),
+    (super::HandleKind::Check, check::METHODS, check::FUNCTIONS),
+    (
+        super::HandleKind::Prepare,
+        prepare::METHODS,
+        prepare::FUNCTIONS,
+    ),
+    (
+        super::HandleKind::Async,
+        async_handle::METHODS,
+        async_handle::FUNCTIONS,
+    ),
+    (super::HandleKind::Poll, poll::METHODS, poll::FUNCTIONS),
+    (super::HandleKind::Udp, udp::METHODS, udp::FUNCTIONS),
+];
+
 pub(super) unsafe fn register(l: *mut State) {
     // SAFETY: Caller guarantees `l` is valid with module table at stack top.
     unsafe {
@@ -149,9 +140,6 @@ pub(super) unsafe fn register(l: *mut State) {
         register_safe_functions(l, STATELESS_SAFE_FUNCTIONS);
         for spec in F1_MODULES {
             match spec.kind {
-                ModuleKind::Handle(kind) => {
-                    super::handle::register_metatable(l, kind, spec.methods)
-                }
                 ModuleKind::Stream(kind) => {
                     super::stream::register_metatable(l, kind, spec.methods)
                 }
@@ -161,23 +149,26 @@ pub(super) unsafe fn register(l: *mut State) {
         }
         work::register(l);
         let s = super::LuvStack::from_raw(l);
-        super::handle::register_metatable_with_safe(s, super::HandleKind::Udp, &[], udp::METHODS);
-        register_safe_functions(l, udp::FUNCTIONS);
+        for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
+            super::handle::register_metatable_with_safe(s, kind, &[], methods);
+            register_safe_functions(l, functions);
+        }
         thread::register(s);
     }
 }
 
 #[cfg(test)]
 mod f1_module_spec_tests {
-    use super::{F1_MODULES, ModuleKind};
+    use super::{F1_MODULES, F1_SAFE_HANDLE_MODULES, ModuleKind};
 
     #[test]
     fn f1_module_specs_match_kind_invariants() {
-        assert_eq!(F1_MODULES.len(), 9);
+        assert_eq!(F1_MODULES.len(), 3);
+        assert_eq!(F1_SAFE_HANDLE_MODULES.len(), 7);
         for spec in F1_MODULES {
             assert!(!spec.functions.is_empty());
             match spec.kind {
-                ModuleKind::Handle(_) | ModuleKind::Stream(_) => {
+                ModuleKind::Stream(_) => {
                     assert!(!spec.methods.is_empty());
                 }
                 ModuleKind::Plain => {

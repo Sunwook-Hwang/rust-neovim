@@ -1,7 +1,7 @@
 //! Lua signal watchers following luv 1.52.1-0.
 
-use super::{CallbackSlot, HandleKind, Method, RawHandle, context, error, handle, result};
-use crate::{ffi::luajit as lua, lua::converter::State, runtime_rs::uv::luv_watch as uv};
+use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, context, handle};
+use crate::{ffi::luajit as lua, runtime_rs::uv::luv_watch as uv};
 use core::{ffi::CStr, ptr};
 
 const KIND: HandleKind = HandleKind::Signal;
@@ -112,7 +112,11 @@ const NAMES: &[&CStr] = &[
 ];
 
 pub(super) fn signal_number(name: &CStr) -> Option<i32> {
-    let matches = |candidate: &CStr| candidate == name;
+    signal_number_bytes(name.to_bytes())
+}
+
+pub(super) fn signal_number_bytes(name: &[u8]) -> Option<i32> {
+    let matches = |candidate: &CStr| candidate.to_bytes() == name;
     #[cfg(unix)]
     if matches(c"sigiot") {
         return Some(6);
@@ -134,19 +138,19 @@ fn signal_name(number: i32) -> Option<&'static CStr> {
         .filter(|name| !name.is_empty())
 }
 
-unsafe extern "C-unwind" fn new(l: *mut State) -> i32 {
-    // SAFETY: Lua owns l and the top userdata; failed initialization transfers no libuv ownership.
+fn new(s: LuvStack) -> i32 {
+    // SAFETY: Lua owns `s.raw()` and the top userdata; failed initialization transfers no libuv ownership.
     unsafe {
-        let ctx = context(l);
-        let h = handle::alloc(l, KIND);
+        let ctx = context(s.raw());
+        let h = handle::alloc(s.raw(), KIND);
         let status = uv::signal_init((*ctx).loop_, h);
         if status < 0 {
-            handle::discard_uninitialized(l, h);
-            return error(l, status);
+            handle::discard_uninitialized(s.raw(), h);
+            return s.push_error(status);
         }
-        handle::setup(l, ctx, h, KIND);
-        1
+        handle::setup(s.raw(), ctx, h, KIND);
     }
+    1
 }
 
 unsafe extern "C-unwind" fn callback(h: RawHandle, signum: i32) {
@@ -161,50 +165,54 @@ unsafe extern "C-unwind" fn callback(h: RawHandle, signum: i32) {
     }
 }
 
-unsafe fn start_signal(l: *mut State, oneshot: bool) -> i32 {
-    // SAFETY: Lua validates the stack args; check_kind yields initialized watcher storage.
-    unsafe {
-        let h = handle::check_kind(l, 1, KIND);
-        let signum = if lua::lua_isnumber(l, 2) != 0 {
-            lua::lua_tointeger(l, 2) as i32
-        } else if lua::lua_isstring(l, 2) != 0 {
-            let name = CStr::from_ptr(lua::luaL_checklstring(l, 2, ptr::null_mut()).cast());
-            let Some(number) = signal_number(name) else {
-                return lua::luaL_argerror(l, 2, c"Invalid Signal name".as_ptr().cast());
-            };
-            number
-        } else {
-            return lua::luaL_argerror(l, 2, c"Missing Signal name".as_ptr().cast());
+fn parse_signal_arg(s: LuvStack) -> i32 {
+    if s.is_number(2) {
+        s.to_integer(2) as i32
+    } else if s.is_string(2) {
+        let Some(number) = signal_number_bytes(s.check_lstring(2)) else {
+            s.arg_error(2, c"Invalid Signal name");
         };
-        if lua::lua_type(l, 3) > 0 {
-            handle::set_callback(l, handle::data(h), CallbackSlot::Event, 3);
-        }
-        result(l, uv::signal_start(h, callback, signum, oneshot))
+        number
+    } else {
+        s.arg_error(2, c"Missing Signal name");
     }
 }
 
-unsafe extern "C-unwind" fn start(l: *mut State) -> i32 {
-    // SAFETY: Lua provides the live state and propagates argument errors.
-    unsafe { start_signal(l, false) }
+fn start_signal(s: LuvStack, oneshot: bool) -> i32 {
+    let signum = parse_signal_arg(s);
+    let has_cb = s.type_at(3) > 0;
+    // SAFETY: `check_kind` yields initialized watcher storage; `set_callback` roots the Lua callback.
+    let status = unsafe {
+        let h = handle::check_kind(s.raw(), 1, KIND);
+        if has_cb {
+            handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 3);
+        }
+        uv::signal_start(h, callback, signum, oneshot)
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn start_oneshot(l: *mut State) -> i32 {
-    // SAFETY: Lua provides the live state and propagates argument errors.
-    unsafe { start_signal(l, true) }
+fn start(s: LuvStack) -> i32 {
+    start_signal(s, false)
 }
 
-unsafe extern "C-unwind" fn stop(l: *mut State) -> i32 {
+fn start_oneshot(s: LuvStack) -> i32 {
+    start_signal(s, true)
+}
+
+fn stop(s: LuvStack) -> i32 {
     // SAFETY: check_kind returns a live signal handle or raises a Lua error.
-    unsafe { result(l, uv::signal_stop(handle::check_kind(l, 1, KIND))) }
+    let status = unsafe { uv::signal_stop(handle::check_kind(s.raw(), 1, KIND)) };
+    s.push_result(status)
 }
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_signal", new),
     (c"signal_start", start),
     (c"signal_start_oneshot", start_oneshot),
     (c"signal_stop", stop),
 ];
-pub(super) const METHODS: &[Method] = &[(c"start", start), (c"stop", stop)];
+pub(super) const METHODS: &[SafeMethod] = &[(c"start", start), (c"stop", stop)];
 
 #[cfg(test)]
 mod signal_safe_tests {
