@@ -1,8 +1,8 @@
 //! Lua userdata and callback references for libuv handles.
 
 use super::{
-    CallbackSlot, HandleKind, LuaRef, LuvCtx, Method, NOREF, REFNIL, RawHandle, check_callable,
-    error, register_functions, result,
+    CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, Method, NOREF, REFNIL, RawHandle,
+    SafeMethod, check_callable,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
 use crate::lua::converter::State;
@@ -46,6 +46,20 @@ impl HandleKind {
             Self::Signal => c"uv_signal",
         }
     }
+
+    pub(super) fn is_abstract(self) -> bool {
+        matches!(self, Self::Handle | Self::Stream)
+    }
+}
+
+/// Normalize a relative Lua stack index to an absolute positive index.
+pub(super) fn resolve_stack_index(top: i32, index: i32) -> i32 {
+    if index < 0 { top + index + 1 } else { index }
+}
+
+/// Whether a `send_buffer_size`/`recv_buffer_size` argument requests a query (`0`) vs mutation.
+pub(super) fn is_buffer_size_query(value: i32) -> bool {
+    value == 0
 }
 
 #[inline(never)]
@@ -120,7 +134,7 @@ pub(super) unsafe fn check_member(
     // SAFETY: the registration table contains the accepted concrete pointer-userdata metatables.
     unsafe {
         let top = lua::lua_gettop(l);
-        let absolute = if index < 0 { top + index + 1 } else { index };
+        let absolute = resolve_stack_index(top, index);
         if lua::lua_type(l, absolute) == 7 && lua::lua_objlen(l, absolute) == size_of::<RawHandle>()
         {
             lua::lua_getfield(l, REGISTRY, registry.as_ptr().cast());
@@ -265,17 +279,17 @@ unsafe extern "C-unwind" fn free_handle(h: RawHandle) {
     }
 }
 
-unsafe extern "C-unwind" fn gc(l: *mut State) -> i32 {
+fn gc(s: LuvStack) -> i32 {
+    if s.type_at(1) != 7 || s.obj_len(1) != size_of::<RawHandle>() {
+        return 0;
+    }
     // SAFETY: concrete handle metatables install this finalizer on pointer-sized full userdata.
     unsafe {
-        if lua::lua_type(l, 1) != 7 || lua::lua_objlen(l, 1) != size_of::<RawHandle>() {
-            return 0;
-        }
-        let slot = lua::lua_touserdata(l, 1).cast::<RawHandle>();
+        let slot = lua::lua_touserdata(s.raw(), 1).cast::<RawHandle>();
         if slot.read().is_null() {
             return 0;
         }
-        let h = check(l, 1);
+        let h = check(s.raw(), 1);
         let data = data(h);
         if (*data).reference == NOREF {
             slot.write(ptr::null_mut());
@@ -287,16 +301,16 @@ unsafe extern "C-unwind" fn gc(l: *mut State) -> i32 {
         } else {
             (*data).reference = REFNIL;
         }
-        0
     }
+    0
 }
 
-unsafe extern "C-unwind" fn tostring(l: *mut State) -> i32 {
+fn tostring(s: LuvStack) -> i32 {
     // SAFETY: checked handle type has a static NUL-terminated libuv name, and %p takes the native pointer.
     unsafe {
-        let h = check(l, 1);
+        let h = check(s.raw(), 1);
         lua::lua_pushfstring(
-            l,
+            s.raw(),
             c"uv_%s_t: %p".as_ptr().cast(),
             uv::kind_name(uv::kind(h)),
             h,
@@ -305,15 +319,16 @@ unsafe extern "C-unwind" fn tostring(l: *mut State) -> i32 {
     1
 }
 
-unsafe extern "C-unwind" fn close(l: *mut State) -> i32 {
+fn close(s: LuvStack) -> i32 {
+    let has_cb = s.type_at(2) > 0;
     // SAFETY: check validates the handle; libuv retains it through close_cb using its userdata root.
     unsafe {
-        let h = check(l, 1);
+        let h = check(s.raw(), 1);
         if uv::handle_is_closing(h) != 0 {
-            lua::luaL_error(l, c"handle %p is already closing".as_ptr().cast(), h);
+            lua::luaL_error(s.raw(), c"handle %p is already closing".as_ptr().cast(), h);
         }
-        if lua::lua_type(l, 2) > 0 {
-            set_callback(l, data(h), CallbackSlot::Close, 2);
+        if has_cb {
+            set_callback(s.raw(), data(h), CallbackSlot::Close, 2);
         }
         uv::close(h, close_cb);
     }
@@ -322,15 +337,13 @@ unsafe extern "C-unwind" fn close(l: *mut State) -> i32 {
 
 macro_rules! predicate {
     ($name:ident, $query:ident) => {
-        unsafe extern "C-unwind" fn $name(l: *mut State) -> i32 {
+        fn $name(s: LuvStack) -> i32 {
             // SAFETY: the query receives a validated native handle and writes no Lua-owned memory.
-            unsafe {
-                let status = uv::$query(check(l, 1));
-                if status < 0 {
-                    return error(l, status);
-                }
-                lua::lua_pushboolean(l, status);
+            let status = unsafe { uv::$query(check(s.raw(), 1)) };
+            if status < 0 {
+                return s.push_error(status);
             }
+            s.push_bool(status != 0);
             1
         }
     };
@@ -339,72 +352,67 @@ predicate!(is_active, is_active);
 predicate!(is_closing, handle_is_closing);
 predicate!(has_ref, has_ref);
 
-unsafe extern "C-unwind" fn add_ref(l: *mut State) -> i32 {
+fn add_ref(s: LuvStack) -> i32 {
     // SAFETY: check validates the libuv handle before changing its loop reference.
-    unsafe { uv::add_ref(check(l, 1)) };
+    unsafe { uv::add_ref(check(s.raw(), 1)) };
     0
 }
 
-unsafe extern "C-unwind" fn unref(l: *mut State) -> i32 {
+fn unref(s: LuvStack) -> i32 {
     // SAFETY: check validates the libuv handle before changing its loop reference.
-    unsafe { uv::unref_handle(check(l, 1)) };
+    unsafe { uv::unref_handle(check(s.raw(), 1)) };
     0
 }
 
-unsafe fn buffer_size(l: *mut State, send: bool) -> i32 {
+fn buffer_size(s: LuvStack, send: bool) -> i32 {
+    let mut value = if s.type_at(2) > 0 {
+        s.check_integer(2) as i32
+    } else {
+        0
+    };
+    let querying = is_buffer_size_query(value);
     // SAFETY: the native call writes to a local integer and uses a validated live handle.
-    unsafe {
-        let h = check(l, 1);
-        let mut value = if lua::lua_type(l, 2) > 0 {
-            lua::luaL_checkinteger(l, 2) as i32
-        } else {
-            0
-        };
-        let querying = value == 0;
-        let status = uv::buffer_size(h, send, &mut value);
-        if status >= 0 && querying {
-            lua::lua_pushinteger(l, value as isize);
-            1
-        } else {
-            result(l, status)
-        }
+    let status = unsafe { uv::buffer_size(check(s.raw(), 1), send, &mut value) };
+    if status >= 0 && querying {
+        s.push_integer(value as isize);
+        1
+    } else {
+        s.push_result(status)
     }
 }
 
-unsafe extern "C-unwind" fn send_buffer_size(l: *mut State) -> i32 {
-    // SAFETY: the live caller stack supplies the handle and optional size.
-    unsafe { buffer_size(l, true) }
+fn send_buffer_size(s: LuvStack) -> i32 {
+    buffer_size(s, true)
 }
 
-unsafe extern "C-unwind" fn recv_buffer_size(l: *mut State) -> i32 {
-    // SAFETY: the live caller stack supplies the handle and optional size.
-    unsafe { buffer_size(l, false) }
+fn recv_buffer_size(s: LuvStack) -> i32 {
+    buffer_size(s, false)
 }
 
-unsafe extern "C-unwind" fn fileno(l: *mut State) -> i32 {
+fn fileno(s: LuvStack) -> i32 {
     // SAFETY: a checked handle remains rooted while libuv resolves its descriptor.
-    unsafe {
-        match uv::fileno(check(l, 1)) {
-            Ok(fd) => {
-                lua::lua_pushinteger(l, fd);
-                1
-            }
-            Err(status) => error(l, status),
+    match unsafe { uv::fileno(check(s.raw(), 1)) } {
+        Ok(fd) => {
+            s.push_integer(fd);
+            1
         }
+        Err(status) => s.push_error(status),
     }
 }
 
-unsafe extern "C-unwind" fn get_type(l: *mut State) -> i32 {
+fn get_type(s: LuvStack) -> i32 {
     // SAFETY: the type query returns the tag and its static libuv name for a checked handle.
-    unsafe {
-        let kind = uv::kind(check(l, 1));
-        lua::lua_pushstring(l, uv::kind_name(kind));
-        lua::lua_pushinteger(l, kind as isize);
-    }
+    let (kind, name) = unsafe {
+        let kind = uv::kind(check(s.raw(), 1));
+        let name = CStr::from_ptr(uv::kind_name(kind).cast());
+        (kind, name)
+    };
+    s.push_cstr(name);
+    s.push_integer(kind as isize);
     2
 }
 
-pub(super) const METHODS: &[Method] = &[
+pub(super) const METHODS: &[SafeMethod] = &[
     (c"is_active", is_active),
     (c"is_closing", is_closing),
     (c"close", close),
@@ -415,29 +423,64 @@ pub(super) const METHODS: &[Method] = &[
     (c"recv_buffer_size", recv_buffer_size),
     (c"fileno", fileno),
 ];
-pub(super) const MODULE_FUNCTIONS: &[Method] = &[(c"handle_get_type", get_type)];
+pub(super) const MODULE_FUNCTIONS: &[SafeMethod] = &[(c"handle_get_type", get_type)];
+
+pub(super) fn register_metatable_with_safe(
+    s: LuvStack,
+    kind: HandleKind,
+    methods: &[Method],
+    safe_methods: &[SafeMethod],
+) {
+    s.get_registry_field(c"uv_handle");
+    if kind.is_abstract() {
+        // luv replaces these abstract metatables' registry names with membership tables.
+        // The original metatables survive only as keys in the handle set.
+        s.create_table(0, 3);
+    } else {
+        s.new_metatable(kind.metatable());
+    }
+    s.register_safe_functions(&[(c"__tostring", tostring), (c"__gc", gc)]);
+    s.create_table(
+        0,
+        (methods.len() + safe_methods.len() + METHODS.len() + 1) as i32,
+    );
+    s.register_functions(methods);
+    s.register_safe_functions(safe_methods);
+    s.register_safe_functions(METHODS);
+    s.register_safe_functions(&[(c"get_type", get_type)]);
+    s.set_field(-2, c"__index");
+    s.push_bool(true);
+    s.raw_set(-3);
+    s.set_top(-2);
+}
 
 #[inline(never)]
 pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {
-    // SAFETY: the caller initializes registry.uv_handle before registration; all functions are static Lua callbacks.
-    unsafe {
-        lua::lua_getfield(l, REGISTRY, c"uv_handle".as_ptr().cast());
-        if matches!(kind, HandleKind::Handle | HandleKind::Stream) {
-            // luv replaces these abstract metatables' registry names with membership tables.
-            // The original metatables survive only as keys in the handle set.
-            lua::lua_createtable(l, 0, 3);
-        } else {
-            super::new_metatable(l, kind.metatable());
-        }
-        register_functions(l, &[(c"__tostring", tostring), (c"__gc", gc)]);
-        lua::lua_createtable(l, 0, (methods.len() + METHODS.len() + 1) as i32);
-        register_functions(l, methods);
-        register_functions(l, METHODS);
-        register_functions(l, &[(c"get_type", get_type)]);
-        lua::lua_setfield(l, -2, c"__index".as_ptr().cast());
-        lua::lua_pushboolean(l, 1);
-        lua::lua_rawset(l, -3);
-        lua::lua_settop(l, -2);
+    // SAFETY: Caller guarantees `l` is a valid live `lua_State*`.
+    let s = unsafe { LuvStack::from_raw(l) };
+    register_metatable_with_safe(s, kind, methods, &[]);
+}
+
+#[cfg(test)]
+mod handle_safe_tests {
+    use super::{HandleKind, is_buffer_size_query, resolve_stack_index};
+
+    #[test]
+    fn resolve_stack_index_normalizes_positive_and_negative() {
+        assert_eq!(resolve_stack_index(5, 1), 1);
+        assert_eq!(resolve_stack_index(5, 5), 5);
+        assert_eq!(resolve_stack_index(5, -1), 5);
+        assert_eq!(resolve_stack_index(5, -5), 1);
+    }
+
+    #[test]
+    fn buffer_size_query_and_abstract_handle_kind_contract() {
+        assert!(is_buffer_size_query(0));
+        assert!(!is_buffer_size_query(4096));
+        assert!(HandleKind::Handle.is_abstract());
+        assert!(HandleKind::Stream.is_abstract());
+        assert!(!HandleKind::Udp.is_abstract());
+        assert!(!HandleKind::Tcp.is_abstract());
     }
 }
 

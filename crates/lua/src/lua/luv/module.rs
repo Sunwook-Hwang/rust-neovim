@@ -69,10 +69,10 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
         }
         handle::register_metatable(l, HandleKind::Handle, &[]);
         handle::register_metatable(l, HandleKind::Stream, &[]);
-        register_functions(l, handle::METHODS);
-        register_functions(l, handle::MODULE_FUNCTIONS);
-        register_functions(l, stream::METHODS);
-        register_functions(l, stream::MODULE_FUNCTIONS);
+        super::register_safe_functions(l, handle::METHODS);
+        super::register_safe_functions(l, handle::MODULE_FUNCTIONS);
+        super::register_safe_functions(l, stream::METHODS);
+        super::register_safe_functions(l, stream::MODULE_FUNCTIONS);
         for (kind, funcs, methods) in [
             (HandleKind::Signal, signal::FUNCTIONS, signal::METHODS),
             (HandleKind::FsEvent, fs_event::FUNCTIONS, fs_event::METHODS),

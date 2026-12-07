@@ -1,13 +1,37 @@
 //! Methods shared by Lua pipe, TCP, and TTY userdata.
 
 use super::{
-    CallbackSlot, HandleKind, Method, NOREF, REGISTRY, RawHandle, RawReq, ReqKind, check_callable,
-    context, error, handle, push_status, register_functions, req, result,
+    CallbackSlot, HandleKind, LuvStack, Method, NOREF, REGISTRY, RawHandle, RawReq, ReqKind,
+    SafeMethod, context, handle, push_status, req,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_stream as uv;
 use core::{ffi::c_void, ptr};
+
+/// Classification of a `uv_read_cb` `nread` status code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadAction {
+    Ignore,
+    Eof,
+    Error(i32),
+    Data(usize),
+}
+
+/// Pure Safe Rust classification of `nread` in `on_read`.
+pub(super) fn classify_read_result(nread: isize) -> ReadAction {
+    match nread {
+        0 => ReadAction::Ignore,
+        uv::EOF => ReadAction::Eof,
+        n if n < 0 => ReadAction::Error(n as i32),
+        n => ReadAction::Data(n as usize),
+    }
+}
+
+/// Pure Safe Rust bounds check for `uv_buf_t` descriptor array allocation.
+pub(super) fn is_valid_buffer_count(count: usize) -> bool {
+    count <= i32::MAX as usize && count <= usize::MAX / size_of::<uv::Buffer>()
+}
 
 pub(super) unsafe fn check(l: *mut State, index: i32) -> RawHandle {
     // SAFETY: handle checks the concrete metatable in the VM's stream membership table.
@@ -28,26 +52,25 @@ pub(super) unsafe extern "C-unwind" fn complete(r: RawReq, status: i32) {
     }
 }
 
-unsafe fn submitted(l: *mut State, r: RawReq, status: i32) -> i32 {
-    // SAFETY: r is the top userdata; a synchronous rejection schedules no callback.
-    unsafe {
-        if status < 0 {
-            req::cleanup(l, req::detach(r));
-            lua::lua_settop(l, -2);
-            return error(l, status);
-        }
+fn submitted(s: LuvStack, r: RawReq, status: i32) -> i32 {
+    if status < 0 {
+        // SAFETY: r is the top userdata; a synchronous rejection schedules no callback.
+        unsafe { req::cleanup(s.raw(), req::detach(r)) };
+        s.set_top(-2);
+        return s.push_error(status);
     }
     1
 }
 
-unsafe extern "C-unwind" fn shutdown(l: *mut State) -> i32 {
+fn shutdown(s: LuvStack) -> i32 {
     // SAFETY: Lua owns the checked stream and the new request roots its continuation.
-    unsafe {
-        let h = check(l, 1);
-        let cb = req::continuation(l, 2);
-        let r = req::alloc(l, context(l), ReqKind::Shutdown, cb);
-        submitted(l, r, uv::shutdown(r, h, complete))
-    }
+    let (r, status) = unsafe {
+        let h = check(s.raw(), 1);
+        let cb = req::continuation(s.raw(), 2);
+        let r = req::alloc(s.raw(), context(s.raw()), ReqKind::Shutdown, cb);
+        (r, uv::shutdown(r, h, complete))
+    };
+    submitted(s, r, status)
 }
 
 unsafe extern "C-unwind" fn connection(h: RawHandle, status: i32) {
@@ -59,19 +82,21 @@ unsafe extern "C-unwind" fn connection(h: RawHandle, status: i32) {
     }
 }
 
-unsafe extern "C-unwind" fn listen(l: *mut State) -> i32 {
+fn listen(s: LuvStack) -> i32 {
+    let backlog = s.check_integer(2) as i32;
     // SAFETY: callback registration roots the function for the lifetime of this stream.
-    unsafe {
-        let h = check(l, 1);
-        let backlog = lua::luaL_checkinteger(l, 2) as i32;
-        handle::set_callback(l, handle::data(h), CallbackSlot::Event, 3);
-        result(l, uv::listen(h, backlog, connection))
-    }
+    let status = unsafe {
+        let h = check(s.raw(), 1);
+        handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 3);
+        uv::listen(h, backlog, connection)
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn accept(l: *mut State) -> i32 {
+fn accept(s: LuvStack) -> i32 {
     // SAFETY: both stream arguments are checked before invoking libuv.
-    unsafe { result(l, uv::accept_stream(check(l, 1), check(l, 2))) }
+    let status = unsafe { uv::accept_stream(check(s.raw(), 1), check(s.raw(), 2)) };
+    s.push_result(status)
 }
 
 unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_void) {
@@ -80,36 +105,39 @@ unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_vo
         let data = handle::data(h);
         let l = (*(*data).ctx).state;
         let bytes = (*buf.cast::<uv::Buffer>()).base;
-        if nread > 0 {
+        let action = classify_read_result(nread);
+        if let ReadAction::Data(len) = action {
             lua::lua_pushnil(l);
-            lua::lua_pushlstring(l, bytes, nread as usize);
+            lua::lua_pushlstring(l, bytes, len);
         }
         mem::free(bytes.cast());
-        let nargs = match nread {
-            0 => return,
-            uv::EOF => 0,
-            n if n < 0 => {
-                push_status(l, n as i32);
+        let nargs = match action {
+            ReadAction::Ignore => return,
+            ReadAction::Eof => 0,
+            ReadAction::Error(code) => {
+                push_status(l, code);
                 1
             }
-            _ => 2,
+            ReadAction::Data(_) => 2,
         };
         handle::call_callback(data, CallbackSlot::Event, nargs);
     }
 }
 
-unsafe extern "C-unwind" fn read_start(l: *mut State) -> i32 {
+fn read_start(s: LuvStack) -> i32 {
     // SAFETY: set_callback anchors the callable and the live stream owns its registration.
-    unsafe {
-        let h = check(l, 1);
-        handle::set_callback(l, handle::data(h), CallbackSlot::Event, 2);
-        result(l, uv::start_read(h, on_read))
-    }
+    let status = unsafe {
+        let h = check(s.raw(), 1);
+        handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 2);
+        uv::start_read(h, on_read)
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn read_stop(l: *mut State) -> i32 {
+fn read_stop(s: LuvStack) -> i32 {
     // SAFETY: the validated stream belongs to this Lua VM.
-    unsafe { result(l, uv::stop_read(check(l, 1))) }
+    let status = unsafe { uv::stop_read(check(s.raw(), 1)) };
+    s.push_result(status)
 }
 
 /// Buffer descriptors and converted Lua strings are anchored on the caller's stack.
@@ -156,7 +184,7 @@ pub(super) unsafe fn buffers(l: *mut State, index: i32) -> Buffers {
             }
             1
         };
-        if count > i32::MAX as usize || count > usize::MAX / size_of::<uv::Buffer>() {
+        if !is_valid_buffer_count(count) {
             lua::luaL_error(l, c"Failed to allocate buffer array".as_ptr().cast());
         }
         let descriptors =
@@ -230,92 +258,87 @@ impl Buffers {
     }
 }
 
-unsafe fn write_impl(l: *mut State, transfer: bool, immediate: bool) -> i32 {
+fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
+    let cb_index = if transfer { 4 } else { 3 };
+    let cb_supplied = !immediate && s.type_at(cb_index) > 0;
+    if cb_supplied {
+        s.check_callable(cb_index);
+    }
     // SAFETY: both streams are checked in argument order. Buffer strings stay on the stack
     // through submission and are registry-rooted before any asynchronous operation starts.
     unsafe {
-        let h = check(l, 1);
+        let h = check(s.raw(), 1);
         let send = if transfer {
-            check(l, 3)
+            check(s.raw(), 3)
         } else {
             ptr::null_mut()
         };
-        let cb_index = if transfer { 4 } else { 3 };
-        let cb_supplied = !immediate && lua::lua_type(l, cb_index) > 0;
-        if cb_supplied {
-            check_callable(l, cb_index);
-        }
-        let buffers = buffers(l, 2);
+        let bufs = buffers(s.raw(), 2);
         if immediate {
-            return result(
-                l,
-                uv::try_write(h, buffers.descriptors, buffers.count, send),
-            );
+            return s.push_result(uv::try_write(h, bufs.descriptors, bufs.count, send));
         }
         let reference = if cb_supplied {
-            lua::lua_pushvalue(l, cb_index);
-            lua::luaL_ref(l, REGISTRY)
+            s.push_value(cb_index);
+            s.ref_registry()
         } else {
             NOREF
         };
-        let r = req::alloc(l, context(l), ReqKind::Write, reference);
-        buffers.retain(l, req::data(r));
+        let r = req::alloc(s.raw(), context(s.raw()), ReqKind::Write, reference);
+        bufs.retain(s.raw(), req::data(r));
         submitted(
-            l,
+            s,
             r,
-            uv::write(r, h, buffers.descriptors, buffers.count, send, complete),
+            uv::write(r, h, bufs.descriptors, bufs.count, send, complete),
         )
     }
 }
 
-unsafe extern "C-unwind" fn write(l: *mut State) -> i32 {
-    // SAFETY: write_impl validates this Lua entry point's arguments.
-    unsafe { write_impl(l, false, false) }
+fn write(s: LuvStack) -> i32 {
+    write_impl(s, false, false)
 }
 
-unsafe extern "C-unwind" fn write2(l: *mut State) -> i32 {
-    // SAFETY: write_impl validates the extra IPC stream in argument 3.
-    unsafe { write_impl(l, true, false) }
+fn write2(s: LuvStack) -> i32 {
+    write_impl(s, true, false)
 }
 
-unsafe extern "C-unwind" fn try_write(l: *mut State) -> i32 {
-    // SAFETY: write_impl validates the stream and synchronous payload.
-    unsafe { write_impl(l, false, true) }
+fn try_write(s: LuvStack) -> i32 {
+    write_impl(s, false, true)
 }
 
-unsafe extern "C-unwind" fn try_write2(l: *mut State) -> i32 {
-    // SAFETY: write_impl validates both streams and the synchronous payload.
-    unsafe { write_impl(l, true, true) }
+fn try_write2(s: LuvStack) -> i32 {
+    write_impl(s, true, true)
 }
 
-unsafe extern "C-unwind" fn readable(l: *mut State) -> i32 {
+fn readable(s: LuvStack) -> i32 {
     // SAFETY: check validates the handle and Lua accepts a native boolean.
-    unsafe { lua::lua_pushboolean(l, uv::readable(check(l, 1))) };
+    let is_readable = unsafe { uv::readable(check(s.raw(), 1)) != 0 };
+    s.push_bool(is_readable);
     1
 }
 
-unsafe extern "C-unwind" fn writable(l: *mut State) -> i32 {
+fn writable(s: LuvStack) -> i32 {
     // SAFETY: check validates the handle and Lua accepts a native boolean.
-    unsafe { lua::lua_pushboolean(l, uv::writable(check(l, 1))) };
+    let is_writable = unsafe { uv::writable(check(s.raw(), 1)) != 0 };
+    s.push_bool(is_writable);
     1
 }
 
-unsafe extern "C-unwind" fn set_blocking(l: *mut State) -> i32 {
-    // SAFETY: both the stream and the boolean flag are checked on this stack.
-    unsafe {
-        let h = check(l, 1);
-        lua::luaL_checktype(l, 2, 1);
-        result(l, uv::set_blocking(h, lua::lua_toboolean(l, 2)))
-    }
+fn set_blocking(s: LuvStack) -> i32 {
+    s.check_type(2, 1);
+    let blocking = i32::from(s.to_bool(2));
+    // SAFETY: `check` validates the live stream handle on this stack.
+    let status = unsafe { uv::set_blocking(check(s.raw(), 1), blocking) };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn queue_size(l: *mut State) -> i32 {
+fn queue_size(s: LuvStack) -> i32 {
     // SAFETY: the native query receives a live checked stream.
-    unsafe { lua::lua_pushinteger(l, uv::pending_write_bytes(check(l, 1)) as isize) };
+    let pending = unsafe { uv::pending_write_bytes(check(s.raw(), 1)) };
+    s.push_integer(pending as isize);
     1
 }
 
-pub(super) const METHODS: &[Method] = &[
+pub(super) const METHODS: &[SafeMethod] = &[
     (c"shutdown", shutdown),
     (c"listen", listen),
     (c"accept", accept),
@@ -329,31 +352,47 @@ pub(super) const METHODS: &[Method] = &[
     (c"is_writable", writable),
 ];
 
-pub(super) const MODULE_FUNCTIONS: &[Method] = &[
+pub(super) const MODULE_FUNCTIONS: &[SafeMethod] = &[
     (c"stream_set_blocking", set_blocking),
     (c"stream_get_write_queue_size", queue_size),
 ];
 
 #[inline(never)]
 pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {
-    // SAFETY: the caller initializes both membership tables and supplies a concrete pipe/TCP/TTY kind.
-    unsafe {
-        handle::register_metatable(l, kind, methods);
-        lua::lua_getfield(l, REGISTRY, c"uv_stream".as_ptr().cast());
-        lua::lua_getfield(l, REGISTRY, kind.metatable().as_ptr().cast());
-        lua::lua_getfield(l, -1, c"__index".as_ptr().cast());
-        register_functions(l, METHODS);
-        register_functions(
-            l,
-            &[
-                (c"set_blocking", set_blocking),
-                (c"get_write_queue_size", queue_size),
-            ],
-        );
-        lua::lua_settop(l, -2);
-        lua::lua_pushboolean(l, 1);
-        lua::lua_rawset(l, -3);
-        lua::lua_settop(l, -2);
+    // SAFETY: Caller guarantees `l` is a valid live `lua_State*`.
+    let s = unsafe { LuvStack::from_raw(l) };
+    handle::register_metatable_with_safe(s, kind, methods, &[]);
+    s.get_registry_field(c"uv_stream");
+    s.get_registry_field(kind.metatable());
+    s.get_field(-1, c"__index");
+    s.register_safe_functions(METHODS);
+    s.register_safe_functions(&[
+        (c"set_blocking", set_blocking),
+        (c"get_write_queue_size", queue_size),
+    ]);
+    s.set_top(-2);
+    s.push_bool(true);
+    s.raw_set(-3);
+    s.set_top(-2);
+}
+
+#[cfg(test)]
+mod stream_safe_tests {
+    use super::{ReadAction, classify_read_result, is_valid_buffer_count, uv};
+
+    #[test]
+    fn classify_read_result_maps_zero_eof_error_and_data() {
+        assert_eq!(classify_read_result(0), ReadAction::Ignore);
+        assert_eq!(classify_read_result(uv::EOF), ReadAction::Eof);
+        assert_eq!(classify_read_result(-13), ReadAction::Error(-13));
+        assert_eq!(classify_read_result(128), ReadAction::Data(128));
+    }
+
+    #[test]
+    fn is_valid_buffer_count_enforces_i32_and_overflow_bounds() {
+        assert!(is_valid_buffer_count(0));
+        assert!(is_valid_buffer_count(1024));
+        assert!(!is_valid_buffer_count(usize::MAX));
     }
 }
 

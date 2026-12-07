@@ -131,11 +131,6 @@ const F1_MODULES: &[ModuleSpec] = &[
         functions: tcp::FUNCTIONS,
     },
     ModuleSpec {
-        kind: ModuleKind::Handle(super::HandleKind::Udp),
-        methods: udp::METHODS,
-        functions: udp::FUNCTIONS,
-    },
-    ModuleSpec {
         kind: ModuleKind::Plain,
         methods: &[],
         functions: dns::FUNCTIONS,
@@ -165,7 +160,10 @@ pub(super) unsafe fn register(l: *mut State) {
             register_functions(l, spec.functions);
         }
         work::register(l);
-        thread::register(l);
+        let s = super::LuvStack::from_raw(l);
+        super::handle::register_metatable_with_safe(s, super::HandleKind::Udp, &[], udp::METHODS);
+        register_safe_functions(l, udp::FUNCTIONS);
+        thread::register(s);
     }
 }
 
@@ -175,7 +173,7 @@ mod f1_module_spec_tests {
 
     #[test]
     fn f1_module_specs_match_kind_invariants() {
-        assert_eq!(F1_MODULES.len(), 10);
+        assert_eq!(F1_MODULES.len(), 9);
         for spec in F1_MODULES {
             assert!(!spec.functions.is_empty());
             match spec.kind {

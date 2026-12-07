@@ -5,6 +5,7 @@
 
 use core::ffi::CStr;
 
+use super::{Method, REGISTRY, SafeMethod};
 use crate::ffi::luajit as lua;
 use crate::lua::converter::State;
 use crate::lua::stack::LuaStack;
@@ -204,5 +205,97 @@ impl LuvStack {
     pub(super) fn set_bool_field(self, key: &CStr, value: bool) {
         self.push_bool(value);
         self.set_field(-2, key);
+    }
+
+    #[inline]
+    pub(super) fn set_top(self, idx: i32) {
+        self.inner.set_top(idx);
+    }
+
+    #[inline]
+    pub(super) fn is_number(self, idx: i32) -> bool {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { lua::lua_isnumber(self.raw, idx) != 0 }
+    }
+
+    #[inline]
+    pub(super) fn is_string(self, idx: i32) -> bool {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { lua::lua_isstring(self.raw, idx) != 0 }
+    }
+
+    #[inline]
+    pub(super) fn check_type(self, idx: i32, ty: i32) {
+        self.inner.check_type(idx, ty);
+    }
+
+    #[inline]
+    pub(super) fn check_number(self, idx: i32) -> f64 {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { lua::luaL_checknumber(self.raw, idx) }
+    }
+
+    #[inline]
+    pub(super) fn raw_geti(self, idx: i32, n: i32) {
+        self.inner.raw_geti(idx, n);
+    }
+
+    #[inline]
+    pub(super) fn set_metatable(self, idx: i32) {
+        self.inner.set_metatable(idx);
+    }
+
+    #[inline]
+    pub(super) fn push_result(self, status: i32) -> i32 {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { super::result(self.raw, status) }
+    }
+
+    #[inline]
+    pub(super) fn push_error(self, status: i32) -> i32 {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { super::error(self.raw, status) }
+    }
+
+    #[inline]
+    pub(super) fn ref_registry(self) -> i32 {
+        self.inner.ref_registry(REGISTRY)
+    }
+
+    #[inline]
+    pub(super) fn get_registry_field(self, key: &CStr) {
+        self.get_field(REGISTRY, key);
+    }
+
+    #[inline]
+    pub(super) fn new_metatable(self, name: &CStr) {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { super::new_metatable(self.raw, name) };
+    }
+
+    #[inline]
+    pub(super) fn register_functions(self, methods: &[Method]) {
+        // SAFETY: `self.raw` is a live `lua_State*` with a table at stack top.
+        unsafe { super::register_functions(self.raw, methods) };
+    }
+
+    #[inline]
+    pub(super) fn register_safe_functions(self, methods: &[SafeMethod]) {
+        // SAFETY: `self.raw` is a live `lua_State*` with a table at stack top.
+        unsafe { super::register_safe_functions(self.raw, methods) };
+    }
+
+    #[inline]
+    pub(super) fn check_callable(self, idx: i32) {
+        // SAFETY: `self.raw` is a live `lua_State*`.
+        unsafe { super::check_callable(self.raw, idx) };
+    }
+
+    #[inline]
+    pub(super) fn check_option(self, idx: i32, options: &[&CStr]) -> i32 {
+        let mut ptrs: Vec<*const u8> = options.iter().map(|s| s.as_ptr().cast()).collect();
+        ptrs.push(core::ptr::null());
+        // SAFETY: `self.raw` is a live `lua_State*` and `ptrs` is NULL-terminated.
+        unsafe { lua::luaL_checkoption(self.raw, idx, core::ptr::null(), ptrs.as_ptr()) }
     }
 }

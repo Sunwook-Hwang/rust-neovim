@@ -60,8 +60,8 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
         register_metatable(l, HandleKind::Stream, &[]);
         register_metatable(l, HandleKind::Timer, &[]);
         lua::lua_createtable(l, 0, 10);
-        super::super::register_functions(l, METHODS);
-        super::super::register_functions(l, MODULE_FUNCTIONS);
+        super::super::register_safe_functions(l, METHODS);
+        super::super::register_safe_functions(l, MODULE_FUNCTIONS);
         lua::lua_setfield(l, GLOBALS, c"uv".as_ptr().cast());
         let h = alloc(l, HandleKind::Timer);
         assert_eq!(legacy::init_timer(loop_, h), 0);
