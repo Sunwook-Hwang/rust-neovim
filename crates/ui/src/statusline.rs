@@ -2642,206 +2642,141 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_builderstate(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<BuilderState>(),
-        core::mem::align_of::<BuilderState>(),
-        core::mem::offset_of!(BuilderState, capacity),
-        core::mem::offset_of!(BuilderState, items),
-        core::mem::offset_of!(BuilderState, groups),
-        core::mem::offset_of!(BuilderState, highlights),
-        core::mem::offset_of!(BuilderState, clicks),
-        core::mem::offset_of!(BuilderState, separators),
-        core::mem::offset_of!(BuilderState, current),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
+fn copy_layout(out: &mut [usize], values: &[usize]) -> usize {
+    if out.len() >= values.len() {
+        out[..values.len()].copy_from_slice(values);
     }
     values.len()
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_itemprefix(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<ItemPrefix>(),
-        core::mem::align_of::<ItemPrefix>(),
-        core::mem::offset_of!(ItemPrefix, minimum),
-        core::mem::offset_of!(ItemPrefix, maximum),
-        core::mem::offset_of!(ItemPrefix, zero_pad),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_builderstate(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<BuilderState>(),
+            core::mem::align_of::<BuilderState>(),
+            core::mem::offset_of!(BuilderState, capacity),
+            core::mem::offset_of!(BuilderState, items),
+            core::mem::offset_of!(BuilderState, groups),
+            core::mem::offset_of!(BuilderState, highlights),
+            core::mem::offset_of!(BuilderState, clicks),
+            core::mem::offset_of!(BuilderState, separators),
+            core::mem::offset_of!(BuilderState, current),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_itemvalue(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<ItemValue>(),
-        core::mem::align_of::<ItemValue>(),
-        core::mem::offset_of!(ItemValue, text),
-        core::mem::offset_of!(ItemValue, number),
-        core::mem::offset_of!(ItemValue, base),
-        core::mem::offset_of!(ItemValue, minimum),
-        core::mem::offset_of!(ItemValue, maximum),
-        core::mem::offset_of!(ItemValue, fold_sign),
-        core::mem::offset_of!(ItemValue, option),
-        core::mem::offset_of!(ItemValue, flag),
-        core::mem::offset_of!(ItemValue, fillable),
-        core::mem::offset_of!(ItemValue, left_number),
-        core::mem::offset_of!(ItemValue, zero_pad),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_itemprefix(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<ItemPrefix>(),
+            core::mem::align_of::<ItemPrefix>(),
+            core::mem::offset_of!(ItemPrefix, minimum),
+            core::mem::offset_of!(ItemPrefix, maximum),
+            core::mem::offset_of!(ItemPrefix, zero_pad),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_statusitem(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<StatusItem>(),
-        core::mem::align_of::<StatusItem>(),
-        core::mem::offset_of!(StatusItem, start),
-        core::mem::offset_of!(StatusItem, command),
-        core::mem::offset_of!(StatusItem, minimum),
-        core::mem::offset_of!(StatusItem, maximum),
-        core::mem::offset_of!(StatusItem, kind),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_itemvalue(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<ItemValue>(),
+            core::mem::align_of::<ItemValue>(),
+            core::mem::offset_of!(ItemValue, text),
+            core::mem::offset_of!(ItemValue, number),
+            core::mem::offset_of!(ItemValue, base),
+            core::mem::offset_of!(ItemValue, minimum),
+            core::mem::offset_of!(ItemValue, maximum),
+            core::mem::offset_of!(ItemValue, fold_sign),
+            core::mem::offset_of!(ItemValue, option),
+            core::mem::offset_of!(ItemValue, flag),
+            core::mem::offset_of!(ItemValue, fillable),
+            core::mem::offset_of!(ItemValue, left_number),
+            core::mem::offset_of!(ItemValue, zero_pad),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_clickdefinition(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<ClickDefinition>(),
-        core::mem::align_of::<ClickDefinition>(),
-        core::mem::offset_of!(ClickDefinition, kind),
-        core::mem::offset_of!(ClickDefinition, tab),
-        core::mem::offset_of!(ClickDefinition, function),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_statusitem(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<StatusItem>(),
+            core::mem::align_of::<StatusItem>(),
+            core::mem::offset_of!(StatusItem, start),
+            core::mem::offset_of!(StatusItem, command),
+            core::mem::offset_of!(StatusItem, minimum),
+            core::mem::offset_of!(StatusItem, maximum),
+            core::mem::offset_of!(StatusItem, kind),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_clickrecord(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<ClickRecord>(),
-        core::mem::align_of::<ClickRecord>(),
-        core::mem::offset_of!(ClickRecord, definition),
-        core::mem::offset_of!(ClickRecord, start),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_clickdefinition(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<ClickDefinition>(),
+            core::mem::align_of::<ClickDefinition>(),
+            core::mem::offset_of!(ClickDefinition, kind),
+            core::mem::offset_of!(ClickDefinition, tab),
+            core::mem::offset_of!(ClickDefinition, function),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_highlightrecord(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<HighlightRecord>(),
-        core::mem::align_of::<HighlightRecord>(),
-        core::mem::offset_of!(HighlightRecord, start),
-        core::mem::offset_of!(HighlightRecord, user_highlight),
-        core::mem::offset_of!(HighlightRecord, item),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_clickrecord(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<ClickRecord>(),
+            core::mem::align_of::<ClickRecord>(),
+            core::mem::offset_of!(ClickRecord, definition),
+            core::mem::offset_of!(ClickRecord, start),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<StatusColumn>(),
-        core::mem::align_of::<StatusColumn>(),
-        core::mem::offset_of!(StatusColumn, width),
-        core::mem::offset_of!(StatusColumn, line),
-        core::mem::offset_of!(StatusColumn, sign_cursorline),
-        core::mem::offset_of!(StatusColumn, draw),
-        core::mem::offset_of!(StatusColumn, highlights),
-        core::mem::offset_of!(StatusColumn, fold),
-        core::mem::offset_of!(StatusColumn, fold_columns),
-        core::mem::offset_of!(StatusColumn, signs),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_highlightrecord(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<HighlightRecord>(),
+            core::mem::align_of::<HighlightRecord>(),
+            core::mem::offset_of!(HighlightRecord, start),
+            core::mem::offset_of!(HighlightRecord, user_highlight),
+            core::mem::offset_of!(HighlightRecord, item),
+        ],
+    )
+}
+
+#[cfg(test)]
+fn layout_statuscolumn(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<StatusColumn>(),
+            core::mem::align_of::<StatusColumn>(),
+            core::mem::offset_of!(StatusColumn, width),
+            core::mem::offset_of!(StatusColumn, line),
+            core::mem::offset_of!(StatusColumn, sign_cursorline),
+            core::mem::offset_of!(StatusColumn, draw),
+            core::mem::offset_of!(StatusColumn, highlights),
+            core::mem::offset_of!(StatusColumn, fold),
+            core::mem::offset_of!(StatusColumn, fold_columns),
+            core::mem::offset_of!(StatusColumn, signs),
+        ],
+    )
 }
 
 pub mod retired;
@@ -2918,14 +2853,14 @@ mod layout_tests {
     #[test]
     fn statusline_struct_invariants() {
         let mut buf = [0usize; 32];
-        assert!(unsafe { reovim_render_layout_builderstate(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_itemprefix(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_itemvalue(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_statusitem(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_clickdefinition(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_clickrecord(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_highlightrecord(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_statuscolumn(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(layout_builderstate(&mut buf) >= 2);
+        assert!(layout_itemprefix(&mut buf) >= 2);
+        assert!(layout_itemvalue(&mut buf) >= 2);
+        assert!(layout_statusitem(&mut buf) >= 2);
+        assert!(layout_clickdefinition(&mut buf) >= 2);
+        assert!(layout_clickrecord(&mut buf) >= 2);
+        assert!(layout_highlightrecord(&mut buf) >= 2);
+        assert!(layout_statuscolumn(&mut buf) >= 2);
     }
 
     #[test]

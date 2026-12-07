@@ -3138,285 +3138,206 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_decorstate(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<DecorState>(),
-        core::mem::align_of::<DecorState>(),
-        core::mem::offset_of!(DecorState, iterator),
-        core::mem::offset_of!(DecorState, slots),
-        core::mem::offset_of!(DecorState, indices),
-        core::mem::offset_of!(DecorState, current_end),
-        core::mem::offset_of!(DecorState, future_begin),
-        core::mem::offset_of!(DecorState, free_slot),
-        core::mem::offset_of!(DecorState, new_ordering),
-        core::mem::offset_of!(DecorState, window),
-        core::mem::offset_of!(DecorState, top_row),
-        core::mem::offset_of!(DecorState, row),
-        core::mem::offset_of!(DecorState, col_last),
-        core::mem::offset_of!(DecorState, current),
-        core::mem::offset_of!(DecorState, eol_col),
-        core::mem::offset_of!(DecorState, conceal),
-        core::mem::offset_of!(DecorState, conceal_char),
-        core::mem::offset_of!(DecorState, conceal_attr),
-        core::mem::offset_of!(DecorState, spell),
-        core::mem::offset_of!(DecorState, running_provider),
-        core::mem::offset_of!(DecorState, iterator_valid),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
+fn copy_layout(out: &mut [usize], values: &[usize]) -> usize {
+    if out.len() >= values.len() {
+        out[..values.len()].copy_from_slice(values);
     }
     values.len()
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_markiter(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<MarkIter>(),
-        core::mem::align_of::<MarkIter>(),
-        core::mem::offset_of!(MarkIter, position),
-        core::mem::offset_of!(MarkIter, level),
-        core::mem::offset_of!(MarkIter, node),
-        core::mem::offset_of!(MarkIter, index),
-        core::mem::offset_of!(MarkIter, stack),
-        core::mem::offset_of!(MarkIter, intersection_index),
-        core::mem::offset_of!(MarkIter, intersection_position),
-        core::mem::offset_of!(MarkIter, intersection_position_x),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_decorstate(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<DecorState>(),
+            core::mem::align_of::<DecorState>(),
+            core::mem::offset_of!(DecorState, iterator),
+            core::mem::offset_of!(DecorState, slots),
+            core::mem::offset_of!(DecorState, indices),
+            core::mem::offset_of!(DecorState, current_end),
+            core::mem::offset_of!(DecorState, future_begin),
+            core::mem::offset_of!(DecorState, free_slot),
+            core::mem::offset_of!(DecorState, new_ordering),
+            core::mem::offset_of!(DecorState, window),
+            core::mem::offset_of!(DecorState, top_row),
+            core::mem::offset_of!(DecorState, row),
+            core::mem::offset_of!(DecorState, col_last),
+            core::mem::offset_of!(DecorState, current),
+            core::mem::offset_of!(DecorState, eol_col),
+            core::mem::offset_of!(DecorState, conceal),
+            core::mem::offset_of!(DecorState, conceal_char),
+            core::mem::offset_of!(DecorState, conceal_attr),
+            core::mem::offset_of!(DecorState, spell),
+            core::mem::offset_of!(DecorState, running_provider),
+            core::mem::offset_of!(DecorState, iterator_valid),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_markkey(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<MarkKey>(),
-        core::mem::align_of::<MarkKey>(),
-        core::mem::offset_of!(MarkKey, position),
-        core::mem::offset_of!(MarkKey, namespace),
-        core::mem::offset_of!(MarkKey, id),
-        core::mem::offset_of!(MarkKey, flags),
-        core::mem::offset_of!(MarkKey, decoration),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_markiter(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<MarkIter>(),
+            core::mem::align_of::<MarkIter>(),
+            core::mem::offset_of!(MarkIter, position),
+            core::mem::offset_of!(MarkIter, level),
+            core::mem::offset_of!(MarkIter, node),
+            core::mem::offset_of!(MarkIter, index),
+            core::mem::offset_of!(MarkIter, stack),
+            core::mem::offset_of!(MarkIter, intersection_index),
+            core::mem::offset_of!(MarkIter, intersection_position),
+            core::mem::offset_of!(MarkIter, intersection_position_x),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_markpos(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<MarkPos>(),
-        core::mem::align_of::<MarkPos>(),
-        core::mem::offset_of!(MarkPos, row),
-        core::mem::offset_of!(MarkPos, col),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_markkey(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<MarkKey>(),
+            core::mem::align_of::<MarkKey>(),
+            core::mem::offset_of!(MarkKey, position),
+            core::mem::offset_of!(MarkKey, namespace),
+            core::mem::offset_of!(MarkKey, id),
+            core::mem::offset_of!(MarkKey, flags),
+            core::mem::offset_of!(MarkKey, decoration),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_markpair(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<MarkPair>(),
-        core::mem::align_of::<MarkPair>(),
-        core::mem::offset_of!(MarkPair, start),
-        core::mem::offset_of!(MarkPair, end),
-        core::mem::offset_of!(MarkPair, end_right_gravity),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_markpos(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<MarkPos>(),
+            core::mem::align_of::<MarkPos>(),
+            core::mem::offset_of!(MarkPos, row),
+            core::mem::offset_of!(MarkPos, col),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_decorrange(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<DecorRange>(),
-        core::mem::align_of::<DecorRange>(),
-        core::mem::offset_of!(DecorRange, start_row),
-        core::mem::offset_of!(DecorRange, start_col),
-        core::mem::offset_of!(DecorRange, end_row),
-        core::mem::offset_of!(DecorRange, end_col),
-        core::mem::offset_of!(DecorRange, ordering),
-        core::mem::offset_of!(DecorRange, priority),
-        core::mem::offset_of!(DecorRange, owned),
-        core::mem::offset_of!(DecorRange, kind),
-        core::mem::offset_of!(DecorRange, data),
-        core::mem::offset_of!(DecorRange, attr),
-        core::mem::offset_of!(DecorRange, draw_col),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_markpair(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<MarkPair>(),
+            core::mem::align_of::<MarkPair>(),
+            core::mem::offset_of!(MarkPair, start),
+            core::mem::offset_of!(MarkPair, end),
+            core::mem::offset_of!(MarkPair, end_right_gravity),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_virttext(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<VirtText>(),
-        core::mem::align_of::<VirtText>(),
-        core::mem::offset_of!(VirtText, flags),
-        core::mem::offset_of!(VirtText, hl_mode),
-        core::mem::offset_of!(VirtText, priority),
-        core::mem::offset_of!(VirtText, width),
-        core::mem::offset_of!(VirtText, col),
-        core::mem::offset_of!(VirtText, position),
-        core::mem::offset_of!(VirtText, data),
-        core::mem::offset_of!(VirtText, next),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_decorrange(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<DecorRange>(),
+            core::mem::align_of::<DecorRange>(),
+            core::mem::offset_of!(DecorRange, start_row),
+            core::mem::offset_of!(DecorRange, start_col),
+            core::mem::offset_of!(DecorRange, end_row),
+            core::mem::offset_of!(DecorRange, end_col),
+            core::mem::offset_of!(DecorRange, ordering),
+            core::mem::offset_of!(DecorRange, priority),
+            core::mem::offset_of!(DecorRange, owned),
+            core::mem::offset_of!(DecorRange, kind),
+            core::mem::offset_of!(DecorRange, data),
+            core::mem::offset_of!(DecorRange, attr),
+            core::mem::offset_of!(DecorRange, draw_col),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_signhighlight(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<SignHighlight>(),
-        core::mem::align_of::<SignHighlight>(),
-        core::mem::offset_of!(SignHighlight, flags),
-        core::mem::offset_of!(SignHighlight, priority),
-        core::mem::offset_of!(SignHighlight, highlight),
-        core::mem::offset_of!(SignHighlight, text),
-        core::mem::offset_of!(SignHighlight, sign_name),
-        core::mem::offset_of!(SignHighlight, sign_add_id),
-        core::mem::offset_of!(SignHighlight, number_highlight),
-        core::mem::offset_of!(SignHighlight, line_highlight),
-        core::mem::offset_of!(SignHighlight, cursorline_highlight),
-        core::mem::offset_of!(SignHighlight, next),
-        core::mem::offset_of!(SignHighlight, url),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_virttext(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<VirtText>(),
+            core::mem::align_of::<VirtText>(),
+            core::mem::offset_of!(VirtText, flags),
+            core::mem::offset_of!(VirtText, hl_mode),
+            core::mem::offset_of!(VirtText, priority),
+            core::mem::offset_of!(VirtText, width),
+            core::mem::offset_of!(VirtText, col),
+            core::mem::offset_of!(VirtText, position),
+            core::mem::offset_of!(VirtText, data),
+            core::mem::offset_of!(VirtText, next),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_provider(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<Provider>(),
-        core::mem::align_of::<Provider>(),
-        core::mem::offset_of!(Provider, namespace),
-        core::mem::offset_of!(Provider, state),
-        core::mem::offset_of!(Provider, skip_row),
-        core::mem::offset_of!(Provider, skip_col),
-        core::mem::offset_of!(Provider, start),
-        core::mem::offset_of!(Provider, buffer),
-        core::mem::offset_of!(Provider, window),
-        core::mem::offset_of!(Provider, line),
-        core::mem::offset_of!(Provider, range),
-        core::mem::offset_of!(Provider, end),
-        core::mem::offset_of!(Provider, highlight),
-        core::mem::offset_of!(Provider, spell),
-        core::mem::offset_of!(Provider, conceal),
-        core::mem::offset_of!(Provider, hl_valid),
-        core::mem::offset_of!(Provider, hl_cached),
-        core::mem::offset_of!(Provider, error_count),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_signhighlight(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<SignHighlight>(),
+            core::mem::align_of::<SignHighlight>(),
+            core::mem::offset_of!(SignHighlight, flags),
+            core::mem::offset_of!(SignHighlight, priority),
+            core::mem::offset_of!(SignHighlight, highlight),
+            core::mem::offset_of!(SignHighlight, text),
+            core::mem::offset_of!(SignHighlight, sign_name),
+            core::mem::offset_of!(SignHighlight, sign_add_id),
+            core::mem::offset_of!(SignHighlight, number_highlight),
+            core::mem::offset_of!(SignHighlight, line_highlight),
+            core::mem::offset_of!(SignHighlight, cursorline_highlight),
+            core::mem::offset_of!(SignHighlight, next),
+            core::mem::offset_of!(SignHighlight, url),
+        ],
+    )
 }
 
-/// Native C layout comparison for borrowed render storage.
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
 #[cfg(test)]
-pub unsafe extern "C" fn reovim_render_layout_inlinedecoration(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<InlineDecoration>(),
-        core::mem::align_of::<InlineDecoration>(),
-        core::mem::offset_of!(InlineDecoration, ext),
-        core::mem::offset_of!(InlineDecoration, data),
-    ];
-    if capacity >= values.len() {
-        // SAFETY: guarded by capacity >= values.len(), so out holds every value, and a local array cannot overlap it.
-        unsafe {
-            core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+fn layout_provider(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<Provider>(),
+            core::mem::align_of::<Provider>(),
+            core::mem::offset_of!(Provider, namespace),
+            core::mem::offset_of!(Provider, state),
+            core::mem::offset_of!(Provider, skip_row),
+            core::mem::offset_of!(Provider, skip_col),
+            core::mem::offset_of!(Provider, start),
+            core::mem::offset_of!(Provider, buffer),
+            core::mem::offset_of!(Provider, window),
+            core::mem::offset_of!(Provider, line),
+            core::mem::offset_of!(Provider, range),
+            core::mem::offset_of!(Provider, end),
+            core::mem::offset_of!(Provider, highlight),
+            core::mem::offset_of!(Provider, spell),
+            core::mem::offset_of!(Provider, conceal),
+            core::mem::offset_of!(Provider, hl_valid),
+            core::mem::offset_of!(Provider, hl_cached),
+            core::mem::offset_of!(Provider, error_count),
+        ],
+    )
+}
+
+#[cfg(test)]
+fn layout_inlinedecoration(out: &mut [usize]) -> usize {
+    copy_layout(
+        out,
+        &[
+            core::mem::size_of::<InlineDecoration>(),
+            core::mem::align_of::<InlineDecoration>(),
+            core::mem::offset_of!(InlineDecoration, ext),
+            core::mem::offset_of!(InlineDecoration, data),
+        ],
+    )
 }
 
 // `clear_api_error` is re-exported from `reovim_state::decoration`.
@@ -3446,18 +3367,16 @@ mod layout_tests {
     #[test]
     fn decoration_struct_invariants() {
         let mut buf = [0usize; 32];
-        // SAFETY: buf is a local 32-entry array and its length is passed, so each layout writer stays in bounds.
-        assert!(unsafe { reovim_render_layout_decorstate(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_markiter(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_markkey(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_markpos(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_markpair(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_decorrange(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_virttext(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_signhighlight(buf.as_mut_ptr(), buf.len()) } >= 2);
-        // SAFETY: same local 32-entry buffer with its real length as above.
-        assert!(unsafe { reovim_render_layout_provider(buf.as_mut_ptr(), buf.len()) } >= 2);
-        assert!(unsafe { reovim_render_layout_inlinedecoration(buf.as_mut_ptr(), buf.len()) } >= 2);
+        assert!(layout_decorstate(&mut buf) >= 2);
+        assert!(layout_markiter(&mut buf) >= 2);
+        assert!(layout_markkey(&mut buf) >= 2);
+        assert!(layout_markpos(&mut buf) >= 2);
+        assert!(layout_markpair(&mut buf) >= 2);
+        assert!(layout_decorrange(&mut buf) >= 2);
+        assert!(layout_virttext(&mut buf) >= 2);
+        assert!(layout_signhighlight(&mut buf) >= 2);
+        assert!(layout_provider(&mut buf) >= 2);
+        assert!(layout_inlinedecoration(&mut buf) >= 2);
     }
 
     #[test]
