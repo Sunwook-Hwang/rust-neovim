@@ -364,7 +364,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_em_apply_undo(crate::extmark::UndoObject, B);
         reovim_upcall_l4d_em_set(V, u32, *mut u32, N, N, N, N, crate::decoration::InlineDecoration, u16, B, B, B, B, V);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
-        reovim_upcall_l2_clear_virttext(V);
         reovim_upcall_l3_decor_spell_col(V, N, *mut N, N) -> N;
         reovim_upcall_l3_decor_state_push() -> V;
         reovim_upcall_l3_decor_state_pop(V);

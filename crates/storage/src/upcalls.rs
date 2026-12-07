@@ -201,7 +201,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub fn reovim_upcall_l4e_expr_map_locked() -> bool;
     pub fn reovim_upcall_feat_cmp_text_locked() -> bool;
-    pub fn reovim_upcall_l4e_text_locked_msg();
+    pub fn reovim_upcall_feat_cmp_text_locked_msg();
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut c_void) -> *mut c_void;
     pub fn reovim_upcall_l5c_check_cursor(wp: *mut c_void);
     pub fn reovim_upcall_l5c_check_cursor_col(wp: *mut c_void);

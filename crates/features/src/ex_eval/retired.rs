@@ -46,7 +46,7 @@ pub(super) unsafe fn vim_regfree(prog: *mut c_void) {
 }
 
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
-use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_string as set_vim_var_string;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_x_do_return as do_return, reovim_upcall_l4e_x_free_for_info as free_for_info,
     reovim_upcall_l4e_x_get_return_cmd as get_return_cmd,

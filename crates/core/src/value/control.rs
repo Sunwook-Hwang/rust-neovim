@@ -719,7 +719,7 @@ support!(reovim_value_check_optional_dict,(args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_dict_arg(args, index)
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, index)
 });
 support!(reovim_value_check_optional_number,(args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
@@ -731,7 +731,7 @@ support!(reovim_value_check_optional_string,(args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_arg(args, index)
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, index)
 });
 support!(reovim_value_check_optional_string_list,(args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {

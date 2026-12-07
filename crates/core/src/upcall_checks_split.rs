@@ -615,11 +615,6 @@ check_upcall_same!(
     reovim_display::upcall_exports::reovim_upcall_l2_bump_decor_provider_hl_valid
 );
 check_upcall_same!(
-    reovim_upcall_l2_clear_virttext,
-    reovim_state::upcalls_l2::reovim_upcall_l2_clear_virttext,
-    reovim_display::upcall_exports::reovim_upcall_l2_clear_virttext
-);
-check_upcall_same!(
     reovim_upcall_l2_diff_buf_adjust,
     reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_adjust,
     reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_adjust
@@ -778,11 +773,6 @@ check_upcall_same!(
     reovim_upcall_l4e_compl_use_pum,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum,
     reovim_features::upcall_exports::reovim_upcall_l4e_compl_use_pum
-);
-check_upcall_same!(
-    reovim_upcall_l4e_compute_cmdrow,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow,
-    reovim_features::upcall_exports::reovim_upcall_l4e_compute_cmdrow
 );
 check_upcall_same!(
     reovim_upcall_l4e_curbuf_locked,
@@ -953,11 +943,6 @@ check_upcall_same!(
     reovim_upcall_l4e_should_abort,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_should_abort,
     reovim_features::reovim_upcall_l4e_should_abort
-);
-check_upcall_same!(
-    reovim_upcall_l4e_text_locked_msg,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg,
-    reovim_features::upcall_exports::reovim_upcall_l4e_text_locked_msg
 );
 check_upcall_same!(
     reovim_upcall_l4e_text_or_buf_locked,

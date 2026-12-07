@@ -4354,7 +4354,7 @@ unsafe fn merge_win_config(destination: *mut c_void, source: *mut c_void) {
             if load::<*mut c_void>(old, super::TEXT_ITEMS)
                 != load::<*mut c_void>(new, super::TEXT_ITEMS)
             {
-                super::host::clear_virttext(old);
+                super::host::clear_virttext(old.cast());
             }
         }
         ptr::copy(

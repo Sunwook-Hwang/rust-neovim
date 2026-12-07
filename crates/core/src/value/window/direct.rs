@@ -1139,8 +1139,8 @@ pub mod host_fns {
 
     // --- Completion / Input / Normal mode / Motion ---
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_cmp_cmdline_fuzzy_complete as completion_fuzzy;
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_cmp_compute_cmdrow as compute_cmdrow;
     pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked as text_locked;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow as compute_cmdrow;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked as current_buffer_locked;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked as locked;
     #[inline]
@@ -1487,7 +1487,7 @@ pub mod host_fns {
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
         }
     }
-    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_clear_virttext as clear_virttext;
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext as clear_virttext;
     #[inline]
     pub(crate) unsafe fn assign_grid(g: *mut c_void) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.

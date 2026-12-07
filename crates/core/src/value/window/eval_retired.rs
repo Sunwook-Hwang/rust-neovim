@@ -968,6 +968,7 @@ use crate::paths::file_search::do_autocmd_dirchanged;
 pub(crate) use crate::paths::file_search::grab_file_name;
 pub use crate::paths::retired::entry_fix_fname as fix_fname;
 pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
+pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
@@ -992,7 +993,6 @@ pub use crate::upcalls_l3::{
     reovim_upcall_l3_tagstack_clear_entry as tagstack_clear_entry,
 };
 pub use crate::upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,
     reovim_upcall_l4e_check_arg_idx as check_arg_idx,

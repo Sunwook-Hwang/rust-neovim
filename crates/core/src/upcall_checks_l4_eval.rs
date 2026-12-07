@@ -43,12 +43,10 @@ cf!(
 );
 cf!(reovim_upcall_l4e_cmdline_init, ());
 cf!(reovim_upcall_l4e_ex_comclear, (V));
-cf!(reovim_upcall_l4e_text_locked_msg, ());
 cf!(reovim_upcall_l4e_expand_one, (V, *mut u8, *mut u8, N, N) -> *mut u8);
 cf!(reovim_upcall_l4e_expand_cleanup, (V));
 cf!(reovim_upcall_l4e_is_in_cmdwin, () -> B);
 cf!(reovim_upcall_l4e_text_or_buf_locked, () -> B);
-cf!(reovim_upcall_l4e_compute_cmdrow, ());
 cf!(reovim_upcall_l4e_curbuf_locked, () -> B);
 cf!(reovim_upcall_l4e_uc_clear, (V));
 macro_rules! crt {

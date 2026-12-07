@@ -186,7 +186,6 @@ e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
         (*provider).hl_valid = (*provider).hl_valid.wrapping_add(1);
     }
 });
-e!(reovim_upcall_l2_clear_virttext, (text: V), crate::decoration::reovim_clear_virttext(text.cast()));
 
 // Moved L3 decoration upcall exports (for reovim-text::spell_navigation).
 e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -> N, {

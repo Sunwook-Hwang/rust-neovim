@@ -202,7 +202,6 @@ c!(
 
 // Moved L2/L3 decoration upcalls.
 c_l2!(reovim_upcall_l2_bump_decor_provider_hl_valid, (N));
-c_l2!(reovim_upcall_l2_clear_virttext, (V));
 const _: unsafe extern "C-unwind" fn(V, N, *mut N, N) -> N =
     reovim_text::upcalls::reovim_upcall_l3_decor_spell_col;
 const _: unsafe extern "C-unwind" fn(V, N, *mut N, N) -> N = defs::reovim_upcall_l3_decor_spell_col;

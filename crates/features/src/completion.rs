@@ -2824,7 +2824,7 @@ internal!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:*mu
 
 export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_arg(arguments,1) == 0 { return; }
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(arguments,1) == 0 { return; }
     let kind = if (*arguments.add(1)).data.string.is_null() { crate::value::host::empty() } else { (*arguments.add(1)).data.string };
     let filtered = (*arguments.add(2)).kind != 0 && crate::value::reovim_tv_get_number_chk(arguments.add(2),ptr::null_mut()) != 0;
     let mut options = 0x40 | 0x04 | 0x10 | 0x08 | 0x02;
@@ -2890,7 +2890,7 @@ export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut 
 export!(reovim_f_getcompletiontype, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
     (*result).kind = 2; (*result).data.string = ptr::null_mut();
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_arg(arguments,0) == 0 { return; }
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(arguments,0) == 0 { return; }
     let value = if (*arguments).data.string.is_null() { crate::value::host::empty() } else { (*arguments).data.string };
     let mut storage = core::mem::MaybeUninit::<[usize;64]>::uninit();
     let xp = storage.as_mut_ptr().cast::<c_void>();
@@ -2921,7 +2921,7 @@ export!(reovim_f_cmdcomplete_info, (_arguments:*mut crate::value::Value,result:*
 
 internal!(reovim_f_setcmdline, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_string_arg(arguments,0) == 0 { return; }
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(arguments,0) == 0 { return; }
     if (*arguments.add(1)).kind != 0 && crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_check_for_number_arg(arguments,1) == 0 { return; }
     let mut position = -1;
     if (*arguments.add(1)).kind != 0 {
@@ -4104,8 +4104,13 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         error_kind=7;
         let column = reovim_base::editor_globals::msg_col();
         reovim_base::editor_globals::add_msg_silent(1);
-        let ok=crate::upcalls_l4_eval::reovim_upcall_l4e_x_callback_call(&mut callback,1,&mut arg,&mut value);
-        reovim_base::editor_globals::add_msg_silent(-(1));
+        let ok = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+            &mut callback,
+            1,
+            &mut arg,
+            &mut value,
+        );
+        reovim_base::editor_globals::add_msg_silent(-1);
         reovim_base::editor_globals::set_msg_col(column);
         if *crate::options::host::completion_interrupt() { *crate::completion::ex_getln_retired::c_reovim_cmdline_color_interrupted()=true; }
         crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);

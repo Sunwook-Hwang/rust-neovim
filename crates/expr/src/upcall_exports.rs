@@ -34,16 +34,13 @@ macro_rules! e {
 
 e!(reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
 e!(reovim_upcall_l4e_x_getdigits_int, (cursor: *mut *mut u8, strict: B, default: N) -> N, et::reovim_getdigits_int(cursor, strict, default));
-e!(reovim_upcall_l4e_x_tv_check_for_string_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_string_arg(args, idx));
 e!(reovim_upcall_l4e_x_tv_check_for_number_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_number_arg(args, idx));
 e!(reovim_upcall_l4e_x_tv_check_for_string_or_number_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_string_or_number_arg(args, idx));
-e!(reovim_upcall_l4e_x_tv_check_for_dict_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_dict_arg(args, idx));
 e!(reovim_upcall_l4e_x_tv_check_for_string_or_list_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_string_or_list_arg(args, idx));
 e!(reovim_upcall_l4e_x_tv_dict2list, (args: *mut Tv, ret: *mut Tv, what: N), ex::reovim_tv_dict2list(args, ret, what));
 e!(reovim_upcall_l4e_x_get_v_event, (saved: *mut SavedEvent) -> *mut Dict, ep::reovim_get_v_event(saved));
 e!(reovim_upcall_l4e_x_restore_v_event, (event: *mut Dict, saved: *mut SavedEvent), ep::reovim_restore_v_event(event, saved));
 e!(reovim_upcall_l4e_x_encode_tv2string, (tv: *mut Tv, len: *mut usize) -> *mut u8, ep::reovim_encode_tv2string(tv, len));
-e!(reovim_upcall_l4e_x_callback_call, (cb: *mut Cb, argc: N, argv: *mut Tv, ret: *mut Tv) -> B, ee::reovim_callback_call(cb, argc, argv, ret));
 e!(reovim_upcall_l4e_x_partial_name, (partial: *mut Partial) -> *mut u8, ee::reovim_partial_name(partial));
 e!(reovim_upcall_l4e_x_var_wrong_func_name, (name: U, new_var: B) -> B, ee::reovim_var_wrong_func_name(name, new_var));
 e!(reovim_upcall_l4e_x_global_dict, () -> *mut Dict, crate::value::expression::evaluator::eval_host::global_dict());
@@ -72,7 +69,6 @@ e!(
     eu::direct::restore_funccal()
 );
 e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evr::entry_set_vim_var_char(c));
-e!(reovim_upcall_l4e_x_set_vim_var_string, (idx: N, s: U, len: isize), evr::entry_set_vim_var_string(idx, s, len));
 e!(reovim_upcall_l4e_x_set_vim_var_list, (idx: N, list: *mut List), evr::entry_set_vim_var_list(idx, list));
 e!(reovim_upcall_l4e_x_set_vim_var_nr, (idx: N, v: i64), evv::set_vim_var_nr(idx, v));
 e!(reovim_upcall_l4e_x_get_user_var_name, (expand: CV, idx: N) -> *mut u8, evr::entry_get_user_var_name(expand, idx));
