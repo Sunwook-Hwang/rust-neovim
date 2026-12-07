@@ -181,10 +181,12 @@ unsafe fn wininfo_other_tab_diff(info: *mut c_void) -> bool {
     }
 }
 export!(reovim_wininfo_other_tab_diff,wininfo_other_tab_diff,(info:*mut c_void)->bool);
-unsafe fn find_wininfo_ref(buf: BufHandle, options: bool, skip_diff: bool) -> *mut c_void {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T` with initialized `b_wininfo` list.
+unsafe fn find_wininfo(buffer: *mut c_void, options: bool, skip_diff: bool) -> *mut c_void {
+    // SAFETY: Caller guarantees `buffer` is a live `buf_T` with initialized `b_wininfo` list.
     unsafe {
-        let buffer = buf.as_ptr();
+        let Some(buf) = BufHandle::from_raw(buffer) else {
+            return ptr::null_mut();
+        };
         let count = load::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE);
         let items = load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS);
         let infos = core::slice::from_raw_parts(
@@ -222,25 +224,17 @@ unsafe fn find_wininfo_ref(buf: BufHandle, options: bool, skip_diff: bool) -> *m
         ptr::null_mut()
     }
 }
-unsafe fn find_wininfo(buffer: *mut c_void, options: bool, skip_diff: bool) -> *mut c_void {
-    // SAFETY: Caller guarantees `buffer` is a live non-null `buf_T`.
-    unsafe { find_wininfo_ref(BufHandle::from_raw_unchecked(buffer), options, skip_diff) }
-}
 export!(reovim_find_wininfo,find_wininfo,(buffer:*mut c_void,options:bool,skip_diff:bool)->*mut c_void);
-unsafe fn buflist_findfmark_ref(buf: BufHandle) -> *mut c_void {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T`.
+unsafe fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
+    // SAFETY: Caller guarantees `buffer` is a live `buf_T`.
     unsafe {
-        let info = find_wininfo_ref(buf, false, false);
+        let info = find_wininfo(buffer, false, false);
         if info.is_null() {
             super::host::default_fmark()
         } else {
             field(info, super::INFO_MARK)
         }
     }
-}
-unsafe fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller guarantees `buffer` is a live non-null `buf_T`.
-    unsafe { buflist_findfmark_ref(BufHandle::from_raw_unchecked(buffer)) }
 }
 export!(reovim_buflist_findfmark,buflist_findfmark,(buffer:*mut c_void)->*mut c_void);
 unsafe fn buflist_name_nr(number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
@@ -255,7 +249,7 @@ unsafe fn buflist_name_nr(number: i32, name: *mut *mut u8, line: *mut i32) -> i3
             return 0;
         }
         *name = fname;
-        let mark = buflist_findfmark_ref(live_buf.raw());
+        let mark = buflist_findfmark(live_buf.as_ptr());
         *line = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION).line;
         1
     }

@@ -55,7 +55,7 @@ pub(crate) unsafe fn chartab_size(a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
 #[inline]
 pub(crate) unsafe fn find_tab(a0: i32) -> *mut u8 {
     // SAFETY: Main-thread tabpage lookup via window host.
-    unsafe { crate::value::window::reovim_find_tabpage(a0).cast() }
+    crate::value::window::reovim_find_tabpage(a0).cast()
 }
 cursor!(getpos_both,reovim_getpos_both,(args:*mut Value,ret:*mut Value,current_only:bool,charcol:bool)->(),{
  unsafe{

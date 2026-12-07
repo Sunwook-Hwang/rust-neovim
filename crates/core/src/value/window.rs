@@ -1299,19 +1299,12 @@ unsafe fn win_find_by_handle(id: i32) -> *mut c_void {
     }
 }
 export!(reovim_win_find_by_handle,win_find_by_handle,(id:i32)->*mut c_void);
-unsafe fn win_count() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut n = 0;
-        let mut wp = *host::first_win();
-        while !wp.is_null() {
-            n += 1;
-            wp = load(wp, crate::value::window::WIN_NEXT)
-        }
-        n
-    }
+fn win_count() -> i32 {
+    host::windows_iter().count() as i32
 }
-export!(reovim_win_count,win_count,()->i32);
+pub fn reovim_win_count() -> i32 {
+    win_count()
+}
 unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1460,35 +1453,34 @@ unsafe fn use_tabpage(tp: *mut c_void) {
     }
 }
 export!(reovim_use_tabpage,use_tabpage,(tp:*mut c_void)->());
-unsafe fn find_tabpage(n: i32) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if n == 0 {
-            return *host::current_tab();
-        }
-        let mut tp = *host::first_tab();
-        let mut i = 1;
-        while !tp.is_null() && i != n {
-            i += 1;
-            tp = load(tp, crate::value::window::TAB_NEXT)
-        }
-        tp
+fn find_tabpage(n: i32) -> *mut c_void {
+    if n == 0 {
+        return host::curtab_live().map_or(ptr::null_mut(), |tp| tp.as_ptr());
     }
-}
-export!(reovim_find_tabpage,find_tabpage,(n:i32)->*mut c_void);
-unsafe fn tabpage_index(target: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut tp = *host::first_tab();
-        let mut i = 1;
-        while !tp.is_null() && tp != target {
-            i += 1;
-            tp = load(tp, crate::value::window::TAB_NEXT)
+    for (i, tp) in (1..).zip(host::tabpages_iter()) {
+        if i == n {
+            return tp.as_ptr();
         }
-        i
     }
+    ptr::null_mut()
 }
-export!(reovim_tabpage_index,tabpage_index,(target:*mut c_void)->i32);
+pub fn reovim_find_tabpage(n: i32) -> *mut c_void {
+    find_tabpage(n)
+}
+fn tabpage_index(target: *mut c_void) -> i32 {
+    let target_ref = TabpageRef::from_raw(target);
+    let mut i = 1;
+    for tp in host::tabpages_iter() {
+        if Some(tp) == target_ref {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+pub fn reovim_tabpage_index(target: *mut c_void) -> i32 {
+    tabpage_index(target)
+}
 unsafe fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
