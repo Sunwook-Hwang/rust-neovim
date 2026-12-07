@@ -233,8 +233,7 @@ unsafe fn win_id2tabwin(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let id = number(args) as i32;
-        let (mut tab, mut win) = (1, 1);
-        win_get_tabwin(id, &mut tab, &mut win);
+        let (tab, win) = win_get_tabwin_live(id);
         let l = reovim_tv_list_alloc_ret(ret, 2);
         reovim_tv_list_append_number(l, i64::from(tab));
         reovim_tv_list_append_number(l, i64::from(win));
@@ -245,20 +244,16 @@ unsafe fn win_findbuf(args: *mut Value, list: *mut List) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let n = number(args) as i32;
-        let mut tp = *host::first_tab();
-        while !tp.is_null() {
-            let mut wp = first(tp);
-            while !wp.is_null() {
-                let buf = load(wp, crate::value::window::WIN_BUFFER);
-                if load::<i32>(buf, crate::value::window::BUF_NUMBER) == n {
-                    reovim_tv_list_append_number(
-                        list,
-                        i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
-                    );
+        let mut tp_cur = host::firsttab_live();
+        while let Some(tp) = tp_cur {
+            let mut wp_cur = first_win_live(tp);
+            while let Some(wp) = wp_cur {
+                if wp.buffer().is_some_and(|b| b.number() == n) {
+                    reovim_tv_list_append_number(list, i64::from(wp.handle()));
                 }
-                wp = load(wp, crate::value::window::WIN_NEXT)
+                wp_cur = wp.next();
             }
-            tp = load(tp, crate::value::window::TAB_NEXT)
+            tp_cur = tp.next();
         }
     }
 }

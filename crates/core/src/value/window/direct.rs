@@ -60,6 +60,38 @@ fn classify_fifo_perm(perm: i32, path_bytes: Option<&[u8]>) -> bool {
     false
 }
 
+/// Pure Safe Rust formatter for relative position text (`All`/`Bot`/`Top`/`NN%`).
+fn format_relative_position_text(kind: i32, percentage: i32) -> String {
+    match kind {
+        0 => "All".to_string(),
+        1 => "Bot".to_string(),
+        2 => "Top".to_string(),
+        _ => format!("{:>3}", format!("{percentage}%")),
+    }
+}
+
+/// Pure Safe Rust formatter for argument list position text.
+fn format_arguments_text(invalid: bool, position: i32, count: i32) -> String {
+    if invalid {
+        format!(" (({position}) of {count})")
+    } else {
+        format!(" ({position} of {count})")
+    }
+}
+
+/// Pure Safe Rust formatter for fileinfo line/percentage text.
+fn fileinfo_lines_text(current: i64, count: i64, percent: i32, ruler: bool) -> String {
+    if ruler {
+        if count == 1 {
+            format!("{count} line --{percent}%--")
+        } else {
+            format!("{count} lines --{percent}%--")
+        }
+    } else {
+        format!("line {current} of {count} --{percent}%-- col ")
+    }
+}
+
 fn copy_cstr_into(dst: &mut [u8], src: &[u8]) -> usize {
     if dst.is_empty() {
         return 0;
@@ -328,12 +360,7 @@ pub mod host_fns {
         kind: i32,
         percentage: i32,
     ) -> i32 {
-        let text = match kind {
-            0 => "All".to_string(),
-            1 => "Bot".to_string(),
-            2 => "Top".to_string(),
-            _ => format!("{:>3}", format!("{percentage}%")),
-        };
+        let text = format_relative_position_text(kind, percentage);
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { cstr_copy(out, size, text.as_bytes()) as i32 }
     }
@@ -345,11 +372,7 @@ pub mod host_fns {
         position: i32,
         count: i32,
     ) -> i32 {
-        let text = if invalid {
-            format!(" (({position}) of {count})")
-        } else {
-            format!(" ({position} of {count})")
-        };
+        let text = format_arguments_text(invalid, position, count);
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { cstr_copy(out, size, text.as_bytes()) as i32 }
     }
@@ -362,15 +385,7 @@ pub mod host_fns {
         percent: i32,
         ruler: bool,
     ) -> usize {
-        let text = if ruler {
-            if count == 1 {
-                format!("{count} line --{percent}%--")
-            } else {
-                format!("{count} lines --{percent}%--")
-            }
-        } else {
-            format!("line {current} of {count} --{percent}%-- col ")
-        };
+        let text = fileinfo_lines_text(current, count, percent, ruler);
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe { cstr_copy(output, size, text.as_bytes()) }
     }
@@ -1948,5 +1963,25 @@ mod tests {
         assert!(classify_fifo_perm(0o020666, Some(b"/dev/fd/3")));
         assert!(classify_fifo_perm(0o020666, Some(b"/dev/fd/12")));
         assert!(!classify_fifo_perm(0o020666, Some(b"/dev/null")));
+    }
+
+    #[test]
+    fn direct_text_formatters_cover_all_variants() {
+        use super::{fileinfo_lines_text, format_arguments_text, format_relative_position_text};
+        assert_eq!(format_relative_position_text(0, 50), "All");
+        assert_eq!(format_relative_position_text(1, 50), "Bot");
+        assert_eq!(format_relative_position_text(2, 50), "Top");
+        assert_eq!(format_relative_position_text(3, 5), " 5%");
+        assert_eq!(format_relative_position_text(3, 42), "42%");
+
+        assert_eq!(format_arguments_text(false, 2, 5), " (2 of 5)");
+        assert_eq!(format_arguments_text(true, 2, 5), " ((2) of 5)");
+
+        assert_eq!(fileinfo_lines_text(1, 1, 100, true), "1 line --100%--");
+        assert_eq!(fileinfo_lines_text(1, 10, 50, true), "10 lines --50%--");
+        assert_eq!(
+            fileinfo_lines_text(3, 10, 30, false),
+            "line 3 of 10 --30%-- col "
+        );
     }
 }
