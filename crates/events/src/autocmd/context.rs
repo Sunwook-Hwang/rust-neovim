@@ -309,7 +309,7 @@ unsafe fn restore(save: *mut AutoCommandSave) {
 unsafe fn all(eap: *mut c_void) {
     unsafe {
         let mut arg = *field::<*mut u8>(eap, ARGUMENT);
-        let modelines = super::reovim_autocmd_nomodeline(&mut arg, ptr::null());
+        let modelines = reovim_state::autocmd_facade::retired::check_nomodeline(&mut arg);
         let mut result = 1;
         let mut did = false;
         let mut buf = *BUFFERS;

@@ -182,14 +182,12 @@ pub mod retired {
         reovim_upcall_ev_ac_aucmd_handler_to_string as aucmd_handler_to_string,
         reovim_upcall_ev_ac_aucmd_prepbuf as aucmd_prepbuf,
         reovim_upcall_ev_ac_aucmd_restbuf as aucmd_restbuf,
-        reovim_upcall_ev_ac_aucmd_span_pattern as aucmd_span_pattern,
         reovim_upcall_ev_ac_augroup_add as augroup_add,
         reovim_upcall_ev_ac_augroup_del as augroup_del,
         reovim_upcall_ev_ac_augroup_exists as augroup_exists,
         reovim_upcall_ev_ac_augroup_find as augroup_find,
         reovim_upcall_ev_ac_augroup_name as augroup_name,
         reovim_upcall_ev_ac_aupat_get_buflocal_nr as aupat_get_buflocal_nr,
-        reovim_upcall_ev_ac_aupat_is_buflocal as aupat_is_buflocal,
         reovim_upcall_ev_ac_aupat_normalize_buflocal_pat as aupat_normalize_buflocal_pat,
         reovim_upcall_ev_ac_autocmd_delete_event as autocmd_delete_event,
         reovim_upcall_ev_ac_autocmd_delete_id as autocmd_delete_id,
@@ -199,7 +197,6 @@ pub mod retired {
         reovim_upcall_ev_ac_autocmd_supported as autocmd_supported,
         reovim_upcall_ev_ac_block_autocmds as block_autocmds,
         reovim_upcall_ev_ac_check_ei as check_ei,
-        reovim_upcall_ev_ac_check_nomodeline as check_nomodeline,
         reovim_upcall_ev_ac_do_all_autocmd_events as do_all_autocmd_events,
         reovim_upcall_ev_ac_do_augroup as do_augroup, reovim_upcall_ev_ac_do_autocmd as do_autocmd,
         reovim_upcall_ev_ac_do_autocmd_event as do_autocmd_event,
@@ -239,5 +236,40 @@ pub mod retired {
     ) -> *mut u8 {
         // SAFETY: Caller obeys Neovim `OptionGetter` C ABI.
         unsafe { super::ue::reovim_upcall_ev_ac_expand_get_event_name(xp, idx) }
+    }
+
+    pub unsafe extern "C-unwind" fn aucmd_span_pattern(
+        pat: *const u8,
+        start: *mut *const u8,
+    ) -> usize {
+        // SAFETY: `pat` is a NUL-terminated C string and `start` is a valid out-pointer.
+        unsafe {
+            let bytes = core::ffi::CStr::from_ptr(pat.cast()).to_bytes();
+            let (offset, len) = reovim_base::text::autocmd_pattern_span_bytes(bytes);
+            start.write(pat.add(offset));
+            len
+        }
+    }
+
+    pub unsafe extern "C-unwind" fn check_nomodeline(argp: *mut *mut u8) -> bool {
+        // SAFETY: `*argp` is a valid NUL-terminated C string.
+        unsafe {
+            let bytes = core::ffi::CStr::from_ptr((*argp).cast()).to_bytes();
+            if let Some(offset) = reovim_base::text::strip_nomodeline_prefix(bytes) {
+                *argp = (*argp).add(offset);
+                false
+            } else {
+                true
+            }
+        }
+    }
+
+    pub unsafe extern "C-unwind" fn aupat_is_buflocal(pat: *const u8, patlen: i32) -> bool {
+        if pat.is_null() || patlen < 0 {
+            return false;
+        }
+        // SAFETY: Caller guarantees `pat` is readable for `patlen` bytes.
+        let slice = unsafe { core::slice::from_raw_parts(pat, patlen as usize) };
+        reovim_base::text::is_buflocal_pattern(slice)
     }
 }

@@ -63,10 +63,8 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_do_all_autocmd_events, ar::do_all_autocmd_events, (pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32));
     ac_export!(reovim_upcall_ev_ac_do_autocmd_event, ar::do_autocmd_event, (event: i32, pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_autocmd_register, ar::autocmd_register, (id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool, desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32);
-    ac_export!(reovim_upcall_ev_ac_aucmd_span_pattern, ar::aucmd_span_pattern, (pat: *const u8, start: *mut *const u8) -> usize);
     ac_export!(reovim_upcall_ev_ac_do_doautocmd, ar::do_doautocmd, (arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32);
     ac_export!(reovim_upcall_ev_ac_ex_doautoall, ar::ex_doautoall, (eap: *mut c_void));
-    ac_export!(reovim_upcall_ev_ac_check_nomodeline, ar::check_nomodeline, (argp: *mut *mut u8) -> bool);
     ac_export!(reovim_upcall_ev_ac_aucmd_prepbuf, ar::aucmd_prepbuf, (aco: *mut AutoCommandSave, buf: *mut c_void));
     ac_export!(reovim_upcall_ev_ac_aucmd_restbuf, ar::aucmd_restbuf, (aco: *mut AutoCommandSave));
     ac_export!(reovim_upcall_ev_ac_aucmd_defer, ar::aucmd_defer, (event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject));
@@ -90,7 +88,6 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_get_event_name_no_group, ar::get_event_name_no_group, (xp: *mut c_void, idx: i32, win: bool) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_autocmd_supported, ar::autocmd_supported, (event: *const u8) -> bool);
     ac_export!(reovim_upcall_ev_ac_au_exists, ar::au_exists, (arg: *const u8) -> bool);
-    ac_export!(reovim_upcall_ev_ac_aupat_is_buflocal, ar::aupat_is_buflocal, (pat: *const u8, patlen: i32) -> bool);
     ac_export!(reovim_upcall_ev_ac_aupat_get_buflocal_nr, ar::aupat_get_buflocal_nr, (pat: *const u8, patlen: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_aupat_normalize_buflocal_pat, ar::aupat_normalize_buflocal_pat, (dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32));
     ac_export!(reovim_upcall_ev_ac_autocmd_delete_event, ar::autocmd_delete_event, (group: i32, event: i32, pat: *const u8) -> i32);

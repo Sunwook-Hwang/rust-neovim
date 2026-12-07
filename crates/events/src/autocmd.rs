@@ -115,28 +115,7 @@ pub(crate) fn check_eventignore(input: &[u8], is_local: bool) -> bool {
     true
 }
 
-/// Pure Safe Rust scanner for one comma-separated autocmd pattern (respecting `{...}` and `\,`).
-/// Returns `(start_offset, length)`.
-pub(crate) fn pattern_span_bytes(input: &[u8]) -> (usize, usize) {
-    let start = input.iter().position(|&b| b != b',').unwrap_or(input.len());
-    let slice = &input[start..];
-    let mut level = 0i32;
-    let mut i = 0;
-    while i < slice.len() && (slice[i] != b',' || level != 0 || (i > 0 && slice[i - 1] == b'\\')) {
-        if slice[i] == b'{' {
-            level += 1;
-        } else if slice[i] == b'}' {
-            level -= 1;
-        }
-        i += 1;
-    }
-    (start, i)
-}
-
-/// Pure Safe Rust check for `<buffer...>` patterns.
-pub(crate) fn is_buflocal_pattern(pat: &[u8]) -> bool {
-    pat.len() >= 8 && pat.starts_with(b"<buffer") && pat.ends_with(b">")
-}
+pub(crate) use reovim_base::text::is_buflocal_pattern;
 
 /// Parsed target of a `<buffer...>` autocmd pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,24 +178,9 @@ unsafe fn parse(source: *const u8, end: *mut *mut u8) -> i32 {
     }
 }
 
-unsafe fn pattern_span(pattern: *const u8, start: *mut *const u8) -> usize {
-    // SAFETY: `pattern` is a NUL-terminated C string and `start` is a valid out-pointer.
-    unsafe {
-        let bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let (offset, len) = pattern_span_bytes(bytes);
-        start.write(pattern.add(offset));
-        len
-    }
-}
-
-unsafe fn local_pattern(pattern: *const u8, size: i32) -> bool {
-    if size < 8 {
-        return false;
-    }
-    // SAFETY: Caller guarantees `pattern` has at least `size` readable bytes.
-    let slice = unsafe { core::slice::from_raw_parts(pattern, size as usize) };
-    is_buflocal_pattern(slice)
-}
+pub(crate) use reovim_state::autocmd_facade::retired::{
+    aucmd_span_pattern as pattern_span, aupat_is_buflocal as local_pattern,
+};
 
 unsafe fn local_number(pattern: *const u8, size: i32) -> i32 {
     // SAFETY: Caller guarantees `pattern` has `size` readable bytes and `CURRENT_BUFFER`/`AUTOCMD_BUFFER` are initialized.
@@ -253,19 +217,6 @@ unsafe fn normalize(dest: *mut u8, pattern: *const u8, size: i32, number: i32) {
 #[inline]
 pub(crate) fn match_flag_prefix(input: &[u8], pat: &[u8]) -> bool {
     input.starts_with(pat) && input.get(pat.len()).copied().is_some_and(white)
-}
-
-/// Pure Safe Rust check for a leading `<nomodeline>` prefix.
-/// Returns `Some(offset)` past `<nomodeline>` and any following ASCII whitespace, or `None`.
-pub(crate) fn strip_nomodeline_prefix(input: &[u8]) -> Option<usize> {
-    if !input.starts_with(b"<nomodeline>") {
-        return None;
-    }
-    let mut i = 12;
-    while i < input.len() && white(input[i]) {
-        i += 1;
-    }
-    Some(i)
 }
 
 unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: &CStr) -> bool {
@@ -320,26 +271,11 @@ metadata!(reovim_autocmd_check_ignored, (input: *mut u8) -> i32, {
     let bytes = CStr::from_ptr(input.cast()).to_bytes();
     i32::from(check_eventignore(bytes, input != *IGNORED))
 });
-metadata!(reovim_autocmd_pattern_span, (pattern: *const u8, start: *mut *const u8) -> usize, {
-    pattern_span(pattern, start)
-});
-metadata!(reovim_autocmd_local_pattern, (pattern: *const u8, size: i32) -> bool, {
-    local_pattern(pattern, size)
-});
 metadata!(reovim_autocmd_local_number, (pattern: *const u8, size: i32) -> i32, {
     local_number(pattern, size)
 });
 metadata!(reovim_autocmd_normalize, (dest: *mut u8, pattern: *const u8, size: i32, number: i32) -> (), {
     normalize(dest, pattern, size, number)
-});
-metadata!(reovim_autocmd_nomodeline, (argument: *mut *mut u8) -> bool, {
-    let bytes = CStr::from_ptr((*argument).cast()).to_bytes();
-    if let Some(offset) = strip_nomodeline_prefix(bytes) {
-        *argument = (*argument).add(offset);
-        false
-    } else {
-        true
-    }
 });
 metadata!(reovim_autocmd_supported, (event: *const u8) -> bool, {
     let bytes = CStr::from_ptr(event.cast()).to_bytes();
@@ -412,6 +348,7 @@ mod tests {
 
     #[test]
     fn pattern_span_bytes_commas_braces_and_escapes() {
+        use reovim_base::text::autocmd_pattern_span_bytes as pattern_span_bytes;
         assert_eq!(pattern_span_bytes(b"*.rs,*.ts"), (0, 4));
         assert_eq!(pattern_span_bytes(b",,,*.rs,*.ts"), (3, 4));
         assert_eq!(pattern_span_bytes(b"*.{c,h},*.rs"), (0, 7));
@@ -448,6 +385,7 @@ mod tests {
         assert!(!match_flag_prefix(b"++once", b"++once"));
         assert!(!match_flag_prefix(b"++oncex echo", b"++once"));
 
+        use reovim_base::text::strip_nomodeline_prefix;
         assert_eq!(strip_nomodeline_prefix(b"<nomodeline>  BufRead"), Some(14));
         assert_eq!(strip_nomodeline_prefix(b"<nomodeline>\tBufRead"), Some(13));
         assert_eq!(strip_nomodeline_prefix(b"<nomodeline>"), Some(12));

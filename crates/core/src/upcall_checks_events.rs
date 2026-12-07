@@ -48,10 +48,8 @@ check_upcall_ev!(
 );
 check_upcall_ev!(reovim_upcall_ev_ac_do_autocmd_event, (i32, *const u8, bool, i32, *const u8, bool, i32) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_register, (i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32);
-check_upcall_ev!(reovim_upcall_ev_ac_aucmd_span_pattern, (*const u8, *mut *const u8) -> usize);
 check_upcall_ev!(reovim_upcall_ev_ac_do_doautocmd, (*mut u8, bool, *mut bool) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_ex_doautoall, (*mut c_void));
-check_upcall_ev!(reovim_upcall_ev_ac_check_nomodeline, (*mut *mut u8) -> bool);
 check_upcall_ev!(
     reovim_upcall_ev_ac_aucmd_prepbuf,
     (*mut AutoCommandSave, *mut c_void)
@@ -85,7 +83,6 @@ check_upcall_ev!(reovim_upcall_ev_ac_expand_get_event_name, (*mut c_void, i32) -
 check_upcall_ev!(reovim_upcall_ev_ac_get_event_name_no_group, (*mut c_void, i32, bool) -> *mut u8);
 check_upcall_ev!(reovim_upcall_ev_ac_autocmd_supported, (*const u8) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_au_exists, (*const u8) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_aupat_is_buflocal, (*const u8, i32) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_aupat_get_buflocal_nr, (*const u8, i32) -> i32);
 check_upcall_ev!(
     reovim_upcall_ev_ac_aupat_normalize_buflocal_pat,

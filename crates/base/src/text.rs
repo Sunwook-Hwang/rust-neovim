@@ -1342,6 +1342,43 @@ pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
     Some((val, idx, overflow))
 }
 
+/// Pure Safe Rust scanner for one comma-separated autocmd pattern (respecting `{...}` and `\,`).
+/// Returns `(start_offset, length)`.
+pub fn autocmd_pattern_span_bytes(input: &[u8]) -> (usize, usize) {
+    let start = input.iter().position(|&b| b != b',').unwrap_or(input.len());
+    let slice = &input[start..];
+    let mut level = 0i32;
+    let mut i = 0;
+    while i < slice.len() && (slice[i] != b',' || level != 0 || (i > 0 && slice[i - 1] == b'\\')) {
+        if slice[i] == b'{' {
+            level += 1;
+        } else if slice[i] == b'}' {
+            level -= 1;
+        }
+        i += 1;
+    }
+    (start, i)
+}
+
+/// Pure Safe Rust check for `<buffer...>` autocmd patterns.
+#[inline]
+pub fn is_buflocal_pattern(pat: &[u8]) -> bool {
+    pat.len() >= 8 && pat.starts_with(b"<buffer") && pat.ends_with(b">")
+}
+
+/// Pure Safe Rust check for a leading `<nomodeline>` prefix.
+/// Returns `Some(offset)` past `<nomodeline>` and any following ASCII space/tab, or `None`.
+pub fn strip_nomodeline_prefix(input: &[u8]) -> Option<usize> {
+    if !input.starts_with(b"<nomodeline>") {
+        return None;
+    }
+    let mut i = 12;
+    while i < input.len() && matches!(input[i], b' ' | b'\t') {
+        i += 1;
+    }
+    Some(i)
+}
+
 /// Pure Safe Rust predicate for bytes that terminate a Vim Ex command (`NUL`, `\n`, `"`, `|`).
 #[inline]
 pub fn ends_excmd_byte(byte: i32) -> bool {
@@ -1559,5 +1596,11 @@ mod striequal_tests {
         assert_eq!(validate_user_cmd_name(b"My_Cmd"), None);
         assert_eq!(uc_nargs_upper_bound_bytes(b"  one\ttwo  three "), 3);
         assert_eq!(uc_nargs_upper_bound_bytes(b""), 0);
+
+        assert_eq!(autocmd_pattern_span_bytes(b",,*.{c,h},*.rs"), (2, 7));
+        assert!(is_buflocal_pattern(b"<buffer=12>"));
+        assert!(!is_buflocal_pattern(b"<buf>"));
+        assert_eq!(strip_nomodeline_prefix(b"<nomodeline>  BufRead"), Some(14));
+        assert_eq!(strip_nomodeline_prefix(b"BufRead"), None);
     }
 }

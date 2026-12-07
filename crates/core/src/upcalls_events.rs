@@ -63,14 +63,12 @@ unsafe extern "C-unwind" {
         handler_cmd: *const u8,
         handler_fn: *mut Callback,
     ) -> i32;
-    pub fn reovim_upcall_ev_ac_aucmd_span_pattern(pat: *const u8, start: *mut *const u8) -> usize;
     pub fn reovim_upcall_ev_ac_do_doautocmd(
         arg_start: *mut u8,
         do_msg: bool,
         did_something: *mut bool,
     ) -> i32;
     pub fn reovim_upcall_ev_ac_ex_doautoall(eap: *mut c_void);
-    pub fn reovim_upcall_ev_ac_check_nomodeline(argp: *mut *mut u8) -> bool;
     pub fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void);
     pub fn reovim_upcall_ev_ac_aucmd_restbuf(aco: *mut AutoCommandSave);
     pub fn reovim_upcall_ev_ac_aucmd_defer(
@@ -135,7 +133,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     pub fn reovim_upcall_ev_ac_autocmd_supported(event: *const u8) -> bool;
     pub fn reovim_upcall_ev_ac_au_exists(arg: *const u8) -> bool;
-    pub fn reovim_upcall_ev_ac_aupat_is_buflocal(pat: *const u8, patlen: i32) -> bool;
     pub fn reovim_upcall_ev_ac_aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32;
     pub fn reovim_upcall_ev_ac_aupat_normalize_buflocal_pat(
         dest: *mut u8,
@@ -283,10 +280,8 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_all_autocmd_events(*const u8, bool, i32, *const u8, bool, i32);
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;
-        reovim_upcall_ev_ac_aucmd_span_pattern(*const u8, *mut *const u8) -> usize;
         reovim_upcall_ev_ac_do_doautocmd(*mut u8, bool, *mut bool) -> i32;
         reovim_upcall_ev_ac_ex_doautoall(*mut c_void);
-        reovim_upcall_ev_ac_check_nomodeline(*mut *mut u8) -> bool;
         reovim_upcall_ev_ac_aucmd_prepbuf(*mut AutoCommandSave, *mut c_void);
         reovim_upcall_ev_ac_aucmd_restbuf(*mut AutoCommandSave);
         reovim_upcall_ev_ac_aucmd_defer(i32, *mut u8, *mut u8, i32, *mut c_void, *mut c_void, *mut ApiObject);
@@ -306,7 +301,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_get_event_name_no_group(*mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
         reovim_upcall_ev_ac_au_exists(*const u8) -> bool;
-        reovim_upcall_ev_ac_aupat_is_buflocal(*const u8, i32) -> bool;
         reovim_upcall_ev_ac_aupat_get_buflocal_nr(*const u8, i32) -> i32;
         reovim_upcall_ev_ac_aupat_normalize_buflocal_pat(*mut u8, *const u8, i32, i32);
         reovim_upcall_ev_ac_autocmd_delete_event(i32, i32, *const u8) -> i32;

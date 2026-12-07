@@ -20,6 +20,9 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
+pub use reovim_state::autocmd_facade::retired::{
+    aucmd_span_pattern, aupat_is_buflocal, check_nomodeline,
+};
 
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
@@ -631,12 +634,9 @@ entries! {
     autocmd_register(id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool,
                      desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32 =
         registration::reovim_autocmd_register[NO_HOST];
-    aucmd_span_pattern(pat: *const u8, start: *mut *const u8) -> usize =
-        super::reovim_autocmd_pattern_span[NO_HOST];
     do_doautocmd(arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32 =
         dispatch::reovim_autocmd_do[];
     ex_doautoall(eap: *mut c_void) -> () = context::reovim_autocmd_all_buffers[];
-    check_nomodeline(argp: *mut *mut u8) -> bool = super::reovim_autocmd_nomodeline[NO_HOST];
     aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[];
     aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[];
     aucmd_defer(event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void,
@@ -660,7 +660,6 @@ entries! {
     expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8 = groups::reovim_autocmd_expand_event[NO_HOST];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
     au_exists(arg: *const u8) -> bool = groups::reovim_autocmd_exists[NO_HOST];
-    aupat_is_buflocal(pat: *const u8, patlen: i32) -> bool = super::reovim_autocmd_local_pattern[NO_HOST];
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
         super::reovim_autocmd_normalize[NO_HOST];
