@@ -1962,7 +1962,10 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                                 argument: 0,
                                 allocated: true,
                             };
-                            super::host::write_conversion_error_line(message, state.error_line);
+                            super::host::write_conversion_error_line(
+                                core::slice::from_raw_parts_mut(message, 300),
+                                state.error_line,
+                            );
                         }
                     } else {
                         write_error(error_ptr,

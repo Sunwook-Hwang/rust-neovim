@@ -354,80 +354,57 @@ pub mod host_fns {
         s.as_ptr().cast_mut().cast()
     }
     #[inline]
-    pub(crate) unsafe fn format_relative_position(
-        out: *mut u8,
-        size: usize,
-        kind: i32,
-        percentage: i32,
-    ) -> i32 {
+    pub(crate) fn format_relative_position(out: &mut [u8], kind: i32, percentage: i32) -> i32 {
         let text = format_relative_position_text(kind, percentage);
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { cstr_copy(out, size, text.as_bytes()) as i32 }
+        copy_cstr_into(out, text.as_bytes()) as i32
     }
     #[inline]
-    pub(crate) unsafe fn format_arguments(
-        out: *mut u8,
-        size: usize,
+    pub(crate) fn format_arguments(
+        out: &mut [u8],
         invalid: bool,
         position: i32,
         count: i32,
     ) -> i32 {
         let text = format_arguments_text(invalid, position, count);
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { cstr_copy(out, size, text.as_bytes()) as i32 }
+        copy_cstr_into(out, text.as_bytes()) as i32
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_lines(
-        output: *mut u8,
-        size: usize,
+    pub(crate) fn fileinfo_lines(
+        output: &mut [u8],
         current: i64,
         count: i64,
         percent: i32,
         ruler: bool,
     ) -> usize {
         let text = fileinfo_lines_text(current, count, percent, ruler);
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { cstr_copy(output, size, text.as_bytes()) }
+        copy_cstr_into(output, text.as_bytes())
     }
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn list_format_entry(
-        text: *mut u8,
-        size: usize,
+    pub(crate) fn list_format_entry(
+        text: &mut [u8],
         number: i32,
         listed: i32,
         selected: i32,
         active: i32,
         readonly: i32,
         changed: i32,
-        name: *mut u8,
+        name: &str,
     ) -> usize {
-        let name_str = if name.is_null() {
-            ""
-        } else {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { CStr::from_ptr(name.cast()) }
-                .to_str()
-                .unwrap_or("")
-        };
         let formatted = format!(
-            "{number:3}{}{}{}{}{} \"{name_str}\"",
+            "{number:3}{}{}{}{}{} \"{name}\"",
             listed as u8 as char,
             selected as u8 as char,
             active as u8 as char,
             readonly as u8 as char,
             changed as u8 as char,
         );
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { cstr_copy(text, size, formatted.as_bytes()) }
+        copy_cstr_into(text, formatted.as_bytes())
     }
     #[inline]
-    pub(crate) unsafe fn list_format_line(text: *mut u8, size: usize, line: i64) {
+    pub(crate) fn list_format_line(text: &mut [u8], line: i64) {
         let formatted = format!("line {line}");
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            cstr_copy(text, size, formatted.as_bytes());
-        }
+        copy_cstr_into(text, formatted.as_bytes());
     }
     #[inline]
     pub(crate) unsafe fn write_message_conversion_line(line: i32) {
@@ -580,19 +557,11 @@ pub mod host_fns {
         );
     }
     #[inline]
-    pub(crate) unsafe fn pattern_error(match_kind: i32, pattern: *const u8) {
-        let p = if pattern.is_null() {
-            ""
-        } else {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { CStr::from_ptr(pattern.cast()) }
-                .to_str()
-                .unwrap_or("")
-        };
+    pub(crate) fn pattern_error(match_kind: i32, pattern: &str) {
         let msg = if match_kind == -2 {
-            format!("E93: More than one match for {p}")
+            format!("E93: More than one match for {pattern}")
         } else {
-            format!("E94: No matching buffer for {p}")
+            format!("E94: No matching buffer for {pattern}")
         };
         emit_fmt_msg(&msg, true);
     }
@@ -1449,14 +1418,11 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_conversion_error_line(message: *mut u8, line: i32) {
+    pub(crate) fn write_conversion_error_line(message: &mut [u8], line: i32) {
         let text = format!(
             "E513: Write error, conversion failed in line {line} (make 'fenc' empty to override)"
         );
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            cstr_copy(message, 300, text.as_bytes());
-        }
+        copy_cstr_into(message, text.as_bytes());
     }
 
     // --- Pass-2 collapsed callbacks ---
@@ -1566,19 +1532,11 @@ pub mod host_fns {
     }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buffer_empty;
     #[inline]
-    pub(crate) unsafe fn buffer_in_use_error(name: *mut u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            let s = if name.is_null() {
-                "[No Name]"
-            } else {
-                CStr::from_ptr(name.cast()).to_str().unwrap_or("")
-            };
-            emit_fmt_msg(
-                &format!("E937: Attempt to delete a buffer that is in use: {s}"),
-                true,
-            );
-        }
+    pub(crate) fn buffer_in_use_error(name: &str) {
+        emit_fmt_msg(
+            &format!("E937: Attempt to delete a buffer that is in use: {name}"),
+            true,
+        );
     }
     #[inline]
     pub(crate) unsafe fn edit_scratch(number: i32) -> i32 {

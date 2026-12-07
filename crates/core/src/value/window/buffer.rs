@@ -762,7 +762,12 @@ unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
             if name.is_null() {
                 name = load(buffer, crate::value::window::BUFFER_FULL_NAME);
             }
-            super::host::buffer_in_use_error(name);
+            let name_str = if name.is_null() {
+                "[No Name]"
+            } else {
+                CStr::from_ptr(name.cast()).to_str().unwrap_or("")
+            };
+            super::host::buffer_in_use_error(name_str);
         }
         can_unload
     }
@@ -1483,7 +1488,12 @@ unsafe fn get_rel_pos(window: *mut c_void, buffer: *mut u8, capacity: i32) -> i3
         let (kind, percentage) =
             RelativePosition::from_counts(above, below, calc_percentage)
                 .to_kind_and_percent();
-        super::host::format_relative_position(buffer, capacity as usize, kind, percentage)
+        let out = if capacity <= 0 || buffer.is_null() {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(buffer, capacity as usize)
+        };
+        super::host::format_relative_position(out, kind, percentage)
     }
 }
 export!(reovim_get_rel_pos,get_rel_pos,(window:*mut c_void,buffer:*mut u8,capacity:i32)->i32);
@@ -1611,7 +1621,12 @@ unsafe fn buflist_findpat(pattern: *const u8,
             crate::allocation::xfree(converted.cast());
         }
         if found < 0 {
-            super::host::pattern_error(found, pattern);
+            let pat_str = if pattern.is_null() {
+                ""
+            } else {
+                CStr::from_ptr(pattern.cast()).to_str().unwrap_or("")
+            };
+            super::host::pattern_error(found, pat_str);
         }
         found
     }
@@ -1913,9 +1928,13 @@ unsafe fn append_arg_number(window: *mut c_void,
         if count <= 1 {
             return 0;
         }
+        let out = if capacity == 0 || buffer.is_null() {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(buffer, capacity)
+        };
         super::host::format_arguments(
-            buffer,
-            capacity,
+            out,
             load::<i32>(window, super::ARGUMENT_INVALID) != 0,
             load::<i32>(window, crate::value::window::WIN_ARG_INDEX).wrapping_add(1),
             count,
@@ -3375,9 +3394,9 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             let cursor = load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
             let count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
             let ruler = *super::host::ruler() != 0;
+            let out = core::slice::from_raw_parts_mut(output.add(length), 1025 - length);
             length += super::host::fileinfo_lines(
-                output.add(length),
-                1025 - length,
+                out,
                 i64::from(cursor.line),
                 i64::from(count),
                 calc_percentage(cursor.line as i64, count as i64),
@@ -3513,9 +3532,15 @@ unsafe fn buflist_list(args: *mut c_void) {
                     } else {
                         b'a'
                     };
+                    let list_name = if super::LIST_NAME_BUFFER.is_null() {
+                        ""
+                    } else {
+                        CStr::from_ptr(super::LIST_NAME_BUFFER.cast())
+                            .to_str()
+                            .unwrap_or("")
+                    };
                     let mut length = super::host::list_format_entry(
-                        super::IO_BUFFER,
-                        1005,
+                        core::slice::from_raw_parts_mut(super::IO_BUFFER, 1005),
                         number,
                         i32::from(if load::<i32>(buffer, crate::value::window::BUF_LISTED) != 0 {
                             b' '
@@ -3526,7 +3551,7 @@ unsafe fn buflist_list(args: *mut c_void) {
                         i32::from(active),
                         i32::from(readonly),
                         i32::from(changed),
-                        super::LIST_NAME_BUFFER,
+                        list_name,
                     )
                     .min(1005);
                     let mut spaces = 40 - super::host::list_text_width(super::IO_BUFFER);
@@ -3553,8 +3578,10 @@ unsafe fn buflist_list(args: *mut c_void) {
                             .line
                         };
                         super::host::list_format_line(
-                            super::IO_BUFFER.add(length),
-                            1025 - length,
+                            core::slice::from_raw_parts_mut(
+                                super::IO_BUFFER.add(length),
+                                1025 - length,
+                            ),
                             i64::from(line),
                         );
                     }
