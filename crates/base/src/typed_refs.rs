@@ -576,6 +576,19 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
             _life: PhantomData,
         })
     }
+
+    /// Follows an intrusive pointer field to a live mutable [`LiveRefMut`], borrowing `self`.
+    #[inline(always)]
+    pub fn linked_mut<OtherTag>(
+        &mut self,
+        offset: FieldOffset<Tag, *mut c_void>,
+    ) -> Option<LiveRefMut<'_, OtherTag>> {
+        let raw = self.as_ref().read_linked::<OtherTag>(offset)?.raw();
+        Some(LiveRefMut {
+            raw,
+            _life: PhantomData,
+        })
+    }
 }
 
 impl<'a> LiveBuffer<'a> {
@@ -976,6 +989,21 @@ impl<'a> LiveFrameMut<'a> {
             frame::WIN,
             win.map_or(core::ptr::null_mut(), WindowRef::as_ptr),
         );
+    }
+
+    #[inline(always)]
+    pub fn win_mut(&mut self) -> Option<LiveWindowMut<'_>> {
+        self.linked_mut(frame::WIN)
+    }
+
+    #[inline(always)]
+    pub fn child_mut(&mut self) -> Option<LiveFrameMut<'_>> {
+        self.linked_mut(frame::CHILD)
+    }
+
+    #[inline(always)]
+    pub fn into_next(self) -> Option<LiveFrameMut<'a>> {
+        self.into_linked_mut(frame::NEXT)
     }
 }
 

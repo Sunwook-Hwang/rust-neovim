@@ -271,16 +271,12 @@ unsafe fn win_float_update_statusline() {
 }
 export!(entry "win_float_update_statusline", entry_win_float_update_statusline, reovim_win_float_update_statusline, win_float_update_statusline, () -> ());
 unsafe fn win_float_anchor_laststatus() {
-    unsafe {
-        let mut window = first(*super::host::current_tab());
-        while !window.is_null() {
-            if load::<i32>(field::<c_void>(window, crate::value::window::WIN_CONFIG), super::CONFIG_RELATIVE)
-                == super::RELATIVE_LASTSTATUS
-            {
-                *field::<bool>(window, super::WIN_POS_CHANGED) = true;
-            }
-            window = load(window, crate::value::window::WIN_NEXT);
+    let mut cur = super::host::firstwin_live_mut();
+    while let Some(mut win) = cur {
+        if win.read(reovim_base::typed_refs::win::RELATIVE) == super::RELATIVE_LASTSTATUS {
+            win.write(reovim_base::typed_refs::win::POS_CHANGED, true);
         }
+        cur = win.into_next();
     }
 }
 export!(entry "win_float_anchor_laststatus", entry_win_float_anchor_laststatus, win_float_anchor_laststatus, () -> ());
@@ -295,19 +291,30 @@ unsafe fn win_reconfig_floats() {
 }
 export!(entry "win_reconfig_floats", entry_win_reconfig_floats, win_reconfig_floats, () -> ());
 unsafe fn win_float_valid(window: *mut c_void) -> bool {
-    unsafe { tabpage_win_valid(*super::host::current_tab(), window) && load::<bool>(window, crate::value::window::WIN_FLOATING) }
+    let Some(target) = WindowRef::from_raw(window) else {
+        return false;
+    };
+    let mut cur = super::host::firstwin_live();
+    while let Some(win) = cur {
+        if win.raw() == target {
+            return win.is_floating();
+        }
+        cur = win.next();
+    }
+    false
 }
 unsafe fn win_float_find_preview() -> *mut c_void {
-    unsafe {
-        let mut window = *super::host::last_win();
-        while !window.is_null() && load::<bool>(window, crate::value::window::WIN_FLOATING) {
-            if load::<bool>(window, crate::value::window::WIN_FLOAT_INFO) {
-                return window;
-            }
-            window = load(window, crate::value::window::WIN_PREV);
+    let mut cur = super::host::lastwin_live();
+    while let Some(win) = cur {
+        if !win.is_floating() {
+            break;
         }
-        ptr::null_mut()
+        if win.read(reovim_base::typed_refs::win::FLOAT_INFO) {
+            return win.as_ptr();
+        }
+        cur = win.prev();
     }
+    ptr::null_mut()
 }
 export!(entry "win_float_find_preview", entry_win_float_find_preview, reovim_win_float_find_preview, win_float_find_preview, () -> *mut c_void);
 unsafe fn win_float_find_altwin(window: *mut c_void,

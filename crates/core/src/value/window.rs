@@ -2256,59 +2256,72 @@ unsafe fn frame_add_height(mut fr: *mut c_void, n: i32) {
     }
 }
 export!(reovim_frame_add_height,frame_add_height,(fr:*mut c_void,n:i32)->());
+fn frame_comp_pos_live(
+    fr: &mut reovim_base::typed_refs::LiveFrameMut<'_>,
+    row: &mut i32,
+    col: &mut i32,
+) {
+    let fr_height = fr.as_ref().height();
+    let fr_layout = fr.as_ref().layout_raw();
+    if let Some(mut wp) = fr.win_mut() {
+        if wp.as_ref().row() != *row || wp.as_ref().col() != *col {
+            wp.set_row(*row);
+            wp.set_col(*col);
+            // SAFETY: `wp` is a live `win_T` on the editor main thread.
+            unsafe {
+                host::redraw(wp.as_ptr());
+            }
+            wp.set_redr_status(true);
+            wp.write(reovim_base::typed_refs::win::POS_CHANGED, true);
+        }
+        let height = wp.as_ref().height() + wp.as_ref().hsep() + wp.as_ref().status_height();
+        *row += height.min(fr_height);
+        *col += wp.as_ref().width() + wp.as_ref().vsep();
+    } else {
+        let (startrow, startcol) = (*row, *col);
+        let mut child = fr.child_mut();
+        while let Some(mut c) = child {
+            if fr_layout == 1 {
+                *row = startrow;
+            } else {
+                *col = startcol;
+            }
+            frame_comp_pos_live(&mut c, row, col);
+            child = c.into_next();
+        }
+    }
+}
 unsafe fn frame_comp_pos(fr: *mut c_void, row: *mut i32, col: *mut i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Caller passes a live `frame_T` and valid writable `row`/`col` pointers.
     unsafe {
-        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-        if !wp.is_null() {
-            if load::<i32>(wp, crate::value::window::WIN_ROW) != *row
-                || load::<i32>(wp, crate::value::window::WIN_COL) != *col
-            {
-                *field::<i32>(wp, crate::value::window::WIN_ROW) = *row;
-                *field::<i32>(wp, crate::value::window::WIN_COL) = *col;
-                host::redraw(wp);
-                *field::<bool>(wp, crate::value::window::WIN_REDR_STATUS) = true;
-                *field::<bool>(wp, WIN_POS_CHANGED) = true
-            }
-            let height = load::<i32>(wp, crate::value::window::WIN_HEIGHT)
-                + load::<i32>(wp, crate::value::window::WIN_HSEP)
-                + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT);
-            *row += height.min(load(fr, crate::value::window::FRAME_HEIGHT));
-            *col += load::<i32>(wp, crate::value::window::WIN_WIDTH)
-                + load::<i32>(wp, crate::value::window::WIN_VSEP)
-        } else {
-            let (startrow, startcol) = (*row, *col);
-            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-            while !child.is_null() {
-                if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 1 {
-                    *row = startrow
-                } else {
-                    *col = startcol
-                }
-                frame_comp_pos(child, row, col);
-                child = load(child, crate::value::window::FRAME_NEXT)
-            }
+        if let Some(mut live_fr) = reovim_base::typed_refs::LiveFrameMut::from_raw(fr) {
+            frame_comp_pos_live(&mut live_fr, &mut *row, &mut *col);
         }
     }
 }
 export!(reovim_frame_comp_pos,frame_comp_pos,(fr:*mut c_void,row:*mut i32,col:*mut i32)->());
-unsafe fn win_comp_pos() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut row = tabline_height();
-        let mut col = 0;
-        frame_comp_pos(*host::topframe(), &mut row, &mut col);
-        let mut wp = *host::last_win();
-        while !wp.is_null() && load::<bool>(wp, crate::value::window::WIN_FLOATING) {
-            if load::<i32>(wp, WIN_RELATIVE) == RELATIVE_WINDOW {
-                *field::<bool>(wp, WIN_POS_CHANGED) = true
-            }
-            wp = load(wp, crate::value::window::WIN_PREV)
-        }
-        row + global_stl_height()
+fn win_comp_pos() -> i32 {
+    let mut row = tabline_height();
+    let mut col = 0;
+    if let Some(mut top) = host::topframe_live_mut() {
+        frame_comp_pos_live(&mut top, &mut row, &mut col);
     }
+    let mut wp = host::lastwin_live_mut();
+    while let Some(mut win) = wp {
+        if !win.as_ref().is_floating() {
+            break;
+        }
+        if win.read(reovim_base::typed_refs::win::RELATIVE) == RELATIVE_WINDOW {
+            win.write(reovim_base::typed_refs::win::POS_CHANGED, true);
+        }
+        wp = win.into_prev();
+    }
+    row + global_stl_height()
 }
-export!(reovim_win_comp_pos,win_comp_pos,()->i32);
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_win_comp_pos() -> i32 {
+    win_comp_pos()
+}
 pub(crate) fn min_rows_for_all_tabpages() -> i32 {
     if host::firstwin_live().is_none() {
         return 2;
