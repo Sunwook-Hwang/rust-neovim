@@ -1704,19 +1704,19 @@ export!(reovim_win_fdccol_count,win_fdccol_count,(window:*mut c_void)->i32);
 unsafe fn snapshot_windows_scroll_size() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut window = first(*super::host::current_tab());
-        while !window.is_null() {
-            for (destination, source) in [
-                (super::WIN_LAST_TOPLINE, crate::value::window::WIN_TOPLINE),
-                (super::WIN_LAST_TOPFILL, crate::value::window::WIN_TOPFILL),
-                (super::WIN_LAST_LEFTCOL, crate::value::window::WIN_LEFTCOL),
-                (super::WIN_LAST_SKIPCOL, crate::value::window::WIN_SKIPCOL),
-                (super::WIN_LAST_WIDTH, crate::value::window::WIN_WIDTH),
-                (super::WIN_LAST_HEIGHT, crate::value::window::WIN_HEIGHT),
+        for wp_ref in WindowIter::from_raw(first(*super::host::current_tab())) {
+            let live_w = wp_ref.as_live();
+            let window = wp_ref.as_ptr();
+            for (destination, value) in [
+                (super::WIN_LAST_TOPLINE, live_w.topline()),
+                (super::WIN_LAST_TOPFILL, live_w.topfill()),
+                (super::WIN_LAST_LEFTCOL, live_w.leftcol()),
+                (super::WIN_LAST_SKIPCOL, live_w.skipcol()),
+                (super::WIN_LAST_WIDTH, live_w.width()),
+                (super::WIN_LAST_HEIGHT, live_w.height()),
             ] {
-                *field::<i32>(window, destination) = load(window, source);
+                *field::<i32>(window, destination) = value;
             }
-            window = load(window, crate::value::window::WIN_NEXT);
         }
     }
 }
@@ -2902,8 +2902,11 @@ unsafe fn win_free_mem(window: *mut c_void, direction: *mut i32, tab: *mut c_voi
             tab
         };
         let alternate;
-        if !load::<bool>(window, crate::value::window::WIN_FLOATING) {
-            let frame = load::<*mut c_void>(window, crate::value::window::WIN_FRAME);
+        let is_floating = LiveWindow::from_raw(window).is_some_and(LiveWindow::is_floating);
+        if !is_floating {
+            let frame = LiveWindow::from_raw(window)
+                .and_then(LiveWindow::frame)
+                .map_or(ptr::null_mut(), LiveFrame::as_ptr);
             alternate = winframe_remove(window, direction, tab, ptr::null_mut());
             crate::allocation::xfree(frame);
         } else {
@@ -2911,8 +2914,10 @@ unsafe fn win_free_mem(window: *mut c_void, direction: *mut i32, tab: *mut c_voi
             alternate = crate::value::window::frame::reovim_win_float_find_altwin(window, tab);
         }
         win_free(window, tab);
-        if window == load::<*mut c_void>(owner, crate::value::window::TAB_CURRENT) {
-            *field::<*mut c_void>(owner, crate::value::window::TAB_CURRENT) = alternate;
+        if let Some(mut live_owner) = LiveTabpageMut::from_raw(owner)
+            && live_owner.as_ref().current_win().map(LiveWindow::as_ptr) == Some(window)
+        {
+            live_owner.set_current_win(WindowRef::from_raw(alternate));
         }
         if window == *super::host::cmdline_win() {
             *super::host::cmdline_win() = ptr::null_mut();
