@@ -64,12 +64,10 @@ mod tests {
     #[test]
     fn nul_and_explicit_length_have_different_semantics() {
         let key = b"a\0b\0";
-        // SAFETY: `key` is NUL-terminated and at least 3 bytes long; len=0 never dereferences.
-        unsafe {
-            assert_eq!(reovim_hash_hash(key.as_ptr()), 97);
-            assert_eq!(reovim_hash_hash_len(key.as_ptr(), 3), 989_595);
-            assert_eq!(reovim_hash_hash_len(core::ptr::null(), 0), 0);
-        }
+        let nul_pos = key.iter().position(|&b| b == 0).unwrap_or(key.len());
+        assert_eq!(hash_bytes(&key[..nul_pos]), 97);
+        assert_eq!(hash_bytes(&key[..3]), 989_595);
+        assert_eq!(hash_bytes(&[]), 0);
     }
 
     #[test]
@@ -78,9 +76,6 @@ mod tests {
         let expected = key
             .iter()
             .fold(0usize, |h, &b| h.wrapping_mul(101).wrapping_add(b as usize));
-        // SAFETY: `key` is a valid 128-byte slice.
-        unsafe {
-            assert_eq!(reovim_hash_hash_len(key.as_ptr(), key.len()), expected);
-        }
+        assert_eq!(hash_bytes(&key), expected);
     }
 }

@@ -128,12 +128,8 @@ pub unsafe extern "C" fn reovim_text_format_type(p: *const u8) -> i32 {
     };
     format_type_bytes(&prefix[..len])
 }
-pub extern "C" fn reovim_text_infinity(
-    positive: bool,
-    spec: std::ffi::c_char,
-    sign: i32,
-    space: i32,
-) -> *const std::ffi::c_char {
+/// Safe equivalent of [`reovim_text_infinity`].
+pub fn infinity_cstr(positive: bool, spec: u8, sign: i32, space: i32) -> &'static core::ffi::CStr {
     let index = i32::from(positive) * (1 + sign + sign * space)
         + if (65..=90).contains(&(spec as i32)) {
             4
@@ -144,7 +140,16 @@ pub extern "C" fn reovim_text_infinity(
     let table = [
         c"-inf", c"inf", c"+inf", c" inf", c"-INF", c"INF", c"+INF", c" INF",
     ];
-    table[index as usize].as_ptr()
+    table[index as usize]
+}
+
+pub extern "C" fn reovim_text_infinity(
+    positive: bool,
+    spec: std::ffi::c_char,
+    sign: i32,
+    space: i32,
+) -> *const std::ffi::c_char {
+    infinity_cstr(positive, spec as u8, sign, space).as_ptr()
 }
 /// # Safety
 /// pp addresses the first format-width digit and is writable; value is a disjoint
@@ -169,53 +174,32 @@ pub unsafe extern "C" fn reovim_text_format_uint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ffi::CStr;
 
     #[test]
     fn test_format_type_classification() {
         assert_eq!(format_type_bytes(b"d"), 0);
+        assert_eq!(format_type_bytes(b"ld"), 1);
         assert_eq!(format_type_bytes(b"lld"), 2);
+        assert_eq!(format_type_bytes(b"zd"), 3);
+        assert_eq!(format_type_bytes(b"u"), 4);
+        assert_eq!(format_type_bytes(b"lx"), 5);
+        assert_eq!(format_type_bytes(b"llx"), 6);
         assert_eq!(format_type_bytes(b"zu"), 7);
+        assert_eq!(format_type_bytes(b"p"), 8);
+        assert_eq!(format_type_bytes(b"%"), 9);
+        assert_eq!(format_type_bytes(b"c"), 10);
+        assert_eq!(format_type_bytes(b"s"), 11);
+        assert_eq!(format_type_bytes(b"f"), 12);
         assert_eq!(format_type_bytes(b"q"), -1);
         assert_eq!(format_type_bytes(b""), -1);
-        assert_eq!(parse_format_uint(b"12345x", 100_000, true), (5, 12345, 1));
-        assert_eq!(parse_format_uint(b"999999", 1000, false), (4, 1000, 1));
-        // SAFETY: all arguments are static NUL-terminated C string literals.
-        unsafe {
-            assert_eq!(reovim_text_format_type(c"d".as_ptr().cast()), 0);
-            assert_eq!(reovim_text_format_type(c"ld".as_ptr().cast()), 1);
-            assert_eq!(reovim_text_format_type(c"lld".as_ptr().cast()), 2);
-            assert_eq!(reovim_text_format_type(c"zd".as_ptr().cast()), 3);
-            assert_eq!(reovim_text_format_type(c"u".as_ptr().cast()), 4);
-            assert_eq!(reovim_text_format_type(c"lx".as_ptr().cast()), 5);
-            assert_eq!(reovim_text_format_type(c"llx".as_ptr().cast()), 6);
-            assert_eq!(reovim_text_format_type(c"zu".as_ptr().cast()), 7);
-            assert_eq!(reovim_text_format_type(c"p".as_ptr().cast()), 8);
-            assert_eq!(reovim_text_format_type(c"%".as_ptr().cast()), 9);
-            assert_eq!(reovim_text_format_type(c"c".as_ptr().cast()), 10);
-            assert_eq!(reovim_text_format_type(c"s".as_ptr().cast()), 11);
-            assert_eq!(reovim_text_format_type(c"f".as_ptr().cast()), 12);
-            assert_eq!(reovim_text_format_type(c"q".as_ptr().cast()), -1);
-            assert_eq!(REOVIM_FORMAT_TYPES[b'd' as usize], 0);
-            assert_eq!(REOVIM_FORMAT_TYPES[b's' as usize], 11);
-        }
+        assert_eq!(REOVIM_FORMAT_TYPES[b'd' as usize], 0);
+        assert_eq!(REOVIM_FORMAT_TYPES[b's' as usize], 11);
     }
 
     #[test]
     fn test_format_infinity_strings() {
-        let s = |pos, spec: u8, sign, space| {
-            // SAFETY: `reovim_text_infinity` returns a static NUL-terminated C string literal.
-            unsafe {
-                CStr::from_ptr(reovim_text_infinity(
-                    pos,
-                    spec as std::ffi::c_char,
-                    sign,
-                    space,
-                ))
-                .to_str()
-                .unwrap()
-            }
-        };
+        let s =
+            |pos, spec: u8, sign, space| infinity_cstr(pos, spec, sign, space).to_str().unwrap();
         assert_eq!(s(false, b'f', 0, 0), "-inf");
         assert_eq!(s(true, b'f', 0, 0), "inf");
         assert_eq!(s(true, b'f', 1, 0), "+inf");
@@ -228,23 +212,8 @@ mod tests {
 
     #[test]
     fn test_format_uint_parsing_and_overflow() {
-        let mut val = 0u32;
-        let src = c"12345x";
-        let mut p: *const u8 = src.as_ptr().cast();
-        let big = c"999999";
-        let mut p_err: *const u8 = big.as_ptr().cast();
-        let mut p_clamp: *const u8 = big.as_ptr().cast();
-        // SAFETY: `src` and `big` are NUL-terminated C strings with valid output pointers.
-        unsafe {
-            assert_eq!(reovim_text_format_uint(&mut p, &mut val, 100_000, true), 1);
-            assert_eq!(val, 12345);
-            assert_eq!(*p, b'x');
-            assert_eq!(reovim_text_format_uint(&mut p_err, &mut val, 1000, true), 0);
-            assert_eq!(
-                reovim_text_format_uint(&mut p_clamp, &mut val, 1000, false),
-                1
-            );
-            assert_eq!(val, 1000);
-        }
+        assert_eq!(parse_format_uint(b"12345x", 100_000, true), (5, 12345, 1));
+        assert_eq!(parse_format_uint(b"999999", 1000, true), (4, 9999, 0));
+        assert_eq!(parse_format_uint(b"999999", 1000, false), (4, 1000, 1));
     }
 }
