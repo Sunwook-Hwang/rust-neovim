@@ -1199,12 +1199,8 @@ mod tests {
         let got = linematch_slices(&[None; 4], &overflow_lens, false);
         assert!(got.is_empty());
 
-        let mut out: *mut i32 = core::ptr::null_mut();
-        // SAFETY: `out` is a valid local pointer; `n = 9` triggers the early guard before pointer reads.
-        let count = unsafe {
-            reovim_linematch_nbuffers(core::ptr::null(), core::ptr::null(), 9, &mut out, false)
-        };
-        assert_eq!(count, 0);
-        assert!(out.is_null());
+        // n > 8 and n == 0 return empty without panicking.
+        assert!(linematch_slices(&[None; 9], &[1; 9], false).is_empty());
+        assert!(linematch_slices(&[], &[], false).is_empty());
     }
 }

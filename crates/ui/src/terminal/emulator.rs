@@ -88,13 +88,24 @@ pub(super) unsafe fn free(term: Terminal) {
     }
 }
 
+impl Emulator {
+    /// Returns `true` when the emulator can be dropped immediately; while `busy`,
+    /// records a deferred release and returns `false`.
+    fn should_drop_on_release(&mut self) -> bool {
+        if self.busy {
+            self.release = true;
+            false
+        } else {
+            true
+        }
+    }
+}
+
 /// Drops the emulator at `e`, or, while it is in use, marks it to be dropped
 /// when the current call ends.
 unsafe fn release(e: *mut Emulator) {
     unsafe {
-        if (*e).busy {
-            (*e).release = true;
-        } else {
+        if (*e).should_drop_on_release() {
             drop(Box::from_raw(e));
         }
     }
@@ -303,17 +314,15 @@ mod tests {
 
     #[test]
     fn release_while_busy_is_deferred() {
-        let e = Box::into_raw(Box::new(Emulator {
+        let mut e = Emulator {
             vt: Vterm::with_state(State::new(2, 4)),
             busy: true,
             deferred: Vec::new(),
             release: false,
-        }));
-        unsafe {
-            release(e);
-            assert!((*e).release, "a busy emulator must stay alive");
-            (*e).busy = false;
-            release(e);
-        }
+        };
+        assert!(!e.should_drop_on_release());
+        assert!(e.release, "a busy emulator must stay alive");
+        e.busy = false;
+        assert!(e.should_drop_on_release());
     }
 }
