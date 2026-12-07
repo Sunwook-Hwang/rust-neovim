@@ -106,6 +106,11 @@ impl LuvStack {
     }
 
     #[inline]
+    pub(super) fn next(self, idx: i32) -> bool {
+        self.inner.next(idx)
+    }
+
+    #[inline]
     pub(super) fn raw_seti(self, idx: i32, n: i32) {
         self.inner.raw_seti(idx, n);
     }

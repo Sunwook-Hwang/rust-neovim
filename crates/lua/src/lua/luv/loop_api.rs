@@ -69,7 +69,7 @@ unsafe extern "C-unwind" fn luv_loop_configure(l: *mut State) -> i32 {
                         .cast(),
                 );
             }
-            let signal = super::process::parse_signal(l, 2);
+            let signal = super::process::parse_signal(super::LuvStack::from_raw(l), 2);
             libuv::uv_loop_configure((*ctx).loop_, UV_LOOP_BLOCK_SIGNAL, signal)
         } else {
             libuv::uv_loop_configure((*ctx).loop_, UV_METRICS_IDLE_TIME)

@@ -1,6 +1,6 @@
 //! Lua signal watchers following luv 1.52.1-0.
 
-use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, context, handle};
+use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle};
 use crate::{ffi::luajit as lua, runtime_rs::uv::luv_watch as uv};
 use core::{ffi::CStr, ptr};
 
@@ -111,6 +111,7 @@ const NAMES: &[&CStr] = &[
     c"sigwinch",
 ];
 
+#[cfg(test)]
 pub(super) fn signal_number(name: &CStr) -> Option<i32> {
     signal_number_bytes(name.to_bytes())
 }
@@ -139,18 +140,7 @@ fn signal_name(number: i32) -> Option<&'static CStr> {
 }
 
 fn new(s: LuvStack) -> i32 {
-    // SAFETY: Lua owns `s.raw()` and the top userdata; failed initialization transfers no libuv ownership.
-    unsafe {
-        let ctx = context(s.raw());
-        let h = handle::alloc(s.raw(), KIND);
-        let status = uv::signal_init((*ctx).loop_, h);
-        if status < 0 {
-            handle::discard_uninitialized(s.raw(), h);
-            return s.push_error(status);
-        }
-        handle::setup(s.raw(), ctx, h, KIND);
-    }
-    1
+    handle::init_simple_handle(s, KIND, uv::signal_init)
 }
 
 unsafe extern "C-unwind" fn callback(h: RawHandle, signum: i32) {

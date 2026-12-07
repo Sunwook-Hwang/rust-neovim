@@ -1,26 +1,13 @@
 //! Lua filesystem event watchers following luv 1.52.1-0.
 
-use super::{
-    CallbackSlot, HandleKind, Method, RawHandle, context, error, handle, push_status, result,
-};
-use crate::{ffi::luajit as lua, lua::converter::State, runtime_rs::uv::luv_watch as uv};
+use super::{CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, handle, push_status};
+use crate::{ffi::luajit as lua, runtime_rs::uv::luv_watch as uv};
 use core::{ffi::c_char, ptr};
 
 const KIND: HandleKind = HandleKind::FsEvent;
 
-unsafe extern "C-unwind" fn new(l: *mut State) -> i32 {
-    // SAFETY: Lua owns l and the top userdata; failed initialization transfers no libuv ownership.
-    unsafe {
-        let ctx = context(l);
-        let h = handle::alloc(l, KIND);
-        let status = uv::fs_event_init((*ctx).loop_, h);
-        if status < 0 {
-            handle::discard_uninitialized(l, h);
-            return error(l, status);
-        }
-        handle::setup(l, ctx, h, KIND);
-        1
-    }
+fn new(s: LuvStack) -> i32 {
+    handle::init_simple_handle(s, KIND, uv::fs_event_init)
 }
 
 unsafe extern "C-unwind" fn callback(
@@ -62,51 +49,55 @@ pub fn fs_event_flags(watch_entry: bool, stat: bool, recursive: bool) -> u32 {
     flags
 }
 
-unsafe extern "C-unwind" fn start(l: *mut State) -> i32 {
+fn parse_fs_event_flags(s: LuvStack, idx: i32) -> u32 {
+    s.check_type(idx, 5); // LUA_TTABLE
+    let mut opts = [false; 3];
+    for (slot, name) in opts.iter_mut().zip([c"watch_entry", c"stat", c"recursive"]) {
+        s.get_field(idx, name);
+        *slot = s.to_bool(-1);
+        s.set_top(-2);
+    }
+    fs_event_flags(opts[0], opts[1], opts[2])
+}
+
+fn start(s: LuvStack) -> i32 {
+    let flags = parse_fs_event_flags(s, 3);
     // SAFETY: Lua validates the stack arguments; the path remains live through the call.
-    unsafe {
-        let h = handle::check_kind(l, 1, KIND);
-        let path = lua::luaL_checklstring(l, 2, ptr::null_mut());
-        lua::luaL_checktype(l, 3, 5); // LUA_TTABLE
-        let mut opts = [false; 3];
-        for (slot, name) in opts.iter_mut().zip([c"watch_entry", c"stat", c"recursive"]) {
-            lua::lua_getfield(l, 3, name.as_ptr().cast());
-            *slot = lua::lua_toboolean(l, -1) != 0;
-            lua::lua_settop(l, -2);
-        }
-        let flags = fs_event_flags(opts[0], opts[1], opts[2]);
-        handle::set_callback(l, handle::data(h), CallbackSlot::Event, 4);
-        result(l, uv::fs_event_start(h, callback, path.cast(), flags))
-    }
+    let status = unsafe {
+        let h = handle::check_kind(s.raw(), 1, KIND);
+        let path = lua::luaL_checklstring(s.raw(), 2, ptr::null_mut());
+        handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 4);
+        uv::fs_event_start(h, callback, path.cast(), flags)
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn stop(l: *mut State) -> i32 {
+fn stop(s: LuvStack) -> i32 {
     // SAFETY: check_kind returns a live filesystem event handle or raises a Lua error.
-    unsafe { result(l, uv::fs_event_stop(handle::check_kind(l, 1, KIND))) }
+    let status = unsafe { uv::fs_event_stop(handle::check_kind(s.raw(), 1, KIND)) };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn getpath(l: *mut State) -> i32 {
+fn getpath(s: LuvStack) -> i32 {
+    let mut path = [0; uv::PATH_CAPACITY];
     // SAFETY: check_kind validates h; libuv returns the initialized byte count on success.
-    unsafe {
-        let h = handle::check_kind(l, 1, KIND);
-        let mut path = [0; uv::PATH_CAPACITY];
-        match uv::fs_event_path(h, &mut path) {
-            Ok(len) => {
-                lua::lua_pushlstring(l, path.as_ptr(), len);
-                1
-            }
-            Err(status) => error(l, status),
+    match unsafe { uv::fs_event_path(handle::check_kind(s.raw(), 1, KIND), &mut path) } {
+        Ok(len) => {
+            s.push_bytes(&path[..len]);
+            1
         }
+        Err(status) => s.push_error(status),
     }
 }
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"new_fs_event", new),
     (c"fs_event_start", start),
     (c"fs_event_stop", stop),
     (c"fs_event_getpath", getpath),
 ];
-pub(super) const METHODS: &[Method] = &[(c"start", start), (c"stop", stop), (c"getpath", getpath)];
+pub(super) const METHODS: &[SafeMethod] =
+    &[(c"start", start), (c"stop", stop), (c"getpath", getpath)];
 
 #[cfg(test)]
 mod fs_event_safe_tests {

@@ -1,18 +1,14 @@
 //! Lua process arguments, stream inheritance, and child exit notifications.
 
 use super::{
-    CallbackSlot, HandleKind, Method, RawHandle, check_callable, context, error, handle, result,
-    signal, stream,
+    CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, context, handle, signal, stream,
 };
 use crate::{
     ffi::luajit as lua,
     lua::converter::State,
     runtime_rs::uv::{luv_handle, luv_process as uv},
 };
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use core::{ffi::c_char, ptr};
 
 const KIND: HandleKind = HandleKind::Process;
 const NIL: i32 = 0;
@@ -84,29 +80,26 @@ unsafe fn string_array(
     }
 }
 
-unsafe fn sparse_len(l: *mut State, table: i32) -> usize {
-    // SAFETY: table is a positive index for a real table; lua_next consumes the previous key.
-    unsafe {
-        let mut max = 0;
-        lua::lua_pushnil(l);
-        while lua::lua_next(l, table) != 0 {
-            let index = lua::lua_tonumber(l, -2) as i32;
-            if lua::lua_type(l, -2) != NUMBER || index < 1 {
-                lua::lua_settop(l, -3);
-                return lua::lua_objlen(l, table);
-            }
-            max = max.max(index);
-            lua::lua_settop(l, -2);
+fn sparse_len(s: LuvStack, table: i32) -> usize {
+    let mut max = 0;
+    s.push_nil();
+    while s.next(table) {
+        let index = s.to_number(-2) as i32;
+        if s.type_at(-2) != NUMBER || index < 1 {
+            s.set_top(-3);
+            return s.obj_len(table);
         }
-        max as usize
+        max = max.max(index);
+        s.set_top(-2);
     }
+    max as usize
 }
 
 unsafe fn stdio(l: *mut State, source: i32, opts: &mut uv::SpawnOptions) {
     // SAFETY: aligned Lua userdata owns the descriptor array through spawn. Each entry is filled
     // by the native backend using the concrete stream pointer returned by the membership check.
     unsafe {
-        let count = sparse_len(l, source);
+        let count = sparse_len(LuvStack::from_raw(l), source);
         let Some(bytes) = count.checked_mul(size_of::<uv::Stdio>()) else {
             lua::luaL_error(l, c"Problem allocating stdio".as_ptr().cast());
             return;
@@ -213,90 +206,80 @@ unsafe fn options(l: *mut State, file: *const c_char) -> uv::SpawnOptions {
     }
 }
 
-unsafe extern "C-unwind" fn spawn(l: *mut State) -> i32 {
+fn spawn(s: LuvStack) -> i32 {
+    s.check_type(2, TABLE);
+    if s.get_top() < 3 {
+        s.set_top(3);
+    }
+    let has_cb = s.type_at(3) != NIL;
     // SAFETY: options use Lua-owned POD storage. The handle has its metatable, callback and
     // registry root before uv_spawn; synchronous failure retains them until libuv's close callback.
     unsafe {
-        let ctx = context(l);
-        let file = lua::luaL_checklstring(l, 1, ptr::null_mut()).cast();
-        lua::luaL_checktype(l, 2, TABLE);
-        if lua::lua_gettop(l) < 3 {
-            lua::lua_settop(l, 3);
-        }
-        let opts = options(l, file);
-        let has_cb = lua::lua_type(l, 3) != NIL;
+        let ctx = context(s.raw());
+        let file = lua::luaL_checklstring(s.raw(), 1, ptr::null_mut()).cast();
+        let opts = options(s.raw(), file);
         if has_cb {
-            check_callable(l, 3);
+            s.check_callable(3);
         }
-        let process = handle::alloc(l, KIND);
+        let process = handle::alloc(s.raw(), KIND);
         uv::prepare(process);
-        let data = handle::setup(l, ctx, process, KIND);
+        let data = handle::setup(s.raw(), ctx, process, KIND);
         if has_cb {
-            handle::set_callback(l, data, CallbackSlot::Event, 3);
+            handle::set_callback(s.raw(), data, CallbackSlot::Event, 3);
         }
         let status = uv::spawn((*ctx).loop_, process, &opts);
         if status < 0 {
             luv_handle::close(process, spawn_failed);
-            return error(l, status);
+            return s.push_error(status);
         }
-        lua::lua_pushinteger(l, uv::pid(process) as isize);
-        2
+        s.push_integer(uv::pid(process) as isize);
+    }
+    2
+}
+
+pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
+    if s.is_number(index) {
+        s.to_number(index) as i32
+    } else if s.is_string(index) {
+        signal::signal_number_bytes(s.bytes_at(index)).unwrap_or(0)
+    } else {
+        15
     }
 }
 
-pub(super) unsafe fn parse_signal(l: *mut State, index: i32) -> i32 {
-    // SAFETY: lua_isnumber accepts numeric strings, and Lua owns the terminated string.
-    unsafe {
-        if lua::lua_isnumber(l, index) != 0 {
-            lua::lua_tonumber(l, index) as i32
-        } else if lua::lua_isstring(l, index) != 0 {
-            let name = CStr::from_ptr(lua::lua_tolstring(l, index, ptr::null_mut()).cast());
-            signal::signal_number(name).unwrap_or(0)
-        } else {
-            15
-        }
-    }
+fn kill_process(s: LuvStack) -> i32 {
+    let sig = parse_signal(s, 2);
+    // SAFETY: `handle::check_kind` validates the live process handle.
+    let status = unsafe { uv::kill_process(handle::check_kind(s.raw(), 1, KIND), sig) };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn kill_process(l: *mut State) -> i32 {
-    // SAFETY: both the process handle and signal are decoded on the caller's stack.
-    unsafe {
-        result(
-            l,
-            uv::kill_process(handle::check_kind(l, 1, KIND), parse_signal(l, 2)),
-        )
-    }
+fn kill(s: LuvStack) -> i32 {
+    let pid = s.check_integer(1) as i32;
+    let sig = parse_signal(s, 2);
+    s.push_result(uv::kill(pid, sig))
 }
 
-unsafe extern "C-unwind" fn kill(l: *mut State) -> i32 {
-    // SAFETY: the pid and signal are scalar libuv inputs.
-    unsafe {
-        result(
-            l,
-            uv::kill(lua::luaL_checkinteger(l, 1) as i32, parse_signal(l, 2)),
-        )
-    }
-}
-
-unsafe extern "C-unwind" fn get_pid(l: *mut State) -> i32 {
+fn get_pid(s: LuvStack) -> i32 {
     // SAFETY: check_kind validates that the userdata contains a process handle.
-    unsafe { lua::lua_pushinteger(l, uv::pid(handle::check_kind(l, 1, KIND)) as isize) };
+    let pid = unsafe { uv::pid(handle::check_kind(s.raw(), 1, KIND)) };
+    s.push_integer(pid as isize);
     1
 }
 
-unsafe extern "C-unwind" fn disable_inheritance(_: *mut State) -> i32 {
+fn disable_inheritance(_: LuvStack) -> i32 {
     uv::disable_stdio_inheritance();
     0
 }
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"disable_stdio_inheritance", disable_inheritance),
     (c"spawn", spawn),
     (c"process_kill", kill_process),
     (c"process_get_pid", get_pid),
     (c"kill", kill),
 ];
-pub(super) const METHODS: &[Method] = &[(c"kill", kill_process), (c"get_pid", get_pid)];
+pub(super) const METHODS: &[SafeMethod] = &[(c"kill", kill_process), (c"get_pid", get_pid)];
 
 #[cfg(all(test, unix))]
 mod tests;

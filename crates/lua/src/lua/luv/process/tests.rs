@@ -26,8 +26,8 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
         }
         stream::register_metatable(l, HandleKind::Pipe, &[]);
         lua::lua_createtable(l, 0, 5);
-        super::super::register_functions(l, FUNCTIONS);
-        handle::register_metatable(l, KIND, METHODS);
+        super::super::register_safe_functions(l, FUNCTIONS);
+        handle::register_metatable_with_safe(super::LuvStack::from_raw(l), KIND, &[], METHODS);
         lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
         let pipe = handle::alloc(l, HandleKind::Pipe);
         assert_eq!(legacy::init_pipe(loop_, pipe, 0), 0);

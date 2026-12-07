@@ -74,15 +74,14 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
         super::register_safe_functions(l, stream::METHODS);
         super::register_safe_functions(l, stream::MODULE_FUNCTIONS);
         let s = super::LuvStack::from_raw(l);
-        super::register_safe_functions(l, signal::FUNCTIONS);
-        handle::register_metatable_with_safe(s, HandleKind::Signal, &[], signal::METHODS);
         for (kind, funcs, methods) in [
+            (HandleKind::Signal, signal::FUNCTIONS, signal::METHODS),
             (HandleKind::FsEvent, fs_event::FUNCTIONS, fs_event::METHODS),
             (HandleKind::FsPoll, fs_poll::FUNCTIONS, fs_poll::METHODS),
             (HandleKind::Process, process::FUNCTIONS, process::METHODS),
         ] {
-            register_functions(l, funcs);
-            handle::register_metatable(l, kind, methods);
+            super::register_safe_functions(l, funcs);
+            handle::register_metatable_with_safe(s, kind, &[], methods);
         }
         req::register_metatables(l, fs::scandir_gc);
         register_functions(
