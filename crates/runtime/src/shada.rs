@@ -98,14 +98,15 @@ const CURBUF: *const Native = crate::startup::globals_retired::curbuf
     .get()
     .cast_const()
     .cast();
+use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 #[allow(non_snake_case)]
 unsafe extern "C" fn KeyDict__shada_search_pat_get_field(
     str_: *const u8,
     len: usize,
 ) -> *mut crate::event::unpacker::Field {
+    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_search_pat_get_field` returns a layout-compatible field descriptor pointer.
     unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_KeyDict__shada_search_pat_get_field(str_, len)
-            .cast()
+        reovim_ui::api::dispatch_retired::KeyDict__shada_search_pat_get_field(str_, len).cast()
     }
 }
 #[allow(non_snake_case)]
@@ -113,30 +114,27 @@ unsafe extern "C" fn KeyDict__shada_mark_get_field(
     str_: *const u8,
     len: usize,
 ) -> *mut crate::event::unpacker::Field {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_KeyDict__shada_mark_get_field(str_, len).cast()
-    }
+    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_mark_get_field` returns a layout-compatible field descriptor pointer.
+    unsafe { reovim_ui::api::dispatch_retired::KeyDict__shada_mark_get_field(str_, len).cast() }
 }
 #[allow(non_snake_case)]
 unsafe extern "C" fn KeyDict__shada_register_get_field(
     str_: *const u8,
     len: usize,
 ) -> *mut crate::event::unpacker::Field {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_KeyDict__shada_register_get_field(str_, len).cast()
-    }
+    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_register_get_field` returns a layout-compatible field descriptor pointer.
+    unsafe { reovim_ui::api::dispatch_retired::KeyDict__shada_register_get_field(str_, len).cast() }
 }
 #[allow(non_snake_case)]
 unsafe extern "C" fn KeyDict__shada_buflist_item_get_field(
     str_: *const u8,
     len: usize,
 ) -> *mut crate::event::unpacker::Field {
+    // SAFETY: `reovim_ui::api::dispatch_retired::KeyDict__shada_buflist_item_get_field` returns a layout-compatible field descriptor pointer.
     unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field(str_, len)
-            .cast()
+        reovim_ui::api::dispatch_retired::KeyDict__shada_buflist_item_get_field(str_, len).cast()
     }
 }
-use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 fn msg(id: Message) -> *const c_char {
     (retired::io().message)(id as i32)
 }

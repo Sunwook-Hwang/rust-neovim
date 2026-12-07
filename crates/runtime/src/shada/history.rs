@@ -5,14 +5,11 @@ use crate::{
     decoration::ApiDict,
     maps::{self, Map},
     upcalls_l5_input::reovim_upcall_l5i_h_iter,
-    upcalls_l6_api::{
-        reovim_upcall_l6a_api_free_dict as api_free_dict,
-        reovim_upcall_l6a_api_free_string as api_free_string,
-    },
     value::abi_types::HistoryEntry,
     value::{Value, control::clear::tv_clear},
 };
 use core::mem;
+use reovim_ui::api::helpers::{api_free_dict, api_free_string};
 
 #[repr(C)]
 #[derive(Copy, Clone)]

@@ -88,22 +88,13 @@ unsafe extern "C-unwind" {
         hl_name: bool,
         arena: A,
     ) -> Array;
-    pub fn reovim_upcall_l6a_KeyDict__shada_search_pat_get_field(str_: *const u8, len: usize) -> V;
-    pub fn reovim_upcall_l6a_KeyDict__shada_mark_get_field(str_: *const u8, len: usize) -> V;
-    pub fn reovim_upcall_l6a_KeyDict__shada_register_get_field(str_: *const u8, len: usize) -> V;
-    pub fn reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> V;
     pub fn reovim_upcall_l6a_handle_nvim_get_mode() -> Option<Dispatch>;
     pub fn reovim_upcall_l6a_handle_nvim_paste() -> Option<Dispatch>;
     pub fn reovim_upcall_l6a_handle_nvim_ui_try_resize() -> Option<Dispatch>;
     pub fn reovim_upcall_l6a_hl_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_api_clear_error(err: E);
-    pub fn reovim_upcall_l6a_api_free_dict(d: Dict);
     pub fn reovim_upcall_l6a_api_free_object(o: Object);
-    pub fn reovim_upcall_l6a_api_free_string(s: String);
     pub fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
     pub fn reovim_upcall_l6a_entry_cstr_as_string(p: *const u8) -> String;
     pub fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: E) -> V;
@@ -120,13 +111,9 @@ unsafe extern "C-unwind" {
         arena: A,
     ) -> Array;
     pub fn reovim_upcall_l6a_entry_copy_object(o: Object, arena: A) -> Object;
-    pub fn reovim_upcall_l6a_copy_string(s: String, arena: A) -> String;
-    pub fn reovim_upcall_l6a_arena_array(arena: A, n: usize) -> Array;
-    pub fn reovim_upcall_l6a_arena_dict(arena: A, n: usize) -> Dict;
     pub fn reovim_upcall_l6a_arena_string(arena: A, s: String) -> String;
     pub fn reovim_upcall_l6a_reovim_api_arena_dict(arena: A, n: usize) -> Dict;
     pub fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: E) -> V;
-    pub fn reovim_upcall_l6a_api_set_error_str(err: E, kind: i32, text: *const u8);
     pub fn reovim_upcall_l6a_reovim_api_direct_api_clear_error(value: E);
     pub fn reovim_upcall_l6a_reovim_api_direct_api_free_array(value: Array);
     pub fn reovim_upcall_l6a_reovim_api_direct_api_free_object(value: Object);
@@ -314,15 +301,8 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field(*const u8, usize) -> V;
-        reovim_upcall_l6a_KeyDict__shada_mark_get_field(*const u8, usize) -> V;
-        reovim_upcall_l6a_KeyDict__shada_register_get_field(*const u8, usize) -> V;
-        reovim_upcall_l6a_KeyDict__shada_search_pat_get_field(*const u8, usize) -> V;
         reovim_upcall_l6a_api_clear_error(E);
-        reovim_upcall_l6a_api_free_dict(Dict);
-        reovim_upcall_l6a_api_free_string(String);
         reovim_upcall_l6a_call_script_ref(ScriptEngine, i32, i32, T, T);
-        reovim_upcall_l6a_copy_string(String, A) -> String;
         reovim_upcall_l6a_dump_dispatch_stats();
         reovim_upcall_l6a_entry_copy_object(Object, A) -> Object;
         reovim_upcall_l6a_entry_cstr_as_string(*const u8) -> String;

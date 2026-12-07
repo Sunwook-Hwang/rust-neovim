@@ -9,12 +9,10 @@ use crate::{
     decoration::ApiArray as Array,
     filesystem::{reovim_os_file_is_readable, reovim_os_isdir},
     script::api_object::{append, boolean, borrowed, dictionary, integer, put, string},
-    upcalls_l6_api::{
-        reovim_upcall_l6a_arena_array as arena_array, reovim_upcall_l6a_arena_dict as arena_dict,
-        reovim_upcall_l6a_arena_string as arena_string,
-    },
+    upcalls_l6_api::reovim_upcall_l6a_arena_string as arena_string,
 };
 use core::{ffi::CStr, ptr};
+use reovim_ui::api::helpers::{arena_array, arena_dict};
 
 fn format_cpath_with_suffix(buf: &mut [u8], base: &[u8], suffix: &[u8]) -> bool {
     let Some(total) = base.len().checked_add(suffix.len()) else {

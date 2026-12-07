@@ -68,19 +68,13 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String)
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_describe_ns_native, (i32, *const u8) -> *const u8);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_parse_virt_text, (Array, E, *mut i32) -> NativeVec<VirtChunk>);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (NativeVec<VirtChunk>, bool, A) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_KeyDict__shada_search_pat_get_field, (*const u8, usize) -> V);
-check_upcall_l6a!(reovim_upcall_l6a_KeyDict__shada_mark_get_field, (*const u8, usize) -> V);
-check_upcall_l6a!(reovim_upcall_l6a_KeyDict__shada_register_get_field, (*const u8, usize) -> V);
-check_upcall_l6a!(reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field, (*const u8, usize) -> V);
 check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_get_mode, () -> Option<Dispatch>);
 check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_paste, () -> Option<Dispatch>);
 check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_ui_try_resize, () -> Option<Dispatch>);
 check_upcall_l6a!(reovim_upcall_l6a_hl_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_api_clear_error, (E));
-check_upcall_l6a!(reovim_upcall_l6a_api_free_dict, (Dict));
 check_upcall_l6a!(reovim_upcall_l6a_api_free_object, (Object));
-check_upcall_l6a!(reovim_upcall_l6a_api_free_string, (String));
 check_upcall_l6a!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String);
 check_upcall_l6a!(reovim_upcall_l6a_entry_cstr_as_string, (*const u8) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_entry_find_buffer_by_handle, (i32, E) -> V);
@@ -96,13 +90,9 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_object_native, (Object, A) -
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_cstr_as_string, (*const u8) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_string_to_array_native, (String, bool, A) -> Array);
 check_upcall_l6a!(reovim_upcall_l6a_entry_copy_object, (Object, A) -> Object);
-check_upcall_l6a!(reovim_upcall_l6a_copy_string, (String, A) -> String);
-check_upcall_l6a!(reovim_upcall_l6a_arena_array, (A, usize) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_arena_dict, (A, usize) -> Dict);
 check_upcall_l6a!(reovim_upcall_l6a_arena_string, (A, String) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_arena_dict, (A, usize) -> Dict);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (i32, E) -> V);
-check_upcall_l6a!(reovim_upcall_l6a_api_set_error_str, (E, i32, *const u8));
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_api_clear_error, (E));
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_api_free_array, (Array));
 check_upcall_l6a!(

@@ -85,7 +85,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_pum_display(p0: V, p1: i32, p2: i32, p3: bool, p4: i32);
     pub fn reovim_upcall_l6g_pum_set_event_info(p0: *mut Dict);
     pub fn reovim_upcall_l6g_pum_make_popup(p0: *const u8, p1: i32);
-    pub fn reovim_upcall_l6g_pum_show_popupmenu(p0: V);
     pub fn reovim_upcall_l6g_dump_pum_width_stats();
     pub fn reovim_upcall_l6g_terminal_running(p0: V) -> bool;
     pub fn reovim_upcall_l6g_terminal_check_size(p0: V);
@@ -185,7 +184,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_pum_make_popup(*const u8, i32);
         reovim_upcall_l6g_pum_redraw();
         reovim_upcall_l6g_pum_set_event_info(*mut Dict);
-        reovim_upcall_l6g_pum_show_popupmenu(V);
         reovim_upcall_l6g_pum_undisplay(bool);
         reovim_upcall_l6g_pum_visible() -> bool;
         reovim_upcall_l6g_schar_from_buf(*const u8, usize) -> u32;

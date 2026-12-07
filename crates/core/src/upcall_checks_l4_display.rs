@@ -5,7 +5,6 @@ use core::ffi::c_void;
 use reovim_display::upcall_exports as defs;
 
 type V = *mut c_void;
-type CV = *const c_void;
 type N = i32;
 type B = bool;
 
@@ -67,17 +66,13 @@ c!(reovim_upcall_l4d_diff_clear, (V));
 c!(reovim_upcall_l4d_diff_set_topline, (V, V));
 c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
-c!(reovim_upcall_l4d_diff_change_parse, (CV, CV, *mut N, *mut N) -> B);
-c!(reovim_upcall_l4d_diff_check_with_linestatus, (V, N, *mut N) -> N);
 c!(reovim_upcall_l4d_diff_check_fill, (V, N) -> N);
-c!(reovim_upcall_l4d_diff_find_change, (V, N, V) -> B);
 c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);
 c!(reovim_upcall_l4d_diffopt_filler, () -> B);
 c!(reovim_upcall_l4d_nv_diffgetput, (B, usize));
 c!(reovim_upcall_l4d_diff_move_to, (N, N) -> N);
 c!(reovim_upcall_l4d_diff_get_corresponding_line, (V, N) -> N);
 c!(reovim_upcall_l4d_diff_lnum_win, (N, V) -> N);
-c!(reovim_upcall_l4d_diff_redraw, (B));
 c!(reovim_upcall_l4d_diff_mark_adjust, (V, N, N, N, N));
 c!(reovim_upcall_l4d_ex_diffupdate, (V));
 c!(reovim_upcall_l4d_ex_diffpatch, (V));
@@ -91,7 +86,6 @@ c!(reovim_upcall_l4d_f_diff_hlID, (*mut Value, *mut Value));
 // L4 display (`fuzzy`) upcalls.
 c!(reovim_upcall_l4d_fuzzy_match, (*mut u8, *const u8, B, *mut N, *mut u32, N) -> B);
 c!(reovim_upcall_l4d_fuzzy_match_str, (*mut u8, *const u8) -> N);
-c!(reovim_upcall_l4d_fuzzy_match_str_with_pos, (*mut u8, *const u8) -> *mut crate::garray::GArray);
 c!(reovim_upcall_l4d_fuzzy_match_str_in_line, (*mut *mut u8, *mut u8, *mut N, *mut crate::value::mbyte::Position, *mut N) -> B);
 c!(reovim_upcall_l4d_fuzzy_search_for_match, (V, *mut crate::value::mbyte::Position, *mut u8, N, *mut crate::value::mbyte::Position, *mut N, *mut *mut u8, *mut N) -> B);
 c!(

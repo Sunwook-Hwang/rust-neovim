@@ -922,11 +922,10 @@ unsafe fn fuzzy_positions(text: *const u8, leader: *const u8) -> bool {
             let index = match cache.rows.iter().position(|(row, _)| row == text_bytes) {
                 Some(index) => index,
                 None => {
-                    let matches =
-                        crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str_with_pos(
-                            text.cast_mut(),
-                            leader,
-                        );
+                    let matches = reovim_display::fuzzy::reovim_fuzzy_match_str_with_pos(
+                        text.cast_mut(),
+                        leader,
+                    );
                     let positions = (!matches.is_null()).then(|| {
                         let found = core::slice::from_raw_parts(
                             (*matches).data.cast::<u32>(),

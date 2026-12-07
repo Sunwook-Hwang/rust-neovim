@@ -98,7 +98,6 @@ upcall_export!(reovim_upcall_l6g_pum_redraw, (), pum::retired::pum_redraw());
 upcall_export!(reovim_upcall_l6g_pum_display, (array: *mut c_void, size: i32, selected: i32, changed: bool, start: i32), pum::retired::pum_display(array.cast(), size, selected, changed, start));
 upcall_export!(reovim_upcall_l6g_pum_set_event_info, (dict: *mut Dict), pum::reovim_pum_set_event_info(dict));
 upcall_export!(reovim_upcall_l6g_pum_make_popup, (path: *const u8, use_mouse_pos: i32), pum::retired::pum_make_popup(path, use_mouse_pos));
-upcall_export!(reovim_upcall_l6g_pum_show_popupmenu, (menu: *mut c_void), pum::retired::pum_show_popupmenu(menu.cast()));
 upcall_export!(
     reovim_upcall_l6g_dump_pum_width_stats,
     (),

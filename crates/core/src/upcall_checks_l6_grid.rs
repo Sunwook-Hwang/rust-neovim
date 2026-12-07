@@ -83,7 +83,6 @@ check_upcall_l6g!(reovim_upcall_l6g_pum_redraw, ());
 check_upcall_l6g!(reovim_upcall_l6g_pum_display, (V, i32, i32, bool, i32));
 check_upcall_l6g!(reovim_upcall_l6g_pum_set_event_info, (*mut Dict));
 check_upcall_l6g!(reovim_upcall_l6g_pum_make_popup, (*const u8, i32));
-check_upcall_l6g!(reovim_upcall_l6g_pum_show_popupmenu, (V));
 check_upcall_l6g!(reovim_upcall_l6g_dump_pum_width_stats, ());
 check_upcall_l6g!(reovim_upcall_l6g_terminal_running, (V) -> bool);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_check_size, (V));

@@ -7,10 +7,10 @@ use crate::{
         unpack_string,
     },
     filesystem::buffered::file_try_read_buffered,
-    upcalls_l6_api::reovim_upcall_l6a_copy_string as copy_string,
     value::decode::{decode_string, msgpack::unpack_typval},
 };
 use core::mem;
+use reovim_ui::api::helpers::reovim_api_copy_string as copy_string;
 #[repr(C)]
 struct Vector<T> {
     pub size: usize,

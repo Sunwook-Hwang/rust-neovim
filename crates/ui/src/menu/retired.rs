@@ -23,8 +23,8 @@ pub use super::{
     reovim_menu_is_toolbar as menu_is_toolbar,
 };
 use crate::garray::GArray;
+use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::startup::globals_retired;
-use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use reovim_base::SyncCell;
