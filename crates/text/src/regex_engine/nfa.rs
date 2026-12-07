@@ -1057,9 +1057,11 @@ unsafe fn compile_error(message: *const u8) -> i32 {
 }
 unsafe fn bracket_error(message: *const u8) -> i32 {
     unsafe {
-        message_arg(
+        crate::spell_affix::semsg_fmt(
             message,
-            if *reg_magic() == 4 { c"" } else { c"\\" }.as_ptr().cast(),
+            &[crate::spell_affix::FormatArg::Str(
+                if *reg_magic() == 4 { c"" } else { c"\\" }.as_ptr().cast(),
+            )],
         );
         *rc_did_emsg() = true;
     }
@@ -1197,7 +1199,8 @@ unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
             NFA_CLASS_KEYWORD => is_word(c),
             NFA_CLASS_FNAME => super::reovim_regex_is_file(c),
             _ => {
-                super::reovim_regex_class_error(cls as i64);
+                let msg = format!("E877: (NFA regexp) Invalid character class: {}", cls as i64);
+                crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
                 return 0;
             }
         };
@@ -1312,7 +1315,8 @@ unsafe fn nfa_regpiece() -> i32 {
                     _ => 0,
                 };
                 if code == 0 {
-                    super::reovim_regex_bt_error(9, false, op);
+                    let msg = format!("E869: (NFA) Unknown operator '\\@{}'", (op as u8) as char);
+                    crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
                     return 0;
                 }
                 emit(code);
@@ -1831,7 +1835,13 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
 
 unsafe fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
     unsafe {
-        super::reovim_regex_bt_error(kind, false, c);
+        if let Some((is_internal, msg)) = super::format_regex_bt_error(kind, false, c) {
+            if is_internal {
+                crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+            } else {
+                crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+            }
+        }
         if set_error {
             *rc_did_emsg() = true;
         }

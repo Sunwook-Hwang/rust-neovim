@@ -37,20 +37,6 @@ fn marktree_meta_slot(kind: i32) -> usize {
     }
 }
 
-fn format_invalid_del_bytes_count(count: i32, buf: &mut [u8; 64]) -> usize {
-    crate::message::format_into_stack_buf(
-        buf,
-        format_args!("E292: Invalid count for del_bytes(): {}", i64::from(count)),
-    )
-}
-
-// `static` callbacks of the retired file, ported one to one.
-pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
-    let mut buf = [0u8; 64];
-    let n = format_invalid_del_bytes_count(count, &mut buf);
-    // SAFETY: Emits internal error message on the main thread from stack-formatted UTF-8 bytes.
-    unsafe { crate::message::siemsg_bytes(&buf[..n]) }
-}
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
 pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
@@ -204,12 +190,6 @@ mod l2_upcall_exports {
         unsafe { wait_return(redraw) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_chg_invalid_count")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_invalid_count(count: i32) {
-        // SAFETY: L2 upcall reporting invalid byte delete count on the main thread.
-        unsafe { invalid_count(count) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_warning")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
         // SAFETY: L2 upcall emitting W10 readonly warning on the main thread.
@@ -247,11 +227,5 @@ mod tests {
         assert_eq!(marktree_meta_slot(0), K_MT_META_LINES);
         assert_eq!(marktree_meta_slot(1), K_MT_META_INLINE);
         assert_eq!(marktree_meta_slot(-1), K_MT_META_INLINE);
-
-        let mut buf = [0u8; 64];
-        let n = format_invalid_del_bytes_count(-3, &mut buf);
-        assert_eq!(&buf[..n], b"E292: Invalid count for del_bytes(): -3");
-        let n0 = format_invalid_del_bytes_count(0, &mut buf);
-        assert_eq!(&buf[..n0], b"E292: Invalid count for del_bytes(): 0");
     }
 }

@@ -7,7 +7,7 @@ use crate::spell_suggest_list::{self as suggest_list, SugInfo};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
 use crate::upcalls::{
-    reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l3_internal_error as internal_error,
+    reovim_upcall_l0_siemsg_bytes as siemsg_bytes, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
 };
 use reovim_base::SyncCell;
 use reovim_base::{
@@ -307,7 +307,8 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
         // Find the word nr in the soundfold tree.
         let sfwordnr = soundfold_find(slang, goodword);
         if sfwordnr < 0 {
-            internal_error(c"add_sound_suggest()".as_ptr().cast());
+            const MSG: &[u8] = b"E685: Internal error: add_sound_suggest()";
+            siemsg_bytes(MSG.as_ptr(), MSG.len());
             return;
         }
 

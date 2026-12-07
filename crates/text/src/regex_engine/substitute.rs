@@ -64,7 +64,8 @@ pub const fn has_sub_room(copy: bool, offset: usize, needed: usize, capacity: i3
 unsafe fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
     unsafe {
         if !has_sub_room(copy, offset, needed, capacity) {
-            super::reovim_regex_sub_error(2);
+            const MSG: &[u8] = b"vim_regsub_both(): not enough space";
+            crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
             false
         } else {
             true
@@ -81,14 +82,16 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
     unsafe {
         let copy = flags & 1 != 0;
         if source.is_null() && expr.is_null() || dest.is_null() {
-            super::reovim_regex_sub_error(0);
+            const MSG: &[u8] = b"E38: Null argument";
+            crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
             return 0;
         }
         if prog_magic_wrong() != 0 {
             return 0;
         }
         if *super::sub_nesting() == 4 {
-            super::reovim_regex_sub_error(1);
+            const MSG: &[u8] = b"E1290: substitute nesting too deep";
+            crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
             return 0;
         }
         let nested = *super::sub_nesting() as usize;
@@ -338,7 +341,11 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                                 }
                             } else if *s == 0 {
                                 if copy {
-                                    super::reovim_regex_sub_error(3);
+                                    const MSG: &[u8] = b"E43: Damaged match string";
+                                    crate::upcalls::reovim_upcall_l0_siemsg_bytes(
+                                        MSG.as_ptr(),
+                                        MSG.len(),
+                                    );
                                 }
                                 return out as i32 + 1;
                             } else {

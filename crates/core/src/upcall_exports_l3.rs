@@ -455,16 +455,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_builder_conv_reset(spin: 
 }
 
 /// # Safety
-/// Forwards `message::reovim_internal_error` for `reovim-text::spell_suggest_sound`.
-#[unsafe(export_name = "reovim_upcall_l3_internal_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_internal_error(msg: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated error label `msg`.
-    unsafe {
-        crate::message::reovim_internal_error(msg);
-    }
-}
-
-/// # Safety
 /// Returns the live global `p_sps` pointer for `reovim-text::spell_suggest_drive`.
 #[unsafe(export_name = "reovim_upcall_l3_p_sps_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {
@@ -889,22 +879,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
 }
 
 /// # Safety
-/// Formats `msg` with `arg` via `snprintf` and reports via `reovim_semsg`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_message_arg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_message_arg(msg: *const u8, arg: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `msg` format and `arg`.
-    unsafe {
-        crate::ffi::libc_ext::snprintf(
-            crate::message::host::error_buffer(),
-            crate::message::host::io_capacity(),
-            msg,
-            arg,
-        );
-        crate::message::reovim_semsg();
-    }
-}
-
-/// # Safety
 /// Forwards `reovim_iemsg` for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_iemsg")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_iemsg(msg: *const u8) {
@@ -1072,24 +1046,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_maxmem() -> i64 {
 }
 
 /// # Safety
-/// Reports E877 invalid character class error via `reovim_siemsg`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_class_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_class_error(c: i64) {
-    // SAFETY: formats into global error buffer and calls `reovim_siemsg`.
-    unsafe {
-        crate::ffi::libc_ext::snprintf(
-            crate::message::host::error_buffer(),
-            crate::message::host::io_capacity(),
-            c"E877: (NFA regexp) Invalid character class: %lld"
-                .as_ptr()
-                .cast(),
-            c,
-        );
-        crate::message::reovim_siemsg();
-    }
-}
-
-/// # Safety
 /// Computes virtual column width at `(win, line, text, col)` via L5 cursor upcalls.
 #[unsafe(export_name = "reovim_upcall_l3_regex_virtual_width")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
@@ -1119,208 +1075,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
                 0,
                 col,
             )
-        }
-    }
-}
-
-/// # Safety
-/// Reports regex compiler/engine errors (`kind` 0..=17).
-#[unsafe(export_name = "reovim_upcall_l3_regex_bt_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_bt_error(kind: i32, magic: bool, c: i32) {
-    let slash: *const u8 = if magic {
-        c"".as_ptr().cast()
-    } else {
-        c"\\".as_ptr().cast()
-    };
-    // SAFETY: formats into global error buffer and reports via `reovim_semsg`/`reovim_iemsg`.
-    unsafe {
-        let buf = crate::message::host::error_buffer();
-        let cap = crate::message::host::io_capacity();
-        match kind {
-            0 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E59: Invalid character after %s@".as_ptr().cast(),
-                    slash,
-                );
-                crate::message::reovim_semsg();
-            }
-            1 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E60: Too many complex %s{...}s".as_ptr().cast(),
-                    slash,
-                );
-                crate::message::reovim_semsg();
-            }
-            2 => {
-                crate::ffi::libc_ext::snprintf(buf, cap, c"E61: Nested %s*".as_ptr().cast(), slash);
-                crate::message::reovim_semsg();
-            }
-            3 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E62: Nested %s%c".as_ptr().cast(),
-                    slash,
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            4 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E51: Too many %s(".as_ptr().cast(),
-                    slash,
-                );
-                crate::message::reovim_semsg();
-            }
-            5 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E53: Unmatched %s%%(".as_ptr().cast(),
-                    slash,
-                );
-                crate::message::reovim_semsg();
-            }
-            6 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E54: Unmatched %s(".as_ptr().cast(),
-                    slash,
-                );
-                crate::message::reovim_semsg();
-            }
-            7 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E55: Unmatched %s)".as_ptr().cast(),
-                    slash,
-                );
-                crate::message::reovim_semsg();
-            }
-            8 => {
-                crate::message::reovim_iemsg(c"E38: Null argument".as_ptr().cast());
-            }
-            9 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E869: (NFA) Unknown operator '\\@%c'".as_ptr().cast(),
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            10 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E1281: Atom '\\%%#=%c' must be at the start of the pattern"
-                        .as_ptr()
-                        .cast(),
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            11 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E1204: No Number allowed after .: '\\%%%c'"
-                        .as_ptr()
-                        .cast(),
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            12 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E64: %s%c follows nothing".as_ptr().cast(),
-                    slash,
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            13 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E877: (NFA regexp) Invalid character class: %lld"
-                        .as_ptr()
-                        .cast(),
-                    i64::from(c),
-                );
-                crate::message::reovim_semsg();
-            }
-            14 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E866: (NFA regexp) Misplaced %c".as_ptr().cast(),
-                    c as i8 as i32,
-                );
-                crate::message::reovim_semsg();
-            }
-            15 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E867: (NFA) Unknown operator '\\z%c'".as_ptr().cast(),
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            16 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E1273: (NFA regexp) missing value in '\\%%%c'"
-                        .as_ptr()
-                        .cast(),
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            17 => {
-                crate::ffi::libc_ext::snprintf(
-                    buf,
-                    cap,
-                    c"E867: (NFA) Unknown operator '\\%%%c'".as_ptr().cast(),
-                    c,
-                );
-                crate::message::reovim_semsg();
-            }
-            _ => {}
-        }
-    }
-}
-
-/// # Safety
-/// Reports regex substitute errors (`kind` 0..=3).
-#[unsafe(export_name = "reovim_upcall_l3_regex_sub_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_error(kind: i32) {
-    // SAFETY: uses process-lifetime `reovim_message_core_host`.
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::reovim_emsg(c"E38: Null argument".as_ptr().cast());
-            }
-            1 => {
-                crate::message::reovim_emsg(c"E1290: substitute nesting too deep".as_ptr().cast());
-            }
-            2 => {
-                crate::message::reovim_iemsg(c"vim_regsub_both(): not enough space".as_ptr().cast())
-            }
-            3 => crate::message::reovim_iemsg(c"E43: Damaged match string".as_ptr().cast()),
-            _ => {}
         }
     }
 }

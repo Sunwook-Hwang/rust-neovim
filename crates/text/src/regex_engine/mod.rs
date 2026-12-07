@@ -55,8 +55,46 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_emsg as message;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_toupper as case_upper;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_bt_error as reovim_regex_bt_error;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_class_error as reovim_regex_class_error;
+pub(crate) fn format_regex_bt_error(kind: i32, magic: bool, c: i32) -> Option<(bool, String)> {
+    let slash = if magic { "" } else { "\\" };
+    let ch = (c as u8) as char;
+    match kind {
+        0 => Some((false, format!("E59: Invalid character after {slash}@"))),
+        1 => Some((false, format!("E60: Too many complex {slash}{{...}}s"))),
+        2 => Some((false, format!("E61: Nested {slash}*"))),
+        3 => Some((false, format!("E62: Nested {slash}{ch}"))),
+        4 => Some((false, format!("E51: Too many {slash}("))),
+        5 => Some((false, format!("E53: Unmatched {slash}%("))),
+        6 => Some((false, format!("E54: Unmatched {slash}("))),
+        7 => Some((false, format!("E55: Unmatched {slash})"))),
+        8 => Some((true, "E38: Null argument".to_owned())),
+        9 => Some((false, format!("E869: (NFA) Unknown operator '\\@{ch}'"))),
+        10 => Some((
+            false,
+            format!("E1281: Atom '\\%#={ch}' must be at the start of the pattern"),
+        )),
+        11 => Some((
+            false,
+            format!("E1204: No Number allowed after .: '\\%{ch}'"),
+        )),
+        12 => Some((false, format!("E64: {slash}{ch} follows nothing"))),
+        13 => Some((
+            false,
+            format!(
+                "E877: (NFA regexp) Invalid character class: {}",
+                i64::from(c)
+            ),
+        )),
+        14 => Some((false, format!("E866: (NFA regexp) Misplaced {ch}"))),
+        15 => Some((false, format!("E867: (NFA) Unknown operator '\\z{ch}'"))),
+        16 => Some((
+            false,
+            format!("E1273: (NFA regexp) missing value in '\\%{ch}'"),
+        )),
+        17 => Some((false, format!("E867: (NFA) Unknown operator '\\%{ch}'"))),
+        _ => None,
+    }
+}
 pub(crate) unsafe fn getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated cursor pointer.
     unsafe {
@@ -69,8 +107,6 @@ pub(crate) unsafe fn getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_iemsg as internal_message;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_is_ident as is_ident;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_message_arg as message_arg;
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_sub_error as reovim_regex_sub_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
 pub(crate) use crate::upcalls::reovim_upcall_l4e_t_vim_iswordp_buf as word_text;
 pub(crate) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as poll_breakcheck;
@@ -1118,11 +1154,9 @@ kernel!(skip_regexp_err,(start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
         ptr::null_mut(),
         ptr::null_mut());
     if i32::from(*p as i8) != delimiter {
-        message_arg(
-            c"E654: Missing delimiter after search pattern: %s"
+        crate::spell_affix::semsg_fmt(c"E654: Missing delimiter after search pattern: %s"
                 .as_ptr()
-                .cast(),
-            start);
+                .cast(), &[crate::spell_affix::FormatArg::Str(start)]);
         ptr::null_mut()
     } else {
         p
@@ -1318,13 +1352,14 @@ kernel!(read_limits,(min:*mut i32,max:*mut i32)->i32, {
         *regparse() = (*regparse()).add(1)
     }
     if **regparse() != b'}' {
-        message_arg(
+        crate::spell_affix::semsg_fmt(
             c"E554: Syntax error in %s{...}".as_ptr().cast(),
-            if *reg_magic() == 4 {
+            &[crate::spell_affix::FormatArg::Str(if *reg_magic() == 4 {
                 c"".as_ptr().cast()
             } else {
                 c"\\".as_ptr().cast()
-            });
+            })],
+        );
         *rc_did_emsg() = true;
         return 0;
     }
@@ -1515,7 +1550,7 @@ kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_col:i3
 });
 kernel!(re_mult_next,(what:*mut u8)->bool, {
     if re_multi_type(peekchr()) == 2 {
-        message_arg(c"E888: (NFA regexp) cannot repeat %s".as_ptr().cast(), what);
+        crate::spell_affix::semsg_fmt(c"E888: (NFA regexp) cannot repeat %s".as_ptr().cast(), &[crate::spell_affix::FormatArg::Str(what)]);
         *rc_did_emsg() = true;
         false
     } else {
@@ -2760,7 +2795,7 @@ unsafe fn tabstop_set_with(
     var: *mut u8,
     array: *mut *mut i32,
     message: unsafe extern "C-unwind" fn(*const u8),
-    message_arg: unsafe extern "C-unwind" fn(*const u8, *const u8),
+    _message_arg: unsafe extern "C-unwind" fn(*const u8, *const u8),
 ) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
@@ -2783,9 +2818,9 @@ unsafe fn tabstop_set_with(
                 false
             }
             Err(TabstopParseError::InvalidAt(offset)) => {
-                message_arg(
+                crate::spell_affix::semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
-                    var.add(offset),
+                    &[crate::spell_affix::FormatArg::Str(var.add(offset))],
                 );
                 false
             }

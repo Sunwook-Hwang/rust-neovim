@@ -88,7 +88,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
     pub fn reovim_upcall_l3_spell_builder_conv_none(spin: *mut c_void);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
-    pub fn reovim_upcall_l3_internal_error(msg: *const u8);
+    pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l4e_profile_setlimit(msec: i64) -> u64;
@@ -212,7 +212,6 @@ unsafe extern "C-unwind" {
     // L3 regex engine upcalls.
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
-    pub fn reovim_upcall_l3_regex_message_arg(msg: *const u8, arg: *const u8);
     pub fn reovim_upcall_l3_regex_iemsg(msg: *const u8);
     pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
@@ -238,15 +237,12 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64;
     pub fn reovim_upcall_l3_regex_maxmem() -> i64;
     pub fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    pub fn reovim_upcall_l3_regex_class_error(c: i64);
     pub fn reovim_upcall_l3_regex_virtual_width(
         win: *mut c_void,
         line: i32,
         text: *const u8,
         col: i32,
     ) -> i32;
-    pub fn reovim_upcall_l3_regex_bt_error(kind: i32, magic: bool, c: i32);
-    pub fn reovim_upcall_l3_regex_sub_error(kind: i32);
     pub fn reovim_upcall_l3_regex_sub_eval_expr(
         expr: *mut c_void,
         single_match: *mut crate::regex_types::Match,

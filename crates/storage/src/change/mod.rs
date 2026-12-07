@@ -404,7 +404,8 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
             return 1;
         }
         if count < 1 {
-            retired::invalid_count(count);
+            let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
+            retired::siemsg_bytes(msg.as_ptr(), msg.len());
             return 0;
         }
         if *glob::DELCOMBINE.ptr() != 0

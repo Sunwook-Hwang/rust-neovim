@@ -374,7 +374,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_msg_clr_eos();
     pub fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);
     pub fn reovim_upcall_l2_chg_wait_return(redraw: i32);
-    pub fn reovim_upcall_l2_chg_invalid_count(count: i32);
+    pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_ev_ac_apply_autocmds(
         event: i32,
         fname: *mut u8,

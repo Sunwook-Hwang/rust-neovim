@@ -29,7 +29,13 @@ const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
 unsafe fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
     unsafe {
-        super::reovim_regex_bt_error(kind, magic, c);
+        if let Some((is_internal, msg)) = super::format_regex_bt_error(kind, magic, c) {
+            if is_internal {
+                crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+            } else {
+                crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+            }
+        }
         *super::rc_did_emsg() = true;
         ptr::null_mut()
     }
@@ -513,7 +519,8 @@ pub(super) unsafe fn bt_regexec_both(
         let mut result = 0;
         'execute: {
             if prog.is_null() || text.is_null() {
-                super::reovim_regex_bt_error(8, false, 0);
+                const MSG: &[u8] = b"E38: Null argument";
+                crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
                 break 'execute;
             }
             if prog_magic_wrong() != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
@@ -924,13 +931,13 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
 
 unsafe fn atom_error(text: *const u8, magic: bool) -> *mut u8 {
     unsafe {
-        super::message_arg(
+        crate::spell_affix::semsg_fmt(
             text,
-            if magic {
+            &[crate::spell_affix::FormatArg::Str(if magic {
                 c"".as_ptr().cast()
             } else {
                 c"\\".as_ptr().cast()
-            },
+            })],
         );
         *super::rc_did_emsg() = true;
         ptr::null_mut()
@@ -1358,7 +1365,11 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
             35 => {
                 let p = *super::regparse();
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
-                    super::reovim_regex_bt_error(10, false, i32::from(*p.add(1)));
+                    let msg = format!(
+                        "E1281: Atom '\\%#={}' must be at the start of the pattern",
+                        (*p.add(1)) as char
+                    );
+                    crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
                     return ptr::null_mut();
                 }
                 regnode(203)
