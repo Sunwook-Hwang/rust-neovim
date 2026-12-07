@@ -104,8 +104,6 @@ c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
 c_l2!(reovim_upcall_l2_init_highlight, (B, B));
 c_l2!(reovim_upcall_l2_highlight_changed, ());
 c_l2!(reovim_upcall_l2_syn_check_group, (*const u8, usize) -> N);
-c_l2!(reovim_upcall_l2_group_syn_id2attr, (N) -> N);
-c_l2!(reovim_upcall_l2_get_highlight_name, (V, N) -> *mut u8);
 
 // L4 display (`highlight_group`) upcalls.
 c!(reovim_upcall_l4d_hg_syn_check_group, (*const u8, usize) -> N);
@@ -153,7 +151,6 @@ c!(reovim_upcall_l4d_hl_clear_tables, (B));
 // Moved L2 extmark upcalls.
 c_l2!(reovim_upcall_l2_extmark_free_all, (V));
 c_l2!(reovim_upcall_l2_extmark_clear, (V, u32, N, N, N, N) -> B);
-c_l2!(reovim_upcall_l2_extmark_splice_cols, (V, N, N, N, N, N));
 
 // L4 display (`extmark`) upcalls.
 c!(

@@ -1138,10 +1138,10 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_update_free as free_buffer_callbacks;
 
     // --- Completion / Input / Normal mode / Motion ---
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_fuzzy_complete as completion_fuzzy;
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_cmp_cmdline_fuzzy_complete as completion_fuzzy;
+    pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked as text_locked;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow as compute_cmdrow;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked as current_buffer_locked;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked as text_locked;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked as locked;
     #[inline]
     pub(crate) unsafe fn text_or_buffer_locked() -> bool {

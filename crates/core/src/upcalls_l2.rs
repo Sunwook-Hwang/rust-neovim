@@ -115,8 +115,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_init_highlight(both: bool, reset: bool);
     pub fn reovim_upcall_l2_highlight_changed();
     pub fn reovim_upcall_l2_syn_check_group(name: *const u8, len: usize) -> i32;
-    pub fn reovim_upcall_l2_group_syn_id2attr(id: i32) -> i32;
-    pub fn reovim_upcall_l2_get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8;
 
     // --- decoration, extmark, signs, shada ---
     pub fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
@@ -130,14 +128,6 @@ unsafe extern "C-unwind" {
         u_row: i32,
         u_col: i32,
     ) -> bool;
-    pub fn reovim_upcall_l2_extmark_splice_cols(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_col: i32,
-        new_col: i32,
-        undo: i32,
-    );
     pub fn reovim_upcall_l2_sign_set_context_in_sign_cmd(xp: *mut c_void, arg: *mut u8);
     pub fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;

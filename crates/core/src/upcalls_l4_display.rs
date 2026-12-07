@@ -323,8 +323,6 @@ mod link_test_stubs {
         reovim_upcall_l2_init_highlight(B, B);
         reovim_upcall_l2_highlight_changed();
         reovim_upcall_l2_syn_check_group(*const u8, usize) -> N;
-        reovim_upcall_l2_group_syn_id2attr(N) -> N;
-        reovim_upcall_l2_get_highlight_name(V, N) -> *mut u8;
         reovim_upcall_l4d_hg_syn_check_group(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;
@@ -358,7 +356,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_hl_clear_tables(B);
         reovim_upcall_l2_extmark_free_all(V);
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
-        reovim_upcall_l2_extmark_splice_cols(V, N, N, N, N, N);
         reovim_upcall_l4d_em_splice(V, N, N, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_splice_cols(V, N, N, N, N, N);
         reovim_upcall_l4d_em_splice_delete(V, N, N, N, N, *mut crate::decoration::NativeVec<crate::extmark::UndoObject>, B, N);

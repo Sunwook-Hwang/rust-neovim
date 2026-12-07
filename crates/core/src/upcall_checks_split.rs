@@ -675,29 +675,14 @@ check_upcall_same!(
     reovim_display::upcall_exports::reovim_upcall_l2_extmark_free_all
 );
 check_upcall_same!(
-    reovim_upcall_l2_extmark_splice_cols,
-    reovim_state::upcalls_l2::reovim_upcall_l2_extmark_splice_cols,
-    reovim_display::upcall_exports::reovim_upcall_l2_extmark_splice_cols
-);
-check_upcall_same!(
     reovim_upcall_l2_get_buffer_signs,
     reovim_state::upcalls_l2::reovim_upcall_l2_get_buffer_signs,
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs
 );
 check_upcall_same!(
-    reovim_upcall_l2_get_highlight_name,
-    reovim_state::upcalls_l2::reovim_upcall_l2_get_highlight_name,
-    reovim_display::upcall_exports::reovim_upcall_l2_get_highlight_name
-);
-check_upcall_same!(
     reovim_upcall_l2_get_shada_parameter,
     reovim_state::upcalls_l2::reovim_upcall_l2_get_shada_parameter,
     reovim_runtime::runtime_rs::upcall_exports_l8::reovim_upcall_l2_get_shada_parameter
-);
-check_upcall_same!(
-    reovim_upcall_l2_group_syn_id2attr,
-    reovim_state::upcalls_l2::reovim_upcall_l2_group_syn_id2attr,
-    reovim_display::upcall_exports::reovim_upcall_l2_group_syn_id2attr
 );
 check_upcall_same!(
     reovim_upcall_l2_highlight_changed,
@@ -778,11 +763,6 @@ check_upcall_same!(
     reovim_upcall_l4e_cmdline_edit_key,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key,
     reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_edit_key
-);
-check_upcall_same!(
-    reovim_upcall_l4e_cmdline_fuzzy_complete,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_fuzzy_complete,
-    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_fuzzy_complete
 );
 check_upcall_same!(
     reovim_upcall_l4e_cmdline_init,
@@ -883,11 +863,6 @@ check_upcall_same!(
     reovim_upcall_l4e_expand_runtime_cmd,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_expand_runtime_cmd
-);
-check_upcall_same!(
-    reovim_upcall_l4e_get_list_range,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_get_list_range,
-    reovim_features::upcall_exports::reovim_upcall_l4e_get_list_range
 );
 check_upcall_same!(
     reovim_upcall_l4e_globpath,
@@ -998,11 +973,6 @@ check_upcall_same!(
     reovim_upcall_l4e_source_runtime_vim_lua,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_source_runtime_vim_lua
-);
-check_upcall_same!(
-    reovim_upcall_l4e_text_locked,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_text_locked,
-    reovim_features::upcall_exports::reovim_upcall_l4e_text_locked
 );
 check_upcall_same!(
     reovim_upcall_l4e_text_locked_msg,

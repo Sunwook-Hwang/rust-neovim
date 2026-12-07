@@ -376,10 +376,8 @@ pub mod upcall_exports {
     cmp_e!(reovim_upcall_l4e_gotocmdline, (a: bool), co::reovim_gotocmdline(a));
     cmp_e!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut i32, cog::c_reovim_cmdline_edit_key());
     cmp_e!(reovim_upcall_l4e_globpath, (a: *mut u8, b: *mut u8, c: *mut crate::garray::GArray, d: i32, e: bool), cor::globpath(a, b, c, d, e));
-    cmp_e!(reovim_upcall_l4e_get_list_range, (a: *mut *mut u8, b: *mut i32, c: *mut i32) -> i32, co::reovim_get_list_range(a, b, c));
     cmp_e!(reovim_upcall_l4e_cmdline_init, (), cob::cmdline_init());
     cmp_e!(reovim_upcall_l4e_ex_comclear, (a: *mut c_void), couc::ex_comclear(a));
-    cmp_e!(reovim_upcall_l4e_text_locked, () -> bool, cog::c_text_locked());
     cmp_e!(
         reovim_upcall_l4e_text_locked_msg,
         (),
@@ -395,7 +393,6 @@ pub mod upcall_exports {
         co::reovim_compute_cmdrow()
     );
     cmp_e!(reovim_upcall_l4e_curbuf_locked, () -> bool, co::reovim_curbuf_locked());
-    cmp_e!(reovim_upcall_l4e_cmdline_fuzzy_complete, (a: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(a));
     cmp_e!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
 
     // Facade shims:

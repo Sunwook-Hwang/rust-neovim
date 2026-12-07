@@ -50,7 +50,7 @@ option_cb!(reovim_did_set_tabline,(args:*mut OptionSet)->*const u8,{reovim_did_s
 option_cb!(reovim_did_set_winbar,(args:*mut OptionSet)->*const u8,{reovim_did_set_statustabline_rulerformat(args,false,false)});
 
 option_cb!(reovim_expand_set_encoding,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),crate::value::mbyte::retired::get_encoding_name,count,matches)});
-option_cb!(get_highlight_name_cb,(xp:*mut core::ffi::c_void,idx:i32)->*mut u8,{crate::upcalls_l2::reovim_upcall_l2_get_highlight_name(xp,idx)});
+option_cb!(get_highlight_name_cb,(xp:*mut core::ffi::c_void,idx:i32)->*mut u8,{crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name(xp,idx)});
 option_cb!(reovim_expand_set_winhighlight,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{reovim_expand_set_opt_generic(args.cast(),get_highlight_name_cb,count,matches)});
 option_cb!(reovim_expand_set_eventignore,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();*super::EXPAND_EIW=(*args).variable.cast::<c_void>()!=crate::startup::globals_retired::p_ei.get().cast();reovim_expand_set_opt_generic(args,super::retired::get_eventignore_name,count,matches)});
 option_cb!(reovim_expand_set_str_generic,(args:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8)->i32,{let args=args.cast::<OptionExpand>();let mut length=0;let values=option_values((*args).index,&mut length);reovim_expand_set_opt_string(args,values,length,count,matches)});

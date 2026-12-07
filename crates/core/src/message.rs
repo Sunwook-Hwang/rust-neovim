@@ -1626,7 +1626,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         let mut saved_text = text;
         let mut saved_column = *host::column();
         let attr = if highlight != 0 {
-            crate::upcalls_l2::reovim_upcall_l2_group_syn_id2attr(highlight)
+            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(highlight)
         } else {
             0
         };
@@ -3454,7 +3454,7 @@ unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand) {
                     let chunk = *(*item).message.items.add(i);
                     let mut part = empty_array();
                     let attr = if chunk.highlight != 0 {
-                        crate::upcalls_l2::reovim_upcall_l2_group_syn_id2attr(chunk.highlight)
+                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight)
                     } else {
                         0
                     };

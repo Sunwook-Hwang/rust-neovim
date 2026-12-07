@@ -53,10 +53,8 @@ unsafe extern "C-unwind" {
         d: N,
         e: B,
     );
-    pub fn reovim_upcall_l4e_get_list_range(a: *mut *mut u8, b: *mut N, c: *mut N) -> N;
     pub fn reovim_upcall_l4e_cmdline_init();
     pub fn reovim_upcall_l4e_ex_comclear(a: V);
-    pub fn reovim_upcall_l4e_text_locked() -> B;
     pub fn reovim_upcall_l4e_text_locked_msg();
     pub fn reovim_upcall_l4e_expand_one(a: V, b: *mut u8, c: *mut u8, d: N, e: N) -> *mut u8;
     pub fn reovim_upcall_l4e_expand_cleanup(a: V);
@@ -64,7 +62,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_text_or_buf_locked() -> B;
     pub fn reovim_upcall_l4e_compute_cmdrow();
     pub fn reovim_upcall_l4e_curbuf_locked() -> B;
-    pub fn reovim_upcall_l4e_cmdline_fuzzy_complete(a: U) -> B;
     pub fn reovim_upcall_l4e_uc_clear(a: V);
     pub fn reovim_upcall_l4e_aborting() -> B;
     pub fn reovim_upcall_l4e_should_abort(a: N) -> B;

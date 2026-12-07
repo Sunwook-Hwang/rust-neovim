@@ -13,7 +13,6 @@ use crate::autocmd::unblock_autocmds;
 use crate::paths::retired::entry_path_with_url as path_with_url;
 use crate::upcalls_l2::{
     reovim_upcall_l2_buf_has_signs as buf_has_signs,
-    reovim_upcall_l2_extmark_splice_cols as extmark_splice_cols,
     reovim_upcall_l2_get_buffer_signs as get_buffer_signs,
 };
 pub(super) use crate::upcalls_l2_storage::{
@@ -35,6 +34,7 @@ use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l2s_set_bufref as set_bufref,
     reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
+use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_e_get_buf_arg as get_buf_arg,

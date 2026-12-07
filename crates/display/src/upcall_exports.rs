@@ -102,8 +102,6 @@ e!(
     crate::highlight_group::reovim_highlight_changed()
 );
 e!(reovim_upcall_l2_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::reovim_syn_check_group(name, len));
-e!(reovim_upcall_l2_group_syn_id2attr, (id: N) -> N, crate::highlight_group::boundary::reovim_group_syn_id2attr(id));
-e!(reovim_upcall_l2_get_highlight_name, (xp: V, idx: N) -> *mut u8, crate::highlight_group::retired::get_highlight_name(xp, idx));
 
 // L4 display (`highlight_group`) upcall exports.
 e!(reovim_upcall_l4d_hg_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_check_group(name, len));
@@ -171,7 +169,6 @@ e!(reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::retire
 // Moved L2 extmark upcall exports.
 e!(reovim_upcall_l2_extmark_free_all, (buf: V), crate::extmark::extmark_free_all(buf));
 e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::abi::reovim_em_extmark_clear(buf, ns_id, l_row, l_col, u_row, u_col));
-e!(reovim_upcall_l2_extmark_splice_cols, (buf: V, start_row: N, start_col: N, old_col: N, new_col: N, undo: N), crate::extmark::native::extmark_splice_cols(buf, start_row, start_col, old_col, new_col, undo));
 
 // L4 display (`extmark`) upcall exports.
 e!(reovim_upcall_l4d_em_splice, (buf: V, start_row: N, start_col: N, old_row: N, old_col: N, old_byte: isize, new_row: N, new_col: N, new_byte: isize, undo: N), crate::extmark::native::extmark_splice(buf, start_row, start_col, old_row, old_col, old_byte, new_row, new_col, new_byte, undo));

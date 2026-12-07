@@ -41,10 +41,8 @@ cf!(
     reovim_upcall_l4e_globpath,
     (*mut u8, *mut u8, *mut crate::garray::GArray, N, B)
 );
-cf!(reovim_upcall_l4e_get_list_range, (*mut *mut u8, *mut N, *mut N) -> N);
 cf!(reovim_upcall_l4e_cmdline_init, ());
 cf!(reovim_upcall_l4e_ex_comclear, (V));
-cf!(reovim_upcall_l4e_text_locked, () -> B);
 cf!(reovim_upcall_l4e_text_locked_msg, ());
 cf!(reovim_upcall_l4e_expand_one, (V, *mut u8, *mut u8, N, N) -> *mut u8);
 cf!(reovim_upcall_l4e_expand_cleanup, (V));
@@ -52,7 +50,6 @@ cf!(reovim_upcall_l4e_is_in_cmdwin, () -> B);
 cf!(reovim_upcall_l4e_text_or_buf_locked, () -> B);
 cf!(reovim_upcall_l4e_compute_cmdrow, ());
 cf!(reovim_upcall_l4e_curbuf_locked, () -> B);
-cf!(reovim_upcall_l4e_cmdline_fuzzy_complete, (U) -> B);
 cf!(reovim_upcall_l4e_uc_clear, (V));
 macro_rules! crt {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
