@@ -19,7 +19,7 @@ pub unsafe fn isprintc_direct(c: i32) -> bool {
 }
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells_direct;
 #[inline]
-pub unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
+pub fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
 pub struct Encoding {

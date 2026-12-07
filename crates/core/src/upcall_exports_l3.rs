@@ -976,7 +976,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_arabic_shaping() -> bool 
 #[unsafe(export_name = "reovim_upcall_l3_regex_input_unicode_property")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32 {
     // SAFETY: pure Unicode codepoint property lookup.
-    unsafe { crate::value::mbyte::retired::reovim_input_unicode_property(c) }
+    crate::value::mbyte::retired::reovim_input_unicode_property(c)
 }
 
 /// # Safety

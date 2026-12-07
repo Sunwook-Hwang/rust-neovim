@@ -444,7 +444,7 @@ pub unsafe extern "C" fn reovim_mbyte_show(text: *const u8) {
     }
 }
 
-pub unsafe extern "C" fn reovim_mbyte_errno() -> i32 {
+pub extern "C" fn reovim_mbyte_errno() -> i32 {
     reovim_storage::filesystem_buffered::current_errno()
 }
 
@@ -516,11 +516,11 @@ pub mod mbyte_hf {
     };
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep;
     #[inline(always)]
-    pub unsafe fn unicode_upper(a0: i32) -> i32 {
+    pub fn unicode_upper(a0: i32) -> i32 {
         crate::utf8proc::toupper(a0)
     }
     #[inline(always)]
-    pub unsafe fn unicode_lower(a0: i32) -> i32 {
+    pub fn unicode_lower(a0: i32) -> i32 {
         crate::utf8proc::tolower(a0)
     }
     #[inline(always)]
@@ -619,7 +619,7 @@ pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> 
     }
 }
 
-pub unsafe extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
+pub extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
     crate::utf8proc::raw_property_bits(c)
 }
 
@@ -900,7 +900,7 @@ pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
     }
 }
 
-pub unsafe extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
+pub extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(crate::utf8proc::category(c))
 }
 
@@ -931,7 +931,7 @@ pub unsafe extern "C" fn utf_ambiguous_width(p: *const u8) -> bool {
     unsafe { reovim_utf_ambiguous(p, reovim_unicode_property) }
 }
 
-pub unsafe extern "C" fn utf_fold(a: i32) -> i32 {
+pub extern "C" fn utf_fold(a: i32) -> i32 {
     crate::utf8proc::fold_single(a)
 }
 
@@ -1206,9 +1206,8 @@ pub fn pack_unicode_property(raw: u32) -> u32 {
     (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
 }
 
-pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
-    // SAFETY: delegates to L1 raw unicode property lookup with pure bit packing.
-    unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
+pub extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
+    pack_unicode_property(reovim_input_unicode_raw_property(character))
 }
 
 #[cfg(test)]
