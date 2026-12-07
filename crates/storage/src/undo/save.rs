@@ -137,14 +137,15 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).entry = ptr::null_mut();
             (*header).bottom_entry = ptr::null_mut();
             (*header).cursor = *cursor();
-            (*header).cursor_column =
-                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(*retired::curwin_ptr())
-                    && (*cursor()).extra > 0
-                {
-                    crate::upcalls::reovim_upcall_l5c_getviscol()
-                } else {
-                    -1
-                };
+            (*header).cursor_column = if crate::upcalls::reovim_upcall_l5i_st_virtual_active(
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            ) && (*cursor()).extra > 0
+            {
+                crate::upcalls::reovim_upcall_l5c_getviscol()
+            } else {
+                -1
+            };
             (*header).flags = i32::from(buf.read(buf::CHANGED) != 0)
                 + if (*state(b)).flags & 1 != 0 { 2 } else { 0 };
             let marks = buf.field(buf::NAMED_MARKS).cast::<Mark>();

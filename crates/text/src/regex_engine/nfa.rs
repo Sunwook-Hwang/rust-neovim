@@ -2109,7 +2109,8 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
                         return atom_diagnostic(16, no_Magic(c), false);
                     }
                     let mut limit = i32::MAX;
-                    let w = *current_win();
+                    let w = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>();
                     let cursor = w
                         .cast::<u8>()
                         .add(window_cursor())

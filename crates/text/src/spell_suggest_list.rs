@@ -6,9 +6,7 @@ use crate::spell_models::{Language, Slang};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
-use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_utf_head_off as utf_head_off,
-};
+use crate::upcalls::reovim_upcall_l3_utf_head_off as utf_head_off;
 use reovim_base::{
     garray::{self, GArray},
     hash::reovim_hash_hash,
@@ -68,10 +66,12 @@ const _: () = assert!(
 #[inline]
 pub unsafe fn win_langs() -> *mut GArray {
     unsafe {
-        characters::syntax(*curwin_ptr())
-            .cast::<u8>()
-            .add(OFF_B_LANGP)
-            .cast::<GArray>()
+        characters::syntax(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        )
+        .cast::<u8>()
+        .add(OFF_B_LANGP)
+        .cast::<GArray>()
     }
 }
 use crate::spell_affix::strlen;
@@ -154,7 +154,8 @@ unsafe fn sal_score(
         } else {
             // soundfold the bad word with more characters following
             characters::reovim_spell_casefold(
-                *curwin_ptr(),
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
                 badptr,
                 (*stp).orglen,
                 fword.as_mut_ptr(),
@@ -420,7 +421,8 @@ pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
             );
             let mut attr = HLF_COUNT;
             lookup::reovim_spell_lookup_check(
-                *curwin_ptr(),
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
                 longword.as_mut_ptr(),
                 &mut attr,
                 ptr::null_mut(),

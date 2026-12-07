@@ -7,7 +7,7 @@ use crate::spell_suggest_list::{self as suggest_list, SugInfo};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP};
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l3_utf_head_off as utf_head_off,
     reovim_upcall_l4e_profile_passed_limit as profile_passed_limit,
     reovim_upcall_l4e_profile_setlimit as profile_setlimit,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
@@ -246,8 +246,20 @@ unsafe fn trie_walk(
         let utf_ptr2len = utf8::reovim_utf_ptr2len;
         let got_int_ptr = crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>();
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
-        let iswordp = |p: *const u8| characters::reovim_spell_isword(p, *curwin_ptr());
-        let iswordp_nmw = |p: *const u8| characters::reovim_spell_isword_nmw(p, *curwin_ptr());
+        let iswordp = |p: *const u8| {
+            characters::reovim_spell_isword(
+                p,
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            )
+        };
+        let iswordp_nmw = |p: *const u8| {
+            characters::reovim_spell_isword_nmw(
+                p,
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            )
+        };
         let mb_charlen = |p: *const u8| {
             text_unicode::reovim_text_clusters(
                 p,

@@ -4,8 +4,7 @@ use crate::{
     spell_characters as characters,
     spell_wordtree::{self as wordtree, at},
     upcalls::{
-        reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
-        reovim_upcall_l3_os_fopen as os_fopen,
+        reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_os_fopen as os_fopen,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
         reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
@@ -921,7 +920,7 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
         let mut word = [0u8; MAXWLEN];
         let ftp: *mut FromTo = garray::ga_append_via_ptr(gap, mem::size_of::<FromTo>()).cast();
         characters::reovim_spell_casefold(
-            *curwin_ptr(),
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
             from,
             strlen(from) as i32,
             word.as_mut_ptr(),
@@ -929,7 +928,7 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
         );
         (*ftp).from = save(spin, word.as_ptr());
         characters::reovim_spell_casefold(
-            *curwin_ptr(),
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
             to,
             strlen(to) as i32,
             word.as_mut_ptr(),

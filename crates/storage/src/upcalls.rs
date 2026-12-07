@@ -92,7 +92,6 @@ unsafe extern "C-unwind" {
     #[cfg(windows)]
     pub fn reovim_upcall_l2_fs_replace_stdin_to_conin();
     // PR A4i (`memline` core)
-    pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
@@ -117,7 +116,6 @@ unsafe extern "C-unwind" {
         force_enc_ptr: *mut *mut u8,
     );
     pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
-    pub fn reovim_upcall_l2_pat_regexec_file(prog: *mut c_void, line: *mut u8) -> bool;
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut c_void);
     // PR A4k (`paths` core 9 modules)
     pub fn reovim_upcall_l4e_globpath(
@@ -198,7 +196,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_redraw_later(wp: *mut c_void, kind: i32);
     pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
     pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
-    pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
@@ -311,7 +308,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_set_must_redraw(kind: i32);
     pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
     pub fn reovim_upcall_l6s_showmode() -> i32;
-    pub fn reovim_upcall_l2_chg_global_ptr(which: i32) -> *mut c_void;
     pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(wp: *mut c_void) -> u32;
     pub fn reovim_upcall_l2s_storage_set_flags(buf: *mut c_void);
     pub fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);

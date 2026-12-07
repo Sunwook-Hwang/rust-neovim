@@ -195,7 +195,12 @@ unsafe fn state(b: *mut c_void) -> *mut Lines {
 }
 unsafe fn cursor() -> *mut Position {
     // SAFETY: Caller runs on the main editor thread with a live `curwin` window pointer.
-    unsafe { WindowRef::from_raw_unchecked(*retired::curwin_ptr()).field(win::CURSOR) }
+    unsafe {
+        WindowRef::from_raw_unchecked(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        )
+        .field(win::CURSOR)
+    }
 }
 
 /// # Safety
@@ -446,7 +451,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_line(b: *mut c_void, line: i32)
         }
         reovim_undo_clear_line(b);
         buf.write(buf::U_LINE_LNUM, line);
-        let curwin = WindowRef::from_raw_unchecked(*retired::curwin_ptr());
+        let curwin = WindowRef::from_raw_unchecked(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        );
         buf.write(
             buf::U_LINE_COLNR,
             if curwin.read(win::BUFFER) == b && (*cursor()).line == line {
@@ -794,7 +801,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_line() {
         }
         (*cursor()).col = col;
         (*cursor()).line = current_buf().read(buf::U_LINE_LNUM);
-        retired::check_cursor_col(*retired::curwin_ptr());
+        retired::check_cursor_col(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        );
     }
 }
 

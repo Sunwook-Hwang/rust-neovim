@@ -8,7 +8,7 @@ use crate::spell_language::{reovim_spell_language_parse_direct, same_file};
 use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_free_wild as free_wild,
+    reovim_upcall_l3_free_wild as free_wild,
     reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
@@ -99,7 +99,10 @@ pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
         }
         // When a word was added to a new file, 'spelllang' needs to find it.
         if added_word && !didit {
-            reovim_spell_language_parse_direct(*curwin_ptr());
+            reovim_spell_language_parse_direct(
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            );
         }
     }
 }

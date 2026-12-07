@@ -7,12 +7,10 @@ use crate::{
     upcalls::{
         reovim_upcall_l2s_ml_get_buf as ml_get_buf,
         reovim_upcall_l2s_ml_get_buf_len as ml_get_length,
-        reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_decor_spell_col as decor_spell_col,
         reovim_upcall_l3_decor_state_pop as decor_state_pop,
         reovim_upcall_l3_decor_state_push as decor_state_push,
         reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn,
-        reovim_upcall_l3_regex_exec_end as regex_exec_end,
         reovim_upcall_l3_syn_can_spell as syn_can_spell,
         reovim_upcall_l3_utf_head_off as utf_head_off,
         reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
@@ -115,7 +113,12 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
                 if p == input || characters::reovim_spell_isword_nmw(p, w) {
                     break;
                 }
-                if regex_exec_end(&mut prog, p, endpoint) {
+                let mut matched: crate::regex_types::Match = core::mem::zeroed();
+                matched.prog = prog;
+                let hit = crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, p, 0)
+                    && matched.end[0] == endpoint;
+                prog = matched.prog;
+                if hit {
                     result = true;
                     break;
                 }
@@ -167,9 +170,17 @@ unsafe fn move_to(
                 }
                 if capcol == 0 {
                     capcol = text::reovim_text_white_columns(input) as i32;
-                } else if current_line && w == *curwin_ptr() {
+                } else if current_line
+                    && w == *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>()
+                {
                     let column = text::reovim_text_white_columns(input) as i32;
-                    if needs_cap(*curwin_ptr(), n, column) {
+                    if needs_cap(
+                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                            .cast::<*mut core::ffi::c_void>(),
+                        n,
+                        column,
+                    ) {
                         capcol = column;
                     }
                     input = line(w, n);
@@ -307,7 +318,8 @@ unsafe fn move_to(
 }
 unsafe fn word_start(start: i32) -> i32 {
     unsafe {
-        let w = *curwin_ptr();
+        let w =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
         if characters::reovim_spell_no_check(w) {
             return start;
         }
@@ -333,7 +345,8 @@ unsafe fn word_start(start: i32) -> i32 {
 }
 unsafe fn expand_cap(col: i32) {
     unsafe {
-        let w = *curwin_ptr();
+        let w =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
         *spell_expand_need_cap.get() = needs_cap(w, (*cursor(w)).line, col);
     }
 }

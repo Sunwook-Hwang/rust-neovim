@@ -11,8 +11,7 @@ use crate::spell_suggest_sound::sps_flags;
 use crate::spell_suggest_walk::spell_suggest_timeout;
 use crate::upcalls::{
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_out_msg_putchar as msg_putchar,
-    reovim_upcall_l3_smsg_bytes as smsg_bytes,
+    reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_smsg_bytes as smsg_bytes,
     reovim_upcall_l3_sugcmd_apply_replace as sugcmd_apply_replace,
     reovim_upcall_l3_sugcmd_choose_begin as sugcmd_choose_begin,
     reovim_upcall_l3_sugcmd_choose_prompt as sugcmd_choose_prompt,
@@ -187,9 +186,14 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
 pub unsafe extern "C-unwind" fn suggest(count: i32) {
     // SAFETY: live editor state satisfies the `z=` command contract.
     unsafe {
-        let cursor = || (*curwin_ptr()).cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
+        let cursor = || {
+            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>())
+                .cast::<u8>()
+                .add(OFF_W_CURSOR)
+                .cast::<Pos>()
+        };
         let spell_slot = || {
-            (*curwin_ptr())
+            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>())
                 .cast::<u8>()
                 .add(OFF_W_P_SPELL)
                 .cast::<i32>()
@@ -204,13 +208,19 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
 
         'skip: {
             if wo_spell_save == 0 {
-                language::reovim_spell_language_parse_direct(*curwin_ptr());
+                language::reovim_spell_language_parse_direct(
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                );
                 *spell_slot() = 1;
             }
-            let spl = *characters::syntax(*curwin_ptr())
-                .cast::<u8>()
-                .add(OFF_B_P_SPL)
-                .cast::<*const u8>();
+            let spl = *characters::syntax(
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            )
+            .cast::<u8>()
+            .add(OFF_B_P_SPL)
+            .cast::<*const u8>();
             if *spl == 0 {
                 reovim_spell_sugcommand_message(M_NO_SPELL, 0, ptr::null());
                 break 'skip;
@@ -221,7 +231,8 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 break 'skip;
             } else if vis == 0
                 && (navigation::reovim_spell_navigation_move(
-                    *curwin_ptr(),
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
                     FORWARD,
                     SMT_ALL,
                     true,
@@ -232,13 +243,29 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 *cursor() = prev_cursor;
                 let curline = sugcmd_cursor_line(ptr::null_mut());
                 let mut p = curline.add((*cursor()).col as usize);
-                while p > curline && characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
+                while p > curline
+                    && characters::reovim_spell_isword_nmw(
+                        p,
+                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                            .cast::<*mut core::ffi::c_void>(),
+                    )
+                {
                     p = p.sub(utf_head_off(curline, p.sub(1)) as usize + 1);
                 }
-                while *p != 0 && !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
+                while *p != 0
+                    && !characters::reovim_spell_isword_nmw(
+                        p,
+                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                            .cast::<*mut core::ffi::c_void>(),
+                    )
+                {
                     p = p.add(suggest_score::char_len(p) as usize);
                 }
-                if !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
+                if !characters::reovim_spell_isword_nmw(
+                    p,
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                ) {
                     sugcmd_beep_flush();
                     break 'skip;
                 }
@@ -246,7 +273,8 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             }
 
             let need_cap = navigation::reovim_spell_navigation_cap(
-                *curwin_ptr(),
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
                 (*cursor()).lnum,
                 (*cursor()).col,
             );

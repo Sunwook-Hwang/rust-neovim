@@ -1,6 +1,5 @@
 //! Word characters, capitalization and spelling copies retain dictionary case tables.
 use crate::upcalls::{
-    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_mb_islower as mb_islower, reovim_upcall_l3_mb_isupper as mb_isupper,
     reovim_upcall_l3_mb_toupper as mb_toupper, reovim_upcall_l3_text_fname as text_fname,
     reovim_upcall_l3_utf_head_off as utf_head_off,
@@ -116,7 +115,16 @@ unsafe fn word_class(class: i32, w: *const c_void) -> bool {
 }
 pub unsafe fn class(c: i32) -> i32 {
     // SAFETY: `curbuf_ptr` points to the active buffer with a valid `OFF_B_CHARTAB`.
-    unsafe { utf_class(c, field(*curbuf_ptr(), OFF_B_CHARTAB)) }
+    unsafe {
+        utf_class(
+            c,
+            field(
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                    .cast::<*mut core::ffi::c_void>(),
+                OFF_B_CHARTAB,
+            ),
+        )
+    }
 }
 unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
     // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
@@ -378,7 +386,10 @@ unsafe fn casefold(w: *const c_void, str: *const u8, len: i32, buf: *mut u8, cap
 unsafe fn caps(word: *const u8, end: *const u8) -> i32 {
     unsafe {
         let mut p = word;
-        while !is_word_without_mid(p, *curwin_ptr()) {
+        while !is_word_without_mid(
+            p,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        ) {
             if if end.is_null() { *p == 0 } else { p >= end } {
                 return 0;
             }
@@ -390,7 +401,11 @@ unsafe fn caps(word: *const u8, end: *const u8) -> i32 {
         let mut all = first;
         let mut second = false;
         while if end.is_null() { *p != 0 } else { p < end } {
-            if is_word_without_mid(p, *curwin_ptr()) {
+            if is_word_without_mid(
+                p,
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            ) {
                 if !upper(utf8::reovim_utf_ptr2char(p)) {
                     if second && all {
                         return 0x80;

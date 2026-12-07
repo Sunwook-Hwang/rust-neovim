@@ -1,7 +1,7 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
-    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_curbuf_ptr,
+    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l2_undo_global_ptr,
     reovim_upcall_l3_utf_head_off, reovim_upcall_l3_utfc_ptr2len,
     reovim_upcall_opt_reovim_get_fileformat,
 };
@@ -115,7 +115,7 @@ pub const DELETED_BYTES2: usize = 12720;
 #[inline(always)]
 pub fn current() -> *mut *mut c_void {
     // SAFETY: Delegates to `reovim_upcall_l3_curbuf_ptr`.
-    unsafe { reovim_upcall_l3_curbuf_ptr() }
+    unsafe { reovim_upcall_l2_undo_global_ptr(21).cast() }
 }
 #[inline(always)]
 pub fn recursive() -> i32 {

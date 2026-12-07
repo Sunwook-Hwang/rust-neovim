@@ -8,10 +8,7 @@ use crate::{
         reovim_spell_dictionary_prefix,
     },
     spell_models::Language,
-    upcalls::{
-        reovim_upcall_l3_regex_exec_cap as regex_exec_cap,
-        reovim_upcall_l3_utf_head_off as utf_head_off,
-    },
+    upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::upcalls::emsg_cstr as emsg;
@@ -644,7 +641,15 @@ unsafe fn check(
             } else if !word_nmw(input, w) {
                 let prog = field::<*mut Prog>(characters::syntax(w), OFF_B_CAP_PROG);
                 if !cap.is_null() && !(*prog).is_null() {
-                    regex_exec_cap(prog, input, cap);
+                    let mut matched: crate::regex_types::Match = core::mem::zeroed();
+                    matched.prog = *prog;
+                    matched.ic = false;
+                    let result =
+                        crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, input, 0);
+                    *prog = matched.prog;
+                    if result {
+                        *cap = matched.end[0].offset_from(input) as i32;
+                    }
                 }
                 return advance(input).offset_from(input) as usize;
             } else if (*m).mi_end == input {

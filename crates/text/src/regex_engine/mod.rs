@@ -196,7 +196,13 @@ pub unsafe fn mark_position(buf: *mut c_void, name: i32, pos: *mut Pos) -> bool 
     unsafe {
         let mut line = 0;
         let mut col = 0;
-        if !regex_mark_position(buf, *current_win(), name, &mut line, &mut col) {
+        if !regex_mark_position(
+            buf,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+            name,
+            &mut line,
+            &mut col,
+        ) {
             return false;
         }
         *pos = Pos { line, col };
@@ -711,8 +717,6 @@ pub(crate) fn nfa_engine() -> *const c_void {
 pub(crate) fn maxmem() -> *const i64 {
     ptr::null()
 }
-pub(crate) use crate::upcalls::reovim_upcall_l3_curbuf_ptr as current_buf;
-pub(crate) use crate::upcalls::reovim_upcall_l3_curwin_ptr as current_win;
 
 #[inline(always)]
 pub fn time_limit() -> *mut *mut u64 {
@@ -3935,7 +3939,7 @@ kernel!(nfa_regexec_nl,(m:*mut Match,input:*mut u8,col:i32,linebreak:bool)->i32,
     (*r).multi = ptr::null_mut();
     (*r).maxline = 0;
     (*r).linebreak = linebreak;
-    (*r).buf = *current_buf();
+    (*r).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
     (*r).win = ptr::null_mut();
     (*r).ic = (*m).ic;
     (*r).icombine = false;
@@ -4052,11 +4056,16 @@ unsafe fn reg_match_visual() -> bool {
     unsafe {
         type Position = super::regex_engine::Position;
         let rex = rex();
-        if (*rex).buf != *current_buf() || (*visual_pos()).line == 0 || !(*rex).single.is_null() {
+        if (*rex).buf
+            != *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                .cast::<*mut core::ffi::c_void>()
+            || (*visual_pos()).line == 0
+            || !(*rex).single.is_null()
+        {
             return false;
         }
         let win = if (*rex).win.is_null() {
-            *current_win()
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()
         } else {
             (*rex).win
         };
@@ -4070,7 +4079,9 @@ unsafe fn reg_match_visual() -> bool {
             mode = reovim_base::editor_globals::visual_mode();
             want = ptr::read(win.cast::<u8>().add(window_curswant()).cast::<i32>());
         } else {
-            let b = (*current_buf()).cast::<u8>();
+            let b = (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                .cast::<*mut core::ffi::c_void>())
+            .cast::<u8>();
             top = ptr::read(b.add(buffer_visual_start()).cast::<Position>());
             bottom = ptr::read(b.add(buffer_visual_end()).cast::<Position>());
             mode = ptr::read(b.add(buffer_visual_mode()).cast::<i32>());
@@ -4081,10 +4092,11 @@ unsafe fn reg_match_visual() -> bool {
         }
         if !*reovim_upcall_l2_undo_global_ptr(12).cast::<bool>() {
             let lines = ptr::read(
-                (*current_buf())
-                    .cast::<u8>()
-                    .add(buffer_line_count())
-                    .cast::<i32>(),
+                (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                    .cast::<*mut core::ffi::c_void>())
+                .cast::<u8>()
+                .add(buffer_line_count())
+                .cast::<i32>(),
             );
             bottom.line = bottom.line.min(lines);
         }
@@ -4222,9 +4234,10 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
     unsafe {
         // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
         // produces the exact same observable side effects as a cold `vim_regcomp()` miss
-        // (including `(*rex()).buf = *current_buf()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
+        // (including `(*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
         let sync_warm_hit = |prog: *mut Prog, flags: i32, cpo_lit: bool, had_eol_val: i32| {
-            (*rex()).buf = *current_buf();
+            (*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                .cast::<*mut core::ffi::c_void>();
             *compiler_engine() = (*prog).engine_number as i32;
             *self::had_eol() = had_eol_val;
             *reg_magic() = if flags & 1 != 0 { 3 } else { 2 };
@@ -4278,7 +4291,8 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
                 *compiler_engine() = 0;
             }
         }
-        (*rex()).buf = *current_buf();
+        (*rex()).buf =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
         let errors = reovim_base::editor_globals::called_emsg();
         REGCOMP_COUNT.fetch_add(1, Ordering::Relaxed);
         let mut prog = if *compiler_engine() != 1 {

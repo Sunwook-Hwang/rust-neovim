@@ -454,7 +454,8 @@ unsafe fn vim_regsub(
         (*super::rex()).single = m;
         (*super::rex()).multi = ptr::null_mut();
         (*super::rex()).maxline = 0;
-        (*super::rex()).buf = *super::current_buf();
+        (*super::rex()).buf =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
         (*super::rex()).linebreak = true;
         let result = vim_regsub_both(source, expr, dest, len, flags);
         *super::rex_in_use() = busy;
@@ -481,13 +482,15 @@ unsafe fn vim_regsub_multi(
         *super::rex_in_use() = true;
         (*super::rex()).single = ptr::null_mut();
         (*super::rex()).multi = m;
-        (*super::rex()).buf = *super::current_buf();
+        (*super::rex()).buf =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
         (*super::rex()).first = line;
         (*super::rex()).maxline = ptr::read(
-            (*super::current_buf())
-                .cast::<u8>()
-                .add(super::buffer_line_count())
-                .cast::<i32>(),
+            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                .cast::<*mut core::ffi::c_void>())
+            .cast::<u8>()
+            .add(super::buffer_line_count())
+            .cast::<i32>(),
         ) - line;
         (*super::rex()).linebreak = false;
         let result = vim_regsub_both(source, ptr::null_mut(), dest, len, flags);

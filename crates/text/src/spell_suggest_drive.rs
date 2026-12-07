@@ -10,7 +10,6 @@ use crate::spell_suggest_sound::{self as suggest_sound, LangP, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
 use crate::upcalls::{
-    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
     reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
@@ -263,7 +262,7 @@ unsafe fn try_change(su: *mut SugInfo) {
         fword[..n].copy_from_slice(folded);
         let p = (*su).badptr.add((*su).badlen as usize);
         characters::reovim_spell_casefold(
-            *curwin_ptr(),
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
             p,
             bytes(p).len() as i32,
             fword.as_mut_ptr().add(n),
@@ -406,7 +405,8 @@ pub unsafe fn find_suggest(
         } else {
             let mut attr = HLF_COUNT;
             let len = lookup::reovim_spell_lookup_check(
-                *curwin_ptr(),
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
                 badptr,
                 &mut attr,
                 ptr::null_mut(),
@@ -422,7 +422,7 @@ pub unsafe fn find_suggest(
         ptr::copy_nonoverlapping(badptr, (*su).badword.as_mut_ptr(), len);
         (*su).badword[len] = 0;
         characters::reovim_spell_casefold(
-            *curwin_ptr(),
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
             badptr,
             (*su).badlen,
             (*su).fbadword.as_mut_ptr(),
@@ -438,10 +438,11 @@ pub unsafe fn find_suggest(
         }
 
         // Find the default language for sound folding.
-        let buf_langs = (*curbuf_ptr())
-            .cast::<u8>()
-            .add(OFF_BUF_LANGP)
-            .cast::<GArray>();
+        let buf_langs = (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+            .cast::<*mut core::ffi::c_void>())
+        .cast::<u8>()
+        .add(OFF_BUF_LANGP)
+        .cast::<GArray>();
         for i in 0..(*buf_langs).len {
             let lp = (*buf_langs).data.cast::<LangP>().add(i as usize);
             if !(*lp).sallang.is_null() {

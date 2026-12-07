@@ -2,7 +2,7 @@
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use crate::spell_characters::{reovim_spell_caps, reovim_spell_casefold};
 use crate::upcalls::{
-    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l2_undo_global_ptr,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
@@ -479,7 +479,7 @@ export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i3
     if !valid_word(word, word.add(len)) {
         return FAIL;
     }
-    reovim_spell_casefold(*curwin_ptr(), word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
+    reovim_spell_casefold(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(), word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
     let mut res = add_with_prefixes(spin, fold.as_ptr(), OFF_SI_FOLDROOT, ct | flags, region, pfxlist, need_affix);
     *at::<i32>(spin, OFF_SI_FOLDWCOUNT) += 1;
     if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {

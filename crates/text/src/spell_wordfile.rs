@@ -1,5 +1,6 @@
 //! Dictionary (.dic) and word-list readers for building spell files, including the generation
 //! of affixed words. Words go into the Native-visible word tree; nothing is cached across calls.
+use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_affix::{
     self as affix, AFT_NUM, AH_KEY_LEN, AffEntry, AffFile, AffHeader, CompItem, MAXLINELEN,
     MAXWLEN, OFF_SI_ASCII, OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
@@ -11,7 +12,6 @@ use crate::spell_wordtree::{
 use crate::upcalls::{
     reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
     reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_regex_exec_program as regex_exec_program,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
     reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,

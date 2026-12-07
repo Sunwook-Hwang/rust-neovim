@@ -1,7 +1,7 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
-    reovim_upcall_l2_pat_regexec_file, reovim_upcall_l3_regex_free_program,
-    reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
+    reovim_upcall_l2_path_option_var, reovim_upcall_l2_path_regexec_ic,
+    reovim_upcall_l3_regex_free_program, reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
@@ -201,10 +201,12 @@ pub unsafe fn matches(
         };
         let ok = !p.is_null()
             && if dirs != 0 {
-                reovim_upcall_l2_pat_regexec_file(p, full)
-                    || (!short.is_null() && reovim_upcall_l2_pat_regexec_file(p, short))
+                let ic = *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
+                reovim_upcall_l2_path_regexec_ic(p, ic, full)
+                    || (!short.is_null() && reovim_upcall_l2_path_regexec_ic(p, ic, short))
             } else {
-                reovim_upcall_l2_pat_regexec_file(p, tail)
+                let ic = *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
+                reovim_upcall_l2_path_regexec_ic(p, ic, tail)
             };
         if prog.is_null() {
             reovim_upcall_l3_regex_free_program(p);

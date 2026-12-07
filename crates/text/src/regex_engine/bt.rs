@@ -1490,7 +1490,8 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                         if current && number != 0 {
                             return error(11, false, no_Magic(c));
                         }
-                        let w = *super::current_win();
+                        let w = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                            .cast::<*mut core::ffi::c_void>();
                         let cursor = w
                             .cast::<u8>()
                             .add(super::window_cursor())

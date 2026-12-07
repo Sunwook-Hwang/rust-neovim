@@ -253,21 +253,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_exarg_info(
     }
 }
 
-/// Executes a compiled file pattern regex respecting `'fileignorecase'`.
-#[unsafe(export_name = "reovim_upcall_l2_pat_regexec_file")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regexec_file(
-    prog: *mut c_void,
-    line: *mut u8,
-) -> bool {
-    // SAFETY: Caller passes valid compiled `Prog` and NUL-terminated subject string.
-    unsafe {
-        let mut m: crate::value::abi_types::Match = core::mem::zeroed();
-        m.ic = *crate::options::host::file_ignore_case() != 0;
-        m.prog = prog.cast();
-        crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(&mut m, line, 0, false)
-    }
-}
-
 /// Checks if `name` is executable for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_os_can_exe")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_can_exe(

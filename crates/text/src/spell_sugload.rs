@@ -5,8 +5,7 @@ use crate::spell_file_read::{self as file_read, Reader};
 use crate::spell_models::{Language, Slang};
 use crate::spell_sugtable as sugtable;
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_fnamecmp as fnamecmp,
-    reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_fnamecmp as fnamecmp, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
 use core::ptr;
@@ -85,7 +84,9 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
 }
 pub unsafe fn load() {
     unsafe {
-        let syn = characters::syntax(*curwin_ptr());
+        let syn = characters::syntax(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        );
         let langp = &*syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         // Do this for all languages that support sound folding.
         for lpi in 0..langp.len {

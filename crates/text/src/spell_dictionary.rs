@@ -1,4 +1,5 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
+use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_language::reovim_spell_language_parse_direct;
 use crate::{
     spell_characters::{
@@ -11,7 +12,6 @@ use crate::{
         reovim_upcall_l2s_storage_open_file as storage_open_file,
         reovim_upcall_l3_log_open_memline_err as log_open_memline_err,
         reovim_upcall_l3_os_remove as os_remove,
-        reovim_upcall_l3_regex_exec_program as regex_exec_program,
         reovim_upcall_l3_regex_free_program as regex_free_program,
     },
 };

@@ -28,8 +28,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2s_storage_open_file as storage_open_file,
     reovim_upcall_l2s_storage_set_flags as storage_set_flags,
     reovim_upcall_l3_check_linecomment as check_linecomment,
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_linewhite as linewhite,
-    reovim_upcall_l3_showmatch as showmatch,
+    reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l4d_diff_internal as diff_internal,
@@ -100,7 +99,7 @@ impl<T> GlobalKey<T> {
     #[inline(always)]
     pub(super) fn ptr(self) -> *mut T {
         // SAFETY: Each `GlobalKey<T>` constant binds a verified host global index to its exact ABI type `T`; only the address is returned.
-        unsafe { reovim_upcall_l2_chg_global_ptr(self.0).cast() }
+        unsafe { reovim_upcall_l2_undo_global_ptr(100 + self.0).cast() }
     }
 }
 

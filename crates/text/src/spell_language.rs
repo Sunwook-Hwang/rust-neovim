@@ -11,8 +11,7 @@ use crate::{
         reovim_upcall_ev_ac_apply_autocmds as apply_autocmds, reovim_upcall_l2_undo_global_ptr,
         reovim_upcall_l2s_set_bufref as bufref_init,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
-        reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_expand_env as expand_env,
-        reovim_upcall_l3_fnamecmp as fnamecmp,
+        reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_fnamecmp as fnamecmp,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
@@ -396,8 +395,14 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     language = (*language).sl_next;
                 }
             }
-            // The source is *curwin_ptr()'s spellfile, deliberately distinct from wp in Native.
-            let mut spellfile = *field::<*mut u8>(syntax(*curwin_ptr()), OFF_B_P_SPF);
+            // The source is *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()'s spellfile, deliberately distinct from wp in Native.
+            let mut spellfile = *field::<*mut u8>(
+                syntax(
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                ),
+                OFF_B_P_SPF,
+            );
             let mut round = 0;
             while round == 0 || *spellfile != 0 {
                 let current_round = round;

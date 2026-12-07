@@ -4,7 +4,6 @@ use crate::spell_builder as builder;
 use crate::spell_characters::{OFF_B_LANGP, OFF_B_P_SPL};
 use crate::spell_dictionary::{OFF_BUF_LANGP, int_wordlist};
 use crate::upcalls::{
-    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_directory_exists as directory_exists,
     reovim_upcall_l3_get_xdg_home as get_xdg_home, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_os_mkdir_recurse as os_mkdir_recurse,
@@ -47,12 +46,15 @@ const M_ADDED: i32 = 8;
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile() {
     unsafe {
-        let win_syn = crate::spell_characters::syntax(*curwin_ptr());
+        let win_syn = crate::spell_characters::syntax(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        );
         let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
-        let buffer_lang = *(*curbuf_ptr())
-            .cast::<u8>()
-            .add(buf_syn_offset + OFF_B_P_SPL)
-            .cast::<*mut u8>();
+        let buffer_lang = *(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+            .cast::<*mut core::ffi::c_void>())
+        .cast::<u8>()
+        .add(buf_syn_offset + OFF_B_P_SPL)
+        .cast::<*mut u8>();
         let window_lang = *win_syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*mut u8>();
         let langp = &*win_syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         if *window_lang == 0 || langp.len == 0 {
@@ -128,7 +130,10 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
             return;
         }
         let get_spellfile = || -> *mut u8 {
-            let syn = crate::spell_characters::syntax(*curwin_ptr());
+            let syn = crate::spell_characters::syntax(
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                    .cast::<*mut core::ffi::c_void>(),
+            );
             *syn.cast::<u8>().add(OFF_B_P_SPF).cast::<*mut u8>()
         };
         let mut buffer: *mut c_void = ptr::null_mut();

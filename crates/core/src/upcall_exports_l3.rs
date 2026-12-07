@@ -3,13 +3,6 @@
 use core::ffi::c_void;
 
 /// # Safety
-/// Returns the live global `curwin` pointer for `reovim-text::spell_wordtree`.
-#[unsafe(export_name = "reovim_upcall_l3_curwin_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void {
-    crate::spell::retired::curwin_ptr()
-}
-
-/// # Safety
 /// Forwards `utfc_ptr2len` for `reovim-text::spell_wordtree`.
 #[unsafe(export_name = "reovim_upcall_l3_utfc_ptr2len")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32 {
@@ -36,13 +29,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
 ) -> bool {
     // SAFETY: caller guarantees valid buffer pointer and line slice contract.
     unsafe { crate::spell::retired::reovim_spell_sugtable_append(buf, lnum, line, len) }
-}
-
-/// # Safety
-/// Returns the live global `curbuf` pointer for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_curbuf_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void {
-    crate::spell::retired::curbuf_ptr()
 }
 
 /// # Safety
@@ -100,20 +86,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_remove(path: *const u8) -> i
 }
 
 /// # Safety
-/// Forwards `reovim_regex_exec_program` for `reovim-text::spell_dictionary`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_exec_program")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_program(
-    prog: *mut *mut reovim_text::regex_types::Prog,
-    ic: bool,
-    line: *const u8,
-    col: i32,
-) -> bool {
-    // SAFETY: caller guarantees valid `prog` pointer and NUL-terminated `line`.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::regex::boundaries::reovim_regex_exec_program(prog, ic, line, col) }
-}
-
-/// # Safety
 /// Logs a memline open failure for `reovim-text::spell_dictionary`.
 #[unsafe(export_name = "reovim_upcall_l3_log_open_memline_err")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
@@ -127,27 +99,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32)
             true,
             c"Error opening a new memline",
         );
-    }
-}
-
-/// # Safety
-/// Executes `reovim_regex_exec` on `*prog` against `input`, updating `*prog` and `*cap`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_exec_cap")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_cap(
-    prog: *mut *mut reovim_text::regex_types::Prog,
-    input: *mut u8,
-    cap: *mut i32,
-) {
-    // SAFETY: caller guarantees valid `prog`, `input`, and `cap` pointers.
-    unsafe {
-        let mut matched: crate::regex::Match = core::mem::zeroed();
-        matched.prog = *prog;
-        matched.ic = false;
-        let result = crate::regex::boundaries::reovim_regex_exec(&mut matched, input, 0);
-        *prog = matched.prog;
-        if result {
-            *cap = matched.end[0].offset_from(input) as i32;
-        }
     }
 }
 
@@ -444,25 +395,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_and_win_valid(
     unsafe {
         crate::value::window::reovim_bufref_valid(bufref.cast())
             && crate::value::window::reovim_win_valid_any_tab(w)
-    }
-}
-
-/// # Safety
-/// Executes `*prog` against `input` and returns whether match end equals `endpoint`, updating `*prog`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_exec_end")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_end(
-    prog: *mut *mut reovim_text::regex_types::Prog,
-    input: *mut u8,
-    endpoint: *mut u8,
-) -> bool {
-    // SAFETY: caller guarantees valid `prog` slot and NUL-terminated `input`.
-    unsafe {
-        let mut matched: crate::regex::Match = core::mem::zeroed();
-        matched.prog = (*prog).cast();
-        let hit = crate::regex::boundaries::reovim_regex_exec(&mut matched, input, 0)
-            && matched.end[0] == endpoint;
-        *prog = matched.prog.cast();
-        hit
     }
 }
 

@@ -15,7 +15,6 @@ use crate::{
         reovim_upcall_l2s_ml_get_buf as ml_get_buf,
         reovim_upcall_l2s_ml_get_buf_len as ml_get_length,
         reovim_upcall_l2s_ml_replace_current as ml_replace_current,
-        reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
         reovim_upcall_l3_out_msg_putchar as msg_putchar,
@@ -52,14 +51,18 @@ const ALL: i32 = 16;
 use crate::spell_dictionary::field;
 pub(crate) unsafe fn window() -> *mut c_void {
     // SAFETY: `curwin_ptr` returns a valid pointer to the global current window slot.
-    unsafe { *curwin_ptr() }
+    unsafe {
+        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()
+    }
 }
 unsafe fn cursor() -> *mut Position {
     unsafe { field(window(), OFF_W_CURSOR) }
 }
 pub(crate) unsafe fn buffer() -> *mut c_void {
     // SAFETY: `curbuf_ptr` returns a valid pointer to the global current buffer slot.
-    unsafe { *curbuf_ptr() }
+    unsafe {
+        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>()
+    }
 }
 unsafe fn line_count() -> i32 {
     unsafe { *field(buffer(), BUF_ML_LINE_COUNT) }

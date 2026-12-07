@@ -116,32 +116,6 @@ mod l2_upcall_exports {
     use super::*;
     use core::ffi::c_void;
 
-    #[unsafe(export_name = "reovim_upcall_l2_chg_global_ptr")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_global_ptr(which: i32) -> *mut c_void {
-        use crate::startup::globals_retired as g;
-        match which {
-            3 => (g::p_deco.get()).cast(),
-            5 => g::State.get().cast(),
-            6 => (g::p_sm.get()).cast(),
-            7 => (g::p_ri.get()).cast(),
-            9 => (g::p_cpo.get()).cast(),
-            11 => g::Rows.get().cast(),
-            12 => (g::msg_row.get()).cast(),
-            17 => (g::emsg_silent.get()).cast(),
-            18 => (g::in_assert_fails.get()).cast(),
-            20 => (g::need_wait_return.get()).cast(),
-            21 => (g::first_tabpage.get()).cast(),
-            22 => (g::curtab.get()).cast(),
-            23 => (g::Insstart.get()).cast(),
-            27 => (g::cmdmod.get()).cast(),
-            32 => (g::last_cursormoved.get()).cast(),
-            33 => (g::last_cursormoved_win.get()).cast(),
-            35 => (g::p_paste.get()).cast(),
-            36 => (g::p_sr.get()).cast(),
-            _ => (g::redraw_not_allowed.get()).cast(),
-        }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
         // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_buffer_increment_tick`.

@@ -3,7 +3,6 @@
 use core::ffi::c_void;
 
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
     pub fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void;
     pub fn reovim_upcall_l5i_os_veryfast_breakcheck();
@@ -16,7 +15,6 @@ unsafe extern "C-unwind" {
         line: *mut u8,
         len: i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
@@ -28,18 +26,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_storage_open_file(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, del: i32);
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut crate::regex_types::Prog);
-    pub fn reovim_upcall_l3_regex_exec_program(
-        prog: *mut *mut crate::regex_types::Prog,
-        ic: bool,
-        line: *const u8,
-        col: i32,
-    ) -> bool;
     pub fn reovim_upcall_l3_log_open_memline_err(line: u32);
-    pub fn reovim_upcall_l3_regex_exec_cap(
-        prog: *mut *mut crate::regex_types::Prog,
-        input: *mut u8,
-        cap: *mut i32,
-    );
     pub fn reovim_upcall_l3_vim_regcomp(
         expr: *const u8,
         flags: i32,
@@ -127,11 +114,6 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_l3_decor_state_push() -> *mut c_void;
     pub fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void);
-    pub fn reovim_upcall_l3_regex_exec_end(
-        prog: *mut *mut crate::regex_types::Prog,
-        input: *mut u8,
-        endpoint: *mut u8,
-    ) -> bool;
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
     pub fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8);

@@ -120,7 +120,10 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 if (*cursor()).line > post_delete_count {
                     (*cursor()).line = post_delete_count;
                 }
-                retired::check_cursor_lnum(*retired::curwin_ptr());
+                retired::check_cursor_lnum(
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                );
                 array
             } else {
                 let array = if old_size > 0 {
@@ -148,7 +151,10 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 } else {
                     ptr::null_mut()
                 };
-                retired::check_cursor_lnum(*retired::curwin_ptr());
+                retired::check_cursor_lnum(
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                );
                 if !entry_lines.is_empty() {
                     for (i, &text) in entry_lines.iter().enumerate() {
                         let line = top + i as i32;
@@ -180,10 +186,16 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             }
             if old_size > 0 || new_size > 0 {
                 retired::change_lines(current(), top + 1, 0, bottom, new_size - old_size, event);
-                if crate::upcalls::reovim_upcall_l3_spell_check_window(*retired::curwin_ptr())
-                    && bottom <= (*state(current())).count
+                if crate::upcalls::reovim_upcall_l3_spell_check_window(
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                ) && bottom <= (*state(current())).count
                 {
-                    retired::redrawWinline(*retired::curwin_ptr(), bottom);
+                    retired::redrawWinline(
+                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                            .cast::<*mut core::ffi::c_void>(),
+                        bottom,
+                    );
                 }
             }
             (*operator(current_buf(), buf::OPERATION_START)).line =
@@ -225,7 +237,9 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             retired::update_unload(current(), true);
         }
         *cursor() = new_cursor;
-        retired::check_cursor_lnum(*retired::curwin_ptr());
+        retired::check_cursor_lnum(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        );
         (*header).entry = new_list;
         (*header).flags = new_flags;
         if old_flags & 2 != 0 && retired::buffer_empty(current()) {
@@ -261,11 +275,14 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         if (*cursor()).line <= (*state(current())).count {
             if (*header).cursor.line == (*cursor()).line {
                 (*cursor()).col = (*header).cursor.col;
-                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(*retired::curwin_ptr())
-                    && (*header).cursor_column >= 0
+                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                        .cast::<*mut core::ffi::c_void>(),
+                ) && (*header).cursor_column >= 0
                 {
                     crate::upcalls::reovim_upcall_l5c_coladvance(
-                        *retired::curwin_ptr(),
+                        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                            .cast::<*mut core::ffi::c_void>(),
                         (*header).cursor_column,
                     );
                 } else {
@@ -278,7 +295,9 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             (*cursor()).col = 0;
             (*cursor()).extra = 0;
         }
-        crate::upcalls::reovim_upcall_l5c_check_cursor(*retired::curwin_ptr());
+        crate::upcalls::reovim_upcall_l5c_check_cursor(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
+        );
         current_buf().write(buf::U_SEQ_CUR, (*header).sequence);
         if undo {
             current_buf().write(
