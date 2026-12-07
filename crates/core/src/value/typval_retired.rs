@@ -520,21 +520,6 @@ val_entry!("tv_dict_add_bool", entry_tv_dict_add_bool, reovim_tv_dict_add_bool, 
 ctrl_entry!("tv_dict_add_str", entry_tv_dict_add_str, super::control::reovim_value_dict_add_str, (dict:*mut Dict, key:*const u8, length:usize, text:*const u8) -> i32);
 val_entry!("tv_dict_add_str_len", entry_tv_dict_add_str_len, reovim_tv_dict_add_str_len, (d: *mut Dict, key: *const u8, key_len: usize, s: *const u8, len: i32) -> i32);
 val_entry!("tv_dict_add_allocated_str", entry_tv_dict_add_allocated_str, reovim_tv_dict_add_allocated_str, (d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32);
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-pub unsafe extern "C" fn entry_tv_dict_add_func(
-    d: *mut Dict,
-    key: *const u8,
-    key_len: usize,
-    fp: *const c_void,
-) -> i32 {
-    // SAFETY: Caller guarantees `d`, `key`, and `fp` (`ufunc_T`) are valid with `uf_name_len` at +232 and `uf_name` at +240.
-    unsafe {
-        let name = fp.cast::<u8>().add(240);
-        let name_len = *fp.cast::<u8>().add(232).cast::<usize>();
-        super::reovim_tv_dict_add_func(d, key, key_len, name, name_len)
-    }
-}
 val_entry!("tv_dict_clear", entry_tv_dict_clear, reovim_tv_dict_clear, (d: *mut Dict) -> ());
 val_entry!("tv_dict_extend", entry_tv_dict_extend, reovim_tv_dict_extend, (d1: *mut Dict, d2: *mut Dict, action: *const u8) -> ());
 val_entry!("tv_dict_equal", entry_tv_dict_equal, reovim_tv_dict_equal, (d1: *mut Dict, d2: *mut Dict, ic: bool) -> bool);

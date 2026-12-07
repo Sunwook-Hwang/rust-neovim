@@ -8,14 +8,14 @@ use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
     render::{
-        StrCharInfo, reovim_utfc_decode_direct, reovim_utfc_next_direct,
-        reovim_utfc_ptr2schar_direct, reovim_utfc_ptrlen2schar_direct,
+        StrCharInfo, reovim_utfc_next_direct, reovim_utfc_ptr2schar_direct,
+        reovim_utfc_ptrlen2schar_direct,
     },
     text_unicode::{
-        CharBounds, reovim_text_allow_break, reovim_text_bom_size, reovim_text_break_after,
+        reovim_text_allow_break, reovim_text_bom_size, reovim_text_break_after,
         reovim_text_break_before, reovim_text_charlen, reovim_text_cluster_adv,
-        reovim_text_clusters, reovim_text_copy_char, reovim_text_cp_bounds,
-        reovim_text_mb_unescape, reovim_text_utf_compare,
+        reovim_text_clusters, reovim_text_copy_char, reovim_text_mb_unescape,
+        reovim_text_utf_compare,
     },
     unicode::{
         CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
@@ -63,7 +63,6 @@ const K_SPECIAL: i32 = 128;
 const KS_SPECIAL: i32 = 254;
 const KE_FILLER: i32 = 88;
 const UTF8PROC_CASEFOLD: i32 = 1024;
-const MAXCOL: i32 = i32::MAX;
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
@@ -776,27 +775,6 @@ pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
     }
 }
 
-pub unsafe extern "C" fn utfc_decode(p: *const u8, len: *mut i32, firstc: *mut i32) -> u32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer `p` and writable `len`/`firstc`.
-    unsafe {
-        let b0 = *p;
-        if b0 < 0x80 && (b0 == 0 || *p.add(1) < 0x80) {
-            *len = i32::from(b0 != 0);
-            *firstc = b0 as i32;
-            return ascii_byte_to_schar(b0);
-        }
-        reovim_utfc_decode_direct(
-            p,
-            len,
-            firstc,
-            utf_iscomposing_first,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-            schar_from_buf,
-        )
-    }
-}
-
 pub unsafe extern "C" fn utfc_ptrlen2schar(p: *const u8, len: i32, firstc: *mut i32) -> u32 {
     // SAFETY: Caller passes a valid UTF-8 pointer `p` readable for `len` bytes and writable `firstc`.
     unsafe {
@@ -828,10 +806,6 @@ pub unsafe extern "C" fn utf_ptr2len(p_in: *const u8) -> i32 {
         }
         reovim_utf_ptr2len(p_in)
     }
-}
-
-pub extern "C" fn utf_byte2len(b: i32) -> i32 {
-    grapheme::reovim_utf_byte2len(b)
 }
 
 pub unsafe extern "C" fn utf_ptr2len_len(p: *const u8, size: i32) -> i32 {
@@ -972,20 +946,6 @@ pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) ->
     }
 }
 
-pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated UTF-8 C strings.
-    unsafe {
-        reovim_text_utf_compare(
-            s1,
-            s2,
-            MAXCOL as usize,
-            MAXCOL as usize,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-        )
-    }
-}
-
 pub use super::{reovim_show_utf8 as show_utf8, reovim_utf_head_off as utf_head_off};
 
 pub unsafe extern "C" fn utfc_next_impl(cur: StrCharInfo) -> StrCharInfo {
@@ -1018,11 +978,6 @@ pub unsafe extern "C" fn mb_copy_char(fp: *mut *const u8, tp: *mut *mut u8) {
 
 pub use super::reovim_mb_off_next as mb_off_next;
 pub use crate::text_unicode::reovim_text_cp_bounds as utf_cp_bounds_len;
-
-pub unsafe extern "C" fn utf_cp_bounds(base: *const u8, p_in: *const u8) -> CharBounds {
-    // SAFETY: Caller passes valid `base <= p_in` pointers into a NUL-terminated UTF-8 line.
-    unsafe { reovim_text_cp_bounds(base, p_in, i32::MAX) }
-}
 
 pub use super::reovim_utf_find_illegal as utf_find_illegal;
 pub use crate::text_unicode::reovim_text_valid as utf_valid_string;

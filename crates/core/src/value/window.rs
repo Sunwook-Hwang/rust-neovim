@@ -1447,16 +1447,6 @@ unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
     };
     fixed_frame_live::<HEIGHT>(live_fr)
 }
-unsafe fn frame_fixed_height(fr: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { fixed_frame::<true>(fr) }
-}
-export!(reovim_frame_fixed_height,frame_fixed_height,(fr:*mut c_void)->bool);
-unsafe fn frame_fixed_width(fr: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { fixed_frame::<false>(fr) }
-}
-export!(reovim_frame_fixed_width,frame_fixed_width,(fr:*mut c_void)->bool);
 unsafe fn frame_fix_width(wp: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1789,39 +1779,28 @@ unsafe fn check_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> i32 {
     }
 }
 export!(reovim_check_snapshot_rec,check_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->i32);
-unsafe fn frame_check_dimension(fr: *mut c_void, value: i32, height: bool) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let off = if height {
-            crate::value::window::FRAME_HEIGHT
-        } else {
-            crate::value::window::FRAME_WIDTH
-        };
-        if load::<i32>(fr, off) != value {
-            return false;
-        }
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 } {
-            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-            while !child.is_null() {
-                if load::<i32>(child, off) != value {
-                    return false;
-                }
-                child = load(child, crate::value::window::FRAME_NEXT)
-            }
-        }
-        true
+/// Pure Safe Rust check that `fr` (and, when laid out along the orthogonal axis, all its
+/// immediate children) match `value` on the requested dimension (`height == true` -> height,
+/// `false` -> width).
+pub(super) fn frame_check_dimension_live(
+    fr: reovim_base::typed_refs::LiveFrame<'_>,
+    value: i32,
+    height: bool,
+) -> bool {
+    if fr.size(height) != value {
+        return false;
     }
+    if fr.layout_raw() == if height { 1 } else { 2 } {
+        let mut child = fr.child();
+        while let Some(cur) = child {
+            if cur.size(height) != value {
+                return false;
+            }
+            child = cur.next();
+        }
+    }
+    true
 }
-unsafe fn frame_check_height(fr: *mut c_void, value: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_check_dimension(fr, value, true) }
-}
-export!(reovim_frame_check_height,frame_check_height,(fr:*mut c_void,value:i32)->bool);
-unsafe fn frame_check_width(fr: *mut c_void, value: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_check_dimension(fr, value, false) }
-}
-export!(reovim_frame_check_width,frame_check_width,(fr:*mut c_void,value:i32)->bool);
 pub(super) fn frame_minimum_live<const HEIGHT: bool>(
     fr: reovim_base::typed_refs::LiveFrame<'_>,
     next: Option<reovim_base::typed_refs::LiveWindow<'_>>,
@@ -1943,7 +1922,7 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
         } else {
             let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
-                while frame_fixed_width(child) {
+                while fixed_frame::<false>(child) {
                     child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
@@ -1955,7 +1934,7 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
                     child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
-                    while frame_fixed_width(child) {
+                    while fixed_frame::<false>(child) {
                         child = load(child, FRAME_PREV)
                     }
                 }
@@ -1981,7 +1960,7 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
                                 FRAME_PREV
                             },
                         );
-                        if !fixed || child.is_null() || !frame_fixed_width(child) {
+                        if !fixed || child.is_null() || !fixed_frame::<false>(child) {
                             break;
                         }
                     }
@@ -2002,45 +1981,46 @@ unsafe fn frame_new_width(fr: *mut c_void, mut width: i32, leftfirst: bool, fixe
     }
 }
 export!(reovim_frame_new_width,frame_new_width,(fr:*mut c_void,width:i32,leftfirst:bool,fixed:bool)->());
-unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
-        if layout == 0 {
-            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-            *field::<i32>(
-                wp,
-                if status {
-                    crate::value::window::WIN_STATUS_HEIGHT
-                } else {
-                    crate::value::window::WIN_HSEP
-                },
-            ) = 1
-        } else if layout == 1 {
-            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-            while !child.is_null() {
-                frame_add_edge(child, status);
-                child = load(child, crate::value::window::FRAME_NEXT)
+/// Pure Safe Rust tree walk setting `w_status_height = 1` (`status == true`) or `w_hsep = 1`
+/// (`status == false`) on the bottom-most leaf windows of `fr`.
+pub(super) fn frame_add_edge_live(
+    fr: &mut reovim_base::typed_refs::LiveFrameMut<'_>,
+    status: bool,
+) {
+    let layout = fr.as_ref().layout_raw();
+    if layout == 0 {
+        if let Some(mut wp) = fr.win_mut() {
+            if status {
+                wp.set_status_height(1);
+            } else {
+                wp.set_hsep(1);
             }
-        } else {
-            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-            while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
-                child = load(child, crate::value::window::FRAME_NEXT)
+        }
+    } else if layout == 1 {
+        let mut child = fr.child_mut();
+        while let Some(mut cur) = child {
+            frame_add_edge_live(&mut cur, status);
+            child = cur.into_next();
+        }
+    } else if let Some(mut cur) = fr.child_mut() {
+        loop {
+            if cur.as_ref().next().is_none() {
+                frame_add_edge_live(&mut cur, status);
+                break;
             }
-            frame_add_edge(child, status)
+            let Some(next) = cur.into_next() else {
+                break;
+            };
+            cur = next;
         }
     }
 }
-unsafe fn frame_add_statusline(fr: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_add_edge(fr, true) }
+pub(super) unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
+    // SAFETY: Caller guarantees `fr` is a live `frame_T*` on the editor main thread.
+    if let Some(mut live_fr) = unsafe { reovim_base::typed_refs::LiveFrameMut::from_raw(fr) } {
+        frame_add_edge_live(&mut live_fr, status);
+    }
 }
-export!(reovim_frame_add_statusline,frame_add_statusline,(fr:*mut c_void)->());
-unsafe fn frame_add_hsep(fr: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_add_edge(fr, false) }
-}
-export!(reovim_frame_add_hsep,frame_add_hsep,(fr:*mut c_void)->());
 unsafe fn frame_set_vsep(fr: *mut c_void, add: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -2190,7 +2170,7 @@ unsafe fn frame_new_height(
         } else {
             let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
-                while frame_fixed_height(child) {
+                while fixed_frame::<true>(child) {
                     child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
@@ -2202,7 +2182,7 @@ unsafe fn frame_new_height(
                     child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
-                    while frame_fixed_height(child) {
+                    while fixed_frame::<true>(child) {
                         child = load(child, FRAME_PREV)
                     }
                 }
@@ -2228,7 +2208,7 @@ unsafe fn frame_new_height(
                                 FRAME_PREV
                             },
                         );
-                        if !fixed || child.is_null() || !frame_fixed_height(child) {
+                        if !fixed || child.is_null() || !fixed_frame::<true>(child) {
                             break;
                         }
                     }

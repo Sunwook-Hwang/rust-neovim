@@ -1335,9 +1335,9 @@ unsafe fn winframe_restore(win: *mut c_void, direction: i32, alternate: *mut c_v
         if layout == 2 && !previous.is_null() {
             let global = global_stl_height();
             if global == 0 && load::<i32>(win, crate::value::window::WIN_STATUS_HEIGHT) == 0 {
-                frame_add_statusline(previous);
+                frame_add_edge(previous, true);
             } else if global > 0 && load::<i32>(win, crate::value::window::WIN_HSEP) == 0 {
-                frame_add_hsep(previous);
+                frame_add_edge(previous, false);
             }
         }
         if direction == i32::from(b'v') {
@@ -1546,7 +1546,9 @@ unsafe fn win_new_screen_rows() {
             ptr::null_mut(),
         ));
         frame_new_height(*super::host::topframe(), height, false, true, false);
-        if !frame_check_height(*super::host::topframe(), height) {
+        if !super::host::topframe_live()
+            .is_some_and(|tf| frame_check_dimension_live(tf, height, true))
+        {
             frame_new_height(*super::host::topframe(), height, false, false, false);
         }
         win_comp_pos();
@@ -1572,7 +1574,9 @@ unsafe fn win_new_screen_cols() {
             false,
             true,
         );
-        if !frame_check_width(*super::host::topframe(), *super::host::columns()) {
+        if !super::host::topframe_live()
+            .is_some_and(|tf| frame_check_dimension_live(tf, *super::host::columns(), false))
+        {
             frame_new_width(
                 *super::host::topframe(),
                 *super::host::columns(),
@@ -4062,9 +4066,6 @@ fn trigger_winnewpre() {
     super::host::autocmd_null(super::EVENT_WINNEWPRE);
     super::host::split_lock_inc(-1);
     super::host::close_lock_inc(-1);
-}
-pub fn reovim_trigger_winnewpre() {
-    trigger_winnewpre();
 }
 unsafe fn do_autocmd_winclosed(window: *mut c_void) {
     static RECURSIVE: SyncCell<bool> = SyncCell::new(false);
@@ -6620,7 +6621,7 @@ unsafe fn win_split_ins(
                     load::<i32>(current_frame, crate::value::window::FRAME_HEIGHT) - new_size;
                 if global {
                     if flags & super::SPLIT_BOTTOM != 0 {
-                        frame_add_hsep(current_frame);
+                        frame_add_edge(current_frame, false);
                     } else {
                         height -= 1;
                     }
@@ -6629,7 +6630,7 @@ unsafe fn win_split_ins(
                         height -= 1;
                     }
                     if flags & super::SPLIT_BOTTOM != 0 {
-                        frame_add_statusline(current_frame);
+                        frame_add_edge(current_frame, true);
                     }
                 }
                 frame_new_height(
