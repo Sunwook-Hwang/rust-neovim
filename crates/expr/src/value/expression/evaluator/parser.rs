@@ -1511,7 +1511,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             var_redir_stop(e);
             return 0;
         }
-        let before = *e.expression.called_emsg();
+        let before = reovim_base::editor_globals::called_emsg();
         *e.expression.did_emsg() = 0;
         let mut tv = Value {
             kind: STRING,
@@ -1533,7 +1533,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
                 c"=".as_ptr().cast()
             });
         lvalue::reovim_lvalue_clear(super::vars::retired::var_runtime_host::lvalue(), *var_host::redir_value());
-        if *e.expression.called_emsg() > before {
+        if reovim_base::editor_globals::called_emsg() > before {
             *var_host::redir_end() = ptr::null_mut();
             var_redir_stop(e);
             return 0;

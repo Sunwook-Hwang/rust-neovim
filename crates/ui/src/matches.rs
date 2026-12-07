@@ -76,10 +76,6 @@ pub(crate) fn offsets() -> [usize; 10] {
     ]
 }
 #[inline(always)]
-pub(crate) fn called_error() -> *const i32 {
-    retired::called_emsg.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn interrupted() -> *mut bool {
     retired::got_int.get().cast()
 }
@@ -316,7 +312,7 @@ pub unsafe fn next_search_hl(
     item: *mut Item,
 ) {
     unsafe {
-        let before = *called_error();
+        let before = reovim_base::editor_globals::called_emsg();
         let mut matched = 0;
         if (n < reovim_base::editor_globals::search_first_line() || n > *last_line())
             && item.is_null()
@@ -403,7 +399,10 @@ pub unsafe fn next_search_hl(
                 if copy {
                     (*item).regexp.prog = (*item).search.regexp.prog
                 }
-                if *called_error() > before || *interrupted() || timeout != 0 {
+                if reovim_base::editor_globals::called_emsg() > before
+                    || *interrupted()
+                    || timeout != 0
+                {
                     if s == global {
                         free_program((*s).regexp.prog);
                         crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(true)

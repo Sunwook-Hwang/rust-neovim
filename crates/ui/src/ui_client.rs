@@ -273,11 +273,7 @@ unsafe fn resize(args: ApiArray) {
             width,
             height,
         );
-        if *crate::startup::globals_retired::grid_line_buf_size
-            .get()
-            .cast::<usize>()
-            < width as usize
-        {
+        if reovim_base::editor_globals::grid_line_buf_size() < width as usize {
             reovim_base::allocation::ops::free(
                 (*crate::startup::globals_retired::grid_line_buf_char
                     .get()
@@ -290,25 +286,17 @@ unsafe fn resize(args: ApiArray) {
                     .cast::<*mut i32>())
                 .cast(),
             );
-            *crate::startup::globals_retired::grid_line_buf_size
-                .get()
-                .cast::<usize>() = width as usize;
+            reovim_base::editor_globals::set_grid_line_buf_size(width as usize);
             *crate::startup::globals_retired::grid_line_buf_char
                 .get()
                 .cast::<*mut u32>() = reovim_base::allocation::ops::malloc(
-                *crate::startup::globals_retired::grid_line_buf_size
-                    .get()
-                    .cast::<usize>()
-                    * core::mem::size_of::<u32>(),
+                reovim_base::editor_globals::grid_line_buf_size() * core::mem::size_of::<u32>(),
             )
             .cast();
             *crate::startup::globals_retired::grid_line_buf_attr
                 .get()
                 .cast::<*mut i32>() = reovim_base::allocation::ops::malloc(
-                *crate::startup::globals_retired::grid_line_buf_size
-                    .get()
-                    .cast::<usize>()
-                    * core::mem::size_of::<i32>(),
+                reovim_base::editor_globals::grid_line_buf_size() * core::mem::size_of::<i32>(),
             )
             .cast();
         }

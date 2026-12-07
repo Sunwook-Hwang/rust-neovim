@@ -1374,30 +1374,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_active_ptr() -> *c
 }
 
 /// # Safety
-/// Returns `&raw const globals_retired::VIsual_mode`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_visual_mode_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_mode_ptr() -> *const i32 {
-    crate::startup::globals_retired::VIsual_mode
-        .get()
-        .cast_const()
-        .cast()
-}
-
-/// # Safety
 /// Returns `&raw const globals_retired::p_sel`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_p_sel_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8 {
     crate::startup::globals_retired::p_sel
-        .get()
-        .cast_const()
-        .cast()
-}
-
-/// # Safety
-/// Returns `&raw const globals_retired::called_emsg`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_called_emsg_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_called_emsg_ptr() -> *const i32 {
-    crate::startup::globals_retired::called_emsg
         .get()
         .cast_const()
         .cast()

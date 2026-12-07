@@ -821,11 +821,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         || *rh_hf::lazy_redraw() != 0)
                         && *crate::input::state::state_hf::mode() & 8 == 0
                         && advance
-                        && *(crate::startup::globals_retired::must_redraw
-                            .get()
-                            .cast_const()
-                            .cast::<i32>())
-                            != 0
+                        && reovim_base::editor_globals::must_redraw() != 0
                         && !*crate::input::state::state_hf::wait_return()
                     {
                         crate::input::edit::redraw::screen();

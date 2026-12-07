@@ -1212,18 +1212,10 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_visual_active_ptr;
     let _: unsafe extern "C-unwind" fn() -> *const bool =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_visual_active_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const i32 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_visual_mode_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_visual_mode_ptr;
     let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_regex_p_sel_ptr;
     let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_p_sel_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const i32 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_called_emsg_ptr;
-    let _: unsafe extern "C-unwind" fn() -> *const i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_called_emsg_ptr;
     let _: unsafe extern "C-unwind" fn() -> bool =
         reovim_text::upcalls::reovim_upcall_l3_regex_arabic_shaping;
     let _: unsafe extern "C-unwind" fn() -> bool =

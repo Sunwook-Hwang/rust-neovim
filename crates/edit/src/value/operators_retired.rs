@@ -694,9 +694,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_save_visual_for_gv() {
                 .get()
                 .cast::<*mut c_void>(),
             BUF_VISUAL_MODE,
-        ) = *crate::startup::globals_retired::VIsual_mode
-            .get()
-            .cast::<i32>();
+        ) = reovim_base::editor_globals::visual_mode();
         restore_visual_mode();
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::startup::globals_retired::curbuf
@@ -715,9 +713,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_save_visual_for_gv() {
                 .get()
                 .cast::<*mut c_void>(),
             BUF_VISUAL_MODE_EVAL,
-        ) = *crate::startup::globals_retired::VIsual_mode
-            .get()
-            .cast::<i32>();
+        ) = reovim_base::editor_globals::visual_mode();
     }
 }
 
@@ -1626,12 +1622,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn win_curswant() -> usize {
         WIN_CURSWANT
-    }
-    #[inline(always)]
-    pub(crate) fn visual_mode() -> *mut i32 {
-        crate::startup::globals_retired::VIsual_mode
-            .get()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn selection() -> *const *const u8 {

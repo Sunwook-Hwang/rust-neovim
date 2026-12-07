@@ -9,14 +9,8 @@ pub(super) use crate::upcalls_l6_ui::{
 use core::mem::transmute;
 
 #[inline]
-pub(super) unsafe fn grid_line_buf_size() -> usize {
-    // SAFETY: `grid_line_buf_size` is a process-global `usize` maintained on the main thread.
-    unsafe {
-        *globals_retired::grid_line_buf_size
-            .get()
-            .cast_const()
-            .cast::<usize>()
-    }
+pub(super) fn grid_line_buf_size() -> usize {
+    reovim_base::editor_globals::grid_line_buf_size()
 }
 
 #[inline]

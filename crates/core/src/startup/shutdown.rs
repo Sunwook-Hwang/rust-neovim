@@ -290,9 +290,7 @@ pub(crate) unsafe fn reovim_free_all_mem() {
                 .get()
                 .cast::<*mut c_void>())
             .cast(),
-            *crate::startup::globals_retired::tab_page_click_defs_size
-                .get()
-                .cast::<usize>(),
+            reovim_base::editor_globals::tab_page_click_defs_size(),
         );
         (allocation.free)(
             *crate::startup::globals_retired::tab_page_click_defs

@@ -32,10 +32,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn must_redraw(&self) -> *mut i32 {
-        crate::startup::globals_retired::must_redraw.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn ruler(&self) -> *const i32 {
         crate::startup::globals_retired::p_ru
             .get()
@@ -125,22 +121,9 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn tab_click_count(&self) -> *mut usize {
-        crate::startup::globals_retired::tab_page_click_defs_size
-            .get()
-            .cast()
-    }
-    #[inline(always)]
     pub fn redrawing_disabled(&self) -> *mut i32 {
         crate::startup::globals_retired::RedrawingDisabled
             .get()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn visual_mode(&self) -> *const i32 {
-        crate::startup::globals_retired::VIsual_mode
-            .get()
-            .cast_const()
             .cast()
     }
     #[inline(always)]
@@ -180,7 +163,7 @@ unsafe fn first(_h: &Screen) -> *mut c_void {
         *crate::value::window::host::first_win()
     }
 }
-unsafe fn schedule(h: &Screen, window: *mut c_void, kind: i32) {
+unsafe fn schedule(_h: &Screen, window: *mut c_void, kind: i32) {
     unsafe {
         debug_assert!(!window.is_null() || *EXITING);
         if !*EXITING
@@ -195,14 +178,18 @@ unsafe fn schedule(h: &Screen, window: *mut c_void, kind: i32) {
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .field(reovim_state::typed_refs::win::LINES_VALID) = 0;
             }
-            *h.must_redraw() = (*h.must_redraw()).max(kind);
+            reovim_base::editor_globals::set_must_redraw(
+                reovim_base::editor_globals::must_redraw().max(kind),
+            );
         }
     }
 }
-unsafe fn must_redraw(h: &Screen, kind: i32) {
+unsafe fn must_redraw(_h: &Screen, kind: i32) {
     unsafe {
         if !*FORBIDDEN {
-            *h.must_redraw() = (*h.must_redraw()).max(kind);
+            reovim_base::editor_globals::set_must_redraw(
+                reovim_base::editor_globals::must_redraw().max(kind),
+            );
         }
     }
 }
@@ -1207,16 +1194,18 @@ unsafe fn allocate_default_grid(h: &Screen) -> bool {
             true,
             true,
         );
+        let mut tab_count = reovim_base::editor_globals::tab_page_click_defs_size();
         crate::statusline::reovim_stl_clear_click_defs(
             (*h.tab_click_definitions()).cast(),
-            *h.tab_click_count(),
+            tab_count,
         );
         *h.tab_click_definitions() = crate::statusline::reovim_stl_alloc_click_defs(
             (*h.tab_click_definitions()).cast(),
             *h.columns(),
-            h.tab_click_count(),
+            &mut tab_count,
         )
         .cast();
+        reovim_base::editor_globals::set_tab_page_click_defs_size(tab_count);
         (*grid).comp_height = *h.rows();
         (*grid).comp_width = *h.columns();
         (*grid).handle = 1;
@@ -1264,8 +1253,8 @@ unsafe fn clear_screen(h: &Screen) {
                 .read(reovim_state::typed_refs::win::NEXT)
                 .cast();
         }
-        if *h.must_redraw() == 50 {
-            *h.must_redraw() = 40;
+        if reovim_base::editor_globals::must_redraw() == 50 {
+            reovim_base::editor_globals::set_must_redraw(40);
         }
         crate::completion::reovim_compute_cmdrow();
         *h.message_row() = *COMMAND_ROW;
@@ -1359,8 +1348,8 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     if *RESIZING_AUTOCMD || (*h.default_grid()).chars.is_null() { return 0; }
     if *NEED_DIFF_REDRAW { crate::upcalls_l4_display::reovim_upcall_l4d_diff_redraw(true); }
     if !reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || reovim_base::editor_globals::updating_screen() || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return 0; }
-    let mut kind = *h.must_redraw();
-    *h.must_redraw() = 0; reovim_base::editor_globals::set_updating_screen(true);
+    let mut kind = reovim_base::editor_globals::must_redraw();
+    reovim_base::editor_globals::set_must_redraw(0); reovim_base::editor_globals::set_updating_screen(true);
     *DISPLAY_TICK = (*DISPLAY_TICK).wrapping_add(1);
     if crate::grid::controller::abi::reovim_grid_schar_cache_clear_if_full() { kind = kind.max(50); }
     if *MESSAGE_DID_SCROLL { *MESSAGE_DID_SCROLL = false; reovim_base::editor_globals::set_msg_scrolled_at_flush(0); }
@@ -1404,7 +1393,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     if kind == 50 {
         clear_screen(h); crate::completion::reovim_cmdline_screen_cleared();
         if *crate::ui::ui_hf::extensions().add(4) { retired::ui_call_msg_clear(); }
-        kind = 40; *h.must_redraw() = 0;
+        kind = 40; reovim_base::editor_globals::set_must_redraw(0);
     } else if !(*h.default_grid()).valid { crate::grid::controller::abi::reovim_grid_grid_invalidate(h.default_grid()); (*h.default_grid()).valid = true; }
     if kind == 40 && reovim_base::editor_globals::clear_cmdline() && !*crate::ui::ui_hf::extensions().add(4) {
         crate::grid::controller::abi::reovim_grid_grid_clear((h.default_view().cast_mut()).cast(), *h.rows() - *COMMAND_HEIGHT as i32, *h.rows(), 0, *h.columns(), 0);
@@ -1507,7 +1496,7 @@ screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
         || i8::from(empty) != load::<i8>(win, WIN_STATUS_EMPTY)
         || reovim_base::editor_globals::reg_recording() != reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STL_RECORDING)
         || state != reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STL_STATE)
-        || (*crate::value::window::host::visual_active() && (*h.visual_mode() != reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STL_VISUAL_MODE)
+        || (*crate::value::window::host::visual_active() && (reovim_base::editor_globals::visual_mode() != reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STL_VISUAL_MODE)
             || *VISUAL_POSITION != load::<CursorPosition>(win, WIN_STATUS_VISUAL_POSITION))) {
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::STATUS_HEIGHT) != 0 || crate::value::window::reovim_global_stl_height() != 0 {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::REDR_STATUS) = true;
@@ -1525,7 +1514,7 @@ screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::STL_RECORDING) = reovim_base::editor_globals::reg_recording();
     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::STL_STATE) = state;
     if *crate::value::window::host::visual_active() {
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::STL_VISUAL_MODE) = *h.visual_mode();
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::STL_VISUAL_MODE) = reovim_base::editor_globals::visual_mode();
         *field::<CursorPosition>(*crate::value::window::host::current_win(), WIN_STATUS_VISUAL_POSITION) = *VISUAL_POSITION;
     }
 });
@@ -1588,7 +1577,7 @@ screen_export!(reovim_showmode, () -> i32, h, {
                 }
                 if (*h.state() & 0x10) != 0 && *PASTE != 0 { translated_mode_text(h, c" (paste)"); }
                 if *crate::value::window::host::visual_active() {
-                    let selection = i32::from(*VISUAL_SELECT) * 4 + i32::from(*h.visual_mode() == 22) * 2 + i32::from(*h.visual_mode() == b'V' as i32);
+                    let selection = i32::from(*VISUAL_SELECT) * 4 + i32::from(reovim_base::editor_globals::visual_mode() == 22) * 2 + i32::from(reovim_base::editor_globals::visual_mode() == b'V' as i32);
                     let text = match selection { 0 => c" VISUAL", 1 => c" VISUAL LINE", 2 => c" VISUAL BLOCK", 4 => c" SELECT", 5 => c" SELECT LINE", _ => c" SELECT BLOCK" };
                     translated_mode_text(h, text);
                 }
@@ -2080,7 +2069,9 @@ pub unsafe extern "C" fn reovim_win_update_visual(
                     crate::value::window::host::win_cursor(),
                 );
                 let old_visual_line = load::<i32>(win, offsets[2]);
-                if *h.visual_mode() != load::<u8>(win, offsets[0]) as i32 || redraw_type == 25 {
+                if reovim_base::editor_globals::visual_mode() != load::<u8>(win, offsets[0]) as i32
+                    || redraw_type == 25
+                {
                     from = current_line
                         .min((*visual).line)
                         .min(old_cursor)
@@ -2110,7 +2101,7 @@ pub unsafe extern "C" fn reovim_win_update_visual(
                         from = from.min((*visual).line);
                     }
                 }
-                if *h.visual_mode() == 22 {
+                if reovim_base::editor_globals::visual_mode() == 22 {
                     let mut first_column = 0;
                     let mut last_column = 0;
                     let saved_flags = load::<u32>(
@@ -2283,7 +2274,7 @@ pub unsafe extern "C" fn reovim_win_update_visual(
                 )
                 .read(reovim_state::typed_refs::win::BUFFER)
         {
-            *field::<u8>(win, offsets[0]) = *h.visual_mode() as u8;
+            *field::<u8>(win, offsets[0]) = reovim_base::editor_globals::visual_mode() as u8;
             *field::<i32>(win, offsets[1]) = *field::<i32>(
                 *crate::value::window::host::current_win(),
                 crate::value::window::host::win_cursor(),
@@ -3388,7 +3379,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                 )
                 .field(reovim_state::typed_refs::win::VALID) &= !128;
                 h.update_topline(*crate::value::window::host::current_win());
-                if *h.must_redraw() != 0 {
+                if reovim_base::editor_globals::must_redraw() != 0 {
                     let modified = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::value::window::host::current_buf(),
                     )
@@ -3402,7 +3393,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                         1,
                     );
                     reovim_win_update(*crate::value::window::host::current_win());
-                    *h.must_redraw() = 0;
+                    reovim_base::editor_globals::set_must_redraw(0);
                     *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::value::window::host::current_buf(),
                     )

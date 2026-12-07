@@ -659,7 +659,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
     // SAFETY: Caller guarantees `args`, `result`, and global error state are valid.
     unsafe {
         let saved = *retired::trylevel();
-        let before = *retired::called_emsg();
+        let before = reovim_base::editor_globals::called_emsg();
         if retired::tv_check_for_string_or_number_arg(args, 0) == 0
             || retired::tv_check_for_opt_string_or_list_arg(args, 1) == 0
             || ((*args.add(1)).kind != UNKNOWN
@@ -681,7 +681,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         let mut wrong = 0;
         let mut allocated = ptr::null_mut();
         'check: {
-            if (*retired::called_emsg()) == before {
+            if reovim_base::editor_globals::called_emsg() == before {
                 let mut array = core::mem::MaybeUninit::<GArray>::uninit();
                 let a = array.as_mut_ptr();
                 reovim_testing_prepare(a);
@@ -750,7 +750,8 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         break 'check;
                     }
                     if (*args.add(3)).data.number >= 0
-                        && (*args.add(3)).data.number != (*retired::emsg_assert_fails_lnum())
+                        && (*args.add(3)).data.number
+                            != reovim_base::editor_globals::emsg_assert_fails_lnum()
                     {
                         found = true;
                         index = 3;
@@ -783,7 +784,8 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                     };
                     if index == 3 {
                         actual_value.kind = NUMBER;
-                        actual_value.data.number = *retired::emsg_assert_fails_lnum();
+                        actual_value.data.number =
+                            reovim_base::editor_globals::emsg_assert_fails_lnum();
                     } else if index == 4 {
                         actual_value.data.string = *retired::emsg_assert_fails_context();
                     }

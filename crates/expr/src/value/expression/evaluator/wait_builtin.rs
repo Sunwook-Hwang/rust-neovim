@@ -15,7 +15,6 @@ const CLOSING: *const bool = main_loop
     .cast();
 const WATCHER_SIZE: usize = 192;
 const WATCHER_EVENTS: usize = 176;
-const CALLED_EMSG: *const i32 = called_emsg.get().cast_const().cast();
 const GOT_INT: *mut bool = got_int.get().cast();
 /// # Safety
 /// Watcher uses Native allocation and may outlive this call until its close callback runs.
@@ -76,7 +75,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
         };
         let mut value = argv;
         let mut error = false;
-        let before_errors = *CALLED_EMSG;
+        let before_errors = reovim_base::editor_globals::called_emsg();
         funcs_retired::native::ui_flush();
         let mut remaining = i64::from(timeout);
         let mut before = if remaining > 0 {
@@ -87,7 +86,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
         loop {
             if reovim_eval_expr_typval(&expression, false, &mut argv, 0, &mut value) != 1
                 || crate::value::reovim_tv_get_number_chk(&value, &mut error) != 0
-                || *CALLED_EMSG > before_errors
+                || reovim_base::editor_globals::called_emsg() > before_errors
                 || error
                 || *GOT_INT
             {
@@ -110,7 +109,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
                 }
             }
         }
-        if *CALLED_EMSG > before_errors || error {
+        if reovim_base::editor_globals::called_emsg() > before_errors || error {
             (*result).data.number = -3;
         } else if *GOT_INT {
             *GOT_INT = false;

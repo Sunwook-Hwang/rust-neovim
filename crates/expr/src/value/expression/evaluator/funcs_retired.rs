@@ -113,7 +113,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::IObuff;
     pub(crate) use crate::startup::globals_retired::NameBuff;
     pub(crate) use crate::startup::globals_retired::Rows;
-    pub(crate) use crate::startup::globals_retired::called_emsg;
     pub(crate) use crate::startup::globals_retired::capture_ga;
     pub(crate) use crate::startup::globals_retired::cmdline_row;
     pub(crate) use crate::startup::globals_retired::cmdline_star;

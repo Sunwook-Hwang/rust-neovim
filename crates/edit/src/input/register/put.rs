@@ -320,7 +320,7 @@ pub unsafe extern "C" fn reovim_do_put(
         if name == 46 && reg.is_null() {
             let command = dot_put_command(
                 *crate::input::buffer::buffer_hf::visual_active(),
-                *crate::input::state::state_hf::visual_mode(),
+                reovim_base::editor_globals::visual_mode(),
                 flags,
                 direction,
             );

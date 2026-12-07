@@ -47,13 +47,8 @@ pub(super) fn io_buff() -> *mut u8 {
     crate::startup::globals_retired::IObuff.get().cast()
 }
 
-pub(super) unsafe fn bump_query_count() {
-    unsafe {
-        let p = crate::startup::globals_retired::tslua_query_parse_count
-            .get()
-            .cast::<u64>();
-        *p = (*p).wrapping_add(1);
-    }
+pub(super) fn bump_query_count() {
+    reovim_base::editor_globals::inc_tslua_query_parse_count();
 }
 
 pub(super) fn metas() -> &'static [runtime::Meta] {

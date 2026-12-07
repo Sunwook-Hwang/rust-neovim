@@ -142,7 +142,7 @@ unsafe fn selection_size() {
         let lines = bottom - top + 1;
         let out =
             core::slice::from_raw_parts_mut(crate::value::normal_mode::host::showcmd(), CAPACITY);
-        let spec = if *crate::value::normal_mode::host::visual_mode() == CTRL_V {
+        let spec = if reovim_base::editor_globals::visual_mode() == CTRL_V {
             let saved = crate::value::normal_mode::host::showbreak()
                 .replace(crate::value::normal_mode::host::empty_option());
             let local =
@@ -161,7 +161,7 @@ unsafe fn selection_size() {
                 lines,
                 cols: i64::from(right) - i64::from(left) + 1,
             }
-        } else if *crate::value::normal_mode::host::visual_mode() == i32::from(b'V')
+        } else if reovim_base::editor_globals::visual_mode() == i32::from(b'V')
             || (*crate::value::normal_mode::host::visual()).line != (*cursor()).line
         {
             VisualShowcmd::Lines(lines)

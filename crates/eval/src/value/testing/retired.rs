@@ -50,10 +50,6 @@ pub(super) fn trylevel() -> *mut i32 {
     crate::startup::globals_retired::trylevel.get().cast()
 }
 #[inline]
-pub(super) fn called_emsg() -> *mut i32 {
-    crate::startup::globals_retired::called_emsg.get().cast()
-}
-#[inline]
 pub(super) fn in_assert_fails() -> *mut bool {
     crate::startup::globals_retired::in_assert_fails
         .get()
@@ -93,12 +89,6 @@ pub(super) fn Rows() -> *mut i32 {
 #[inline]
 pub(super) fn emsg_assert_fails_msg() -> *mut *mut u8 {
     crate::startup::globals_retired::emsg_assert_fails_msg
-        .get()
-        .cast()
-}
-#[inline]
-pub(super) fn emsg_assert_fails_lnum() -> *mut c_long {
-    crate::startup::globals_retired::emsg_assert_fails_lnum
         .get()
         .cast()
 }

@@ -208,13 +208,8 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub unsafe fn inc_allocated() {
-        // SAFETY: main-thread Neovim global `arena_alloc_count`.
-        unsafe {
-            *crate::startup::globals_retired::arena_alloc_count
-                .get()
-                .cast::<usize>() += 1;
-        }
+    pub fn inc_allocated() {
+        crate::editor_globals::inc_arena_alloc_count();
     }
 }
 

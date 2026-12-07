@@ -47,11 +47,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
             && !crate::input::complete::host::popup_visible()
         {
             if syntax(*crate::input::buffer::buffer_hf::current_window())
-                && *(crate::startup::globals_retired::must_redraw
-                    .get()
-                    .cast_const()
-                    .cast::<i32>())
-                    != 0
+                && reovim_base::editor_globals::must_redraw() != 0
             {
                 screen();
             }
@@ -124,12 +120,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
         );
         clear_popup();
         cursor_info(false);
-        if *(crate::startup::globals_retired::must_redraw
-            .get()
-            .cast_const()
-            .cast::<i32>())
-            != 0
-        {
+        if reovim_base::editor_globals::must_redraw() != 0 {
             screen();
         } else {
             status();

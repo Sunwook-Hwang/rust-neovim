@@ -145,20 +145,6 @@ pub mod vim_hf {
             .cast::<Stats>())
     }
     #[inline(always)]
-    pub(crate) fn arena_alloc_count() -> *const usize {
-        (crate::startup::globals_retired::arena_alloc_count
-            .get()
-            .cast_const()
-            .cast::<usize>())
-    }
-    #[inline(always)]
-    pub(crate) fn query_parse_count() -> *const u64 {
-        (crate::startup::globals_retired::tslua_query_parse_count
-            .get()
-            .cast_const()
-            .cast::<u64>())
-    }
-    #[inline(always)]
     pub(crate) fn internal_call_mask() -> u64 {
         (1 << 63)
     }
@@ -755,12 +741,12 @@ unsafe fn stats(arena: *mut Arena) -> Dict {
         put(
             &mut out,
             c"arena_alloc_count",
-            integer(*vim_hf::arena_alloc_count() as i64),
+            integer(reovim_base::editor_globals::arena_alloc_count() as i64),
         );
         put(
             &mut out,
             c"ts_query_parse_count",
-            integer(*vim_hf::query_parse_count() as i64),
+            integer(reovim_base::editor_globals::tslua_query_parse_count() as i64),
         );
         out
     }
@@ -1571,7 +1557,7 @@ use ui_call_screenshot as screenshot;
 unsafe fn invalidate_glyphs() {
     unsafe {
         crate::grid::controller::abi::reovim_grid_schar_cache_clear();
-        *(*vim_hf::screen()).must_redraw() = CLEAR_REDRAW;
+        reovim_base::editor_globals::set_must_redraw(CLEAR_REDRAW);
     }
 }
 unsafe fn unpack(text: String, arena: *mut Arena, err: *mut Error) -> Object {

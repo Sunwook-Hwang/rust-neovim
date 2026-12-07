@@ -2913,7 +2913,7 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
         if error_not_now() {
             return true;
         }
-        *host::called_error() += 1;
+        reovim_base::editor_globals::add_called_emsg(1);
         let severe = reovim_base::editor_globals::emsg_severe() != 0;
         reovim_base::editor_globals::set_emsg_severe(0);
         if *host::error_off() == 0
@@ -2934,7 +2934,9 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
             }
             if *host::assert_fails() && (*host::assert_message()).is_null() {
                 *host::assert_message() = crate::allocation::reovim_xstrdup(text);
-                *host::assert_line() = i64::from((*source_frame()).line);
+                reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(
+                    (*source_frame()).line,
+                ));
                 reovim_base::allocation::ops::free((*host::assert_context()).cast());
                 let name = (*source_frame()).name;
                 *host::assert_context() = crate::allocation::reovim_xstrdup(if name.is_null() {

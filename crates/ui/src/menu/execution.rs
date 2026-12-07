@@ -140,9 +140,7 @@ pub unsafe fn reovim_execute_menu(
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2
                 {
-                    *crate::startup::globals_retired::VIsual_mode
-                        .get()
-                        .cast::<i32>() = load(visual.cast(), 24);
+                    reovim_base::editor_globals::set_visual_mode(load(visual.cast(), 24));
                     end = load::<Position>(visual.cast(), 12);
                     store(
                         curwin,
@@ -155,9 +153,7 @@ pub unsafe fn reovim_execute_menu(
                         load::<i32>(visual.cast(), 28),
                     );
                 } else {
-                    *crate::startup::globals_retired::VIsual_mode
-                        .get()
-                        .cast::<i32>() = i32::from(b'V');
+                    reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
                     store(curwin, retired::EXECUTION_OFFSETS[4], line1);
                     store(curwin, retired::EXECUTION_OFFSETS[4] + 4, 1i32);
                     end = Position {

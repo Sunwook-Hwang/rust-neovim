@@ -490,7 +490,7 @@ unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -
         // If adjusted cursor position previously, unadjust it.
         if *(*retired::p_sel()) == b'e'
             && (*retired::VIsual_active())
-            && (*retired::VIsual_mode()) == i32::from(b'v')
+            && reovim_base::editor_globals::visual_mode() == i32::from(b'v')
             && reovim_base::editor_globals::visual_select_exclu_adj() != 0
         {
             retired::reovim_textobject_native_unadjust_for_sel();
@@ -806,8 +806,8 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
             if *(*retired::p_sel()) == b'e' && inclusive && !lt(*cursor(), *retired::VIsual()) {
                 retired::inc_cursor();
             }
-            if (*retired::VIsual_mode()) == i32::from(b'V') {
-                (*retired::VIsual_mode()) = i32::from(b'v');
+            if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
+                reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
                 (*retired::redraw_cmdline()) = true; // show mode later
             }
         } else {
@@ -977,7 +977,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                     (*cursor()).col += 1;
                 }
                 (*retired::VIsual()) = start_pos;
-                (*retired::VIsual_mode()) = i32::from(b'v');
+                reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
                 (*retired::redraw_cmdline()) = true; // show mode later
                 retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
             } else {
@@ -1152,7 +1152,7 @@ unsafe fn current_block(
                 retired::inc(cursor()); // include the line break
             }
             (*retired::VIsual()) = start_pos;
-            (*retired::VIsual_mode()) = i32::from(b'v');
+            reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
             retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
             retired::reovim_textobject_native_showmode();
         } else {
@@ -1418,7 +1418,7 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
                         retired::inc_cursor();
                     }
                     (*retired::VIsual()) = start_pos;
-                    (*retired::VIsual_mode()) = i32::from(b'v');
+                    reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
                     retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
                     retired::reovim_textobject_native_showmode();
                 } else {
@@ -1588,7 +1588,9 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
             if *retired::VIsual_active() {
                 // Problem: when doing "Vipipip" crossing two paragraphs is not handled
                 // right.  Check for a second line of white space.
-                if (*retired::VIsual_mode()) == i32::from(b'V') && start_lnum == (*cursor()).line {
+                if reovim_base::editor_globals::visual_mode() == i32::from(b'V')
+                    && start_lnum == (*cursor()).line
+                {
                     extend = true;
                     continue;
                 }
@@ -1596,7 +1598,7 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
                     (*retired::VIsual()).line = start_lnum;
                     (*retired::VIsual()).col = 0;
                 }
-                (*retired::VIsual_mode()) = i32::from(b'V');
+                reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
                 retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
                 retired::reovim_textobject_native_showmode();
             } else {
@@ -1914,8 +1916,8 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
                 }
                 (*cursor()).col = col_start;
             }
-            if (*retired::VIsual_mode()) == i32::from(b'V') {
-                (*retired::VIsual_mode()) = i32::from(b'v');
+            if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
+                reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
                 (*retired::redraw_cmdline()) = true; // show mode later
             }
         } else {

@@ -936,8 +936,8 @@ export!(reovim_draw_tabline, () -> (), {
     *status_hf::redraw_tabline() = false;
     if crate::ui::reovim_ui_has(2) { reovim_ui_ext_tabline_update(); return; }
     if crate::value::window::reovim_tabline_height() < 1 { return; }
-    debug_assert!(*s.tab_click_count() >= *s.columns() as usize);
-    reovim_stl_clear_click_defs((*s.tab_click_definitions()).cast(), *s.tab_click_count());
+    debug_assert!(reovim_base::editor_globals::tab_page_click_defs_size() >= *s.columns() as usize);
+    reovim_stl_clear_click_defs((*s.tab_click_definitions()).cast(), reovim_base::editor_globals::tab_page_click_defs_size());
     if **status_hf::tabline() != 0 {
         reovim_win_redr_custom(ptr::null_mut(), false, false, false);
     } else {

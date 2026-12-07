@@ -188,7 +188,7 @@ pub(super) unsafe fn kernel_special(
                 != 0
                 || ((line.from_column >= 0 || previous_start >= 0)
                     && line.to_column > line.virtual_column
-                    && *screen.visual_mode() != 22
+                    && reovim_base::editor_globals::visual_mode() != 22
                     && line.column < width
                     && !(no_invert
                         && line.line
@@ -289,7 +289,8 @@ pub(super) unsafe fn kernel_special(
             .get()
             .cast_const()
             .cast::<bool>()
-            && (*screen.visual_mode() == 22 || *screen.visual_mode() == b'v' as i32)
+            && (reovim_base::editor_globals::visual_mode() == 22
+                || reovim_base::editor_globals::visual_mode() == b'v' as i32)
             && crate::foundations::state_retired::entry_virtual_active(w)
             && line.to_column != i32::MAX
             && line.virtual_column < line.to_column

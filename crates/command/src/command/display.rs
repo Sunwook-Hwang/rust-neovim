@@ -57,12 +57,6 @@ pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn must_redraw() -> *mut i32 {
-    crate::startup::globals_retired::must_redraw
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn redraw_command() -> *mut bool {
     crate::startup::globals_retired::redraw_cmdline
         .get()
@@ -219,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
 pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg) {
     unsafe {
         if *(*e).arg == 0 {
-            *self::must_redraw() = id(2);
+            reovim_base::editor_globals::set_must_redraw(id(2));
             reovim_ex_redraw(e);
         } else {
             crate::message::emsg(c"E359: Screen mode setting not supported".as_ptr().cast());

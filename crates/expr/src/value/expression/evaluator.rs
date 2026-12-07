@@ -126,7 +126,7 @@ evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mu
     // SAFETY: recursive kernels advance the borrowed source; errors retain original command boundaries.
     unsafe {
         let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
-        let called = *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>();
+        let called = reovim_base::editor_globals::called_emsg();
         let mut p = whitespace(arg);
         let result = eval1(e, &mut p, ret, context);
         let trailing = result != 0 && !eval_host::ends_command(i32::from(*p));
@@ -136,7 +136,7 @@ evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mu
             }
             if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
                 && *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == before
-                && *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>() == called
+                && reovim_base::editor_globals::called_emsg()== called
             {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     if trailing { eval_host::trailing_arg() } else { eval_host::invexpr() },
@@ -900,7 +900,7 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
     unsafe {
         let start = *arg;
         let before = *crate::startup::globals_retired::did_emsg.get().cast::<i32>();
-        let called = *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>();
+        let called = reovim_base::editor_globals::called_emsg();
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(
             e,
@@ -912,7 +912,7 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
         if result == 0
             && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
             && *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == before
-            && *crate::startup::globals_retired::called_emsg.get().cast_const().cast::<i32>() == called
+            && reovim_base::editor_globals::called_emsg()== called
         {
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invexpr(), start);
         }

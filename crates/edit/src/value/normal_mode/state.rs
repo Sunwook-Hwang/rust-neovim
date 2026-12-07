@@ -418,10 +418,7 @@ unsafe fn normal_redraw_mode_message(_s: *mut NormalState) {
         if *crate::value::normal_mode::host::restart_edit() != 0 {
             *crate::value::normal_mode::host::state() = 0x10;
         }
-        if *crate::startup::globals_retired::must_redraw
-            .get()
-            .cast::<i32>()
-            != 0
+        if reovim_base::editor_globals::must_redraw() != 0
             && !(*crate::message::host::kept()).is_null()
             && !reovim_base::editor_globals::emsg_on_display()
         {
@@ -460,11 +457,7 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
     unsafe {
         update_normal_cursor();
         crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
-        if *crate::startup::globals_retired::must_redraw
-            .get()
-            .cast::<i32>()
-            != 0
-        {
+        if reovim_base::editor_globals::must_redraw() != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         } else {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();

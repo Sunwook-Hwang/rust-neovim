@@ -83,7 +83,7 @@ export!(reovim_state_enter,(state:*mut VimState)->(),h,{
                     flush();
                     break EVENT_KEY;
                 }
-                if *state_hf::redraw() != 0 && !*state_hf::wait_return() && *state_hf::mode() & 0x08 == 0 {
+                if reovim_base::editor_globals::must_redraw() != 0 && !*state_hf::wait_return() && *state_hf::mode() & 0x08 == 0 {
                     update_screen();
                     set_cursor();
                 }
@@ -112,7 +112,7 @@ export!(reovim_virtual_active,(window:*mut c_void)->bool,h,{
     if *state_hf::virtual_operation() != -1 { return *state_hf::virtual_operation() != 0; }
     if *state_hf::mode() & 0x80 != 0 { return true; }
     let flags = virtual_flags(window);
-    flags == VIRTUAL_ALL || (flags & VIRTUAL_BLOCK != 0 && *state_hf::visual_active() && *state_hf::visual_mode()==22)
+    flags == VIRTUAL_ALL || (flags & VIRTUAL_BLOCK != 0 && *state_hf::visual_active() && reovim_base::editor_globals::visual_mode()==22)
         || (flags & VIRTUAL_INSERT != 0 && *state_hf::mode() & 0x10 != 0)
 });
 export!(reovim_get_real_state,()->i32,h,{
@@ -170,9 +170,9 @@ unsafe fn mode_string(buffer: *mut u8) {
             push(b't');
         } else if *state_hf::visual_active() {
             if *state_hf::visual_select() {
-                push((*state_hf::visual_mode() + 115 - 118) as u8);
+                push((reovim_base::editor_globals::visual_mode() + 115 - 118) as u8);
             } else {
-                push(*state_hf::visual_mode() as u8);
+                push(reovim_base::editor_globals::visual_mode() as u8);
                 if reovim_base::editor_globals::restart_visual_select() != 0 {
                     push(b's');
                 }

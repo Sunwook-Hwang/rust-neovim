@@ -369,11 +369,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
                 .cast::<Terminal>(),
         );
         show_cursor_info_later(false);
-        if *crate::startup::globals_retired::must_redraw
-            .get()
-            .cast::<i32>()
-            != 0
-        {
+        if reovim_base::editor_globals::must_redraw() != 0 {
             update_screen();
         } else {
             redraw_statuslines();

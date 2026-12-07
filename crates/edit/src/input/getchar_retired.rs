@@ -511,13 +511,6 @@ pub mod buffer_hf {
         unsafe { &raw mut (*on_key_buf.get()).items }
     }
     #[inline(always)]
-    pub(crate) fn called_error() -> *const i32 {
-        crate::startup::globals_retired::called_emsg
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn message_position() -> [*const i32; 2] {
         [
             (crate::startup::globals_retired::msg_row.get().cast::<i32>()).cast_const(),

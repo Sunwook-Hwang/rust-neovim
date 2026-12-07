@@ -1746,10 +1746,6 @@ pub(crate) mod host_retired {
         VISUAL_MODE_ORIG.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_mode() -> *mut i32 {
-        globals::VIsual_mode.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn current_buf() -> *mut *mut c_void {
         globals::curbuf.get().cast()
     }

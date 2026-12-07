@@ -240,9 +240,7 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void;
     pub fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool;
-    pub fn reovim_upcall_l3_regex_visual_mode_ptr() -> *const i32;
     pub fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8;
-    pub fn reovim_upcall_l3_regex_called_emsg_ptr() -> *const i32;
     pub fn reovim_upcall_l3_regex_arabic_shaping() -> bool;
     pub fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
     pub fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;

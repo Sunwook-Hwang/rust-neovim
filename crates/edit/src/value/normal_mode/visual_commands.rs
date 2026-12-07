@@ -28,10 +28,10 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
         }
         *crate::value::normal_mode::host::visual_select() = (*cap).argument != 0;
         if *crate::value::normal_mode::host::visual_active() {
-            if *crate::value::normal_mode::host::visual_mode() == mode {
+            if reovim_base::editor_globals::visual_mode() == mode {
                 end_visual_mode();
             } else {
-                *crate::value::normal_mode::host::visual_mode() = mode;
+                reovim_base::editor_globals::set_visual_mode(mode);
                 crate::value::normal_mode::retired::callbacks::show_mode();
                 crate::value::normal_mode::retired::may_trigger_modechanged();
             }
@@ -65,11 +65,12 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
                     .wrapping_add(lines.wrapping_mul(count).wrapping_sub(1));
                 crate::value::normal_mode::retired::callbacks::check_cursor_cb();
             }
-            *crate::value::normal_mode::host::visual_mode() =
-                reovim_base::editor_globals::resel_visual_mode();
+            reovim_base::editor_globals::set_visual_mode(
+                reovim_base::editor_globals::resel_visual_mode(),
+            );
             let want = field::<i32>(*crate::value::normal_mode::host::current_win(), 148_usize);
             let col = reovim_base::editor_globals::resel_visual_vcol();
-            if *crate::value::normal_mode::host::visual_mode() == i32::from(b'v') {
+            if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
                 if lines <= 1 {
                     viewport::reovim_update_curswant_force();
                     *want = (*want)
@@ -85,7 +86,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             if col == MAXCOL {
                 *want = MAXCOL;
                 crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
-            } else if *crate::value::normal_mode::host::visual_mode() == CTRL_V {
+            } else if reovim_base::editor_globals::visual_mode() == CTRL_V {
                 let line = (*cursor()).line;
                 (*cursor()).line = (*crate::value::normal_mode::host::visual()).line;
                 viewport::reovim_update_curswant_force();
@@ -106,7 +107,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
                 may_start_select(i32::from(b'c'));
             }
             n_start_visual_mode(mode);
-            if *crate::value::normal_mode::host::visual_mode() != i32::from(b'V')
+            if reovim_base::editor_globals::visual_mode() != i32::from(b'V')
                 && **crate::value::normal_mode::host::selection() == b'e'
             {
                 (*cap).count_one += 1;
@@ -116,11 +117,11 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             if (*cap).count > 0 {
                 (*cap).count_one -= 1;
                 if (*cap).count_one > 0 {
-                    if *crate::value::normal_mode::host::visual_mode() == i32::from(b'v')
-                        || *crate::value::normal_mode::host::visual_mode() == CTRL_V
+                    if reovim_base::editor_globals::visual_mode() == i32::from(b'v')
+                        || reovim_base::editor_globals::visual_mode() == CTRL_V
                     {
                         nv_right(cap.cast());
-                    } else if *crate::value::normal_mode::host::visual_mode() == i32::from(b'V') {
+                    } else if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
                         nv_down(cap.cast());
                     }
                 }
@@ -136,7 +137,7 @@ pub(super) unsafe fn get_visual_text(
     length: *mut usize,
 ) -> bool {
     unsafe {
-        if *crate::value::normal_mode::host::visual_mode() != i32::from(b'V') {
+        if reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
             unadjust_for_sel();
         }
         let cur = cursor();
@@ -146,7 +147,7 @@ pub(super) unsafe fn get_visual_text(
             }
             return false;
         }
-        if *crate::value::normal_mode::host::visual_mode() == i32::from(b'V') {
+        if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
             *out = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast();
             *length = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
         } else {
@@ -278,7 +279,7 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
             }
             *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 0;
             if !*crate::value::normal_mode::host::visual_active()
-                || *crate::value::normal_mode::host::visual_mode() == VISUAL_LINE
+                || reovim_base::editor_globals::visual_mode() == VISUAL_LINE
                 || name != i32::from(b'.')
             {
                 (*cap).character = i32::from(b'd');
@@ -292,7 +293,7 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
                 *crate::message::host::silent() -= 1;
                 (*oa).register = name;
             }
-            match *crate::value::normal_mode::host::visual_mode() {
+            match reovim_base::editor_globals::visual_mode() {
                 VISUAL_LINE => flags |= PUT_LINE,
                 VISUAL_CHAR => flags |= PUT_LINE_SPLIT,
                 CTRL_V if dir == FORWARD => flags |= PUT_LINE_FORWARD,
@@ -300,12 +301,11 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
             }
             let start =
                 load::<Position>(*crate::value::normal_mode::host::current_buf(), 7704_usize);
-            let cursor_before_start =
-                if *crate::value::normal_mode::host::visual_mode() == VISUAL_LINE {
-                    (*cursor()).line < start.line
-                } else {
-                    (*cursor()).col < start.col
-                };
+            let cursor_before_start = if reovim_base::editor_globals::visual_mode() == VISUAL_LINE {
+                (*cursor()).line < start.line
+            } else {
+                (*cursor()).col < start.col
+            };
             dir = if cursor_before_start {
                 FORWARD
             } else {

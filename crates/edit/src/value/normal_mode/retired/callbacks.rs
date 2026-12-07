@@ -669,11 +669,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() 
         // Don't leave the cursor past the end of the line
         *globals::mouse_dragging.get().cast::<i32>() = 0;
         // Save the current VIsual area for '< and '> marks, and "gv"
-        *at::<i32>(curbuf(), 1448_usize) = *globals::VIsual_mode.get().cast_const().cast::<i32>();
+        *at::<i32>(curbuf(), 1448_usize) = reovim_base::editor_globals::visual_mode();
         *at::<Pos>(curbuf(), 1424_usize) = *globals::VIsual.get().cast_const().cast::<Pos>();
         *at::<Pos>(curbuf(), 1436_usize) = *at::<Pos>(curwin(), 136_usize);
         *at::<i32>(curbuf(), 1452_usize) = *at::<i32>(curwin(), 148_usize);
-        *at::<i32>(curbuf(), 1456_usize) = *globals::VIsual_mode.get().cast_const().cast::<i32>();
+        *at::<i32>(curbuf(), 1456_usize) = reovim_base::editor_globals::visual_mode();
     }
 }
 pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;

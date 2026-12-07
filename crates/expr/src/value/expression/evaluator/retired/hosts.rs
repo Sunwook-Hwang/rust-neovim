@@ -51,8 +51,8 @@ pub(crate) const fn did_emsg_ptr() -> *mut i32 {
     globals::did_emsg.get().cast()
 }
 #[inline]
-pub(crate) unsafe fn called_emsg() -> i32 {
-    unsafe { *globals::called_emsg.get().cast_const().cast::<i32>() }
+pub(crate) fn called_emsg() -> i32 {
+    reovim_base::editor_globals::called_emsg()
 }
 #[inline]
 pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {

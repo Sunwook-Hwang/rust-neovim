@@ -244,7 +244,7 @@ pub(super) unsafe fn reovim_winline_visual(
             let top = &mut top_pos as *mut Position;
             let bottom = &bottom_pos as *const Position;
             (*out).in_visual = n >= (*top).line && n <= (*bottom).line;
-            let mode = *(*screen_host()).visual_mode();
+            let mode = reovim_base::editor_globals::visual_mode();
             if mode == 22 {
                 if (*out).in_visual {
                     (*line).from_column = *field::<i32>(w, WINDOW_OLD_FIRST);
@@ -269,7 +269,8 @@ pub(super) unsafe fn reovim_winline_visual(
                         }
                     }
                 }
-                if *(*screen_host()).visual_mode() != b'V' as i32 && n == (*bottom).line {
+                if reovim_base::editor_globals::visual_mode() != b'V' as i32 && n == (*bottom).line
+                {
                     if **crate::startup::globals_retired::p_sel
                         .get()
                         .cast_const()

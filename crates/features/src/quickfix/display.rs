@@ -239,7 +239,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
                 *crate::value::window::host::current_win(),
             );
-            if *retired::must_redraw_ptr() != 0 {
+            if reovim_base::editor_globals::must_redraw() != 0 {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }
         }

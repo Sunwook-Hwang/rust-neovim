@@ -1488,7 +1488,7 @@ unsafe fn get_op_vcol(oap: *mut c_void, redo_visual_vcol: i32, initial: bool) {
         let mut start = 0;
         let mut end = 0;
 
-        if *ops_hf::visual_mode() != 22
+        if reovim_base::editor_globals::visual_mode() != 22
             || (!initial && (*oend).col < load::<i32>(w, ops_hf::win_view_width()))
         {
             return;
@@ -2270,7 +2270,7 @@ unsafe fn do_addsub(op_type: i32, pos: *mut Position, mut length: i32, prenum1: 
                 }
 
                 // get the number value (unsigned)
-                if visual && *ops_hf::visual_mode() != i32::from(b'V') {
+                if visual && reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
                     maxlen = if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::startup::globals_retired::curbuf
                             .get()
@@ -2837,7 +2837,7 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
         let oparg: *mut c_void = oparg_storage.as_mut_ptr().cast();
         let mut bd: BlockDef = core::mem::zeroed();
         let l_visual_active = *ops_hf::visual_active();
-        let l_visual_mode = *ops_hf::visual_mode();
+        let l_visual_mode = reovim_base::editor_globals::visual_mode();
 
         // Compute the length of the file in characters.
         if (*(*crate::startup::globals_retired::curbuf
@@ -4186,7 +4186,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     *ops_hf::visual_active() = true;
                     *ops_hf::visual() = *o_start;
                 }
-                *ops_hf::visual_mode() = CTRL_V;
+                reovim_base::editor_globals::set_visual_mode(CTRL_V);
                 *ops_hf::visual_select() = false;
                 reovim_base::editor_globals::set_visual_reselect(0);
             }
@@ -4220,10 +4220,12 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 *o_start = *cur();
                 (*cur()).line += (*rv).rv_line_count - 1;
                 (*cur()).line = (*cur()).line.min(lines());
-                *ops_hf::visual_mode() = (*rv).rv_mode;
-                if (*rv).rv_vcol == i32::MAX || *ops_hf::visual_mode() == ch(b'v') {
+                reovim_base::editor_globals::set_visual_mode((*rv).rv_mode);
+                if (*rv).rv_vcol == i32::MAX
+                    || reovim_base::editor_globals::visual_mode() == ch(b'v')
+                {
                     let curswant = field::<i32>(*ops_hf::current_win(), ops_hf::win_curswant());
-                    if *ops_hf::visual_mode() == ch(b'v') {
+                    if reovim_base::editor_globals::visual_mode() == ch(b'v') {
                         if (*rv).rv_line_count <= 1 {
                             {
                                 crate::cursor::viewport::retired::entry_validate_virtcol(
@@ -4266,7 +4268,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 // charwise selection.
                 // Special case: gH<Del> deletes the last line.
                 if *ops_hf::visual_select()
-                    && *ops_hf::visual_mode() == ch(b'V')
+                    && reovim_base::editor_globals::visual_mode() == ch(b'V')
                     && load::<i32>(
                         load::<*mut c_void>(cap, ops_hf::cap_oap()),
                         ops_hf::op_type(),
@@ -4279,15 +4281,15 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         (*cur()).col = 0;
                         (*ops_hf::visual()).col = ops_hf::line_len((*ops_hf::visual()).line);
                     }
-                    *ops_hf::visual_mode() = ch(b'v');
-                } else if *ops_hf::visual_mode() == ch(b'v') {
+                    reovim_base::editor_globals::set_visual_mode(ch(b'v'));
+                } else if reovim_base::editor_globals::visual_mode() == ch(b'v') {
                     // If 'selection' is "exclusive", backup one character for
                     // charwise selections.
                     include_line_break = ops_hf::unadjust_for_sel();
                 }
 
                 *o_start = *ops_hf::visual();
-                if *ops_hf::visual_mode() == ch(b'V') {
+                if reovim_base::editor_globals::visual_mode() == ch(b'V') {
                     (*o_start).col = 0;
                     (*o_start).extra = 0;
                 }
@@ -4386,15 +4388,17 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 if reovim_base::editor_globals::redo_visual_busy() == 0 && !gui_yank {
                     // Prepare to reselect and redo Visual: this is based on the
                     // size of the Visual text
-                    reovim_base::editor_globals::set_resel_visual_mode(*ops_hf::visual_mode());
+                    reovim_base::editor_globals::set_resel_visual_mode(
+                        reovim_base::editor_globals::visual_mode(),
+                    );
                     if load::<i32>(*ops_hf::current_win(), ops_hf::win_curswant()) == i32::MAX {
                         reovim_base::editor_globals::set_resel_visual_vcol(i32::MAX);
                     } else {
-                        if *ops_hf::visual_mode() != CTRL_V {
+                        if reovim_base::editor_globals::visual_mode() != CTRL_V {
                             ops_hf::vvcol(o_end, ptr::null_mut(), o_end_vcol);
                         }
-                        if *ops_hf::visual_mode() == CTRL_V || *o_lc <= 1 {
-                            if *ops_hf::visual_mode() != CTRL_V {
+                        if reovim_base::editor_globals::visual_mode() == CTRL_V || *o_lc <= 1 {
+                            if reovim_base::editor_globals::visual_mode() != CTRL_V {
                                 ops_hf::vvcol(o_start, o_start_vcol, ptr::null_mut());
                             }
                             reovim_base::editor_globals::set_resel_visual_vcol(
@@ -4470,9 +4474,9 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 if *o_force == 0 || *o_motion == MT_LINE_WISE {
                     *o_incl = true;
                 }
-                if *ops_hf::visual_mode() == ch(b'V') {
+                if reovim_base::editor_globals::visual_mode() == ch(b'V') {
                     *o_motion = MT_LINE_WISE;
-                } else if *ops_hf::visual_mode() == ch(b'v') {
+                } else if reovim_base::editor_globals::visual_mode() == ch(b'v') {
                     *o_motion = MT_CHAR_WISE;
                     if *ops_hf::pos_ptr(o_end) == 0
                         && (include_line_break || *ops_hf::virtual_op() == 0)

@@ -144,14 +144,13 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, called_emsg, capture_ga, cmdline_row, cmdmod, cmdmsg_rl,
-    default_grid, did_emsg, dy_flags, e_invarg, emsg_assert_fails_context, emsg_assert_fails_lnum,
-    emsg_assert_fails_msg, emsg_off, emsg_silent, exiting, global_busy, got_int, in_assert_fails,
-    keep_msg, lines_left, main_loop, msg_buf, msg_col, msg_did_scroll, msg_grid_adj, msg_grid_pos,
-    msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled, msg_silent, need_clr_eos,
-    need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more,
-    p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, redraw_cmdline,
-    redrawing_cmdline, resize_events, silent_mode,
+    Columns, IObuff, Rows, State, capture_ga, cmdline_row, cmdmod, cmdmsg_rl, default_grid,
+    did_emsg, dy_flags, e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_off,
+    emsg_silent, exiting, global_busy, got_int, in_assert_fails, keep_msg, lines_left, main_loop,
+    msg_buf, msg_col, msg_did_scroll, msg_grid_adj, msg_grid_pos, msg_no_more, msg_nowait, msg_row,
+    msg_scroll, msg_scrolled, msg_silent, need_clr_eos, need_wait_return, nvim_testing, on_print,
+    p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose, quit_more,
+    rdb_flags, redir_fd, redir_off, redraw_cmdline, redrawing_cmdline, resize_events, silent_mode,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
@@ -710,20 +709,12 @@ pub mod host_fns {
         super::p_debug.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn called_error() -> *mut i32 {
-        super::called_emsg.get().cast()
-    }
-    #[inline(always)]
     pub fn did_error() -> *mut i32 {
         super::did_emsg.get().cast()
     }
     #[inline(always)]
     pub(crate) fn assert_message() -> *mut *mut u8 {
         super::emsg_assert_fails_msg.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn assert_line() -> *mut i64 {
-        super::emsg_assert_fails_lnum.get().cast()
     }
     #[inline(always)]
     pub(crate) fn assert_context() -> *mut *mut u8 {

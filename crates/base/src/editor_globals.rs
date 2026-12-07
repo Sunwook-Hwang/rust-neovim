@@ -5,7 +5,7 @@
 //! `ffi.cdef` and `globals_no_mangle_narrow_verify.py` `KEPT_STATICS`) live
 //! here. All accessors are 100% Safe Rust.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 
 static SUB_NSUBS: AtomicI32 = AtomicI32::new(0);
 static SUB_NLINES: AtomicI32 = AtomicI32::new(0);
@@ -157,6 +157,14 @@ static SKIP_WIN_FIX_CURSOR: AtomicBool = AtomicBool::new(false);
 static TABPAGE_MOVE_DISALLOWED: AtomicI32 = AtomicI32::new(0);
 static UI_REFRESH_CMDHEIGHT: AtomicBool = AtomicBool::new(true);
 static VIM_IGNORED: AtomicI32 = AtomicI32::new(0);
+static ARENA_ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+static CALLED_EMSG: AtomicI32 = AtomicI32::new(0);
+static EMSG_ASSERT_FAILS_LNUM: AtomicI64 = AtomicI64::new(0);
+static GRID_LINE_BUF_SIZE: AtomicUsize = AtomicUsize::new(0);
+static MUST_REDRAW: AtomicI32 = AtomicI32::new(0);
+static TAB_PAGE_CLICK_DEFS_SIZE: AtomicUsize = AtomicUsize::new(0);
+static TSLUA_QUERY_PARSE_COUNT: AtomicU64 = AtomicU64::new(0);
+static VISUAL_MODE: AtomicI32 = AtomicI32::new(b'v' as i32);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2006,6 +2014,108 @@ pub fn set_vim_ignored(value: i32) {
     VIM_IGNORED.store(value, Ordering::Relaxed);
 }
 
+/// Total arena allocations performed (`arena_alloc_count`).
+#[inline]
+pub fn arena_alloc_count() -> usize {
+    ARENA_ALLOC_COUNT.load(Ordering::Relaxed)
+}
+
+/// Increment `arena_alloc_count` by 1 (wrapping).
+#[inline]
+pub fn inc_arena_alloc_count() {
+    ARENA_ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counter of `emsg()` calls (`called_emsg`).
+#[inline]
+pub fn called_emsg() -> i32 {
+    CALLED_EMSG.load(Ordering::Relaxed)
+}
+
+/// Set `called_emsg`.
+#[inline]
+pub fn set_called_emsg(value: i32) {
+    CALLED_EMSG.store(value, Ordering::Relaxed);
+}
+
+/// Adjust `called_emsg` by `delta`.
+#[inline]
+pub fn add_called_emsg(delta: i32) {
+    CALLED_EMSG.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Line number recorded for `assert_fails()` (`emsg_assert_fails_lnum`).
+#[inline]
+pub fn emsg_assert_fails_lnum() -> i64 {
+    EMSG_ASSERT_FAILS_LNUM.load(Ordering::Relaxed)
+}
+
+/// Set `emsg_assert_fails_lnum`.
+#[inline]
+pub fn set_emsg_assert_fails_lnum(value: i64) {
+    EMSG_ASSERT_FAILS_LNUM.store(value, Ordering::Relaxed);
+}
+
+/// Allocated length of `grid_line_buf_{char,attr}` (`grid_line_buf_size`).
+#[inline]
+pub fn grid_line_buf_size() -> usize {
+    GRID_LINE_BUF_SIZE.load(Ordering::Relaxed)
+}
+
+/// Set `grid_line_buf_size`.
+#[inline]
+pub fn set_grid_line_buf_size(value: usize) {
+    GRID_LINE_BUF_SIZE.store(value, Ordering::Relaxed);
+}
+
+/// Pending screen redraw level (`must_redraw`).
+#[inline]
+pub fn must_redraw() -> i32 {
+    MUST_REDRAW.load(Ordering::Relaxed)
+}
+
+/// Set `must_redraw`.
+#[inline]
+pub fn set_must_redraw(value: i32) {
+    MUST_REDRAW.store(value, Ordering::Relaxed);
+}
+
+/// Allocated count of `tab_page_click_defs` (`tab_page_click_defs_size`).
+#[inline]
+pub fn tab_page_click_defs_size() -> usize {
+    TAB_PAGE_CLICK_DEFS_SIZE.load(Ordering::Relaxed)
+}
+
+/// Set `tab_page_click_defs_size`.
+#[inline]
+pub fn set_tab_page_click_defs_size(value: usize) {
+    TAB_PAGE_CLICK_DEFS_SIZE.store(value, Ordering::Relaxed);
+}
+
+/// Total tree-sitter Lua query parses (`tslua_query_parse_count`).
+#[inline]
+pub fn tslua_query_parse_count() -> u64 {
+    TSLUA_QUERY_PARSE_COUNT.load(Ordering::Relaxed)
+}
+
+/// Increment `tslua_query_parse_count` by 1 (wrapping).
+#[inline]
+pub fn inc_tslua_query_parse_count() {
+    TSLUA_QUERY_PARSE_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Current Visual mode character (`VIsual_mode`, default `b'v' as i32`).
+#[inline]
+pub fn visual_mode() -> i32 {
+    VISUAL_MODE.load(Ordering::Relaxed)
+}
+
+/// Set `VIsual_mode`.
+#[inline]
+pub fn set_visual_mode(value: i32) {
+    VISUAL_MODE.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2662,5 +2772,41 @@ mod tests {
         set_vim_ignored(9);
         assert_eq!(vim_ignored(), 9);
         set_vim_ignored(0);
+    }
+
+    #[test]
+    fn pillar_a12_scalar_globals_roundtrip() {
+        assert_eq!(visual_mode(), b'v' as i32);
+        set_visual_mode(b'V' as i32);
+        assert_eq!(visual_mode(), b'V' as i32);
+        set_visual_mode(b'v' as i32);
+
+        let before_arena = arena_alloc_count();
+        inc_arena_alloc_count();
+        assert_eq!(arena_alloc_count(), before_arena.wrapping_add(1));
+
+        add_called_emsg(2);
+        assert_eq!(called_emsg(), 2);
+        set_called_emsg(0);
+
+        set_emsg_assert_fails_lnum(42);
+        assert_eq!(emsg_assert_fails_lnum(), 42);
+        set_emsg_assert_fails_lnum(0);
+
+        set_grid_line_buf_size(128);
+        assert_eq!(grid_line_buf_size(), 128);
+        set_grid_line_buf_size(0);
+
+        set_must_redraw(40);
+        assert_eq!(must_redraw(), 40);
+        set_must_redraw(0);
+
+        set_tab_page_click_defs_size(16);
+        assert_eq!(tab_page_click_defs_size(), 16);
+        set_tab_page_click_defs_size(0);
+
+        let before_ts = tslua_query_parse_count();
+        inc_tslua_query_parse_count();
+        assert_eq!(tslua_query_parse_count(), before_ts.wrapping_add(1));
     }
 }

@@ -66,11 +66,6 @@ pub(crate) fn VIsual_active() -> *mut bool {
 }
 #[allow(non_snake_case)]
 #[inline]
-pub(crate) fn VIsual_mode() -> *mut i32 {
-    crate::startup::globals_retired::VIsual_mode.get().cast()
-}
-#[allow(non_snake_case)]
-#[inline]
 pub(crate) fn VIsual() -> *mut Position {
     crate::startup::globals_retired::VIsual.get().cast()
 }

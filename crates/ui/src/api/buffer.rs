@@ -865,11 +865,7 @@ unsafe fn set_text(
                 .cast_const()
                 .cast::<bool>()
                 && b == *crate::value::window::host::current_buf()
-                && *crate::startup::globals_retired::VIsual_mode
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 22
+                && reovim_base::editor_globals::visual_mode() != 22
             {
                 fix_position(
                     b,

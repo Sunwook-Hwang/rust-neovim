@@ -15,13 +15,6 @@ impl ExpressionFrame {
     fn did_emsg(&self) -> *mut i32 {
         crate::startup::globals_retired::did_emsg.get().cast()
     }
-    #[inline(always)]
-    fn called_emsg(&self) -> *const i32 {
-        crate::startup::globals_retired::called_emsg
-            .get()
-            .cast_const()
-            .cast()
-    }
     #[inline]
     unsafe fn variable(&self, which: usize) -> *mut Value {
         let slot = &self.variables[which];
@@ -1880,11 +1873,11 @@ expression!(indexof_blob, reovim_indexof_blob, (e, b: *mut Blob, start: i64, exp
     unsafe {
         if b.is_null() { return -1; } let mut start=start; if start<0 { start=i64::from(blob_len(b)).wrapping_add(start).max(0); }
         let key=e.variable(0); let val=e.variable(1); (*key).kind=NUMBER; (*val).kind=NUMBER;
-        let before=*e.called_emsg(); let mut idx=start;
+        let before=reovim_base::editor_globals::called_emsg(); let mut idx=start;
         while idx<i64::from(blob_len(b)) {
             (*key).data.number=idx; (*val).data.number=i64::from(*(*b).array.data.add(idx as i32 as usize));
             if indexof_eval_expr(e,expr)!=0 { return idx; }
-            if *e.called_emsg()!=before { return -1; } idx+=1;
+            if reovim_base::editor_globals::called_emsg()!=before { return -1; } idx+=1;
         } -1
     }
 });
@@ -1896,12 +1889,12 @@ expression!(indexof_list, reovim_indexof_list, (e, l: *mut List, start: i64, exp
             if n<0 || n>=list_len(l) { n = -1; }
             idx=i64::from(n); item=if n== -1 {ptr::null_mut()}else{list_find(l,n)};
         }
-        let key=e.variable(0); (*key).kind=NUMBER; let before=*e.called_emsg();
+        let key=e.variable(0); (*key).kind=NUMBER; let before=reovim_base::editor_globals::called_emsg();
         while !item.is_null() {
             (*key).data.number=idx; let val=e.variable(1); copy_temporary(ptr::addr_of!((*item).value),val);
             let found=indexof_eval_expr(e,expr)!=0; clear_value(val);
             if found { return idx; }
-            if *e.called_emsg()!=before { return -1; } item=(*item).next; idx=idx.wrapping_add(1);
+            if reovim_base::editor_globals::called_emsg()!=before { return -1; } item=(*item).next; idx=idx.wrapping_add(1);
         } -1
     }
 });
@@ -1922,7 +1915,7 @@ expression!(f_indexof, reovim_f_indexof, (e, args: *mut Value, ret: *mut Value) 
 expression!(reduce_blob, reovim_reduce_blob, (e, args: *mut Value, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: scalar callback argument ownership and the original error-counter stopping condition are retained.
     unsafe {
-        let b=(*args).data.blob; let before=*e.called_emsg(); let mut index=0;
+        let b=(*args).data.blob; let before=reovim_base::editor_globals::called_emsg(); let mut index=0;
         if (*args.add(2)).kind==UNKNOWN {
             if blob_len(b)==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"Blob".as_ptr().cast()); return; }
             let initial=Value{kind:NUMBER,lock:0,data:Payload{number:i64::from(*(*b).array.data)}}; copy_temporary(&initial,ret); index=1;
@@ -1930,14 +1923,14 @@ expression!(reduce_blob, reovim_reduce_blob, (e, args: *mut Value, expr: *mut Va
         while index<blob_len(b) {
             let mut argv=core::mem::MaybeUninit::<[Value;3]>::uninit(); let ap=argv.as_mut_ptr().cast::<Value>(); ptr::copy_nonoverlapping(ret,ap,1);
             ptr::write(ap.add(1),Value{kind:NUMBER,lock:0,data:Payload{number:i64::from(*(*b).array.data.add(index as usize))}});
-            if crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret)==0 || *e.called_emsg()!=before { return; } index+=1;
+            if crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret)==0 || reovim_base::editor_globals::called_emsg()!=before { return; } index+=1;
         }
     }
 });
 expression!(reduce_list, reovim_reduce_list, (e, args: *mut Value, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: fixed list lock prevents mutation during callbacks; accumulator ownership moves through the borrowed argv frame.
     unsafe {
-        let l=(*args).data.list; let before=*e.called_emsg(); let mut item=first(l);
+        let l=(*args).data.list; let before=reovim_base::editor_globals::called_emsg(); let mut item=first(l);
         if (*args.add(2)).kind==UNKNOWN {
             if list_len(l)==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"List".as_ptr().cast()); return; }
             copy_temporary(ptr::addr_of!((*item).value),ret); item=(*item).next;
@@ -1947,7 +1940,7 @@ expression!(reduce_list, reovim_reduce_list, (e, args: *mut Value, expr: *mut Va
             let mut argv=core::mem::MaybeUninit::<[Value;3]>::uninit(); let ap=argv.as_mut_ptr().cast::<Value>();
             ptr::copy_nonoverlapping(ret,ap,1); ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ap.add(1),1); (*ret).kind=UNKNOWN;
             let result=crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret); clear_value(ap);
-            if result==0 || *e.called_emsg()!=before { break; } item=(*item).next;
+            if result==0 || reovim_base::editor_globals::called_emsg()!=before { break; } item=(*item).next;
         }
         (*l).lock=prev;
     }
@@ -1955,7 +1948,7 @@ expression!(reduce_list, reovim_reduce_list, (e, args: *mut Value, expr: *mut Va
 expression!(reduce_string, reovim_reduce_string, (e, args: *mut Value, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: each owned cluster and old accumulator is released after callback evaluation, preserving error exits.
     unsafe {
-        let mut buf=[0u8;65]; let p=value_string(args,buf.as_mut_ptr()); let mut p=if p.is_null(){crate::value::host::empty()}else{p}; let before=*e.called_emsg();
+        let mut buf=[0u8;65]; let p=value_string(args,buf.as_mut_ptr()); let mut p=if p.is_null(){crate::value::host::empty()}else{p}; let before=reovim_base::editor_globals::called_emsg();
         if (*args.add(2)).kind==UNKNOWN {
             if *p==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"String".as_ptr().cast()); return; }
             let len=cluster(e,p); ptr::write(ret,Value{kind:STRING,lock:0,data:Payload{string:duplicate(p,len)}}); p=p.add(len);
@@ -1964,7 +1957,7 @@ expression!(reduce_string, reovim_reduce_string, (e, args: *mut Value, expr: *mu
             let mut argv=core::mem::MaybeUninit::<[Value;3]>::uninit(); let ap=argv.as_mut_ptr().cast::<Value>(); ptr::copy_nonoverlapping(ret,ap,1); let len=cluster(e,p);
             ptr::write(ap.add(1),Value{kind:STRING,lock:0,data:Payload{string:duplicate(p,len)}});
             let result=crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret); clear_value(ap); clear_value(ap.add(1));
-            if result==0 || *e.called_emsg()!=before { break; } p=p.add(len);
+            if result==0 || reovim_base::editor_globals::called_emsg()!=before { break; } p=p.add(len);
         }
     }
 });

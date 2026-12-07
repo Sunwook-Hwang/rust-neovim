@@ -676,10 +676,8 @@ pub use crate::upcalls::reovim_upcall_l3_got_int_ptr as got_int;
 pub use crate::upcalls::reovim_upcall_l3_p_arshape_ptr as arabic_shape;
 pub use crate::upcalls::reovim_upcall_l3_p_tbidi_ptr as terminal_bidi;
 pub use crate::upcalls::reovim_upcall_l3_p_verbose_ptr as verbose;
-pub use crate::upcalls::reovim_upcall_l3_regex_called_emsg_ptr as called_emsg;
 pub use crate::upcalls::reovim_upcall_l3_regex_p_sel_ptr as selection;
 pub use crate::upcalls::reovim_upcall_l3_regex_visual_active_ptr as visual_active;
-pub use crate::upcalls::reovim_upcall_l3_regex_visual_mode_ptr as visual_mode;
 
 #[inline(always)]
 pub fn time_limit() -> *mut *mut u64 {
@@ -4032,7 +4030,7 @@ unsafe fn reg_match_visual() -> bool {
         if *visual_active() {
             top = *visual_pos();
             bottom = ptr::read(win.cast::<u8>().add(window_cursor()).cast::<Position>());
-            mode = *visual_mode();
+            mode = reovim_base::editor_globals::visual_mode();
             want = ptr::read(win.cast::<u8>().add(window_curswant()).cast::<i32>());
         } else {
             let b = (*current_buf()).cast::<u8>();
@@ -4231,7 +4229,7 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
             }
         }
         (*rex()).buf = *current_buf();
-        let errors = *called_emsg();
+        let errors = reovim_base::editor_globals::called_emsg();
         REGCOMP_COUNT.fetch_add(1, Ordering::Relaxed);
         let mut prog = if *compiler_engine() != 1 {
             nfa::nfa_regcomp(
@@ -4241,7 +4239,10 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         } else {
             bt::bt_regcomp(expr.cast_mut(), flags)
         };
-        if prog.is_null() && *compiler_engine() == 0 && *called_emsg() == errors {
+        if prog.is_null()
+            && *compiler_engine() == 0
+            && reovim_base::editor_globals::called_emsg() == errors
+        {
             *compiler_engine() = 1;
             report_re_switch(expr);
             prog = bt::bt_regcomp(expr.cast_mut(), flags);

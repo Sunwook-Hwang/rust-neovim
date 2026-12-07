@@ -1505,7 +1505,7 @@ export!(reovim_vgetc,()->i32,h,{
 });
 
 export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,allow_number:bool)->(),h,{
-    let mut allow_number=allow_number;let previous_error= *buffer_hf::called_error();let mut error=false;let mut simplify=true;let mut cursor=0u8;
+    let mut allow_number=allow_number;let previous_error= reovim_base::editor_globals::called_emsg();let mut error=false;let mut simplify=true;let mut cursor=0u8;
     if (*arguments).kind!=0 && host::check_dictionary_argument(arguments,1)==0 {return;}
     if (*arguments).kind!=0 && (*arguments.add(1)).kind==5 {
         let dictionary=(*arguments.add(1)).data.dict;
@@ -1518,7 +1518,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
             if let Some(mode)=parse_getchar_cursor_option(text) {cursor=mode;} else {host::invalid_cursor_option(setting);}
         }
     }
-    if *buffer_hf::called_error()!=previous_error {return;}
+    if reovim_base::editor_globals::called_emsg()!=previous_error {return;}
     if cursor==b'h' {host::busy(true);}
     *buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()+=1;if !simplify {*buffer_hf::no_reduce().cast_mut()+=1;}
     let number=loop {

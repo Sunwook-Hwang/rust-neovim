@@ -10,8 +10,8 @@ use super::{
 };
 use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::startup::globals_retired::{
-    called_emsg, curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq,
-    e_trailing_arg, got_int, p_cpo, p_rdt, search_hl_has_cursor_lnum, search_last_line,
+    curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq, e_trailing_arg,
+    got_int, p_cpo, p_rdt, search_hl_has_cursor_lnum, search_last_line,
 };
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;

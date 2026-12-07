@@ -329,12 +329,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
                     .cast::<i64>() as usize
             {
                 update_top(*super::reg_hf::current_window());
-                if *crate::startup::globals_retired::must_redraw
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0
-                {
+                if reovim_base::editor_globals::must_redraw() != 0 {
                     update_screen();
                 }
                 yank_message(reported, motion, (*o).register);

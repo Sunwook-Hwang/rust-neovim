@@ -67,7 +67,6 @@ global_ptr!(cell p_swb_ptr, p_swb, *mut u8);
 global_ptr!(cell swb_flags_ptr, swb_flags, u32);
 global_ptr!(cell p_hh_ptr, p_hh, i64);
 global_ptr!(cell fdo_flags_ptr, fdo_flags, u32);
-global_ptr!(cell must_redraw_ptr, must_redraw, i32);
 global_ptr!(cell p_ef_ptr, p_ef, *mut u8);
 global_ptr!(cell p_menc_ptr, p_menc, *mut u8);
 global_ptr!(cell p_shq_ptr, p_shq, *mut u8);

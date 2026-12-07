@@ -855,7 +855,7 @@ unsafe fn is_zero_width(
     // SAFETY: Caller passes readable `pattern[..len]` and a valid `Position` on the main thread.
     unsafe {
         let mut result = -1;
-        let errors = *crate::regex::called_emsg();
+        let errors = reovim_base::editor_globals::called_emsg();
         if pattern.is_null() {
             let p = retired::patterns().add(*retired::last_index() as usize);
             pattern = (*p).pattern;
@@ -913,7 +913,7 @@ unsafe fn is_zero_width(
                     break;
                 }
             }
-            if *crate::regex::called_emsg() == errors {
+            if reovim_base::editor_globals::called_emsg() == errors {
                 result = i32::from(
                     nmatched != 0
                         && matched.start[0].line == matched.end[0].line
@@ -1061,7 +1061,6 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
         use crate::value::mbyte::Position;
         let visual = crate::regex::visual_pos().cast_mut();
         let active = crate::regex::visual_active().cast_mut();
-        let mode = crate::regex::visual_mode().cast_mut();
         let wrapscan = retired::wrapscan().cast_mut();
         let saved_wrap = *wrapscan != 0;
         let saved_visual = *visual;
@@ -1159,7 +1158,7 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
             *cursor() = pos;
         }
         *active = true;
-        *mode = 118;
+        reovim_base::editor_globals::set_visual_mode(118);
         if **crate::regex::selection() == b'e' {
             if forward && !less(*cursor(), *visual) {
                 move_position(cursor(), true, false);
@@ -1915,7 +1914,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     // SAFETY: Caller passes valid buffer, window, position, pattern, and optional `SearchArgs`.
     unsafe {
         let lines = || ptr::read(buf.cast::<u8>().add(BUF_LINES).cast::<i32>());
-        let errors = *crate::regex::called_emsg();
+        let errors = reovim_base::editor_globals::called_emsg();
         let mut local = core::mem::MaybeUninit::<MultiMatch>::uninit();
         let matched = if COUNT_ONLY && !reusable.is_null() {
             // The internal count loop owns this private stack slot;no caller snapshot is needed.
@@ -2117,7 +2116,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         let from_end = *cpo == b'c';
         let aborted = || {
             *crate::regex::got_int()
-                || *crate::regex::called_emsg() > errors
+                || reovim_base::editor_globals::called_emsg() > errors
                 || (!timed_out.is_null() && *timed_out != 0)
         };
         let mut submatch = 0;
@@ -2315,7 +2314,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                         timed_out,
                     );
                     if matched.prog.is_null()
-                        || *crate::regex::called_emsg() > errors
+                        || reovim_base::editor_globals::called_emsg() > errors
                         || (!timed_out.is_null() && *timed_out != 0)
                     {
                         break;

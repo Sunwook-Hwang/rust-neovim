@@ -29,7 +29,7 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
         if eol_pending
             && ((area != 0
                 && (*line).virtual_column == (*line).from_column
-                && (*(*screen_host()).visual_mode() != 22
+                && (reovim_base::editor_globals::visual_mode() != 22
                     || (*line).line
                         == (*crate::startup::globals_retired::VIsual
                             .get()

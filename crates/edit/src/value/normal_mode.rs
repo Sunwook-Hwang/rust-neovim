@@ -877,10 +877,10 @@ unsafe fn v_visop(cap: *mut c_void) {
     // SAFETY: Caller passes a valid `cmdarg_T` on the main editor thread.
     unsafe {
         let c = cmdchar(cap);
-        let plan = translate_visual_operator(*c, *host::visual_mode());
+        let plan = translate_visual_operator(*c, reovim_base::editor_globals::visual_mode());
         if plan.force_linewise {
-            *host::visual_mode_orig() = *host::visual_mode();
-            *host::visual_mode() = i32::from(b'V');
+            *host::visual_mode_orig() = reovim_base::editor_globals::visual_mode();
+            reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
         } else if plan.set_curswant_maxcol {
             *field::<i32>(*host::current_win(), 148_usize) = MAXCOL;
         }
@@ -900,8 +900,8 @@ unsafe fn nv_subst(cap: *mut c_void) {
         if *host::visual_active() {
             // "vs" and "vS" are the same as "vc"
             if *cmdchar(cap) == i32::from(b'S') {
-                *host::visual_mode_orig() = *host::visual_mode();
-                *host::visual_mode() = i32::from(b'V');
+                *host::visual_mode_orig() = reovim_base::editor_globals::visual_mode();
+                reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
             }
             *cmdchar(cap) = i32::from(b'c');
             crate::value::normal_mode::retired::nv_operator(cap);
@@ -1233,7 +1233,7 @@ unsafe fn nv_csearch(cap: *mut c_void) {
         // If adjusted cursor position previously, unadjust it.
         if **host::selection() == b'e'
             && *host::visual_active()
-            && *host::visual_mode() == i32::from(b'v')
+            && reovim_base::editor_globals::visual_mode() == i32::from(b'v')
             && reovim_base::editor_globals::visual_select_exclu_adj() != 0
         {
             unadjust_for_sel();
@@ -1364,8 +1364,8 @@ unsafe fn nv_replace_mode(cap: *mut c_void) {
             // "R" is replace lines
             *cmdchar(cap) = i32::from(b'c');
             *field::<i32>(cap, 16_usize) = 0;
-            *host::visual_mode_orig() = *host::visual_mode(); // remember original area for gv
-            *host::visual_mode() = i32::from(b'V');
+            *host::visual_mode_orig() = reovim_base::editor_globals::visual_mode(); // remember original area for gv
+            reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
             nv_operator(cap);
             return;
         }
@@ -2473,7 +2473,7 @@ unsafe fn v_swap_corners(c: i32) {
     unsafe {
         let v = host::visual();
         let curswant = field::<i32>(*host::current_win(), 148_usize);
-        if c == i32::from(b'O') && *host::visual_mode() == CTRL_V {
+        if c == i32::from(b'O') && reovim_base::editor_globals::visual_mode() == CTRL_V {
             let mut old_cursor = *cursor();
             let (mut left, mut right) = (0, 0);
             crate::value::normal_mode::retired::callbacks::vcols(
@@ -2702,7 +2702,7 @@ export!(reovim_nv_edit,nv_edit,(cap:*mut c_void) -> ());
 /// Should set VIsual_select before calling this.
 unsafe fn n_start_visual_mode(c: i32) {
     unsafe {
-        *host::visual_mode() = c;
+        reovim_base::editor_globals::set_visual_mode(c);
         *host::visual_active() = true;
         reovim_base::editor_globals::set_visual_reselect(1);
         // Corner case: the 0 position in a tab may change when going into
@@ -2746,7 +2746,11 @@ unsafe fn nv_gv_cmd(cap: *mut c_void) {
         let tpos;
         // set w_cursor to the start of the Visual area, tpos to the end
         if *host::visual_active() {
-            ptr::swap(host::visual_mode(), mode);
+            {
+                let old = reovim_base::editor_globals::visual_mode();
+                reovim_base::editor_globals::set_visual_mode(*mode);
+                *mode = old;
+            }
             *field::<i32>(buf, 1456_usize) = *mode;
             ptr::swap(curswant, saved_curswant);
 
@@ -2755,7 +2759,7 @@ unsafe fn nv_gv_cmd(cap: *mut c_void) {
             *cursor() = *start;
             *start = *host::visual();
         } else {
-            *host::visual_mode() = *mode;
+            reovim_base::editor_globals::set_visual_mode(*mode);
             *curswant = *saved_curswant;
             tpos = *end;
             *cursor() = *start;
