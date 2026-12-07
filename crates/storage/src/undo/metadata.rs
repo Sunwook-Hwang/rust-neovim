@@ -130,7 +130,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 }
             }
             if !result.is_null()
-                && (!reading || crate::upcalls::reovim_upcall_l2_path_os_path_exists(result))
+                && (!reading || crate::upcalls::reovim_upcall_l3_os_path_exists(result))
             {
                 break;
             }

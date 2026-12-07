@@ -21,7 +21,7 @@ unsafe extern "C-unwind" {
     /// `os_fsync` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
     /// `os_remove` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_os_remove(path: *const u8) -> i32;
+    pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
     /// `block_size` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64;
     /// `link_exists` callback for `memfile`.
@@ -63,7 +63,7 @@ unsafe extern "C-unwind" {
     /// `options::reovim_default_fileformat` callback for `fileio_read_lines`.
     pub fn reovim_upcall_l2_fileio_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
-    pub fn reovim_upcall_l2_fileio_set_fileformat(format: i32, flags: i32);
+    pub fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
     /// `storage::memline::reovim_ml_append_current` callback for `fileio_read_lines`.
     pub fn reovim_upcall_l2_fileio_ml_append_current(
         lnum: i32,
@@ -81,7 +81,7 @@ unsafe extern "C-unwind" {
         incomplete: *mut bool,
     ) -> usize;
     /// `value::mbyte::reovim_utf_head_off` callback for `fileio_read_decode`.
-    pub fn reovim_upcall_l2_fileio_utf_head_off(base: *const u8, p: *const u8) -> i32;
+    pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
     pub fn reovim_upcall_l2_fileio_decode_context(line_count: *mut i32, is_binary: *mut bool);
     pub fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32;
@@ -104,7 +104,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
     pub fn reovim_upcall_l2_ml_get_fileformat(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_ml_utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub fn reovim_upcall_l2_ml_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub fn reovim_upcall_l2_fileio_p_enc() -> *mut u8;
@@ -113,13 +112,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8;
     pub fn reovim_upcall_l2_fileio_got_int_ptr() -> *mut bool;
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
-    pub fn reovim_upcall_l2_fileio_enc_canonize(name: *const u8) -> *mut u8;
+    pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
     pub fn reovim_upcall_l2_fileio_my_iconv_open(to: *const u8, from: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l2_fileio_get_fileformat_force(buf: *mut c_void, eap: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_fileio_set_ff(t: i32, flags: i32);
-    pub fn reovim_upcall_l2_fileio_os_remove(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_fileio_has_undofile(name: *const u8) -> bool;
-    pub fn reovim_upcall_l2_fileio_emsg(msg: *const u8);
+    pub fn reovim_upcall_l3_emsg(msg: *const u8);
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
@@ -159,8 +156,8 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l2_path_os_dirname(buf: *mut u8, len: usize) -> i32;
     pub fn reovim_upcall_l2_path_os_realpath(name: *const u8, buf: *mut u8, len: usize) -> *mut u8;
-    pub fn reovim_upcall_l2_path_os_isdir(name: *const u8) -> bool;
-    pub fn reovim_upcall_l2_path_os_path_exists(name: *const u8) -> bool;
+    pub fn reovim_upcall_l3_os_isdir(name: *const u8) -> bool;
+    pub fn reovim_upcall_l3_os_path_exists(name: *const u8) -> bool;
     pub fn reovim_upcall_l2_path_os_file_is_readable(name: *const u8) -> bool;
     pub fn reovim_upcall_l2_path_os_fileid(path: *const u8, id: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_path_os_scandir(dir: *mut c_void, path: *const u8) -> bool;

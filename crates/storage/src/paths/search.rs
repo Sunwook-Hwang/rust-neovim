@@ -26,7 +26,7 @@ pub unsafe extern "C" fn reovim_path_previous_separator(
         }
         while p > base && !sep(p) {
             p = p.sub(1);
-            p = p.sub(crate::upcalls::reovim_upcall_l2_ml_utf_head_off(base, p) as usize);
+            p = p.sub(crate::upcalls::reovim_upcall_l3_utf_head_off(base, p) as usize);
         }
         *position = p;
         i32::from(p > base)

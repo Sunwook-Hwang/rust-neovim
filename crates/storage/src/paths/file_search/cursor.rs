@@ -174,7 +174,7 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
         }
         while p > line {
             let prev = p.sub(1);
-            let head = crate::upcalls::reovim_upcall_l2_ml_utf_head_off(line, prev) as usize;
+            let head = crate::upcalls::reovim_upcall_l3_utf_head_off(line, prev) as usize;
             if head != 0 {
                 p = prev.sub(head);
             } else if filechar(*prev) || (hyperlink && reovim_path_url(prev) != 0) {

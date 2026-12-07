@@ -253,7 +253,7 @@ unsafe fn prepare(
             (*scratch).size,
         ));
         candidate.extend_from_slice(core::slice::from_raw_parts(fixed.data, fixed.size + 1));
-        if crate::upcalls::reovim_upcall_l2_path_os_isdir(candidate.as_ptr()) {
+        if crate::upcalls::reovim_upcall_l3_os_isdir(candidate.as_ptr()) {
             if fixed.size != 0 {
                 append(scratch, fixed.data, fixed.size);
                 if needs_separator(fixed, flags) {

@@ -158,7 +158,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 retired::os_getperm(original)
             };
             let perm = sanitize_undo_perm(raw_perm);
-            if crate::upcalls::reovim_upcall_l2_path_os_path_exists(filename) {
+            if crate::upcalls::reovim_upcall_l3_os_path_exists(filename) {
                 if name.is_null() || !force {
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {

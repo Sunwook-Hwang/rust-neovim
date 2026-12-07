@@ -68,7 +68,6 @@ pub(super) use crate::filesystem_descriptors::{
 pub(super) use crate::upcalls::{
     reovim_upcall_feat_cmp_text_locked as text_locked,
     reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg,
-    reovim_upcall_l2_fileio_os_remove as os_remove, reovim_upcall_l2_path_os_isdir as os_isdir,
     reovim_upcall_l2_undo_block_autocmds as block_autocmds,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
     reovim_upcall_l2_undo_buffer_empty as buffer_empty,
@@ -108,7 +107,8 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_update_tick as update_tick,
     reovim_upcall_l2_undo_update_unload as update_unload,
     reovim_upcall_l2_undo_verbose_enter as verbose_enter,
-    reovim_upcall_l2_undo_verbose_leave as verbose_leave,
+    reovim_upcall_l2_undo_verbose_leave as verbose_leave, reovim_upcall_l3_os_isdir as os_isdir,
+    reovim_upcall_l3_os_remove as os_remove,
     reovim_upcall_l5c_check_cursor_col as check_cursor_col,
     reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
     reovim_upcall_l5c_check_pos as check_pos, reovim_upcall_l5i_edit_beginline as beginline,

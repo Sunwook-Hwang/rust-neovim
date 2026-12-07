@@ -2,8 +2,8 @@
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
     reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_get_fileformat,
-    reovim_upcall_l2_ml_open_buffer, reovim_upcall_l2_ml_utf_head_off,
-    reovim_upcall_l2_ml_utfc_ptr2len,
+    reovim_upcall_l2_ml_open_buffer, reovim_upcall_l2_ml_utfc_ptr2len,
+    reovim_upcall_l3_utf_head_off,
 };
 use reovim_base::{
     Position,
@@ -2750,7 +2750,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement(p: *mut Position) -> i32 {
         if (*p).col == i32::MAX || result == 1 {
             (*p).col = reovim_ml_get_length(*current(), (*p).line);
         }
-        (*p).col -= reovim_upcall_l2_ml_utf_head_off(text, text.add((*p).col as usize));
+        (*p).col -= reovim_upcall_l3_utf_head_off(text, text.add((*p).col as usize));
         result
     }
 }

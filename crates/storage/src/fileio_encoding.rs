@@ -1,7 +1,7 @@
 //! Input encoding selection and Unicode byte-order marks.
 use crate::upcalls::{
-    reovim_upcall_l2_fileio_enc_canon_props, reovim_upcall_l2_fileio_enc_canonize,
-    reovim_upcall_l2_fileio_p_enc,
+    reovim_upcall_l2_fileio_enc_canon_props, reovim_upcall_l2_fileio_p_enc,
+    reovim_upcall_l3_enc_canonize,
 };
 use core::{ffi::CStr, ptr, slice};
 use reovim_base::{
@@ -103,11 +103,11 @@ pub unsafe extern "C" fn reovim_fileio_next_encoding(
         let name = if let Some(i) = bytes.iter().position(|&b| b == b',') {
             let portion = reovim_xmemdupz(start.cast(), i);
             *cursor = start.add(i + 1);
-            let result = reovim_upcall_l2_fileio_enc_canonize(portion.cast());
+            let result = reovim_upcall_l3_enc_canonize(portion.cast());
             reovim_xfree(portion);
             result
         } else {
-            let result = reovim_upcall_l2_fileio_enc_canonize(start);
+            let result = reovim_upcall_l3_enc_canonize(start);
             *cursor = start.add(bytes.len());
             result
         };

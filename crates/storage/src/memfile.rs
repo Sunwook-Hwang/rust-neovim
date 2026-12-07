@@ -807,8 +807,8 @@ use crate::upcalls::{
     reovim_upcall_l2_mf_ml_open_file as ml_open_file,
     reovim_upcall_l2_mf_os_breakcheck as os_breakcheck,
     reovim_upcall_l2_mf_os_char_avail as os_char_avail, reovim_upcall_l2_mf_os_fsync as os_fsync,
-    reovim_upcall_l2_mf_os_remove as os_remove, reovim_upcall_l2_mf_read_eintr as read_eintr,
-    reovim_upcall_l2_mf_write_eintr as write_eintr,
+    reovim_upcall_l2_mf_read_eintr as read_eintr, reovim_upcall_l2_mf_write_eintr as write_eintr,
+    reovim_upcall_l3_os_remove as os_remove,
 };
 /// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]

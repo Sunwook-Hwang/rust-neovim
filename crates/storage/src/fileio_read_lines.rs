@@ -2,7 +2,7 @@
 use crate::upcalls::{
     reovim_upcall_l2_fileio_default_fileformat as reovim_default_fileformat,
     reovim_upcall_l2_fileio_ml_append_current as reovim_ml_append_current,
-    reovim_upcall_l2_fileio_set_fileformat as reovim_set_fileformat,
+    reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
 use core::slice;
 use reovim_base::sha256::{Context, reovim_sha256_update};

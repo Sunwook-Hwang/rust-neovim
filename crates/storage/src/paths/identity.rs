@@ -230,7 +230,7 @@ pub unsafe extern "C" fn reovim_path_simplify(
                         && reovim_path_after_separator(name.add(start), name.add(p), flags) == 0
                     {
                         p -= 1;
-                        p -= crate::upcalls::reovim_upcall_l2_ml_utf_head_off(
+                        p -= crate::upcalls::reovim_upcall_l3_utf_head_off(
                             name.add(start),
                             name.add(p),
                         ) as usize;

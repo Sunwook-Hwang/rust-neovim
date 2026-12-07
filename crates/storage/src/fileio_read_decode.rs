@@ -3,7 +3,7 @@ use crate::allocation::xrealloc;
 use crate::fileio_read_block::Block;
 use crate::upcalls::{
     reovim_upcall_l2_fileio_decode_context, reovim_upcall_l2_fileio_iconv_step,
-    reovim_upcall_l2_fileio_utf_head_off,
+    reovim_upcall_l3_utf_head_off,
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
@@ -257,8 +257,7 @@ impl Decoder {
                     if input_slice[end] < 0x80 {
                         u32::from(input_slice[end])
                     } else {
-                        let head =
-                            reovim_upcall_l2_fileio_utf_head_off(base, base.add(end)) as usize;
+                        let head = reovim_upcall_l3_utf_head_off(base, base.add(end)) as usize;
                         end -= head;
                         invalid = head == 0;
                         reovim_utf_ptr2char(base.add(end)) as u32

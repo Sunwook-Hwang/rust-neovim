@@ -36,14 +36,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
 }
 
 /// # Safety
-/// Forwards `os_remove` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_os_remove")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_remove(path: *const u8) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated path.
-    unsafe { crate::filesystem::operations::reovim_os_remove(path) }
-}
-
-/// # Safety
 /// Returns filesystem block size for open descriptor `fd`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_block_size")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
@@ -203,16 +195,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_default_fileformat() -> 
 }
 
 /// # Safety
-/// Caller must ensure the option table is initialized.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_set_fileformat")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_set_fileformat(format: i32, flags: i32) {
-    // SAFETY: option table is initialized.
-    unsafe {
-        crate::options::reovim_set_fileformat(format, flags);
-    }
-}
-
-/// # Safety
 /// `line` must point to a valid line buffer.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_ml_append_current")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_ml_append_current(
@@ -244,17 +226,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(
                 == *crate::value::mbyte::retired::mbyte_hf::errnos().add(1);
         result
     }
-}
-
-/// # Safety
-/// `base <= p` in a valid UTF-8 buffer.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_utf_head_off")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_utf_head_off(
-    base: *const u8,
-    p: *const u8,
-) -> i32 {
-    // SAFETY: forwards to `reovim_utf_head_off` using the active `MbyteHost`.
-    unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
 }
 
 /// # Safety
@@ -382,16 +353,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_get_fileformat(buf: *mut c_v
     unsafe { crate::options::option_retired::c_get_fileformat(buf) }
 }
 
-/// Computes UTF-8 head byte offset for `reovim-storage::memline`.
-#[unsafe(export_name = "reovim_upcall_l2_ml_utf_head_off")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_utf_head_off(
-    base: *const u8,
-    p: *const u8,
-) -> i32 {
-    // SAFETY: Caller passes valid pointers within the same line buffer.
-    unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
-}
-
 /// Computes grapheme cluster byte length for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_utfc_ptr2len")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_utfc_ptr2len(text: *const u8) -> i32 {
@@ -447,13 +408,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canon_props(name: *c
     unsafe { crate::value::mbyte::reovim_enc_canon_props(name) }
 }
 
-/// Canonicalizes an encoding name for `reovim-storage::fileio_encoding` / `fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_enc_canonize")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canonize(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated encoding name.
-    unsafe { crate::value::mbyte::reovim_enc_canonize(name.cast_mut()) }
-}
-
 /// Opens an iconv descriptor for `reovim-storage::fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_my_iconv_open")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_my_iconv_open(
@@ -474,36 +428,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_get_fileformat_force(
     unsafe { crate::options::reovim_get_fileformat_force(buf, eap) }
 }
 
-/// Sets `'fileformat'` option for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_set_ff")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_set_ff(t: i32, flags: i32) {
-    // SAFETY: `REOVIM_OPTION_HOST` is a static immutable host descriptor.
-    unsafe {
-        crate::options::reovim_set_fileformat(t, flags);
-    }
-}
-
-/// Removes a file path for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_os_remove")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_os_remove(name: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path.
-    unsafe { crate::filesystem::operations::reovim_os_remove(name) }
-}
-
 /// Checks whether a filename has an undofile for `reovim-storage::fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_has_undofile")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_has_undofile(name: *const u8) -> bool {
     // SAFETY: Caller passes valid NUL-terminated buffer filename.
     unsafe { crate::storage::undo::metadata::has_undofile(name.cast_mut()) }
-}
-
-/// Reports a fileio error via `emsg` for `reovim-storage`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_emsg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_emsg(msg: *const u8) {
-    // SAFETY: Caller passes valid NUL-terminated error message.
-    unsafe {
-        crate::message::emsg(msg);
-    }
 }
 
 /// Closes an iconv descriptor for `reovim-storage::fileio_read_stream`.
@@ -614,20 +543,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_realpath(
 ) -> *mut u8 {
     // SAFETY: Caller passes valid path and output buffer.
     unsafe { crate::filesystem::operations::reovim_os_realpath(name, buf, len) }
-}
-
-/// Checks if path is a directory for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_os_isdir")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_isdir(name: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated path.
-    unsafe { crate::filesystem::reovim_os_isdir(name) }
-}
-
-/// Checks if path exists for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_os_path_exists")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_os_path_exists(name: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated path.
-    unsafe { crate::filesystem::reovim_os_path_exists(name) }
 }
 
 /// Checks if file is readable for `reovim-storage::paths`.

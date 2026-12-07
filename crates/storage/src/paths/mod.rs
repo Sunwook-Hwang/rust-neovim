@@ -53,11 +53,11 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_expand_wildcards as os_expand_wildcards;
     #[cfg(not(unix))]
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_file_is_readable as os_file_is_readable;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_isdir as os_isdir;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_path_exists as os_path_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_realpath as os_realpath;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir as os_scandir;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir_next as os_scandir_next;
+    pub(super) use crate::upcalls::reovim_upcall_l3_os_isdir as os_isdir;
+    pub(super) use crate::upcalls::reovim_upcall_l3_os_path_exists as os_path_exists;
     pub(super) use crate::upcalls::reovim_upcall_l4e_globpath as globpath;
     pub(super) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as path_breakcheck;
 

@@ -135,9 +135,7 @@ unsafe fn check_names(
         let sep = PATHSEPSTR.as_ptr();
         for i in (*stack).index..(*stack).count {
             let dir = *(*stack).names.add(i as usize);
-            if reovim_path_with_url(dir) == 0
-                && !crate::upcalls::reovim_upcall_l2_path_os_isdir(dir)
-            {
+            if reovim_path_with_url(dir) == 0 && !crate::upcalls::reovim_upcall_l3_os_isdir(dir) {
                 continue;
             }
             let n = length(dir);
@@ -162,7 +160,7 @@ unsafe fn check_names(
                     || ((h.exists)(file.data)
                         && ((*ctx).what == 2
                             || (((*ctx).what == 1)
-                                == crate::upcalls::reovim_upcall_l2_path_os_isdir(file.data))))
+                                == crate::upcalls::reovim_upcall_l3_os_isdir(file.data))))
                 {
                     let visited = reovim_file_search_visit(
                         &raw mut (*(*ctx).files).visited,
@@ -237,7 +235,7 @@ unsafe fn push_dirs(
             if star && (state.compare)(dir, (*stack).fixed.data) == 0 {
                 continue;
             }
-            if crate::upcalls::reovim_upcall_l2_path_os_isdir(dir) {
+            if crate::upcalls::reovim_upcall_l3_os_isdir(dir) {
                 let next = reovim_file_search_stack_new(
                     dir,
                     length(dir),
