@@ -171,31 +171,74 @@ evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mu
         result
     }
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SimpleFuncCallKind {
+    Lua {
+        name_start: usize,
+        name_len: usize,
+    },
+    Regular {
+        scan_start: usize,
+        parens_off: usize,
+    },
+}
+
+fn classify_simple_func_call(bytes: &[u8]) -> Option<SimpleFuncCallKind> {
+    let offset = bytes.windows(2).position(|s| s == b"()")?;
+    if !bytes[offset + 2..]
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t'))
+    {
+        return None;
+    }
+    if bytes.starts_with(b"v:lua.") {
+        if offset > 6 {
+            Some(SimpleFuncCallKind::Lua {
+                name_start: 6,
+                name_len: offset - 6,
+            })
+        } else {
+            None
+        }
+    } else {
+        let scan_start = if bytes.starts_with(b"<SNR>") {
+            5 + skip_ascii_digits_bytes(&bytes[5..])
+        } else {
+            0
+        };
+        Some(SimpleFuncCallKind::Regular {
+            scan_start,
+            parens_off: offset,
+        })
+    }
+}
+
 evaluation!(may_call_simple_func, reovim_may_call_simple_func, (e, arg: *const u8, ret: *mut Value) -> i32, {
     // SAFETY: only the first empty-argument suffix is considered, as in strstr("()").
     unsafe {
         let bytes = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        let Some(offset) = bytes.windows(2).position(|s| s == b"()") else {
-            return 2;
-        };
-        let parens = arg.add(offset);
-        if *whitespace(parens.add(2).cast_mut()) != 0 {
-            return 2;
-        }
-        if bytes.starts_with(b"v:lua.") {
-            let p = arg.add(6);
-            if p != parens && parser::skip_luafunc_name(e, p) == parens {
-                return eval_host::simple_lua(p, parens.offset_from(p) as usize, ret);
+        match classify_simple_func_call(bytes) {
+            Some(SimpleFuncCallKind::Lua {
+                name_start,
+                name_len,
+            }) => {
+                let p = arg.add(name_start);
+                let parens = arg.add(name_start + name_len);
+                if parser::skip_luafunc_name(e, p) == parens {
+                    return eval_host::simple_lua(p, name_len, ret);
+                }
             }
-        } else {
-            let p = if bytes.starts_with(b"<SNR>") {
-                digits(arg.add(5).cast_mut()).cast_const()
-            } else {
-                arg
-            };
-            if to_name_end(&e.expression, p, true) == parens {
-                return eval_host::simple_func(arg, offset, ret);
+            Some(SimpleFuncCallKind::Regular {
+                scan_start,
+                parens_off,
+            }) => {
+                let p = arg.add(scan_start);
+                let parens = arg.add(parens_off);
+                if to_name_end(&e.expression, p, true) == parens {
+                    return eval_host::simple_func(arg, parens_off, ret);
+                }
             }
+            None => {}
         }
         2
     }
@@ -2336,23 +2379,30 @@ evaluation!(make_expanded_name, reovim_make_expanded_name, (e, begin: *const u8,
         result
     }
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarTargetPrefix {
+    Register(usize),
+    NameScan(usize),
+}
+
+#[inline]
+fn classify_var_target_prefix(bytes: &[u8]) -> VarTargetPrefix {
+    match bytes.first().copied() {
+        Some(b'@') if bytes.len() >= 2 => VarTargetPrefix::Register(2),
+        Some(b'$' | b'&') => VarTargetPrefix::NameScan(1),
+        _ => VarTargetPrefix::NameScan(0),
+    }
+}
+
 evaluation!(skip_var_one, reovim_skip_var_one, (e, arg: *const u8) -> *const u8, {
     // SAFETY: registers consume one name byte; other targets share the full bracket/name traversal.
     unsafe {
-        if *arg == b'@' && *arg.add(1) != 0 {
-            arg.add(2)
-        } else {
-            find_name_end(
-                e,
-                if matches!(*arg, b'$' | b'&') {
-                    arg.add(1)
-                } else {
-                    arg
-                },
-                ptr::null_mut(),
-                ptr::null_mut(),
-                3,
-            )
+        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        match classify_var_target_prefix(bytes) {
+            VarTargetPrefix::Register(advance) => arg.add(advance),
+            VarTargetPrefix::NameScan(offset) => {
+                find_name_end(e, arg.add(offset), ptr::null_mut(), ptr::null_mut(), 3)
+            }
         }
     }
 });
@@ -4993,5 +5043,58 @@ mod plain_name_tests {
         assert_eq!(super::skip_ascii_digits_bytes(b"12345abc"), 5);
         assert_eq!(super::skip_ascii_digits_bytes(b"abc"), 0);
         assert_eq!(super::skip_ascii_digits_bytes(b"09"), 2);
+    }
+
+    #[test]
+    fn simple_func_call_and_var_target_prefix_classifiers() {
+        use super::{
+            SimpleFuncCallKind, VarTargetPrefix, classify_simple_func_call,
+            classify_var_target_prefix,
+        };
+        assert_eq!(
+            classify_simple_func_call(b"v:lua.foo.bar()  "),
+            Some(SimpleFuncCallKind::Lua {
+                name_start: 6,
+                name_len: 7
+            })
+        );
+        assert_eq!(classify_simple_func_call(b"v:lua.()"), None);
+        assert_eq!(
+            classify_simple_func_call(b"<SNR>42_Foo()\t"),
+            Some(SimpleFuncCallKind::Regular {
+                scan_start: 7,
+                parens_off: 11
+            })
+        );
+        assert_eq!(
+            classify_simple_func_call(b"Foo()"),
+            Some(SimpleFuncCallKind::Regular {
+                scan_start: 0,
+                parens_off: 3
+            })
+        );
+        assert_eq!(classify_simple_func_call(b"Foo() + 1"), None);
+        assert_eq!(classify_simple_func_call(b"Foo(1)"), None);
+
+        assert_eq!(
+            classify_var_target_prefix(b"@a"),
+            VarTargetPrefix::Register(2)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"@"),
+            VarTargetPrefix::NameScan(0)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"$HOME"),
+            VarTargetPrefix::NameScan(1)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"&tabstop"),
+            VarTargetPrefix::NameScan(1)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"g:foo"),
+            VarTargetPrefix::NameScan(0)
+        );
     }
 }

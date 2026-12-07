@@ -212,18 +212,41 @@ expression!(tv_check_str_or_nr, reovim_tv_check_str_or_nr, (e, tv: *const Value)
         }
     }
 });
+#[inline]
+fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
+    if lock == 0 {
+        return None;
+    }
+    assert!(matches!(lock, 1 | 2));
+    Some(match (lock == 1, has_name) {
+        (true, false) => c"E741: Value is locked",
+        (false, false) => c"E742: Cannot change value",
+        (true, true) => c"E741: Value is locked: %.*s",
+        (false, true) => c"E742: Cannot change value of %.*s",
+    })
+}
 expression!(value_check_lock, reovim_value_check_lock, (e, lock: i32, name: *const u8, name_len: usize) -> bool, {
     // SAFETY: translate/length services are called only on the original error path.
     unsafe {
-        if lock == 0 { return false; }
-        assert!(matches!(lock, 1 | 2));
+        let Some(fmt) = classify_lock_error(lock, !name.is_null()) else {
+            return false;
+        };
         if name.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(if lock == 1 { c"E741: Value is locked" } else { c"E742: Cannot change value" }.as_ptr().cast());
+            (crate::value::typval_retired::reovim_value_message)(fmt.as_ptr().cast());
         } else {
-            let mut name = name; let mut len = name_len;
-            if len == crate::value::TV_TRANSLATE { name = crate::value::typval_retired::reovim_value_translate(name); len = garray::string_len(name); }
-            else if len == crate::value::TV_CSTRING { len = garray::string_len(name); }
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(if lock == 1 { c"E741: Value is locked: %.*s" } else { c"E742: Cannot change value of %.*s" }.as_ptr().cast(), len as i32, name);
+            let mut name = name;
+            let mut len = name_len;
+            if len == crate::value::TV_TRANSLATE {
+                name = crate::value::typval_retired::reovim_value_translate(name);
+                len = garray::string_len(name);
+            } else if len == crate::value::TV_CSTRING {
+                len = garray::string_len(name);
+            }
+            crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
+                fmt.as_ptr().cast(),
+                len as i32,
+                name,
+            );
         }
         true
     }
@@ -466,14 +489,35 @@ expression!(get_id_len, reovim_get_id_len, (e, arg: *mut *const u8) -> i32, {
         len as i32
     }
 });
+/// Pure Safe Rust scanner for a Vim literal dict key (`[A-Za-z0-9_-]+`) followed by ASCII whitespace.
+/// Returns `Some((key_len, next_offset))` or `None` if `source` does not start with a key byte.
+#[inline]
+pub fn scan_literal_key_bytes(source: &[u8]) -> Option<(usize, usize)> {
+    let key_len = source
+        .iter()
+        .take_while(|&&b| is_dict_char(i32::from(b as i8)) || b == b'-')
+        .count();
+    if key_len == 0 {
+        return None;
+    }
+    let ws_len = source[key_len..]
+        .iter()
+        .take_while(|&&b| matches!(b, b' ' | b'\t'))
+        .count();
+    Some((key_len, key_len + ws_len))
+}
 expression!(get_literal_key, reovim_get_literal_key, (e, arg: *mut *mut u8, tv: *mut Value) -> i32, {
     // SAFETY: the literal key is copied before the input cursor advances.
     unsafe {
-        let start = *arg; let mut p = start;
-        if !is_dict_char(i32::from(*p as i8)) && *p != b'-' { return 0; }
-        while is_dict_char(i32::from(*p as i8)) || *p == b'-' { p = p.add(1); }
-        (*tv).kind = STRING; (*tv).data.string = duplicate(start, p.offset_from(start) as usize);
-        while matches!(*p, b' ' | b'\t') { p = p.add(1); } *arg = p; 1
+        let start = *arg;
+        let bytes = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
+        let Some((key_len, next_off)) = scan_literal_key_bytes(bytes) else {
+            return 0;
+        };
+        (*tv).kind = STRING;
+        (*tv).data.string = duplicate(start, key_len);
+        *arg = start.add(next_off);
+        1
     }
 });
 expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: bool) -> *const u8, {
@@ -531,21 +575,52 @@ expression!(eval_concat_str, reovim_eval_concat_str, (e, a: *mut Value, b: *mut 
         clear_value(a); (*a).kind = STRING; (*a).data.string = dest; 1
     }
 });
+#[inline]
+fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
+    if !keep && bytes.last() == Some(&b'\n') {
+        bytes.len() - 1
+    } else {
+        bytes.len()
+    }
+}
 expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize, keep: bool) -> *mut List, {
-    // SAFETY: caller supplies a nonempty readable range when keep is false, matching the existing C precondition.
+    // SAFETY: caller supplies a readable slice of `len` bytes.
     unsafe {
-        let len = if !keep && *s.add(len-1) == b'\n' { len-1 } else { len };
-        let list = list_alloc(-1); crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), s, len); list
+        let trimmed = if len == 0 {
+            0
+        } else {
+            trim_trailing_newline_len(core::slice::from_raw_parts(s, len), keep)
+        };
+        let list = list_alloc(-1);
+        crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), s, trimmed);
+        list
     }
 });
 use crate::ffi::libc_ext::{atan2, fmod, pow, strtod};
+/// Pure Safe Rust prefix parser for Vim special float literals (`inf`, `-inf`, `nan`, case-insensitive).
+#[inline]
+pub fn parse_special_float_prefix(bytes: &[u8]) -> Option<(f64, usize)> {
+    if bytes.len() >= 3 && bytes[..3].eq_ignore_ascii_case(b"inf") {
+        Some((f64::INFINITY, 3))
+    } else if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(b"-inf") {
+        Some((f64::NEG_INFINITY, 4))
+    } else if bytes.len() >= 3 && bytes[..3].eq_ignore_ascii_case(b"nan") {
+        Some((f64::NAN, 3))
+    } else {
+        None
+    }
+}
 expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f64) -> usize, {
-    // SAFETY: preserve the platform/locale comparison and strtod's exact consumed endpoint.
+    // SAFETY: preserve special literal prefixes and strtod's exact consumed endpoint.
     unsafe {
-        if crate::value::expression::evaluator::retired::hosts::strncasecmp(s,c"inf".as_ptr().cast(),3)==0 { *output=f64::INFINITY; return 3; }
-        if crate::value::expression::evaluator::retired::hosts::strncasecmp(s,c"-inf".as_ptr().cast(),4)==0 { *output=f64::NEG_INFINITY; return 4; }
-        if crate::value::expression::evaluator::retired::hosts::strncasecmp(s,c"nan".as_ptr().cast(),3)==0 { *output=f64::NAN; return 3; }
-        let mut end=ptr::null_mut(); *output=strtod(s,&mut end); end.offset_from(s) as usize
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        if let Some((val, consumed)) = parse_special_float_prefix(bytes) {
+            *output = val;
+            return consumed;
+        }
+        let mut end = ptr::null_mut();
+        *output = strtod(s, &mut end);
+        end.offset_from(s) as usize
     }
 });
 expression!(float_op_wrapper, reovim_float_op_wrapper, (e, args: *mut Value, ret: *mut Value, op: unsafe extern "C" fn(f64) -> f64) -> (), {
@@ -2485,5 +2560,45 @@ mod safe_helper_tests {
         assert_eq!(vim_abs_i64(42, false), 42);
         assert_eq!(vim_abs_i64(i64::MIN, false), i64::MIN);
         assert_eq!(vim_abs_i64(42, true), -1);
+    }
+
+    #[test]
+    fn lock_literal_key_newline_and_special_float_parsers() {
+        use super::{
+            classify_lock_error, parse_special_float_prefix, scan_literal_key_bytes,
+            trim_trailing_newline_len,
+        };
+        assert_eq!(classify_lock_error(0, false), None);
+        assert_eq!(
+            classify_lock_error(1, false),
+            Some(c"E741: Value is locked")
+        );
+        assert_eq!(
+            classify_lock_error(2, true),
+            Some(c"E742: Cannot change value of %.*s")
+        );
+
+        assert_eq!(scan_literal_key_bytes(b"foo-bar \t: 1"), Some((7, 9)));
+        assert_eq!(scan_literal_key_bytes(b"-k"), Some((2, 2)));
+        assert_eq!(scan_literal_key_bytes(b" foo"), None);
+        assert_eq!(scan_literal_key_bytes(b""), None);
+
+        assert_eq!(trim_trailing_newline_len(b"abc\n", false), 3);
+        assert_eq!(trim_trailing_newline_len(b"abc\n", true), 4);
+        assert_eq!(trim_trailing_newline_len(b"abc", false), 3);
+        assert_eq!(trim_trailing_newline_len(b"", false), 0);
+
+        assert_eq!(
+            parse_special_float_prefix(b"INF+1"),
+            Some((f64::INFINITY, 3))
+        );
+        assert_eq!(
+            parse_special_float_prefix(b"-InF"),
+            Some((f64::NEG_INFINITY, 4))
+        );
+        let (nan_val, nan_len) = parse_special_float_prefix(b"NaN!").unwrap();
+        assert!(nan_val.is_nan());
+        assert_eq!(nan_len, 3);
+        assert_eq!(parse_special_float_prefix(b"3.14"), None);
     }
 }
