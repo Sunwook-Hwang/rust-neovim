@@ -163,11 +163,13 @@ export!(reovim_normal_need_additional_char,normal_need_additional_char,(s:*mut N
 
 unsafe fn refresh_index(s: *mut NormalState) {
     unsafe {
-        (*s).idx = command_index::reovim_find_command(
+        (*s).idx = command_index::find_command(
             (*s).ca.character,
-            crate::value::normal_mode::host::commands(),
-            crate::value::normal_mode::host::command_index(),
-            188_usize,
+            core::slice::from_raw_parts(crate::value::normal_mode::host::commands(), 188_usize),
+            core::slice::from_raw_parts(
+                crate::value::normal_mode::host::command_index(),
+                188_usize,
+            ),
             *crate::value::normal_mode::host::max_linear(),
         );
     }

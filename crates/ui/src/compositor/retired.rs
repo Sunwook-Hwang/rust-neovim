@@ -50,8 +50,8 @@ pub static layers: SyncCell<Layers> = SyncCell::new(Layers {
 pub(super) static bufsize: SyncCell<usize> = SyncCell::new(0);
 pub(super) static linebuf: SyncCell<*mut u32> = SyncCell::new(ptr::null_mut());
 pub(super) static attrbuf: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
-static chk_width: SyncCell<i32> = SyncCell::new(0);
-static chk_height: SyncCell<i32> = SyncCell::new(0);
+static CHK_WIDTH: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+static CHK_HEIGHT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 pub(super) static curgrid: SyncCell<*mut Grid> = SyncCell::new(ptr::null_mut());
 pub(super) static valid_screen: SyncCell<bool> = SyncCell::new(true);
 pub(super) static msg_current_row: SyncCell<i32> = SyncCell::new(i32::MAX);
@@ -112,20 +112,16 @@ pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
+pub(super) extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
     if cfg!(debug_assertions) {
-        unsafe {
-            assert!(endcol <= *chk_width.get() as i64);
-            assert!(row < *chk_height.get() as i64);
-        }
+        assert!(endcol <= i64::from(CHK_WIDTH.load(core::sync::atomic::Ordering::Relaxed)));
+        assert!(row < i64::from(CHK_HEIGHT.load(core::sync::atomic::Ordering::Relaxed)));
     }
 }
-pub(super) unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
+pub(super) extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
     if cfg!(debug_assertions) {
-        unsafe {
-            *chk_width.get() = width;
-            *chk_height.get() = height;
-        }
+        CHK_WIDTH.store(width, core::sync::atomic::Ordering::Relaxed);
+        CHK_HEIGHT.store(height, core::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -170,3 +166,15 @@ entry!("ui_comp_grid_scroll",entry_ui_comp_grid_scroll,(grid:i64,top:i64,bot:i64
     reovim_ui_comp_grid_scroll(grid,top,bot,left,right,rows,cols));
 entry!("ui_comp_grid_resize",entry_ui_comp_grid_resize,(grid:i64,width:i64,height:i64)->(),
     reovim_ui_comp_grid_resize(grid,width,height));
+
+#[cfg(test)]
+mod tests {
+    use super::{reovim_compositor_check_size, reovim_compositor_resized};
+
+    #[test]
+    fn compositor_check_size_tracks_resized_bounds() {
+        reovim_compositor_resized(80, 24);
+        reovim_compositor_check_size(0, 80);
+        reovim_compositor_check_size(23, 80);
+    }
+}

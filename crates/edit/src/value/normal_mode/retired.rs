@@ -20,7 +20,10 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
 entry!("init_normal_cmds",entry_init_normal_cmds,()->(),
-    *NV_MAX_LINEAR.get() = super::command_index::reovim_init_normal_cmds(NV_CMDS.as_ptr().cast(), NV_CMD_IDX.get().cast(), NV_CMDS_SIZE));
+*NV_MAX_LINEAR.get() = super::command_index::init_normal_cmds(
+    core::slice::from_raw_parts(NV_CMDS.as_ptr().cast(), NV_CMDS_SIZE),
+    &mut *NV_CMD_IDX.get(),
+));
 entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast()));
 entry!("op_pending",entry_op_pending,()->bool,super::reovim_op_pending());
 entry!("normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode));

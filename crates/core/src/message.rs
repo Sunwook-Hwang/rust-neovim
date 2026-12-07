@@ -4576,19 +4576,25 @@ pub unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> u
     copy_fixed_message(slice, text)
 }
 
+/// Appends `text` (stopping at the first NUL) onto the existing NUL-terminated string in `dst`.
+pub fn append_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let len = dst.iter().position(|&b| b == 0).unwrap_or(dst.len());
+    if len >= dst.len() {
+        return 0;
+    }
+    copy_fixed_message(&mut dst[len..], text)
+}
+
 pub unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
     if capacity == 0 || dst.is_null() {
         return 0;
     }
-    // SAFETY: Caller guarantees pointer is a valid NUL-terminated C string.
-    let len = unsafe { core::ffi::CStr::from_ptr(dst.cast()).count_bytes() };
-    let remaining = capacity.saturating_sub(len);
-    if remaining == 0 {
-        return 0;
-    }
     // SAFETY: Caller guarantees pointer is non-null and valid for the given capacity.
-    let slice = unsafe { core::slice::from_raw_parts_mut(dst.add(len), remaining) };
-    copy_fixed_message(slice, text)
+    let slice = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
+    append_fixed_message(slice, text)
 }
 
 pub use self::format_values as format_to_buf;
@@ -4975,18 +4981,15 @@ mod tests {
     #[test]
     fn test_copy_and_append_bytes_to_buf() {
         let mut buf = [0xAAu8; 16];
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        let n = unsafe { copy_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"hello") };
+        let n = copy_fixed_message(&mut buf, b"hello");
         assert_eq!(n, 5);
         assert_eq!(&buf[..6], b"hello\0");
 
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        let added = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b" world!") };
+        let added = append_fixed_message(&mut buf, b" world!");
         assert_eq!(added, 7);
         assert_eq!(&buf[..13], b"hello world!\0");
 
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        let clipped = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"12345") };
+        let clipped = append_fixed_message(&mut buf, b"12345");
         assert_eq!(clipped, 3);
         assert_eq!(&buf[..16], b"hello world!123\0");
     }
