@@ -1481,67 +1481,46 @@ mod parser_host_tests {
     fn pack_lines_into_chunk_batches_lines_translates_embedded_nl_and_handles_boundaries() {
         let lines: [&[u8]; 3] = [b"abc\ndef", b"1234", b"end"];
         let mut out = [0u8; 64];
-        let n = unsafe {
-            pack_lines_into_chunk(
-                0,
-                0,
-                lines.len() as i32,
-                |lnum| {
-                    let s = lines[(lnum - 1) as usize];
-                    (s.as_ptr(), s.len())
-                },
-                |lnum| lnum < lines.len() as i32,
-                out.as_mut_ptr(),
-                out.len(),
-            )
-        };
+        let n = pack_lines_into_chunk(
+            0,
+            0,
+            lines.len() as i32,
+            |lnum| lines[(lnum - 1) as usize],
+            |lnum| lnum < lines.len() as i32,
+            &mut out,
+        );
         assert_eq!(&out[..n], b"abc\0def\n1234\nend");
 
         // Exact-capacity boundary: line fills buffer completely, EOL is emitted on next call.
         let mut small = [0u8; 4];
-        let n1 = unsafe {
-            pack_lines_into_chunk(
-                1,
-                0,
-                lines.len() as i32,
-                |lnum| {
-                    let s = lines[(lnum - 1) as usize];
-                    (s.as_ptr(), s.len())
-                },
-                |_| true,
-                small.as_mut_ptr(),
-                small.len(),
-            )
-        };
+        let n1 = pack_lines_into_chunk(
+            1,
+            0,
+            lines.len() as i32,
+            |lnum| lines[(lnum - 1) as usize],
+            |_| true,
+            &mut small,
+        );
         assert_eq!(&small[..n1], b"1234");
-        let n2 = unsafe {
-            pack_lines_into_chunk(
-                1,
-                4,
-                lines.len() as i32,
-                |lnum| {
-                    let s = lines[(lnum - 1) as usize];
-                    (s.as_ptr(), s.len())
-                },
-                |lnum| lnum < lines.len() as i32,
-                small.as_mut_ptr(),
-                small.len(),
-            )
-        };
+        let n2 = pack_lines_into_chunk(
+            1,
+            4,
+            lines.len() as i32,
+            |lnum| lines[(lnum - 1) as usize],
+            |lnum| lnum < lines.len() as i32,
+            &mut small,
+        );
         assert_eq!(&small[..n2], b"\nend");
 
         // Out-of-range row / column returns 0.
-        let n_oob = unsafe {
-            pack_lines_into_chunk(
-                3,
-                0,
-                lines.len() as i32,
-                |_| (ptr::null(), 0),
-                |_| true,
-                small.as_mut_ptr(),
-                small.len(),
-            )
-        };
+        let n_oob = pack_lines_into_chunk(
+            3,
+            0,
+            lines.len() as i32,
+            |_| b"".as_slice(),
+            |_| true,
+            &mut small,
+        );
         assert_eq!(n_oob, 0);
     }
 }

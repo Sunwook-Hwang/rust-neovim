@@ -335,11 +335,8 @@ pub unsafe extern "C" fn reovim_tui_default_colors_set(
 }
 /// Scan a contiguous run of single-width ASCII cells starting at `col` (up to `safe_right`,
 /// capped at `out.len()`) that share `attr`.
-///
-/// # Safety
-/// `line` must point to at least `right as usize` initialized `Cell` entries.
-unsafe fn scan_ascii_run(
-    line: *const Cell,
+fn scan_ascii_run(
+    line: &[Cell],
     col: i32,
     safe_right: i32,
     right: i32,
@@ -349,14 +346,12 @@ unsafe fn scan_ascii_run(
     let mut len = 0usize;
     let mut c = col;
     while c < safe_right && len < out.len() {
-        // SAFETY: caller guarantees `line` has at least `right` cells and `c < safe_right <= right`.
-        let cell = unsafe { &*line.add(c as usize) };
+        let cell = &line[c as usize];
         if cell.attr != attr {
             break;
         }
         let ascii = crate::grid::controller::schar_get_ascii(cell.data);
-        // SAFETY: `c < right - 1` guarantees `c + 1 < right`.
-        let double = c < right - 1 && unsafe { (*line.add((c + 1) as usize)).data == 0 };
+        let double = c < right - 1 && line[(c + 1) as usize].data == 0;
         if ascii == 0 || double {
             break;
         }
@@ -384,7 +379,8 @@ unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
                 && crate::grid::controller::schar_get_ascii((*cell).data) != 0
             {
                 let attr = (*cell).attr;
-                let len = scan_ascii_run(line, col, safe_right, right, attr, &mut run_buf);
+                let row_slice = core::slice::from_raw_parts(line, right as usize);
+                let len = scan_ascii_run(row_slice, col, safe_right, right, attr, &mut run_buf);
                 if len > 0 {
                     reovim_tui_cursor_goto(tui, row, col);
                     (h.attrs)(tui, attr);
@@ -548,20 +544,17 @@ mod tests {
             ascii_cell(b'z', 2),
         ];
         let mut buf = [0u8; 16];
-        // SAFETY: `row` has 8 initialized `Cell` entries and `right == 8`.
-        unsafe {
-            let n1 = scan_ascii_run(row.as_ptr(), 0, 7, 8, 1, &mut buf);
-            assert_eq!(&buf[..n1], b"abc");
+        let n1 = scan_ascii_run(&row, 0, 7, 8, 1, &mut buf);
+        assert_eq!(&buf[..n1], b"abc");
 
-            // Stops before double-width cell at index 5 (`row[6].data == 0`).
-            let n2 = scan_ascii_run(row.as_ptr(), 3, 7, 8, 2, &mut buf);
-            assert_eq!(&buf[..n2], b"de");
+        // Stops before double-width cell at index 5 (`row[6].data == 0`).
+        let n2 = scan_ascii_run(&row, 3, 7, 8, 2, &mut buf);
+        assert_eq!(&buf[..n2], b"de");
 
-            // Stops at `safe_right` (excludes final column 7).
-            row[6] = ascii_cell(b'y', 2);
-            let n3 = scan_ascii_run(row.as_ptr(), 3, 7, 8, 2, &mut buf);
-            assert_eq!(&buf[..n3], b"deWy");
-        }
+        // Stops at `safe_right` (excludes final column 7).
+        row[6] = ascii_cell(b'y', 2);
+        let n3 = scan_ascii_run(&row, 3, 7, 8, 2, &mut buf);
+        assert_eq!(&buf[..n3], b"deWy");
     }
 
     use crate::allocation::{xfree, xmalloc};

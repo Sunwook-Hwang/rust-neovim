@@ -161,14 +161,17 @@ mod tests {
     fn entry_schar_get_ascii_returns_platform_c_char() {
         for b in 1u8..128 {
             let sc = u32::from_ne_bytes([b, 0, 0, 0]);
-            // SAFETY: `entry_schar_get_ascii` is pure and ignores the host table.
-            let got: c_char = unsafe { entry_schar_get_ascii(sc) };
+            let got: c_char = crate::grid::controller::schar_get_ascii(sc) as c_char;
             assert_eq!(got, b as c_char);
         }
-        // SAFETY: `entry_schar_get_ascii` is pure and ignores the host table.
-        assert_eq!(unsafe { entry_schar_get_ascii(0) }, 0 as c_char);
+        assert_eq!(
+            crate::grid::controller::schar_get_ascii(0) as c_char,
+            0 as c_char
+        );
         let non_ascii = u32::from_ne_bytes([0xc3, 0xa9, 0, 0]);
-        // SAFETY: `entry_schar_get_ascii` is pure and ignores the host table.
-        assert_eq!(unsafe { entry_schar_get_ascii(non_ascii) }, 0 as c_char);
+        assert_eq!(
+            crate::grid::controller::schar_get_ascii(non_ascii) as c_char,
+            0 as c_char
+        );
     }
 }

@@ -252,70 +252,58 @@ pub fn line_has_eol(
 
 /// Packs consecutive buffer lines into `output[..capacity]`, translating embedded `\n` to `\0`.
 ///
-/// # Safety
-/// `output` must be valid for writes of `capacity` bytes; each `get_line` result must be valid
-/// for reads of its returned length.
-pub unsafe fn pack_lines_into_chunk<F, E>(
+/// Pack buffer lines into `output` starting at `(row, col)`, translating embedded `\n` to NUL.
+pub fn pack_lines_into_chunk<'a, F, E>(
     mut row: i32,
     mut col: usize,
     count: i32,
     mut get_line: F,
     has_eol: E,
-    output: *mut u8,
-    capacity: usize,
+    output: &mut [u8],
 ) -> usize
 where
-    F: FnMut(i32) -> (*const u8, usize),
+    F: FnMut(i32) -> &'a [u8],
     E: Fn(i32) -> bool,
 {
-    // SAFETY: caller upholds `output` capacity and `get_line` slice validity.
-    unsafe {
-        if row >= count {
-            return 0;
-        }
-        let mut written = 0usize;
-        while row < count && written < capacity {
-            let number = row.wrapping_add(1);
-            let (text, length) = get_line(number);
-            if col > length {
-                break;
-            }
-            let avail = length - col;
-            let copy = avail.min(capacity - written);
-            if copy > 0 {
-                let dst = output.add(written);
-                core::ptr::copy_nonoverlapping(text.add(col), dst, copy);
-                let mut p = dst;
-                let mut rem = copy;
-                while rem > 0 {
-                    let found =
-                        crate::ffi::libc_ext::memchr(p.cast(), i32::from(b'\n'), rem).cast::<u8>();
-                    if found.is_null() {
-                        break;
-                    }
-                    *found = 0;
-                    let advance = found.offset_from(p) as usize + 1;
-                    p = found.add(1);
-                    rem -= advance;
-                }
-                written += copy;
-            }
-            if copy < avail {
-                break;
-            }
-            if has_eol(number) {
-                if written < capacity {
-                    *output.add(written) = b'\n';
-                    written += 1;
-                } else {
-                    break;
-                }
-            }
-            row += 1;
-            col = 0;
-        }
-        written
+    if row >= count {
+        return 0;
     }
+    let capacity = output.len();
+    let mut written = 0usize;
+    while row < count && written < capacity {
+        let number = row.wrapping_add(1);
+        let text = get_line(number);
+        let length = text.len();
+        if col > length {
+            break;
+        }
+        let avail = length - col;
+        let copy = avail.min(capacity - written);
+        if copy > 0 {
+            let dst = &mut output[written..written + copy];
+            dst.copy_from_slice(&text[col..col + copy]);
+            for b in dst.iter_mut() {
+                if *b == b'\n' {
+                    *b = 0;
+                }
+            }
+            written += copy;
+        }
+        if copy < avail {
+            break;
+        }
+        if has_eol(number) {
+            if written < capacity {
+                output[written] = b'\n';
+                written += 1;
+            } else {
+                break;
+            }
+        }
+        row += 1;
+        col = 0;
+    }
+    written
 }
 
 /// # Safety
@@ -345,11 +333,15 @@ pub unsafe fn reovim_ts_input_chunk(
             count,
             |number| {
                 let (text, length) = crate::storage::memline::ml_get_with_length(buffer, number);
-                (text.cast_const(), length.max(0) as usize)
+                let len = length.max(0) as usize;
+                if text.is_null() || len == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(text.cast_const(), len)
+                }
             },
             |number| line_has_eol(number, count, binary, fixed, eol, no_eol),
-            output,
-            capacity,
+            core::slice::from_raw_parts_mut(output, capacity),
         );
         *bytes_read = written as u32;
         if written == 0 {
@@ -411,39 +403,25 @@ mod tests {
         let lines: [&[u8]; 2] = [b"alpha", b"beta"];
         let mut out = [0u8; 64];
         // Buffer has `noeol` (`eol == 0`, `fixed == 0`): line 1 gets `\n`, last line does not.
-        // SAFETY: `out` has 64 writable bytes and `lines` entries are valid byte slices.
-        let n = unsafe {
-            pack_lines_into_chunk(
-                0,
-                0,
-                2,
-                |num| {
-                    let s = lines[(num - 1) as usize];
-                    (s.as_ptr(), s.len())
-                },
-                |num| line_has_eol(num, 2, 0, 0, 0, 0),
-                out.as_mut_ptr(),
-                out.len(),
-            )
-        };
+        let n = pack_lines_into_chunk(
+            0,
+            0,
+            2,
+            |num| lines[(num - 1) as usize],
+            |num| line_has_eol(num, 2, 0, 0, 0, 0),
+            &mut out,
+        );
         assert_eq!(&out[..n], b"alpha\nbeta");
 
         // With `eol == 1`, last line includes trailing `\n`.
-        // SAFETY: `out` has 64 writable bytes and `lines` entries are valid byte slices.
-        let n_eol = unsafe {
-            pack_lines_into_chunk(
-                0,
-                0,
-                2,
-                |num| {
-                    let s = lines[(num - 1) as usize];
-                    (s.as_ptr(), s.len())
-                },
-                |num| line_has_eol(num, 2, 0, 0, 1, 0),
-                out.as_mut_ptr(),
-                out.len(),
-            )
-        };
+        let n_eol = pack_lines_into_chunk(
+            0,
+            0,
+            2,
+            |num| lines[(num - 1) as usize],
+            |num| line_has_eol(num, 2, 0, 0, 1, 0),
+            &mut out,
+        );
         assert_eq!(&out[..n_eol], b"alpha\nbeta\n");
     }
 }
