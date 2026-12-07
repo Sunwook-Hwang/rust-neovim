@@ -130,19 +130,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_lines_info(
 }
 
 /// # Safety
-/// `line` must point to a valid line buffer.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_ml_append_current")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_ml_append_current(
-    lnum: i32,
-    line: *mut u8,
-    len: i32,
-    newfile: i32,
-) -> i32 {
-    // SAFETY: caller passes valid line buffer.
-    unsafe { crate::storage::memline::reovim_ml_append_current(lnum, line, len, newfile) }
-}
-
-/// # Safety
 /// All output pointers must be non-null writable.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_step")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(

@@ -720,10 +720,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
     }
 }
 
-#[unsafe(export_name = "reovim_upcall_l3_profile_passed_limit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool {
-    unsafe { crate::profile::reovim_profile_passed_limit(tm, crate::os_time::reovim_os_hrtime) }
-}
 #[unsafe(export_name = "reovim_upcall_l4e_profile_dump")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_dump() {
     unsafe { crate::profile_retired::profile_dump() }

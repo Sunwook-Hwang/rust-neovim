@@ -3,7 +3,7 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-use crate::upcalls::{reovim_upcall_l0_get_var_value as get_var_value, vim_isprintc};
+use crate::upcalls::{reovim_upcall_l4e_v_get_var_value as get_var_value, vim_isprintc};
 
 unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
     // SAFETY: link-time upcall into `reovim-core` `utf_composinglike`.
@@ -1204,7 +1204,7 @@ pub(crate) mod host {
     #[inline(always)]
     pub(crate) unsafe fn transchar(c: i32) -> *const u8 {
         // SAFETY: link-time upcall into `reovim-core` `transchar`.
-        unsafe { crate::upcalls::reovim_upcall_l0_transchar(c) }
+        unsafe { crate::upcalls::reovim_upcall_l4e_t_transchar(c).cast_const() }
     }
     #[inline(always)]
     pub(crate) fn compose_fn() -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {

@@ -136,18 +136,6 @@ table_callback!(
 );
 table_callback!(float_op_wrapper, ee::funcs_retired::float_op_wrapper);
 
-// L0/L3 shims into `value::expression`, moved from reovim-state (`upcall_exports_l0.rs`, `upcall_exports_l3.rs`).
-e!(
-    reovim_upcall_l0_get_var_value,
-    (name: *const u8) -> *mut u8,
-    crate::value::expression::evaluator::vars::retired::entry_get_var_value(name)
-);
-e!(
-    reovim_upcall_l0_transchar,
-    (c: i32) -> *const u8,
-    crate::value::expression::text::retired::entry_transchar(c).cast_const()
-);
-
 /// # Safety
 /// `text` and `esc_chars` must be valid NUL-terminated strings.
 #[unsafe(export_name = "reovim_upcall_l0_escape_text")]

@@ -102,7 +102,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l4e_profile_setlimit(msec: i64) -> u64;
-    pub fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool;
     pub fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
@@ -249,7 +248,7 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64;
     pub fn reovim_upcall_l3_regex_maxmem() -> i64;
-    pub fn reovim_upcall_l3_regex_line_len(buf: *mut c_void, lnum: i32) -> i32;
+    pub fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_l3_regex_class_error(c: i64);
     pub fn reovim_upcall_l3_regex_virtual_width(
         win: *mut c_void,

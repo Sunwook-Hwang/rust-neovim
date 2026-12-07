@@ -4,10 +4,10 @@ pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
+    reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_arabic_shaping as regex_arabic_shaping,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
-    reovim_upcall_l3_regex_line_len as regex_line_len,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
     reovim_upcall_l3_regex_maxmem as regex_maxmem,
     reovim_upcall_l3_regex_option_engine_ptr as regex_option_engine_ptr,

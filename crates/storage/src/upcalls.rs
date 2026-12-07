@@ -63,7 +63,7 @@ unsafe extern "C-unwind" {
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
     pub fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
     /// `storage::memline::reovim_ml_append_current` callback for `fileio_read_lines`.
-    pub fn reovim_upcall_l2_fileio_ml_append_current(
+    pub fn reovim_upcall_l2s_ml_append_current(
         lnum: i32,
         line: *mut u8,
         len: i32,

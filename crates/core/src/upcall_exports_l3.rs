@@ -1364,17 +1364,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_maxmem() -> i64 {
 }
 
 /// # Safety
-/// Forwards `memline::native::ml_get_buf_len` for `reovim-text::regex_engine`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_line_len")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_line_len(
-    buf: *mut c_void,
-    lnum: i32,
-) -> i32 {
-    // SAFETY: caller guarantees live `buf` and valid 1-based `lnum`.
-    unsafe { crate::storage::memline::native::ml_get_buf_len(buf, lnum) }
-}
-
-/// # Safety
 /// Reports E877 invalid character class error via `reovim_siemsg`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_class_error")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_class_error(c: i64) {

@@ -272,14 +272,6 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(i32) -> bool = reovim_base::upcalls::vim_isprintc;
     let _: unsafe extern "C" fn(i32) -> bool =
         crate::value::expression::text::retired::entry_vim_isprintc;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
-        reovim_base::upcalls::reovim_upcall_l0_get_var_value;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
-        reovim_expr::upcall_exports::reovim_upcall_l0_get_var_value;
-    let _: unsafe extern "C-unwind" fn(i32) -> *const u8 =
-        reovim_base::upcalls::reovim_upcall_l0_transchar;
-    let _: unsafe extern "C-unwind" fn(i32) -> *const u8 =
-        reovim_expr::upcall_exports::reovim_upcall_l0_transchar;
     let _: unsafe extern "C-unwind" fn() -> i64 = reovim_base::upcalls::reovim_upcall_l0_os_get_pid;
     let _: unsafe extern "C-unwind" fn() -> i64 =
         crate::upcall_exports_l0::reovim_upcall_l0_os_get_pid;
@@ -350,10 +342,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_diff_ml_lines_info;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =
         crate::upcall_exports_l2::reovim_upcall_l2_diff_ml_lines_info;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_fileio_ml_append_current;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_fileio_ml_append_current;
     let _: unsafe extern "C-unwind" fn(
         *mut c_void,
         *mut *const u8,
@@ -836,10 +824,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_ml_get_buf;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_ml_get_buf;
-    let _: unsafe extern "C-unwind" fn(u64) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_profile_passed_limit;
-    let _: unsafe extern "C-unwind" fn(u64) -> bool =
-        reovim_features::reovim_upcall_l3_profile_passed_limit;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_p_sps_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =
@@ -1072,10 +1056,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_maxmem;
     let _: unsafe extern "C-unwind" fn() -> i64 =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_maxmem;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_line_len;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_line_len;
     let _: unsafe extern "C-unwind" fn(i64) =
         reovim_text::upcalls::reovim_upcall_l3_regex_class_error;
     let _: unsafe extern "C-unwind" fn(i64) =

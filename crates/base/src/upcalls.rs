@@ -27,9 +27,9 @@ unsafe extern "C-unwind" {
     /// `vim_isprintc(c)` of `value/expression/text_retired.rs`.
     pub fn vim_isprintc(c: i32) -> bool;
     /// `get_var_value(name)` callback for `keycodes_retired`.
-    pub fn reovim_upcall_l0_get_var_value(name: *const u8) -> *mut u8;
+    pub fn reovim_upcall_l4e_v_get_var_value(name: *const u8) -> *mut u8;
     /// `transchar(c)` callback for `keycodes_retired`.
-    pub fn reovim_upcall_l0_transchar(c: i32) -> *const u8;
+    pub fn reovim_upcall_l4e_t_transchar(c: i32) -> *mut u8;
     /// `utf_composinglike(p1, p2, state)` callback for `keycodes_retired`.
     pub fn reovim_upcall_l0_utf_composinglike(
         p1: *const u8,
