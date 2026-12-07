@@ -335,6 +335,21 @@ mod macos_fast_spawn {
             .as_deref()
     }
 
+    /// Builds `[helper, program, argv[0], argv[1], ...]` for `rvim-pty-helper` from safe slices.
+    fn build_helper_argv_slices<'a>(
+        helper: &'a CStr,
+        program: &'a CStr,
+        argv: &[&'a CStr],
+    ) -> Option<Vec<&'a CStr>> {
+        let (&argv0, rest) = argv.split_first()?;
+        let mut out = Vec::with_capacity(argv.len() + 2);
+        out.push(helper);
+        out.push(program);
+        out.push(argv0);
+        out.extend_from_slice(rest);
+        Some(out)
+    }
+
     /// Builds `[helper, program, argv[0], argv[1], ..., NULL]` for `rvim-pty-helper`.
     ///
     /// # Safety
@@ -348,19 +363,18 @@ mod macos_fast_spawn {
     ) -> Option<Vec<*mut u8>> {
         // SAFETY: Caller guarantees `argv` is NULL-terminated and `program` is non-null.
         unsafe {
-            let argv0 = *argv;
-            if argv0.is_null() {
-                return None;
-            }
-            let mut out: Vec<*mut u8> = Vec::with_capacity(8);
-            out.push(helper.as_ptr().cast_mut().cast());
-            out.push(program.cast_mut());
-            out.push(argv0);
-            let mut cur = argv.add(1);
+            let mut argv_slices = Vec::with_capacity(6);
+            let mut cur = argv;
             while !(*cur).is_null() {
-                out.push(*cur);
+                argv_slices.push(CStr::from_ptr((*cur).cast()));
                 cur = cur.add(1);
             }
+            let program_cstr = CStr::from_ptr(program.cast());
+            let built = build_helper_argv_slices(helper, program_cstr, &argv_slices)?;
+            let mut out: Vec<*mut u8> = built
+                .into_iter()
+                .map(|s| s.as_ptr().cast_mut().cast())
+                .collect();
             out.push(ptr::null_mut());
             Some(out)
         }
@@ -489,26 +503,11 @@ mod macos_fast_spawn {
 
         #[test]
         fn build_helper_argv_preserves_program_argv0_and_tail_args() {
-            let mut argv = [
-                c"custom-zsh".as_ptr().cast_mut().cast::<u8>(),
-                c"-c".as_ptr().cast_mut().cast::<u8>(),
-                c"/bin/echo hi".as_ptr().cast_mut().cast::<u8>(),
-                ptr::null_mut(),
-            ];
-            let program = c"/bin/zsh".as_ptr().cast::<u8>();
-            // SAFETY: `argv` is NULL-terminated with valid static C strings and `program` is valid.
-            let built = unsafe {
-                build_helper_argv(c"/opt/rvim/bin/rvim-pty-helper", program, argv.as_mut_ptr())
-            }
-            .unwrap();
-            assert!(built.last().unwrap().is_null());
-            let strs: Vec<&str> = built[..built.len() - 1]
-                .iter()
-                .map(|&p| {
-                    // SAFETY: Each non-null element is a static NUL-terminated UTF-8 C string.
-                    unsafe { CStr::from_ptr(p.cast()) }.to_str().unwrap()
-                })
-                .collect();
+            let argv = [c"custom-zsh", c"-c", c"/bin/echo hi"];
+            let built =
+                build_helper_argv_slices(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &argv)
+                    .unwrap();
+            let strs: Vec<&str> = built.iter().map(|s| s.to_str().unwrap()).collect();
             assert_eq!(
                 strs,
                 vec![
@@ -518,6 +517,10 @@ mod macos_fast_spawn {
                     "-c",
                     "/bin/echo hi",
                 ]
+            );
+            assert!(
+                build_helper_argv_slices(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &[])
+                    .is_none()
             );
         }
     }

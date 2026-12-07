@@ -231,8 +231,7 @@ impl ByteArena {
             let start = chunk.len();
             chunk.extend_from_slice(bytes);
             chunk.push(0);
-            // SAFETY: `start < chunk.len() <= chunk.capacity()`, and chunks never reallocate.
-            return unsafe { chunk.as_mut_ptr().add(start) };
+            return chunk[start..].as_mut_ptr();
         }
         self.alloc_cstr_slow(bytes)
     }
@@ -266,6 +265,24 @@ impl ByteArena {
             let end = start + chunk.len();
             addr >= start && addr < end
         })
+    }
+
+    #[cfg(test)]
+    fn get_cstr(&self, ptr: *const u8) -> Option<&[u8]> {
+        if ptr.is_null() {
+            return None;
+        }
+        let addr = ptr as usize;
+        for chunk in &self.chunks {
+            let start = chunk.as_ptr() as usize;
+            let end = start + chunk.len();
+            if addr >= start && addr < end {
+                let tail = &chunk[addr - start..];
+                let nul = tail.iter().position(|&b| b == 0)?;
+                return Some(&tail[..nul]);
+            }
+        }
+        None
     }
 
     fn clear(&mut self) {
@@ -320,8 +337,7 @@ impl MatchArena {
         {
             let idx = chunk.len();
             chunk.push(item);
-            // SAFETY: `idx < chunk.len() <= chunk.capacity()`, and chunks never reallocate.
-            return unsafe { chunk.as_mut_ptr().add(idx) };
+            return core::ptr::from_mut(&mut chunk[idx]);
         }
         self.alloc_match_slow(item)
     }
@@ -341,6 +357,23 @@ impl MatchArena {
 
     fn owns_bytes(&self, ptr: *const u8) -> bool {
         self.bytes.owns_ptr(ptr)
+    }
+
+    #[cfg(test)]
+    fn get_match(&self, ptr: *const Match) -> Option<&Match> {
+        if ptr.is_null() {
+            return None;
+        }
+        let addr = ptr as usize;
+        let stride = core::mem::size_of::<Match>();
+        for chunk in &self.chunks {
+            let start = chunk.as_ptr() as usize;
+            let end = start + chunk.len() * stride;
+            if addr >= start && addr < end && (addr - start).is_multiple_of(stride) {
+                return chunk.get((addr - start) / stride);
+            }
+        }
+        None
     }
 
     fn owns_match(&self, ptr: *const Match) -> bool {
@@ -4459,8 +4492,7 @@ mod arena_tests {
         assert!(arena.chunks.len() >= 2, "expected multiple byte chunks");
         for (p, expected) in &ptrs {
             assert!(arena.owns_ptr(*p));
-            // SAFETY: `p` was allocated by `arena` and remains valid until `clear()`.
-            let got = unsafe { core::ffi::CStr::from_ptr((*p).cast()).to_bytes() };
+            let got = arena.get_cstr(*p).unwrap();
             assert_eq!(got, expected.as_bytes());
         }
         assert!(!arena.owns_ptr(ptr::null()));
@@ -4480,8 +4512,7 @@ mod arena_tests {
         let p = arena.alloc_cstr(&huge);
         assert_eq!(arena.chunks.len(), 1);
         assert!(arena.chunks[0].capacity() > MAX_BYTE_CHUNK);
-        // SAFETY: `p` points to the NUL-terminated oversized string in `arena`.
-        let got = unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() };
+        let got = arena.get_cstr(p).unwrap();
         assert_eq!(got.len(), huge.len());
         assert_eq!(got[0], b'x');
         assert_eq!(got[got.len() - 1], b'x');
@@ -4508,8 +4539,7 @@ mod arena_tests {
         // Positive owns_match across chunks + intact contents.
         for &(m, expected_score) in &ptrs {
             assert!(arena.owns_match(m));
-            // SAFETY: `m` is owned by `arena` and remains live until `clear()`.
-            assert_eq!(unsafe { (*m).score }, expected_score);
+            assert_eq!(arena.get_match(m).unwrap().score, expected_score);
         }
 
         // Negative owns_match cases: null and stack-allocated Match.
