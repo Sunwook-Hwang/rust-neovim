@@ -28,7 +28,7 @@ pub unsafe fn copy_option_part(
     unsafe { crate::options::copy_option_part(option, buf, len, sep.cast_mut()) }
 }
 use crate::message::{
-    reovim_emsg as emsg, reovim_give_warning as give_warning, reovim_iemsg as iemsg,
+    reovim_give_warning as give_warning, reovim_iemsg as iemsg,
     reovim_internal_error as internal_error, reovim_msg as msg, reovim_msg_puts_hl as msg_puts_hl,
     reovim_verb_msg as verb_msg,
 };
@@ -151,28 +151,6 @@ fn undo_owner_matches_uids(original_uid: u64, undo_uid: u64, current_uid: u64) -
 // Static C callbacks of the retired file, ported. `reovim_undo_native_callbacks` lists
 // them so the retirement test can compare the host fields against them.
 
-pub(crate) unsafe extern "C-unwind" fn reovim_undo_native_error(id: i32) {
-    // SAFETY: Emits static error message strings on the main thread.
-    unsafe {
-        match id {
-            0 => {
-                emsg((&raw const crate::startup::globals_retired::e_modifiable).cast());
-            }
-            1 => {
-                emsg((&raw const crate::startup::globals_retired::e_sandbox).cast());
-            }
-            2 => {
-                emsg((&raw const crate::startup::globals_retired::e_textlock).cast());
-            }
-            3 => iemsg(s(c"E439: Undo list corrupt")),
-            4 => iemsg(s(c"E440: Undo line missing")),
-            5 => {
-                emsg(s(c"E881: Line count changed unexpectedly"));
-            }
-            _ => {}
-        }
-    }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_corruption(
     tag: *const u8,
     name: *const u8,
@@ -181,22 +159,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_corruption(
     unsafe { file::reovim_undo_corruption(tag, name) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
-pub(super) unsafe extern "C-unwind" fn reovim_undo_native_replay_message(kind: i32) {
-    // SAFETY: Emits static undo replay status/error message on the main thread.
-    unsafe {
-        match kind {
-            0 => {
-                msg(s(c"Already at oldest change"), 0);
-            }
-            1 => {
-                msg(s(c"Already at newest change"), 0);
-            }
-            _ => {
-                emsg(s(c"E790: undojoin is not allowed after undo"));
-            }
-        }
-    }
-}
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
     object: *const Extmark,
     undo: bool,
@@ -548,11 +510,9 @@ pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
 /// The ported static callbacks, in this order, for `tests/storage_retired_undo_verify.py`.
-pub static reovim_undo_native_callbacks: [Callback; 21] = [
-    Callback(reovim_undo_native_error as *const ()),
+pub static reovim_undo_native_callbacks: [Callback; 19] = [
     Callback(reovim_undo_native_corruption as *const ()),
     Callback(reovim_undo_native_check as *const ()),
-    Callback(reovim_undo_native_replay_message as *const ()),
     Callback(reovim_undo_native_extmark as *const ()),
     Callback(reovim_undo_native_apply_error as *const ()),
     Callback(reovim_undo_native_time_error as *const ()),
@@ -647,6 +607,12 @@ mod l2_upcall_exports {
             9 => (g::IObuff.get()).cast(),
             11 => (g::fdo_flags.get()).cast(),
             12 => (g::VIsual_active.get()).cast(),
+            13 => (g::VIsual.get()).cast(),
+            14 => (g::p_ccv.get()).cast(),
+            15 => (g::p_fencs.get()).cast(),
+            16 => (g::p_ffs.get()).cast(),
+            17 => (g::starting.get()).cast(),
+            18 => (g::p_ic.get()).cast(),
             _ => (g::VIsual.get()).cast(),
         }
     }
@@ -712,18 +678,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8) {
         // SAFETY: Caller passes valid NUL-terminated kind string.
         unsafe { msg_ext_set_kind(kind) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_error")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_error(id: i32) {
-        // SAFETY: Delegates to `reovim_undo_native_error`.
-        unsafe { reovim_undo_native_error(id) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_replay_message")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_replay_message(kind: i32) {
-        // SAFETY: Delegates to `reovim_undo_native_replay_message`.
-        unsafe { reovim_undo_native_replay_message(kind) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_calendar")]

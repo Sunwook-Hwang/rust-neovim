@@ -1060,7 +1060,7 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
     unsafe {
         use crate::value::mbyte::Position;
         let visual = crate::regex::visual_pos().cast_mut();
-        let active = crate::regex::visual_active().cast_mut();
+        let active = crate::value::window::host::visual_active();
         let wrapscan = retired::wrapscan().cast_mut();
         let saved_wrap = *wrapscan != 0;
         let saved_visual = *visual;

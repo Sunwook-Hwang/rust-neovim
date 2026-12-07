@@ -5,10 +5,9 @@ use crate::{
     spell_dictionary::{self as dictionary, first_lang},
     spell_models::{FromTo, SalItem, Slang},
     upcalls::{
-        reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_os_fopen as os_fopen,
-        reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
+        reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l2_undo_global_ptr,
+        reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-        reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
         reovim_upcall_l3_verbose_enter as verbose_enter,
         reovim_upcall_l3_verbose_leave as verbose_leave,
         reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
@@ -1115,7 +1114,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
                     c"E484: Can't open file %s".as_ptr().cast(),
                     &[crate::spell_affix::FormatArg::Str(name)],
                 );
-            } else if *p_verbose_ptr() > 2 {
+            } else if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
                 verbose_enter();
                 crate::spell_affix::smsg_fmt(
                     0,
@@ -1126,7 +1125,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             }
             false
         } else {
-            if *p_verbose_ptr() > 2 {
+            if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
                 verbose_enter();
                 crate::spell_affix::smsg_fmt(
                     0,

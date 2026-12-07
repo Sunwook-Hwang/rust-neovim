@@ -57,7 +57,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 super::retired::change_warning(b, 0);
             }
             if bottom > (*state(b)).count + 1 {
-                super::retired::reovim_undo_native_error(5);
+                let msg = b"E881: Line count changed unexpectedly";
+                reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
                 return 0;
             }
         }

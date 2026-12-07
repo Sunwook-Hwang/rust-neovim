@@ -206,7 +206,12 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     return;
                 }
                 if closest == closest_start {
-                    retired::reovim_undo_native_replay_message(i32::from(step >= 0));
+                    let msg: &[u8] = if step >= 0 {
+                        b"Already at newest change"
+                    } else {
+                        b"Already at oldest change"
+                    };
+                    crate::upcalls::reovim_upcall_l3_smsg_bytes(msg.as_ptr(), msg.len());
                     return;
                 }
                 target = closest_sequence;

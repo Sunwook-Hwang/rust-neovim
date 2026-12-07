@@ -204,7 +204,7 @@ unsafe fn prepare(
             && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
             && ((*ctx).tag == 0
                 || reovim_text_strchr(
-                    *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr(),
+                    *crate::upcalls::reovim_upcall_l2_undo_global_ptr(7).cast::<*mut u8>(),
                     i32::from(b'd'),
                 )
                 .is_null())

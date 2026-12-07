@@ -9,9 +9,9 @@ use crate::spell_wordtree::{
     at,
 };
 use crate::upcalls::{
-    reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
-    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
     reovim_upcall_l3_regex_exec_program as regex_exec_program,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
@@ -701,7 +701,7 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
             if affix::empty(hi) {
                 hashtab::reovim_hash_add_item_full(ht, hi, dw, hash);
             } else {
-                if *p_verbose_ptr() > 0 {
+                if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 0 {
                     message(M_DUPLICATE, fname, lnum, dw, 0);
                 } else if duplicate == 0 {
                     message(M_FIRST_DUPLICATE, fname, lnum, dw, 0);

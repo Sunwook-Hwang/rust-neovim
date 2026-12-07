@@ -4,7 +4,8 @@ pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
-    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
+    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2_undo_global_ptr,
+    reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
@@ -12,7 +13,6 @@ use crate::upcalls::{
     reovim_upcall_l3_regex_option_engine_ptr as regex_option_engine_ptr,
     reovim_upcall_l3_regex_tv_list_alloc as regex_tv_list_alloc,
     reovim_upcall_l3_regex_tv_list_append_string as regex_tv_list_append_string,
-    reovim_upcall_l3_regex_visual_pos_ptr as regex_visual_pos_ptr,
     reovim_upcall_l3_sugcmd_msg_puts as msg_puts, reovim_upcall_l3_utf_head_off as utf_head_off,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
@@ -718,9 +718,7 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_curwin_ptr as current_win;
 pub use crate::upcalls::reovim_upcall_l3_got_int_ptr as got_int;
 pub use crate::upcalls::reovim_upcall_l3_p_arshape_ptr as arabic_shape;
 pub use crate::upcalls::reovim_upcall_l3_p_tbidi_ptr as terminal_bidi;
-pub use crate::upcalls::reovim_upcall_l3_p_verbose_ptr as verbose;
 pub use crate::upcalls::reovim_upcall_l3_regex_p_sel_ptr as selection;
-pub use crate::upcalls::reovim_upcall_l3_regex_visual_active_ptr as visual_active;
 
 #[inline(always)]
 pub fn time_limit() -> *mut *mut u64 {
@@ -769,7 +767,7 @@ pub(crate) fn matched() -> *mut i32 {
 #[inline(always)]
 pub fn visual_pos() -> *const Position {
     // SAFETY: returns process-lifetime `VIsual` pointer.
-    unsafe { regex_visual_pos_ptr().cast() }
+    unsafe { reovim_upcall_l2_undo_global_ptr(13).cast() }
 }
 #[inline(always)]
 pub fn option_engine() -> *mut i64 {
@@ -4069,7 +4067,7 @@ unsafe fn reg_match_visual() -> bool {
         let mut bottom: Position;
         let mode;
         let want;
-        if *visual_active() {
+        if *reovim_upcall_l2_undo_global_ptr(12).cast::<bool>() {
             top = *visual_pos();
             bottom = ptr::read(win.cast::<u8>().add(window_cursor()).cast::<Position>());
             mode = reovim_base::editor_globals::visual_mode();
@@ -4084,7 +4082,7 @@ unsafe fn reg_match_visual() -> bool {
         if (top.line, top.col) >= (bottom.line, bottom.col) {
             core::mem::swap(&mut top, &mut bottom);
         }
-        if !*visual_active() {
+        if !*reovim_upcall_l2_undo_global_ptr(12).cast::<bool>() {
             let lines = ptr::read(
                 (*current_buf())
                     .cast::<u8>()
@@ -4146,7 +4144,7 @@ unsafe fn reg_match_visual() -> bool {
 unsafe fn report_re_switch(pattern: *const u8) {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
-        if *verbose() > 0 {
+        if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 0 {
             switch_message(pattern);
         }
     }
@@ -4159,7 +4157,7 @@ pub fn cpo_has_literal_backslash(cpo: &[u8]) -> bool {
 fn cpo_literal() -> bool {
     // SAFETY: the editor thread owns the live NUL-terminated option string.
     unsafe {
-        let cpo = *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr();
+        let cpo = *reovim_upcall_l2_undo_global_ptr(7).cast::<*mut u8>();
         !cpo.is_null()
             && cpo_has_literal_backslash(core::ffi::CStr::from_ptr(cpo.cast()).to_bytes())
     }
@@ -4237,7 +4235,9 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         let mut expr = expr_arg;
         let opt_engine = *option_engine_ptr() as i32;
         let extmatch = *extmatch_flags();
-        let can_cache = !expr_arg.is_null() && extmatch == 0 && *verbose() == 0;
+        let can_cache = !expr_arg.is_null()
+            && extmatch == 0
+            && *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() == 0;
         let mut pat_bytes: &[u8] = &[];
         let mut cpo_lit = false;
         if can_cache {

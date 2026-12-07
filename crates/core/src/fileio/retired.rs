@@ -127,21 +127,6 @@ struct Request {
 }
 
 #[inline]
-pub(crate) unsafe fn p_fencs() -> *mut u8 {
-    // SAFETY: Accessed on the editor main thread where global option storage is initialized.
-    unsafe {
-        *globals_retired::p_fencs
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
-}
-#[inline]
-pub(crate) unsafe fn p_ccv() -> *mut u8 {
-    // SAFETY: Accessed on the editor main thread where global option storage is initialized.
-    unsafe { *globals_retired::p_ccv.get().cast_const().cast::<*mut u8>() }
-}
-#[inline]
 pub(super) fn msg_listdo_overwrite() -> i32 {
     reovim_base::editor_globals::msg_listdo_overwrite()
 }

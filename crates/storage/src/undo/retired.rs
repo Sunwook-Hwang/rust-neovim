@@ -85,14 +85,12 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l2_undo_msg_start as msg_start,
     reovim_upcall_l2_undo_native_calendar as reovim_undo_native_calendar,
-    reovim_upcall_l2_undo_native_error as reovim_undo_native_error,
     reovim_upcall_l2_undo_native_file_acl as reovim_undo_native_file_acl,
     reovim_upcall_l2_undo_native_file_group as reovim_undo_native_file_group,
     reovim_upcall_l2_undo_native_file_message as reovim_undo_native_file_message,
     reovim_upcall_l2_undo_native_list_message as reovim_undo_native_list_message,
     reovim_upcall_l2_undo_native_make_directory as reovim_undo_native_make_directory,
     reovim_upcall_l2_undo_native_owner_matches as reovim_undo_native_owner_matches,
-    reovim_upcall_l2_undo_native_replay_message as reovim_undo_native_replay_message,
     reovim_upcall_l2_undo_native_resolve as reovim_undo_native_resolve,
     reovim_upcall_l2_undo_native_summary as reovim_undo_native_summary,
     reovim_upcall_l2_undo_os_getperm as os_getperm, reovim_upcall_l2_undo_os_setperm as os_setperm,
@@ -171,4 +169,16 @@ pub(super) unsafe fn reovim_undo_native_leaf_saved(out: *mut u8, capacity: usize
 pub(super) unsafe fn global_ptr<T>(which: i32) -> *mut T {
     // SAFETY: `reovim_upcall_l2_undo_global_ptr` returns a valid static global pointer.
     unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(which).cast() }
+}
+
+pub(super) fn undo_error_msg(id: i32) -> Option<(&'static [u8], bool)> {
+    match id {
+        0 => Some((b"E21: Cannot make changes, 'modifiable' is off", false)),
+        1 => Some((b"E48: Not allowed in sandbox", false)),
+        2 => Some((b"E565: Not allowed to change text or change window", false)),
+        3 => Some((b"E439: Undo list corrupt", true)),
+        4 => Some((b"E440: Undo line missing", true)),
+        5 => Some((b"E881: Line count changed unexpectedly", false)),
+        _ => None,
+    }
 }

@@ -52,9 +52,7 @@ global_ptr!(cell p_ws_ptr, p_ws, i32);
 global_ptr!(cell p_verbose_ptr, p_verbose, i64);
 global_ptr!(cell p_msm_ptr, p_msm, *mut u8);
 global_ptr!(cell p_sps_ptr, p_sps, *mut u8);
-global_ptr!(cell starting_ptr, starting, i32);
 global_ptr!(cell got_int_ptr, got_int, bool);
-global_ptr!(cell iobuff_ptr, IObuff, u8);
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,

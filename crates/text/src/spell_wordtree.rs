@@ -2,8 +2,8 @@
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use crate::spell_characters::{reovim_spell_caps, reovim_spell_casefold};
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
@@ -236,7 +236,9 @@ pub unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u8) {
         hashtab::reovim_hash_init(ht.as_mut_ptr());
         let mut tot = 0;
         let n = compress_node(spin, (*root).sibling, ht.as_mut_ptr(), &mut tot);
-        if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 || *p_verbose_ptr() > 2 {
+        if *at::<i32>(spin, OFF_SI_VERBOSE) != 0
+            || *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2
+        {
             let perc = if tot > 1_000_000 {
                 (tot - n) / (tot / 100)
             } else if tot == 0 {

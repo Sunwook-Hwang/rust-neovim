@@ -189,27 +189,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
     unsafe { crate::storage::memline::native::ml_open_buffer() }
 }
 
-/// Returns global `'charconvert'` pointer for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_p_ccv")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_ccv() -> *mut u8 {
-    // SAFETY: `p_ccv` is a process-global option string pointer.
-    unsafe { crate::fileio::retired::p_ccv() }
-}
-
-/// Returns global `'fileencodings'` pointer for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_p_fencs")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_fencs() -> *mut u8 {
-    // SAFETY: `p_fencs` is a process-global option string pointer.
-    unsafe { crate::fileio::retired::p_fencs() }
-}
-
-/// Returns global `'fileformats'` pointer for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_p_ffs")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8 {
-    // SAFETY: `p_ffs` is a process-global option string pointer.
-    unsafe { *crate::options::host::fileformats() }
-}
-
 /// Returns canonical encoding properties for `reovim-storage::fileio_encoding`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_enc_canon_props")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32 {
@@ -446,12 +425,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
             crate::ffi::libc_ext::strcmp,
         )
     }
-}
-
-/// Returns mutable pointer to `emsg_silent` for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_emsg_silent_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_emsg_silent_ptr() -> *mut i32 {
-    crate::startup::globals_retired::emsg_silent.get().cast()
 }
 
 /// Fixes filename case on case-insensitive filesystems for `reovim-storage::paths::resolve`.

@@ -247,12 +247,12 @@ impl Expansion {
                     return 0;
                 }
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) += silent;
+                (*crate::upcalls::reovim_upcall_l2_chg_global_ptr(17).cast::<i32>()) += silent;
                 let p = crate::upcalls::reovim_upcall_l3_vim_regcomp(
                     pat,
                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 );
-                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -= silent;
+                (*crate::upcalls::reovim_upcall_l2_chg_global_ptr(17).cast::<i32>()) -= silent;
                 reovim_xfree(pat.cast());
                 if p.is_null() && self.flags & NOTWILD == 0 {
                     reovim_xfree(buf.cast());
@@ -302,14 +302,14 @@ impl Expansion {
                             );
                             if !pat.is_null() {
                                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-                                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) +=
-                                    silent;
+                                (*crate::upcalls::reovim_upcall_l2_chg_global_ptr(17)
+                                    .cast::<i32>()) += silent;
                                 prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
                                     pat,
                                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                                 );
-                                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -=
-                                    silent;
+                                (*crate::upcalls::reovim_upcall_l2_chg_global_ptr(17)
+                                    .cast::<i32>()) -= silent;
                                 reovim_xfree(pat.cast());
                             }
                             if prog.is_null() {

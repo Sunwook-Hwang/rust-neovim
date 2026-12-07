@@ -45,7 +45,8 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                     buf.write(buf::U_CURHEAD, buf.read(buf::U_OLDHEAD));
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
-                        retired::reovim_undo_native_replay_message(0);
+                        let msg = b"Already at oldest change";
+                        crate::upcalls::reovim_upcall_l3_smsg_bytes(msg.as_ptr(), msg.len());
                         return;
                     }
                     break;
@@ -55,7 +56,8 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 if buf.read(buf::U_CURHEAD).is_null() || reovim_undo_level(b) <= 0 {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
-                        retired::reovim_undo_native_replay_message(1);
+                        let msg = b"Already at newest change";
+                        crate::upcalls::reovim_upcall_l3_smsg_bytes(msg.as_ptr(), msg.len());
                         return;
                     }
                     break;
@@ -154,7 +156,8 @@ pub unsafe fn undo_join() {
             return;
         }
         if !buf.read(buf::U_CURHEAD).is_null() {
-            retired::reovim_undo_native_replay_message(2);
+            let msg = b"E790: undojoin is not allowed after undo";
+            reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
             return;
         }
         if !buf.read(buf::UNDO_SYNCED) || reovim_undo_level(b) < 0 {

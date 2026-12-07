@@ -272,7 +272,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             current_name = new_name;
                             if action == 5 && !super::short_message(b'C') && !silent {
                                 super::retired::reovim_path_ui(10, new_name);
-                            } else if *crate::regex::verbose() >= 5 {
+                            } else if *crate::spell::retired::p_verbose_ptr() >= 5 {
                                 super::retired::reovim_path_ui(11, new_name);
                             }
                         }

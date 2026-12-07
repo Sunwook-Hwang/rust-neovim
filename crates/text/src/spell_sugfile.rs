@@ -15,9 +15,9 @@ use crate::spell_wordtree::{
 };
 use crate::spell_write::{self as write, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
-    reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
+    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
+    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
     reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
@@ -38,7 +38,7 @@ const VIMSUGVERSION: i32 = 1;
 pub unsafe fn say(spin: *const c_void, text: *const u8) {
     unsafe {
         let verbose = *at::<i32>(spin.cast_mut(), OFF_SI_VERBOSE) != 0;
-        if verbose || *p_verbose_ptr() > 2 {
+        if verbose || *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
             if !verbose {
                 verbose_enter();
             }

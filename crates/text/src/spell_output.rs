@@ -6,7 +6,7 @@ use crate::{
     spell_language as language,
     spell_models::{Language, Slang},
     upcalls::{
-        reovim_upcall_l2_undo_msg_end as msg_end,
+        reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
         reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
         reovim_upcall_l2_undo_msg_start as msg_start,
         reovim_upcall_l2s_inserted_bytes as change_inserted,
@@ -18,9 +18,8 @@ use crate::{
         reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
-        reovim_upcall_l3_out_iobuff_ptr as iobuff_ptr,
-        reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_out_p_ic_val as p_ic_val,
-        reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
+        reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
+        reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
         reovim_upcall_l4e_sub_message as sub_message,
         reovim_upcall_l5i_compl_add_infercase as compl_add_infercase,
@@ -87,7 +86,7 @@ pub(crate) unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
 use ml_append_current as append;
 unsafe fn format(parts: &[*const u8]) {
     unsafe {
-        language::join(iobuff_ptr(), IOSIZE, parts);
+        language::join(reovim_upcall_l2_undo_global_ptr(9).cast(), IOSIZE, parts);
     }
 }
 // Keep the Native argument boundary without an extra one-use context type.
@@ -176,7 +175,7 @@ unsafe fn word(
                         }
                     }
                     format(&[untagged, c"\t".as_ptr().cast(), digits.as_ptr().add(at)]);
-                    p = iobuff_ptr();
+                    p = reovim_upcall_l2_undo_global_ptr(9).cast();
                 }
             }
             let _ = append(n, p, 0, 0);
@@ -195,7 +194,7 @@ unsafe fn word(
                 && compl_add_infercase(
                     p,
                     text::length(p) as i32,
-                    p_ic_val() != 0,
+                    *reovim_upcall_l2_undo_global_ptr(18).cast::<i32>() != 0,
                     ptr::null_mut(),
                     *direction,
                     false,
@@ -361,7 +360,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
         }
         if do_region && !regions.is_null() && pattern.is_null() {
             format(&[c"/regions=".as_ptr().cast(), regions]);
-            let _ = append(n, iobuff_ptr(), 0, 0);
+            let _ = append(n, reovim_upcall_l2_undo_global_ptr(9).cast(), 0, 0);
             n += 1;
         } else {
             do_region = false;
@@ -376,7 +375,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             }
             if pattern.is_null() {
                 format(&[c"# file: ".as_ptr().cast(), (*lang).sl_fname]);
-                let _ = append(n, iobuff_ptr(), 0, 0);
+                let _ = append(n, reovim_upcall_l2_undo_global_ptr(9).cast(), 0, 0);
                 n += 1;
             }
             let patlen = if !pattern.is_null() && (*lang).sl_pbyts.is_null() {

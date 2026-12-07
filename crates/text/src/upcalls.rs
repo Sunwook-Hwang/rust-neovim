@@ -4,7 +4,7 @@ use core::ffi::c_void;
 
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l3_p_verbose_ptr() -> *mut i64;
+    pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
     pub fn reovim_upcall_l3_got_int_ptr() -> *mut bool;
     pub fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub fn reovim_upcall_l5i_os_fast_breakcheck();
@@ -120,7 +120,6 @@ unsafe extern "C-unwind" {
         force: bool,
         buf: *mut c_void,
     ) -> bool;
-    pub fn reovim_upcall_l3_starting_val() -> i32;
     pub fn reovim_upcall_l4e_do_cmdline_cmd(cmd: *const u8);
     pub fn reovim_upcall_l2s_set_bufref(bufref: *mut c_void, buf: *mut c_void);
     pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
@@ -187,7 +186,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_native_tabstop() -> i32;
     // L3 regex engine upcalls.
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
-    pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
     pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
@@ -198,8 +196,6 @@ unsafe extern "C-unwind" {
         line_out: *mut i32,
         col_out: *mut i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void;
-    pub fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool;
     pub fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8;
     pub fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
     pub fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
@@ -235,8 +231,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_compl_interrupted() -> bool;
     pub fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
     pub fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
-    pub fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8;
-    pub fn reovim_upcall_l3_out_p_ic_val() -> i32;
     pub fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32;
     pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;

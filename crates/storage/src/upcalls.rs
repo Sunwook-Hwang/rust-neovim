@@ -99,9 +99,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8;
-    pub fn reovim_upcall_l2_fileio_p_ccv() -> *mut u8;
-    pub fn reovim_upcall_l2_fileio_p_fencs() -> *mut u8;
-    pub fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8;
+    pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_got_int_ptr() -> *mut bool;
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
@@ -179,12 +177,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
-    pub fn reovim_upcall_l2_path_emsg_silent_ptr() -> *mut i32;
     pub fn reovim_upcall_l2_path_fix_case(name: *mut u8);
     pub fn reovim_upcall_l2_path_regexec_ic(prog: *mut c_void, ic: bool, line: *mut u8) -> bool;
     // PR A4l (`paths/file_search` 5 submodules)
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
-    pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
     pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
@@ -238,8 +234,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_sugcmd_msg_puts(text: *const u8);
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
-    pub fn reovim_upcall_l2_undo_native_error(id: i32);
-    pub fn reovim_upcall_l2_undo_native_replay_message(kind: i32);
     pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::codec::Extmark, undo: bool);
     pub fn reovim_upcall_l2_undo_native_calendar(
         out: *mut u8,

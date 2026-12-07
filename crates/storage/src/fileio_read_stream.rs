@@ -13,8 +13,7 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_exarg_info,
     reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
-    reovim_upcall_l2_fileio_p_ccv as p_ccv, reovim_upcall_l2_fileio_p_fencs as p_fencs,
-    reovim_upcall_l2_fileio_p_ffs as p_ffs, reovim_upcall_l3_curbuf_ptr,
+    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_curbuf_ptr,
     reovim_upcall_l3_enc_canonize as reovim_enc_canonize, reovim_upcall_l3_got_int_ptr,
     reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat,
@@ -194,10 +193,10 @@ impl<'a> Stream<'a> {
             } else if current.read(buf::HELP) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
-            } else if *p_fencs() == 0 {
+            } else if **reovim_upcall_l2_undo_global_ptr(15).cast::<*mut u8>() == 0 {
                 state.encoding = current.read(buf::ENCODING);
             } else {
-                next = p_fencs();
+                next = *reovim_upcall_l2_undo_global_ptr(15).cast::<*mut u8>();
                 state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);
             }
             Self {
@@ -262,7 +261,7 @@ impl<'a> Stream<'a> {
                 };
             } else if curbuf.read(buf::BINARY) != 0 {
                 s.format = read_lines::UNIX;
-            } else if *p_ffs() == 0 {
+            } else if **reovim_upcall_l2_undo_global_ptr(16).cast::<*mut u8>() == 0 {
                 s.format = reovim_get_fileformat(curbuf.as_ptr());
             } else {
                 s.format = read_lines::UNKNOWN;
@@ -306,7 +305,7 @@ impl<'a> Stream<'a> {
                 if self.fio == 0 && s.iconv == NO_ICONV {
                     if !self.input.stdin()
                         && !self.input.buffer()
-                        && *p_ccv() != 0
+                        && **reovim_upcall_l2_undo_global_ptr(14).cast::<*mut u8>() != 0
                         && !self.input.fifo()
                     {
                         self.tried_iconv = false;
@@ -524,7 +523,9 @@ impl<'a> Stream<'a> {
     }
     unsafe fn retry_encoding(&mut self) {
         unsafe {
-            if *p_ccv() != 0 && self.state.iconv != NO_ICONV {
+            if **reovim_upcall_l2_undo_global_ptr(14).cast::<*mut u8>() != 0
+                && self.state.iconv != NO_ICONV
+            {
                 self.tried_iconv = true;
             } else {
                 self.advance = true;

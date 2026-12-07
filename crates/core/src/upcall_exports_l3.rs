@@ -11,13 +11,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_voi
 }
 
 /// # Safety
-/// Returns the live global `p_verbose` pointer for `reovim-text::spell_wordtree`.
-#[unsafe(export_name = "reovim_upcall_l3_p_verbose_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_verbose_ptr() -> *mut i64 {
-    crate::spell::retired::p_verbose_ptr()
-}
-
-/// # Safety
 /// Returns the live global `got_int` pointer for `reovim-text::spell_{wordtree,sugtable}`.
 #[unsafe(export_name = "reovim_upcall_l3_got_int_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_got_int_ptr() -> *mut bool {
@@ -498,14 +491,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
 }
 
 /// # Safety
-/// Reads `*starting_ptr()` for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_starting_val")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_starting_val() -> i32 {
-    // SAFETY: `starting` is a static global `i32`.
-    unsafe { *crate::spell::retired::starting_ptr() }
-}
-
-/// # Safety
 /// Checks both `reovim_bufref_valid` and `reovim_win_valid_any_tab` for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_bufref_and_win_valid")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_and_win_valid(
@@ -762,16 +747,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32
 }
 
 /// # Safety
-/// Returns `&raw const globals_retired::p_cpo` for `reovim-text::regex_engine::boundaries`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_p_cpo_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8 {
-    crate::startup::globals_retired::p_cpo
-        .get()
-        .cast_const()
-        .cast()
-}
-
-/// # Safety
 /// Resolves mark `name` in `(buf, win)` into `(line_out, col_out)`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_mark_position")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
@@ -797,26 +772,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
         *col_out = (*fm).position.col;
         true
     }
-}
-
-/// # Safety
-/// Returns `&raw const globals_retired::VIsual`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_visual_pos_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void {
-    crate::startup::globals_retired::VIsual
-        .get()
-        .cast_const()
-        .cast()
-}
-
-/// # Safety
-/// Returns `&raw const globals_retired::VIsual_active`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_visual_active_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool {
-    crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast_const()
-        .cast()
 }
 
 /// # Safety
@@ -934,24 +889,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
                 col,
             )
         }
-    }
-}
-
-/// Returns mutable pointer to `IObuff` for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_iobuff_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8 {
-    crate::spell::retired::iobuff_ptr()
-}
-
-/// Returns global `p_ic` flag for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_p_ic_val")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ic_val() -> i32 {
-    // SAFETY: `p_ic` is a process-global i32 option flag.
-    unsafe {
-        *crate::startup::globals_retired::p_ic
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
 }
 
