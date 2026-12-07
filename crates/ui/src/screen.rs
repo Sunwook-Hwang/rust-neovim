@@ -61,10 +61,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn ruler_column(&self) -> *mut i32 {
-        crate::startup::globals_retired::ru_col.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn showcmd(&self) -> *const i32 {
         crate::startup::globals_retired::p_sc
             .get()
@@ -863,11 +859,13 @@ pub unsafe extern "C" fn reovim_comp_col() {
         let h = &Screen;
         let status = crate::value::window::reovim_last_stl_height(false) > 0;
         reovim_base::editor_globals::set_sc_col(0);
-        *h.ruler_column() = 0;
+        reovim_base::editor_globals::set_ru_col(0);
         if *h.ruler() != 0 {
-            *h.ruler_column() = (if *RULER_WIDTH != 0 { *RULER_WIDTH } else { 17 }) + 1;
+            reovim_base::editor_globals::set_ru_col(
+                (if *RULER_WIDTH != 0 { *RULER_WIDTH } else { 17 }) + 1,
+            );
             if !status {
-                reovim_base::editor_globals::set_sc_col(*h.ruler_column());
+                reovim_base::editor_globals::set_sc_col(reovim_base::editor_globals::ru_col());
             }
         }
         if *h.showcmd() != 0 && **h.showcmd_location() == b'l' {
@@ -879,12 +877,14 @@ pub unsafe extern "C" fn reovim_comp_col() {
         reovim_base::editor_globals::set_sc_col(
             *h.columns() - reovim_base::editor_globals::sc_col(),
         );
-        *h.ruler_column() = *h.columns() - *h.ruler_column();
+        reovim_base::editor_globals::set_ru_col(
+            *h.columns() - reovim_base::editor_globals::ru_col(),
+        );
         if reovim_base::editor_globals::sc_col() <= 0 {
             reovim_base::editor_globals::set_sc_col(1);
         }
-        if *h.ruler_column() <= 0 {
-            *h.ruler_column() = 1;
+        if reovim_base::editor_globals::ru_col() <= 0 {
+            reovim_base::editor_globals::set_ru_col(1);
         }
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
             ECHO_SPACE_INDEX,

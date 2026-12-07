@@ -154,7 +154,7 @@ pub unsafe extern "C" fn reovim_rpc_request(args: *mut Value, result: *mut Value
     unsafe {
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        let nesting = *super::retired::hosts::provider_call_nesting_ptr();
+        let nesting = reovim_base::editor_globals::provider_call_nesting();
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }

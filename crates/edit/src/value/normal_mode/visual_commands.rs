@@ -38,7 +38,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
             crate::value::normal_mode::retired::callbacks::redraw_inverted();
             return;
         }
-        if (*cap).count > 0 && *crate::value::operators::retired::ops_hf::resel_visual_mode() != 0 {
+        if (*cap).count > 0 && reovim_base::editor_globals::resel_visual_mode() != 0 {
             *crate::value::normal_mode::host::visual() = *cursor();
             *crate::value::normal_mode::host::visual_active() = true;
             reovim_base::editor_globals::set_visual_reselect(1);
@@ -58,19 +58,17 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
                     .cast::<bool>() = true;
             }
             let count = (*cap).count;
-            let lines = *crate::value::operators::retired::ops_hf::resel_visual_line_count();
-            if *crate::value::operators::retired::ops_hf::resel_visual_mode() != i32::from(b'v')
-                || lines > 1
-            {
+            let lines = reovim_base::editor_globals::resel_visual_line_count();
+            if reovim_base::editor_globals::resel_visual_mode() != i32::from(b'v') || lines > 1 {
                 (*cursor()).line = (*cursor())
                     .line
                     .wrapping_add(lines.wrapping_mul(count).wrapping_sub(1));
                 crate::value::normal_mode::retired::callbacks::check_cursor_cb();
             }
             *crate::value::normal_mode::host::visual_mode() =
-                *crate::value::operators::retired::ops_hf::resel_visual_mode();
+                reovim_base::editor_globals::resel_visual_mode();
             let want = field::<i32>(*crate::value::normal_mode::host::current_win(), 148_usize);
-            let col = *crate::value::operators::retired::ops_hf::resel_visual_vcol();
+            let col = reovim_base::editor_globals::resel_visual_vcol();
             if *crate::value::normal_mode::host::visual_mode() == i32::from(b'v') {
                 if lines <= 1 {
                     viewport::reovim_update_curswant_force();

@@ -396,7 +396,7 @@ unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
             && crate::value::normal_mode::retired::callbacks::typed()
             && *crate::message::host::error_silent() == 0
             && !*crate::message::host::assert_fails()
-            && !*crate::message::host::did_wait()
+            && !reovim_base::editor_globals::did_wait_return()
             && (*s).oa.operation == OP_NOP
     }
 }
@@ -408,7 +408,7 @@ unsafe fn display_kept_message() {
         let text = core::ffi::CStr::from_ptr((*crate::message::host::kept()).cast())
             .to_bytes_with_nul()
             .to_vec();
-        crate::message::reovim_msg(text.as_ptr(), *crate::message::host::kept_highlight());
+        crate::message::reovim_msg(text.as_ptr(), reovim_base::editor_globals::keep_msg_hl_id());
     }
 }
 

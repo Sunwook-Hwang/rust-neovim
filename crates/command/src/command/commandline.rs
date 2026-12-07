@@ -448,7 +448,7 @@ pub unsafe fn reovim_do_cmdline(
                 || *ex_exc::thrown())
                 && stack.try_level == 0)
                 || (*ex_exc::errors() != 0
-                    && (stack.try_level == 0 || *super::execution::syntax_error())
+                    && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
                     && used_getter
                     && equal(ex_getter))
                 || (next.is_null() && stack.index < 0 && flags & 4 == 0)
@@ -458,7 +458,7 @@ pub unsafe fn reovim_do_cmdline(
         }
         reovim_xfree(copy.cast());
         cmdline_cleanup.copy = ptr::null();
-        *super::execution::syntax_error() = false;
+        reovim_base::editor_globals::set_did_emsg_syntax(false);
         clear_lines(&mut lines);
         if stack.index >= 0 {
             if !*ex_exc::interrupted()

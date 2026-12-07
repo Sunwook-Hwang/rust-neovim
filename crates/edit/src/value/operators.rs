@@ -4386,9 +4386,9 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 if reovim_base::editor_globals::redo_visual_busy() == 0 && !gui_yank {
                     // Prepare to reselect and redo Visual: this is based on the
                     // size of the Visual text
-                    *ops_hf::resel_visual_mode() = *ops_hf::visual_mode();
+                    reovim_base::editor_globals::set_resel_visual_mode(*ops_hf::visual_mode());
                     if load::<i32>(*ops_hf::current_win(), ops_hf::win_curswant()) == i32::MAX {
-                        *ops_hf::resel_visual_vcol() = i32::MAX;
+                        reovim_base::editor_globals::set_resel_visual_vcol(i32::MAX);
                     } else {
                         if *ops_hf::visual_mode() != CTRL_V {
                             ops_hf::vvcol(o_end, ptr::null_mut(), o_end_vcol);
@@ -4397,12 +4397,14 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                             if *ops_hf::visual_mode() != CTRL_V {
                                 ops_hf::vvcol(o_start, o_start_vcol, ptr::null_mut());
                             }
-                            *ops_hf::resel_visual_vcol() = *o_end_vcol - *o_start_vcol + 1;
+                            reovim_base::editor_globals::set_resel_visual_vcol(
+                                *o_end_vcol - *o_start_vcol + 1,
+                            );
                         } else {
-                            *ops_hf::resel_visual_vcol() = *o_end_vcol;
+                            reovim_base::editor_globals::set_resel_visual_vcol(*o_end_vcol);
                         }
                     }
-                    *ops_hf::resel_visual_line_count() = *o_lc;
+                    reovim_base::editor_globals::set_resel_visual_line_count(*o_lc);
                 }
 
                 // can't redo yank (unless 'y' is in 'cpoptions') and ":"
@@ -4453,9 +4455,10 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                         }
                     }
                     if reovim_base::editor_globals::redo_visual_busy() == 0 {
-                        (*rv).rv_mode = *ops_hf::resel_visual_mode();
-                        (*rv).rv_vcol = *ops_hf::resel_visual_vcol();
-                        (*rv).rv_line_count = *ops_hf::resel_visual_line_count();
+                        (*rv).rv_mode = reovim_base::editor_globals::resel_visual_mode();
+                        (*rv).rv_vcol = reovim_base::editor_globals::resel_visual_vcol();
+                        (*rv).rv_line_count =
+                            reovim_base::editor_globals::resel_visual_line_count();
                         (*rv).rv_count = *c_count0;
                         (*rv).rv_arg = load(cap, ops_hf::cap_arg());
                     }

@@ -31,7 +31,6 @@ pub struct ArgList {
 #[repr(C)]
 struct Host {
     global: *mut ArgList,
-    max_id: *mut i32,
     locked: *mut bool,
     interrupted: *const bool,
     lock_error: unsafe extern "C" fn(),
@@ -105,8 +104,9 @@ unsafe extern "C" fn reovim_arglist_new(h: &Host) {
             .field(reovim_state::typed_refs::win::ALIST)
             .cast() = list;
         (*list).refs = 1;
-        *h.max_id += 1;
-        (*list).id = *h.max_id;
+        let next_id = reovim_base::editor_globals::max_alist_id() + 1;
+        reovim_base::editor_globals::set_max_alist_id(next_id);
+        (*list).id = next_id;
         reovim_arglist_init(list, h);
     }
 }
@@ -337,9 +337,6 @@ pub mod retired {
             global: crate::startup::globals_retired::global_alist
                 .get()
                 .cast::<ArgList>(),
-            max_id: crate::startup::globals_retired::max_alist_id
-                .get()
-                .cast::<i32>(),
             locked: ARGLIST_LOCKED.get(),
             interrupted: crate::startup::globals_retired::got_int
                 .get()

@@ -1612,7 +1612,7 @@ unsafe fn tabpage_move(nr: i32) {
     unsafe {
         let current = *super::host::current_tab();
         if load::<*mut c_void>(*super::host::first_tab(), crate::value::window::TAB_NEXT).is_null()
-            || *super::host::tab_move_disallowed() != 0
+            || reovim_base::editor_globals::tabpage_move_disallowed() != 0
         {
             return;
         }
@@ -2164,7 +2164,7 @@ unsafe fn win_fix_cursor(normal: bool) {
         let window = *super::host::current_win();
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let height = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT);
-        if *super::host::skip_cursor_fix()
+        if reovim_base::editor_globals::skip_win_fix_cursor()
             || !load::<bool>(window, super::WIN_FIX_CURSOR_PENDING)
             || load::<i32>(buffer, crate::value::window::BUF_LINES) < height
         {

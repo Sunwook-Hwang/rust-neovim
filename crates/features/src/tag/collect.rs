@@ -292,8 +292,7 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 crate::regex::free((*s).line.cast());
                 (*s).line = crate::regex::alloc((*s).line_size as usize).cast();
                 if (*s).state == 4 || (*s).state == 1 {
-                    *super::retired::vim_ignored_ptr() =
-                        super::stream::seek_file((*s).file, info.current, 0);
+                    let _ = super::stream::seek_file((*s).file, info.current, 0);
                 }
                 info.current = 0;
                 continue;

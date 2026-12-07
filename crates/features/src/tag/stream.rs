@@ -431,7 +431,7 @@ pub(crate) unsafe fn reovim_tag_stream_start(
                 (*s).state = 1;
             } else {
                 let size = tell_file((*s).file);
-                *super::retired::vim_ignored_ptr() = seek_file((*s).file, 0, 0);
+                let _ = seek_file((*s).file, 0, 0);
                 (*info).low = 0;
                 (*info).low_char = 0;
                 (*info).high = size;
@@ -472,12 +472,12 @@ pub(crate) unsafe fn reovim_tag_next_line(s: *mut State, i: *mut SearchInfo) -> 
         let mut eof;
         if (*s).state == 2 || (*s).state == 3 {
             (*i).used = (*i).current;
-            *super::retired::vim_ignored_ptr() = seek_file((*s).file, (*i).current, 0);
+            let _ = seek_file((*s).file, (*i).current, 0);
             eof = read_line((*s).line, (*s).line_size, (*s).file);
             if !eof && (*i).current != 0 {
                 (*i).current = tell_file((*s).file);
                 if (*i).current == (*i).high {
-                    *super::retired::vim_ignored_ptr() = seek_file((*s).file, (*i).low, 0);
+                    let _ = seek_file((*s).file, (*i).low, 0);
                     (*i).current = (*i).low;
                 }
                 eof = read_line((*s).line, (*s).line_size, (*s).file);

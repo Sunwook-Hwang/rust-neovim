@@ -197,9 +197,7 @@ pub(super) unsafe fn reovim_add_pack_start_dirs() {
 pub(super) unsafe fn reovim_load_start_packages() {
     // SAFETY: Main-thread loading of start packages.
     unsafe {
-        *crate::startup::globals_retired::did_source_packages
-            .get()
-            .cast::<bool>() = true;
+        reovim_base::editor_globals::set_did_source_packages(true);
         for pattern in [c"pack/*/start/*", c"start/*"] {
             in_packages(
                 pattern.as_ptr().cast_mut().cast(),
@@ -214,11 +212,7 @@ pub(super) unsafe fn reovim_load_start_packages() {
 pub(crate) unsafe fn reovim_ex_packloadall(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        if !*crate::startup::globals_retired::did_source_packages
-            .get()
-            .cast::<bool>()
-            || (*e).forceit != 0
-        {
+        if !reovim_base::editor_globals::did_source_packages() || (*e).forceit != 0 {
             reovim_add_pack_start_dirs();
             reovim_load_start_packages();
         }
@@ -240,9 +234,7 @@ pub(crate) unsafe fn reovim_load_plugins() {
             .cast_const()
             .cast::<*mut u8>();
         let pattern = c"plugin/**/*".as_ptr().cast_mut().cast();
-        let owns_path = !*crate::startup::globals_retired::did_source_packages
-            .get()
-            .cast::<bool>();
+        let owns_path = !reovim_base::editor_globals::did_source_packages();
         if owns_path {
             path = xstrdup(path);
             reovim_add_pack_start_dirs();
@@ -255,10 +247,7 @@ pub(crate) unsafe fn reovim_load_plugins() {
         if owns_path {
             xfree(path.cast());
         }
-        if !*crate::startup::globals_retired::did_source_packages
-            .get()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::did_source_packages() {
             reovim_load_start_packages();
         }
         crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
@@ -278,10 +267,7 @@ pub(crate) unsafe fn reovim_ex_packadd(e: *mut Exarg) {
         let mode = if (*e).forceit != 0 { &ADD_ONLY } else { &BOTH };
         let cookie = token(mode);
         let mut found = 1;
-        if !*crate::startup::globals_retired::did_source_packages
-            .get()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::did_source_packages() {
             let mut pattern = joined(b"pack/*/start/", CStr::from_ptr((*e).arg.cast()).to_bytes());
             found = in_packages(
                 pattern.as_mut_ptr(),

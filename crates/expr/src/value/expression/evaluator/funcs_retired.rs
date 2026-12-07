@@ -337,7 +337,6 @@ pub mod native {
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::startup::globals_retired::typebuf;
-    pub(crate) use crate::startup::globals_retired::vim_ignored;
     pub(crate) use crate::startup::globals_retired::wild_menu_showing;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
     /// `STRICMP(a, b)` (`vim_stricmp`, BACKSLASH_IN_FILENAME builds).

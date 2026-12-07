@@ -988,7 +988,7 @@ unsafe fn flush_external() {
             retired::ui_call_msg_show(
                 api_string(*host::kind()),
                 *previous,
-                *host::overwrite(),
+                reovim_base::editor_globals::msg_ext_overwrite(),
                 *host::history_added(),
                 *host::append(),
                 *host::message_id(),
@@ -1027,7 +1027,7 @@ unsafe fn flush_external() {
                 add_highlighted(message, true);
             }
             reovim_base::allocation::ops::free(previous.cast());
-            *host::overwrite() = false;
+            reovim_base::editor_globals::set_msg_ext_overwrite(false);
             *host::history_added() = false;
             *host::append() = false;
             *host::kind() = ptr::null();
@@ -1630,7 +1630,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         } else {
             0
         };
-        *host::did_wait() = false;
+        reovim_base::editor_globals::set_did_wait_return(false);
         if *host::ui_ext().add(4) {
             if attr != *host::last_attribute() {
                 emit_chunk();
@@ -1879,7 +1879,7 @@ unsafe fn keep_message(text: *const u8, highlight: i32) {
             ptr::null_mut()
         };
         *host::kept_more() = false;
-        *host::kept_highlight() = highlight;
+        reovim_base::editor_globals::set_keep_msg_hl_id(highlight);
     }
 }
 unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll) -> *mut Scroll {
@@ -2235,7 +2235,7 @@ export!(reovim_msg_end,()->bool, {end()});
 export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;reovim_base::editor_globals::set_emsg_on_display(false);*host::command_row()= *host::message_row();*host::column()=0;if *host::silent()==0 {clear_eos();}*host::lines_left()= -1;});
 export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
 export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
-export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && *host::scroll()!=0)) && !*host::did_wait() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {*host::scroll()=0;}}});
+export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && *host::scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {*host::scroll()=0;}}});
 
 unsafe fn screen_size(text: *const u8) -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -2758,7 +2758,7 @@ unsafe fn wait_return(redraw: i32) {
         host::set_mouse();
         check();
         *host::wait_return() = false;
-        *host::did_wait() = true;
+        reovim_base::editor_globals::set_did_wait_return(true);
         reovim_base::editor_globals::set_emsg_on_display(false);
         *host::lines_left() = -1;
         reset_source();
@@ -3527,16 +3527,22 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(host::warning_index(), text, -1);
         reovim_base::allocation::ops::free((*host::kept()).cast());
         *host::kept() = ptr::null_mut();
-        *host::kept_highlight() = if highlight {
+        reovim_base::editor_globals::set_keep_msg_hl_id(if highlight {
             host::warning_highlight()
         } else {
             0
-        };
+        });
         if (*host::kind()).is_null() {
             set_kind(c"wmsg".as_ptr().cast());
         }
-        if message(text, *host::kept_highlight(), false, false) && *host::scrolled() == 0 {
-            keep_message(text, *host::kept_highlight());
+        if message(
+            text,
+            reovim_base::editor_globals::keep_msg_hl_id(),
+            false,
+            false,
+        ) && *host::scrolled() == 0
+        {
+            keep_message(text, reovim_base::editor_globals::keep_msg_hl_id());
         }
         reovim_base::editor_globals::set_msg_didout(false);
         *host::nowait() = true;

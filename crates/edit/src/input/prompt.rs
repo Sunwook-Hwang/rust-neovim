@@ -313,7 +313,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             allocation::reovim_xfree(response.cast());
         }
         if !saved.is_null() {
-            keep(saved, *crate::message::host::kept_highlight());
+            keep(saved, reovim_base::editor_globals::keep_msg_hl_id());
             allocation::reovim_xfree(saved.cast());
         }
         result

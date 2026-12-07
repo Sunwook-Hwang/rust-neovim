@@ -384,7 +384,7 @@ builtin!(reovim_builtin_getchangelist, (args, ret), {
     let buffer = if (*args).kind == UNKNOWN {
         *bfr::current_buffer()
     } else {
-        *bfr::ignored() = reovim_tv_get_number_chk(args, ptr::null_mut()) as i32;
+        let _ = reovim_tv_get_number_chk(args, ptr::null_mut());
         *bfr::emsg_off() += 1;
         let buffer = bfr::reovim_builtin_find_buffer(args, false);
         *bfr::emsg_off() -= 1;

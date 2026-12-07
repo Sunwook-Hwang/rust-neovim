@@ -139,6 +139,24 @@ static SKIP_WIN_FIX_SCROLL: AtomicBool = AtomicBool::new(false);
 static TYPEBUF_WAS_EMPTY: AtomicI32 = AtomicI32::new(0);
 static U_SYNC_ONCE: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_ATTACHED: AtomicBool = AtomicBool::new(false);
+static CTRL_C_INTERRUPTS: AtomicBool = AtomicBool::new(true);
+static DID_EMSG_SYNTAX: AtomicBool = AtomicBool::new(false);
+static DID_SOURCE_PACKAGES: AtomicBool = AtomicBool::new(false);
+static DID_WAIT_RETURN: AtomicBool = AtomicBool::new(false);
+static KEEP_MSG_HL_ID: AtomicI32 = AtomicI32::new(0);
+static MAX_ALIST_ID: AtomicI32 = AtomicI32::new(0);
+static MSG_EXT_OVERWRITE: AtomicBool = AtomicBool::new(false);
+static NS_HL_GLOBAL: AtomicI32 = AtomicI32::new(0);
+static NS_HL_WIN: AtomicI32 = AtomicI32::new(-1);
+static PROVIDER_CALL_NESTING: AtomicI32 = AtomicI32::new(0);
+static RESEL_VISUAL_LINE_COUNT: AtomicI32 = AtomicI32::new(0);
+static RESEL_VISUAL_MODE: AtomicI32 = AtomicI32::new(0);
+static RESEL_VISUAL_VCOL: AtomicI32 = AtomicI32::new(0);
+static RU_COL: AtomicI32 = AtomicI32::new(0);
+static SKIP_WIN_FIX_CURSOR: AtomicBool = AtomicBool::new(false);
+static TABPAGE_MOVE_DISALLOWED: AtomicI32 = AtomicI32::new(0);
+static UI_REFRESH_CMDHEIGHT: AtomicBool = AtomicBool::new(true);
+static VIM_IGNORED: AtomicI32 = AtomicI32::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -1772,6 +1790,222 @@ pub fn set_ui_client_attached(value: bool) {
     UI_CLIENT_ATTACHED.store(value, Ordering::Relaxed);
 }
 
+/// Whether CTRL-C interrupts (`ctrl_c_interrupts`, default `true`).
+#[inline]
+pub fn ctrl_c_interrupts() -> bool {
+    CTRL_C_INTERRUPTS.load(Ordering::Relaxed)
+}
+
+/// Set `ctrl_c_interrupts`.
+#[inline]
+pub fn set_ctrl_c_interrupts(value: bool) {
+    CTRL_C_INTERRUPTS.store(value, Ordering::Relaxed);
+}
+
+/// Whether a syntax error message was emitted (`did_emsg_syntax`).
+#[inline]
+pub fn did_emsg_syntax() -> bool {
+    DID_EMSG_SYNTAX.load(Ordering::Relaxed)
+}
+
+/// Set `did_emsg_syntax`.
+#[inline]
+pub fn set_did_emsg_syntax(value: bool) {
+    DID_EMSG_SYNTAX.store(value, Ordering::Relaxed);
+}
+
+/// Whether packages have been sourced (`did_source_packages`).
+#[inline]
+pub fn did_source_packages() -> bool {
+    DID_SOURCE_PACKAGES.load(Ordering::Relaxed)
+}
+
+/// Set `did_source_packages`.
+#[inline]
+pub fn set_did_source_packages(value: bool) {
+    DID_SOURCE_PACKAGES.store(value, Ordering::Relaxed);
+}
+
+/// Whether `wait_return()` was just called (`did_wait_return`).
+#[inline]
+pub fn did_wait_return() -> bool {
+    DID_WAIT_RETURN.load(Ordering::Relaxed)
+}
+
+/// Set `did_wait_return`.
+#[inline]
+pub fn set_did_wait_return(value: bool) {
+    DID_WAIT_RETURN.store(value, Ordering::Relaxed);
+}
+
+/// Highlight id for `keep_msg` (`keep_msg_hl_id`).
+#[inline]
+pub fn keep_msg_hl_id() -> i32 {
+    KEEP_MSG_HL_ID.load(Ordering::Relaxed)
+}
+
+/// Set `keep_msg_hl_id`.
+#[inline]
+pub fn set_keep_msg_hl_id(value: i32) {
+    KEEP_MSG_HL_ID.store(value, Ordering::Relaxed);
+}
+
+/// Highest arglist id allocated (`max_alist_id`).
+#[inline]
+pub fn max_alist_id() -> i32 {
+    MAX_ALIST_ID.load(Ordering::Relaxed)
+}
+
+/// Set `max_alist_id`.
+#[inline]
+pub fn set_max_alist_id(value: i32) {
+    MAX_ALIST_ID.store(value, Ordering::Relaxed);
+}
+
+/// Whether ext_messages should overwrite the previous message (`msg_ext_overwrite`).
+#[inline]
+pub fn msg_ext_overwrite() -> bool {
+    MSG_EXT_OVERWRITE.load(Ordering::Relaxed)
+}
+
+/// Set `msg_ext_overwrite`.
+#[inline]
+pub fn set_msg_ext_overwrite(value: bool) {
+    MSG_EXT_OVERWRITE.store(value, Ordering::Relaxed);
+}
+
+/// Global highlight namespace id (`ns_hl_global`).
+#[inline]
+pub fn ns_hl_global() -> i32 {
+    NS_HL_GLOBAL.load(Ordering::Relaxed)
+}
+
+/// Set `ns_hl_global`.
+#[inline]
+pub fn set_ns_hl_global(value: i32) {
+    NS_HL_GLOBAL.store(value, Ordering::Relaxed);
+}
+
+/// Window highlight namespace id (`ns_hl_win`, default `-1`).
+#[inline]
+pub fn ns_hl_win() -> i32 {
+    NS_HL_WIN.load(Ordering::Relaxed)
+}
+
+/// Set `ns_hl_win`.
+#[inline]
+pub fn set_ns_hl_win(value: i32) {
+    NS_HL_WIN.store(value, Ordering::Relaxed);
+}
+
+/// Provider call nesting depth (`provider_call_nesting`).
+#[inline]
+pub fn provider_call_nesting() -> i32 {
+    PROVIDER_CALL_NESTING.load(Ordering::Relaxed)
+}
+
+/// Set `provider_call_nesting`.
+#[inline]
+pub fn set_provider_call_nesting(value: i32) {
+    PROVIDER_CALL_NESTING.store(value, Ordering::Relaxed);
+}
+
+/// Line count for reselecting Visual area (`resel_VIsual_line_count`).
+#[inline]
+pub fn resel_visual_line_count() -> i32 {
+    RESEL_VISUAL_LINE_COUNT.load(Ordering::Relaxed)
+}
+
+/// Set `resel_VIsual_line_count`.
+#[inline]
+pub fn set_resel_visual_line_count(value: i32) {
+    RESEL_VISUAL_LINE_COUNT.store(value, Ordering::Relaxed);
+}
+
+/// Mode for reselecting Visual area (`resel_VIsual_mode`).
+#[inline]
+pub fn resel_visual_mode() -> i32 {
+    RESEL_VISUAL_MODE.load(Ordering::Relaxed)
+}
+
+/// Set `resel_VIsual_mode`.
+#[inline]
+pub fn set_resel_visual_mode(value: i32) {
+    RESEL_VISUAL_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Virtual column for reselecting Visual area (`resel_VIsual_vcol`).
+#[inline]
+pub fn resel_visual_vcol() -> i32 {
+    RESEL_VISUAL_VCOL.load(Ordering::Relaxed)
+}
+
+/// Set `resel_VIsual_vcol`.
+#[inline]
+pub fn set_resel_visual_vcol(value: i32) {
+    RESEL_VISUAL_VCOL.store(value, Ordering::Relaxed);
+}
+
+/// Screen column where `'ruler'` starts (`ru_col`).
+#[inline]
+pub fn ru_col() -> i32 {
+    RU_COL.load(Ordering::Relaxed)
+}
+
+/// Set `ru_col`.
+#[inline]
+pub fn set_ru_col(value: i32) {
+    RU_COL.store(value, Ordering::Relaxed);
+}
+
+/// Whether to skip `win_fix_cursor` (`skip_win_fix_cursor`).
+#[inline]
+pub fn skip_win_fix_cursor() -> bool {
+    SKIP_WIN_FIX_CURSOR.load(Ordering::Relaxed)
+}
+
+/// Set `skip_win_fix_cursor`.
+#[inline]
+pub fn set_skip_win_fix_cursor(value: bool) {
+    SKIP_WIN_FIX_CURSOR.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count disallowing tabpage moves (`tabpage_move_disallowed`).
+#[inline]
+pub fn tabpage_move_disallowed() -> i32 {
+    TABPAGE_MOVE_DISALLOWED.load(Ordering::Relaxed)
+}
+
+/// Set `tabpage_move_disallowed`.
+#[inline]
+pub fn set_tabpage_move_disallowed(value: i32) {
+    TABPAGE_MOVE_DISALLOWED.store(value, Ordering::Relaxed);
+}
+
+/// Saved cmdheight for UI refresh (`ui_refresh_cmdheight`, default `true`).
+#[inline]
+pub fn ui_refresh_cmdheight() -> bool {
+    UI_REFRESH_CMDHEIGHT.load(Ordering::Relaxed)
+}
+
+/// Set `ui_refresh_cmdheight`.
+#[inline]
+pub fn set_ui_refresh_cmdheight(value: bool) {
+    UI_REFRESH_CMDHEIGHT.store(value, Ordering::Relaxed);
+}
+
+/// Sink variable for ignored return values (`vim_ignored`).
+#[inline]
+pub fn vim_ignored() -> i32 {
+    VIM_IGNORED.load(Ordering::Relaxed)
+}
+
+/// Set `vim_ignored`.
+#[inline]
+pub fn set_vim_ignored(value: i32) {
+    VIM_IGNORED.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2350,5 +2584,83 @@ mod tests {
         set_ui_client_attached(true);
         assert!(ui_client_attached());
         set_ui_client_attached(false);
+    }
+
+    #[test]
+    fn pillar_a11_scalar_globals_roundtrip() {
+        assert!(ctrl_c_interrupts());
+        set_ctrl_c_interrupts(false);
+        assert!(!ctrl_c_interrupts());
+        set_ctrl_c_interrupts(true);
+
+        assert_eq!(ns_hl_win(), -1);
+        set_ns_hl_win(3);
+        assert_eq!(ns_hl_win(), 3);
+        set_ns_hl_win(-1);
+
+        assert!(ui_refresh_cmdheight());
+        set_ui_refresh_cmdheight(false);
+        assert!(!ui_refresh_cmdheight());
+        set_ui_refresh_cmdheight(true);
+
+        set_did_emsg_syntax(true);
+        assert!(did_emsg_syntax());
+        set_did_emsg_syntax(false);
+
+        set_did_source_packages(true);
+        assert!(did_source_packages());
+        set_did_source_packages(false);
+
+        set_did_wait_return(true);
+        assert!(did_wait_return());
+        set_did_wait_return(false);
+
+        set_keep_msg_hl_id(5);
+        assert_eq!(keep_msg_hl_id(), 5);
+        set_keep_msg_hl_id(0);
+
+        set_max_alist_id(4);
+        assert_eq!(max_alist_id(), 4);
+        set_max_alist_id(0);
+
+        set_msg_ext_overwrite(true);
+        assert!(msg_ext_overwrite());
+        set_msg_ext_overwrite(false);
+
+        set_ns_hl_global(2);
+        assert_eq!(ns_hl_global(), 2);
+        set_ns_hl_global(0);
+
+        set_provider_call_nesting(1);
+        assert_eq!(provider_call_nesting(), 1);
+        set_provider_call_nesting(0);
+
+        set_resel_visual_line_count(10);
+        assert_eq!(resel_visual_line_count(), 10);
+        set_resel_visual_line_count(0);
+
+        set_resel_visual_mode(b'v' as i32);
+        assert_eq!(resel_visual_mode(), b'v' as i32);
+        set_resel_visual_mode(0);
+
+        set_resel_visual_vcol(8);
+        assert_eq!(resel_visual_vcol(), 8);
+        set_resel_visual_vcol(0);
+
+        set_ru_col(60);
+        assert_eq!(ru_col(), 60);
+        set_ru_col(0);
+
+        set_skip_win_fix_cursor(true);
+        assert!(skip_win_fix_cursor());
+        set_skip_win_fix_cursor(false);
+
+        set_tabpage_move_disallowed(1);
+        assert_eq!(tabpage_move_disallowed(), 1);
+        set_tabpage_move_disallowed(0);
+
+        set_vim_ignored(9);
+        assert_eq!(vim_ignored(), 9);
+        set_vim_ignored(0);
     }
 }

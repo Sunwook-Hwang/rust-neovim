@@ -941,10 +941,8 @@ use crate::startup::globals_retired::redraw_cmdline;
 use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::restart_edit;
 pub(crate) use crate::startup::globals_retired::secure;
-use crate::startup::globals_retired::skip_win_fix_cursor;
 pub(crate) use crate::startup::globals_retired::starting;
 use crate::startup::globals_retired::swb_flags;
-use crate::startup::globals_retired::tabpage_move_disallowed;
 pub(crate) use crate::startup::globals_retired::tcl_flags;
 use crate::startup::globals_retired::topframe;
 use crate::startup::main_retired::getout;
@@ -1193,16 +1191,8 @@ pub mod host_fns {
         super::lastused_tabpage.get().cast()
     }
     #[inline(always)]
-    pub fn tab_move_disallowed() -> *const i32 {
-        super::tabpage_move_disallowed.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn redraw_tabline() -> *mut bool {
         super::redraw_tabline.get().cast()
-    }
-    #[inline(always)]
-    pub fn skip_cursor_fix() -> *const bool {
-        super::skip_win_fix_cursor.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn msg_scrolled() -> *const i32 {

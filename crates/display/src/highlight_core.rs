@@ -103,17 +103,6 @@ pub fn ns_fast() -> *const i32 {
         .cast()
 }
 #[inline(always)]
-pub(crate) fn ns_win() -> *mut i32 {
-    crate::startup::globals_retired::ns_hl_win.get().cast()
-}
-#[inline(always)]
-pub fn ns_global() -> *const i32 {
-    crate::startup::globals_retired::ns_hl_global
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn ns_active() -> *mut i32 {
     crate::startup::globals_retired::ns_hl_active.get().cast()
 }

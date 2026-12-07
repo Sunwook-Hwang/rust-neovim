@@ -49,11 +49,6 @@ fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_command_execution_ids[i]
 }
 // Native globals formerly reached through ExecutionHost; casts match the retired initializer.
-pub(super) fn syntax_error() -> *mut bool {
-    crate::startup::globals_retired::did_emsg_syntax
-        .get()
-        .cast::<bool>()
-}
 fn exiting() -> *const bool {
     crate::startup::globals_retired::exiting
         .get()
@@ -193,7 +188,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                         reovim_append_command(name);
                     }
                     error = crate::command::ex_docmd_retired::filename_native::io();
-                    *syntax_error() = true;
+                    reovim_base::editor_globals::set_did_emsg_syntax(true);
                     reovim_verify_command(name);
                 }
                 break 'command;

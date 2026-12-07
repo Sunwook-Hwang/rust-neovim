@@ -706,10 +706,10 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             & state::reovim_get_real_state()
                             != 0
                         {
-                            *super::os::os_hf::interrupt_control_c() = false;
+                            reovim_base::editor_globals::set_ctrl_c_interrupts(false);
                         }
                         super::os::reovim_os_breakcheck();
-                        *super::os::os_hf::interrupt_control_c() = true;
+                        reovim_base::editor_globals::set_ctrl_c_interrupts(true);
                     }
                     let mut key_length = 0;
                     if *crate::input::state::state_hf::interrupted() {

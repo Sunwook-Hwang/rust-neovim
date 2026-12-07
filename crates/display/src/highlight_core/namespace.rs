@@ -250,7 +250,11 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
 pub unsafe extern "C" fn hl_check_ns() -> bool {
     // SAFETY: Namespace globals and maps are initialized and live for the editor process.
     unsafe {
-        let ns = resolve_active_namespace(*super::ns_fast(), *super::ns_win(), *super::ns_global());
+        let ns = resolve_active_namespace(
+            *super::ns_fast(),
+            reovim_base::editor_globals::ns_hl_win(),
+            reovim_base::editor_globals::ns_hl_global(),
+        );
         if *super::ns_active() == ns {
             return false;
         }
@@ -277,11 +281,11 @@ pub unsafe extern "C" fn hl_check_ns() -> bool {
 /// Window is optional; namespace field is readable for a live window.
 pub unsafe extern "C" fn win_check_ns_hl(window: *mut c_void) -> bool {
     unsafe {
-        *super::ns_win() = if window.is_null() {
+        reovim_base::editor_globals::set_ns_hl_win(if window.is_null() {
             -1
         } else {
             *field::<i32>(window, super::window_offsets()[0])
-        };
+        });
         hl_check_ns()
     }
 }

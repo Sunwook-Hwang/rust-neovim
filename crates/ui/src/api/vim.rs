@@ -976,7 +976,7 @@ unsafe fn get_highlight_ns(opts: *const NamespaceOptions, err: *mut Error) -> i6
                     .read(reovim_state::typed_refs::win::HIGHLIGHT_NAMESPACE) as i64
             }
         } else {
-            *hlcore::ns_global() as i64
+            reovim_base::editor_globals::ns_hl_global() as i64
         }
     }
 }
@@ -986,7 +986,7 @@ unsafe fn set_highlight_ns(ns: i64, err: *mut Error) {
             invalid_integer(err, c"namespace", ns);
             return;
         }
-        *hlcore::ns_global().cast_mut() = ns as i32;
+        reovim_base::editor_globals::set_ns_hl_global(ns as i32);
         hlcore::namespace::hl_check_ns();
         screen::reovim_redraw_all_later(UPD_NOT_VALID);
     }

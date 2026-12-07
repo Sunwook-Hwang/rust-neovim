@@ -146,7 +146,9 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
         if s.tab > 0 {
             reovim_goto_tabpage_tp(*crate::value::window::host::first_tab(), true, true);
         }
-        *crate::value::window::host::tab_move_disallowed().cast_mut() += 1;
+        reovim_base::editor_globals::set_tabpage_move_disallowed(
+            reovim_base::editor_globals::tabpage_move_disallowed() + 1,
+        );
         loop {
             let mut next_tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
                 *crate::value::window::host::current_tab(),
@@ -223,7 +225,9 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
             }
             reovim_goto_tabpage_tp(next_tab, true, true);
         }
-        *crate::value::window::host::tab_move_disallowed().cast_mut() -= 1;
+        reovim_base::editor_globals::set_tabpage_move_disallowed(
+            reovim_base::editor_globals::tabpage_move_disallowed() - 1,
+        );
     }
 }
 

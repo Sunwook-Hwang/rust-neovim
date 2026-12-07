@@ -171,11 +171,7 @@ pub unsafe fn refresh() {
             }
         }
         if had_messages != *ui_hf::extensions().add(4) {
-            if *crate::startup::globals_retired::ui_refresh_cmdheight
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::ui_refresh_cmdheight() {
                 crate::options::reovim_set_option_value(
                     crate::options::lifecycle::COMMAND_HEIGHT_INDEX,
                     crate::options::OptionValue {

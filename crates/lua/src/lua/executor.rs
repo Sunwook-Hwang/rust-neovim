@@ -2132,7 +2132,7 @@ runtime!(reovim_lua_ui_attach,(h,state:*mut State)->i32,{
         let bytes = std::ffi::CStr::from_ptr(key.cast()).to_bytes();
         let mut found = false;
         if bytes == b"set_cmdheight" {
-            *crate::startup::globals_retired::ui_refresh_cmdheight.get().cast::<bool>() = enabled;
+            reovim_base::editor_globals::set_ui_refresh_cmdheight(enabled);
             found = true;
         } else {
             for (index, widget) in widgets.iter_mut().enumerate() {
@@ -2162,7 +2162,7 @@ runtime!(reovim_lua_ui_attach,(h,state:*mut State)->i32,{
     }
     let callback = reovim_lua_ref_global(state, 3);
     retired::ui_add_cb(namespace, callback, widgets.as_mut_ptr());
-    *crate::startup::globals_retired::ui_refresh_cmdheight.get().cast::<bool>() = true;
+    reovim_base::editor_globals::set_ui_refresh_cmdheight(true);
     0
 });
 runtime!(reovim_lua_ui_detach,(_h,state:*mut State)->i32,{

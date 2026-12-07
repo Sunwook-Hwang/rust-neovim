@@ -757,7 +757,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             option = status_hf::option_indices()[2];
             let format_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
             format = format.add(ruler_format_group_body_offset(format_bytes));
-            column = (*screen.ruler_column() - (*screen.columns() - width)).max((width + 1) / 2);
+            column = (reovim_base::editor_globals::ru_col() - (*screen.columns() - width)).max((width + 1) / 2);
             width -= column;
             if !in_status {
                 row = *screen.rows() - 1;
@@ -1077,7 +1077,7 @@ export!(reovim_redraw_ruler, () -> (), {
     let relative_length = crate::value::window::reovim_get_rel_pos(win, relative.as_mut_ptr(), relative.len() as i32);
     let mut occupied = length + string_width(relative.as_ptr());
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUS_HEIGHT) == 0 && !global { occupied += 1; }
-    let column = (*s.ruler_column() - (*s.columns() - width)).max((width + 1) / 2);
+    let column = (reovim_base::editor_globals::ru_col() - (*s.columns() - width)).max((width + 1) / 2);
     if column + occupied < width {
         while column + occupied < width && 70 > length + relative_length + 1 {
             length += write_cell(buffer.as_mut_ptr().add(length as usize), fill) as i32;

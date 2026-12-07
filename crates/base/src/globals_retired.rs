@@ -107,7 +107,6 @@ pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8])
 pub static cmdwin_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmp_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static cot_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static ctrl_c_interrupts: SyncCell<Align8<1>> = SyncCell::new(Align8([1]));
 #[unsafe(no_mangle)]
 pub static curbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static curbuf_splice_pending: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
@@ -138,12 +137,9 @@ pub static did_ai: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static did_check_timestamps: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static did_cursorhold: SyncCell<Align8<8>> = SyncCell::new(Align8([1, 0, 0, 0, 0, 0, 0, 0]));
 pub static did_emsg: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static did_emsg_syntax: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static did_si: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
-pub static did_source_packages: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static did_swapwrite_msg: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static did_throw: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
-pub static did_wait_return: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -1112,7 +1108,6 @@ pub static jop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static kTVCstring: Align8<8> = Align8([254, 255, 255, 255, 255, 255, 255, 255]);
 pub static kTVTranslate: Align8<8> = Align8([255, 255, 255, 255, 255, 255, 255, 255]);
 pub static keep_msg: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static keep_msg_hl_id: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static km_startsel: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static km_stopsel: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static langmap_mapchar: SyncCell<Align8<256>> = SyncCell::new(Align8([0; 256]));
@@ -1132,13 +1127,11 @@ pub static linebuf_vcol: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lines_left: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
 pub static magic_overruled: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
-pub static max_alist_id: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static mouse_dragging: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static mouse_past_eol: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
 pub static msg_col: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static msg_did_scroll: SyncCell<Align8<6>> = SyncCell::new(Align8([0; 6]));
-pub static msg_ext_overwrite: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
@@ -1185,8 +1178,6 @@ pub static normal_fg: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255,
 pub static ns_hl_active: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static ns_hl_fast: SyncCell<Align8<8>> =
     SyncCell::new(Align8([255, 255, 255, 255, 0, 0, 0, 0]));
-pub static ns_hl_global: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static ns_hl_win: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
 pub static nvim_testing: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static opt_ambw_values: [MutPtr; 3] = [
@@ -1976,7 +1967,6 @@ pub static p_ws: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static p_ww: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static postponed_split_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static prevwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static provider_call_nesting: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static provider_caller_scope: SyncCell<Align8<88>> = SyncCell::new(Align8([0; 88]));
 pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1998,13 +1988,9 @@ pub static reg_recorded: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static repeat_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static repeat_luaref: SyncCell<Align8<8>> =
     SyncCell::new(Align8([254, 255, 255, 255, 0, 0, 0, 0]));
-pub static resel_VIsual_line_count: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static resel_VIsual_mode: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static resel_VIsual_vcol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static restart_edit: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static ru_col: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static ru_wid: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static sandbox: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static save_p_ls: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
@@ -2021,7 +2007,6 @@ pub static search_match_lines: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]
 pub static secure: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static showcmd_buf: SyncCell<Align8<41>> = SyncCell::new(Align8([0; 41]));
 pub static silent_mode: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
-pub static skip_win_fix_cursor: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static spell_redraw_lnum: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static spo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static ssop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
@@ -2034,7 +2019,6 @@ pub static t_colors: SyncCell<Align8<4>> = SyncCell::new(Align8([0, 1, 0, 0]));
 pub static tab_page_click_defs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static tab_page_click_defs_size: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static tabpage_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
-pub static tabpage_move_disallowed: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static tc_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static tcl_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static test_disable_char_avail: Align8<4> = Align8([0; 4]);
@@ -2066,9 +2050,7 @@ pub static ui_ext_names: [MutPtr; 10] = [
     cstr_mut(b"ext_termcolors\0"),
     cstr_mut(b"_debug_float\0"),
 ];
-pub static ui_refresh_cmdheight: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
 pub static ve_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static vim_ignored: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static virt_text_pos_str: [Ptr; 6] = [
     cstr(b"eol\0"),
     cstr(b"eol_right_align\0"),

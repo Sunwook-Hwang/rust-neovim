@@ -71,12 +71,6 @@ pub(crate) mod os_hf {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn interrupt_control_c() -> *mut bool {
-        crate::startup::globals_retired::ctrl_c_interrupts
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn silent() -> *const bool {
         crate::startup::globals_retired::silent_mode
             .get()
@@ -391,7 +385,7 @@ export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_d
     if eof {*os_hf::eof()=true;}debug_assert!(reovim_input_space()>=count);reovim_input_enqueue_raw(bytes,count);count
 });
 export_c!(reovim_process_ctrl_c,()->(),h,{
-    if !*os_hf::interrupt_control_c() {return;}
+    if !reovim_base::editor_globals::ctrl_c_interrupts() {return;}
     let key_bytes=os_hf::key_bytes();
     let available=reovim_input_available();let mut index=available as isize-1;
     while index>=0 {
@@ -427,7 +421,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
 
     let current= *crate::input::complete::host::current_buffer();
     let mapped= *current.cast::<u8>().add(BUFFER_MAPPED_OFFSET).cast::<i32>();
-    if (reovim_base::editor_globals::mapped_ctrl_c() | mapped) & super::state::reovim_get_real_state()!=0 {*os_hf::interrupt_control_c()=false;}
+    if (reovim_base::editor_globals::mapped_ctrl_c() | mapped) & super::state::reovim_get_real_state()!=0 {reovim_base::editor_globals::set_ctrl_c_interrupts(false);}
     let mut result;
     if milliseconds>=0 {result=reovim_inbuf_poll(milliseconds,events);if result==0 {return 0;}}
     else {
@@ -438,7 +432,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
             else {super::buffer::reovim_before_blocking();result=reovim_inbuf_poll(-1,events);}
         } else {*os_hf::hold_time()+=(os_hf::clock().wrapping_sub(started)/1_000_000) as i32;}
     }
-    *os_hf::interrupt_control_c()=true;if super::buffer::reovim_typebuf_changed(change) {return 0;}
+    reovim_base::editor_globals::set_ctrl_c_interrupts(true);if super::buffer::reovim_typebuf_changed(change) {return 0;}
     if let Some(count)=try_read(bytes,maximum,change) {return count;}
     if maximum!=0 && reovim_pending_events(events) {return reovim_push_event_key(bytes,maximum);}
     if result== -1 && milliseconds!=0 {reovim_read_error_exit();}0

@@ -3717,7 +3717,7 @@ unsafe fn format_stat(out: *mut u8, len: usize, fmt: *const u8, first: i32, last
 unsafe fn show_count(s: *mut u8) {
     // SAFETY: Caller passes a valid NUL-terminated count string on the main thread.
     unsafe {
-        *crate::message::host::overwrite() = true;
+        reovim_base::editor_globals::set_msg_ext_overwrite(true);
         crate::message::reovim_msg_ext_set_kind(c"search_count".as_ptr().cast());
         crate::message::reovim_give_warning(s, false, false);
     }

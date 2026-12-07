@@ -67,12 +67,12 @@ provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,ar
   let key_bytes=std::ffi::CStr::from_ptr(key.cast()).to_bytes();
   let mut buffer=[0u8;256];let len=format_provider_name(&mut buffer,b"provider#",key_bytes,b"#Call");let saved=*scope;
   *scope=CallerScope{script:*script,entry:*(*stack).data.cast::<StackEntry>().add(((*stack).len-1) as usize),filename:*hosts::autocmd_fname_ptr(),pattern:*hosts::autocmd_match_ptr(),full:reovim_base::editor_globals::autocmd_fname_full()!=0,buffer:reovim_base::editor_globals::autocmd_bufnr(),call:userfunc::reovim_user_get_current_funccal().cast()};
-  let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(entry.as_mut_ptr());*hosts::provider_call_nesting_ptr()+=1;
+  let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(entry.as_mut_ptr());reovim_base::editor_globals::set_provider_call_nesting(reovim_base::editor_globals::provider_call_nesting()+1);
   let mut args=[Value{kind:STRING,lock:0,data:Payload{string:method}},Value{kind:LIST,lock:0,data:Payload{list:arguments}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
   if !arguments.is_null(){(*arguments).refs+=1;}
   let line=crate::value::expression::evaluator::eval_host::cursor_line();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
   userfunc::reovim_user_call_func(buffer.as_ptr(),len,&mut ret,2,args.as_mut_ptr(),&mut execution);
-  crate::value::reovim_tv_list_unref(arguments);userfunc::reovim_user_restore_funccal();*scope=saved;*hosts::provider_call_nesting_ptr()-=1;assert!(*hosts::provider_call_nesting_ptr()>=0);
+  crate::value::reovim_tv_list_unref(arguments);userfunc::reovim_user_restore_funccal();*scope=saved;reovim_base::editor_globals::set_provider_call_nesting(reovim_base::editor_globals::provider_call_nesting()-1);assert!(reovim_base::editor_globals::provider_call_nesting()>=0);
   if discard{crate::value::typval_retired::entry_tv_clear(&mut ret);}ret
  }
 });

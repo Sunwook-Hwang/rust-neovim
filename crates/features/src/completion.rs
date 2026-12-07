@@ -5100,10 +5100,10 @@ internal!(reovim_open_cmdwin, () -> i32, {
         }
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::CONCEAL)=0;
         let window = *crate::value::window::host::current_win();let mut buffer=core::mem::MaybeUninit::<BufferRef>::uninit();crate::value::window::eval_retired::reovim_window_set_buffer_ref(buffer.as_mut_ptr().cast(),*crate::value::window::host::current_buf());let mut buffer=buffer.assume_init();
-        *crate::value::window::host::skip_cursor_fix().cast_mut()=true;window::reovim_win_goto(old_window);
+        reovim_base::editor_globals::set_skip_win_fix_cursor(true);window::reovim_win_goto(old_window);
         if crate::options::host::cmdwin_valid_window(window) && window!= *crate::value::window::host::current_win() { window::reovim_win_close(window,true,false); }
         if window::reovim_bufref_valid(&mut buffer) && buffer.buffer!= *crate::value::window::host::current_buf() { window::reovim_close_buffer(ptr::null_mut(),buffer.buffer,crate::value::window::WIPE_ACTION,false,false); }
-        window::reovim_win_size_restore(&mut sizes);*crate::value::window::host::skip_cursor_fix().cast_mut()=false;
+        window::reovim_win_size_restore(&mut sizes);reovim_base::editor_globals::set_skip_win_fix_cursor(false);
     }
     crate::allocation::xfree(sizes.data.cast());*crate::value::window::host::restart_edit()=restart;*crate::options::host::cmdline_rtl().cast_mut()=previous_rtl;
     *crate::options::host::state().cast_mut()=previous_state;crate::options::host::cmdline_mode_changed();crate::options::host::set_mouse();crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();

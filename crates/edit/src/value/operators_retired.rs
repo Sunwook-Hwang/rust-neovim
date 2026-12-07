@@ -1492,24 +1492,6 @@ pub(crate) mod ops_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn resel_visual_mode() -> *mut i32 {
-        crate::startup::globals_retired::resel_VIsual_mode
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn resel_visual_vcol() -> *mut i32 {
-        crate::startup::globals_retired::resel_VIsual_vcol
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn resel_visual_line_count() -> *mut i32 {
-        crate::startup::globals_retired::resel_VIsual_line_count
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn key_typed() -> *const bool {
         crate::startup::globals_retired::KeyTyped
             .get()
