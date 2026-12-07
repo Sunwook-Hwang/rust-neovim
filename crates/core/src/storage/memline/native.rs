@@ -1073,17 +1073,7 @@ mod tests {
 
 #[cfg(test)]
 mod memline_tests {
-    use crate::{grapheme::reovim_utfc_ptr2len, value::mbyte::reovim_utf_head_off};
-
-    unsafe extern "C" fn compose_combining(
-        _first: *const u8,
-        second: *const u8,
-        _state: *mut i32,
-    ) -> bool {
-        // Treat U+0301 COMBINING ACUTE ACCENT (0xCC 0x81) as composing.
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { *second == 0xcc && *second.add(1) == 0x81 }
-    }
+    use reovim_base::grapheme::cluster_len_slice;
 
     #[test]
     fn memline_has_no_utf_extern_trampolines() {
@@ -1102,80 +1092,26 @@ mod memline_tests {
     }
 
     #[test]
-    fn direct_utf_head_off_and_utfc_ptr2len_handle_ascii_multibyte_and_invalid() {
-        // SAFETY: Test passes valid NUL-terminated local byte slices and mock host.
-        unsafe {
-            // ASCII + NUL
-            let ascii = b"ab\0";
-            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), compose_combining), 1);
-            assert_eq!(
-                reovim_utfc_ptr2len(ascii.as_ptr().add(2), compose_combining),
-                0
-            );
-            assert_eq!(reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr()), 0);
-            assert_eq!(
-                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1)),
-                0
-            );
+    fn safe_cluster_len_slice_handles_ascii_multibyte_composing_and_invalid() {
+        let compose = |_first: i32, second: i32, _state: &mut i32| second != 0x0301;
 
-            // 2-byte ('é' = C3 A9), 3-byte ('日' = E6 97 A5), 4-byte ('😀' = F0 9F 98 80)
-            let multi = "é日😀\0".as_bytes();
-            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), compose_combining), 2);
-            assert_eq!(
-                reovim_utfc_ptr2len(multi.as_ptr().add(2), compose_combining),
-                3
-            );
-            assert_eq!(
-                reovim_utfc_ptr2len(multi.as_ptr().add(5), compose_combining),
-                4
-            );
-            assert_eq!(reovim_utf_head_off(multi.as_ptr(), multi.as_ptr()), 0);
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1)),
-                1
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4)),
-                2
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8)),
-                3
-            );
+        assert_eq!(cluster_len_slice::<false>(b"ab", false, compose), 1);
+        assert_eq!(cluster_len_slice::<false>(b"", false, compose), 0);
 
-            // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
-            let cluster = b"e\xcc\x81x\0";
-            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), compose_combining), 3);
-            assert_eq!(
-                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1)),
-                1
-            );
-            assert_eq!(
-                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2)),
-                2
-            );
+        let multi = "é日😀".as_bytes();
+        assert_eq!(cluster_len_slice::<false>(multi, false, compose), 2);
+        assert_eq!(cluster_len_slice::<false>(&multi[2..], false, compose), 3);
+        assert_eq!(cluster_len_slice::<false>(&multi[5..], false, compose), 4);
 
-            // Invalid lead bytes and lone continuation bytes
-            let invalid = b"\xff\x80\xe2x\0";
-            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), compose_combining), 1);
-            assert_eq!(
-                reovim_utfc_ptr2len(invalid.as_ptr().add(1), compose_combining),
-                1
-            );
-            assert_eq!(
-                reovim_utfc_ptr2len(invalid.as_ptr().add(2), compose_combining),
-                1
-            );
-            assert_eq!(reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr()), 0);
-            assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1)),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2)),
-                0
-            );
-        }
+        // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
+        let cluster = b"e\xcc\x81x";
+        assert_eq!(cluster_len_slice::<false>(cluster, false, compose), 3);
+
+        // Invalid lead bytes and lone continuation bytes
+        let invalid = b"\xff\x80\xe2x";
+        assert_eq!(cluster_len_slice::<false>(invalid, false, compose), 1);
+        assert_eq!(cluster_len_slice::<false>(&invalid[1..], false, compose), 1);
+        assert_eq!(cluster_len_slice::<false>(&invalid[2..], false, compose), 1);
     }
 
     #[test]
