@@ -192,26 +192,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_open(b: *mut c_void) ->
 }
 
 /// # Safety
-/// Forwards `reovim_storage_open_file` for `reovim-text::spell_dictionary`.
-#[unsafe(export_name = "reovim_upcall_l3_storage_open_file")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_open_file(b: *mut c_void) {
-    // SAFETY: caller guarantees `b` points to a live buffer struct.
-    unsafe {
-        crate::storage::memline::lifecycle::reovim_storage_open_file(b);
-    }
-}
-
-/// # Safety
-/// Forwards `reovim_storage_close` for `reovim-text::spell_dictionary`.
-#[unsafe(export_name = "reovim_upcall_l3_storage_close")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_close(b: *mut c_void, del: i32) {
-    // SAFETY: caller guarantees `b` points to a live buffer struct.
-    unsafe {
-        crate::storage::memline::lifecycle::reovim_storage_close(b, del);
-    }
-}
-
-/// # Safety
 /// Forwards `reovim_regex_exec_program` for `reovim-text::spell_dictionary`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_exec_program")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_program(
@@ -702,14 +682,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {
 }
 
 /// # Safety
-/// Forwards `input::buffer::reovim_plain_vgetc` for `reovim-text::spell_suggest_drive`.
-#[unsafe(export_name = "reovim_upcall_l3_plain_vgetc")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_plain_vgetc() -> i32 {
-    // SAFETY: global input buffer state is live during editor execution.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
-}
-
-/// # Safety
 /// Forwards `reovim_spell_sugdrive_expr_each` for `reovim-text::spell_suggest_drive`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_sugdrive_expr_each")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
@@ -727,14 +699,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
 #[unsafe(export_name = "reovim_upcall_l3_p_msm_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_msm_ptr() -> *mut *mut u8 {
     crate::spell::retired::p_msm_ptr()
-}
-
-/// # Safety
-/// Forwards the L6 screen `redraw_all_later` upcall for `reovim-text`.
-#[unsafe(export_name = "reovim_upcall_l3_redraw_all_later")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_all_later(kind: i32) {
-    // SAFETY: forwards to the L6 screen upcall; the screen host is live during editor execution.
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(kind) }
 }
 
 /// # Safety
@@ -954,16 +918,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_and_win_valid(
     unsafe {
         crate::value::window::reovim_bufref_valid(bufref.cast())
             && crate::value::window::reovim_win_valid_any_tab(w)
-    }
-}
-
-/// # Safety
-/// Forwards `reovim_upcall_l6s_redraw_later` for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_redraw_later")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_later(w: *mut c_void, kind: i32) {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, kind);
     }
 }
 
@@ -1195,16 +1149,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_cursor_line(
             *len_out = (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() as usize;
         }
         (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>()
-    }
-}
-
-/// # Safety
-/// Calls `beep_flush` for `reovim-text::spell_suggest_command`.
-#[unsafe(export_name = "reovim_upcall_l3_sugcmd_beep_flush")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_beep_flush() {
-    // SAFETY: calls L5 input `beep_flush` upcall.
-    unsafe {
-        (crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush)();
     }
 }
 

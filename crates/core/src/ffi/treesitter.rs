@@ -282,10 +282,10 @@ where
         if copy > 0 {
             let dst = &mut output[written..written + copy];
             dst.copy_from_slice(&text[col..col + copy]);
-            for b in dst.iter_mut() {
-                if *b == b'\n' {
-                    *b = 0;
-                }
+            let mut offset = 0;
+            while let Some(pos) = memchr::memchr(b'\n', &dst[offset..]) {
+                dst[offset + pos] = 0;
+                offset += pos + 1;
             }
             written += copy;
         }

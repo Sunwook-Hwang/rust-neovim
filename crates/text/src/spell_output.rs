@@ -19,14 +19,14 @@ use crate::{
         reovim_upcall_l3_out_msg_end as msg_end, reovim_upcall_l3_out_msg_putchar as msg_putchar,
         reovim_upcall_l3_out_msg_start_list as msg_start_list,
         reovim_upcall_l3_out_p_ic_val as p_ic_val, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
-        reovim_upcall_l3_redraw_later as redraw_later, reovim_upcall_l3_semsg_str as semsg_str,
-        reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
+        reovim_upcall_l3_semsg_str as semsg_str, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
         reovim_upcall_l4e_sub_message as sub_message,
         reovim_upcall_l5i_compl_add_infercase as compl_add_infercase,
         reovim_upcall_l5i_compl_check_keys as compl_check_keys,
         reovim_upcall_l5i_compl_interrupted as compl_interrupted,
         reovim_upcall_l5i_os_line_breakcheck as os_line_breakcheck,
+        reovim_upcall_l6s_redraw_later as redraw_later,
     },
 };
 use core::{ffi::c_void, ptr};

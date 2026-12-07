@@ -12,7 +12,6 @@ use crate::spell_suggest_walk::spell_suggest_timeout;
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_sugcmd_apply_replace as sugcmd_apply_replace,
-    reovim_upcall_l3_sugcmd_beep_flush as sugcmd_beep_flush,
     reovim_upcall_l3_sugcmd_choose_begin as sugcmd_choose_begin,
     reovim_upcall_l3_sugcmd_choose_prompt as sugcmd_choose_prompt,
     reovim_upcall_l3_sugcmd_cursor_line as sugcmd_cursor_line,
@@ -25,6 +24,7 @@ use crate::upcalls::{
     reovim_upcall_l3_sugcmd_undo_save_cursor as sugcmd_undo_save_cursor,
     reovim_upcall_l3_sugcmd_visual_select as sugcmd_visual_select,
     reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush,
 };
 use core::{mem, ptr};
 use reovim_base::{allocation, text};

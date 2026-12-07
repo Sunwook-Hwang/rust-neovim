@@ -29,13 +29,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_mf_cloexec(fd: i32);
     /// `os_breakcheck` callback for `memfile`.
     /// `os_char_avail` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_os_char_avail() -> bool;
+    pub fn reovim_upcall_l5i_os_char_avail() -> bool;
     /// `FullName_save` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_full_name_save(fname: *const u8, force: bool) -> *mut u8;
     /// `ml_get_buf` callback for `memfile`.
     pub fn reovim_upcall_l3_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     /// `ml_open_file` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_ml_open_file(buf: *mut c_void);
+    pub fn reovim_upcall_l2s_storage_open_file(buf: *mut c_void);
     /// `error` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_error(kind: i32);
     /// `diff::compare::cluster` callback for `diff_engine`.

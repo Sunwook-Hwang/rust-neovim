@@ -9,8 +9,9 @@ use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_free_wild as free_wild,
-    reovim_upcall_l3_p_msm_ptr as p_msm_ptr, reovim_upcall_l3_redraw_all_later as redraw_all_later,
+    reovim_upcall_l3_p_msm_ptr as p_msm_ptr,
     reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
+    reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
 use core::{ffi::c_void, ptr};
 

@@ -8,13 +8,13 @@ use crate::upcalls::{
     reovim_upcall_l3_directory_exists as directory_exists,
     reovim_upcall_l3_get_xdg_home as get_xdg_home, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_os_mkdir_recurse as os_mkdir_recurse,
-    reovim_upcall_l3_redraw_all_later as redraw_all_later,
     reovim_upcall_l3_spell_wordlist_changed as reovim_spell_wordlist_changed,
     reovim_upcall_l3_spell_wordlist_find_buffer as reovim_spell_wordlist_find_buffer,
     reovim_upcall_l3_spell_wordlist_message as reovim_spell_wordlist_message,
     reovim_upcall_l3_spell_wordlist_reload as reovim_spell_wordlist_reload,
     reovim_upcall_l3_spell_wordlist_set as reovim_spell_wordlist_set,
     reovim_upcall_l3_tempname as tempname, reovim_upcall_l3_vim_fgets as vim_fgets,
+    reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
 use core::{ffi::CStr, ffi::c_void, ptr};
 use reovim_base::allocation;

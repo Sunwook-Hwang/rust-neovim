@@ -61,14 +61,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_cloexec(fd: i32) {
 }
 
 /// # Safety
-/// Forwards `os_char_avail` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_os_char_avail")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_char_avail() -> bool {
-    // SAFETY: forwards to `input::os::retired::os_char_avail`.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail() }
-}
-
-/// # Safety
 /// Forwards `FullName_save` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_full_name_save")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
@@ -77,14 +69,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
 ) -> *mut u8 {
     // SAFETY: caller guarantees NUL-terminated `fname`.
     unsafe { crate::paths::retired::entry_full_name_save(fname, force) }
-}
-
-/// # Safety
-/// Forwards `ml_open_file` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_ml_open_file")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_ml_open_file(buf: *mut c_void) {
-    // SAFETY: caller guarantees valid `buf_T` pointer.
-    unsafe { crate::storage::memline::native::ml_open_file(buf) }
 }
 
 /// # Safety

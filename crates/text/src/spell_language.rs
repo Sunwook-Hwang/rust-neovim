@@ -14,10 +14,11 @@ use crate::{
         reovim_upcall_l3_do_cmdline_cmd as do_cmdline_cmd,
         reovim_upcall_l3_do_in_runtimepath as do_in_runtimepath,
         reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
-        reovim_upcall_l3_fnamecmp as fnamecmp, reovim_upcall_l3_redraw_later as redraw_later,
+        reovim_upcall_l3_fnamecmp as fnamecmp,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_smsg_s as smsg_s, reovim_upcall_l3_smsg_sss as smsg_sss,
         reovim_upcall_l3_starting_val as starting_val, reovim_upcall_l3_vim_regcomp as vim_regcomp,
+        reovim_upcall_l6s_redraw_later as redraw_later,
     },
 };
 use core::{
