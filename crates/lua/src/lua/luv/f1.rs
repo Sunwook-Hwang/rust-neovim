@@ -7,12 +7,14 @@ use crate::ffi::luajit;
 use crate::lua::converter::State;
 
 use super::{
-    Method, async_handle, check, constants, dns, idle, loop_api, misc, poll, prepare,
-    register_functions, tcp, thread, timer, udp, work, wtf8,
+    Method, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll, prepare,
+    register_functions, register_safe_functions, tcp, thread, timer, udp, work, wtf8,
 };
 
-const STATELESS_FUNCTIONS: &[Method] = &[
-    (c"translate_sys_error", constants::luv_translate_sys_error),
+const STATELESS_FUNCTIONS: &[Method] =
+    &[(c"translate_sys_error", constants::luv_translate_sys_error)];
+
+const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
     (c"version", misc::luv_version),
     (c"version_string", misc::luv_version_string),
     (c"hrtime", misc::luv_hrtime),
@@ -149,6 +151,7 @@ pub(super) unsafe fn register(l: *mut State) {
         luajit::lua_setfield(l, -2, c"errno".as_ptr().cast());
 
         register_functions(l, STATELESS_FUNCTIONS);
+        register_safe_functions(l, STATELESS_SAFE_FUNCTIONS);
         for spec in F1_MODULES {
             match spec.kind {
                 ModuleKind::Handle(kind) => {

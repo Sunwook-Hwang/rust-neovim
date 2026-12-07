@@ -31,6 +31,7 @@ mod prepare;
 mod process;
 mod req;
 mod signal;
+mod stack;
 mod stat;
 mod stream;
 mod tcp;
@@ -50,9 +51,12 @@ pub(super) use exports::{
 };
 
 pub(super) type LuaFn = unsafe extern "C-unwind" fn(*mut State) -> i32;
+type SafeLuaFn = fn(LuvStack) -> i32;
 type CfPcall = unsafe extern "C-unwind" fn(*mut State, i32, i32, i32) -> i32;
 type CfCpcall = unsafe extern "C-unwind" fn(*mut State, LuaFn, *mut c_void, i32) -> i32;
 pub(super) type Method = (&'static CStr, LuaFn);
+type SafeMethod = (&'static CStr, SafeLuaFn);
+use stack::LuvStack;
 pub(super) type RawHandle = *mut c_void;
 
 /// Validate a `uv_async` Lua userdata at `index` and return its underlying `uv_async_t` pointer.
@@ -184,6 +188,37 @@ pub(super) unsafe fn new_metatable(l: *mut State, name: &CStr) {
         if lua::luaL_newmetatable(l, name.as_ptr().cast()) != 0 {
             lua::lua_pushstring(l, name.as_ptr().cast());
             lua::lua_setfield(l, -2, c"__name".as_ptr().cast());
+        }
+    }
+}
+
+const LUA_UPVALUEINDEX_1: i32 = -10003;
+
+unsafe extern "C-unwind" fn safe_lua_trampoline(l: *mut State) -> i32 {
+    // SAFETY: `safe_lua_trampoline` is only registered by `register_safe_functions` with a
+    // `SafeLuaFn` function pointer stored in upvalue 1 (`LUA_UPVALUEINDEX_1`).
+    let func: SafeLuaFn = unsafe {
+        let ptr = lua::lua_touserdata(l, LUA_UPVALUEINDEX_1);
+        core::mem::transmute::<*mut c_void, SafeLuaFn>(ptr)
+    };
+    // SAFETY: `l` is a live `lua_State*` for the duration of this Lua C callback.
+    let stack = unsafe { LuvStack::from_raw(l) };
+    func(stack)
+}
+
+/// Register Safe Rust closures in the table at the top of the Lua stack.
+///
+/// # Safety
+/// `l` is live and has a table on top.
+#[inline(never)]
+unsafe fn register_safe_functions(l: *mut State, functions: &[SafeMethod]) {
+    for &(name, function) in functions {
+        // SAFETY: `function` is stored as lightuserdata upvalue 1 for `safe_lua_trampoline`;
+        // the closure is pushed above the caller's table and popped by `lua_setfield`.
+        unsafe {
+            lua::lua_pushlightuserdata(l, function as *mut c_void);
+            lua::lua_pushcclosure(l, safe_lua_trampoline, 1);
+            lua::lua_setfield(l, -2, name.as_ptr().cast());
         }
     }
 }

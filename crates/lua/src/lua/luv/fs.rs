@@ -1,6 +1,6 @@
 //! Lua filesystem requests and directory userdata, following luv 1.52.1-0.
 
-use super::{Method, NOREF, REGISTRY, RawReq, ReqKind, context, req, stat, stream};
+use super::{LuvStack, Method, NOREF, REGISTRY, RawReq, ReqKind, context, req, stat, stream};
 use crate::{
     ffi::{libc_ext as mem, luajit as lua},
     filesystem::operations::Owner,
@@ -207,7 +207,7 @@ unsafe fn push_result(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind:
             ACCESS => lua::lua_pushboolean(l, i32::from(result >= 0)),
             OPEN | SENDFILE | WRITE => lua::lua_pushinteger(l, result),
             STAT | FSTAT | LSTAT => stat::push_stat(l, &*uv::statbuf(raw)),
-            STATFS => push_statfs(l, raw),
+            STATFS => push_statfs(LuvStack::from_raw(l), uv::statfs_fields(raw)),
             MKDTEMP => lua::lua_pushstring(l, uv::path(raw)),
             MKSTEMP => {
                 lua::lua_pushinteger(l, result);
@@ -224,7 +224,9 @@ unsafe fn push_result(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind:
                     let dir = uv::output(raw);
                     lua::lua_createtable(l, 0, 0);
                     for index in 0..result as usize {
-                        push_dirent(l, uv::directory_entry(dir, index), true);
+                        let entry = uv::directory_entry(dir, index);
+                        let name = CStr::from_ptr(entry.name.cast()).to_bytes();
+                        push_dirent(LuvStack::from_raw(l), name, entry.kind, true);
                         lua::lua_rawseti(l, -2, index as i32 + 1);
                     }
                 }
@@ -242,17 +244,13 @@ unsafe fn push_result(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind:
     }
 }
 
-unsafe fn push_statfs(l: *mut State, raw: RawReq) {
+fn push_statfs(s: LuvStack, fields: [u64; 8]) {
     const FIELDS: [&CStr; 8] = [
         c"type", c"bsize", c"blocks", c"bfree", c"bavail", c"files", c"ffree", c"frsize",
     ];
-    // SAFETY: raw is a successful statfs request and l is its live Lua stack.
-    unsafe {
-        lua::lua_createtable(l, 0, FIELDS.len() as i32);
-        for (name, value) in FIELDS.into_iter().zip(uv::statfs_fields(raw)) {
-            lua::lua_pushinteger(l, value as isize);
-            lua::lua_setfield(l, -2, name.as_ptr().cast());
-        }
+    s.create_table(0, FIELDS.len() as i32);
+    for (name, value) in FIELDS.into_iter().zip(fields) {
+        s.set_int_field(name, value as isize);
     }
 }
 
@@ -282,8 +280,9 @@ unsafe fn push_directory(l: *mut State, raw: RawReq, data: *mut req::ReqData) {
     }
 }
 
-unsafe fn push_dirent(l: *mut State, entry: uv::Dirent, table: bool) -> i32 {
-    let kind = match entry.kind {
+/// Pure Safe Rust mapping from libuv dirent type integer to `luv` entry type name.
+pub(crate) fn dirent_kind_name(kind: i32) -> Option<&'static CStr> {
+    match kind {
         0 => None,
         1 => Some(c"file"),
         2 => Some(c"directory"),
@@ -293,117 +292,101 @@ unsafe fn push_dirent(l: *mut State, entry: uv::Dirent, table: bool) -> i32 {
         6 => Some(c"char"),
         7 => Some(c"block"),
         _ => Some(c"unknown"),
-    };
-    // SAFETY: the native request keeps entry.name live while Lua copies it.
-    unsafe {
-        if table {
-            lua::lua_createtable(l, 0, 0);
-        }
-        lua::lua_pushstring(l, entry.name);
-        if table {
-            lua::lua_setfield(l, -2, c"name".as_ptr().cast());
-        }
-        if let Some(kind) = kind {
-            lua::lua_pushstring(l, kind.as_ptr().cast());
-            if table {
-                lua::lua_setfield(l, -2, c"type".as_ptr().cast());
-            } else {
-                return 2;
-            }
-        }
-        1
     }
+}
+
+fn push_dirent(s: LuvStack, name: &[u8], kind: i32, table: bool) -> i32 {
+    let kind_name = dirent_kind_name(kind);
+    if table {
+        s.create_table(0, 0);
+    }
+    s.push_bytes(name);
+    if table {
+        s.set_field(-2, c"name");
+    }
+    if let Some(kind_name) = kind_name {
+        s.push_cstr(kind_name);
+        if table {
+            s.set_field(-2, c"type");
+        } else {
+            return 2;
+        }
+    }
+    1
 }
 
 use super::check_address_string as path;
 
-unsafe fn optional_integer(l: *mut State, index: i32, default: isize) -> isize {
-    // SAFETY: Lua handles absent arguments and validates any value supplied by the caller.
-    unsafe {
-        if lua::lua_type(l, index) <= 0 {
-            default
-        } else {
-            lua::luaL_checkinteger(l, index)
-        }
+fn optional_integer(s: LuvStack, index: i32, default: isize) -> isize {
+    if s.type_at(index) <= 0 {
+        default
+    } else {
+        s.check_integer(index)
     }
 }
 
-unsafe fn callable(l: *mut State, index: i32) -> bool {
-    // SAFETY: Lua accepts absent arguments. Restore the stack after reading a raw metafield.
-    unsafe {
-        if lua::luaL_getmetafield(l, index, c"__call".as_ptr().cast()) != 0 {
-            let is_function = lua::lua_type(l, -1) == 6;
-            lua::lua_settop(l, -2);
-            is_function
-        } else {
-            lua::lua_type(l, index) == 6
-        }
+fn callable(s: LuvStack, index: i32) -> bool {
+    if s.get_metafield(index, c"__call") {
+        let is_function = s.type_at(-1) == 6;
+        s.pop(1);
+        is_function
+    } else {
+        s.type_at(index) == 6
     }
 }
 
-unsafe fn offset_and_callback(l: *mut State) -> (i64, i32) {
-    // SAFETY: Lua inspects and validates arguments on its live stack.
-    unsafe {
-        if callable(l, 3) && lua::lua_type(l, 4) <= 0 {
-            (-1, 3)
-        } else {
-            (optional_integer(l, 3, -1) as i64, 4)
-        }
+fn offset_and_callback(s: LuvStack) -> (i64, i32) {
+    if callable(s, 3) && s.type_at(4) <= 0 {
+        (-1, 3)
+    } else {
+        (optional_integer(s, 3, -1) as i64, 4)
     }
 }
 
-unsafe fn checked_open_flags(l: *mut State) -> i32 {
-    // SAFETY: Lua validates argument 2. CStr views the rooted terminated Lua string.
-    unsafe {
-        if lua::lua_isnumber(l, 2) != 0 {
-            return lua::lua_tointeger(l, 2) as i32;
-        }
-        if lua::lua_isstring(l, 2) == 0 {
-            return lua::luaL_argerror(
-                l,
-                2,
-                c"Expected string or integer for file open mode"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        let string = lua::lua_tolstring(l, 2, ptr::null_mut());
-        let flags = CStr::from_ptr(string.cast()).to_str().ok();
-        if let Some(flags) = flags
-            && !(cfg!(windows) && matches!(flags, "rs" | "sr" | "rs+" | "sr+"))
+fn checked_open_flags(s: LuvStack) -> i32 {
+    let ty = s.type_at(2);
+    if ty == 3 {
+        return s.to_integer(2) as i32;
+    }
+    if ty != 4 {
+        s.arg_error(2, c"Expected string or integer for file open mode");
+    }
+    let bytes = s.bytes_at(2);
+    if let Ok(flags) = core::str::from_utf8(bytes) {
+        if !(cfg!(windows) && matches!(flags, "rs" | "sr" | "rs+" | "sr+"))
             && let Some(value) = open_flags(flags)
         {
             return value;
         }
-        lua::luaL_error(l, c"Unknown file open flag '%s'".as_ptr().cast(), string)
+        if let Ok(num) = flags.trim().parse::<i32>() {
+            return num;
+        }
     }
+    let display = String::from_utf8_lossy(bytes);
+    s.raise_error(&format!("Unknown file open flag '{display}'"))
 }
 
-unsafe fn access_mode(l: *mut State, index: i32) -> i32 {
-    // SAFETY: Lua validates the argument and keeps the resulting terminated string rooted.
-    unsafe {
-        if lua::lua_isnumber(l, index) != 0 {
-            return lua::lua_tointeger(l, index) as i32;
-        }
-        if lua::lua_isstring(l, index) == 0 {
-            return lua::luaL_argerror(
-                l,
-                index,
-                c"Expected string or integer for file access mode check"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        let string = lua::lua_tolstring(l, index, ptr::null_mut());
-        let Some(mode) = parse_access_mode(CStr::from_ptr(string.cast()).to_bytes()) else {
-            return lua::luaL_argerror(
-                l,
-                index,
-                c"Unknown character in access mode string".as_ptr().cast(),
-            );
-        };
-        mode
+fn access_mode(s: LuvStack, index: i32) -> i32 {
+    let ty = s.type_at(index);
+    if ty == 3 {
+        return s.to_integer(index) as i32;
     }
+    if ty != 4 {
+        s.arg_error(
+            index,
+            c"Expected string or integer for file access mode check",
+        );
+    }
+    let bytes = s.bytes_at(index);
+    if let Some(mode) = parse_access_mode(bytes) {
+        return mode;
+    }
+    if let Ok(text) = core::str::from_utf8(bytes)
+        && let Ok(num) = text.trim().parse::<i32>()
+    {
+        return num;
+    }
+    s.arg_error(index, c"Unknown character in access mode string")
 }
 
 /// Pure Safe Rust parser for `uv.fs_access` mode strings (`r`/`w`/`x`, case-insensitive).
@@ -420,65 +403,58 @@ pub fn parse_access_mode(bytes: &[u8]) -> Option<i32> {
     Some(mode)
 }
 
-unsafe fn modification_time(l: *mut State, index: i32) -> f64 {
-    // SAFETY: Lua checks scalar arguments. The option list is terminated by a null pointer.
-    unsafe {
-        if lua::lua_type(l, index) <= 0 {
-            return f64::NAN;
-        }
-        if lua::lua_isnumber(l, index) != 0 {
-            return lua::lua_tonumber(l, index);
-        }
-        let strings = [c"now".as_ptr().cast(), c"omit".as_ptr().cast(), ptr::null()];
-        let checked = lua::luaL_checkoption(l, index, ptr::null(), strings.as_ptr());
-        if checked == 0 {
-            f64::INFINITY
-        } else {
-            f64::NAN
-        }
+/// Pure Safe Rust parser for `uv.fs_utime` symbolic time strings (`"now"` or `"omit"`).
+pub(crate) fn parse_modification_time_str(bytes: &[u8]) -> Option<f64> {
+    match bytes {
+        b"now" => Some(f64::INFINITY),
+        b"omit" => Some(f64::NAN),
+        _ => None,
     }
 }
 
-unsafe fn destination_flags(l: *mut State, fields: &[(&CStr, i32)]) -> (i32, i32) {
-    // SAFETY: Lua validates argument types and manages temporary stack values.
-    unsafe {
-        if callable(l, 3) && lua::lua_type(l, 4) < 0 {
-            return (0, 3);
-        }
-        let kind = lua::lua_type(l, 3);
-        let mut flags = 0;
-        match kind {
-            ..=0 => {}
-            3 => flags = lua::lua_tointeger(l, 3) as i32,
-            5 => {
-                for &(name, value) in fields {
-                    lua::lua_getfield(l, 3, name.as_ptr().cast());
-                    if lua::lua_toboolean(l, -1) != 0 {
-                        flags |= value;
-                    }
-                    lua::lua_settop(l, -2);
-                }
-            }
-            _ => {
-                let name = if lua::luaL_getmetafield(l, 3, c"__name".as_ptr().cast()) != 0
-                    && lua::lua_type(l, -1) == 4
-                {
-                    lua::lua_tolstring(l, -1, ptr::null_mut())
-                } else if kind == 2 {
-                    c"light userdata".as_ptr().cast()
-                } else {
-                    lua::lua_typename(l, kind)
-                };
-                let message = lua::lua_pushfstring(
-                    l,
-                    c"table, integer, or nil expected, got %s".as_ptr().cast(),
-                    name,
-                );
-                lua::luaL_argerror(l, 3, message);
-            }
-        }
-        (flags, 4)
+fn modification_time(s: LuvStack, index: i32) -> f64 {
+    let ty = s.type_at(index);
+    if ty <= 0 {
+        return f64::NAN;
     }
+    if ty == 3 {
+        return s.to_number(index);
+    }
+    if ty == 4 {
+        let bytes = s.bytes_at(index);
+        if let Some(val) = parse_modification_time_str(bytes) {
+            return val;
+        }
+        if let Ok(text) = core::str::from_utf8(bytes)
+            && let Ok(num) = text.trim().parse::<f64>()
+        {
+            return num;
+        }
+    }
+    s.arg_error(index, c"invalid option (expected 'now', 'omit', or number)")
+}
+
+fn destination_flags(s: LuvStack, fields: &[(&CStr, i32)]) -> (i32, i32) {
+    if callable(s, 3) && s.type_at(4) < 0 {
+        return (0, 3);
+    }
+    let kind = s.type_at(3);
+    let mut flags = 0;
+    match kind {
+        ..=0 => {}
+        3 => flags = s.to_integer(3) as i32,
+        5 => {
+            for &(name, value) in fields {
+                s.get_field(3, name);
+                if s.to_bool(-1) {
+                    flags |= value;
+                }
+                s.pop(1);
+            }
+        }
+        _ => s.arg_error(3, c"table, integer, or nil expected"),
+    }
+    (flags, 4)
 }
 
 macro_rules! operations {
@@ -498,7 +474,7 @@ macro_rules! operations {
 }
 
 operations! {
-    access, 3, name = |l| path(l, 1), mode = |l| access_mode(l, 2);
+    access, 3, name = |l| path(l, 1), mode = |l| access_mode(LuvStack::from_raw(l), 2);
     chmod, 3, name = |l| path(l, 1), mode = |l| lua::luaL_checkinteger(l, 2) as i32;
     chown, 4, name = |l| path(l, 1), uid = |l| lua::luaL_checkinteger(l, 2) as Owner,
         gid = |l| lua::luaL_checkinteger(l, 3) as Owner;
@@ -513,16 +489,16 @@ operations! {
     ftruncate, 3, fd = |l| lua::luaL_checkinteger(l, 1) as i32,
         offset = |l| lua::luaL_checkinteger(l, 2) as i64;
     futime, 4, fd = |l| lua::luaL_checkinteger(l, 1) as i32,
-        atime = |l| modification_time(l, 2), mtime = |l| modification_time(l, 3);
+        atime = |l| modification_time(LuvStack::from_raw(l), 2), mtime = |l| modification_time(LuvStack::from_raw(l), 3);
     lchown, 4, name = |l| path(l, 1), uid = |l| lua::luaL_checkinteger(l, 2) as Owner,
         gid = |l| lua::luaL_checkinteger(l, 3) as Owner;
     lstat, 2, name = |l| path(l, 1);
-    lutime, 4, name = |l| path(l, 1), atime = |l| modification_time(l, 2),
-        mtime = |l| modification_time(l, 3);
+    lutime, 4, name = |l| path(l, 1), atime = |l| modification_time(LuvStack::from_raw(l), 2),
+        mtime = |l| modification_time(LuvStack::from_raw(l), 3);
     mkdir, 3, name = |l| path(l, 1), mode = |l| lua::luaL_checkinteger(l, 2) as i32;
     mkdtemp, 2, name = |l| path(l, 1);
     mkstemp, 2, name = |l| path(l, 1);
-    open, 4, name = |l| path(l, 1), flags = checked_open_flags,
+    open, 4, name = |l| path(l, 1), flags = |l| checked_open_flags(LuvStack::from_raw(l)),
         mode = |l| lua::luaL_checkinteger(l, 3) as i32;
     readlink, 2, name = |l| path(l, 1);
     realpath, 2, name = |l| path(l, 1);
@@ -533,8 +509,8 @@ operations! {
     stat, 2, name = |l| path(l, 1);
     statfs, 2, name = |l| path(l, 1);
     unlink, 2, name = |l| path(l, 1);
-    utime, 4, name = |l| path(l, 1), atime = |l| modification_time(l, 2),
-        mtime = |l| modification_time(l, 3);
+    utime, 4, name = |l| path(l, 1), atime = |l| modification_time(LuvStack::from_raw(l), 2),
+        mtime = |l| modification_time(LuvStack::from_raw(l), 3);
 }
 
 macro_rules! destination_operations {
@@ -563,7 +539,7 @@ macro_rules! destination_callback {
         (0, 3)
     };
     ($l:ident, $fields:expr) => {
-        destination_flags($l, $fields)
+        destination_flags(LuvStack::from_raw($l), $fields)
     };
 }
 
@@ -595,7 +571,7 @@ unsafe extern "C-unwind" fn read(l: *mut State) -> i32 {
     unsafe {
         let fd = lua::luaL_checkinteger(l, 1) as i32;
         let count = lua::luaL_checkinteger(l, 2);
-        let (offset, callback) = offset_and_callback(l);
+        let (offset, callback) = offset_and_callback(LuvStack::from_raw(l));
         validate_callback(l, callback);
         if count < 0 {
             return lua::luaL_error(l, c"Length must be non-negative".as_ptr().cast());
@@ -620,7 +596,7 @@ unsafe extern "C-unwind" fn write(l: *mut State) -> i32 {
     // independently roots each source string until libuv stops reading its bytes.
     unsafe {
         let fd = lua::luaL_checkinteger(l, 1) as i32;
-        let (offset, callback) = offset_and_callback(l);
+        let (offset, callback) = offset_and_callback(LuvStack::from_raw(l));
         validate_callback(l, callback);
         let has_callback = lua::lua_type(l, callback) > 0;
         let buffers = stream::buffers(l, 2);
@@ -697,7 +673,10 @@ unsafe extern "C-unwind" fn scandir_next(l: *mut State) -> i32 {
             return 0;
         }
         match uv::scandir_next(raw) {
-            Ok(Some(entry)) => push_dirent(l, entry, false),
+            Ok(Some(entry)) => {
+                let name = CStr::from_ptr(entry.name.cast()).to_bytes();
+                push_dirent(LuvStack::from_raw(l), name, entry.kind, false)
+            }
             Ok(None) => 0,
             Err(status) => super::error(l, status),
         }
@@ -750,7 +729,7 @@ unsafe extern "C-unwind" fn opendir(l: *mut State) -> i32 {
     unsafe {
         let name = path(l, 1);
         validate_callback(l, 2);
-        let count = optional_integer(l, 3, 1) as i32 as isize;
+        let count = optional_integer(LuvStack::from_raw(l), 3, 1) as i32 as isize;
         let raw = allocate(l, 2);
         lua::lua_pushinteger(l, count);
         req::root_data(l, req::data(raw), -1);
@@ -883,7 +862,7 @@ pub(super) const FUNCTIONS: &[Method] = &[
 
 #[cfg(test)]
 mod fs_safe_tests {
-    use super::{open_flags, parse_access_mode};
+    use super::{dirent_kind_name, open_flags, parse_access_mode, parse_modification_time_str};
 
     #[test]
     fn parse_access_mode_and_open_flags_validate_inputs() {
@@ -897,5 +876,22 @@ mod fs_safe_tests {
         assert!(open_flags("r").is_some());
         assert!(open_flags("w+").is_some());
         assert!(open_flags("invalid_mode").is_none());
+    }
+
+    #[test]
+    fn dirent_kind_name_maps_all_known_kinds() {
+        assert_eq!(dirent_kind_name(0), None);
+        assert_eq!(dirent_kind_name(1), Some(c"file"));
+        assert_eq!(dirent_kind_name(2), Some(c"directory"));
+        assert_eq!(dirent_kind_name(3), Some(c"link"));
+        assert_eq!(dirent_kind_name(7), Some(c"block"));
+        assert_eq!(dirent_kind_name(99), Some(c"unknown"));
+    }
+
+    #[test]
+    fn parse_modification_time_str_handles_now_and_omit() {
+        assert_eq!(parse_modification_time_str(b"now"), Some(f64::INFINITY));
+        assert!(parse_modification_time_str(b"omit").unwrap().is_nan());
+        assert_eq!(parse_modification_time_str(b"later"), None);
     }
 }

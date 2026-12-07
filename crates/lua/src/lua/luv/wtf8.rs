@@ -1,7 +1,6 @@
 //! Pure-Rust WTF-8 <-> UTF-16LE conversion helpers matching `luv` (`uv.wtf8_*`, `uv.utf16_*`).
 
-use crate::ffi::luajit;
-use crate::lua::converter::State;
+use super::LuvStack;
 
 /// Encode WTF-8 bytes into UTF-16LE code units, preserving lone surrogates.
 pub(crate) fn wtf8_to_utf16_units(input: &[u8]) -> Result<Vec<u16>, ()> {
@@ -106,98 +105,61 @@ pub(crate) fn utf16_units_to_wtf8(units: &[u16]) -> Vec<u8> {
 }
 
 /// `uv.wtf8_length_as_utf16(str) -> integer`
-///
-/// # Safety
-/// Called by LuaJIT as a `lua_CFunction`.
-pub(crate) unsafe extern "C-unwind" fn luv_wtf8_length_as_utf16(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `luaL_checklstring` validates arg 1.
-    unsafe {
-        let mut len = 0usize;
-        let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-        let bytes = core::slice::from_raw_parts(ptr, len);
-        match wtf8_to_utf16_units(bytes) {
-            Ok(units) => {
-                luajit::lua_pushinteger(l, units.len() as isize);
-                1
-            }
-            Err(()) => {
-                luajit::lua_pushinteger(l, -1);
-                1
-            }
-        }
+pub(super) fn luv_wtf8_length_as_utf16(s: LuvStack) -> i32 {
+    let bytes = s.check_lstring(1);
+    match wtf8_to_utf16_units(bytes) {
+        Ok(units) => s.push_integer(units.len() as isize),
+        Err(()) => s.push_integer(-1),
     }
+    1
 }
 
 /// `uv.wtf8_to_utf16(str) -> string | (nil, err)`
-///
-/// # Safety
-/// Called by LuaJIT as a `lua_CFunction`.
-pub(crate) unsafe extern "C-unwind" fn luv_wtf8_to_utf16(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `luaL_checklstring` validates arg 1.
-    unsafe {
-        let mut len = 0usize;
-        let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-        let bytes = core::slice::from_raw_parts(ptr, len);
-        match wtf8_to_utf16_units(bytes) {
-            Ok(units) => {
-                let mut le = Vec::with_capacity(units.len() * 2);
-                for u in units {
-                    le.extend_from_slice(&u.to_le_bytes());
-                }
-                luajit::lua_pushlstring(l, le.as_ptr(), le.len());
-                1
+pub(super) fn luv_wtf8_to_utf16(s: LuvStack) -> i32 {
+    let bytes = s.check_lstring(1);
+    match wtf8_to_utf16_units(bytes) {
+        Ok(units) => {
+            let mut le = Vec::with_capacity(units.len() * 2);
+            for u in units {
+                le.extend_from_slice(&u.to_le_bytes());
             }
-            Err(()) => {
-                luajit::lua_pushnil(l);
-                luajit::lua_pushstring(l, c"invalid WTF-8 input".as_ptr().cast());
-                2
-            }
+            s.push_bytes(&le);
+            1
+        }
+        Err(()) => {
+            s.push_nil();
+            s.push_cstr(c"invalid WTF-8 input");
+            2
         }
     }
 }
 
 /// `uv.utf16_length_as_wtf8(str) -> integer`
-///
-/// # Safety
-/// Called by LuaJIT as a `lua_CFunction`.
-pub(crate) unsafe extern "C-unwind" fn luv_utf16_length_as_wtf8(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `luaL_checklstring` validates arg 1.
-    unsafe {
-        let mut len = 0usize;
-        let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-        let bytes = core::slice::from_raw_parts(ptr, len);
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| u16::from_le_bytes(c))
-            .collect();
-        let out = utf16_units_to_wtf8(&units);
-        luajit::lua_pushinteger(l, out.len() as isize);
-        1
-    }
+pub(super) fn luv_utf16_length_as_wtf8(s: LuvStack) -> i32 {
+    let bytes = s.check_lstring(1);
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect();
+    let out = utf16_units_to_wtf8(&units);
+    s.push_integer(out.len() as isize);
+    1
 }
 
 /// `uv.utf16_to_wtf8(str) -> string`
-///
-/// # Safety
-/// Called by LuaJIT as a `lua_CFunction`.
-pub(crate) unsafe extern "C-unwind" fn luv_utf16_to_wtf8(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `luaL_checklstring` validates arg 1.
-    unsafe {
-        let mut len = 0usize;
-        let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-        let bytes = core::slice::from_raw_parts(ptr, len);
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| u16::from_le_bytes(c))
-            .collect();
-        let out = utf16_units_to_wtf8(&units);
-        luajit::lua_pushlstring(l, out.as_ptr(), out.len());
-        1
-    }
+pub(super) fn luv_utf16_to_wtf8(s: LuvStack) -> i32 {
+    let bytes = s.check_lstring(1);
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect();
+    let out = utf16_units_to_wtf8(&units);
+    s.push_bytes(&out);
+    1
 }
 
 #[cfg(test)]
