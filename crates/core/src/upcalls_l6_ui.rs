@@ -74,7 +74,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_c_set_title(a: S);
     pub fn reovim_upcall_l6u_c_stop();
     pub fn reovim_upcall_l6u_c_suspend();
-    pub fn reovim_upcall_l6u_c_update_menu();
     pub fn reovim_upcall_l6u_c_win_close(a: I);
     pub fn reovim_upcall_l6u_c_win_hide(a: I);
     pub fn reovim_upcall_l6u_c_cmdline_block_hide();
@@ -124,7 +123,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_handle_ui_client_redraw(a: u64, b: A, c: V, d: E) -> O;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
     pub fn reovim_upcall_l6u_syn_set_context_echohl(xp: *mut c_void, arg: *const u8);
@@ -241,14 +239,6 @@ mod ui_client_test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(_: CV) -> B {
         false
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_handle_ui_client_redraw(
-        _: u64,
-        _: A,
-        _: V,
-        _: E,
-    ) -> O {
-        unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
-    }
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(_: S, _: I) {}
 }
 
@@ -289,7 +279,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_set_title(S);
         reovim_upcall_l6u_c_stop();
         reovim_upcall_l6u_c_suspend();
-        reovim_upcall_l6u_c_update_menu();
         reovim_upcall_l6u_c_win_close(I);
         reovim_upcall_l6u_c_win_hide(I);
         reovim_upcall_l6u_c_win_viewport_margins(I, N, I, I, I, I);

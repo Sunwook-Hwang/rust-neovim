@@ -510,7 +510,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
                 ) {
                     (*provider(h, i)).state = WIN_DISABLED;
                 }
-                crate::upcalls_l4_display::reovim_upcall_l4d_hl_check_ns();
+                let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
             }
             i += 1;
         }
@@ -589,7 +589,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     }
                 }
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(result);
-                crate::upcalls_l4_display::reovim_upcall_l4d_hl_check_ns();
+                let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
             }
             i += 1;
         }
@@ -605,7 +605,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                 win_handle, buf_handle, start_row, start_col, end_row, end_col,
             );
             *h.textlock() -= 1;
-            crate::upcalls_l4_display::reovim_upcall_l4d_hl_check_ns();
+            let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
         }
         *h.running() = false;
     }
@@ -673,7 +673,7 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
         }
         if *h.active_namespace() != 0 {
             *h.active_namespace() = -1;
-            crate::upcalls_l4_display::reovim_upcall_l4d_hl_check_ns();
+            let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
         }
     }
 }
@@ -2193,8 +2193,7 @@ unsafe fn redraw_col(
                         spell = 0;
                     }
                     if !sh.url.is_null() {
-                        attr =
-                            crate::upcalls_l4_display::reovim_upcall_l4d_hl_add_url(attr, sh.url);
+                        attr = crate::highlight_core::abi::reovim_hlcore_hl_add_url(attr, sh.url);
                     }
                 }
             }
@@ -2829,7 +2828,7 @@ pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
                     },
                 },
             };
-            crate::upcalls_l4_display::reovim_upcall_l4d_em_set(
+            crate::extmark::native::extmark_set(
                 buffer,
                 namespace as u32,
                 ptr::null_mut(),

@@ -35,15 +35,8 @@ pub unsafe extern "C" fn handle_ui_client_redraw(
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiObject {
-    // SAFETY: Caller obeys RPC dispatch ABI; link-time upcall target verified in `upcall_checks`.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_handle_ui_client_redraw(
-            channel_id,
-            args,
-            arena.cast(),
-            error,
-        )
-    }
+    // SAFETY: Caller obeys RPC dispatch ABI.
+    unsafe { crate::ui_client::retired::handle_ui_client_redraw(channel_id, args, arena, error) }
 }
 
 #[repr(transparent)]

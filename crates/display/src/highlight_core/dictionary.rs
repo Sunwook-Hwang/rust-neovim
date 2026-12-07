@@ -148,11 +148,9 @@ pub unsafe extern "C" fn object_to_color(
                 }
                 let color = if rgb {
                     let mut dummy = 0;
-                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_name_to_color(
-                        text.data, &mut dummy,
-                    )
+                    crate::highlight_group::retired::name_to_color(text.data, &mut dummy)
                 } else {
-                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_name_to_ctermcolor(text.data)
+                    crate::highlight_group::retired::name_to_ctermcolor(text.data)
                 };
                 if color < 0 {
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(

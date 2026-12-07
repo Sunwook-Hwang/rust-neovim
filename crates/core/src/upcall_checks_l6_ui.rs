@@ -69,7 +69,6 @@ c!(reovim_upcall_l6u_c_restart, (S));
 c!(reovim_upcall_l6u_c_set_title, (S));
 c!(reovim_upcall_l6u_c_stop, ());
 c!(reovim_upcall_l6u_c_suspend, ());
-c!(reovim_upcall_l6u_c_update_menu, ());
 c!(reovim_upcall_l6u_c_win_close, (I));
 c!(reovim_upcall_l6u_c_win_hide, (I));
 c!(reovim_upcall_l6u_c_cmdline_block_hide, ());

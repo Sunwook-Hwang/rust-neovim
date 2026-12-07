@@ -53,10 +53,10 @@ pub(super) use crate::message::{
     reovim_msg_puts as msg_puts, reovim_msg_puts_hl as msg_puts_hl,
     reovim_msg_puts_title as msg_puts_title, reovim_str2special_save as str2special_save,
 };
+pub(super) use crate::ui::retired::ui_call_update_menu;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_del_menutrans_vars as del_menutrans_vars;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
-pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_update_menu as ui_call_update_menu;
 pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
 pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 

@@ -346,7 +346,7 @@ pub unsafe extern "C" fn clear_hl_tables(reinit: bool) {
             clear_map(self::through());
             maps::reovim_mh_clear(ptr::addr_of_mut!((*self::urls()).hash));
             ptr::write_bytes(self::last_attributes(), 0xff, retired::HLF_COUNT as usize);
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_attr_set_all();
+            crate::highlight_group::retired::highlight_attr_set_all();
             crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
             crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
         } else {
@@ -768,7 +768,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
                 put(
                     &mut d,
                     c"hi_name".as_ptr().cast(),
-                    string(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2name(
+                    string(crate::highlight_group::boundary::reovim_group_syn_id2name(
                         value.id1,
                     )),
                 );
@@ -790,7 +790,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
                 put(
                     &mut d,
                     c"hi_name".as_ptr().cast(),
-                    string(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2name(
+                    string(crate::highlight_group::boundary::reovim_group_syn_id2name(
                         value.id2,
                     )),
                 );

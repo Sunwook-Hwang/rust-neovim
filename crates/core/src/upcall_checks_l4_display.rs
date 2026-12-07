@@ -108,16 +108,8 @@ c!(reovim_upcall_l4d_hg_syn_name2id, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2id_len, (*const u8, usize) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2attr, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_syn_id2attr, (N) -> N);
-c!(reovim_upcall_l4d_hg_syn_id2name, (N) -> *mut u8);
 c!(reovim_upcall_l4d_hg_syn_ns_id2attr, (N, N, *mut B) -> N);
 c!(reovim_upcall_l4d_hg_syn_get_final_id, (N) -> N);
-c!(
-    reovim_upcall_l4d_hg_set_hl_group,
-    (N, crate::highlight::HlAttrs, *const u8, N)
-);
-c!(reovim_upcall_l4d_hg_name_to_color, (*const u8, *mut N) -> N);
-c!(reovim_upcall_l4d_hg_name_to_ctermcolor, (*const u8) -> N);
-c!(reovim_upcall_l4d_hg_attr_set_all, ());
 c!(reovim_upcall_l4d_hg_changed, ());
 c!(reovim_upcall_l4d_hg_init, (B, B));
 c!(reovim_upcall_l4d_hg_free_all, ());
@@ -139,9 +131,7 @@ c_l2!(
 c_l2!(reovim_upcall_l2_dump_hl_inspect_stats, ());
 
 // L4 display (`highlight_core`) upcalls.
-c!(reovim_upcall_l4d_hl_check_ns, ());
 c!(reovim_upcall_l4d_hl_combine_attr, (N, N) -> N);
-c!(reovim_upcall_l4d_hl_add_url, (N, *const u8) -> N);
 c!(reovim_upcall_l4d_hl_init, ());
 c!(reovim_upcall_l4d_hl_clear_tables, (B));
 
@@ -176,25 +166,6 @@ c!(reovim_upcall_l4d_em_adjust, (V, N, N, N, N, N));
 c!(
     reovim_upcall_l4d_em_apply_undo,
     (crate::extmark::UndoObject, B)
-);
-c!(
-    reovim_upcall_l4d_em_set,
-    (
-        V,
-        u32,
-        *mut u32,
-        N,
-        N,
-        N,
-        N,
-        crate::decoration::InlineDecoration,
-        u16,
-        B,
-        B,
-        B,
-        B,
-        V
-    )
 );
 
 // Moved L2/L3 decoration upcalls.

@@ -89,12 +89,7 @@ pub unsafe extern "C" fn ns_hl_def(
     unsafe {
         if ns == 0 {
             debug_assert!(!dict.is_null());
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_set_hl_group(
-                id,
-                attrs,
-                dict.cast(),
-                link,
-            );
+            crate::highlight_group::retired::set_hl_group(id, attrs, dict.cast(), link);
             return;
         }
         let key = ColorKey {
@@ -172,7 +167,7 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
         {
             let mut arguments = [
                 integer(namespace as i64),
-                string(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2name(
+                string(crate::highlight_group::boundary::reovim_group_syn_id2name(
                     id,
                 )),
                 boolean(link),

@@ -73,7 +73,7 @@ pub unsafe extern "C" fn reovim_decor_virt_pos_kind(range: *const DecorRange) ->
 pub unsafe extern "C" fn reovim_hl_group_name(id: i32, name: bool) -> ApiObject {
     unsafe {
         if name {
-            let text = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2name(id);
+            let text = crate::highlight_group::boundary::reovim_group_syn_id2name(id);
             ApiObject {
                 kind: 4,
                 data: decoration::ApiData {

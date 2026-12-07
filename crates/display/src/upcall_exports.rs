@@ -102,17 +102,8 @@ e!(reovim_upcall_l4d_hg_syn_name2id, (name: *const u8) -> N, crate::highlight_gr
 e!(reovim_upcall_l4d_hg_syn_name2id_len, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_name2id_len(name, len));
 e!(reovim_upcall_l4d_hg_syn_name2attr, (name: *const u8) -> N, crate::highlight_group::boundary::reovim_group_syn_name2attr(name));
 e!(reovim_upcall_l4d_hg_syn_id2attr, (id: N) -> N, crate::highlight_group::boundary::reovim_group_syn_id2attr(id));
-e!(reovim_upcall_l4d_hg_syn_id2name, (id: N) -> *mut u8, crate::highlight_group::boundary::reovim_group_syn_id2name(id));
 e!(reovim_upcall_l4d_hg_syn_ns_id2attr, (ns_id: N, hl_id: N, optional: *mut B) -> N, crate::highlight_group::retired::syn_ns_id2attr(ns_id, hl_id, optional));
 e!(reovim_upcall_l4d_hg_syn_get_final_id, (hl_id: N) -> N, crate::highlight_group::retired::syn_get_final_id(hl_id));
-e!(reovim_upcall_l4d_hg_set_hl_group, (id: N, attrs: crate::highlight::HlAttrs, dict: *const u8, link_id: N), crate::highlight_group::retired::set_hl_group(id, attrs, dict, link_id));
-e!(reovim_upcall_l4d_hg_name_to_color, (name: *const u8, idx: *mut N) -> N, crate::highlight_group::retired::name_to_color(name, idx));
-e!(reovim_upcall_l4d_hg_name_to_ctermcolor, (name: *const u8) -> N, crate::highlight_group::retired::name_to_ctermcolor(name));
-e!(
-    reovim_upcall_l4d_hg_attr_set_all,
-    (),
-    crate::highlight_group::retired::highlight_attr_set_all()
-);
 e!(
     reovim_upcall_l4d_hg_changed,
     (),
@@ -147,11 +138,7 @@ e!(
 );
 
 // L4 display (`highlight_core`) upcall exports.
-e!(reovim_upcall_l4d_hl_check_ns, (), {
-    let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
-});
 e!(reovim_upcall_l4d_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::abi::reovim_hlcore_hl_combine_attr(low, high));
-e!(reovim_upcall_l4d_hl_add_url, (attr: N, url: *const u8) -> N, crate::highlight_core::abi::reovim_hlcore_hl_add_url(attr, url));
 e!(
     reovim_upcall_l4d_hl_init,
     (),
@@ -170,7 +157,6 @@ e!(reovim_upcall_l4d_em_splice_delete, (buf: V, l_row: N, l_col: N, u_row: N, u_
 e!(reovim_upcall_l4d_em_move_region, (buf: V, start_row: N, start_col: N, start_byte: isize, extent_row: N, extent_col: N, extent_byte: isize, new_row: N, new_col: N, new_byte: isize, undo: N), crate::extmark::native::extmark_move_region(buf, start_row, start_col, start_byte, extent_row, extent_col, extent_byte, new_row, new_col, new_byte, undo));
 e!(reovim_upcall_l4d_em_adjust, (buf: V, line1: N, line2: N, amount: N, amount_after: N, undo: N), crate::extmark::native::extmark_adjust(buf, line1, line2, amount, amount_after, undo));
 e!(reovim_upcall_l4d_em_apply_undo, (undo_info: crate::extmark::UndoObject, undo: B), crate::extmark::native::extmark_apply_undo(undo_info, undo));
-e!(reovim_upcall_l4d_em_set, (buf: V, ns_id: u32, idp: *mut u32, row: N, col: N, end_row: N, end_col: N, decor: crate::decoration::InlineDecoration, decor_flags: u16, right_gravity: B, end_right_gravity: B, no_undo: B, invalidate: B, err: V), crate::extmark::native::extmark_set(buf, ns_id, idp, row, col, end_row, end_col, decor, decor_flags, right_gravity, end_right_gravity, no_undo, invalidate, err));
 
 // Moved L2 decoration upcall exports.
 e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {

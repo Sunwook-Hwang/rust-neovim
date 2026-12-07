@@ -86,18 +86,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2attr(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
-    pub fn reovim_upcall_l4d_hg_syn_id2name(id: N) -> *mut u8;
     pub fn reovim_upcall_l4d_hg_syn_ns_id2attr(ns_id: N, hl_id: N, optional: *mut B) -> N;
     pub fn reovim_upcall_l4d_hg_syn_get_final_id(hl_id: N) -> N;
-    pub fn reovim_upcall_l4d_hg_set_hl_group(
-        id: N,
-        attrs: crate::highlight::HlAttrs,
-        dict: *const u8,
-        link_id: N,
-    );
-    pub fn reovim_upcall_l4d_hg_name_to_color(name: *const u8, idx: *mut N) -> N;
-    pub fn reovim_upcall_l4d_hg_name_to_ctermcolor(name: *const u8) -> N;
-    pub fn reovim_upcall_l4d_hg_attr_set_all();
     pub fn reovim_upcall_l4d_hg_changed();
     pub fn reovim_upcall_l4d_hg_init(both: B, reset: B);
     pub fn reovim_upcall_l4d_hg_free_all();
@@ -109,9 +99,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_hg_color(id: N, what: *const u8, modec: N) -> *const u8;
     pub fn reovim_upcall_l4d_hg_exists(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_has_attr(id: N, flag: N, modec: N) -> *const u8;
-    pub fn reovim_upcall_l4d_hl_check_ns();
     pub fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
-    pub fn reovim_upcall_l4d_hl_add_url(attr: N, url: *const u8) -> N;
     pub fn reovim_upcall_l4d_hl_init();
     pub fn reovim_upcall_l4d_hl_clear_tables(reinit: B);
     pub fn reovim_upcall_l4d_em_splice(
@@ -166,22 +154,6 @@ unsafe extern "C-unwind" {
         undo: N,
     );
     pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::extmark::UndoObject, undo: B);
-    pub fn reovim_upcall_l4d_em_set(
-        buf: V,
-        ns_id: u32,
-        idp: *mut u32,
-        row: N,
-        col: N,
-        end_row: N,
-        end_col: N,
-        decor: crate::decoration::InlineDecoration,
-        decor_flags: u16,
-        right_gravity: B,
-        end_right_gravity: B,
-        no_undo: B,
-        invalidate: B,
-        err: V,
-    );
     pub fn reovim_upcall_l4d_decor_free_all_mem();
     pub fn reovim_upcall_l4d_decor_next_virt_text_chunk(
         text: crate::decoration::NativeVec<crate::decoration::VirtChunk>,
@@ -325,13 +297,8 @@ mod link_test_stubs {
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_name2attr(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_id2attr(N) -> N;
-        reovim_upcall_l4d_hg_syn_id2name(N) -> *mut u8;
         reovim_upcall_l4d_hg_syn_ns_id2attr(N, N, *mut B) -> N;
         reovim_upcall_l4d_hg_syn_get_final_id(N) -> N;
-        reovim_upcall_l4d_hg_set_hl_group(N, crate::highlight::HlAttrs, *const u8, N);
-        reovim_upcall_l4d_hg_name_to_color(*const u8, *mut N) -> N;
-        reovim_upcall_l4d_hg_name_to_ctermcolor(*const u8) -> N;
-        reovim_upcall_l4d_hg_attr_set_all();
         reovim_upcall_l4d_hg_changed();
         reovim_upcall_l4d_hg_init(B, B);
         reovim_upcall_l4d_hg_free_all();
@@ -346,9 +313,7 @@ mod link_test_stubs {
         reovim_upcall_l2_hl_invalidate_blends();
         reovim_upcall_l2_ns_hl_def(N, N, crate::highlight::HlAttrs, N, V);
         reovim_upcall_l2_dump_hl_inspect_stats();
-        reovim_upcall_l4d_hl_check_ns();
         reovim_upcall_l4d_hl_combine_attr(N, N) -> N;
-        reovim_upcall_l4d_hl_add_url(N, *const u8) -> N;
         reovim_upcall_l4d_hl_init();
         reovim_upcall_l4d_hl_clear_tables(B);
         reovim_upcall_l2_extmark_free_all(V);
@@ -359,7 +324,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_em_move_region(V, N, N, isize, N, N, isize, N, N, isize, N);
         reovim_upcall_l4d_em_adjust(V, N, N, N, N, N);
         reovim_upcall_l4d_em_apply_undo(crate::extmark::UndoObject, B);
-        reovim_upcall_l4d_em_set(V, u32, *mut u32, N, N, N, N, crate::decoration::InlineDecoration, u16, B, B, B, B, V);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
         reovim_upcall_l3_decor_spell_col(V, N, *mut N, N) -> N;
         reovim_upcall_l3_decor_state_push() -> V;

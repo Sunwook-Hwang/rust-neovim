@@ -162,16 +162,6 @@ pub mod upcall_exports {
             ucr::handle_ui_client_redraw as *const () as *const c_void,
         )
     }
-    #[unsafe(export_name = "reovim_upcall_l6u_handle_ui_client_redraw")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_handle_ui_client_redraw(
-        channel_id: u64,
-        args: crate::script::api_object::ApiArray,
-        arena: *mut c_void,
-        error: *mut ApiError,
-    ) -> crate::script::api_object::ApiObject {
-        // SAFETY: Caller obeys RPC dispatch ABI.
-        unsafe { ucr::handle_ui_client_redraw(channel_id, args, arena.cast(), error) }
-    }
     #[unsafe(export_name = "reovim_upcall_l6a_help_escape_subject")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_escape_subject(
         word_ptr: *const u8,

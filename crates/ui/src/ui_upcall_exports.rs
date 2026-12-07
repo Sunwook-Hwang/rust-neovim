@@ -93,11 +93,6 @@ e!(reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));
 e!(reovim_upcall_l6u_c_set_title, (t: S), ur::ui_call_set_title(t));
 e!(reovim_upcall_l6u_c_stop, (), ur::ui_call_stop());
 e!(reovim_upcall_l6u_c_suspend, (), ur::ui_call_suspend());
-e!(
-    reovim_upcall_l6u_c_update_menu,
-    (),
-    ur::ui_call_update_menu()
-);
 e!(reovim_upcall_l6u_c_win_close, (g: I), ur::ui_call_win_close(g));
 e!(reovim_upcall_l6u_c_win_hide, (g: I), ur::ui_call_win_hide(g));
 e!(
