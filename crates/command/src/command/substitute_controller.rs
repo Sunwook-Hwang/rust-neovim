@@ -229,7 +229,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         let mut preview_results = Vec::new();
         let mut preview_needed = 0;
         let mut undo_saved = false;
-        if *super::ex_cmds_retired::printing_native::busy() == 0 {
+        if reovim_base::editor_globals::global_busy() == 0 {
             reovim_base::editor_globals::set_sub_nsubs(0);
             reovim_base::editor_globals::set_sub_nlines(0);
         }
@@ -1433,7 +1433,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 (*start).col = 0;
                 (*end).col = 0;
             }
-            if *super::ex_cmds_retired::printing_native::busy() == 0 {
+            if reovim_base::editor_globals::global_busy() == 0 {
                 if !(*FLAGS.get()).do_ask {
                     if endcolumn {
                         coladvance(*super::ranges::window(), IDS[5]);
@@ -1463,7 +1463,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     true,
                 );
             }
-        } else if *super::ex_cmds_retired::printing_native::busy() == 0 {
+        } else if reovim_base::editor_globals::global_busy() == 0 {
             if *crate::ex_eval::retired::exc::interrupted() {
                 sub_error(7, ptr::null(), 0);
             } else if got_match {

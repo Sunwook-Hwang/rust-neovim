@@ -651,7 +651,6 @@ mod l2_upcall_exports {
             7 => (g::p_cpo.get()).cast(),
             8 => (g::KeyTyped.get()).cast(),
             9 => (g::IObuff.get()).cast(),
-            10 => (g::global_busy.get()).cast(),
             11 => (g::fdo_flags.get()).cast(),
             12 => (g::VIsual_active.get()).cast(),
             _ => (g::VIsual.get()).cast(),

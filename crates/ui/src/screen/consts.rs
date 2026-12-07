@@ -114,11 +114,6 @@ pub(crate) const REDRAW_TIME: *const i64 = crate::startup::globals_retired::p_rd
     .get()
     .cast_const()
     .cast();
-/// `&global_busy`
-pub(crate) const GLOBAL_BUSY: *const i32 = crate::startup::globals_retired::global_busy
-    .get()
-    .cast_const()
-    .cast();
 /// `&msg_silent`
 pub(crate) const MESSAGE_SILENT: *const i32 = crate::startup::globals_retired::msg_silent
     .get()

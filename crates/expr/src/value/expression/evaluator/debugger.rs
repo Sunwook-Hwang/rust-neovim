@@ -662,7 +662,7 @@ unsafe fn source_message(command: *const u8) {
 /// State pointers, prompt ownership and typeahead storage obey the Native debugger loop.
 pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
     unsafe {
-        let saved_scroll = *retired::msg_scroll();
+        let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let saved_state = *retired::State();
         let saved_error = *retired::did_emsg();
         let saved_silent_command = reovim_base::editor_globals::cmd_silent();
@@ -705,7 +705,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         crate::allocation::xfree(name.cast());
         source_message(command);
         loop {
-            (*retired::msg_scroll()) = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             (*retired::need_wait_return()) = false;
             let busy = reovim_base::editor_globals::ex_normal_busy();
             reovim_base::editor_globals::set_ex_normal_busy(0);
@@ -828,7 +828,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
         (*retired::need_wait_return()) = false;
-        (*retired::msg_scroll()) = saved_scroll;
+        reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         (*retired::State()) = saved_state;
         reovim_base::editor_globals::set_debug_mode(false);

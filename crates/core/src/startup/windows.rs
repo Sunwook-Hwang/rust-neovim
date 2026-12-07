@@ -19,7 +19,7 @@ use crate::{
         },
     },
 };
-use core::ffi::{c_char, c_int};
+use core::ffi::c_char;
 use core::ptr;
 
 use crate::ffi::libc_ext::snprintf;
@@ -104,7 +104,7 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
             .cast_const()
             .cast::<bool>()
         {
-            *globals_retired::msg_scroll.get().cast::<c_int>() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             ml_recover(true);
             let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
             if (*field::<*mut u8>(curbuf, host::BUF_ML_MFP)).is_null() {

@@ -267,7 +267,7 @@ unsafe fn win_setheight_win_ref(height: i32, win: WindowRef) {
                 ptr::null_mut(),
                 crate::value::window::UPDATE_INVALID,
             );
-            *super::host::redraw_cmdline() = true
+            reovim_base::editor_globals::set_redraw_cmdline(true);
         }
     }
 }
@@ -5020,7 +5020,7 @@ unsafe fn command_height() {
         }
         win_comp_pos();
         *super::CMDLINE_ROW_MUT = *super::host::rows() - *super::host::command_height() as i32;
-        *super::host::redraw_cmdline() = true;
+        reovim_base::editor_globals::set_redraw_cmdline(true);
         if *super::host::msg_scrolled() == 0 && reovim_base::editor_globals::full_screen() {
             eval_retired::reovim_window_clear_command_area();
             *super::host::message_row() = *super::host::cmdline_row();
@@ -5790,7 +5790,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
                 win_fix_scroll(false);
             }
         } else if had_ruler && load::<i32>(alternate, crate::value::window::WIN_STATUS_HEIGHT) > 0 {
-            *super::host::redraw_cmdline() = true;
+            reovim_base::editor_globals::set_redraw_cmdline(true);
         }
         if !(*reference.as_ptr()).buffer.is_null()
             && bufref_valid(reference.as_mut_ptr().cast::<BufferRef>())

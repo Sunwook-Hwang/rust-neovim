@@ -269,10 +269,6 @@ pub mod host_retired {
         reovim_move_mark.get()
     }
     #[inline(always)]
-    pub fn global_busy() -> *const i32 {
-        globals::global_busy.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn command_flags() -> *const i32 {
         globals::cmdmod.get().cast_const().cast()
     }

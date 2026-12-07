@@ -430,13 +430,13 @@ unsafe fn check_mtime(buffer: *mut c_void, info: *mut c_void) -> i32 {
                 load(buffer, crate::value::window::READ_MTIME_NS),
             )
         {
-            *super::host::message_scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             *super::host::message_silent() = 0;
             super::host::write_changed_warning();
             if super::host::confirm_changed_write() == i32::from(b'n') {
                 return 0;
             }
-            *super::host::message_scroll() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
         }
         1
     }
@@ -585,7 +585,7 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
 ) -> i32 {
     unsafe {
         let old_count = load::<i32>(buffer, crate::value::window::BUF_LINES);
-        let saved_scroll = *super::host::message_scroll();
+        let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let empty_memline =
             load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null();
         let name = *short_name;
@@ -704,7 +704,7 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
                 ) = original_end;
             }
             *super::host::no_wait_return() -= 1;
-            *super::host::message_scroll() = saved_scroll;
+            reovim_base::editor_globals::set_msg_scroll(saved_scroll);
             if nofile_error {
                 super::host::write_event_error(0);
             }
@@ -750,7 +750,7 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
                 *end -= old_count - count;
                 if *end < start {
                     *super::host::no_wait_return() -= 1;
-                    *super::host::message_scroll() = saved_scroll;
+                    reovim_base::editor_globals::set_msg_scroll(saved_scroll);
                     super::host::write_event_error(2);
                     return 0;
                 }
@@ -1075,7 +1075,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
 ) -> i32 {
     unsafe {
         let mut status = 1;
-        let saved_scroll = *super::host::message_scroll();
+        let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let mut previous_interrupt = *super::host::buffer_interrupt();
         let whole = start == 1 && end == load::<i32>(buffer, crate::value::window::BUF_LINES);
         let mut undo_file = false;
@@ -1189,15 +1189,14 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 crate::value::window::BUFFER_OPERATION_END,
             ) = original_end;
         }
-        *super::host::message_scroll() =
-            i32::from(!(super::host::write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*super::EXITING));
+        reovim_base::editor_globals::set_msg_scroll(i32::from(!(super::host::write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*super::EXITING)));
         if !filtering {
             eval_retired::reovim_write_busy_message(
                 buffer,
                 if cfg!(unix) { filename } else { short_name },
             );
         }
-        *super::host::message_scroll() = 0;
+        reovim_base::editor_globals::set_msg_scroll(0);
         let mut small_storage = core::mem::MaybeUninit::<[u8; 256]>::uninit();
         let small = small_storage.as_mut_ptr().cast::<u8>();
         let mut bytes = super::host::write_try_malloc(super::WRITE_BUFFER_SIZE as usize);
@@ -2155,7 +2154,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 }
             }
         }
-        *super::host::message_scroll() = saved_scroll;
+        reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         if status == 1 && undo_file {
             let mut hash = core::mem::MaybeUninit::<[u8; 32]>::uninit();
             super::host::write_hash_finish(hash_state.cast(), hash.as_mut_ptr().cast());

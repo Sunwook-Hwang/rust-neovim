@@ -520,12 +520,6 @@ pub(crate) mod rh_hf {
             .cast_const()
             .cast::<i32>()
     }
-    #[inline(always)]
-    pub(crate) fn redraw_command() -> *mut bool {
-        crate::startup::globals_retired::redraw_cmdline
-            .get()
-            .cast::<bool>()
-    }
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as display_mode;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as hide_mode;
@@ -925,13 +919,13 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                 && reovim_base::editor_globals::mode_displayed()
             {
                 if (*t).length != 0 && !*crate::input::buffer::buffer_hf::key_typed() {
-                    *rh_hf::redraw_command() = true;
+                    reovim_base::editor_globals::set_redraw_cmdline(true);
                 } else {
                     hide_mode(false);
                 }
             } else if character != 27 && mode_deleted {
                 if (*t).length != 0 && !*crate::input::buffer::buffer_hf::key_typed() {
-                    *rh_hf::redraw_command() = true;
+                    reovim_base::editor_globals::set_redraw_cmdline(true);
                 } else {
                     display_mode();
                 }

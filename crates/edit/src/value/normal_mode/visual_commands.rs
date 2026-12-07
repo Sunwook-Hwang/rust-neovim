@@ -53,9 +53,7 @@ pub(super) unsafe fn nv_visual(cap: *mut Command) {
                 != 0
                 && *crate::message::host::silent() == 0
             {
-                *crate::startup::globals_retired::redraw_cmdline
-                    .get()
-                    .cast::<bool>() = true;
+                reovim_base::editor_globals::set_redraw_cmdline(true);
             }
             let count = (*cap).count;
             let lines = reovim_base::editor_globals::resel_visual_line_count();

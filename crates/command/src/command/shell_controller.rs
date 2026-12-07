@@ -109,14 +109,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
         let last = (*e).line2;
         let mut command: *mut u8 = ptr::null_mut();
         let mut free = false;
-        let scroll = *normal_native::scroll();
+        let scroll = reovim_base::editor_globals::msg_scroll();
         if reovim_write_secure() {
             return;
         }
         if addresses == 0 {
-            *normal_native::scroll() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
             reovim_cmd_autowrite_all();
-            *normal_native::scroll() = scroll;
+            reovim_base::editor_globals::set_msg_scroll(scroll);
         }
         let mut previous = force;
         let mut tail = reovim_text_skipwhite((*e).arg);
@@ -467,7 +467,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                         if crate::message::reovim_msg(
                             super::ex_cmds_retired::printing_native::message_buffer(),
                             0,
-                        ) && *normal_native::scroll() == 0
+                        ) && reovim_base::editor_globals::msg_scroll() == 0
                         {
                             crate::message::reovim_set_keep_msg(
                                 super::ex_cmds_retired::printing_native::message_buffer(),

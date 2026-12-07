@@ -260,7 +260,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         garray::concat(a, io, length.min(retired::IOSIZE - 1));
         render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
         append(a, 0);
-        let scroll = *crate::message::host::scroll();
+        let scroll = reovim_base::editor_globals::msg_scroll();
         if *crate::value::window::host::current_buf() == old
             && (*field::<crate::value::mbyte::Position>(
                 *crate::value::window::host::current_win(),
@@ -269,17 +269,17 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
             .line
                 == line
         {
-            *crate::message::host::scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
         } else if (*crate::message::host::scrolled() == 0
             || (*crate::message::host::command_height() == 0
                 && *crate::message::host::scrolled() == 1))
             && crate::options::reovim_shortmess(i32::from(b'O'))
         {
-            *crate::message::host::scroll() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
         }
         message::reovim_msg_ext_set_kind(c"quickfix".as_ptr().cast());
         message::reovim_msg_keep((*a).data, 0, true, false);
-        *crate::message::host::scroll() = scroll;
+        reovim_base::editor_globals::set_msg_scroll(scroll);
         render::reovim_qf_render_clear();
     }
 }

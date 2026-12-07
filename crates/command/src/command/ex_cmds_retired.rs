@@ -414,12 +414,6 @@ pub(crate) mod printing_native {
         (&raw const reovim_printing_ids).cast()
     }
     #[inline(always)]
-    pub(crate) fn busy() -> *mut i32 {
-        crate::startup::globals_retired::global_busy
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn need_kind() -> *mut bool {
         global_need_msg_kind.get()
     }

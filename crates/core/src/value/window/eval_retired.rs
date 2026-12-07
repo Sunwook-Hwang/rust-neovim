@@ -885,7 +885,6 @@ use crate::startup::globals_retired::lastwin;
 pub(crate) use crate::startup::globals_retired::msg_col;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
-use crate::startup::globals_retired::msg_scroll;
 use crate::startup::globals_retired::msg_scrolled;
 use crate::startup::globals_retired::msg_silent;
 use crate::startup::globals_retired::need_wait_return;
@@ -935,7 +934,6 @@ use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
-use crate::startup::globals_retired::redraw_cmdline;
 use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::restart_edit;
 pub(crate) use crate::startup::globals_retired::secure;
@@ -1173,10 +1171,6 @@ pub mod host_fns {
         super::cmdline_row.get().cast()
     }
     #[inline(always)]
-    pub fn redraw_cmdline() -> *mut bool {
-        super::redraw_cmdline.get().cast()
-    }
-    #[inline(always)]
     pub fn split_below() -> *const i32 {
         super::p_sb.get().cast_const().cast()
     }
@@ -1263,10 +1257,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn start_of_line() -> *const i32 {
         super::p_sol.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn message_scroll() -> *mut i32 {
-        super::msg_scroll.get().cast()
     }
     #[inline(always)]
     pub fn message_silent() -> *mut i32 {

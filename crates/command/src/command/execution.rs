@@ -244,7 +244,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 break 'command;
             }
             if e.skip == 0 && !ni && e.argt & 1 != 0 {
-                if *dispatch_native::global_busy() == 0 && e.line1 > e.line2 {
+                if reovim_base::editor_globals::global_busy() == 0 && e.line1 > e.line2 {
                     if *dispatch_native::silent() == 0 {
                         if flags & id(0) != 0 || reovim_base::editor_globals::exmode_active() {
                             error = error_text(7);
@@ -266,7 +266,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             reovim_cmd_correct_range(&mut e);
             if (e.argt & 0x40 != 0 || e.addr_count >= 2)
-                && *dispatch_native::global_busy() == 0
+                && reovim_base::editor_globals::global_busy() == 0
                 && e.addr_type == 0
             {
                 crate::command::ex_docmd_retired::hasFolding(

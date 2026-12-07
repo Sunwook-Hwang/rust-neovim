@@ -486,12 +486,6 @@ pub mod life {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn scroll() -> *mut i32 {
-        crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
         crate::startup::globals_retired::cmdline_row
             .get()

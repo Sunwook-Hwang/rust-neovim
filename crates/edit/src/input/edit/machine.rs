@@ -280,9 +280,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                 crate::input::edit::retired::reovim_insert_timestamps(0);
             }
         }
-        *crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_msg_scroll(0);
         if *crate::startup::globals_retired::fdo_flags
             .get()
             .cast_const()

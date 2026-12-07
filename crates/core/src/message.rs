@@ -601,7 +601,7 @@ export!(reovim_msg_ext_set_append,(append:bool)->(), {flush_external();*host::ap
 export!(reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external();*host::trigger()=trigger;});
 export!(reovim_verbose_enter,()->(), {verbose_enter()});
 export!(reovim_verbose_leave,()->(), {verbose_leave()});
-export!(reovim_verbose_enter_scroll,()->(), {verbose_enter();if **host::verbose_file()==0 {*host::scroll()=1;}});
+export!(reovim_verbose_enter_scroll,()->(), {verbose_enter();if **host::verbose_file()==0 {reovim_base::editor_globals::set_msg_scroll(1);}});
 export!(reovim_verbose_leave_scroll,()->(), {verbose_leave();if **host::verbose_file()==0 {*host::command_row()= *host::message_row();}});
 
 unsafe fn puts(text: *const u8, highlight: i32, history: bool) {
@@ -1417,7 +1417,7 @@ unsafe fn validate_grid() {
             (*g).throttled = false;
             (*host::view()).row = 0;
             (*host::view()).target = host::default_grid().cast_mut();
-            *host::redraw_command() = true;
+            reovim_base::editor_globals::set_redraw_cmdline(true);
         } else if !(*g).chars.is_null() && *host::scrolled() == 0 && *host::position() != maximum {
             let diff = *host::position() - maximum;
             set_position(maximum, false);
@@ -1615,7 +1615,7 @@ unsafe fn check() {
             && *host::column() >= reovim_base::editor_globals::sc_col()
         {
             *host::wait_return() = true;
-            *host::redraw_command() = true;
+            reovim_base::editor_globals::set_redraw_cmdline(true);
         }
     }
 }
@@ -1668,7 +1668,9 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         let print_attr =
             crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
         validate_grid();
-        reovim_base::editor_globals::set_cmdline_was_last_drawn(*host::redrawing_command());
+        reovim_base::editor_globals::set_cmdline_was_last_drawn(
+            reovim_base::editor_globals::redrawing_cmdline(),
+        );
         let mut pending = -1;
         loop {
             if *host::column() >= *host::columns() {
@@ -1695,7 +1697,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                     scroll_up(true, false);
                     increment_scrolled();
                     *host::wait_return() = true;
-                    *host::redraw_command() = true;
+                    reovim_base::editor_globals::set_redraw_cmdline(true);
                     if *host::command_row() > 0 && !reovim_base::editor_globals::exmode_active() {
                         *host::command_row() -= 1;
                     }
@@ -1857,7 +1859,7 @@ unsafe fn clear_eos() {
             *host::columns(),
             grid_highlight(),
         );
-        *host::redraw_command() = true;
+        reovim_base::editor_globals::set_redraw_cmdline(true);
         if *host::message_row() < *host::rows() - 1 || *host::column() == 0 {
             reovim_base::editor_globals::set_clear_cmdline(false);
             reovim_base::editor_globals::set_mode_displayed(false);
@@ -2135,7 +2137,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
             break;
         }
         pager_clear(*host::rows() - 1, *host::rows());
-        *host::redraw_command() = true;
+        reovim_base::editor_globals::set_redraw_cmdline(true);
         reovim_base::editor_globals::set_clear_cmdline(false);
         reovim_base::editor_globals::set_mode_displayed(false);
         *host::state() = old_state;
@@ -2164,7 +2166,9 @@ unsafe fn start() {
         if reovim_base::editor_globals::need_highlight_changed() {
             crate::upcalls_l2::reovim_upcall_l2_highlight_changed();
         }
-        if *host::need_clear() || (*host::command_height() == 0 && *host::redrawing_command()) {
+        if *host::need_clear()
+            || (*host::command_height() == 0 && reovim_base::editor_globals::redrawing_cmdline())
+        {
             *host::need_clear() = false;
             if *host::silent() == 0 {
                 clear_eos();
@@ -2176,7 +2180,9 @@ unsafe fn start() {
             *host::scrolled() += 1;
             *host::command_row() = *host::rows() - 1;
         }
-        if *host::scroll() == 0 && reovim_base::editor_globals::full_screen() {
+        if reovim_base::editor_globals::msg_scroll() == 0
+            && reovim_base::editor_globals::full_screen()
+        {
             *host::message_row() = *host::command_row();
             *host::column() = 0;
         } else if (reovim_base::editor_globals::msg_didout() || *host::command_height() == 0)
@@ -2240,7 +2246,7 @@ export!(reovim_msg_end,()->bool, {end()});
 export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;reovim_base::editor_globals::set_emsg_on_display(false);*host::command_row()= *host::message_row();*host::column()=0;if *host::silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
 export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
 export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
-export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && *host::scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {*host::scroll()=0;}}});
+export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
 
 unsafe fn screen_size(text: *const u8) -> i32 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -2364,7 +2370,7 @@ unsafe fn truncate(text: *const u8, output: *mut u8, room_in: i32, capacity: i32
 unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if (*host::scroll() == 0
+        if (reovim_base::editor_globals::msg_scroll() == 0
             && !*host::wait_return()
             && crate::options::reovim_shortmess(retired::TRUNCATE_FLAGS[0])
             && !reovim_base::editor_globals::exmode_active()
@@ -2684,7 +2690,7 @@ unsafe fn wait_return(redraw: i32) {
                         .cast::<*mut c_void>()
                         .cast_mut() = ptr::null_mut();
                     code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
-                    if interrupted && *host::global_busy() == 0 {
+                    if interrupted && reovim_base::editor_globals::global_busy() == 0 {
                         *host::interrupt() = false;
                     }
                     *crate::startup::globals_retired::no_mapping
@@ -2870,7 +2876,7 @@ unsafe fn source(highlight: i32) {
             .cast::<i32>() += 1;
         let text = error_source();
         if !text.is_null() {
-            *host::scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             message(text, highlight, false, false);
             reovim_base::allocation::ops::free(text.cast());
         }
@@ -2987,8 +2993,10 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
             reovim_base::editor_globals::set_ex_exitval(1);
             *host::silent() = 0;
             reovim_base::editor_globals::set_cmd_silent(false);
-            if *host::global_busy() != 0 {
-                *host::global_busy() += 1;
+            if reovim_base::editor_globals::global_busy() != 0 {
+                reovim_base::editor_globals::set_global_busy(
+                    reovim_base::editor_globals::global_busy() + 1,
+                );
             }
             if *host::error_bell() != 0 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
@@ -3004,7 +3012,7 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
             *host::wait_return() = true;
         }
         set_kind(kind);
-        *host::scroll() = 1;
+        reovim_base::editor_globals::set_msg_scroll(1);
         let saved = reovim_base::editor_globals::msg_ext_skip_flush();
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         source(highlight);
@@ -4196,7 +4204,7 @@ pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, i
 unsafe fn more_lines(n: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::global_busy() != 0
+        if reovim_base::editor_globals::global_busy() != 0
             || !reovim_messaging()
             || (!(*host::kept()).is_null() && !*host::kept_more())
         {

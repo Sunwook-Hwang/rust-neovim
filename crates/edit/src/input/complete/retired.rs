@@ -883,12 +883,6 @@ pub mod host_retired {
         8
     }
     #[inline(always)]
-    pub fn redraw_command_line() -> *mut bool {
-        crate::startup::globals_retired::redraw_cmdline
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn tag_flags() -> [i32; 3] {
         [78, 32, 300]
     }

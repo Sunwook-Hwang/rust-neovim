@@ -297,7 +297,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         default_grid_alloc();
         set_init_2(reovim_base::editor_globals::headless_mode());
         host::startup_time_msg(c"inits 2".as_ptr());
-        *globals_retired::msg_scroll.get().cast::<i32>() = 1;
+        reovim_base::editor_globals::set_msg_scroll(1);
         *globals_retired::no_wait_return.get().cast::<i32>() = 1;
         init_highlight(true, false);
         ui_comp_syn_init();
@@ -396,7 +396,7 @@ unsafe fn open_buffers(params: *mut Params) {
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
         if !reovim_base::editor_globals::exmode_active() {
-            *globals_retired::msg_scroll.get().cast::<i32>() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
         }
         if (*params).edit_type == EDIT_STDIN
             && !*globals_retired::recoverymode
@@ -475,7 +475,7 @@ unsafe fn enter(params: *mut Params, remote: bool) {
             eval_has_provider(c"clipboard".as_ptr().cast(), false);
         }
         if !(*params).luaf.is_null() {
-            *globals_retired::msg_scroll.get().cast::<i32>() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             let ok = nlua_exec_file((*params).luaf.cast());
             host::startup_time_msg(c"executing Lua -l script".as_ptr());
             if reovim_base::editor_globals::msg_didout() {

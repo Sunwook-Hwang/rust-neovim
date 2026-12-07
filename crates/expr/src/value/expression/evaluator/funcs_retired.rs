@@ -132,7 +132,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::msg_col;
     pub(crate) use crate::startup::globals_retired::msg_row;
-    pub(crate) use crate::startup::globals_retired::msg_scroll;
     pub(crate) use crate::startup::globals_retired::msg_silent;
     pub(crate) use crate::startup::globals_retired::on_print;
     pub(crate) use crate::startup::globals_retired::p_cpo;

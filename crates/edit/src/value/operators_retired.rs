@@ -1025,9 +1025,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
             < 1
         {
             msg_start();
-            *crate::startup::globals_retired::msg_scroll
-                .get()
-                .cast::<bool>() = true;
+            reovim_base::editor_globals::set_msg_scroll(1);
         }
         msg(
             crate::startup::globals_retired::IObuff

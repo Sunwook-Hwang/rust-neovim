@@ -51,7 +51,7 @@ use native::id;
 /// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
 pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
     unsafe {
-        ptr::addr_of_mut!((*saved).scroll).write(*native::scroll());
+        ptr::addr_of_mut!((*saved).scroll).write(reovim_base::editor_globals::msg_scroll());
         ptr::addr_of_mut!((*saved).restart).write(*native::restart());
         ptr::addr_of_mut!((*saved).did_out).write(reovim_base::editor_globals::msg_didout());
         ptr::addr_of_mut!((*saved).state).write(*native::state());
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         ptr::addr_of_mut!((*saved).register).write(reovim_base::editor_globals::reg_executing());
         ptr::addr_of_mut!((*saved).pending_register)
             .write(reovim_base::editor_globals::pending_end_reg_executing() != 0);
-        *native::scroll() = 0;
+        reovim_base::editor_globals::set_msg_scroll(0);
         *native::restart() = 0;
         native::save_typeahead(ptr::addr_of_mut!((*saved).typeahead));
         (*saved).typeahead.valid
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
 pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
     unsafe {
         native::restore_typeahead(ptr::addr_of_mut!((*saved).typeahead));
-        *native::scroll() = (*saved).scroll;
+        reovim_base::editor_globals::set_msg_scroll((*saved).scroll);
         if reovim_base::editor_globals::force_restart_edit() != 0 {
             reovim_base::editor_globals::set_force_restart_edit(0);
         } else {

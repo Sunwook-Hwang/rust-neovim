@@ -31,7 +31,6 @@ use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdpreview;
-use crate::startup::globals_retired::cmdwin_level;
 pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
@@ -41,7 +40,6 @@ use crate::startup::globals_retired::emsg_off;
 use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
-use crate::startup::globals_retired::global_busy;
 use crate::startup::globals_retired::got_int;
 use crate::startup::globals_retired::km_startsel;
 use crate::startup::globals_retired::msg_grid_adj;
@@ -157,10 +155,7 @@ use crate::startup::globals_retired::pum_want;
 use crate::startup::globals_retired::quit_more;
 use crate::startup::globals_retired::redir_off;
 use crate::startup::globals_retired::redraw_tabline;
-use crate::startup::globals_retired::redrawing_cmdline;
 pub(crate) use crate::startup::globals_retired::sandbox;
-use crate::startup::globals_retired::save_p_ls;
-use crate::startup::globals_retired::save_p_wmh;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 pub(crate) use crate::startup::globals_retired::secure;
@@ -1881,10 +1876,6 @@ pub(super) mod host_fns {
         CMDLINE_OFFSETS.as_ptr()
     }
     #[inline(always)]
-    pub fn cmdline_window_level() -> *const i32 {
-        cmdwin_level.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn text_lock() -> *const i32 {
         textlock.get().cast_const().cast()
     }
@@ -1907,10 +1898,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn message_no_more() -> *mut bool {
         msg_no_more.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_redrawing() -> *mut bool {
-        redrawing_cmdline.get().cast()
     }
     #[cfg(not(test))]
     #[inline(always)]
@@ -1948,14 +1935,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn wildmenu_showing() -> *mut i32 {
         wild_menu_showing.get().cast()
-    }
-    #[inline(always)]
-    pub fn wildmenu_saved_status() -> *mut i32 {
-        save_p_ls.get().cast()
-    }
-    #[inline(always)]
-    pub fn wildmenu_saved_height() -> *const i32 {
-        save_p_wmh.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn star_literal_contexts() -> *const i32 {
@@ -2133,10 +2112,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_execute_keys() -> *const i32 {
         CMDLINE_EXECUTE_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_global_busy() -> *const i32 {
-        (global_busy.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_popup_finish() -> *const bool {

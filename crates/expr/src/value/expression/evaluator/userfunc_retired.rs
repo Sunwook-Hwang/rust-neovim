@@ -374,10 +374,6 @@ pub mod user_host {
         globals_retired::need_wait_return.get().cast()
     }
     #[inline(always)]
-    pub fn message_scroll() -> *mut i32 {
-        globals_retired::msg_scroll.get().cast()
-    }
-    #[inline(always)]
     pub fn rows() -> *const i32 {
         globals_retired::Rows.get().cast_const().cast()
     }

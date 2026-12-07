@@ -63,7 +63,7 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
         }
         if (*mods).flags & (id(1) | id(2)) != 0 && (*mods).saved_silent == 0 {
             (*mods).saved_silent = *native::silent() + 1;
-            (*mods).saved_scroll = *native::scroll();
+            (*mods).saved_scroll = reovim_base::editor_globals::msg_scroll();
         }
         if (*mods).flags & id(1) != 0 {
             *native::silent() += 1;
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
                 *native::silent() = (*mods).saved_silent - 1;
             }
             *native::error_silent() = (*native::error_silent() - (*mods).error_silent).max(0);
-            *native::scroll() = (*mods).saved_scroll;
+            reovim_base::editor_globals::set_msg_scroll((*mods).saved_scroll);
             if super::ex_docmd_retired::redirecting() != 0 {
                 *native::message_col() = 0;
             }
@@ -285,7 +285,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 break 'execute;
             }
             if ((*e).argt & id(24) as u32 != 0 || (*e).addr_count >= 2)
-                && *native::global_busy() == 0
+                && reovim_base::editor_globals::global_busy() == 0
                 && (*e).addr_type == id(25)
             {
                 super::ex_docmd_retired::hasFolding(

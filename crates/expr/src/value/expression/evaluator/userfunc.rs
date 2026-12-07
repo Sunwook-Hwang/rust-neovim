@@ -1446,7 +1446,7 @@ function!(get_function_body,reovim_user_get_function_body,(command:*mut ExComman
         let mut trimmed: Option<Vec<u8>> = None;
         let mut heredoc=false;let mut concatenate=true;let mut result=0;
         'body: loop {
-            if *fn_host::key_typed(){*fn_host::message_scroll()=1;wait=false;}*fn_host::wait_return()=false;
+            if *fn_host::key_typed(){reovim_base::editor_globals::set_msg_scroll(1);wait=false;}*fn_host::wait_return()=false;
             let line;
             if !input.is_null(){
                 line=input;let mut end=input;while !matches!(*end,0|b'\n'){end=end.add(1);}

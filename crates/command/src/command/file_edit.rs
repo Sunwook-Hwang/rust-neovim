@@ -593,19 +593,19 @@ pub unsafe fn reovim_do_ecmd(
             }
             super::ex_cmds_retired::check_lnums(false);
             if old_buffer && !auto_buffer {
-                let saved = *normal_native::scroll();
+                let saved = reovim_base::editor_globals::msg_scroll();
                 if super::ex_cmds_retired::shortmess(id(17))
                     && reovim_base::editor_globals::msg_listdo_overwrite() == 0
                     && !*super::buffer_commands::exiting()
                     && *crate::ex_eval::retired::life::verbose() == 0
                 {
-                    *normal_native::scroll() = 0;
+                    reovim_base::editor_globals::set_msg_scroll(0);
                 }
-                if *normal_native::scroll() == 0 {
+                if reovim_base::editor_globals::msg_scroll() == 0 {
                     crate::message::reovim_msg_check_for_delay(false);
                 }
                 crate::message::reovim_msg_start();
-                *normal_native::scroll() = saved;
+                reovim_base::editor_globals::set_msg_scroll(saved);
                 reovim_base::editor_globals::set_msg_scrolled_ign(true);
                 if !super::ex_cmds_retired::shortmess(id(18)) {
                     super::ex_cmds_retired::fileinfo_unwind(0, 1, false);

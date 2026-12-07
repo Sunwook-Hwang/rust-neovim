@@ -239,7 +239,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
         let mut count = 1;
         native::kind(c"list_cmd".as_ptr().cast());
         super::ex_docmd_retired::msg_start();
-        *native::scroll() = 1;
+        reovim_base::editor_globals::set_msg_scroll(1);
         let last = if crate::command::ex_docmd_retired::valid_tabpage(*native::last_tab()) {
             *super::slot_at::<*mut c_void>(*native::last_tab(), native::offsets(), 1)
         } else {

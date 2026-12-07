@@ -704,7 +704,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         );
                         if ((*cache).count > previous_count || new_tag) && (*cache).count > 1 {
                             crate::message::reovim_msg(io, if ic { WARNING_HIGHLIGHT } else { 0 });
-                            *crate::message::host::scroll() = 1;
+                            reovim_base::editor_globals::set_msg_scroll(1);
                         } else {
                             crate::message::reovim_give_warning(io, ic, true);
                         }

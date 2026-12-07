@@ -70,10 +70,6 @@ pub(crate) fn VIsual() -> *mut Position {
     crate::startup::globals_retired::VIsual.get().cast()
 }
 #[inline]
-pub(crate) fn redraw_cmdline() -> *mut bool {
-    crate::startup::globals_retired::redraw_cmdline.get().cast()
-}
-#[inline]
 pub(crate) fn p_ws() -> *mut i32 {
     crate::startup::globals_retired::p_ws.get().cast()
 }

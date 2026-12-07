@@ -12,8 +12,8 @@ use core::ffi::c_void;
 use reovim_base::SyncCell;
 
 use crate::startup::globals_retired::{
-    State, VIsual_active, VIsual_select, curbuf, finish_op, global_busy, got_int, last_mode,
-    main_loop, need_wait_return, restart_edit, typebuf, virtual_op,
+    State, VIsual_active, VIsual_select, curbuf, finish_op, got_int, last_mode, main_loop,
+    need_wait_return, restart_edit, typebuf, virtual_op,
 };
 
 // offsetof(Loop, events)
@@ -98,10 +98,6 @@ pub(crate) mod state_hf {
     #[inline(always)]
     pub(crate) fn previous_mode() -> *mut u8 {
         last_mode.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn global_busy() -> *const i32 {
-        super::global_busy.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn was_safe() -> *mut bool {

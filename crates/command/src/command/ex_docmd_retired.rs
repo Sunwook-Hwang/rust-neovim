@@ -1615,12 +1615,6 @@ pub mod normal_native {
         reovim_normal_command_ids[i]
     }
     #[inline]
-    pub(crate) fn scroll() -> *mut i32 {
-        crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn restart() -> *mut i32 {
         crate::startup::globals_retired::restart_edit
             .get()
@@ -1778,11 +1772,6 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<bool>()
     }
-    pub(crate) fn scroll() -> *mut i32 {
-        crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>()
-    }
     pub(crate) fn message_col() -> *const i32 {
         crate::startup::globals_retired::msg_col
             .get()
@@ -1852,12 +1841,6 @@ pub mod dispatch_native {
             .cast::<i32>()
     }
     #[inline]
-    pub(crate) fn scroll() -> *mut i32 {
-        crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn error_silent() -> *mut i32 {
         crate::startup::globals_retired::emsg_silent
             .get()
@@ -1884,13 +1867,6 @@ pub mod dispatch_native {
     #[inline]
     pub(crate) fn exmode_plus() -> *mut u8 {
         super::exmode_plus.get().cast()
-    }
-    #[inline]
-    pub(crate) fn global_busy() -> *const i32 {
-        crate::startup::globals_retired::global_busy
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     pub(crate) use super::cmdpreview_get_bufnr as preview_buffer;
     pub(crate) use super::curbuf_locked as buffer_locked;
@@ -1948,13 +1924,6 @@ pub(crate) mod editing_native {
     #[inline]
     pub(crate) fn ex_getter() -> Option<Getter> {
         Some(getexline)
-    }
-    #[inline]
-    pub(crate) fn global_busy() -> *const i32 {
-        crate::startup::globals_retired::global_busy
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     pub(crate) unsafe fn can_set_buffer(forceit: i32) -> bool {
         unsafe {

@@ -543,7 +543,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     status_hf::set_status_busy(true);
     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::REDR_STATUS) = false;
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUS_HEIGHT) == 0 && !(global && win == *crate::value::window::host::current_win()) {
-        *s.redraw_cmdline() = true;
+        reovim_base::editor_globals::set_redraw_cmdline(true);
     } else if !crate::screen::reovim_redrawing(s.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::REDR_STATUS) = true;
     } else if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::STATUSLINE).cast_const() != 0 || !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::FLOATING)

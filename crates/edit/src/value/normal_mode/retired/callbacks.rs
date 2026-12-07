@@ -643,7 +643,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redra
         if *globals::p_smd.get().cast_const().cast::<i32>() != 0
             && *globals::msg_silent.get().cast_const().cast::<i32>() == 0
         {
-            *globals::redraw_cmdline.get().cast::<bool>() = true; // show visual mode later
+            reovim_base::editor_globals::set_redraw_cmdline(true); // show visual mode later
         }
         // Only need to redraw this line, unless still need to redraw an old
         // Visual area (when 'lazyredraw' is set).

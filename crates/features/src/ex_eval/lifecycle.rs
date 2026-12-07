@@ -42,7 +42,7 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
         }
         *life::no_wait() += 1;
         if reovim_base::editor_globals::debug_break_level() > 0 || **life::verbose_file() == 0 {
-            *life::scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
         }
         (life::emit())((life::text())(kind), (*ex).value);
         (life::puts())(c"\n".as_ptr().cast());

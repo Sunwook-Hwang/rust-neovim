@@ -207,10 +207,10 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
         *normal_native::state() = id(7);
         super::ex_docmd_retired::may_trigger_modechanged();
         // Global execution resumes at its caller after switching to Ex mode.
-        if *editing_native::global_busy() != 0 {
+        if reovim_base::editor_globals::global_busy() != 0 {
             return;
         }
-        let saved = *normal_native::scroll();
+        let saved = reovim_base::editor_globals::msg_scroll();
         *super::display::disabled() += 1;
         *super::buffer_commands::no_wait() += 1; // message dispatch uses the Native text, without error severity.
         super::ex_docmd_retired::msg(editing_error_text(0), 0);
@@ -221,7 +221,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
                 reovim_base::editor_globals::set_exmode_active(false);
                 break;
             }
-            *normal_native::scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             *super::display::wait_return() = false;
             *editing_native::pressed_return() = false;
             reovim_base::editor_globals::set_ex_no_reprint(false);
@@ -281,7 +281,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
         crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         *super::display::wait_return() = false;
-        *normal_native::scroll() = saved;
+        reovim_base::editor_globals::set_msg_scroll(saved);
     }
 }
 /// # Safety
@@ -362,7 +362,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                 editing_native::leave_cmdline();
             }
             if *(*e).arg == 0 {
-                if *editing_native::global_busy() != 0 {
+                if reovim_base::editor_globals::global_busy() != 0 {
                     if !(*e).nextcmd.is_null() {
                         super::ex_docmd_retired::stuffReadbuff((*e).nextcmd);
                         (*e).nextcmd = ptr::null_mut();
@@ -372,15 +372,15 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     let wait = *super::buffer_commands::no_wait();
                     *super::buffer_commands::no_wait() = 0;
                     *super::display::wait_return() = false;
-                    let scroll = *normal_native::scroll();
-                    *normal_native::scroll() = 0;
+                    let scroll = reovim_base::editor_globals::msg_scroll();
+                    reovim_base::editor_globals::set_msg_scroll(0);
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
                     reovim_base::editor_globals::set_pending_exmode_active(true);
                     super::ex_docmd_retired::normal_enter(false, true);
                     reovim_base::editor_globals::set_pending_exmode_active(false);
                     *super::display::disabled() = disabled;
                     *super::buffer_commands::no_wait() = wait;
-                    *normal_native::scroll() = scroll;
+                    reovim_base::editor_globals::set_msg_scroll(scroll);
                 }
                 return;
             }

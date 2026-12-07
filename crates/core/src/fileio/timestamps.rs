@@ -57,7 +57,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             return 0;
         }
         if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
-            || *crate::message::host::global_busy() != 0
+            || reovim_base::editor_globals::global_busy() != 0
             || crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed() == 0
             || (reovim_base::editor_globals::autocmd_busy() != 0)
             || *field::<i32>(
@@ -166,7 +166,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
                     && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(retired::K_UI_MESSAGES)
                 {
                     message::reovim_msg_delay(1004, true);
-                    *crate::value::window::host::redraw_cmdline() = false;
+                    reovim_base::editor_globals::set_redraw_cmdline(false);
                 }
             }
             *retired::already_warned_ptr() = true;

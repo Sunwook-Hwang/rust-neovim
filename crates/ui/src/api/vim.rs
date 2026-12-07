@@ -1036,9 +1036,8 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
             allocation::reovim_xfree(escaped.cast());
         }
         if execute {
-            let scroll = crate::input::buffer::buffer_hf::message_scroll();
-            let saved = *scroll;
-            *scroll = 0;
+            let saved = reovim_base::editor_globals::msg_scroll();
+            reovim_base::editor_globals::set_msg_scroll(0);
             if !dangerous {
                 reovim_base::editor_globals::add_ex_normal_busy(1);
             }
@@ -1046,7 +1045,9 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
             if !dangerous {
                 reovim_base::editor_globals::add_ex_normal_busy(-1);
             }
-            *scroll |= saved;
+            reovim_base::editor_globals::set_msg_scroll(
+                reovim_base::editor_globals::msg_scroll() | saved,
+            );
         }
     }
 }

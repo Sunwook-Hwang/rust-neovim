@@ -146,11 +146,10 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdline_row, cmdmod, default_grid, did_emsg,
     dy_flags, e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_off, emsg_silent,
-    exiting, global_busy, got_int, in_assert_fails, keep_msg, main_loop, msg_buf, msg_col,
-    msg_did_scroll, msg_grid_adj, msg_grid_pos, msg_no_more, msg_nowait, msg_row, msg_scroll,
-    msg_scrolled, msg_silent, need_clr_eos, need_wait_return, nvim_testing, on_print, p_arshape,
-    p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags,
-    redir_fd, redir_off, redraw_cmdline, redrawing_cmdline, resize_events,
+    exiting, got_int, in_assert_fails, keep_msg, main_loop, msg_buf, msg_col, msg_did_scroll,
+    msg_grid_adj, msg_grid_pos, msg_no_more, msg_nowait, msg_row, msg_scrolled, msg_silent,
+    need_clr_eos, need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt,
+    p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
@@ -385,10 +384,6 @@ pub mod host_fns {
         super::VERBOSE_KIND_PTR.get().cast_const()
     }
     #[inline(always)]
-    pub fn scroll() -> *mut i32 {
-        super::msg_scroll.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
         super::cmdline_row.get().cast()
     }
@@ -560,10 +555,6 @@ pub mod host_fns {
         super::State.get().cast()
     }
     #[inline(always)]
-    pub fn redraw_command() -> *mut bool {
-        super::redraw_cmdline.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn did_scroll() -> *mut bool {
         super::msg_did_scroll.get().cast()
     }
@@ -572,10 +563,6 @@ pub mod host_fns {
         super::rdb_flags.get().cast_const().cast()
     }
 
-    #[inline(always)]
-    pub(crate) fn redrawing_command() -> *const bool {
-        super::redrawing_cmdline.get().cast_const().cast()
-    }
     #[inline(always)]
     pub(crate) fn more() -> *mut i32 {
         super::p_more.get().cast()
@@ -663,10 +650,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn message_wait() -> *mut i32 {
         super::MSG_WAIT.get()
-    }
-    #[inline(always)]
-    pub fn global_busy() -> *mut i32 {
-        super::global_busy.get().cast()
     }
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 12] {

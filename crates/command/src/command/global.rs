@@ -62,7 +62,7 @@ unsafe fn global_message(kind: i32, pattern: *const u8) {
 /// Regex storage initializes only active slots; marked-line execution may replace current buffer/window.
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
     unsafe {
-        if *super::ex_cmds_retired::printing_native::busy() != 0
+        if reovim_base::editor_globals::global_busy() != 0
             && ((*e).line1 != 1 || (*e).line2 != lines())
         {
             global_error(0);
@@ -121,7 +121,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             global_error(3);
             return;
         }
-        if *super::ex_cmds_retired::printing_native::busy() != 0 {
+        if reovim_base::editor_globals::global_busy() != 0 {
             let line = (*cursor()).line;
             let matched = crate::regex::reovim_vim_regexec_multi(
                 regex.as_mut_ptr(),
@@ -249,9 +249,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
             return;
         }
         crate::message::reovim_msg_start();
-        *crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>() = 1;
+        reovim_base::editor_globals::set_msg_scroll(1);
         let mut item = (*list).first;
         while !item.is_null() {
             if *super::ex_cmds_retired::printing_native::interrupted() {

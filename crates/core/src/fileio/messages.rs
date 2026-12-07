@@ -57,22 +57,22 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
             text,
             crate::message::host::io_capacity(),
         );
-        let scroll = *crate::message::host::scroll();
+        let scroll = reovim_base::editor_globals::msg_scroll();
         if reovim_shortmess(b'O'.into())
             && msg_listdo_overwrite() == 0
             && !*crate::message::host::exiting()
             && *crate::message::host::verbose_level() == 0
         {
-            *crate::message::host::scroll() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
         }
-        if *crate::message::host::scroll() == 0 {
+        if reovim_base::editor_globals::msg_scroll() == 0 {
             reovim_msg_check_for_delay(false);
         }
         reovim_msg_start();
         if prev != 0 && *crate::message::host::column() == 0 {
             reovim_msg_putchar(i32::from(b'\r'));
         }
-        *crate::message::host::scroll() = scroll;
+        reovim_base::editor_globals::set_msg_scroll(scroll);
         reovim_base::editor_globals::set_msg_scrolled_ign(true);
         if *text == 0 {
             reovim_msg_progress(

@@ -389,12 +389,6 @@ pub mod buffer_hf {
         s(c"E22: Scripts nested too deep")
     }
     #[inline(always)]
-    pub fn message_scroll() -> *mut i32 {
-        crate::startup::globals_retired::msg_scroll
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn command_keys() -> [i32; 2] {
         [-26877, -21245]
     }

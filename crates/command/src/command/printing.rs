@@ -256,7 +256,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
         }
         reovim_base::editor_globals::set_silent_mode(false);
         reovim_base::editor_globals::set_info_message(true);
-        if (*super::ex_cmds_retired::printing_native::busy() == 0
+        if (reovim_base::editor_globals::global_busy() == 0
             || *super::ex_cmds_retired::printing_native::need_kind())
             && first
         {
@@ -528,7 +528,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
         reovim_base::editor_globals::set_sub_nlines(0);
         *super::ex_cmds_retired::printing_native::need_kind() = true;
         *super::ex_cmds_retired::printing_native::need_begin() = 0;
-        *super::ex_cmds_retired::printing_native::busy() = 1;
+        reovim_base::editor_globals::set_global_busy(1);
         let old_count = super::ranges::lines();
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
@@ -536,13 +536,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
                 break;
             }
             let line = crate::storage::memline::reovim_ml_first_marked();
-            if line == 0 || *super::ex_cmds_retired::printing_native::busy() != 1 {
+            if line == 0 || reovim_base::editor_globals::global_busy() != 1 {
                 break;
             }
             reovim_global_execute_one(cmd, line);
             crate::command::ex_docmd_retired::os_breakcheck();
         }
-        *super::ex_cmds_retired::printing_native::busy() = 0;
+        reovim_base::editor_globals::set_global_busy(0);
         if *super::ex_cmds_retired::printing_native::need_begin() != 0 {
             crate::command::ex_docmd_retired::beginline(id(6));
         } else {

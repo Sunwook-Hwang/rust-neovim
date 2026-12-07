@@ -175,7 +175,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         for _ in first..=last {
             crate::storage::memline::reovim_ml_delete_current(first + extra, IDS[3]);
         }
-        if *super::ex_cmds_retired::printing_native::busy() == 0
+        if reovim_base::editor_globals::global_busy() == 0
             && i64::from(count) > *super::ex_cmds_retired::printing_native::report()
         {
             let fmt = if count == 1 {
@@ -271,7 +271,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             *normal_native::state() |= IDS[9];
         }
         loop {
-            *normal_native::scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             (*crate::startup::globals_retired::need_wait_return
                 .get()
                 .cast::<bool>()) = false;

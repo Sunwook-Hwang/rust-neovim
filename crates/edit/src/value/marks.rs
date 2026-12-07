@@ -346,7 +346,7 @@ unsafe fn mark_forget_file(w: *mut c_void, num: i32) {
 export!(reovim_mark_forget_file,mark_forget_file,(w:*mut c_void,num:i32) -> ());
 unsafe fn setpcmark() {
     unsafe {
-        if *host::global_busy() != 0
+        if reovim_base::editor_globals::global_busy() != 0
             || reovim_base::editor_globals::listcmd_busy()
             || *host::command_flags() & 0x400 != 0
         {

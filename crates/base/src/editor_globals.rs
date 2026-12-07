@@ -189,6 +189,13 @@ static RU_WID: AtomicI32 = AtomicI32::new(0);
 static SEARCH_LAST_LINE: AtomicI32 = AtomicI32::new(i32::MAX);
 static SILENT_MODE: AtomicBool = AtomicBool::new(false);
 static VR_LINES_CHANGED: AtomicI32 = AtomicI32::new(0);
+static CMDWIN_LEVEL: AtomicI32 = AtomicI32::new(0);
+static GLOBAL_BUSY: AtomicI32 = AtomicI32::new(0);
+static MSG_SCROLL: AtomicI32 = AtomicI32::new(0);
+static REDRAW_CMDLINE: AtomicBool = AtomicBool::new(false);
+static REDRAWING_CMDLINE: AtomicBool = AtomicBool::new(false);
+static SAVE_P_LS: AtomicI32 = AtomicI32::new(-1);
+static SAVE_P_WMH: AtomicI32 = AtomicI32::new(-1);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2428,6 +2435,90 @@ pub fn set_vr_lines_changed(value: i32) {
     VR_LINES_CHANGED.store(value, Ordering::Relaxed);
 }
 
+/// Command-line window nesting level (`cmdwin_level`).
+#[inline]
+pub fn cmdwin_level() -> i32 {
+    CMDWIN_LEVEL.load(Ordering::Relaxed)
+}
+
+/// Set `cmdwin_level`.
+#[inline]
+pub fn set_cmdwin_level(value: i32) {
+    CMDWIN_LEVEL.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:global` / `:vglobal` is executing (`global_busy`).
+#[inline]
+pub fn global_busy() -> i32 {
+    GLOBAL_BUSY.load(Ordering::Relaxed)
+}
+
+/// Set `global_busy`.
+#[inline]
+pub fn set_global_busy(value: i32) {
+    GLOBAL_BUSY.store(value, Ordering::Relaxed);
+}
+
+/// Whether the next message should scroll (`msg_scroll`).
+#[inline]
+pub fn msg_scroll() -> i32 {
+    MSG_SCROLL.load(Ordering::Relaxed)
+}
+
+/// Set `msg_scroll`.
+#[inline]
+pub fn set_msg_scroll(value: i32) {
+    MSG_SCROLL.store(value, Ordering::Relaxed);
+}
+
+/// Whether the command line needs redrawing (`redraw_cmdline`).
+#[inline]
+pub fn redraw_cmdline() -> bool {
+    REDRAW_CMDLINE.load(Ordering::Relaxed)
+}
+
+/// Set `redraw_cmdline`.
+#[inline]
+pub fn set_redraw_cmdline(value: bool) {
+    REDRAW_CMDLINE.store(value, Ordering::Relaxed);
+}
+
+/// Whether the command line is currently being redrawn (`redrawing_cmdline`).
+#[inline]
+pub fn redrawing_cmdline() -> bool {
+    REDRAWING_CMDLINE.load(Ordering::Relaxed)
+}
+
+/// Set `redrawing_cmdline`.
+#[inline]
+pub fn set_redrawing_cmdline(value: bool) {
+    REDRAWING_CMDLINE.store(value, Ordering::Relaxed);
+}
+
+/// Saved `'laststatus'` value (`save_p_ls`, default `-1`).
+#[inline]
+pub fn save_p_ls() -> i32 {
+    SAVE_P_LS.load(Ordering::Relaxed)
+}
+
+/// Set `save_p_ls`.
+#[inline]
+pub fn set_save_p_ls(value: i32) {
+    SAVE_P_LS.store(value, Ordering::Relaxed);
+}
+
+/// Saved `'winminheight'` value (`save_p_wmh`, default `-1`).
+#[inline]
+pub fn save_p_wmh() -> i32 {
+    SAVE_P_WMH.load(Ordering::Relaxed)
+}
+
+/// Set `save_p_wmh`.
+#[inline]
+pub fn set_save_p_wmh(value: i32) {
+    SAVE_P_WMH.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3225,5 +3316,38 @@ mod tests {
         set_vr_lines_changed(3);
         assert_eq!(vr_lines_changed(), 3);
         set_vr_lines_changed(0);
+    }
+
+    #[test]
+    fn pillar_a15_scalar_globals_roundtrip() {
+        assert_eq!(save_p_ls(), -1);
+        set_save_p_ls(2);
+        assert_eq!(save_p_ls(), 2);
+        set_save_p_ls(-1);
+
+        assert_eq!(save_p_wmh(), -1);
+        set_save_p_wmh(1);
+        assert_eq!(save_p_wmh(), 1);
+        set_save_p_wmh(-1);
+
+        set_cmdwin_level(1);
+        assert_eq!(cmdwin_level(), 1);
+        set_cmdwin_level(0);
+
+        set_global_busy(1);
+        assert_eq!(global_busy(), 1);
+        set_global_busy(0);
+
+        set_msg_scroll(1);
+        assert_eq!(msg_scroll(), 1);
+        set_msg_scroll(0);
+
+        set_redraw_cmdline(true);
+        assert!(redraw_cmdline());
+        set_redraw_cmdline(false);
+
+        set_redrawing_cmdline(true);
+        assert!(redrawing_cmdline());
+        set_redrawing_cmdline(false);
     }
 }

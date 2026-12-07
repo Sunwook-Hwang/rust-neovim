@@ -53,10 +53,6 @@ fn curbuf() -> *mut *mut u8 {
 fn curwin() -> *mut *mut u8 {
     crate::startup::globals_retired::curwin.get().cast()
 }
-#[inline]
-pub(super) fn msg_scroll() -> *mut i32 {
-    crate::startup::globals_retired::msg_scroll.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn State() -> *mut i32 {

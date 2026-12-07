@@ -154,7 +154,7 @@ impl Reader {
                             ) = 1;
                         }
                     }
-                    *crate::message::host::scroll() = self.saved_scroll;
+                    reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                     check_marks_read();
                     return self.end(1);
                 }
@@ -202,7 +202,7 @@ impl Reader {
                     }
                 }
             }
-            *crate::message::host::scroll() = self.saved_scroll;
+            reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
             check_marks_read();
             *field::<i32>(
                 *crate::value::window::host::current_buf(),
@@ -217,12 +217,12 @@ impl Reader {
                 reovim_undo_read_file(ptr::null_mut(), hash.as_ptr(), i.name);
             }
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {
-                let saved = *crate::message::host::scroll();
+                let saved = reovim_base::editor_globals::msg_scroll();
                 let n = *crate::message::host::scrolled();
                 if i.set_options {
                     reovim_change_save_format(*crate::value::window::host::current_buf());
                 }
-                *crate::message::host::scroll() = 1;
+                reovim_base::editor_globals::set_msg_scroll(1);
                 if i.filter() {
                     self.event(
                         7,
@@ -250,7 +250,7 @@ impl Reader {
                     self.event(9, self.short, ptr::null_mut());
                 }
                 if *crate::message::host::scrolled() == n {
-                    *crate::message::host::scroll() = saved;
+                    reovim_base::editor_globals::set_msg_scroll(saved);
                 }
                 if reovim_upcall_l4e_aborting() {
                     return 0;

@@ -189,8 +189,6 @@ mod l2_upcall_exports {
             11 => g::Rows.get().cast(),
             12 => (g::msg_row.get()).cast(),
             13 => (g::msg_col.get()).cast(),
-            14 => (g::redraw_cmdline.get()).cast(),
-            15 => (g::msg_scroll.get()).cast(),
             17 => (g::emsg_silent.get()).cast(),
             18 => (g::in_assert_fails.get()).cast(),
             20 => (g::need_wait_return.get()).cast(),

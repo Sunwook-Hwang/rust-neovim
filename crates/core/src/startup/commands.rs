@@ -63,7 +63,7 @@ pub(super) unsafe fn exe_commands(params: *const StartupParams) {
         let tagname = (*params).tagname;
         let quickfix = (*params).edit_type == host::EDIT_QF;
         let context = globals_retired::current_sctx.get().cast::<ScriptContext>();
-        *globals_retired::msg_scroll.get().cast::<c_int>() = 1;
+        reovim_base::editor_globals::set_msg_scroll(1);
         let cursor = host::startup_cursor();
         if tagname.is_null() && *cursor <= 1 {
             *cursor = 0;
@@ -85,7 +85,7 @@ pub(super) unsafe fn exe_commands(params: *const StartupParams) {
             *cursor = 1;
         }
         if !reovim_base::editor_globals::exmode_active() {
-            *globals_retired::msg_scroll.get().cast::<c_int>() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
         }
         if quickfix {
             qf_jump(ptr::null_mut(), 0, 0, 0);

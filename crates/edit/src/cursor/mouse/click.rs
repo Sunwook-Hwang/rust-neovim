@@ -191,9 +191,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
             .get()
             .cast_const()
             .cast::<i32>();
-        let redraw_commandline = crate::startup::globals_retired::redraw_cmdline
-            .get()
-            .cast::<bool>();
         let (mut button, mut is_click, mut is_drag);
         loop {
             is_click = false;
@@ -834,7 +831,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 && *crate::value::window::host::message_silent() == 0
                 && (!old_active || reovim_base::editor_globals::visual_mode() != old_mode))
         {
-            *redraw_commandline = true;
+            reovim_base::editor_globals::set_redraw_cmdline(true);
         }
         moved
     }

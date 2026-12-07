@@ -168,21 +168,21 @@ impl Reader {
                     return Err(2);
                 }
             }
-            *crate::message::host::scroll() = i32::from(
+            reovim_base::editor_globals::set_msg_scroll(i32::from(
                 !((reovim_shortmess(b'o'.into()) && retired::msg_listdo_overwrite() == 0
                     || *field::<bool>(
                         *crate::value::window::host::current_buf(),
                         crate::value::window::BUFFER_HELP,
                     ))
                     && *crate::message::host::verbose_level() == 0),
-            );
+            ));
             let name = self.i.name;
             let reject = |msg, status| {
                 if msg != 2 || !self.silent {
                     self.message(name, msg);
                 }
                 reovim_msg_end();
-                *crate::message::host::scroll() = self.saved_scroll;
+                reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                 Err(status)
             };
             if !name.is_null() && *name != 0 {
@@ -257,7 +257,7 @@ impl Reader {
                 self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
             }
             if self.i.fd < 0 {
-                *crate::message::host::scroll() = self.saved_scroll;
+                reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                 if !self.i.newfile() {
                     return Err(0);
                 }
@@ -357,12 +357,12 @@ impl Reader {
             let old = set_start(*crate::value::window::host::current_buf());
             self.i.formats = self.read_formats();
             if !self.i.buffer() {
-                let saved = *crate::message::host::scroll();
+                let saved = reovim_base::editor_globals::msg_scroll();
                 let n = *crate::message::host::scrolled();
                 if !self.i.stdin() {
                     close(self.i.fd);
                 }
-                *crate::message::host::scroll() = 1;
+                reovim_base::editor_globals::set_msg_scroll(1);
                 if self.i.filter() {
                     self.event(
                         3,
@@ -390,11 +390,11 @@ impl Reader {
                     crate::value::window::BUFFER_OPERATION_START,
                 ) = old;
                 if *crate::message::host::scrolled() == n {
-                    *crate::message::host::scroll() = saved;
+                    reovim_base::editor_globals::set_msg_scroll(saved);
                 }
                 if reovim_upcall_l4e_aborting() {
                     *crate::value::window::host::no_wait_return() -= 1;
-                    *crate::message::host::scroll() = self.saved_scroll;
+                    reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                     *field::<i32>(
                         *crate::value::window::host::current_buf(),
                         crate::value::window::BUFFER_READONLY,
@@ -408,7 +408,7 @@ impl Reader {
                     }
                     if changed || self.i.fd < 0 {
                         *crate::value::window::host::no_wait_return() -= 1;
-                        *crate::message::host::scroll() = self.saved_scroll;
+                        reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                         reovim_emsg(super::retired::file_input_translation(if self.i.fd < 0 {
                             8
                         } else {
@@ -436,7 +436,7 @@ impl Reader {
             {
                 self.message(self.short, 0);
             }
-            *crate::message::host::scroll() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
             self.i.lines_before = *field::<i32>(
                 *crate::value::window::host::current_buf(),
                 crate::value::window::BUF_LINES,
@@ -476,7 +476,7 @@ pub unsafe extern "C-unwind" fn reovim_fileio_read(
             i,
             short,
             silent,
-            saved_scroll: *crate::message::host::scroll(),
+            saved_scroll: reovim_base::editor_globals::msg_scroll(),
             kind: 0,
             was_empty: false,
         };

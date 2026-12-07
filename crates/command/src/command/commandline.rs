@@ -132,7 +132,7 @@ pub unsafe fn reovim_do_cmdline(
                     if *self.did_inc {
                         *commandline_native::redraw_disabled() -= 1;
                         *commandline_native::no_wait() -= 1;
-                        *normal_native::scroll() = 0;
+                        reovim_base::editor_globals::set_msg_scroll(0);
                     }
                     if *self.did_block {
                         super::ex_docmd_retired::ui_ext_cmdline_block_leave();
@@ -331,7 +331,7 @@ pub unsafe fn reovim_do_cmdline(
                 output_before = reovim_base::editor_globals::msg_didout();
                 reovim_base::editor_globals::set_msg_didany(false);
                 super::ex_docmd_retired::msg_start();
-                *normal_native::scroll() = 1;
+                reovim_base::editor_globals::set_msg_scroll(1);
                 *commandline_native::no_wait() += 1;
                 *commandline_native::redraw_disabled() += 1;
                 did_inc = true;
@@ -557,7 +557,7 @@ pub unsafe fn reovim_do_cmdline(
         if did_inc {
             *commandline_native::redraw_disabled() -= 1;
             *commandline_native::no_wait() -= 1;
-            *normal_native::scroll() = 0;
+            reovim_base::editor_globals::set_msg_scroll(0);
             if result == 0
                 || (reovim_base::editor_globals::did_endif()
                     && *super::ex_docmd_retired::line_native::key_typed()

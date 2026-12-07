@@ -33,7 +33,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
                 retired::msg_delay(1002, true);
             }
             buf_ref.write(buf::WARNED, true);
-            *glob::REDRAW_CMDLINE.ptr() = false;
+            reovim_base::editor_globals::set_redraw_cmdline(false);
             if *glob::MSG_ROW.ptr() < *glob::ROWS.ptr() - 1 {
                 retired::showmode();
             }
@@ -48,7 +48,7 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
     unsafe {
         let buf_ref = BufferRef::from_raw_unchecked(buffer);
         if buf_ref.read(buf::CHANGED) == 0 {
-            let scroll = *glob::MSG_SCROLL.ptr();
+            let scroll = reovim_base::editor_globals::msg_scroll();
             reovim_change_warning(buffer, 0);
             if buf_ref.read(buf::MAY_SWAP) && !retired::bt_dontwrite(buffer) {
                 let wait = *glob::NEED_WAIT_RETURN.ptr();
@@ -61,7 +61,7 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
                 {
                     retired::msg_delay(2002, true);
                     retired::wait_return(1);
-                    *glob::MSG_SCROLL.ptr() = scroll;
+                    reovim_base::editor_globals::set_msg_scroll(scroll);
                 } else {
                     *glob::NEED_WAIT_RETURN.ptr() = wait;
                 }

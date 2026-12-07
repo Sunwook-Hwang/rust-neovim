@@ -141,7 +141,7 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
             *life::silent() = 0;
         }
         *life::no_wait() += 1;
-        *life::scroll() = 1;
+        reovim_base::editor_globals::set_msg_scroll(1);
         (life::emit())(message, text);
         (life::puts())(c"\n".as_ptr().cast());
         *life::command_row() = *life::message_row();

@@ -2212,7 +2212,7 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
             super::host::cleanup_leave(cleanup);
         } else if reovim_base::editor_globals::swap_exists_action() == super::SWAP_RECOVER {
             super::host::cleanup_enter(cleanup);
-            *super::host::message_scroll() = 1;
+            reovim_base::editor_globals::set_msg_scroll(1);
             eval_retired::reovim_buffer_recover();
             crate::value::window::eval_retired::msg_puts(c"\n".as_ptr().cast());
             *super::host::cmdline_row() = *super::host::message_row();
@@ -3389,10 +3389,10 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         append_arg_number(*super::host::current_win(), output.add(length), 1025 - length);
         if dont_truncate {
             eval_retired::msg_start();
-            let saved_scroll = *super::host::message_scroll();
-            *super::host::message_scroll() = 1;
+            let saved_scroll = reovim_base::editor_globals::msg_scroll();
+            reovim_base::editor_globals::set_msg_scroll(1);
             super::host::fileinfo_message(output);
-            *super::host::message_scroll() = saved_scroll;
+            reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         } else {
             let message = super::host::fileinfo_truncate(output);
             if *super::host::restart_edit() != 0 || (*super::host::msg_scrolled() != 0 && !*super::host::message_wait_return()) {

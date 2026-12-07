@@ -808,7 +808,7 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
             }
             if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
                 reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
-                (*retired::redraw_cmdline()) = true; // show mode later
+                reovim_base::editor_globals::set_redraw_cmdline(true); // show mode later
             }
         } else {
             *field::<bool>(oap, retired::OA_INCLUSIVE) = inclusive;
@@ -978,7 +978,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                 }
                 (*retired::VIsual()) = start_pos;
                 reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
-                (*retired::redraw_cmdline()) = true; // show mode later
+                reovim_base::editor_globals::set_redraw_cmdline(true); // show mode later
                 retired::redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
             } else {
                 // include a newline after the sentence, if there is one
@@ -1918,7 +1918,7 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
             }
             if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
                 reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
-                (*retired::redraw_cmdline()) = true; // show mode later
+                reovim_base::editor_globals::set_redraw_cmdline(true); // show mode later
             }
         } else {
             // Set inclusive and other oap's flags.

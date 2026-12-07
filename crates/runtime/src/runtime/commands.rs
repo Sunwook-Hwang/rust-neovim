@@ -142,11 +142,7 @@ unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                 return;
             }
             if e.forceit != 0 {
-                let direct = *crate::startup::globals_retired::global_busy
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0
+                let direct = reovim_base::editor_globals::global_busy() != 0
                     || reovim_base::editor_globals::listcmd_busy()
                     || !e.nextcmd.is_null()
                     || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())

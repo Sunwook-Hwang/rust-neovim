@@ -96,7 +96,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         {
             retired::foldOpenCursor();
         }
-        if quiet || *super::retired::global_ptr::<i32>(10) != 0 || !retired::messaging() {
+        if quiet || reovim_base::editor_globals::global_busy() != 0 || !retired::messaging() {
             return;
         }
         if (*state(current())).flags & 1 != 0 {

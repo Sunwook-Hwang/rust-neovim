@@ -57,12 +57,6 @@ pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn redraw_command() -> *mut bool {
-    crate::startup::globals_retired::redraw_cmdline
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn message_column() -> *mut i32 {
     crate::startup::globals_retired::msg_col.get().cast::<i32>()
 }
@@ -142,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         super::ex_docmd_retired::update_topline(window());
         if (*e).forceit != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(3));
-            *self::redraw_command() = true;
+            reovim_base::editor_globals::set_redraw_cmdline(true);
         } else if *self::visual() {
             super::ex_docmd_retired::redraw_curbuf_later(id(4));
         }
