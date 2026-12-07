@@ -359,18 +359,10 @@ pub mod retired {
     pub use reovim_base::upcalls::emsg_cstr as error_message;
     pub use up::reovim_upcall_opt_ret_call_func_retlist as call_func_retlist;
     pub use up::reovim_upcall_opt_ret_call_func_retstr as call_func_retstr;
-    pub use up::reovim_upcall_opt_ret_cmdline_clipboard_provider as cmdline_clipboard_provider;
     pub use up::reovim_upcall_opt_ret_cmdline_color_error as cmdline_color_error;
-    pub use up::reovim_upcall_opt_ret_cmdline_error_beep as cmdline_error_beep;
-    pub use up::reovim_upcall_opt_ret_cmdline_external_ui as cmdline_external_ui;
-    pub use up::reovim_upcall_opt_ret_cmdline_ui_position as cmdline_ui_position;
-    pub use up::reovim_upcall_opt_ret_completion_beep as completion_beep;
-    pub use up::reovim_upcall_opt_ret_completion_external_wildmenu as completion_external_wildmenu;
     pub use up::reovim_upcall_opt_ret_completion_lua_names as completion_lua_names;
     pub use up::reovim_upcall_opt_ret_completion_no_match as completion_no_match;
     pub use up::reovim_upcall_opt_ret_completion_type_error as completion_type_error;
-    pub use up::reovim_upcall_opt_ret_expand_argopt as expand_argopt;
-    pub use up::reovim_upcall_opt_ret_expand_env_save_opt as expand_env_save_opt;
     pub use up::reovim_upcall_opt_ret_expand_environment as expand_environment;
     pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
         // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
@@ -381,8 +373,6 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
     pub use up::reovim_upcall_opt_ret_init_window_config as init_window_config;
     pub use up::reovim_upcall_opt_ret_last_set_msg as last_set_msg;
-    pub use up::reovim_upcall_opt_ret_match_user as match_user;
-    pub use up::reovim_upcall_opt_ret_pum_display as pum_display;
     pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated string pointer.
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
@@ -399,8 +389,6 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
     pub use crate::xmalloc_u8 as xmalloc;
-    pub use up::reovim_upcall_opt_ret_sb_text_start_cmdline as sb_text_start_cmdline;
-    pub use up::reovim_upcall_opt_ret_set_context_for_expression as set_context_for_expression;
     pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
         text
     }

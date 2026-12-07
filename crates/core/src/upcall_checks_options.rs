@@ -5,7 +5,6 @@ use reovim_options::upcall_exports as defs;
 use reovim_state::options_facade::*;
 use reovim_state::script::api_object::{ApiError, ApiObject};
 use reovim_state::upcalls_options as decls;
-use reovim_state::value::abi_types::PopupItem;
 
 macro_rules! check_upcall_opt {
     ($name:ident, ($($arg:ty),* $(,)?) $(-> $ret:ty)?) => {
@@ -143,21 +142,13 @@ check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_call_func_retlist, (*const u8, i32, *mut crate::value::Value) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_ret_call_func_retstr, (*const u8, i32, *mut crate::value::Value) -> *mut c_void);
-check_upcall_opt!(reovim_upcall_opt_ret_cmdline_clipboard_provider, () -> bool);
 check_upcall_opt!(
     reovim_upcall_opt_ret_cmdline_color_error,
     (i32, i32, i64, i64, i64, i32, *const u8)
 );
-check_upcall_opt!(reovim_upcall_opt_ret_cmdline_error_beep, ());
-check_upcall_opt!(reovim_upcall_opt_ret_cmdline_external_ui, () -> bool);
-check_upcall_opt!(reovim_upcall_opt_ret_cmdline_ui_position, (i32, i32));
-check_upcall_opt!(reovim_upcall_opt_ret_completion_beep, ());
-check_upcall_opt!(reovim_upcall_opt_ret_completion_external_wildmenu, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (i32, *const u8, *mut ApiError) -> ApiObject);
 check_upcall_opt!(reovim_upcall_opt_ret_completion_no_match, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_ret_completion_type_error, (*const u8));
-check_upcall_opt!(reovim_upcall_opt_ret_expand_argopt, (*mut u8, *mut c_void, *mut crate::value::abi_types::Match, *mut *mut *mut u8, *mut i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_expand_env_save_opt, (*mut u8, bool) -> *mut u8);
 check_upcall_opt!(
     reovim_upcall_opt_ret_expand_environment,
     (*const u8, *mut u8, usize, bool, bool, *const u8)
@@ -165,16 +156,6 @@ check_upcall_opt!(
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (*mut c_void, i32) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_ret_init_window_config, (*mut c_void));
 check_upcall_opt!(reovim_upcall_opt_ret_last_set_msg, (OptionContext));
-check_upcall_opt!(reovim_upcall_opt_ret_match_user, (*mut u8) -> i32);
-check_upcall_opt!(
-    reovim_upcall_opt_ret_pum_display,
-    (*mut PopupItem, i32, i32, bool, i32)
-);
-check_upcall_opt!(reovim_upcall_opt_ret_sb_text_start_cmdline, ());
-check_upcall_opt!(
-    reovim_upcall_opt_ret_set_context_for_expression,
-    (*mut c_void, *const u8, i32)
-);
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
 check_upcall_opt!(reovim_upcall_opt_p_vfile_ptr, () -> *mut *mut u8);
