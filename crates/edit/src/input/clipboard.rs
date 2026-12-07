@@ -7,8 +7,8 @@ use crate::{
     decoration::ApiString,
     value::{self, List, Value},
 };
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use core::{ffi::CStr, ptr};
-use reovim_base::SyncCell;
 // passb-adapter:eval_call_provider
 #[inline]
 unsafe fn eval_call_provider(
@@ -19,10 +19,10 @@ unsafe fn eval_call_provider(
 ) -> Value {
     unsafe { dn_eval_call_provider(name as _, method as _, args as _, discard as _) as _ }
 }
-static BATCH_CHANGE_COUNT: SyncCell<i32> = SyncCell::new(0);
-static CLIPBOARD_DELAY_UPDATE: SyncCell<bool> = SyncCell::new(false);
-static CLIPBOARD_NEEDS_UPDATE: SyncCell<bool> = SyncCell::new(false);
-static CLIPBOARD_DIDWARN: SyncCell<bool> = SyncCell::new(false);
+static BATCH_CHANGE_COUNT: AtomicI32 = AtomicI32::new(0);
+static CLIPBOARD_DELAY_UPDATE: AtomicBool = AtomicBool::new(false);
+static CLIPBOARD_NEEDS_UPDATE: AtomicBool = AtomicBool::new(false);
+static CLIPBOARD_DIDWARN: AtomicBool = AtomicBool::new(false);
 
 const UNNAMED: u32 = 1;
 const UNNAMED_PLUS: u32 = 2;
@@ -91,11 +91,11 @@ pub unsafe fn reovim_clipboard_adjust(
             return ptr::null_mut();
         }
         if !dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) {
-            if *BATCH_CHANGE_COUNT.get() <= 1
+            if BATCH_CHANGE_COUNT.load(Ordering::Relaxed) <= 1
                 && !quiet
-                && (!*CLIPBOARD_DIDWARN.get() || (explicit && redirecting() == 0))
+                && (!CLIPBOARD_DIDWARN.load(Ordering::Relaxed) || (explicit && redirecting() == 0))
             {
-                *CLIPBOARD_DIDWARN.get() = true;
+                CLIPBOARD_DIDWARN.store(true, Ordering::Relaxed);
                 clipboard_message(0);
             }
             return ptr::null_mut();
@@ -104,15 +104,15 @@ pub unsafe fn reovim_clipboard_adjust(
             let star = *name == 42;
             let target = register::reovim_get_y_register(if star { 37 } else { 38 });
             if writing && cb_flags() & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
-                *CLIPBOARD_NEEDS_UPDATE.get() = false;
+                CLIPBOARD_NEEDS_UPDATE.store(false, Ordering::Relaxed);
             }
             return target;
         }
-        if writing && *CLIPBOARD_DELAY_UPDATE.get() {
-            *CLIPBOARD_NEEDS_UPDATE.get() = true;
+        if writing && CLIPBOARD_DELAY_UPDATE.load(Ordering::Relaxed) {
+            CLIPBOARD_NEEDS_UPDATE.store(true, Ordering::Relaxed);
             return ptr::null_mut();
         }
-        if !writing && *CLIPBOARD_NEEDS_UPDATE.get() {
+        if !writing && CLIPBOARD_NEEDS_UPDATE.load(Ordering::Relaxed) {
             return ptr::null_mut();
         }
         if cb_flags() & UNNAMED_PLUS != 0 {
@@ -281,54 +281,43 @@ pub unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister) {
         clipboard_provider(true, args);
     }
 }
-/// # Safety
-/// Shared batch globals are writable; nested batches defer provider writes.
-pub unsafe fn reovim_clipboard_start() {
-    unsafe {
-        *BATCH_CHANGE_COUNT.get() += 1;
-        if *BATCH_CHANGE_COUNT.get() <= 1 {
-            *CLIPBOARD_DELAY_UPDATE.get() = true;
-        }
+/// Nested batches defer provider writes until the outermost batch ends.
+pub fn reovim_clipboard_start() {
+    let count = BATCH_CHANGE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    if count <= 1 {
+        CLIPBOARD_DELAY_UPDATE.store(true, Ordering::Relaxed);
     }
 }
 /// # Safety
 /// Globals preserve Native nesting; needs_update is cleared before provider reentry.
 pub unsafe fn reovim_clipboard_end() {
-    unsafe {
-        *BATCH_CHANGE_COUNT.get() -= 1;
-        if *BATCH_CHANGE_COUNT.get() > 0 {
-            return;
-        }
-        *CLIPBOARD_DELAY_UPDATE.get() = false;
-        if *CLIPBOARD_NEEDS_UPDATE.get() {
-            *CLIPBOARD_NEEDS_UPDATE.get() = false;
-            reovim_clipboard_set(0, register::reovim_get_y_previous());
-        }
+    let count = BATCH_CHANGE_COUNT.fetch_sub(1, Ordering::Relaxed) - 1;
+    if count > 0 {
+        return;
+    }
+    CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
+    if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
+        // SAFETY: Caller guarantees main-thread clipboard provider and register invariants.
+        unsafe { reovim_clipboard_set(0, register::reovim_get_y_previous()) };
     }
 }
 /// # Safety
 /// Temporarily resets batch state and may call a reentrant clipboard provider.
 pub unsafe fn reovim_clipboard_save() -> i32 {
-    unsafe {
-        let saved = *BATCH_CHANGE_COUNT.get();
-        *BATCH_CHANGE_COUNT.get() = 0;
-        *CLIPBOARD_DELAY_UPDATE.get() = false;
-        if *CLIPBOARD_NEEDS_UPDATE.get() {
-            *CLIPBOARD_NEEDS_UPDATE.get() = false;
-            reovim_clipboard_set(0, register::reovim_get_y_previous());
-        }
-        saved
+    let saved = BATCH_CHANGE_COUNT.swap(0, Ordering::Relaxed);
+    CLIPBOARD_DELAY_UPDATE.store(false, Ordering::Relaxed);
+    if CLIPBOARD_NEEDS_UPDATE.swap(false, Ordering::Relaxed) {
+        // SAFETY: Caller guarantees main-thread clipboard provider and register invariants.
+        unsafe { reovim_clipboard_set(0, register::reovim_get_y_previous()) };
     }
+    saved
 }
-/// # Safety
-/// Native callers restore only outside a batch.
-pub unsafe fn reovim_clipboard_restore(saved: i32) {
-    unsafe {
-        assert!(*BATCH_CHANGE_COUNT.get() == 0);
-        *BATCH_CHANGE_COUNT.get() = saved;
-        if *BATCH_CHANGE_COUNT.get() > 0 {
-            *CLIPBOARD_DELAY_UPDATE.get() = true;
-        }
+/// Restores batch count outside a batch.
+pub fn reovim_clipboard_restore(saved: i32) {
+    assert_eq!(BATCH_CHANGE_COUNT.load(Ordering::Relaxed), 0);
+    BATCH_CHANGE_COUNT.store(saved, Ordering::Relaxed);
+    if saved > 0 {
+        CLIPBOARD_DELAY_UPDATE.store(true, Ordering::Relaxed);
     }
 }
 
