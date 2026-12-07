@@ -3610,9 +3610,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
                 *BufferRef::from_raw_unchecked(buffer).field(buf::HIDDEN) = crate::options::host::empty();
                 *BufferRef::from_raw_unchecked(buffer).field(buf::TYPE) = crate::options::host::empty();
             }
-            let mut op_count = 0;
-            let operations = crate::options::retired::reovim_buffer_option_operations(&mut op_count);
-            for operation in core::slice::from_raw_parts(operations, op_count) {
+            for operation in crate::options::retired::buffer_option_operations() {
                 let destination = field::<u8>(buffer, operation.offset);
                 match operation.kind {
                     0 => ptr::copy_nonoverlapping(operation.source.cast::<u8>(), destination, operation.size),

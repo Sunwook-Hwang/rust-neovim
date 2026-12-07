@@ -253,13 +253,8 @@ const fn op(
     }
 }
 
-/// # Safety
-/// `length` is writable.
-pub unsafe extern "C" fn c_reovim_buffer_option_operations(
-    length: *mut usize,
-) -> *const BufferOptionOperation {
-    unsafe { *length = OPERATIONS.len() };
-    OPERATIONS.as_ptr()
+pub(crate) fn buffer_option_operations() -> &'static [BufferOptionOperation] {
+    &OPERATIONS
 }
 
 /// # Safety

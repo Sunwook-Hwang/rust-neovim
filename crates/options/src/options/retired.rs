@@ -236,8 +236,8 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_ta
 retired_shim!(match_user(a0: *mut u8) -> i32 => crate::environment::users::entry_match_user(a0.cast_const().cast()));
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
+pub(crate) use crate::options::option_retired::buffer_option_operations;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
-pub(crate) use crate::options::option_retired::c_reovim_buffer_option_operations as reovim_buffer_option_operations;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_indices as reovim_dependent_option_indices;
 pub use crate::options::option_retired::c_reovim_option_completion_state as reovim_option_completion_state;
