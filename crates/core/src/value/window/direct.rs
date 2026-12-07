@@ -1579,19 +1579,12 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn sort_buffer_completions(matches: *mut c_void, count: usize) {
-        if count <= 1 || matches.is_null() {
-            return;
-        }
-        #[repr(C)]
-        struct Entry {
-            buffer: *mut c_void,
-            name: *mut u8,
-        }
-        // SAFETY: Caller provides a valid slice of `count` `Entry` values with live `buf_T*`.
-        let slice = unsafe { core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count) };
-        let off = crate::value::window::BUFFER_LAST_USED;
-        sort_descending_by_key(slice, |e| unsafe { load::<i64>(e.buffer, off) });
+    pub(crate) fn sort_buffer_completions(
+        matches: &mut [(reovim_base::typed_refs::LiveBuffer<'_>, *mut u8)],
+    ) {
+        sort_descending_by_key(matches, |&(buf, _)| {
+            buf.read(reovim_base::typed_refs::buf::LAST_USED)
+        });
     }
     #[inline]
     pub(crate) unsafe fn copy_file_xattr(name: *mut u8, backup: *mut u8) {

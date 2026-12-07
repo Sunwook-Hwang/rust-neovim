@@ -3992,11 +3992,6 @@ unsafe fn do_buffer_ext(action: i32,
 export!(reovim_do_buffer_ext,do_buffer_ext,(action:i32,start:i32,direction:i32,count:i32,flags:i32)->i32);
 
 #[repr(C)]
-struct BufferCompletion {
-    buffer: *mut c_void,
-    name: *mut u8,
-}
-#[repr(C)]
 struct FuzzyBufferCompletion {
     index: i32,
     name: *mut u8,
@@ -4034,7 +4029,7 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
             };
             *field::<*mut c_void>(regex, super::MATCH_PROGRAM) = super::host::regex_compile(converted);
         }
-        let mut completions = ptr::null_mut::<BufferCompletion>();
+        let mut completions: Option<Vec<(reovim_base::typed_refs::LiveBuffer<'_>, *mut u8)>> = None;
         let mut fuzzy_completions = ptr::null_mut::<FuzzyBufferCompletion>();
         let mut count = 0;
         for round in 1..=2 {
@@ -4090,11 +4085,11 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                     copy
                 };
                 if !fuzzy {
-                    if !completions.is_null() {
-                        completions.add(count as usize).write(BufferCompletion {
-                            buffer,
-                            name: copied,
-                        });
+                    if let Some(ref mut list) = completions {
+                        if let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+                        {
+                            list.push((live_buf, copied));
+                        }
                     } else {
                         *(*files).add(count as usize) = copied;
                     }
@@ -4118,10 +4113,7 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                     *files = crate::allocation::xmalloc(count as usize * core::mem::size_of::<*mut u8>())
                         .cast();
                     if options & super::COMPLETION_LAST_USED != 0 {
-                        completions = crate::allocation::xmalloc(
-                            count as usize * core::mem::size_of::<BufferCompletion>(),
-                        )
-                        .cast();
+                        completions = Some(Vec::with_capacity(count as usize));
                     }
                 } else {
                     fuzzy_completions = crate::allocation::xmalloc(
@@ -4136,21 +4128,20 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
             if owned_pattern {
                 crate::allocation::xfree(converted.cast());
             }
-            if !completions.is_null() {
-                if count > 1 {
-                    super::host::sort_buffer_completions(completions.cast(), count as usize);
+            if let Some(mut list) = completions {
+                if list.len() > 1 {
+                    super::host::sort_buffer_completions(&mut list);
                 }
-                if (*completions).buffer == *super::host::current_buf() {
-                    for index in 1..count as usize {
-                        *(*files).add(index - 1) = (*completions.add(index)).name;
+                if !list.is_empty() && list[0].0.as_ptr() == *super::host::current_buf() {
+                    for (index, &(_, name)) in list.iter().enumerate().skip(1) {
+                        *(*files).add(index - 1) = name;
                     }
-                    *(*files).add(count as usize - 1) = (*completions).name;
+                    *(*files).add(list.len() - 1) = list[0].1;
                 } else {
-                    for index in 0..count as usize {
-                        *(*files).add(index) = (*completions.add(index)).name;
+                    for (index, &(_, name)) in list.iter().enumerate() {
+                        *(*files).add(index) = name;
                     }
                 }
-                crate::allocation::xfree(completions.cast());
             }
         } else {
             super::host::completion_fuzzy_strings(fuzzy_completions.cast(), files, count);
@@ -4164,24 +4155,20 @@ export!(reovim_ExpandBufnames,ExpandBufnames,(pattern:*mut u8,count_out:*mut i32
 /// Retired `tests/window_layout.c`: `bufmatch_T` of `buffer.c` and `fuzmatch_str_T`.
 #[cfg(test)]
 mod buffer_layout_tests {
-    use super::{BufferCompletion, FuzzyBufferCompletion};
+    use super::FuzzyBufferCompletion;
     use core::mem::{align_of, offset_of, size_of};
 
     #[test]
     fn native_completion_layouts() {
         assert_eq!(
             [
-                size_of::<BufferCompletion>(),
-                align_of::<BufferCompletion>(),
-                offset_of!(BufferCompletion, buffer),
-                offset_of!(BufferCompletion, name),
                 size_of::<FuzzyBufferCompletion>(),
                 align_of::<FuzzyBufferCompletion>(),
                 offset_of!(FuzzyBufferCompletion, index),
                 offset_of!(FuzzyBufferCompletion, name),
                 offset_of!(FuzzyBufferCompletion, score)
             ],
-            [16, 8, 0, 8, 24, 8, 0, 8, 16]
+            [24, 8, 0, 8, 16]
         );
     }
 
