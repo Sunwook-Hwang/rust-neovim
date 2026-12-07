@@ -103,7 +103,7 @@ unsafe fn character_class(state: i32, c: i32) -> bool {
 unsafe fn interrupted() -> bool {
     unsafe {
         reg_breakcheck();
-        if *got_int() {
+        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             return true;
         }
         if !(*time_limit()).is_null() {
@@ -223,7 +223,9 @@ pub(super) unsafe fn nfa_regmatch(
 ) -> i32 {
     unsafe {
         reg_breakcheck();
-        if *got_int() || nfa_did_time_out() != 0 {
+        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+            || nfa_did_time_out() != 0
+        {
             return 0;
         }
         *matched() = 0;

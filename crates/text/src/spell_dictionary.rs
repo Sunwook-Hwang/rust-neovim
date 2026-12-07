@@ -9,11 +9,8 @@ use crate::{
         reovim_upcall_l2s_ml_open as storage_open,
         reovim_upcall_l2s_storage_close as storage_close,
         reovim_upcall_l2s_storage_open_file as storage_open_file,
-        reovim_upcall_l3_firstbuf_ptr as firstbuf_ptr,
-        reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
         reovim_upcall_l3_log_open_memline_err as log_open_memline_err,
-        reovim_upcall_l3_os_remove as os_remove, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
-        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
+        reovim_upcall_l3_os_remove as os_remove,
         reovim_upcall_l3_regex_exec_program as regex_exec_program,
         reovim_upcall_l3_regex_free_program as regex_free_program,
     },
@@ -57,7 +54,8 @@ unsafe fn character_length(p: *const u8) -> (i32, usize) {
             usize::MAX,
             decoded,
             utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
         );
         (decoded.1, length)
     }
@@ -583,7 +581,8 @@ unsafe fn delete_wordlist() {
 }
 unsafe fn free_all() {
     unsafe {
-        let mut b = *firstbuf_ptr();
+        let mut b =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(22).cast::<*mut core::ffi::c_void>();
         while !b.is_null() {
             garray::ga_clear(field(b, OFF_BUF_LANGP));
             b = *field(b, OFF_B_NEXT);
@@ -602,7 +601,8 @@ unsafe fn reload() {
     unsafe {
         characters::reovim_spell_table_init();
         free_all();
-        let mut w = *firstwin_ptr();
+        let mut w =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>();
         while !w.is_null() {
             let s = characters::syntax(w);
             if **field::<*const u8>(s, OFF_B_P_SPL) != 0 && *field::<i32>(w, OFF_W_P_SPELL) != 0 {

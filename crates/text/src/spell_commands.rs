@@ -9,7 +9,6 @@ use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_free_wild as free_wild,
-    reovim_upcall_l3_p_msm_ptr as p_msm_ptr,
     reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
@@ -158,7 +157,10 @@ pub unsafe fn ex_mkspell(eap: *mut c_void) {
 pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
     // SAFETY: reads process-lifetime `'mkspellmem'` option string and updates spell compression limits.
     unsafe {
-        let input = core::ffi::CStr::from_ptr((*p_msm_ptr()).cast()).to_bytes();
+        let input = core::ffi::CStr::from_ptr(
+            (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(28).cast::<*mut u8>()).cast(),
+        )
+        .to_bytes();
         let Some(limits) = parse_mkspellmem(input) else {
             return FAIL;
         };

@@ -122,7 +122,9 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         if !header.is_null() {
             format_time(text.as_mut_ptr(), text.len(), (*header).time);
         }
-        for win in WindowIter::from_raw(*retired::firstwin_ptr()) {
+        for win in
+            WindowIter::from_raw(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast())
+        {
             if win.read(win::BUFFER) == current() && win.read(win::CONCEAL) > 0 {
                 crate::upcalls::reovim_upcall_l6s_redraw_later(win.as_ptr(), UPDATE_INVALID);
             }

@@ -2,9 +2,8 @@
 use crate::upcalls::{
     reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_mb_islower as mb_islower, reovim_upcall_l3_mb_isupper as mb_isupper,
-    reovim_upcall_l3_mb_toupper as mb_toupper, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
-    reovim_upcall_l3_p_enc_ptr as p_enc_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-    reovim_upcall_l3_text_fname as text_fname, reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l3_mb_toupper as mb_toupper, reovim_upcall_l3_text_fname as text_fname,
+    reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
@@ -60,7 +59,8 @@ pub unsafe fn advance(p: *const u8) -> *const u8 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
         ) as usize)
     }
 }
@@ -135,7 +135,8 @@ unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
                 usize::MAX,
                 decoded,
                 utf8proc_grapheme_break_stateful,
-                *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                    && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
             )
         };
         let mut next = p;
@@ -279,7 +280,7 @@ unsafe fn cat_line(buf: *mut u8, line: *mut u8, max: i32) {
 pub unsafe fn encoding() -> *mut u8 {
     // SAFETY: `p_enc_ptr` yields the live NUL-terminated encoding option string.
     unsafe {
-        let p = *p_enc_ptr();
+        let p = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>();
         if text::length(p) < 60 && core::ffi::CStr::from_ptr(p.cast()).to_bytes() != b"iso-8859-15"
         {
             p

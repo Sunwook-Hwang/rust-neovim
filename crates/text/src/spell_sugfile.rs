@@ -16,8 +16,7 @@ use crate::spell_wordtree::{
 use crate::spell_write::{self as write, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
     reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
-    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
-    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
@@ -73,7 +72,7 @@ unsafe fn fill_tree(spin: *mut c_void, slang: *mut Slang) -> i32 {
         }
         curi[0] = 1;
         let mut depth = 0isize;
-        while depth >= 0 && !*got_int_ptr() {
+        while depth >= 0 && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             let d = depth as usize;
             if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
                 // Done all bytes at this node, go up one level.

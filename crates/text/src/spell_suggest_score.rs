@@ -5,9 +5,6 @@ use crate::spell_dictionary as dictionary;
 use crate::spell_models::Slang;
 use crate::spell_suggest_list::Suggest;
 use crate::spell_suggest_walk::TryState;
-use crate::upcalls::{
-    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-};
 use core::ffi::{CStr, c_void};
 use reovim_base::{
     grapheme::{self, utf8proc_grapheme_break_stateful},
@@ -58,7 +55,8 @@ pub unsafe fn char_len(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
         )
     }
 }

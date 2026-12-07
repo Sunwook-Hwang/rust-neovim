@@ -16,9 +16,9 @@ use crate::{
         reovim_upcall_l2s_ml_get_buf_len as ml_get_length,
         reovim_upcall_l2s_ml_replace_current as ml_replace_current,
         reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-        reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_out_do_search as do_search,
+        reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
-        reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
+        reovim_upcall_l3_out_msg_putchar as msg_putchar,
         reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
         reovim_upcall_l4e_sub_message as sub_message,
@@ -232,7 +232,9 @@ unsafe fn prefixes(
         if !bytes.is_null() {
             let mut depth: i32 = 0;
             current[0] = 1;
-            while depth >= 0 && !*got_int_ptr() {
+            while depth >= 0
+                && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+            {
                 let d = depth as usize;
                 let mut node = indices[d];
                 let length = i32::from(*bytes.add(node as usize));
@@ -397,7 +399,10 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
                 let mut depth: i32 = 0;
                 indices[0] = 0;
                 current[0] = 1;
-                while depth >= 0 && !*got_int_ptr() && (pattern.is_null() || !compl_interrupted()) {
+                while depth >= 0
+                    && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+                    && (pattern.is_null() || !compl_interrupted())
+                {
                     let d = depth as usize;
                     if current[d] > i32::from(*bytes.add(indices[d] as usize)) {
                         depth -= 1;
@@ -472,7 +477,9 @@ unsafe fn info() {
         msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         msg_start();
         let mut i = 0;
-        while i < (*languages()).len && !*got_int_ptr() {
+        while i < (*languages()).len
+            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+        {
             let lp = entry(i);
             msg_puts(c"file: ".as_ptr().cast());
             msg_puts((*(*lp).lp_slang).sl_fname);
@@ -516,7 +523,7 @@ unsafe fn replace() {
     // SAFETY: Caller invokes `:spellrepall` on a live editor buffer and window.
     unsafe {
         let saved = *cursor();
-        let wrap = *p_ws_ptr() != 0;
+        let wrap = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>() != 0;
         let mut previous = 0;
         let from = *repl_from.get();
         let to = *repl_to.get();
@@ -534,12 +541,15 @@ unsafe fn replace() {
             &[c"\\V\\<".as_ptr().cast(), from, c"\\>".as_ptr().cast()],
         );
         let length = text::length(pattern);
-        *p_ws_ptr() = 0;
+        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>() = 0;
         reovim_base::editor_globals::set_sub_nsubs(0);
         reovim_base::editor_globals::set_sub_nlines(0);
         (*cursor()).line = 0;
         loop {
-            if *got_int_ptr() || do_search(pattern, length) == 0 || !undo_save_cursor() {
+            if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+                || do_search(pattern, length) == 0
+                || !undo_save_cursor()
+            {
                 break;
             }
             let old = ml_get_buf(buffer(), (*cursor()).line);
@@ -577,7 +587,7 @@ unsafe fn replace() {
             }
             (*cursor()).col += tolen as i32;
         }
-        *p_ws_ptr() = i32::from(wrap);
+        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>() = i32::from(wrap);
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast());
         if reovim_base::editor_globals::sub_nsubs() == 0 {

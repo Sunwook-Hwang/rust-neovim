@@ -14,7 +14,7 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
     reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_curbuf_ptr,
-    reovim_upcall_l3_enc_canonize as reovim_enc_canonize, reovim_upcall_l3_got_int_ptr,
+    reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
     reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat,
     reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force,
@@ -957,7 +957,7 @@ impl<'a> Stream<'a> {
                         break 'retry;
                     }
                 }
-                while !self.state.error && !*reovim_upcall_l3_got_int_ptr() {
+                while !self.state.error && !*reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                     match self.refill(can_retry) {
                         Action::Stop => break 'retry,
                         Action::Retry => {

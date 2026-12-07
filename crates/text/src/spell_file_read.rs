@@ -6,9 +6,7 @@ use crate::{
     spell_models::{FromTo, SalItem, Slang},
     upcalls::{
         reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l2_undo_global_ptr,
-        reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
-        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-        reovim_upcall_l3_verbose_enter as verbose_enter,
+        reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_verbose_enter as verbose_enter,
         reovim_upcall_l3_verbose_leave as verbose_leave,
         reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
         reovim_upcall_rt_estack_push as estack_push,
@@ -138,7 +136,8 @@ unsafe fn cluster(p: &mut *const u8) -> i32 {
         text_unicode::reovim_text_cluster_adv(
             p,
             utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
         )
     }
 }
@@ -149,7 +148,8 @@ unsafe fn count(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
         )
     }
 }

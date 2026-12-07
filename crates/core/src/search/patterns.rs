@@ -1071,7 +1071,13 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
                 .cast::<Position>()
         };
         let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
-        if *active && **crate::regex::selection() == b'e' && less(*visual, *cursor()) {
+        if *active
+            && **crate::startup::globals_retired::p_sel
+                .get()
+                .cast::<*mut u8>()
+                == b'e'
+            && less(*visual, *cursor())
+        {
             move_position(cursor(), false, false);
         }
         let skip = forward && *active && less(*cursor(), *visual);
@@ -1159,7 +1165,11 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
         }
         *active = true;
         reovim_base::editor_globals::set_visual_mode(118);
-        if **crate::regex::selection() == b'e' {
+        if **crate::startup::globals_retired::p_sel
+            .get()
+            .cast::<*mut u8>()
+            == b'e'
+        {
             if forward && !less(*cursor(), *visual) {
                 move_position(cursor(), true, false);
             } else if !forward && !less(*visual, *cursor()) {
@@ -1410,7 +1420,7 @@ unsafe fn index_key(buf: *mut c_void, changedtick: i64, ic: i32, magic: bool) ->
             ic,
             magic,
             compile_options: crate::regex::compile_options_key(),
-            maxmem: crate::upcall_exports_l3::reovim_upcall_l3_regex_maxmem(),
+            maxmem: *crate::upcall_exports_l2::reovim_upcall_l2_path_option_var(6).cast::<i64>(),
             cpo_c: cpo_has_c(),
         }
     }
@@ -1681,7 +1691,7 @@ unsafe fn update_search_stat(
             let mut indexable =
                 is_indexable_pattern(pat_bytes) && order((*cache).last) == (0, 0, 0);
             let mut collected: Vec<(Position, Position)> = Vec::new();
-            while !*crate::regex::got_int()
+            while !*crate::value::host::got_int()
                 && searchit_impl::<true>(
                     *retired::current_win(),
                     *retired::current_buf(),
@@ -1727,12 +1737,12 @@ unsafe fn update_search_stat(
                 }
             }
             crate::regex::entry_vim_regfree(reusable.prog);
-            if *crate::regex::got_int() {
+            if *crate::value::host::got_int() {
                 (*cache).stat.current = -1;
             }
             if indexable
                 && !collected.is_empty()
-                && !*crate::regex::got_int()
+                && !*crate::value::host::got_int()
                 && (*cache).stat.incomplete == 0
             {
                 // Key on the ignore-case value the count loop actually compiled with.
@@ -1781,7 +1791,7 @@ unsafe fn show_pat_in_path(
         } else if reovim_base::editor_globals::msg_silent() == 0 {
             goto_cmdline(true);
         }
-        if *crate::regex::got_int() {
+        if *crate::value::host::got_int() {
             return;
         }
         let mut len = crate::garray::string_len(text);
@@ -1799,7 +1809,7 @@ unsafe fn show_pat_in_path(
                 path_numbers(count, *line_number);
             }
             print_line(text);
-            if *crate::regex::got_int() || kind != 2 || len == 0 || *text.add(len - 1) != 92 {
+            if *crate::value::host::got_int() || kind != 2 || len == 0 || *text.add(len - 1) != 92 {
                 break;
             }
             if !file.is_null() {
@@ -2093,7 +2103,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         }
         let from_end = *cpo == b'c';
         let aborted = || {
-            *crate::regex::got_int()
+            *crate::value::host::got_int()
                 || reovim_base::editor_globals::called_emsg() > errors
                 || (!timed_out.is_null() && *timed_out != 0)
         };
@@ -2240,7 +2250,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 r_hi,
                                 dir,
                                 sp,
-                                crate::regex::got_int(),
+                                crate::value::host::got_int(),
                                 Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
                                 deadline,
                             ) {
@@ -2271,7 +2281,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 skipped_fast = skipped_fast.wrapping_add(1);
                                 if skipped_fast & 0xfff == 0 {
                                     crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-                                    if *crate::regex::got_int() {
+                                    if *crate::value::host::got_int() {
                                         break;
                                     }
                                 }
@@ -2500,7 +2510,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                         break;
                     }
                     line_breakcheck();
-                    if *crate::regex::got_int() {
+                    if *crate::value::host::got_int() {
                         break;
                     }
                     if options & 0x800 != 0
@@ -2549,7 +2559,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
         }
         if !found {
-            if *crate::regex::got_int() {
+            if *crate::value::host::got_int() {
                 search_error(1, *retired::pattern());
             } else if options & 0x0c == 0x0c {
                 search_error(
@@ -3149,7 +3159,7 @@ unsafe fn findmatchlimit(
                         }
                     }
                     pos.col = 0;
-                    while !*crate::regex::got_int() {
+                    while !*crate::value::host::got_int() {
                         if (hash_dir > 0 && pos.line == lines()) || (hash_dir <= 0 && pos.line == 1)
                         {
                             break;
@@ -3215,7 +3225,7 @@ unsafe fn findmatchlimit(
             if lisp && comment_col != i32::MAX && pos.col > comment_col {
                 lisp_comment = true;
             }
-            while !*crate::regex::got_int() {
+            while !*crate::value::host::got_int() {
                 if backward {
                     if lisp_comment && pos.col < comment_col {
                         break;

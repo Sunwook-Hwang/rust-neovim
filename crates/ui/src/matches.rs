@@ -123,7 +123,7 @@ unsafe fn length(p: *const u8) -> i32 {
             0,
             false,
             crate::regex::grapheme_break(),
-            *crate::regex::arabic_shape() != 0 && *crate::regex::terminal_bidi() == 0,
+            crate::value::mbyte::arabic_shaping(),
         )
     }
 }

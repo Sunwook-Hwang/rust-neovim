@@ -7,9 +7,7 @@ use crate::spell_suggest_list::{self as suggest_list, SugInfo};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP};
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-    reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_utf_head_off as utf_head_off,
     reovim_upcall_l4e_profile_passed_limit as profile_passed_limit,
     reovim_upcall_l4e_profile_setlimit as profile_setlimit,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
@@ -246,7 +244,7 @@ unsafe fn trie_walk(
         let ptr2char = utf8::reovim_utf_ptr2char;
         let utfc_ptr2len = |p: *const u8| suggest_score::char_len(p);
         let utf_ptr2len = utf8::reovim_utf_ptr2len;
-        let got_int_ptr = got_int_ptr();
+        let got_int_ptr = crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>();
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
         let iswordp = |p: *const u8| characters::reovim_spell_isword(p, *curwin_ptr());
         let iswordp_nmw = |p: *const u8| characters::reovim_spell_isword_nmw(p, *curwin_ptr());
@@ -256,7 +254,8 @@ unsafe fn trie_walk(
                 0,
                 false,
                 utf8proc_grapheme_break_stateful,
-                *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                    && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
             )
         };
         let iscomposing = |c: i32| utf_iscomposing(c);

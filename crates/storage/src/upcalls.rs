@@ -98,9 +98,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    pub fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
-    pub fn reovim_upcall_l3_got_int_ptr() -> *mut bool;
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
     pub fn reovim_upcall_l2_fileio_my_iconv_open(to: *const u8, from: *const u8) -> *mut c_void;
@@ -108,8 +106,6 @@ unsafe extern "C-unwind" {
         buf: *const c_void,
         eap: *const c_void,
     ) -> i32;
-    pub fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32;
-    pub fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32;
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
@@ -203,8 +199,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
     pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
     pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
@@ -384,5 +378,8 @@ unsafe extern "C-unwind" {
 /// Must be called on the main editor thread with initialized global options.
 pub unsafe fn arabic_shaping() -> bool {
     // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
-    unsafe { *reovim_upcall_l3_p_arshape_ptr() != 0 && *reovim_upcall_l3_p_tbidi_ptr() == 0 }
+    unsafe {
+        *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+            && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
+    }
 }

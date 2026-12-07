@@ -9,8 +9,6 @@ use crate::{
     },
     spell_models::Language,
     upcalls::{
-        reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
-        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_regex_exec_cap as regex_exec_cap,
         reovim_upcall_l3_utf_head_off as utf_head_off,
     },
@@ -351,7 +349,11 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                             length - (*m).mi_compoff,
                             true,
                             utf8proc_grapheme_break_stateful,
-                            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+                            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>()
+                                != 0
+                                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26)
+                                    .cast::<i32>()
+                                    == 0,
                         );
                         if count < (*p).sl_compminlen {
                             continue;

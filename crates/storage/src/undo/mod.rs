@@ -693,7 +693,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(b: *mut c_void) -> bo
 pub unsafe extern "C-unwind" fn reovim_undo_any_changed() -> bool {
     // SAFETY: Caller guarantees the global buffer list is live on the main editor thread.
     unsafe {
-        let mut b = BufferRef::from_raw(*retired::firstbuf_ptr());
+        let mut b =
+            BufferRef::from_raw(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(22).cast());
         while let Some(buf) = b {
             if reovim_undo_buffer_changed(buf.as_ptr()) {
                 return true;

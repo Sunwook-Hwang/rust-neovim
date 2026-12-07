@@ -22,7 +22,7 @@ pub(super) mod window {
     #[inline(always)]
     pub fn first_win() -> *mut *mut c_void {
         // SAFETY: the host upcall returns the address of the process-lifetime firstwin global; no dereference happens here.
-        unsafe { super::retired::firstwin_ptr() }
+        unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast() }
     }
     #[inline(always)]
     pub fn visual_active() -> *mut bool {

@@ -378,21 +378,24 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_expand_env_save_opt(
 }
 
 /// Runs shell command and captures output for `reovim-storage::paths::wildcard`.
-/// Returns pointer to the `var` field of a path option (`0=fic, 1=wig, 2=su, 3=path, 4=cdpath`).
+/// Returns pointer to the `var` field of an option
+/// (`0=fic, 1=wig, 2=su, 3=path, 4=cdpath, 5=regexpengine, 6=maxmempattern`).
 #[unsafe(export_name = "reovim_upcall_l2_path_option_var")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void {
     use crate::options::ids::{
         K_OPT_CDPATH, K_OPT_FILEIGNORECASE, K_OPT_PATH, K_OPT_SUFFIXES, K_OPT_WILDIGNORE,
     };
-    let opt_idx = match which {
-        0 => K_OPT_FILEIGNORECASE,
-        1 => K_OPT_WILDIGNORE,
-        2 => K_OPT_SUFFIXES,
-        3 => K_OPT_PATH,
-        _ => K_OPT_CDPATH,
-    };
-    // SAFETY: `opt_idx` is a verified option constant.
+    // SAFETY: `opt_idx` is a verified option constant or valid option name.
     unsafe {
+        let opt_idx = match which {
+            0 => K_OPT_FILEIGNORECASE,
+            1 => K_OPT_WILDIGNORE,
+            2 => K_OPT_SUFFIXES,
+            3 => K_OPT_PATH,
+            4 => K_OPT_CDPATH,
+            5 => crate::options::lookup::reovim_find_option(c"regexpengine".as_ptr().cast()),
+            _ => crate::options::lookup::reovim_find_option(c"maxmempattern".as_ptr().cast()),
+        };
         let opt = crate::options::retired::get_option(opt_idx);
         *opt.cast::<u8>()
             .add(crate::options::OPTION_VAR)

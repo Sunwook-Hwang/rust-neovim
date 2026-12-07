@@ -43,16 +43,8 @@ macro_rules! global_ptr {
 }
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
-global_ptr!(cell firstbuf_ptr, firstbuf, *mut c_void);
-global_ptr!(cell firstwin_ptr, firstwin, *mut c_void);
 global_ptr!(cell p_enc_ptr, p_enc, *mut u8);
-global_ptr!(cell p_arshape_ptr, p_arshape, i32);
-global_ptr!(cell p_tbidi_ptr, p_tbidi, i32);
-global_ptr!(cell p_ws_ptr, p_ws, i32);
 global_ptr!(cell p_verbose_ptr, p_verbose, i64);
-global_ptr!(cell p_msm_ptr, p_msm, *mut u8);
-global_ptr!(cell p_sps_ptr, p_sps, *mut u8);
-global_ptr!(cell got_int_ptr, got_int, bool);
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,

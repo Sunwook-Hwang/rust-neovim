@@ -11,8 +11,7 @@ use crate::{
         reovim_upcall_l3_decor_spell_col as decor_spell_col,
         reovim_upcall_l3_decor_state_pop as decor_state_pop,
         reovim_upcall_l3_decor_state_push as decor_state_push,
-        reovim_upcall_l3_got_int_ptr as got_int_ptr,
-        reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
+        reovim_upcall_l3_nav_wrap_warn as nav_wrap_warn,
         reovim_upcall_l3_regex_exec_end as regex_exec_end,
         reovim_upcall_l3_syn_can_spell as syn_can_spell,
         reovim_upcall_l3_utf_head_off as utf_head_off,
@@ -153,7 +152,7 @@ unsafe fn move_to(
         let saved = decor_state_push();
         let result = 'search: {
             loop {
-                if *got_int_ptr() {
+                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                     break;
                 }
                 let mut input = line(w, n);
@@ -262,7 +261,9 @@ unsafe fn move_to(
                 if dir == -1 {
                     if n > 1 {
                         n -= 1;
-                    } else if *p_ws_ptr() == 0 {
+                    } else if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>()
+                        == 0
+                    {
                         break;
                     } else {
                         n = lines(w);
@@ -273,7 +274,9 @@ unsafe fn move_to(
                 } else {
                     if n < lines(w) {
                         n += 1;
-                    } else if *p_ws_ptr() == 0 {
+                    } else if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>()
+                        == 0
+                    {
                         break;
                     } else {
                         n = 1;

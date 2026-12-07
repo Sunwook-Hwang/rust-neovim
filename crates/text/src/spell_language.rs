@@ -12,7 +12,7 @@ use crate::{
         reovim_upcall_l2s_set_bufref as bufref_init,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
         reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_expand_env as expand_env,
-        reovim_upcall_l3_firstwin_ptr as firstwin_ptr, reovim_upcall_l3_fnamecmp as fnamecmp,
+        reovim_upcall_l3_fnamecmp as fnamecmp,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
@@ -527,9 +527,10 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
     }
 }
 unsafe fn option() -> *const u8 {
-    // SAFETY: walks global window list starting at `*firstwin_ptr()`.
+    // SAFETY: walks global window list starting at `*crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>()`.
     unsafe {
-        let mut w = *firstwin_ptr();
+        let mut w =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>();
         while !w.is_null() {
             if *field::<*mut c_void>(w, OFF_W_BUFFER) == current_buffer()
                 && *field::<i32>(w, OFF_W_P_SPELL) != 0

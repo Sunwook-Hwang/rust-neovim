@@ -613,6 +613,18 @@ mod l2_upcall_exports {
             16 => (g::p_ffs.get()).cast(),
             17 => (g::starting.get()).cast(),
             18 => (g::p_ic.get()).cast(),
+            19 => (g::curwin.get()).cast(),
+            20 => (g::got_int.get()).cast(),
+            21 => (g::curbuf.get()).cast(),
+            22 => (g::firstbuf.get()).cast(),
+            23 => (g::firstwin.get()).cast(),
+            24 => (g::p_enc.get()).cast(),
+            25 => (g::p_arshape.get()).cast(),
+            26 => (g::p_tbidi.get()).cast(),
+            27 => (g::p_sps.get()).cast(),
+            28 => (g::p_msm.get()).cast(),
+            29 => (g::p_sel.get()).cast(),
+            30 => (g::p_ws.get()).cast(),
             _ => (g::VIsual.get()).cast(),
         }
     }

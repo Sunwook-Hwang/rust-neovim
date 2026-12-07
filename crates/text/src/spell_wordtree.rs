@@ -3,7 +3,6 @@
 use crate::spell_characters::{reovim_spell_caps, reovim_spell_casefold};
 use crate::upcalls::{
     reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-    reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
@@ -166,7 +165,8 @@ unsafe fn compress_node(
         let mut compressed = 0;
         let mut np = node;
         let removed = &raw const hash_removed;
-        while !np.is_null() && !*got_int_ptr() {
+        while !np.is_null() && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+        {
             len += 1;
             let child = (*np).child;
             if !child.is_null() {

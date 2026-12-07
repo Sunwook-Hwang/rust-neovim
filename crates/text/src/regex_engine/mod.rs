@@ -4,13 +4,11 @@ pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
-    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2_undo_global_ptr,
-    reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
+    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2_path_option_var,
+    reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
-    reovim_upcall_l3_regex_maxmem as regex_maxmem,
-    reovim_upcall_l3_regex_option_engine_ptr as regex_option_engine_ptr,
     reovim_upcall_l3_regex_tv_list_alloc as regex_tv_list_alloc,
     reovim_upcall_l3_regex_tv_list_append_string as regex_tv_list_append_string,
     reovim_upcall_l3_sugcmd_msg_puts as msg_puts, reovim_upcall_l3_utf_head_off as utf_head_off,
@@ -715,10 +713,6 @@ pub(crate) fn maxmem() -> *const i64 {
 }
 pub(crate) use crate::upcalls::reovim_upcall_l3_curbuf_ptr as current_buf;
 pub(crate) use crate::upcalls::reovim_upcall_l3_curwin_ptr as current_win;
-pub use crate::upcalls::reovim_upcall_l3_got_int_ptr as got_int;
-pub use crate::upcalls::reovim_upcall_l3_p_arshape_ptr as arabic_shape;
-pub use crate::upcalls::reovim_upcall_l3_p_tbidi_ptr as terminal_bidi;
-pub use crate::upcalls::reovim_upcall_l3_regex_p_sel_ptr as selection;
 
 #[inline(always)]
 pub fn time_limit() -> *mut *mut u64 {
@@ -905,7 +899,10 @@ pub unsafe fn cluster(p: *const u8) -> usize {
 #[inline]
 fn arabic_enabled() -> bool {
     // SAFETY: `arabic_shape()` and `terminal_bidi()` return process-lifetime option pointers.
-    unsafe { *arabic_shape() != 0 && *terminal_bidi() == 0 }
+    unsafe {
+        *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+            && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
+    }
 }
 #[inline]
 unsafe fn compose(first: *const u8, second: *const u8, state: *mut i32) -> bool {
@@ -1539,7 +1536,7 @@ kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_col:i3
         }
         n += 1;
         col = 0;
-        if *got_int() {
+        if *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             return 1;
         }
     }
@@ -4098,7 +4095,12 @@ unsafe fn reg_match_visual() -> bool {
         let col = (*rex).input.offset_from((*rex).line) as i32;
         if mode == 118 {
             if line == top.line && col < top.col
-                || line == bottom.line && col >= bottom.col + i32::from(**selection() != b'e')
+                || line == bottom.line
+                    && col
+                        >= bottom.col
+                            + i32::from(
+                                **reovim_upcall_l2_undo_global_ptr(29).cast::<*mut u8>() != b'e',
+                            )
             {
                 return false;
             }
@@ -4134,7 +4136,13 @@ unsafe fn reg_match_visual() -> bool {
                 (*rex).line,
                 col,
             );
-            if width < start || width > end - i32::from(**selection() == b'e') {
+            if width < start
+                || width
+                    > end
+                        - i32::from(
+                            **reovim_upcall_l2_undo_global_ptr(29).cast::<*mut u8>() == b'e',
+                        )
+            {
                 return false;
             }
         }
@@ -4835,7 +4843,7 @@ pub(crate) unsafe fn option_engine_ptr() -> *mut i64 {
         if !option_engine().is_null() {
             return option_engine();
         }
-        regex_option_engine_ptr()
+        reovim_upcall_l2_path_option_var(5).cast_mut().cast()
     }
 }
 
@@ -4846,7 +4854,7 @@ pub(crate) unsafe fn maxmem_value() -> i64 {
         if !maxmem().is_null() {
             return *maxmem();
         }
-        regex_maxmem()
+        *reovim_upcall_l2_path_option_var(6).cast::<i64>()
     }
 }
 
@@ -5219,7 +5227,8 @@ pub(crate) unsafe fn reovim_regex_escape_backslash(s: *mut u8) -> *mut u8 {
             false,
             reovim_regex_rem_backslash,
             utf8proc_grapheme_break_stateful,
-            *arabic_shape() != 0 && *terminal_bidi() == 0,
+            *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+                && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
             reovim_regex_alloc_u8,
         )
     }

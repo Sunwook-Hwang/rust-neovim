@@ -5,7 +5,7 @@ use core::ffi::c_void;
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void;
-    pub fn reovim_upcall_l3_got_int_ptr() -> *mut bool;
+    pub fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void;
     pub fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;
@@ -17,11 +17,6 @@ unsafe extern "C-unwind" {
         len: i32,
     ) -> bool;
     pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8;
-    pub fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32;
-    pub fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32;
     pub fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
@@ -69,7 +64,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l4e_profile_setlimit(msec: i64) -> u64;
-    pub fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
         badword: *mut u8,
@@ -77,7 +71,6 @@ unsafe extern "C-unwind" {
         visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
         ctx: *mut c_void,
     );
-    pub fn reovim_upcall_l3_p_msm_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l6s_redraw_all_later(kind: i32);
     pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
     pub fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
@@ -196,7 +189,6 @@ unsafe extern "C-unwind" {
         line_out: *mut i32,
         col_out: *mut i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8;
     pub fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
     pub fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_tv_list_append_string(
@@ -204,8 +196,6 @@ unsafe extern "C-unwind" {
         s: *const u8,
         len: isize,
     );
-    pub fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64;
-    pub fn reovim_upcall_l3_regex_maxmem() -> i64;
     pub fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_l3_regex_virtual_width(
         win: *mut c_void,
@@ -231,7 +221,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_compl_interrupted() -> bool;
     pub fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
     pub fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
-    pub fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32;
     pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
@@ -249,5 +238,8 @@ unsafe extern "C-unwind" {
 /// Must be called on the main editor thread with initialized global options.
 pub unsafe fn arabic_shaping() -> bool {
     // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
-    unsafe { *reovim_upcall_l3_p_arshape_ptr() != 0 && *reovim_upcall_l3_p_tbidi_ptr() == 0 }
+    unsafe {
+        *reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
+            && *reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
+    }
 }

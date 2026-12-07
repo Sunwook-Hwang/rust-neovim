@@ -11,8 +11,7 @@ use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
 use crate::upcalls::{
     reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_p_sps_ptr as p_sps_ptr,
+    reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
     reovim_upcall_l3_vim_fgets as vim_fgets, reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
@@ -96,7 +95,7 @@ pub unsafe fn check_sps() -> i32 {
         let mut buf = vec![0u8; MAXPATHL];
         *sps_flags.get() = 0;
         *sps_limit.get() = 9999;
-        let mut p = *p_sps_ptr();
+        let mut p = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(27).cast::<*mut u8>();
         while *p != 0 {
             copy_option_part(
                 &mut p,
@@ -180,7 +179,9 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
             return;
         }
         // Read it line by line.
-        while !vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*got_int_ptr() {
+        while !vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd)
+            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+        {
             line_breakcheck();
             let Some(slash) = bytes(line.as_ptr()).iter().position(|b| *b == b'/') else {
                 continue; // No Tab found, just skip the line.
@@ -321,12 +322,12 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
             suggest_sound::finish();
         }
 
-        // When CTRL-C was hit while searching do show the results. Only clear *got_int_ptr() when
+        // When CTRL-C was hit while searching do show the results. Only clear *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() when
         // using a command, not for spellsuggest().
         os_breakcheck();
-        if interactive && *got_int_ptr() {
+        if interactive && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             plain_vgetc();
-            *got_int_ptr() = false;
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() = false;
         }
 
         if flags & SPS_DOUBLE == 0 && (*su).ga.len != 0 {
@@ -485,7 +486,8 @@ pub unsafe fn find_suggest(
         }
 
         // Make a copy of 'spellsuggest', because the expression may change it.
-        let sps_copy = bytes(*p_sps_ptr()).to_vec();
+        let sps_copy =
+            bytes(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(27).cast::<*mut u8>()).to_vec();
         let mut sps_copy = [sps_copy, vec![0]].concat();
         // Loop over the items in 'spellsuggest'.
         let mut p = sps_copy.as_mut_ptr();

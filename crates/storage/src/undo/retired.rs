@@ -97,7 +97,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_update_tick as update_tick,
     reovim_upcall_l2s_buffer_empty as buffer_empty, reovim_upcall_l2s_buffer_type as buffer_type,
     reovim_upcall_l2s_update_unload as update_unload, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-    reovim_upcall_l3_firstbuf_ptr as firstbuf_ptr, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_remove as os_remove,
     reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
     reovim_upcall_l3_verbose_enter as verbose_enter,

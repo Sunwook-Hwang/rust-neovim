@@ -205,7 +205,10 @@ impl Expansion {
             let before = (*self.gap).len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
-                if crate::upcalls::reovim_upcall_l3_got_int_ptr().read_volatile() {
+                if crate::upcalls::reovim_upcall_l2_undo_global_ptr(20)
+                    .cast::<bool>()
+                    .read_volatile()
+                {
                     return 0;
                 }
             }

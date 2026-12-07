@@ -170,7 +170,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             {
                                 if kind != 3 && action == 4 && file.matched {
                                     super::message_char(10);
-                                    if !*crate::regex::got_int() {
+                                    if !*crate::value::host::got_int() {
                                         super::retired::reovim_path_ui(4, new_name);
                                         super::retired::reovim_path_ui(5, ptr::null_mut());
                                         previous_name = ptr::null_mut();
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         }
                         shown = true;
                         while displayed_depth < (active.len() as i32 - 1)
-                            && !*crate::regex::got_int()
+                            && !*crate::value::host::got_int()
                         {
                             displayed_depth += 1;
                             for _ in 0..displayed_depth {
@@ -208,7 +208,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             );
                             super::retired::reovim_path_ui(6, ptr::null_mut());
                         }
-                        if !*crate::regex::got_int() {
+                        if !*crate::value::host::got_int() {
                             for _ in 0..=displayed_depth {
                                 super::retired::reovim_path_ui(1, ptr::null_mut());
                             }
@@ -473,13 +473,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if shown {
                                     super::message_char(10);
                                 }
-                                if !*crate::regex::got_int() {
+                                if !*crate::value::host::got_int() {
                                     super::retired::reovim_path_ui(4, current_name);
                                 }
                                 previous_name = current_name;
                             }
                             shown = true;
-                            if !*crate::regex::got_int() {
+                            if !*crate::value::host::got_int() {
                                 let (file, lnum) = if let Some(last) = active.last_mut() {
                                     (last.file, &mut last.line as *mut i32)
                                 } else {
@@ -602,7 +602,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 if action == 5 {
                     crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
                 }
-                if *crate::regex::got_int()
+                if *crate::value::host::got_int()
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
                 {
                     break;
@@ -655,7 +655,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     );
                 }
             } else if !found && action != 5 && !silent {
-                if *crate::regex::got_int()
+                if *crate::value::host::got_int()
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
                 {
                     super::search_error(1, ptr::null());

@@ -3,7 +3,6 @@
 use crate::spell_dictionary::reovim_spell_dictionary_open;
 use crate::spell_wordtree::{Node, OFF_SI_FOLDROOT, at};
 use crate::upcalls::{
-    reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
     reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck,
 };
@@ -24,7 +23,7 @@ pub unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32) {
         let mut wordcount = [0i32; MAXWLEN];
         curi[0] = 1;
         let mut depth = 0isize;
-        while depth >= 0 && !*got_int_ptr() {
+        while depth >= 0 && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             let d = depth as usize;
             if curi[d] > i32::from(*byts.add(arridx[d] as usize)) {
                 // Done all bytes at this node, go up one level.

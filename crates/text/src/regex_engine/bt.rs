@@ -570,7 +570,7 @@ pub(super) unsafe fn bt_regexec_both(
                 }
             } else {
                 let mut time_count = 0;
-                while !*super::got_int() {
+                while !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                     if (*prog).start != 0 {
                         let s = cstrchr((*r).line.offset(col as isize), (*prog).start);
                         if s.is_null() {
@@ -682,7 +682,7 @@ unsafe fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32
             reg_nextline();
             scan = (*r).input;
             end = ptr::null_mut();
-            if *super::got_int() {
+            if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                 break;
             }
         }
@@ -740,7 +740,7 @@ unsafe fn repeat_set<const BITSET: bool>(
                 }
                 reg_nextline();
                 scan = (*r).input;
-                if *super::got_int() {
+                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                     break;
                 }
             } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -817,7 +817,7 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         }
                         reg_nextline();
                         scan = (*r).input;
-                        if *super::got_int() {
+                        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                             break;
                         }
                     } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -842,7 +842,7 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         }
                         reg_nextline();
                         scan = (*r).input;
-                        if *super::got_int() {
+                        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                             break;
                         }
                     } else {
@@ -915,7 +915,7 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         reg_nextline();
                     }
                     scan = (*r).input;
-                    if *super::got_int() {
+                    if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                         break;
                     }
                 }

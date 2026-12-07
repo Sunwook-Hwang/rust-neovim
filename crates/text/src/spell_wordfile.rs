@@ -10,8 +10,7 @@ use crate::spell_wordtree::{
 };
 use crate::upcalls::{
     reovim_upcall_l2_undo_global_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
-    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
+    reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_regex_exec_program as regex_exec_program,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
@@ -192,7 +191,11 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count
                     c"Conversion in %s not supported: from %s to %s"
                         .as_ptr()
                         .cast(),
-                    &[s(fname), s(text), s(*p_enc_ptr())],
+                    &[
+                        s(fname),
+                        s(text),
+                        s(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>()),
+                    ],
                 );
             }
             M_REGIONS_DUPLICATE => {
@@ -626,7 +629,9 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
         }
 
         // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-        while !vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr() {
+        while !vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd)
+            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+        {
             line_breakcheck();
             lnum += 1;
             if line[0] == b'#' || line[0] == b'/' {
@@ -802,7 +807,9 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
         msg.extend_from_slice(b"...\0");
         crate::spell_sugfile::reovim_spell_sugfile_say(spin, msg.as_ptr());
 
-        while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr() {
+        while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
+            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+        {
             line_breakcheck();
             lnum += 1;
             if rline[0] == b'#' {

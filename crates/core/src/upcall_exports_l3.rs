@@ -1,20 +1,12 @@
 //! Link-time upcall targets exported for L3 `reovim-text` (`R1b`).
 
 use core::ffi::c_void;
-use reovim_base::SyncCell;
 
 /// # Safety
 /// Returns the live global `curwin` pointer for `reovim-text::spell_wordtree`.
 #[unsafe(export_name = "reovim_upcall_l3_curwin_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void {
     crate::spell::retired::curwin_ptr()
-}
-
-/// # Safety
-/// Returns the live global `got_int` pointer for `reovim-text::spell_{wordtree,sugtable}`.
-#[unsafe(export_name = "reovim_upcall_l3_got_int_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_got_int_ptr() -> *mut bool {
-    crate::spell::retired::got_int_ptr()
 }
 
 /// # Safety
@@ -51,41 +43,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
 #[unsafe(export_name = "reovim_upcall_l3_curbuf_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void {
     crate::spell::retired::curbuf_ptr()
-}
-
-/// # Safety
-/// Returns the live global `firstbuf` pointer for `reovim-text::spell_dictionary`.
-#[unsafe(export_name = "reovim_upcall_l3_firstbuf_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void {
-    crate::spell::retired::firstbuf_ptr()
-}
-
-/// # Safety
-/// Returns the live global `firstwin` pointer for `reovim-text::spell_dictionary`.
-#[unsafe(export_name = "reovim_upcall_l3_firstwin_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void {
-    crate::spell::retired::firstwin_ptr()
-}
-
-/// # Safety
-/// Returns the live global `p_enc` pointer for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_p_enc_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8 {
-    crate::spell::retired::p_enc_ptr()
-}
-
-/// # Safety
-/// Returns the live global `p_arshape` pointer for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_p_arshape_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32 {
-    crate::spell::retired::p_arshape_ptr()
-}
-
-/// # Safety
-/// Returns the live global `p_tbidi` pointer for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_p_tbidi_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32 {
-    crate::spell::retired::p_tbidi_ptr()
 }
 
 /// # Safety
@@ -315,13 +272,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_builder_conv_reset(spin: 
 }
 
 /// # Safety
-/// Returns the live global `p_sps` pointer for `reovim-text::spell_suggest_drive`.
-#[unsafe(export_name = "reovim_upcall_l3_p_sps_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {
-    crate::spell::retired::p_sps_ptr()
-}
-
-/// # Safety
 /// Forwards `reovim_spell_sugdrive_expr_each` for `reovim-text::spell_suggest_drive`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_sugdrive_expr_each")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
@@ -332,13 +282,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
 ) {
     // SAFETY: caller guarantees valid NUL-terminated strings, callback, and context pointer.
     unsafe { crate::spell::retired::reovim_spell_sugdrive_expr_each(badword, expr, visit, ctx) }
-}
-
-/// # Safety
-/// Returns the live global `p_msm` pointer for `reovim-text::spell_commands`.
-#[unsafe(export_name = "reovim_upcall_l3_p_msm_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_msm_ptr() -> *mut *mut u8 {
-    crate::spell::retired::p_msm_ptr()
 }
 
 /// # Safety
@@ -775,16 +718,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
 }
 
 /// # Safety
-/// Returns `&raw const globals_retired::p_sel`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_p_sel_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8 {
-    crate::startup::globals_retired::p_sel
-        .get()
-        .cast_const()
-        .cast()
-}
-
-/// # Safety
 /// Forwards `reovim_input_unicode_property` for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_input_unicode_property")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32 {
@@ -821,44 +754,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
 }
 
 /// # Safety
-/// Returns the `'regexpengine'` option variable pointer.
-#[unsafe(export_name = "reovim_upcall_l3_regex_option_engine_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64 {
-    // SAFETY: caches the static option variable address for `'regexpengine'`.
-    unsafe {
-        static CACHED: SyncCell<*mut i64> = SyncCell::new(core::ptr::null_mut());
-        if (*CACHED.get()).is_null() {
-            let idx = crate::options::lookup::reovim_find_option(c"regexpengine".as_ptr().cast());
-            let opt = crate::options::retired::get_option(idx);
-            *CACHED.get() = *opt
-                .cast::<u8>()
-                .add(crate::options::OPTION_VAR)
-                .cast::<*mut i64>();
-        }
-        *CACHED.get()
-    }
-}
-
-/// # Safety
-/// Reads the `'maxmempattern'` option value.
-#[unsafe(export_name = "reovim_upcall_l3_regex_maxmem")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_maxmem() -> i64 {
-    // SAFETY: caches the static option variable address for `'maxmempattern'`.
-    unsafe {
-        static CACHED: SyncCell<*const i64> = SyncCell::new(core::ptr::null());
-        if (*CACHED.get()).is_null() {
-            let idx = crate::options::lookup::reovim_find_option(c"maxmempattern".as_ptr().cast());
-            let opt = crate::options::retired::get_option(idx);
-            *CACHED.get() = *opt
-                .cast::<u8>()
-                .add(crate::options::OPTION_VAR)
-                .cast::<*const i64>();
-        }
-        **CACHED.get()
-    }
-}
-
-/// # Safety
 /// Computes virtual column width at `(win, line, text, col)` via L5 cursor upcalls.
 #[unsafe(export_name = "reovim_upcall_l3_regex_virtual_width")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
@@ -890,12 +785,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
             )
         }
     }
-}
-
-/// Returns mutable pointer to `p_ws` for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_p_ws_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32 {
-    crate::spell::retired::p_ws_ptr()
 }
 
 /// Runs `do_search` for `:spellrepall` in `reovim-text::spell_output`.

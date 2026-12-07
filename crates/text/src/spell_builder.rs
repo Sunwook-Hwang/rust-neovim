@@ -18,8 +18,7 @@ use crate::spell_wordtree::{
 };
 use crate::spell_write::{self as write, OFF_SI_ADD, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
-    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_isdir as os_isdir,
-    reovim_upcall_l3_os_path_exists as os_path_exists,
+    reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
     reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
 };
@@ -217,7 +216,7 @@ pub unsafe fn build(
                 };
             }
 
-            if !error && !*got_int_ptr() {
+            if !error && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                 // Combine tails in the tree.
                 sugfile::say(spin, c"Compressing word tree...".as_ptr().cast());
                 for (root, label) in [
@@ -229,7 +228,7 @@ pub unsafe fn build(
                 }
             }
 
-            if !error && !*got_int_ptr() {
+            if !error && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                 // Write the info in the spell file.
                 let mut msg = b"Writing spell file ".to_vec();
                 msg.extend_from_slice(CStr::from_ptr(wf.cast()).to_bytes());
@@ -267,7 +266,10 @@ pub unsafe fn build(
 
             // If there is soundfolding info and no NOSUGFILE item create the .sug file with
             // the soundfolded word trie.
-            if *at::<i64>(spin, OFF_SI_SUGTIME) != 0 && !error && !*got_int_ptr() {
+            if *at::<i64>(spin, OFF_SI_SUGTIME) != 0
+                && !error
+                && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+            {
                 sugfile::make(spin, wf);
             }
         }

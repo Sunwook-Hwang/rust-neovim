@@ -548,7 +548,7 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     32767i64 << 16
                 };
                 let count = i64::from(regrepeat(operand, max));
-                if *super::super::got_int() {
+                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                     return FAIL;
                 }
                 if count < min.min(max) {
@@ -689,7 +689,9 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
             reg_breakcheck();
             let mut status;
             loop {
-                if *super::super::got_int() || scan.is_null() {
+                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+                    || scan.is_null()
+                {
                     status = FAIL;
                     break;
                 }
@@ -925,7 +927,9 @@ pub(super) unsafe fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *m
                                         }
                                         (*star).count += 1;
                                     }
-                                    if *super::super::got_int() {
+                                    if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20)
+                                        .cast::<bool>()
+                                    {
                                         break;
                                     }
                                 } else {
