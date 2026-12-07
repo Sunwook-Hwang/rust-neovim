@@ -322,10 +322,23 @@ fn calc_percentage(part: i64, whole: i64) -> i32 {
 pub fn reovim_calc_percentage(part: i64, whole: i64) -> i32 {
     calc_percentage(part, whole)
 }
+/// Pure Safe Rust label selector for special buffers without a filename.
+#[inline]
+fn special_buffer_label_id(is_cmdwin: bool, bt_first: u8) -> i32 {
+    if is_cmdwin {
+        2
+    } else if bt_first == b'p' {
+        3
+    } else {
+        4
+    }
+}
+
 unsafe fn buf_get_fname(buffer: *mut c_void) -> *const u8 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
+        let name = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+            .map_or(ptr::null_mut(), |b| b.read(reovim_base::typed_refs::buf::FNAME));
         if name.is_null() { super::host::no_name() } else { name }
     }
 }
@@ -531,27 +544,28 @@ unsafe fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
 }
 export!(reovim_bt_dontwrite_msg,bt_dontwrite_msg,(buffer:*mut c_void)->bool);
 unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
+    use reovim_base::typed_refs::{LiveBuffer, buf};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
+            return ptr::null_mut();
+        };
         let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
-        if *kind == b'q' {
+        let bt_first = *kind;
+        if bt_first == b'q' {
             return super::host::buffer_label(i32::from(
-                load::<i32>(buffer, crate::value::window::BUF_NUMBER)
-                    != crate::upcalls_l3::reovim_upcall_l3_qf_stack_get_bufnr(),
+                live_buf.number() != crate::upcalls_l3::reovim_upcall_l3_qf_stack_get_bufnr(),
             ));
         }
-        let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
+        let name = live_buf.read(buf::FNAME);
         if bt_nofilename(buffer) {
             if !name.is_null() {
                 return name;
             }
-            return super::host::buffer_label(if buffer == *super::host::cmdwin_buffer() {
-                2
-            } else if *kind == b'p' {
-                3
-            } else {
-                4
-            });
+            return super::host::buffer_label(special_buffer_label_id(
+                buffer == *super::host::cmdwin_buffer(),
+                bt_first,
+            ));
         }
         if name.is_null() {
             buf_get_fname(buffer).cast_mut()
@@ -562,13 +576,16 @@ unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
 }
 export!(reovim_buf_spname,buf_spname,(buffer:*mut c_void)->*mut u8);
 unsafe fn set_buflisted(on: i32) {
+    use reovim_base::typed_refs::{LiveBufferMut, buf};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let buffer = *super::host::current_buf();
-        if on == load::<i32>(buffer, crate::value::window::BUF_LISTED) {
+        let Some(mut live_buf) = LiveBufferMut::from_raw(*super::host::current_buf()) else {
+            return;
+        };
+        if on == live_buf.read(buf::LISTED) {
             return;
         }
-        *field::<i32>(buffer, crate::value::window::BUF_LISTED) = on;
+        live_buf.write(buf::LISTED, on);
         super::host::autocmd(if on != 0 {
             super::EVENT_BUFADD
         } else {
@@ -4232,5 +4249,9 @@ mod buffer_layout_tests {
         assert_eq!(super::compare_buf_last_used(10, 10), 0);
         assert_eq!(super::compare_buf_last_used(20, 10), -1);
         assert_eq!(super::compare_buf_last_used(10, 20), 1);
+
+        assert_eq!(super::special_buffer_label_id(true, b'p'), 2);
+        assert_eq!(super::special_buffer_label_id(false, b'p'), 3);
+        assert_eq!(super::special_buffer_label_id(false, b'n'), 4);
     }
 }
