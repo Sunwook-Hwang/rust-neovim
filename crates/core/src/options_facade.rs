@@ -115,7 +115,7 @@ pub mod host {
             .cast_const()
             .cast()
     }
-    pub use crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str as fuzzy_string_match;
+    pub use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as fuzzy_string_match;
     #[inline(always)]
     pub unsafe fn fuzzy_string_convert(
         fuzzy: *mut crate::value::abi_types::FuzzyString,
@@ -125,7 +125,7 @@ pub mod host {
     ) {
         // SAFETY: Caller passes `count` valid `FuzzyString` entries and writable `matches`.
         unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
+            crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
                 fuzzy.cast(),
                 matches,
                 count,

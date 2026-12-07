@@ -160,64 +160,12 @@ check_upcall_l3!(
     unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8
 );
 
-check_upcall_l3!(
-    reovim_upcall_l3_qf_init,
-    unsafe extern "C-unwind" fn(*mut c_void, *const u8, *mut u8, i32, *const u8, *mut u8) -> i32
-);
-check_upcall_l3!(
-    reovim_upcall_l3_qf_resize_stack,
-    unsafe extern "C-unwind" fn(i32)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_ll_resize_stack,
-    unsafe extern "C-unwind" fn(*mut c_void, i32)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_qf_jump,
-    unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_qf_stack_get_bufnr,
-    unsafe extern "C-unwind" fn() -> i32
-);
-check_upcall_l3!(
-    reovim_upcall_l3_copy_loclist_stack,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut c_void)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_qf_free_all,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_qf_view_result,
-    unsafe extern "C-unwind" fn(bool)
-);
 
 check_upcall_l3!(
     reovim_upcall_l3_free_tagfunc_option,
     unsafe extern "C-unwind" fn()
 );
-check_upcall_l3!(
-    reovim_upcall_l3_set_buflocal_tfu_callback,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_expand_tags,
-    unsafe extern "C-unwind" fn(bool, *mut u8, *mut i32, *mut *mut *mut u8) -> i32
-);
-check_upcall_l3!(
-    reovim_upcall_l3_tagstack_clear_entry,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
 
-check_upcall_l3!(
-    reovim_upcall_l3_fuzzy_match_str,
-    unsafe extern "C-unwind" fn(*mut u8, *const u8) -> i32
-);
-check_upcall_l3!(
-    reovim_upcall_l3_fuzzymatches_to_strmatches,
-    unsafe extern "C-unwind" fn(*mut c_void, *mut *mut *mut u8, i32, bool)
-);
 
 check_upcall_l3!(
     reovim_upcall_l3_dump_exit_stats,

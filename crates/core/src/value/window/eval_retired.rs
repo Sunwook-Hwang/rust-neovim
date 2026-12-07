@@ -7,9 +7,9 @@ use super::{List, SwitchWin, Value};
 pub use crate::ffi::libc_ext::{iconv, iconv_close, time};
 pub use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::script::api_object::ApiString;
-pub use crate::upcalls_l3::{
-    reovim_upcall_l3_copy_loclist_stack as copy_loclist_stack,
-    reovim_upcall_l3_qf_free_all as qf_free_all,
+pub use crate::upcalls_features::{
+    reovim_upcall_feat_qf_copy_loclist_stack as copy_loclist_stack,
+    reovim_upcall_feat_qf_free_all as qf_free_all,
 };
 pub use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_external_pos as ui_call_win_external_pos,
@@ -990,11 +990,11 @@ pub(crate) use crate::upcalls_l2::{
 pub use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_ml_recover as ml_recover, reovim_upcall_l2s_undo_fmt_time as undo_fmt_time,
 };
-pub use crate::upcalls_l3::{
-    reovim_upcall_l3_parse_spelllang as parse_spelllang,
-    reovim_upcall_l3_qf_view_result as qf_view_result,
-    reovim_upcall_l3_tagstack_clear_entry as tagstack_clear_entry,
+pub use crate::upcalls_features::{
+    reovim_upcall_feat_qf_view_result as qf_view_result,
+    reovim_upcall_feat_tag_tagstack_clear_entry as tagstack_clear_entry,
 };
+pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
 pub use crate::upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,

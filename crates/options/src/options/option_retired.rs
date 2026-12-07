@@ -271,7 +271,7 @@ pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut
             0 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cpt(buffer),
             1 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cfu(buffer),
             2 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_ofu(buffer),
-            3 => crate::upcalls_l3::reovim_upcall_l3_set_buflocal_tfu_callback(buffer),
+            3 => crate::upcalls_features::reovim_upcall_feat_tag_set_buflocal_tfu_callback(buffer),
             _ => {
                 let buf = crate::typed_refs::BufferRef::from_raw_unchecked(buffer);
                 crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(

@@ -143,8 +143,8 @@ pub(super) mod host_fns {
     host_forward!(cmdwin_hide_popup(immediate: bool) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay);
     host_forward!(popup_visible() -> bool => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible);
     host_forward!(cmdline_popup_check_clear() => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear);
-    host_forward!(fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 => crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str);
-    host_forward!(call fuzzy_string_convert(fuzzy: *mut crate::value::abi_types::FuzzyString, matches: *mut *mut *mut u8, count: i32, functions: bool) => crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches( fuzzy.cast(), matches, count, functions, ));
+    host_forward!(fuzzy_string_match(text: *mut u8, pattern: *const u8) -> i32 => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str);
+    host_forward!(call fuzzy_string_convert(fuzzy: *mut crate::value::abi_types::FuzzyString, matches: *mut *mut *mut u8, count: i32, functions: bool) => crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches( fuzzy.cast(), matches, count, functions, ));
     host_forward!(completion_word_end(ptr: *mut u8) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end);
     host_forward!(completion_use_popup(needed: bool) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum);
     host_forward!(prompt_generation() -> u32 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id);

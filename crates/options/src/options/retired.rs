@@ -226,8 +226,8 @@ retired_shim!(expand_argopt(a0: *mut u8, a1: *mut c_void, a2: *mut crate::value:
 retired_shim!(expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 => crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1));
 pub use crate::options::option_retired::c_find_option_len as find_option_len;
 pub use crate::options::option_retired::c_get_option as get_option;
+pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
-pub use crate::upcalls_l3::reovim_upcall_l3_expand_tags as expand_tags;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;

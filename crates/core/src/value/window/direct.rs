@@ -1721,7 +1721,7 @@ pub mod host_fns {
         let off = crate::value::window::BUFFER_LAST_USED;
         sort_descending_by_key(slice, |&item| unsafe { load::<i64>(item, off) });
     }
-    pub(crate) use crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str as completion_fuzzy_match;
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as completion_fuzzy_match;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;
     #[inline]
     pub(crate) unsafe fn completion_fuzzy_strings(
@@ -1731,7 +1731,7 @@ pub mod host_fns {
     ) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
         unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
+            crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
                 matches.cast(),
                 strings,
                 count,

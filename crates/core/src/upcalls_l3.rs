@@ -75,44 +75,14 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_syntax_clear(block: *mut c_void);
 
     // --- quickfix ---
-    pub fn reovim_upcall_l3_qf_init(
-        wp: *mut c_void,
-        efile: *const u8,
-        errorformat: *mut u8,
-        newlist: i32,
-        qf_title: *const u8,
-        enc: *mut u8,
-    ) -> i32;
-    pub fn reovim_upcall_l3_qf_resize_stack(n: i32);
-    pub fn reovim_upcall_l3_ll_resize_stack(wp: *mut c_void, n: i32);
-    pub fn reovim_upcall_l3_qf_jump(qi: *mut c_void, dir: i32, errornr: i32, forceit: i32);
-    pub fn reovim_upcall_l3_qf_stack_get_bufnr() -> i32;
-    pub fn reovim_upcall_l3_copy_loclist_stack(from: *mut c_void, to: *mut c_void);
-    pub fn reovim_upcall_l3_qf_free_all(wp: *mut c_void);
-    pub fn reovim_upcall_l3_qf_view_result(split: bool);
 
     // --- tag ---
     pub fn reovim_upcall_l3_free_tagfunc_option();
-    pub fn reovim_upcall_l3_set_buflocal_tfu_callback(buf: *mut c_void);
-    pub fn reovim_upcall_l3_expand_tags(
-        tagnames: bool,
-        pat: *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-    ) -> i32;
-    pub fn reovim_upcall_l3_tagstack_clear_entry(item: *mut c_void);
 
     // --- matches ---
     pub fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void);
 
     // --- fuzzy ---
-    pub fn reovim_upcall_l3_fuzzy_match_str(text: *mut u8, pattern: *const u8) -> i32;
-    pub fn reovim_upcall_l3_fuzzymatches_to_strmatches(
-        fuzzy: *mut c_void,
-        matches: *mut *mut *mut u8,
-        count: i32,
-        functions: bool,
-    );
 
     // --- exit diagnostics ---
     pub fn reovim_upcall_l3_dump_exit_stats();

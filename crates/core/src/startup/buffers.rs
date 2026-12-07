@@ -5,7 +5,7 @@ use super::{globals_retired, main_retired as host};
 use crate::{
     upcalls_l2::reovim_upcall_l2_readfile as readfile,
     upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buf_is_empty,
-    upcalls_l3::reovim_upcall_l3_qf_init as qf_init,
+    upcalls_features::reovim_upcall_feat_qf_init as qf_init,
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
     upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit,
     value::window::frame::direct::{

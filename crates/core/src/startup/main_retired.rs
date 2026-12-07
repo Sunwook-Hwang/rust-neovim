@@ -789,7 +789,7 @@ pub(super) unsafe fn entry_buf_enter() {
 pub(super) unsafe fn entry_first_error() {
     // SAFETY: Jumping to the first quickfix error with NULL `qi` uses the global quickfix list.
     unsafe {
-        crate::upcalls_l3::reovim_upcall_l3_qf_jump(ptr::null_mut(), 0, 0, 0);
+        crate::upcalls_features::reovim_upcall_feat_qf_jump(ptr::null_mut(), 0, 0, 0);
     }
 }
 

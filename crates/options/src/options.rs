@@ -2573,8 +2573,8 @@ export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), {
 });
 option_cb!(reovim_did_set_xhistory, (args:*mut OptionSet) -> *const u8, {
     let variable = (*args).variable.cast::<i64>();
-    if variable == QUICKFIX_HISTORY { crate::upcalls_l3::reovim_upcall_l3_qf_resize_stack(*QUICKFIX_HISTORY as i32); }
-    else { crate::upcalls_l3::reovim_upcall_l3_ll_resize_stack((*args).window,*variable as i32); }
+    if variable == QUICKFIX_HISTORY { crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(*QUICKFIX_HISTORY as i32); }
+    else { crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack((*args).window,*variable as i32); }
     ptr::null()
 });
 export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::value::Callback) -> i32, {

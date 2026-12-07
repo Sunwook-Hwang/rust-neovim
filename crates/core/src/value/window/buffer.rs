@@ -545,7 +545,7 @@ unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
         let bt_first = *kind;
         if bt_first == b'q' {
             return super::host::buffer_label(i32::from(
-                live_buf.number() != crate::upcalls_l3::reovim_upcall_l3_qf_stack_get_bufnr(),
+                live_buf.number() != crate::upcalls_features::reovim_upcall_feat_qf_stack_get_bufnr(),
             ));
         }
         let name = live_buf.read(buf::FNAME);
