@@ -580,26 +580,38 @@ kernel!(value_number, reovim_tv_get_number_chk, (tv: *const Value, error: *mut b
         if error.is_null() { -1 } else { *error = true; 0 }
     }
 });
+/// Pure Safe Rust diagnostic message for converting a non-numeric `Value` kind to Float.
+#[inline]
+pub fn float_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        PARTIAL | FUNC => Some(c"E891: Using a Funcref as a Float"),
+        STRING => Some(c"E892: Using a String as a Float"),
+        LIST => Some(c"E893: Using a List as a Float"),
+        DICT => Some(c"E894: Using a Dictionary as a Float"),
+        BOOL => Some(c"E362: Using a boolean value as a Float"),
+        SPECIAL => Some(c"E907: Using a special value as a Float"),
+        BLOB => Some(c"E975: Using a Blob as a Float"),
+        _ => None,
+    }
+}
+
 kernel!(value_float, reovim_tv_get_float, (tv: *const Value) -> f64, {
     // SAFETY: tag selects one initialized union member; diagnostic strings follow pinned C.
     unsafe {
-        let error = match (*tv).kind {
-            NUMBER => return (*tv).data.number as f64,
-            FLOAT => return (*tv).data.float,
-            PARTIAL | FUNC => c"E891: Using a Funcref as a Float",
-            STRING => c"E892: Using a String as a Float",
-            LIST => c"E893: Using a List as a Float",
-            DICT => c"E894: Using a Dictionary as a Float",
-            BOOL => c"E362: Using a boolean value as a Float",
-            SPECIAL => c"E907: Using a special value as a Float",
-            BLOB => c"E975: Using a Blob as a Float",
+        match (*tv).kind {
+            NUMBER => (*tv).data.number as f64,
+            FLOAT => (*tv).data.float,
             UNKNOWN => {
                 (crate::value::typval_retired::reovim_value_string_error)(host::intern_error(), c"tv_get_float(UNKNOWN)".as_ptr().cast());
-                return 0.0;
+                0.0
             }
-            _ => return 0.0,
-        };
-        (crate::value::typval_retired::reovim_value_message)(error.as_ptr().cast()); 0.0
+            kind => {
+                if let Some(error) = float_conversion_error(kind) {
+                    (crate::value::typval_retired::reovim_value_message)(error.as_ptr().cast());
+                }
+                0.0
+            }
+        }
     }
 });
 /// Pure Safe Rust decimal `i64` formatter into a NUL-terminated byte slice.
@@ -1912,5 +1924,44 @@ mod layout_tests {
         assert!(validate_blob_range(5, 1, 4));
         assert!(!validate_blob_range(5, 3, 2));
         assert!(!validate_blob_range(5, 0, 5));
+    }
+
+    #[test]
+    fn float_conversion_error_covers_all_non_numeric_kinds() {
+        assert_eq!(float_conversion_error(NUMBER), None);
+        assert_eq!(float_conversion_error(FLOAT), None);
+        assert_eq!(float_conversion_error(UNKNOWN), None);
+        assert_eq!(
+            float_conversion_error(FUNC),
+            Some(c"E891: Using a Funcref as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(PARTIAL),
+            Some(c"E891: Using a Funcref as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(STRING),
+            Some(c"E892: Using a String as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(LIST),
+            Some(c"E893: Using a List as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(DICT),
+            Some(c"E894: Using a Dictionary as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(BOOL),
+            Some(c"E362: Using a boolean value as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(SPECIAL),
+            Some(c"E907: Using a special value as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(BLOB),
+            Some(c"E975: Using a Blob as a Float")
+        );
     }
 }

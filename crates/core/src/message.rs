@@ -2243,10 +2243,26 @@ unsafe fn start() {
         }
     }
 }
+/// Pure Safe Rust predicate for whether `msg_end` should invoke `wait_return(0)`.
+#[inline]
+fn should_wait_return_on_end(
+    exiting: bool,
+    wait_return: bool,
+    state: i32,
+    command_mode: i32,
+) -> bool {
+    !exiting && wait_return && (state & command_mode) == 0
+}
+
 unsafe fn end() -> bool {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if !*host::exiting() && *host::wait_return() && *host::state() & host::command_mode() == 0 {
+        if should_wait_return_on_end(
+            host::exiting_val(),
+            host::wait_return_val(),
+            host::state_val(),
+            host::command_mode(),
+        ) {
             wait_return(0);
             return false;
         }
@@ -4567,6 +4583,21 @@ pub mod host {
     }
 
     #[inline]
+    pub(super) fn exiting_val() -> bool {
+        read_global(exiting())
+    }
+
+    #[inline]
+    pub(super) fn wait_return_val() -> bool {
+        read_global(wait_return())
+    }
+
+    #[inline]
+    pub(super) fn state_val() -> i32 {
+        read_global(state())
+    }
+
+    #[inline]
     pub(super) fn set_wait_return(value: bool) {
         write_global(wait_return(), value);
     }
@@ -5483,5 +5514,10 @@ mod tests {
         );
         assert_eq!(super::resolve_message_delay_ms(1000, false, true), None);
         assert_eq!(super::resolve_message_delay_ms(1000, true, true), None);
+
+        assert!(super::should_wait_return_on_end(false, true, 0, 0x08));
+        assert!(!super::should_wait_return_on_end(true, true, 0, 0x08));
+        assert!(!super::should_wait_return_on_end(false, false, 0, 0x08));
+        assert!(!super::should_wait_return_on_end(false, true, 0x08, 0x08));
     }
 }

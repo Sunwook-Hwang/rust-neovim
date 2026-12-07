@@ -1,10 +1,23 @@
 //! Recursive value locks share Native depth state across reentrant diagnostics.
 use super::expr_types::Partial;
 use super::*;
+/// Pure Safe Rust lock mutation preserving `VAR_FIXED` (2) immutability.
 fn change_lock(value: &mut i32, lock: bool) {
     if *value != 2 {
         *value = i32::from(lock);
     }
+}
+
+/// Pure Safe Rust guard checking whether a container's lock may be mutated under `check_refs`.
+#[inline]
+fn can_mutate_container_lock(refs: i32, check_refs: bool) -> bool {
+    !(check_refs && refs > 1)
+}
+
+/// Pure Safe Rust check whether `item_lock` should recurse into child elements (`deep < 0 || deep > 1`).
+#[inline]
+fn should_recurse_lock(deep: i32) -> bool {
+    !(0..=1).contains(&deep)
 }
 pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, check_refs: bool) {
     unsafe {
@@ -24,15 +37,15 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
         match (*value).kind {
             BLOB => {
                 let blob = (*value).data.blob;
-                if !blob.is_null() && !(check_refs && (*blob).refs > 1) {
+                if !blob.is_null() && can_mutate_container_lock((*blob).refs, check_refs) {
                     change_lock(&mut (*blob).lock, lock);
                 }
             }
             LIST => {
                 let list = (*value).data.list;
-                if !list.is_null() && !(check_refs && (*list).refs > 1) {
+                if !list.is_null() && can_mutate_container_lock((*list).refs, check_refs) {
                     change_lock(&mut (*list).lock, lock);
-                    if !(0..=1).contains(&deep) {
+                    if should_recurse_lock(deep) {
                         let mut item = (*list).first;
                         while !item.is_null() {
                             item_lock(
@@ -48,9 +61,9 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
             }
             DICT => {
                 let dict = (*value).data.dict;
-                if !dict.is_null() && !(check_refs && (*dict).refs > 1) {
+                if !dict.is_null() && can_mutate_container_lock((*dict).refs, check_refs) {
                     change_lock(&mut (*dict).lock, lock);
-                    if !(0..=1).contains(&deep) {
+                    if should_recurse_lock(deep) {
                         let table = ptr::addr_of_mut!((*dict).table);
                         let mut remaining = (*table).used;
                         let mut item = (*table).array;
