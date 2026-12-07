@@ -7,7 +7,6 @@ use crate::filesystem_descriptors::{
 };
 use crate::upcalls::{
     reovim_upcall_l2_fs_os_file_mkdir as os_file_mkdir,
-    reovim_upcall_l2_fs_stdin_fd as stdin_fd_val,
     reovim_upcall_l2_mf_os_fsync as reovim_os_fsync_fd,
 };
 use core::ptr;
@@ -423,7 +422,11 @@ pub unsafe extern "C" fn entry_file_open(
 pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
     // SAFETY: caller provides a writable `Descriptor`; `stdin_fd_val` reads the saved stdin fd.
     unsafe {
-        let fd = reovim_os_open_stdin_fd(stdin_fd_val(), STDIN_FILENO, errno_ptr());
+        let fd = reovim_os_open_stdin_fd(
+            reovim_base::editor_globals::stdin_fd(),
+            STDIN_FILENO,
+            errno_ptr(),
+        );
         Descriptor::init_fd(fp, fd, READ | NONBLOCK)
     }
 }

@@ -4943,7 +4943,7 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
                 if **crate::startup::globals_retired::p_stl.get().cast_const().cast::<*mut u8>()!=0 || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::STATUSLINE).cast_const()!=0 || **crate::options::host::winbar_global()!=0 || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::WINBAR).cast_const()!=0 { *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::REDR_STATUS)=true;found=true; }
                 window=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::NEXT).cast();
             }
-            if **crate::options::host::cmdline_tabline()!=0 { *crate::options::host::tabline_redraw()=true;found=true; }
+            if **crate::options::host::cmdline_tabline()!=0 { reovim_base::editor_globals::set_redraw_tabline(true);found=true; }
             if crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_custom_title_later() { found=true; }
             if found { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines(); }
         }

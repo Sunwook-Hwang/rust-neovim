@@ -605,7 +605,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
         }
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
+pub(in crate::value::normal_mode) extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
     reovim_base::editor_globals::ex_normal_busy() != 0
         && reovim_base::editor_globals::typebuf_was_empty() != 0
 }

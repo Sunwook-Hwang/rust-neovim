@@ -209,10 +209,6 @@ pub(crate) mod status_hf {
         retired::set_ruler_column(v);
     }
     #[inline(always)]
-    pub(crate) fn redraw_tabline() -> *mut bool {
-        crate::startup::globals_retired::redraw_tabline.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn terminal_colors() -> *const i32 {
         crate::startup::globals_retired::t_colors
             .get()
@@ -933,7 +929,7 @@ export!(reovim_draw_tabline, () -> (), {
     let fill_attr = status_hf::global_attribute(status_hf::groups()[0]);
     let separators = *status_hf::terminal_colors() < 8;
     if (*s.default_grid()).chars.is_null() { return; }
-    *status_hf::redraw_tabline() = false;
+    reovim_base::editor_globals::set_redraw_tabline(false);
     if crate::ui::reovim_ui_has(2) { reovim_ui_ext_tabline_update(); return; }
     if crate::value::window::reovim_tabline_height() < 1 { return; }
     debug_assert!(reovim_base::editor_globals::tab_page_click_defs_size() >= *s.columns() as usize);
@@ -1025,7 +1021,7 @@ export!(reovim_draw_tabline, () -> (), {
         }
         crate::grid::controller::abi::reovim_grid_grid_line_flush();
     }
-    *status_hf::redraw_tabline() = false;
+    reovim_base::editor_globals::set_redraw_tabline(false);
 });
 
 export!(reovim_redraw_ruler, () -> (), {

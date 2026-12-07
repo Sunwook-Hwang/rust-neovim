@@ -75,9 +75,7 @@ unsafe fn display_showcmd() {
             }
             b't' => {
                 if clear {
-                    *crate::startup::globals_retired::redraw_tabline
-                        .get()
-                        .cast::<bool>() = true;
+                    reovim_base::editor_globals::set_redraw_tabline(true);
                 } else {
                     crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();

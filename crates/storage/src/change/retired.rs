@@ -111,7 +111,6 @@ impl<T> GlobalKey<T> {
 pub(super) mod glob {
     use super::{GlobalKey, Position, c_void};
 
-    pub(in super::super) const REDRAW_TAB: GlobalKey<bool> = GlobalKey::new(0);
     pub(in super::super) const DELCOMBINE: GlobalKey<i32> = GlobalKey::new(3);
     pub(in super::super) const STATE: GlobalKey<i32> = GlobalKey::new(5);
     pub(in super::super) const SHOWMATCH: GlobalKey<i32> = GlobalKey::new(6);

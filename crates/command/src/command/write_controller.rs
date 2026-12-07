@@ -388,7 +388,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 );
                 if (*e).cmdidx == id(6) && result == 1 {
                     *super::slot_at::<i32>(*super::ranges::buffer(), native::offsets(), 0) = 0;
-                    *super::ex_cmds_retired::write_native::redraw_tabline() = true;
+                    reovim_base::editor_globals::set_redraw_tabline(true);
                 }
                 if (*e).cmdidx == id(6) || missing {
                     crate::value::window::frame::direct::do_autochdir();

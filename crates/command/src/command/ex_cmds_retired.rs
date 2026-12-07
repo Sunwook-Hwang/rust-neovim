@@ -537,12 +537,6 @@ pub(crate) mod write_native {
             .get()
             .cast::<BufferReference>()
     }
-    #[inline(always)]
-    pub(crate) fn redraw_tabline() -> *mut bool {
-        crate::startup::globals_retired::redraw_tabline
-            .get()
-            .cast::<bool>()
-    }
 }
 
 /// Former `WriteControllerHost` fields, read directly from the Native globals they named.

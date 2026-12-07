@@ -285,13 +285,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8,
 }
 
 /// # Safety
-/// Reads the global `stdin_fd` value for `reovim-storage::filesystem_{buffered,descriptors}`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_stdin_fd")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_stdin_fd() -> i32 {
-    reovim_base::editor_globals::stdin_fd()
-}
-
-/// # Safety
 /// Forwards `uv::fs::open` for `reovim-storage::filesystem_descriptors`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_uv_open")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_open(

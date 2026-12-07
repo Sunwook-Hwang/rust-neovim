@@ -1671,7 +1671,7 @@ unsafe fn tabpage_move(nr: i32) {
             cur_mut.write(tab::NEXT, target_next_ptr);
             target.raw().as_live_mut().write(tab::NEXT, cur.as_ptr());
         }
-        *super::host::redraw_tabline() = true;
+        reovim_base::editor_globals::set_redraw_tabline(true);
     }
 }
 export!(reovim_tabpage_move,tabpage_move,(nr:i32)->());
@@ -4745,7 +4745,7 @@ unsafe fn win_enter_ext(wp: *mut c_void, flags: i32) {
             *super::host::current_win(),
             crate::value::window::WIN_REDR_STATUS,
         ) = true;
-        *super::host::redraw_tabline() = true;
+        reovim_base::editor_globals::set_redraw_tabline(true);
         if reovim_base::editor_globals::restart_edit() != 0 {
             crate::value::window::eval_retired::reovim_window_redraw_level(
                 *super::host::current_win(),
@@ -4882,7 +4882,7 @@ unsafe fn win_new_tabpage(
         } else {
             unuse_tabpage(*super::host::current_tab());
             use_tabpage(old);
-            *super::host::redraw_tabline() = true;
+            reovim_base::editor_globals::set_redraw_tabline(true);
             if i64::from(load::<i32>(
                 *super::host::current_tab(),
                 super::TAB_OLD_ROWS,
@@ -5483,7 +5483,7 @@ unsafe fn win_close_othertab(
                     *field::<*mut c_void>(previous, crate::value::window::TAB_NEXT) =
                         load(tab, crate::value::window::TAB_NEXT);
                 }
-                *super::host::redraw_tabline() = true;
+                reovim_base::editor_globals::set_redraw_tabline(true);
                 if old_height != tabline_height() {
                     win_new_screen_rows();
                 }

@@ -218,7 +218,7 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
         buf_ref.write(buf::CHANGED_INVALID, true);
         retired::storage_set_flags(b);
         retired::redraw_buf_status_later(b);
-        *glob::REDRAW_TAB.ptr() = true;
+        reovim_base::editor_globals::set_redraw_tabline(true);
         reovim_base::editor_globals::set_need_maketitle(1);
     }
 }
@@ -241,7 +241,7 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
                 reovim_change_save_format(b);
             }
             retired::redraw_buf_status_later(b);
-            *glob::REDRAW_TAB.ptr() = true;
+            reovim_base::editor_globals::set_redraw_tabline(true);
             reovim_base::editor_globals::set_need_maketitle(1);
             retired::buffer_increment_tick(b);
         } else if always {

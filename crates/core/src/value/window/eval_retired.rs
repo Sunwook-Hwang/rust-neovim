@@ -932,7 +932,6 @@ use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
-use crate::startup::globals_retired::redraw_tabline;
 pub(crate) use crate::startup::globals_retired::secure;
 pub(crate) use crate::startup::globals_retired::starting;
 use crate::startup::globals_retired::swb_flags;
@@ -1178,10 +1177,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn lastused_tab() -> *mut *mut c_void {
         super::lastused_tabpage.get().cast()
-    }
-    #[inline(always)]
-    pub fn redraw_tabline() -> *mut bool {
-        super::redraw_tabline.get().cast()
     }
     #[inline(always)]
     pub fn msg_scrolled() -> *const i32 {

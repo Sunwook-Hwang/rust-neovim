@@ -101,7 +101,7 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
             buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
         }
         reovim_upcall_l6s_status_redraw_all();
-        *crate::value::window::host::redraw_tabline() = true;
+        reovim_base::editor_globals::set_redraw_tabline(true);
     }
 }
 

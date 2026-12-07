@@ -85,7 +85,6 @@ unsafe extern "C-unwind" {
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
     pub fn reovim_upcall_l2_fileio_decode_context(line_count: *mut i32, is_binary: *mut bool);
     pub fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32;
-    pub fn reovim_upcall_l2_fs_stdin_fd() -> i32;
     pub fn reovim_upcall_l2_fs_uv_open(path: *const u8, flags: i32, mode: i32) -> i32;
     pub fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
     pub fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32;

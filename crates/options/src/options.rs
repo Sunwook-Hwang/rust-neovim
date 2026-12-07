@@ -511,7 +511,7 @@ option_safe!(reovim_set_fileformat, (style:i32, flags:i32) -> (), {
         reovim_set_option_direct(FILEFORMAT_INDEX, value, flags, 0);
     }
     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_status_later(*crate::value::window::host::current_buf());
-    *crate::options::host::tabline_redraw() = true;
+    reovim_base::editor_globals::set_redraw_tabline(true);
     reovim_base::editor_globals::set_need_maketitle(1);
 });
 export!(reovim_get_scrolloff_value, (window:*mut c_void) -> i64, {
@@ -2021,7 +2021,7 @@ export!(reovim_validate_opt_idx, (window:*mut c_void, index:i32, option_flags:i3
 export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:u32) -> (), {
     let all = flags & ((1<<8)|(1<<9)) == ((1<<8)|(1<<9));
     if flags & (1<<7) != 0 || all { crate::value::window::host::status_redraw_all(); }
-    if flags & (1<<6) != 0 || all { *crate::value::window::host::redraw_tabline() = true; }
+    if flags & (1<<6) != 0 || all { reovim_base::editor_globals::set_redraw_tabline(true); }
     if flags & ((1<<8)|(1<<9)) != 0 || all {
         if flags & (1<<22) != 0 { crate::value::window::eval_retired::reovim_window_redraw_level(window,40); }
         else { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
@@ -3045,7 +3045,7 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
                 return None;
             }
             *WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::REDR_STATUS) = true;
-            *crate::value::window::host::redraw_tabline() = true;
+            reovim_base::editor_globals::set_redraw_tabline(true);
             reovim_base::editor_globals::set_need_maketitle(1);
         }
         Some(reovim_optval_copy(

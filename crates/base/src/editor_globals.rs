@@ -200,6 +200,7 @@ static EMSG_OFF: AtomicI32 = AtomicI32::new(0);
 static MSG_COL: AtomicI32 = AtomicI32::new(0);
 static MSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static RESTART_EDIT: AtomicI32 = AtomicI32::new(0);
+static REDRAW_TABLINE: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2583,6 +2584,18 @@ pub fn set_restart_edit(value: i32) {
     RESTART_EDIT.store(value, Ordering::Relaxed);
 }
 
+/// Whether the tabline needs redrawing (`redraw_tabline`).
+#[inline]
+pub fn redraw_tabline() -> bool {
+    REDRAW_TABLINE.load(Ordering::Relaxed)
+}
+
+/// Set `redraw_tabline`.
+#[inline]
+pub fn set_redraw_tabline(value: bool) {
+    REDRAW_TABLINE.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3434,5 +3447,13 @@ mod tests {
         set_restart_edit(b'i' as i32);
         assert_eq!(restart_edit(), b'i' as i32);
         set_restart_edit(0);
+    }
+
+    #[test]
+    fn pillar_a17_redraw_tabline_roundtrip() {
+        set_redraw_tabline(true);
+        assert!(redraw_tabline());
+        set_redraw_tabline(false);
+        assert!(!redraw_tabline());
     }
 }

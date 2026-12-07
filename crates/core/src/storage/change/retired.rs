@@ -178,7 +178,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_global_ptr(which: i32) -> *mut c_void {
         use crate::startup::globals_retired as g;
         match which {
-            0 => (g::redraw_tabline.get()).cast(),
             3 => (g::p_deco.get()).cast(),
             5 => g::State.get().cast(),
             6 => (g::p_sm.get()).cast(),

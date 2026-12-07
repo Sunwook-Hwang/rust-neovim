@@ -39,13 +39,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn redraw_tabline(&self) -> *const bool {
-        crate::startup::globals_retired::redraw_tabline
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn state(&self) -> *const i32 {
         crate::startup::globals_retired::State
             .get()
@@ -457,7 +450,7 @@ pub unsafe extern "C" fn reovim_redraw_statuslines() {
                 .cast();
         }
         crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut());
-        if *h.redraw_tabline() {
+        if reovim_base::editor_globals::redraw_tabline() {
             crate::statusline::reovim_draw_tabline();
         }
         if reovim_base::editor_globals::need_maketitle() != 0 {
@@ -1234,7 +1227,7 @@ unsafe fn clear_screen(h: &Screen) {
         reovim_redraw_all_later(40);
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
         reovim_base::editor_globals::set_redraw_cmdline(true);
-        *h.redraw_tabline().cast_mut() = true;
+        reovim_base::editor_globals::set_redraw_tabline(true);
         *REDRAW_POPUP = true;
         crate::popupmenu::reovim_pum_invalidate();
         let mut win = first(h);
@@ -1396,7 +1389,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     }
     crate::compositor::reovim_ui_comp_set_screen_valid(true);
     crate::decoration::reovim_decor_providers_start();
-    if crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut()) { reovim_base::editor_globals::set_redraw_cmdline(true); *h.redraw_tabline().cast_mut() = true; }
+    if crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut()) { reovim_base::editor_globals::set_redraw_cmdline(true); reovim_base::editor_globals::set_redraw_tabline(true); }
     if reovim_base::editor_globals::clear_cmdline() { crate::message::reovim_msg_check_for_delay(false); }
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::REDRAW_TYPE) < 40 {
         let win = *crate::value::window::host::current_win();
@@ -1404,7 +1397,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::NRWIDTH) != width { *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::REDRAW_TYPE) = 40; }
     }
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::REDRAW_TYPE) == 20 { crate::cursor::viewport::reovim_update_curswant(); }
-    if *h.redraw_tabline() || kind >= 40 {
+    if reovim_base::editor_globals::redraw_tabline() || kind >= 40 {
         crate::highlight::core::abi::reovim_hlcore_update_window_hl(*crate::value::window::host::current_win(), kind >= 40);
         let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
@@ -2570,7 +2563,9 @@ pub(crate) struct RenderPlan {
     pub(crate) conceal_lines: bool,
 }
 
-static RENDER_PLAN: SyncCell<RenderPlan> = SyncCell::new(RenderPlan::ANY);
+thread_local! {
+    static RENDER_PLAN: core::cell::Cell<RenderPlan> = const { core::cell::Cell::new(RenderPlan::ANY) };
+}
 
 impl RenderPlan {
     const ANY: Self = Self {
@@ -2581,9 +2576,8 @@ impl RenderPlan {
     };
 
     /// The kinds that may have marks in `win`'s buffer; all of them outside a planned update.
-    pub(crate) unsafe fn of(win: *mut c_void) -> Self {
-        // SAFETY: main-thread-only static, read by value.
-        let plan = unsafe { RENDER_PLAN.get().cast_const().read() };
+    pub(crate) fn of(win: *mut c_void) -> Self {
+        let plan = RENDER_PLAN.with(core::cell::Cell::get);
         if plan.win == win && !win.is_null() {
             plan
         } else {
@@ -2610,13 +2604,12 @@ impl RenderPlan {
                     conceal_lines: meta(4) || crate::decoration::has_active_conceal_line_provider(),
                 }
             };
-            RENDER_PLAN.get().write(plan);
+            RENDER_PLAN.with(|cell| cell.set(plan));
         }
     }
 
-    pub(crate) unsafe fn end() {
-        // SAFETY: main-thread-only static.
-        unsafe { RENDER_PLAN.get().write(Self::ANY) }
+    pub(crate) fn end() {
+        RENDER_PLAN.with(|cell| cell.set(Self::ANY));
     }
 }
 /// # Safety

@@ -152,7 +152,6 @@ pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::pum_want;
 use crate::startup::globals_retired::quit_more;
 use crate::startup::globals_retired::redir_off;
-use crate::startup::globals_retired::redraw_tabline;
 pub(crate) use crate::startup::globals_retired::sandbox;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
@@ -1747,10 +1746,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn global_scrolloff() -> *const i64 {
         (p_so.get().cast_const()).cast()
-    }
-    #[inline(always)]
-    pub fn tabline_redraw() -> *mut bool {
-        redraw_tabline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn modifiable_error() -> *const u8 {

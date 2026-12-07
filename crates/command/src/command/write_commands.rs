@@ -234,7 +234,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg) {
             if reovim_write_rename((*e).arg) == 0 {
                 return;
             }
-            *super::ex_cmds_retired::write_native::redraw_tabline() = true;
+            reovim_base::editor_globals::set_redraw_tabline(true);
         }
         if *(*e).arg == 0 || !super::ex_cmds_retired::shortmess(id(6)) {
             super::ex_cmds_retired::fileinfo(0, 0, (*e).forceit != 0);

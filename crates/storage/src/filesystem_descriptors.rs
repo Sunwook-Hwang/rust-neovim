@@ -4,7 +4,6 @@ use crate::upcalls::reovim_upcall_l2_fs_log_cloexec_err as log_cloexec_err;
 #[cfg(windows)]
 use crate::upcalls::reovim_upcall_l2_fs_replace_stdin_to_conin as replace_stdin_to_conin;
 use crate::upcalls::{
-    reovim_upcall_l2_fs_stdin_fd as stdin_fd_val,
     reovim_upcall_l2_fs_uv_from_sys_error as uv_from_sys_error,
     reovim_upcall_l2_fs_uv_open as uv_open,
 };
@@ -298,7 +297,13 @@ pub unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) 
 /// Opens or returns the saved stdin descriptor.
 pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
     // SAFETY: reads saved `stdin_fd` via L2 upcall and uses thread-local errno pointer.
-    unsafe { reovim_os_open_stdin_fd(stdin_fd_val(), STDIN_FILENO, errno_ptr()) }
+    unsafe {
+        reovim_os_open_stdin_fd(
+            reovim_base::editor_globals::stdin_fd(),
+            STDIN_FILENO,
+            errno_ptr(),
+        )
+    }
 }
 
 /// # Safety

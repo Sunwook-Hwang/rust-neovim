@@ -2091,7 +2091,7 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         }
         let mut flush_ui = (*opts).flush;
         if (*opts).tabline {
-            if *s.redraw_tabline()
+            if reovim_base::editor_globals::redraw_tabline()
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::first_win(),
                 )
