@@ -103,8 +103,6 @@ pub(super) unsafe extern "C" fn fs_full_name(
     }
 }
 
-pub(super) use crate::upcalls::reovim_upcall_l2_fs_init_error as fs_init_error;
-
 #[inline]
 pub(super) unsafe fn cstr_as_api_string(p: *mut u8) -> ApiString {
     // SAFETY: Caller passes a nullable NUL-terminated heap C string.

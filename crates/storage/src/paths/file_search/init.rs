@@ -1,7 +1,7 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
 use super::{
-    ApiString, Context, FullName_save, PATHSEPSTR, cstr_as_api_string, fs_full_name, fs_init_error,
-    isalpha, state::*, state_host,
+    ApiString, Context, FullName_save, PATHSEPSTR, cstr_as_api_string, fs_full_name, isalpha,
+    state::*, state_host,
 };
 use crate::paths::{
     BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail, separator,
@@ -161,11 +161,17 @@ unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32) -> bool {
         (*ctx).fixed = copy_string(path, star_pos, state);
         match encode_wild_parts(&path_bytes[star_pos..], flags, state.maxpath) {
             WildEncodeResult::InvalidDepth => {
-                fs_init_error(true);
+                const MSG: &[u8] = if cfg!(windows) {
+                    b"E343: Invalid path: '**[number]' must be at the end of the path or be followed by '\\'."
+                } else {
+                    b"E343: Invalid path: '**[number]' must be at the end of the path or be followed by '/'."
+                };
+                crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
                 false
             }
             WildEncodeResult::Truncated(encoded) => {
-                fs_init_error(false);
+                const MSG: &[u8] = b"E854: Path too long for completion";
+                crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
                 (*ctx).wild = copy_string(encoded.as_ptr(), encoded.len(), state);
                 true
             }
@@ -243,7 +249,8 @@ unsafe fn prepare(
         let fixed = (*ctx).fixed;
         let start = (*ctx).start;
         if start.size + fixed.size + 3 >= cap {
-            fs_init_error(false);
+            const MSG: &[u8] = b"E854: Path too long for completion";
+            crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
             return false;
         }
         reset_scratch(scratch, start.data, start.size);

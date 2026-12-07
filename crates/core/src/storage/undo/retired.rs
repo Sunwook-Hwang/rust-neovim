@@ -720,34 +720,10 @@ mod l2_upcall_exports {
         unsafe { reovim_undo_native_error(id) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_corruption")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_corruption(
-        tag: *const u8,
-        name: *const u8,
-    ) {
-        // SAFETY: Caller passes valid NUL-terminated strings.
-        unsafe { reovim_undo_native_corruption(tag, name) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_replay_message")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_replay_message(kind: i32) {
         // SAFETY: Delegates to `reovim_undo_native_replay_message`.
         unsafe { reovim_undo_native_replay_message(kind) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_apply_error")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_apply_error() {
-        // SAFETY: Delegates to `reovim_undo_native_apply_error`.
-        unsafe { reovim_undo_native_apply_error() }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_time_error")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_time_error(
-        step: i32,
-        internal: bool,
-    ) {
-        // SAFETY: Delegates to `reovim_undo_native_time_error`.
-        unsafe { reovim_undo_native_time_error(step, internal) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_calendar")]

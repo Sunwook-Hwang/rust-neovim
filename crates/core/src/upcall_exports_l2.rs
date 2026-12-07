@@ -528,13 +528,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
     }
 }
 
-/// Reports invalid path depth/syntax error for `reovim-storage::paths::file_search::init`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_init_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_init_error(invalid_depth: bool) {
-    // SAFETY: Delegates directly to `paths::file_search::fs_init_error`.
-    unsafe { crate::paths::file_search::fs_init_error(invalid_depth) }
-}
-
 /// Returns pointer to `STATE_HOST` for `reovim-storage::paths::file_search`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_state_host_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void {

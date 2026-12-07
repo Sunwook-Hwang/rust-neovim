@@ -515,10 +515,6 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*mut c_void, bool, *mut u8) -> bool =
         crate::upcall_exports_l2::reovim_upcall_l2_path_regexec_ic;
     // PR A4l (`paths/file_search` 5 submodules)
-    let _: unsafe extern "C-unwind" fn(bool) =
-        reovim_storage::upcalls::reovim_upcall_l2_fs_init_error;
-    let _: unsafe extern "C-unwind" fn(bool) =
-        crate::upcall_exports_l2::reovim_upcall_l2_fs_init_error;
     let _: unsafe extern "C-unwind" fn() -> *const c_void =
         reovim_storage::upcalls::reovim_upcall_l2_fs_state_host_ptr;
     let _: unsafe extern "C-unwind" fn() -> *const c_void =

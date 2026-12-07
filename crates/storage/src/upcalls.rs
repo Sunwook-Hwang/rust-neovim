@@ -187,7 +187,7 @@ unsafe extern "C-unwind" {
     // PR A4l (`paths/file_search` 5 submodules)
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
-    pub fn reovim_upcall_l2_fs_init_error(invalid_depth: bool);
+    pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
@@ -242,11 +242,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_verbose_enter();
     pub fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l2_undo_native_error(id: i32);
-    pub fn reovim_upcall_l2_undo_native_corruption(tag: *const u8, name: *const u8);
     pub fn reovim_upcall_l2_undo_native_replay_message(kind: i32);
     pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::codec::Extmark, undo: bool);
-    pub fn reovim_upcall_l2_undo_native_apply_error();
-    pub fn reovim_upcall_l2_undo_native_time_error(step: i32, internal: bool);
     pub fn reovim_upcall_l2_undo_native_calendar(
         out: *mut u8,
         capacity: usize,

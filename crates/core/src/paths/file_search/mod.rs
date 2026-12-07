@@ -23,11 +23,6 @@ const PLATFORM_FLAGS: u32 = 1;
 #[cfg(windows)]
 const PLATFORM_FLAGS: u32 = 2 | 4;
 
-#[cfg(windows)]
-const PATHSEPSTR: &[u8] = b"\\\0";
-#[cfg(not(windows))]
-const PATHSEPSTR: &[u8] = b"/\0";
-
 static FF_EXPAND_BUFFER: SyncCell<ApiString> = SyncCell::new(ApiString {
     data: core::ptr::null_mut(),
     size: 0,
@@ -206,22 +201,6 @@ unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
     // SAFETY: Caller passes valid NUL-terminated format `message` and `name` on the main thread.
     unsafe {
         crate::message::semsg_fmt(message, &[crate::message::FormatArg::Str(name)]);
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn fs_init_error(invalid_depth: bool) {
-    // SAFETY: Called on the main thread with static NUL-terminated format strings.
-    unsafe {
-        if invalid_depth {
-            crate::message::semsg_fmt(
-                c"E343: Invalid path: '**[number]' must be at the end of the path or be followed by '%s'."
-                    .as_ptr()
-                    .cast(),
-                &[crate::message::FormatArg::Str(PATHSEPSTR.as_ptr())],
-            );
-        } else {
-            crate::message::emsg(c"E854: Path too long for completion".as_ptr().cast());
-        }
     }
 }
 

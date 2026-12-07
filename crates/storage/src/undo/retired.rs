@@ -73,6 +73,7 @@ pub(super) use crate::fileio_stdio::reovim_fileio_read_number as read_number_str
 pub(super) use crate::filesystem_descriptors::{
     reovim_os_fopen as os_fopen, reovim_os_open as os_open,
 };
+pub(super) use crate::undo::file::reovim_undo_corruption as reovim_undo_native_corruption;
 pub(super) use crate::upcalls::{
     reovim_upcall_ev_ac_block_autocmds as block_autocmds,
     reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,
@@ -83,9 +84,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_messaging as messaging, reovim_upcall_l2_undo_msg_end as msg_end,
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l2_undo_msg_start as msg_start,
-    reovim_upcall_l2_undo_native_apply_error as reovim_undo_native_apply_error,
     reovim_upcall_l2_undo_native_calendar as reovim_undo_native_calendar,
-    reovim_upcall_l2_undo_native_corruption as reovim_undo_native_corruption,
     reovim_upcall_l2_undo_native_error as reovim_undo_native_error,
     reovim_upcall_l2_undo_native_file_acl as reovim_undo_native_file_acl,
     reovim_upcall_l2_undo_native_file_group as reovim_undo_native_file_group,
@@ -96,7 +95,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_undo_native_replay_message as reovim_undo_native_replay_message,
     reovim_upcall_l2_undo_native_resolve as reovim_undo_native_resolve,
     reovim_upcall_l2_undo_native_summary as reovim_undo_native_summary,
-    reovim_upcall_l2_undo_native_time_error as reovim_undo_native_time_error,
     reovim_upcall_l2_undo_os_getperm as os_getperm, reovim_upcall_l2_undo_os_setperm as os_setperm,
     reovim_upcall_l2_undo_update_tick as update_tick,
     reovim_upcall_l2s_buffer_empty as buffer_empty, reovim_upcall_l2s_buffer_type as buffer_type,

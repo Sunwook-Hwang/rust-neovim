@@ -66,7 +66,8 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             };
             if !validate_entry_bounds(top, bottom, line_count) {
                 retired::unblock_autocmds();
-                retired::reovim_undo_native_apply_error();
+                const MSG: &[u8] = b"E438: u_undo: line numbers wrong";
+                crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
                 retired::changed(current());
                 return;
             }
