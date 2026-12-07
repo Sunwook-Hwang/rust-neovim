@@ -232,7 +232,6 @@ unsafe extern "C-unwind" {
     ) -> ApiObject;
     pub fn reovim_upcall_opt_ret_completion_no_match(pattern: *const u8);
     pub fn reovim_upcall_opt_ret_completion_type_error(kind: *const u8);
-    pub fn reovim_upcall_opt_ret_error_message(essage: *const u8);
     pub fn reovim_upcall_opt_ret_expand_argopt(
         a0: *mut u8,
         a1: *mut c_void,
@@ -249,19 +248,6 @@ unsafe extern "C-unwind" {
         one: bool,
         start: *const u8,
     );
-    pub fn reovim_upcall_opt_ret_expand_wildcards(
-        a0: i32,
-        a1: *mut *mut u8,
-        a2: *mut i32,
-        a3: *mut *mut *mut u8,
-        a4: i32,
-    ) -> i32;
-    pub fn reovim_upcall_opt_ret_expand_wildcards_eval(
-        a0: *mut *mut u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: i32,
-    ) -> i32;
     pub fn reovim_upcall_opt_ret_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8;
     pub fn reovim_upcall_opt_ret_init_window_config(config: *mut c_void);
     pub fn reovim_upcall_opt_ret_last_set_msg(a0: OptionContext);
@@ -273,19 +259,12 @@ unsafe extern "C-unwind" {
         a3: bool,
         a4: i32,
     );
-    pub fn reovim_upcall_opt_ret_rem_backslash(a0: *const u8) -> bool;
     pub fn reovim_upcall_opt_ret_sb_text_start_cmdline();
     pub fn reovim_upcall_opt_ret_set_context_for_expression(
         a0: *mut c_void,
         a1: *const u8,
         a2: i32,
     );
-    pub fn reovim_upcall_opt_ret_set_context_in_autocmd(
-        a0: *mut c_void,
-        a1: *mut u8,
-        a2: bool,
-    ) -> *mut u8;
-    pub fn reovim_upcall_opt_ret_translate(ext: *const u8) -> *const u8;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
     /// `&p_vfile` ('verbosefile'), which reovim-options defines.

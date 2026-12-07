@@ -199,14 +199,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_isdir(path: *const u8) -> bo
 }
 
 /// # Safety
-/// Forwards `crate::paths::native::fnamecmp` for `reovim-text::spell_sugload`.
-#[unsafe(export_name = "reovim_upcall_l3_fnamecmp")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *const u8) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated paths `a` and `b`.
-    unsafe { crate::paths::native::fnamecmp(a, b) }
-}
-
-/// # Safety
 /// Forwards `reovim_spell_sugfile_show` for `reovim-text::spell_sugfile`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_show")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_show(text: *const u8) {

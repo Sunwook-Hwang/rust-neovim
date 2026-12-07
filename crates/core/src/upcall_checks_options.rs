@@ -156,15 +156,12 @@ check_upcall_opt!(reovim_upcall_opt_ret_completion_external_wildmenu, () -> bool
 check_upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (i32, *const u8, *mut ApiError) -> ApiObject);
 check_upcall_opt!(reovim_upcall_opt_ret_completion_no_match, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_ret_completion_type_error, (*const u8));
-check_upcall_opt!(reovim_upcall_opt_ret_error_message, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_ret_expand_argopt, (*mut u8, *mut c_void, *mut crate::value::abi_types::Match, *mut *mut *mut u8, *mut i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_expand_env_save_opt, (*mut u8, bool) -> *mut u8);
 check_upcall_opt!(
     reovim_upcall_opt_ret_expand_environment,
     (*const u8, *mut u8, usize, bool, bool, *const u8)
 );
-check_upcall_opt!(reovim_upcall_opt_ret_expand_wildcards, (i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_expand_wildcards_eval, (*mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (*mut c_void, i32) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_ret_init_window_config, (*mut c_void));
 check_upcall_opt!(reovim_upcall_opt_ret_last_set_msg, (OptionContext));
@@ -173,14 +170,11 @@ check_upcall_opt!(
     reovim_upcall_opt_ret_pum_display,
     (*mut PopupItem, i32, i32, bool, i32)
 );
-check_upcall_opt!(reovim_upcall_opt_ret_rem_backslash, (*const u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_ret_sb_text_start_cmdline, ());
 check_upcall_opt!(
     reovim_upcall_opt_ret_set_context_for_expression,
     (*mut c_void, *const u8, i32)
 );
-check_upcall_opt!(reovim_upcall_opt_ret_set_context_in_autocmd, (*mut c_void, *mut u8, bool) -> *mut u8);
-check_upcall_opt!(reovim_upcall_opt_ret_translate, (*const u8) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
 check_upcall_opt!(reovim_upcall_opt_p_vfile_ptr, () -> *mut *mut u8);

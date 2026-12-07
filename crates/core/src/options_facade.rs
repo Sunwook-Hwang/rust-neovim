@@ -332,6 +332,8 @@ pub mod retired {
     pub use crate::options::option_retired::{
         c_csh_like_shell as csh_like_shell, c_get_option as get_option,
     };
+    pub use crate::paths::retired::entry_expand_wildcards as expand_wildcards;
+    pub use crate::paths::retired::entry_expand_wildcards_eval as expand_wildcards_eval;
     pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
     pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
@@ -354,6 +356,7 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show,
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
+    pub use reovim_base::upcalls::emsg_cstr as error_message;
     pub use up::reovim_upcall_opt_ret_call_func_retlist as call_func_retlist;
     pub use up::reovim_upcall_opt_ret_call_func_retstr as call_func_retstr;
     pub use up::reovim_upcall_opt_ret_cmdline_clipboard_provider as cmdline_clipboard_provider;
@@ -366,12 +369,9 @@ pub mod retired {
     pub use up::reovim_upcall_opt_ret_completion_lua_names as completion_lua_names;
     pub use up::reovim_upcall_opt_ret_completion_no_match as completion_no_match;
     pub use up::reovim_upcall_opt_ret_completion_type_error as completion_type_error;
-    pub use up::reovim_upcall_opt_ret_error_message as error_message;
     pub use up::reovim_upcall_opt_ret_expand_argopt as expand_argopt;
     pub use up::reovim_upcall_opt_ret_expand_env_save_opt as expand_env_save_opt;
     pub use up::reovim_upcall_opt_ret_expand_environment as expand_environment;
-    pub use up::reovim_upcall_opt_ret_expand_wildcards as expand_wildcards;
-    pub use up::reovim_upcall_opt_ret_expand_wildcards_eval as expand_wildcards_eval;
     pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
         // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
         unsafe { up::reovim_upcall_opt_ret_get_fileformat_name(context, index) }
@@ -385,8 +385,9 @@ pub mod retired {
     pub use up::reovim_upcall_opt_ret_pum_display as pum_display;
     pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated string pointer.
-        unsafe { up::reovim_upcall_opt_ret_rem_backslash(a0) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
     }
+    pub use crate::autocmd::retired::set_context_in_autocmd;
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
@@ -400,6 +401,7 @@ pub mod retired {
     pub use crate::xmalloc_u8 as xmalloc;
     pub use up::reovim_upcall_opt_ret_sb_text_start_cmdline as sb_text_start_cmdline;
     pub use up::reovim_upcall_opt_ret_set_context_for_expression as set_context_for_expression;
-    pub use up::reovim_upcall_opt_ret_set_context_in_autocmd as set_context_in_autocmd;
-    pub use up::reovim_upcall_opt_ret_translate as translate;
+    pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
+        text
+    }
 }

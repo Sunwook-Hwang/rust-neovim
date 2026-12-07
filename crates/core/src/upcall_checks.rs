@@ -591,10 +591,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_os_isdir;
     let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_os_isdir;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_fnamecmp;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_fnamecmp;
     let _: unsafe extern "C-unwind" fn(*const u8) =
         reovim_text::upcalls::reovim_upcall_l3_spell_sugfile_show;
     let _: unsafe extern "C-unwind" fn(*const u8) =

@@ -11,7 +11,7 @@ use crate::{
         reovim_upcall_ev_ac_apply_autocmds as apply_autocmds, reovim_upcall_l2_undo_global_ptr,
         reovim_upcall_l2s_set_bufref as bufref_init,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
-        reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_fnamecmp as fnamecmp,
+        reovim_upcall_l3_expand_env as expand_env,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
@@ -26,6 +26,7 @@ use core::{
 use reovim_base::SyncCell;
 use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
+use reovim_base::upcalls::path_fnamecmp as fnamecmp;
 use reovim_base::{
     allocation::{self, xfree, xmalloc},
     garray::{self, GArray},

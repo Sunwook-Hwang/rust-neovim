@@ -5,10 +5,11 @@ use crate::spell_file_read::{self as file_read, Reader};
 use crate::spell_models::{Language, Slang};
 use crate::spell_sugtable as sugtable;
 use crate::upcalls::{
-    reovim_upcall_l3_fnamecmp as fnamecmp, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
 use core::ptr;
+use reovim_base::upcalls::path_fnamecmp as fnamecmp;
 use reovim_base::{garray::GArray, libc_ext::fclose};
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";

@@ -44,7 +44,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool;
-    pub fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *const u8) -> i32;
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
