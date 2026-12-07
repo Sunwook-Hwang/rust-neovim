@@ -3283,35 +3283,33 @@ unsafe fn ex_buffer_all(args: *mut c_void) {
 export!(reovim_ex_buffer_all,ex_buffer_all,(args:*mut c_void)->());
 
 // snprintf("%s")'s bounded byte copy, with the same returned stored length.
-unsafe fn fileinfo_append(output: *mut u8, capacity: usize, bytes: &[u8]) -> usize {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let length = bytes.len().min(capacity.saturating_sub(1));
-        if capacity != 0 {
-            ptr::copy_nonoverlapping(bytes.as_ptr(), output, length);
-            *output.add(length) = 0;
-        }
-        length
+fn fileinfo_append(output: &mut [u8], bytes: &[u8]) -> usize {
+    if output.is_empty() {
+        return 0;
     }
+    let length = bytes.len().min(output.len() - 1);
+    output[..length].copy_from_slice(&bytes[..length]);
+    output[length] = 0;
+    length
 }
 unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let output = crate::allocation::xmalloc(1025).cast::<u8>();
+        let out_slice = core::slice::from_raw_parts_mut(output, 1025);
         let mut length = 0;
         if full > 1 {
-            length += fileinfo_append(output, 1025, b"buf ");
+            length += fileinfo_append(out_slice, b"buf ");
             let number = WindowDecimal::new(i64::from(load::<i32>(*super::host::current_buf(), crate::value::window::BUF_NUMBER)));
-            length += fileinfo_append(output.add(length), 1025 - length, number.digits());
-            length += fileinfo_append(output.add(length), 1025 - length, b": ");
+            length += fileinfo_append(&mut out_slice[length..], number.digits());
+            length += fileinfo_append(&mut out_slice[length..], b": ");
         }
-        *output.add(length) = b'"';
+        out_slice[length] = b'"';
         length += 1;
         let name = buf_spname(*super::host::current_buf());
         if !name.is_null() {
             length += fileinfo_append(
-                output.add(length),
-                1025 - length,
+                &mut out_slice[length..],
                 CStr::from_ptr(name.cast()).to_bytes(),
             );
         } else {
@@ -3333,7 +3331,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             length += CStr::from_ptr(output.add(length).cast()).to_bytes().len();
         }
         let dont_write = bt_dontwrite(*super::host::current_buf());
-        length += fileinfo_append(output.add(length), 1025 - length, b"\"");
+        length += fileinfo_append(&mut out_slice[length..], b"\"");
         let modified = if crate::value::window::eval_retired::reovim_window_buffer_changed(*super::host::current_buf()) {
             if super::host::shortmessage_modified() {
                 c" [+]".as_ptr().cast()
@@ -3344,8 +3342,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             c" ".as_ptr().cast()
         };
         length += fileinfo_append(
-            output.add(length),
-            1025 - length,
+            &mut out_slice[length..],
             CStr::from_ptr(modified.cast()).to_bytes(),
         );
         for (flag, text) in [
@@ -3358,8 +3355,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             {
                 let text = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
                 length += fileinfo_append(
-                    output.add(length),
-                    1025 - length,
+                    &mut out_slice[length..],
                     CStr::from_ptr(text.cast()).to_bytes(),
                 );
             }
@@ -3375,8 +3371,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 .cast(),
             );
             length += fileinfo_append(
-                output.add(length),
-                1025 - length,
+                &mut out_slice[length..],
                 CStr::from_ptr(text.cast()).to_bytes(),
             );
         }
@@ -3384,22 +3379,20 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             || load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_WRITE_MASK != 0
             || load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_READONLY) != 0
         {
-            length += fileinfo_append(output.add(length), 1025 - length, b" ");
+            length += fileinfo_append(&mut out_slice[length..], b" ");
         }
         if load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
             let text = crate::value::typval_retired::reovim_value_translate(c"--No lines in buffer--".as_ptr().cast());
             length += fileinfo_append(
-                output.add(length),
-                1025 - length,
+                &mut out_slice[length..],
                 CStr::from_ptr(text.cast()).to_bytes(),
             );
         } else {
             let cursor = load::<crate::value::mbyte::Position>(*super::host::current_win(), super::host::win_cursor());
             let count = load::<i32>(*super::host::current_buf(), crate::value::window::BUF_LINES);
             let ruler = *super::host::ruler() != 0;
-            let out = core::slice::from_raw_parts_mut(output.add(length), 1025 - length);
             length += super::host::fileinfo_lines(
-                out,
+                &mut out_slice[length..],
                 i64::from(cursor.line),
                 i64::from(count),
                 calc_percentage(cursor.line as i64, count as i64),
@@ -3420,7 +3413,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             eval_retired::msg_start();
             let saved_scroll = reovim_base::editor_globals::msg_scroll();
             reovim_base::editor_globals::set_msg_scroll(1);
-            super::host::fileinfo_message(output);
+            super::host::fileinfo_message(CStr::from_ptr(output.cast()));
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         } else {
             let message = super::host::fileinfo_truncate(output);
@@ -3440,15 +3433,19 @@ unsafe fn buflist_list(args: *mut c_void) {
         let time_order = CStr::from_ptr(load::<*mut u8>(args, super::EX_ARGUMENT).cast())
             .to_bytes()
             .contains(&b't');
-        let mut sorted = Vec::<*mut c_void>::new();
+        let mut sorted = Vec::new();
         let mut buffer = *super::host::first_buffer();
         if time_order {
-            while !buffer.is_null() {
-                sorted.push(buffer);
-                buffer = load(buffer, crate::value::window::BUFFER_NEXT);
+            let mut cur = super::host::firstbuf_live();
+            while let Some(live_buf) = cur {
+                sorted.push(live_buf);
+                cur = live_buf.next();
             }
-            super::host::sort_buffer_list(sorted.as_mut_ptr(), sorted.len());
-            buffer = sorted.first().copied().unwrap_or(ptr::null_mut());
+            super::host::sort_buffer_list(&mut sorted);
+            buffer = sorted
+                .first()
+                .copied()
+                .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
         }
         let mut index = 0;
         while !buffer.is_null() && !*super::host::buffer_interrupt() {
@@ -3482,8 +3479,10 @@ unsafe fn buflist_list(args: *mut c_void) {
                 let name = buf_spname(buffer);
                 if !name.is_null() {
                     fileinfo_append(
-                        super::LIST_NAME_BUFFER,
-                        super::LIST_NAME_CAPACITY,
+                        core::slice::from_raw_parts_mut(
+                            super::LIST_NAME_BUFFER,
+                            super::LIST_NAME_CAPACITY,
+                        ),
                         CStr::from_ptr(name.cast()).to_bytes(),
                     );
                 } else {
@@ -3594,7 +3593,10 @@ unsafe fn buflist_list(args: *mut c_void) {
             }
             if time_order {
                 index += 1;
-                buffer = sorted.get(index).copied().unwrap_or(ptr::null_mut());
+                buffer = sorted
+                    .get(index)
+                    .copied()
+                    .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
             } else {
                 buffer = load(buffer, crate::value::window::BUFFER_NEXT);
             }

@@ -548,11 +548,8 @@ pub mod host_fns {
         emit_emsg(c"E855: Autocommands caused command to abort");
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_message(text: *mut u8) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::message::reovim_msg(text, 0);
-        }
+    pub(crate) fn fileinfo_message(text: &CStr) {
+        emit_msg(text, 0);
     }
     #[inline]
     pub(crate) unsafe fn fileinfo_truncate(text: *mut u8) -> *mut u8 {
@@ -1558,14 +1555,10 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino as buffer_parse_cino;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing as title_redrawing;
     #[inline]
-    pub(crate) unsafe fn sort_buffer_list(buffers: *mut *mut c_void, count: usize) {
-        if count <= 1 || buffers.is_null() {
-            return;
-        }
-        // SAFETY: Caller provides a valid slice of `count` live `buf_T*` pointers.
-        let slice = unsafe { core::slice::from_raw_parts_mut(buffers, count) };
-        let off = crate::value::window::BUFFER_LAST_USED;
-        sort_descending_by_key(slice, |&item| unsafe { load::<i64>(item, off) });
+    pub(crate) fn sort_buffer_list(buffers: &mut [reovim_base::typed_refs::LiveBuffer<'_>]) {
+        sort_descending_by_key(buffers, |item| {
+            item.read(reovim_base::typed_refs::buf::LAST_USED)
+        });
     }
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as completion_fuzzy_match;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;

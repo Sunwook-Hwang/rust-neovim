@@ -128,53 +128,51 @@ const FIO_UCS4: i32 = 0x08;
 const FIO_UTF16: i32 = 0x10;
 const FIO_ENDIAN_L: i32 = 0x80;
 const FIO_NOCONVERT: i32 = 0x2000;
-unsafe fn ucs2bytes(mut code: u32, destination: *mut *mut u8, flags: i32) -> bool {
-    unsafe {
-        let mut output = *destination;
-        let little = flags & FIO_ENDIAN_L != 0;
-        let mut error = false;
-        if flags & FIO_UCS4 != 0 {
-            let bytes = if little {
-                code.to_le_bytes()
-            } else {
-                code.to_be_bytes()
-            };
-            ptr::copy_nonoverlapping(bytes.as_ptr(), output, 4);
-            output = output.add(4);
-        } else if flags & (FIO_UCS2 | FIO_UTF16) != 0 {
-            if code >= 0x10000 {
-                if flags & FIO_UTF16 != 0 {
-                    code -= 0x10000;
-                    error = code >= 0x100000;
-                    let high = (((code >> 10) & 0x3ff) + 0xd800) as u16;
-                    let bytes = if little {
-                        high.to_le_bytes()
-                    } else {
-                        high.to_be_bytes()
-                    };
-                    ptr::copy_nonoverlapping(bytes.as_ptr(), output, 2);
-                    output = output.add(2);
-                    code = (code & 0x3ff) + 0xdc00;
-                } else {
-                    error = true;
-                }
-            }
-            let word = code as u16;
-            let bytes = if little {
-                word.to_le_bytes()
-            } else {
-                word.to_be_bytes()
-            };
-            ptr::copy_nonoverlapping(bytes.as_ptr(), output, 2);
-            output = output.add(2);
+fn ucs2bytes(mut code: u32, flags: i32) -> ([u8; 4], usize, bool) {
+    let mut buf = [0u8; 4];
+    let mut len = 0;
+    let little = flags & FIO_ENDIAN_L != 0;
+    let mut error = false;
+    if flags & FIO_UCS4 != 0 {
+        let bytes = if little {
+            code.to_le_bytes()
         } else {
-            error = code >= 0x100;
-            *output = if error { 0xbf } else { code as u8 };
-            output = output.add(1);
+            code.to_be_bytes()
+        };
+        buf[..4].copy_from_slice(&bytes);
+        len = 4;
+    } else if flags & (FIO_UCS2 | FIO_UTF16) != 0 {
+        if code >= 0x10000 {
+            if flags & FIO_UTF16 != 0 {
+                code -= 0x10000;
+                error = code >= 0x100000;
+                let high = (((code >> 10) & 0x3ff) + 0xd800) as u16;
+                let bytes = if little {
+                    high.to_le_bytes()
+                } else {
+                    high.to_be_bytes()
+                };
+                buf[..2].copy_from_slice(&bytes);
+                len = 2;
+                code = (code & 0x3ff) + 0xdc00;
+            } else {
+                error = true;
+            }
         }
-        *destination = output;
-        error
+        let word = code as u16;
+        let bytes = if little {
+            word.to_le_bytes()
+        } else {
+            word.to_be_bytes()
+        };
+        buf[len..len + 2].copy_from_slice(&bytes);
+        len += 2;
+    } else {
+        error = code >= 0x100;
+        buf[0] = if error { 0xbf } else { code as u8 };
+        len = 1;
     }
+    (buf, len, error)
 }
 unsafe fn make_bom(buffer: *mut u8, name: *mut u8) -> i32 {
     unsafe {
@@ -186,9 +184,9 @@ unsafe fn make_bom(buffer: *mut u8, name: *mut u8) -> i32 {
             ptr::copy_nonoverlapping([0xef, 0xbb, 0xbf].as_ptr(), buffer, 3);
             return 3;
         }
-        let mut end = buffer;
-        ucs2bytes(0xfeff, &mut end, flags);
-        end.offset_from(buffer) as i32
+        let (bytes, len, _) = ucs2bytes(0xfeff, flags);
+        ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, len);
+        len as i32
     }
 }
 unsafe fn buf_write_convert_with_iconv(state: *mut c_void,
@@ -281,7 +279,10 @@ unsafe fn buf_write_convert(state: *mut c_void,
                         return 0;
                     }
                 }
-                if ucs2bytes(code, &mut output, flags) && state.conversion_error == 0 {
+                let (bytes, len, conv_err) = ucs2bytes(code, flags);
+                ptr::copy_nonoverlapping(bytes.as_ptr(), output, len);
+                output = output.add(len);
+                if conv_err && state.conversion_error == 0 {
                     state.conversion_error = 1;
                     state.error_line = state.start_line;
                 }
@@ -860,8 +861,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                 loop {
                     let digits = WindowDecimal::new(number);
                     fileinfo_append(
-                        temporary_name.add(directory_length),
-                        crate::value::window::PATH_SIZE - directory_length,
+                        &mut temporary[directory_length..crate::value::window::PATH_SIZE],
                         digits.digits(),
                     );
                     if !super::host::file_info_link(temporary_name, info.cast()) {
@@ -1098,8 +1098,7 @@ unsafe fn write_message_append(text: &CStr) {
         let length = CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes().len();
         let translated = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
         fileinfo_append(
-            super::IO_BUFFER.add(length),
-            1025 - length,
+            core::slice::from_raw_parts_mut(super::IO_BUFFER.add(length), 1025 - length),
             CStr::from_ptr(translated.cast()).to_bytes(),
         );
     }
