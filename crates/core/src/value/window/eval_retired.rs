@@ -455,7 +455,7 @@ pub(crate) unsafe extern "C" fn reovim_window_view_quickfix() {
     // SAFETY: Displays quickfix result on the main thread.
     unsafe { qf_view_result(true) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_lookup(number: i32) -> *mut c_void {
+pub(crate) fn reovim_buffer_lookup(number: i32) -> *mut c_void {
     // SAFETY: `buffer_handles` is the main-thread global buffer handle map.
     unsafe { crate::maps::pmap_get_int(buffer_handles.get().cast(), number) }
 }

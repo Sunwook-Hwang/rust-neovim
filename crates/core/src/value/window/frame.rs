@@ -11,16 +11,13 @@ fn compute_available_rows(rows: i32, cmdheight: i64, tabline_h: i32, global_stl_
     i64::from(rows) - cmdheight - i64::from(tabline_h + global_stl_h)
 }
 
-unsafe fn rows_available() -> i64 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        compute_available_rows(
-            *super::host::rows(),
-            *super::host::command_height(),
-            tabline_height(),
-            global_stl_height(),
-        )
-    }
+fn rows_available() -> i64 {
+    compute_available_rows(
+        super::host::rows_val(),
+        super::host::command_height_val(),
+        tabline_height(),
+        global_stl_height(),
+    )
 }
 unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
     let height = HEIGHT;
@@ -557,10 +554,9 @@ unsafe fn find_horizontally_resizable_frame(fr: *mut c_void) -> *mut c_void {
     let Some(live_fr) = (unsafe { LiveFrame::from_raw(fr) }) else {
         return ptr::null_mut();
     };
-    // SAFETY: `topframe()` is valid on the editor main thread; `frame_minheight` takes a live frame.
-    let topframe = FrameRef::from_raw(unsafe { *super::host::topframe() });
-    find_horizontally_resizable_frame_live(live_fr, topframe, |f| unsafe {
-        frame_minheight(f.as_ptr(), ptr::null_mut())
+    let topframe = super::host::topframe_live().map(|f| f.raw());
+    find_horizontally_resizable_frame_live(live_fr, topframe, |f| {
+        frame_minimum_live::<true>(f, None)
     })
     .map_or(ptr::null_mut(), LiveFrame::as_ptr)
 }
@@ -1108,31 +1104,29 @@ fn alt_tabpage_live<'a>(
     tab
 }
 
-unsafe fn alt_tabpage() -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if *super::TABCLOSE_FLAGS & super::TABCLOSE_USELAST != 0
-            && valid_tabpage(*super::host::lastused_tab())
-        {
-            return *super::host::lastused_tab();
-        }
-        let Some(cur) = reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::current_tab())
-        else {
-            return ptr::null_mut();
-        };
-        let Some(first) = reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::first_tab())
-        else {
-            return ptr::null_mut();
-        };
-        alt_tabpage_live(
-            cur,
-            first,
-            *super::TABCLOSE_FLAGS & super::TABCLOSE_LEFT != 0,
-        )
-        .as_ptr()
+fn alt_tabpage() -> *mut c_void {
+    if super::host::tabclose_flags() & super::TABCLOSE_USELAST != 0
+        && let Some(lastused) = super::host::lastused_tab_live()
+        && valid_tabpage(lastused.as_ptr())
+    {
+        return lastused.as_ptr();
     }
+    let Some(cur) = super::host::curtab_live() else {
+        return ptr::null_mut();
+    };
+    let Some(first) = super::host::firsttab_live() else {
+        return ptr::null_mut();
+    };
+    alt_tabpage_live(
+        cur,
+        first,
+        super::host::tabclose_flags() & super::TABCLOSE_LEFT != 0,
+    )
+    .as_ptr()
 }
-export!(reovim_alt_tabpage,alt_tabpage,()->*mut c_void);
+pub fn reovim_alt_tabpage() -> *mut c_void {
+    alt_tabpage()
+}
 
 /// Pure Safe Rust selection of the alternate sibling frame when closing `frame`.
 fn win_altframe_live<'a>(

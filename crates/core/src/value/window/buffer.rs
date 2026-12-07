@@ -137,21 +137,18 @@ unsafe fn curbuf_reusable() -> bool {
     }
 }
 export!(reovim_curbuf_reusable,curbuf_reusable,()->bool);
-unsafe fn buflist_findnr(number: i32) -> *mut c_void {
-    // SAFETY: Looks up buffer by number or current window's alternate file number on the main thread.
-    unsafe {
-        let lookup = resolve_buf_lookup_number(
-            number,
-            if number == 0 {
-                load(*super::host::current_win(), super::WIN_ALT_FNUM)
-            } else {
-                0
-            },
-        );
-        eval_retired::reovim_buffer_lookup(lookup)
-    }
+fn buflist_findnr(number: i32) -> *mut c_void {
+    let alt_fnum = if number == 0 {
+        super::host::curwin_live().map_or(0, |w| w.read(reovim_base::typed_refs::win::ALT_FNUM))
+    } else {
+        0
+    };
+    let lookup = resolve_buf_lookup_number(number, alt_fnum);
+    eval_retired::reovim_buffer_lookup(lookup)
 }
-export!(reovim_buflist_findnr,buflist_findnr,(number:i32)->*mut c_void);
+pub fn reovim_buflist_findnr(number: i32) -> *mut c_void {
+    buflist_findnr(number)
+}
 unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
     // SAFETY: Looks up live buffer by number and formats its filename on the main thread.
     unsafe {
@@ -569,25 +566,24 @@ unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
     }
 }
 export!(reovim_buf_spname,buf_spname,(buffer:*mut c_void)->*mut u8);
-unsafe fn set_buflisted(on: i32) {
-    use reovim_base::typed_refs::{LiveBufferMut, buf};
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(mut live_buf) = LiveBufferMut::from_raw(*super::host::current_buf()) else {
-            return;
-        };
-        if on == live_buf.read(buf::LISTED) {
-            return;
-        }
-        live_buf.write(buf::LISTED, on);
-        super::host::autocmd(if on != 0 {
-            super::EVENT_BUFADD
-        } else {
-            super::EVENT_BUFDELETE
-        });
+fn set_buflisted(on: i32) {
+    use reovim_base::typed_refs::buf;
+    let Some(mut live_buf) = super::host::curbuf_live_mut() else {
+        return;
+    };
+    if on == live_buf.read(buf::LISTED) {
+        return;
     }
+    live_buf.write(buf::LISTED, on);
+    super::host::autocmd(if on != 0 {
+        super::EVENT_BUFADD
+    } else {
+        super::EVENT_BUFDELETE
+    });
 }
-export!(reovim_set_buflisted,set_buflisted,(on:i32)->());
+pub fn reovim_set_buflisted(on: i32) {
+    set_buflisted(on);
+}
 unsafe fn value_change(text: *mut u8, last: *mut *mut u8) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {

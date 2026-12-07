@@ -1300,22 +1300,31 @@ fn win_count() -> i32 {
 pub fn reovim_win_count() -> i32 {
     win_count()
 }
-unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `win` (and non-null `tp`) are live on the main thread.
-    let Some(live_win) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(win) }) else {
-        return false;
-    };
-    let first = if tp.is_null() {
-        host::firstwin_live()
-    } else {
-        // SAFETY: Caller guarantees non-null `tp` is a live `tabpage_T`.
-        unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp) }
-            .and_then(reovim_base::typed_refs::LiveTabpage::first_win)
+fn one_window_live(
+    live_win: reovim_base::typed_refs::LiveWindow<'_>,
+    tp: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+) -> bool {
+    let first = match tp {
+        None => host::firstwin_live(),
+        Some(tab) => tab.first_win(),
     };
     first == Some(live_win)
         && live_win
             .next()
             .is_none_or(reovim_base::typed_refs::LiveWindow::is_floating)
+}
+unsafe fn one_window(win: *mut c_void, tp: *mut c_void) -> bool {
+    // SAFETY: Caller guarantees `win` (and non-null `tp`) are live on the main thread.
+    let Some(live_win) = (unsafe { reovim_base::typed_refs::LiveWindow::from_raw(win) }) else {
+        return false;
+    };
+    let live_tp = if tp.is_null() {
+        None
+    } else {
+        // SAFETY: Caller guarantees non-null `tp` is a live `tabpage_T`.
+        unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp) }
+    };
+    one_window_live(live_win, live_tp)
 }
 export!(reovim_one_window,one_window,(win:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn frame2win(fr: *mut c_void) -> *mut c_void {
@@ -1789,46 +1798,54 @@ unsafe fn frame_check_width(fr: *mut c_void, value: i32) -> bool {
     unsafe { frame_check_dimension(fr, value, false) }
 }
 export!(reovim_frame_check_width,frame_check_width,(fr:*mut c_void,value:i32)->bool);
-unsafe fn frame_minimum<const HEIGHT: bool>(fr: *mut c_void, next: *mut c_void) -> i32 {
-    let height = HEIGHT;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
-        if !wp.is_null() {
-            let min = if height {
-                *host::min_height()
-            } else {
-                *MIN_WIDTH
-            };
-            let wanted = if height {
-                *WANTED_HEIGHT
-            } else {
-                *WANTED_WIDTH
-            };
-            let extra = if height {
-                load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
-                    + load::<i32>(wp, crate::value::window::WIN_HSEP)
-                    + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT)
-            } else {
-                load::<i32>(wp, crate::value::window::WIN_VSEP)
-            };
-            let mut value = (if wp == next { wanted } else { min }) as i32 + extra;
-            if wp != next && wp == *host::current_win() && next.is_null() && min == 0 {
-                value += 1
-            }
-            return value;
+pub(super) fn frame_minimum_live<const HEIGHT: bool>(
+    fr: reovim_base::typed_refs::LiveFrame<'_>,
+    next: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+) -> i32 {
+    if let Some(wp) = fr.win() {
+        let min = if HEIGHT {
+            host::min_height_val()
+        } else {
+            host::min_width_val()
+        };
+        let wanted = if HEIGHT {
+            host::wanted_height_val()
+        } else {
+            host::wanted_width_val()
+        };
+        let extra = if HEIGHT {
+            wp.bar_height() + wp.hsep() + wp.status_height()
+        } else {
+            wp.vsep()
+        };
+        let mut value = (if Some(wp) == next { wanted } else { min }) as i32 + extra;
+        if Some(wp) != next && Some(wp) == host::curwin_live() && next.is_none() && min == 0 {
+            value += 1;
         }
-        let maximum =
-            load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 };
-        let mut value = 0;
-        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
-        while !child.is_null() {
-            let n = frame_minimum::<HEIGHT>(child, next);
-            value = if maximum { value.max(n) } else { value + n };
-            child = load(child, crate::value::window::FRAME_NEXT)
-        }
-        value
+        return value;
     }
+    let maximum = fr.layout_raw() == if HEIGHT { 1 } else { 2 };
+    let mut value = 0;
+    let mut child = fr.child();
+    while let Some(cur) = child {
+        let n = frame_minimum_live::<HEIGHT>(cur, next);
+        value = if maximum { value.max(n) } else { value + n };
+        child = cur.next();
+    }
+    value
+}
+unsafe fn frame_minimum<const HEIGHT: bool>(fr: *mut c_void, next: *mut c_void) -> i32 {
+    // SAFETY: Caller guarantees `fr` (and non-null `next`) are live on the editor main thread.
+    let Some(live_fr) = (unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }) else {
+        return 0;
+    };
+    let live_next = if next.is_null() {
+        None
+    } else {
+        // SAFETY: Caller guarantees non-null `next` is a live `win_T`.
+        unsafe { reovim_base::typed_refs::LiveWindow::from_raw(next) }
+    };
+    frame_minimum_live::<HEIGHT>(live_fr, live_next)
 }
 unsafe fn frame_minheight(fr: *mut c_void, next: *mut c_void) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -2053,43 +2070,46 @@ unsafe fn make_snapshot(index: i32) {
     }
 }
 export!(reovim_make_snapshot,make_snapshot,(index:i32)->());
-unsafe fn tabline_height() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if host::ui_tabline() {
-            return 0;
-        }
-        match *SHOW_TABLINE {
-            0 => 0,
-            1 => i32::from(
-                !load::<*mut c_void>(*host::first_tab(), crate::value::window::TAB_NEXT).is_null(),
-            ),
-            _ => 1,
-        }
+fn tabline_height() -> i32 {
+    if host::ui_tabline() {
+        return 0;
+    }
+    match host::show_tabline() {
+        0 => 0,
+        1 => i32::from(
+            host::firsttab_live()
+                .and_then(reovim_base::typed_refs::LiveTabpage::next)
+                .is_some(),
+        ),
+        _ => 1,
     }
 }
-export!(reovim_tabline_height,tabline_height,()->i32);
-unsafe fn global_winbar_height() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { i32::from(**host::winbar() != 0) }
+pub fn reovim_tabline_height() -> i32 {
+    tabline_height()
 }
-export!(reovim_global_winbar_height,global_winbar_height,()->i32);
-unsafe fn global_stl_height() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { i32::from(*host::last_status() == 3) }
+fn global_winbar_height() -> i32 {
+    i32::from(host::winbar_nonempty())
 }
-export!(reovim_global_stl_height,global_stl_height,()->i32);
-unsafe fn last_stl_height(more: bool) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        i32::from(
-            *host::last_status() > 1
-                || (*host::last_status() == 1
-                    && (more || !one_window(*host::first_win(), ptr::null_mut()))),
-        )
-    }
+pub fn reovim_global_winbar_height() -> i32 {
+    global_winbar_height()
 }
-export!(reovim_last_stl_height,last_stl_height,(more:bool)->i32);
+fn global_stl_height() -> i32 {
+    i32::from(host::last_status_val() == 3)
+}
+pub fn reovim_global_stl_height() -> i32 {
+    global_stl_height()
+}
+fn last_stl_height(more: bool) -> i32 {
+    let last_status = host::last_status_val();
+    i32::from(
+        last_status > 1
+            || (last_status == 1
+                && (more || !host::firstwin_live().is_some_and(|w| one_window_live(w, None)))),
+    )
+}
+pub fn reovim_last_stl_height(more: bool) -> i32 {
+    last_stl_height(more)
+}
 unsafe fn frame_new_height(
     fr: *mut c_void,
     mut height: i32,
@@ -2279,31 +2299,33 @@ unsafe fn win_comp_pos() -> i32 {
     }
 }
 export!(reovim_win_comp_pos,win_comp_pos,()->i32);
-pub(crate) unsafe fn min_rows_for_all_tabpages() -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if (*host::first_win()).is_null() {
-            return 2;
-        }
-        let mut total = 0;
-        let mut tp = *host::first_tab();
-        while !tp.is_null() {
-            let mut n = frame_minheight(load(tp, crate::value::window::TAB_FRAME), ptr::null_mut());
-            let ch = if tp == *host::current_tab() {
-                *host::command_height()
-            } else {
-                load::<i64>(tp, TAB_CH_USED)
-            };
-            if ch > 0 {
-                n += 1
-            }
-            total = total.max(n);
-            tp = load(tp, crate::value::window::TAB_NEXT)
-        }
-        total + tabline_height() + global_stl_height()
+pub(crate) fn min_rows_for_all_tabpages() -> i32 {
+    if host::firstwin_live().is_none() {
+        return 2;
     }
+    let cur_tab = host::curtab_live();
+    let mut total = 0;
+    let mut tp = host::firsttab_live();
+    while let Some(live_tp) = tp {
+        let mut n = live_tp
+            .frame()
+            .map_or(0, |fr| frame_minimum_live::<true>(fr, None));
+        let ch = if Some(live_tp) == cur_tab {
+            host::command_height_val()
+        } else {
+            live_tp.read(reovim_base::typed_refs::tab::CH_USED)
+        };
+        if ch > 0 {
+            n += 1;
+        }
+        total = total.max(n);
+        tp = live_tp.next();
+    }
+    total + tabline_height() + global_stl_height()
 }
-export!(reovim_min_rows_for_all_tabpages,min_rows_for_all_tabpages,()->i32);
+pub extern "C" fn reovim_min_rows_for_all_tabpages() -> i32 {
+    min_rows_for_all_tabpages()
+}
 unsafe fn restore_snapshot_rec(sn: *mut c_void, fr: *mut c_void) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -2479,13 +2501,37 @@ pub mod host {
     }
 
     #[inline]
+    fn live_global_mut<'a, Tag>(
+        slot: *const *mut c_void,
+    ) -> Option<reovim_base::typed_refs::LiveRefMut<'a, Tag>> {
+        // SAFETY: Editor global pointer slots always hold null or a live native struct on the main thread.
+        unsafe { reovim_base::typed_refs::LiveRefMut::from_raw(*slot) }
+    }
+
+    #[inline]
+    fn read_global<T: Copy>(slot: *const T) -> T {
+        // SAFETY: Editor scalar globals are always initialized and readable on the main thread.
+        unsafe { *slot }
+    }
+
+    #[inline]
     pub fn curwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         live_global(current_win())
     }
 
     #[inline]
+    pub fn curwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
+        live_global_mut(current_win())
+    }
+
+    #[inline]
     pub fn curbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
         live_global(current_buf())
+    }
+
+    #[inline]
+    pub fn curbuf_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
+        live_global_mut(current_buf())
     }
 
     #[inline]
@@ -2516,6 +2562,72 @@ pub mod host {
     #[inline]
     pub fn firsttab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
         live_global(first_tab())
+    }
+
+    #[inline]
+    pub fn lastused_tab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+        live_global(lastused_tab())
+    }
+
+    #[inline]
+    pub fn topframe_live<'a>() -> Option<reovim_base::typed_refs::LiveFrame<'a>> {
+        live_global(topframe())
+    }
+
+    #[inline]
+    pub fn show_tabline() -> i64 {
+        read_global(super::SHOW_TABLINE)
+    }
+
+    #[inline]
+    pub fn last_status_val() -> i64 {
+        read_global(last_status())
+    }
+
+    #[inline]
+    pub fn rows_val() -> i32 {
+        read_global(rows())
+    }
+
+    #[inline]
+    pub fn columns_val() -> i32 {
+        read_global(columns())
+    }
+
+    #[inline]
+    pub fn command_height_val() -> i64 {
+        read_global(command_height())
+    }
+
+    #[inline]
+    pub fn tabclose_flags() -> u32 {
+        read_global(super::TABCLOSE_FLAGS)
+    }
+
+    #[inline]
+    pub fn winbar_nonempty() -> bool {
+        let ptr = read_global(winbar());
+        !ptr.is_null() && read_global(ptr) != 0
+    }
+
+    #[inline]
+    pub fn min_height_val() -> i64 {
+        read_global(min_height())
+    }
+
+    #[inline]
+    pub fn min_width_val() -> i64 {
+        read_global(super::MIN_WIDTH)
+    }
+
+    #[inline]
+    pub fn wanted_height_val() -> i64 {
+        read_global(super::WANTED_HEIGHT)
+    }
+
+    #[inline]
+    pub fn wanted_width_val() -> i64 {
+        read_global(super::WANTED_WIDTH)
     }
 
     #[inline]
