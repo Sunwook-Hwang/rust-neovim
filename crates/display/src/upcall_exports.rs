@@ -29,7 +29,6 @@ macro_rules! e {
 
 // Moved L2 diff upcall exports (originally in fileio/upcall_exports.rs + upcall_exports_l2.rs).
 e!(reovim_upcall_l2_diff_mode_buf, (buffer: V) -> B, crate::diff::reovim_diff_mode_buf(buffer, crate::diff::diff_tabs()));
-e!(reovim_upcall_l2_diff_buf_add, (buffer: V) -> B, crate::diff::reovim_diff_buf_add(buffer, crate::diff::diff_tabs()));
 e!(reovim_upcall_l2_diff_buf_delete, (buffer: V, redraw: *mut B, valid: N), crate::diff::reovim_diff_buf_delete(buffer, crate::diff::diff_tabs(), redraw, valid));
 e!(reovim_upcall_l2_diff_buf_adjust, (win: V), crate::diff::retired::diff_buf_adjust(win));
 e!(reovim_upcall_l2_diffanchors_changed, (buflocal: B) -> N, crate::diff::retired::diffanchors_changed(buflocal));
@@ -37,8 +36,6 @@ e!(reovim_upcall_l2_diffopt_changed, () -> N, crate::diff::retired::diffopt_chan
 e!(reovim_upcall_l2_diffopt_horizontal, () -> B, crate::diff::retired::diffopt_horizontal());
 e!(reovim_upcall_l2_diffopt_closeoff, () -> B, crate::diff::retired::diffopt_closeoff());
 e!(reovim_upcall_l2_diffopt_hiddenoff, () -> B, crate::diff::retired::diffopt_hiddenoff());
-e!(reovim_upcall_l2_diff_clear, (tp: V), crate::diff::retired::diff_clear(tp));
-e!(reovim_upcall_l2_diff_win_options, (wp: V, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
 e!(reovim_upcall_l2_diff_cluster, (p: *const u8) -> N, crate::diff::compare::cluster(p));
 e!(reovim_upcall_l2_diff_fold, (code: N) -> N, crate::diff::compare::fold(code));
 e!(reovim_upcall_l2_diff_xdiff_out, (sa: N, ca: N, sb: N, cb: N, priv_: V) -> N, crate::diff::hunk::reovim_xdiff_out(sa, ca, sb, cb, priv_));
@@ -146,7 +143,6 @@ e!(reovim_upcall_l4d_hg_exists, (name: *const u8) -> N, crate::highlight_group::
 e!(reovim_upcall_l4d_hg_has_attr, (id: N, flag: N, modec: N) -> *const u8, crate::highlight_group::retired::highlight_has_attr(id, flag, modec));
 
 // Moved L2 highlight::core upcall exports.
-e!(reovim_upcall_l2_hl_combine_attr, (low: N, high: N) -> N, crate::highlight_core::hl_combine_attr(low, high));
 e!(
     reovim_upcall_l2_hl_invalidate_blends,
     (),
@@ -193,7 +189,6 @@ e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
         (*provider).hl_valid = (*provider).hl_valid.wrapping_add(1);
     }
 });
-e!(reovim_upcall_l2_decor_conceal_line, (window: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(window, row, check_cursor));
 e!(reovim_upcall_l2_clear_virttext, (text: V), crate::decoration::reovim_clear_virttext(text.cast()));
 
 // Moved L3 decoration upcall exports (for reovim-text::spell_navigation).

@@ -274,7 +274,6 @@ mod link_test_stubs {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_l2_diff_mode_buf(V) -> B;
-        reovim_upcall_l2_diff_buf_add(V) -> B;
         reovim_upcall_l2_diff_buf_delete(V, *mut B, N);
         reovim_upcall_l2_diff_buf_adjust(V);
         reovim_upcall_l2_diffanchors_changed(B) -> N;
@@ -282,8 +281,6 @@ mod link_test_stubs {
         reovim_upcall_l2_diffopt_horizontal() -> B;
         reovim_upcall_l2_diffopt_closeoff() -> B;
         reovim_upcall_l2_diffopt_hiddenoff() -> B;
-        reovim_upcall_l2_diff_clear(V);
-        reovim_upcall_l2_diff_win_options(V, B);
         reovim_upcall_l2_diff_cluster(*const u8) -> N;
         reovim_upcall_l2_diff_fold(N) -> N;
         reovim_upcall_l2_diff_xdiff_out(N, N, N, N, V) -> N;
@@ -351,7 +348,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_hg_color(N, *const u8, N) -> *const u8;
         reovim_upcall_l4d_hg_exists(*const u8) -> N;
         reovim_upcall_l4d_hg_has_attr(N, N, N) -> *const u8;
-        reovim_upcall_l2_hl_combine_attr(N, N) -> N;
         reovim_upcall_l2_hl_invalidate_blends();
         reovim_upcall_l2_ns_hl_def(N, N, crate::highlight::HlAttrs, N, V);
         reovim_upcall_l2_dump_hl_inspect_stats();
@@ -371,7 +367,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_em_apply_undo(crate::extmark::UndoObject, B);
         reovim_upcall_l4d_em_set(V, u32, *mut u32, N, N, N, N, crate::decoration::InlineDecoration, u16, B, B, B, B, V);
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
-        reovim_upcall_l2_decor_conceal_line(V, N, B) -> B;
         reovim_upcall_l2_clear_virttext(V);
         reovim_upcall_l3_decor_spell_col(V, N, *mut N, N) -> N;
         reovim_upcall_l3_decor_state_push() -> V;

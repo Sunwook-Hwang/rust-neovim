@@ -620,16 +620,6 @@ check_upcall_same!(
     reovim_display::upcall_exports::reovim_upcall_l2_clear_virttext
 );
 check_upcall_same!(
-    reovim_upcall_l2_decor_conceal_line,
-    reovim_state::upcalls_l2::reovim_upcall_l2_decor_conceal_line,
-    reovim_display::upcall_exports::reovim_upcall_l2_decor_conceal_line
-);
-check_upcall_same!(
-    reovim_upcall_l2_diff_buf_add,
-    reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_add,
-    reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_add
-);
-check_upcall_same!(
     reovim_upcall_l2_diff_buf_adjust,
     reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_adjust,
     reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_adjust
@@ -640,19 +630,9 @@ check_upcall_same!(
     reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_delete
 );
 check_upcall_same!(
-    reovim_upcall_l2_diff_clear,
-    reovim_state::upcalls_l2::reovim_upcall_l2_diff_clear,
-    reovim_display::upcall_exports::reovim_upcall_l2_diff_clear
-);
-check_upcall_same!(
     reovim_upcall_l2_diff_mode_buf,
     reovim_state::upcalls_l2::reovim_upcall_l2_diff_mode_buf,
     reovim_display::upcall_exports::reovim_upcall_l2_diff_mode_buf
-);
-check_upcall_same!(
-    reovim_upcall_l2_diff_win_options,
-    reovim_state::upcalls_l2::reovim_upcall_l2_diff_win_options,
-    reovim_display::upcall_exports::reovim_upcall_l2_diff_win_options
 );
 check_upcall_same!(
     reovim_upcall_l2_diffanchors_changed,
@@ -723,11 +703,6 @@ check_upcall_same!(
     reovim_upcall_l2_highlight_changed,
     reovim_state::upcalls_l2::reovim_upcall_l2_highlight_changed,
     reovim_display::upcall_exports::reovim_upcall_l2_highlight_changed
-);
-check_upcall_same!(
-    reovim_upcall_l2_hl_combine_attr,
-    reovim_state::upcalls_l2::reovim_upcall_l2_hl_combine_attr,
-    reovim_display::upcall_exports::reovim_upcall_l2_hl_combine_attr
 );
 check_upcall_same!(
     reovim_upcall_l2_hl_invalidate_blends,

@@ -1052,8 +1052,8 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor as buffer_set_last_cursor;
 
     // --- Diff ---
-    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_add as add_buffer_diff;
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_mode_buf as buffer_diffmode;
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as add_buffer_diff;
 
     // --- Fold ---
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_clear as clear_folds;
@@ -1444,7 +1444,7 @@ pub mod host_fns {
     #[inline]
     pub(crate) unsafe fn conceal_line(w: *mut c_void, line: i32) -> bool {
         // SAFETY: caller upholds window pointer and line index preconditions of `decor_conceal_line`.
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_decor_conceal_line(w, line, false) }
+        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, line, false) }
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear as vars_clear;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict as unref_var_dict;

@@ -73,7 +73,6 @@ unsafe extern "C-unwind" {
 
     // --- diff ---
     pub fn reovim_upcall_l2_diff_mode_buf(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_diff_buf_add(buffer: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, redraw: *mut bool, valid: i32);
     pub fn reovim_upcall_l2_diff_buf_adjust(win: *mut c_void);
     pub fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
@@ -81,8 +80,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_diffopt_horizontal() -> bool;
     pub fn reovim_upcall_l2_diffopt_closeoff() -> bool;
     pub fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
-    pub fn reovim_upcall_l2_diff_clear(tp: *mut c_void);
-    pub fn reovim_upcall_l2_diff_win_options(wp: *mut c_void, addbuf: bool);
 
     // --- fold ---
     pub fn reovim_upcall_l2_fold_method_expr(w: *mut c_void) -> bool;
@@ -106,7 +103,6 @@ unsafe extern "C-unwind" {
     ) -> bool;
 
     // --- highlight & highlight_group ---
-    pub fn reovim_upcall_l2_hl_combine_attr(low: i32, high: i32) -> i32;
     pub fn reovim_upcall_l2_hl_invalidate_blends();
     pub fn reovim_upcall_l2_ns_hl_def(
         ns_id: i32,
@@ -124,11 +120,6 @@ unsafe extern "C-unwind" {
 
     // --- decoration, extmark, signs, shada ---
     pub fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
-    pub fn reovim_upcall_l2_decor_conceal_line(
-        window: *mut c_void,
-        row: i32,
-        check_cursor: bool,
-    ) -> bool;
     pub fn reovim_upcall_l2_clear_virttext(text: *mut c_void);
     pub fn reovim_upcall_l2_extmark_free_all(buf: *mut c_void);
     pub fn reovim_upcall_l2_extmark_clear(

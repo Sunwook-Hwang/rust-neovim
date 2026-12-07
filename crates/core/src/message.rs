@@ -1666,7 +1666,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
             return;
         }
         let print_attr =
-            crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(), attr);
+            crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
         validate_grid();
         reovim_base::editor_globals::set_cmdline_was_last_drawn(*host::redrawing_command());
         let mut pending = -1;
@@ -1917,7 +1917,8 @@ unsafe fn more_message(full: bool) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let attr = *(*host::default_hl()).add(retired::HLF_M as usize);
-        let attr = crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(), attr);
+        let attr =
+            crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(host::view(), *host::rows() - 1);
         let mut len = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
             0,

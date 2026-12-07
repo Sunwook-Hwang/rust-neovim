@@ -41,7 +41,6 @@ macro_rules! c_l2 {
 
 // Moved L2 diff upcalls.
 c_l2!(reovim_upcall_l2_diff_mode_buf, (V) -> B);
-c_l2!(reovim_upcall_l2_diff_buf_add, (V) -> B);
 c_l2!(reovim_upcall_l2_diff_buf_delete, (V, *mut B, N));
 c_l2!(reovim_upcall_l2_diff_buf_adjust, (V));
 c_l2!(reovim_upcall_l2_diffanchors_changed, (B) -> N);
@@ -49,8 +48,6 @@ c_l2!(reovim_upcall_l2_diffopt_changed, () -> N);
 c_l2!(reovim_upcall_l2_diffopt_horizontal, () -> B);
 c_l2!(reovim_upcall_l2_diffopt_closeoff, () -> B);
 c_l2!(reovim_upcall_l2_diffopt_hiddenoff, () -> B);
-c_l2!(reovim_upcall_l2_diff_clear, (V));
-c_l2!(reovim_upcall_l2_diff_win_options, (V, B));
 const _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
     reovim_storage::upcalls::reovim_upcall_l2_diff_cluster;
 const _: unsafe extern "C-unwind" fn(*const u8) -> i32 = defs::reovim_upcall_l2_diff_cluster;
@@ -139,7 +136,6 @@ c!(reovim_upcall_l4d_hg_exists, (*const u8) -> N);
 c!(reovim_upcall_l4d_hg_has_attr, (N, N, N) -> *const u8);
 
 // Moved L2 highlight_core upcalls.
-c_l2!(reovim_upcall_l2_hl_combine_attr, (N, N) -> N);
 c_l2!(reovim_upcall_l2_hl_invalidate_blends, ());
 c_l2!(
     reovim_upcall_l2_ns_hl_def,
@@ -209,7 +205,6 @@ c!(
 
 // Moved L2/L3 decoration upcalls.
 c_l2!(reovim_upcall_l2_bump_decor_provider_hl_valid, (N));
-c_l2!(reovim_upcall_l2_decor_conceal_line, (V, N, B) -> B);
 c_l2!(reovim_upcall_l2_clear_virttext, (V));
 const _: unsafe extern "C-unwind" fn(V, N, *mut N, N) -> N =
     reovim_text::upcalls::reovim_upcall_l3_decor_spell_col;

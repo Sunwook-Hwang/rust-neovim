@@ -714,7 +714,7 @@ pub(super) unsafe fn entry_list_swap_files() {
 }
 
 // Direct Rust owners for helpers retired from the C side.
-use crate::upcalls_l2::reovim_upcall_l2_diff_win_options as diff_win_options;
+use crate::upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
 unsafe fn set_vim_var_string(idx: c_int, val: *const c_char, len: isize) {
     // SAFETY: Caller passes a valid vim variable index and C string/length pair.

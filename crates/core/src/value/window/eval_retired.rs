@@ -977,7 +977,6 @@ pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_path
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
-    reovim_upcall_l2_diff_clear as diff_clear,
     reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat,
     reovim_upcall_l2_has_folding as hasFolding, reovim_upcall_l2_msg_add_lines as msg_add_lines,
     reovim_upcall_l2_shorten_fnames as shorten_fnames,
@@ -998,6 +997,7 @@ pub use crate::upcalls_l3::{
     reovim_upcall_l3_qf_view_result as qf_view_result,
     reovim_upcall_l3_tagstack_clear_entry as tagstack_clear_entry,
 };
+pub use crate::upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,
