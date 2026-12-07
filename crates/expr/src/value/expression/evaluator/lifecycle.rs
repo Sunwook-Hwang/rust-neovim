@@ -45,7 +45,7 @@ lifecycle!(get_callback_depth,reovim_lifecycle_callback_depth,()->i32,{
 });
 lifecycle!(is_luafunc,reovim_lifecycle_luafunc,(partial:*mut Partial)->bool,{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{partial==crate::value::expression::evaluator::eval_host::lua_partial()}
+ unsafe{partial==super::vars::reovim_vars_get_partial(101_i32)}
 });
 lifecycle!(tv_is_luafunc,reovim_lifecycle_lua_value,(tv:*mut Value)->bool,{
  unsafe{(*tv).kind==PARTIAL && is_luafunc((*tv).data.pointer.cast())}

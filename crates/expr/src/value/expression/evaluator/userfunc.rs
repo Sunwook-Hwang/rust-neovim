@@ -873,7 +873,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                 let global=fp.is_null() && *fname==b'g' && *fname.add(1)==b':';
                 let resolved=if global{fname.add(2)}else{fname};
                 (*result).kind=NUMBER;(*result).data.number=0;error=0;
-                if super::eval_host::is_lua_partial(partial){
+                if partial == super::vars::reovim_vars_get_partial(101_i32){
                     if length>0 {
                         error=5;argv_add_base((*execution).basetv,&mut args,&mut count,argv,&mut base_count);
                         retired::nlua_typval_call(key,length,args,count,result);
@@ -1067,7 +1067,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 if (*tv).kind==FUNC && !(*tv).data.string.is_null(){let key=(*tv).data.string;output=duplicate(key,garray::string_len(key));*cursor=end;}
                 else if (*tv).kind==PARTIAL && !(*tv).data.pointer.is_null(){
                     let bound=(*tv).data.pointer.cast::<Partial>();
-                    if super::eval_host::is_lua_partial(bound) && *end==b'.' {
+                    if bound == super::vars::reovim_vars_get_partial(101_i32) && *end==b'.' {
                         let len=super::eval_host::lua_name_check(end.add(1),true);
                         if len==0 {
                             argument_error(11,c"v:lua".as_ptr().cast());break 'translate;

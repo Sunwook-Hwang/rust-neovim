@@ -66,6 +66,9 @@ macro_rules! expression {
 }
 pub mod executor;
 #[inline]
+fn is_valid_typed_arg(kind: i32, number_val: i64, mask: u32, bool_number: bool) -> bool {
+    (mask & (1 << kind)) != 0 && (!bool_number || kind != NUMBER || matches!(number_val, 0 | 1))
+}
 unsafe fn argument<const MASK: u32, const BOOL_NUMBER: bool>(
     _e: &ExpressionFrame,
     args: *const Value,
@@ -75,9 +78,12 @@ unsafe fn argument<const MASK: u32, const BOOL_NUMBER: bool>(
     // SAFETY: idx identifies a live argument and only the active numeric union member is read.
     unsafe {
         let tv = args.add(idx as usize);
-        let valid = (MASK & (1 << (*tv).kind)) != 0
-            && (!BOOL_NUMBER || (*tv).kind != NUMBER || matches!((*tv).data.number, 0 | 1));
-        if valid {
+        let number_val = if (*tv).kind == NUMBER {
+            (*tv).data.number
+        } else {
+            0
+        };
+        if is_valid_typed_arg((*tv).kind, number_val, MASK, BOOL_NUMBER) {
             1
         } else {
             crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(
@@ -170,22 +176,40 @@ expression!(tv_check_str, reovim_tv_check_str, (e, tv: *const Value) -> bool, {
         else { (crate::value::typval_retired::reovim_value_message)(*crate::value::host::str_errors().add((*tv).kind as usize)); false }
     }
 });
+#[inline]
+fn tv_check_str_or_nr_error(kind: i32) -> Result<(), Option<&'static core::ffi::CStr>> {
+    match kind {
+        NUMBER | STRING => Ok(()),
+        FLOAT => Err(Some(c"E805: Expected a Number or a String, Float found")),
+        FUNC | PARTIAL => Err(Some(c"E703: Expected a Number or a String, Funcref found")),
+        LIST => Err(Some(c"E745: Expected a Number or a String, List found")),
+        DICT => Err(Some(
+            c"E728: Expected a Number or a String, Dictionary found",
+        )),
+        BLOB => Err(Some(c"E974: Expected a Number or a String, Blob found")),
+        BOOL => Err(Some(c"E5299: Expected a Number or a String, Boolean found")),
+        SPECIAL => Err(Some(c"E5300: Expected a Number or a String")),
+        UNKNOWN => Err(None),
+        _ => unreachable!(),
+    }
+}
 expression!(tv_check_str_or_nr, reovim_tv_check_str_or_nr, (e, tv: *const Value) -> bool, {
     // SAFETY: branch-specific original messages are translated by the existing C service.
     unsafe {
-        let message = match (*tv).kind {
-            NUMBER | STRING => return true,
-            FLOAT => c"E805: Expected a Number or a String, Float found",
-            FUNC | PARTIAL => c"E703: Expected a Number or a String, Funcref found",
-            LIST => c"E745: Expected a Number or a String, List found",
-            DICT => c"E728: Expected a Number or a String, Dictionary found",
-            BLOB => c"E974: Expected a Number or a String, Blob found",
-            BOOL => c"E5299: Expected a Number or a String, Boolean found",
-            SPECIAL => c"E5300: Expected a Number or a String",
-            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(crate::value::host::intern_error(), c"tv_check_str_or_nr(UNKNOWN)".as_ptr().cast()); return false; }
-            _ => unreachable!(),
-        };
-        (crate::value::typval_retired::reovim_value_message)(message.as_ptr().cast()); false
+        match tv_check_str_or_nr_error((*tv).kind) {
+            Ok(()) => true,
+            Err(Some(message)) => {
+                (crate::value::typval_retired::reovim_value_message)(message.as_ptr().cast());
+                false
+            }
+            Err(None) => {
+                (crate::value::typval_retired::reovim_value_string_error)(
+                    crate::value::host::intern_error(),
+                    c"tv_check_str_or_nr(UNKNOWN)".as_ptr().cast(),
+                );
+                false
+            }
+        }
     }
 });
 expression!(value_check_lock, reovim_value_check_lock, (e, lock: i32, name: *const u8, name_len: usize) -> bool, {
@@ -528,11 +552,21 @@ expression!(float_op_wrapper, reovim_float_op_wrapper, (e, args: *mut Value, ret
     // SAFETY: caller supplies a live function pointer; failed conversion retains the C zero result.
     unsafe { let mut f = 0.0; (*ret).kind = FLOAT; (*ret).data.float = if crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args, &mut f) { op(f) } else { 0.0 }; }
 });
+#[inline]
+fn vim_abs_i64(n: i64, error: bool) -> i64 {
+    if error {
+        -1
+    } else if n > 0 {
+        n
+    } else {
+        n.wrapping_neg()
+    }
+}
 expression!(f_abs, reovim_f_abs, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: only active union members are read; integer negation preserves native wrapping bits.
     unsafe {
         if (*args).kind == FLOAT { (*ret).kind = FLOAT; (*ret).data.float = (*args).data.float.abs(); }
-        else { let mut error = false; let n = value_number(args, &mut error); (*ret).data.number = if error { -1 } else if n > 0 { n } else { n.wrapping_neg() }; }
+        else { let mut error = false; let n = value_number(args, &mut error); (*ret).data.number = vim_abs_i64(n, error); }
     }
 });
 expression!(f_and, reovim_f_and, (e, args: *mut Value, ret: *mut Value) -> (), {
@@ -2419,5 +2453,37 @@ mod safe_helper_tests {
         assert_eq!(next_backtrace_level(5, b"+2"), 7);
         assert_eq!(next_backtrace_level(5, b"-3"), 2);
         assert_eq!(next_backtrace_level(5, b"1"), 1);
+    }
+
+    #[test]
+    fn typed_arg_validation_str_or_nr_and_abs_helpers() {
+        use super::{
+            BOOL, FLOAT, LIST, NUMBER, STRING, UNKNOWN, is_valid_typed_arg,
+            tv_check_str_or_nr_error, vim_abs_i64,
+        };
+        assert!(is_valid_typed_arg(STRING, 0, 1 << STRING, false));
+        assert!(!is_valid_typed_arg(LIST, 0, 1 << STRING, false));
+        assert!(is_valid_typed_arg(
+            NUMBER,
+            1,
+            (1 << BOOL) | (1 << NUMBER),
+            true
+        ));
+        assert!(!is_valid_typed_arg(
+            NUMBER,
+            2,
+            (1 << BOOL) | (1 << NUMBER),
+            true
+        ));
+
+        assert_eq!(tv_check_str_or_nr_error(NUMBER), Ok(()));
+        assert_eq!(tv_check_str_or_nr_error(STRING), Ok(()));
+        assert_eq!(tv_check_str_or_nr_error(UNKNOWN), Err(None));
+        assert!(matches!(tv_check_str_or_nr_error(FLOAT), Err(Some(_))));
+
+        assert_eq!(vim_abs_i64(-42, false), 42);
+        assert_eq!(vim_abs_i64(42, false), 42);
+        assert_eq!(vim_abs_i64(i64::MIN, false), i64::MIN);
+        assert_eq!(vim_abs_i64(42, true), -1);
     }
 }

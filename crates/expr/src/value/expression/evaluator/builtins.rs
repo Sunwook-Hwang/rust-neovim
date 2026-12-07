@@ -29,5 +29,5 @@ evaluation!(f_matchstrpos,reovim_f_matchstrpos,(e,args:*mut Value,ret:*mut Value
 
 evaluation!(f_id,reovim_f_id,(e,args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{let format=c"%p".as_ptr().cast();let len=eval_host::format_values(ptr::null_mut(),0,format,args);(*ret).kind=STRING;(*ret).data.string=crate::allocation::xmalloc(len as usize+1).cast();eval_host::format_values((*ret).data.string,len as usize+1,format,args);}
+ unsafe{let format=c"%p".as_ptr().cast();let len=crate::format::output::reovim_vsnprintf_typval(ptr::null_mut(),0,format,ptr::null_mut(),args);(*ret).kind=STRING;(*ret).data.string=crate::allocation::xmalloc(len as usize+1).cast();crate::format::output::reovim_vsnprintf_typval((*ret).data.string,len as usize+1,format,ptr::null_mut(),args);}
 });

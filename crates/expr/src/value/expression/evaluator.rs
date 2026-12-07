@@ -66,24 +66,34 @@ macro_rules! evaluation {
     };
 }
 #[inline]
-unsafe fn whitespace(mut p: *mut u8) -> *mut u8 {
-    // SAFETY: terminated command buffer; skipwhite recognizes ASCII space/tab only.
-    unsafe {
-        while matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
-        }
-    }
-    p
+fn skip_ascii_whitespace_bytes(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
 }
 #[inline]
-unsafe fn digits(mut p: *mut u8) -> *mut u8 {
+fn skip_ascii_digits_bytes(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|b| !b.is_ascii_digit())
+        .unwrap_or(bytes.len())
+}
+#[inline]
+unsafe fn whitespace(p: *mut u8) -> *mut u8 {
+    // SAFETY: terminated command buffer; skipwhite recognizes ASCII space/tab only.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(skip_ascii_whitespace_bytes(bytes))
+    }
+}
+#[inline]
+unsafe fn digits(p: *mut u8) -> *mut u8 {
     // SAFETY: terminated source buffer.
     unsafe {
-        while (*p).is_ascii_digit() {
-            p = p.add(1);
-        }
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        p.add(skip_ascii_digits_bytes(bytes))
     }
-    p
 }
 #[inline]
 fn is_evaluating(arg: Option<&EvalArg>) -> bool {
@@ -910,7 +920,7 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
             e,
             &mut context,
             command,
-            !command.is_null() && eval_host::command_skip(command),
+            !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0,
         );
         let result = eval1(e, arg, ret, &mut context);
         if result == 0
@@ -1366,7 +1376,7 @@ evaluation!(eval_to_string_eap, reovim_eval_to_string_eap, (e, arg: *mut u8, joi
             e,
             &mut context,
             command,
-            !command.is_null() && eval_host::command_skip(command),
+            !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0,
         );
         let result = if simple {
             eval0_simple_funccal(e, arg, ret.as_mut_ptr(), ptr::null_mut(), &mut context)
@@ -1627,14 +1637,14 @@ evaluation!(pattern_match, reovim_pattern_match, (e, pattern: *const u8, text: *
     unsafe {
         let saved = *eval_host::cpoptions();
         *eval_host::cpoptions() = eval_host::empty_option();
-        let program = eval_host::regex_compile(pattern, 3);
+        let program = crate::regex::reovim_vim_regcomp(pattern, 3).cast::<c_void>();
         let mut matches = false;
         if !program.is_null() {
             let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
             (*reg.as_mut_ptr()).program = program;
             (*reg.as_mut_ptr()).ignorecase = ic;
-            matches = eval_host::regex_exec(reg.as_mut_ptr(), text, 0);
-            eval_host::regex_free((*reg.as_ptr()).program);
+            matches = crate::regex::boundaries::reovim_regex_exec_newlines(reg.as_mut_ptr().cast(), text, 0);
+            crate::regex::boundaries::reovim_regex_free_program((*reg.as_ptr()).program.cast());
         }
         *eval_host::cpoptions() = saved;
         i32::from(matches)
@@ -2508,7 +2518,7 @@ evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, ar
                     if name_len == 0 {
                         return false;
                     }
-                    partial = eval_host::lua_partial();
+                    partial = vars::reovim_vars_get_partial(101_i32);
                 } else {
                     partial = ptr::null_mut();
                 }
@@ -2554,7 +2564,7 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e, name: *const u8, ar
                 clear_value(ret);
                 return 0;
             }
-            partial = eval_host::lua_partial();
+            partial = vars::reovim_vars_get_partial(101_i32);
         } else {
             len = garray::string_len(name) as i32;
         }
@@ -2585,7 +2595,7 @@ evaluation!(call_func_rettv, reovim_call_func_rettv, (e, arg: *mut *mut u8, cont
             (*ret).kind = UNKNOWN;
             if (*function.as_ptr()).kind == PARTIAL {
                 partial = (*function.as_ptr()).data.pointer.cast::<Partial>();
-                lua = eval_host::is_lua_partial(partial);
+                lua = partial == vars::reovim_vars_get_partial(101_i32);
                 name = if lua {
                     lua_name
                 } else {
@@ -2816,11 +2826,11 @@ evaluation!(f_printf, reovim_f_printf, (e, args: *mut Value, ret: *mut Value) ->
         *crate::startup::globals_retired::did_emsg.get().cast::<i32>() = 0;
         let mut buf = [0u8; 65];
         let fmt = unchecked_string(e, args, buf.as_mut_ptr());
-        let len = eval_host::format_values(ptr::null_mut(), 0, fmt, args.add(1));
+        let len = crate::format::output::reovim_vsnprintf_typval(ptr::null_mut(), 0, fmt, ptr::null_mut(), args.add(1));
         if *crate::startup::globals_retired::did_emsg.get().cast::<i32>() == 0 {
             let out = crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
             (*ret).data.string = out;
-            eval_host::format_values(out, len as usize + 1, fmt, args.add(1));
+            crate::format::output::reovim_vsnprintf_typval(out, len as usize + 1, fmt, ptr::null_mut(), args.add(1));
         }
         *crate::startup::globals_retired::did_emsg.get().cast::<i32>() |= saved;
     }
@@ -3162,7 +3172,12 @@ evaluation!(list2fpos, reovim_list2fpos, (e, arg: *mut Value, position: *mut Pos
                     .byte_add(crate::value::window::BUF_NUMBER)
                     .cast::<i32>()
             });
-            if buffer.is_null() || !eval_host::buffer_loaded(buffer) {
+            if buffer.is_null()
+                || (*buffer
+                    .byte_add(crate::value::window::BUFFER_MEMFILE)
+                    .cast::<*mut c_void>())
+                .is_null()
+            {
                 return 0;
             }
             column = parser::buf_charidx_to_byteidx(e,
@@ -3376,10 +3391,19 @@ evaluation!(tv_to_optval, reovim_tv_to_optval, (e, tv: *mut Value, index: i32, o
                 }
                 if idx == 0 || *s.add(idx) != 0 {
                     failed = true;
-                    eval_host::two_string_error(
+                    let fmt = crate::value::typval_retired::reovim_value_translate(
                         c"E521: Number required: &%s = '%s'".as_ptr().cast(),
-                        option,
-                        if s.is_null() { crate::value::host::empty() } else { s },
+                    );
+                    crate::message::semsg_fmt(
+                        fmt,
+                        &[
+                            crate::message::FormatArg::Str(option),
+                            crate::message::FormatArg::Str(if s.is_null() {
+                                crate::value::host::empty()
+                            } else {
+                                s
+                            }),
+                        ],
                     );
                 }
             }
@@ -3491,7 +3515,10 @@ evaluation!(set_option_from_tv, reovim_set_option_from_tv, (e, name: *const u8, 
                 (crate::value::typval_retired::reovim_value_message)(message);
             }
         }
-        eval_host::option_free(value);
+        crate::options::reovim_optval_free(core::mem::transmute::<
+            OptionValue,
+            crate::options::OptionValue,
+        >(value));
     }
 });
 pub use crate::value::abi_types::{AutoCommandSave, BufferReference};
@@ -4190,7 +4217,7 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), detail);
         } else if !translated.is_null()
             && if funcref {
-                eval_host::find_function(translated).is_null()
+                userfunc::reovim_user_find_func(translated).cast::<c_void>().is_null()
             } else {
                 !eval_host::translated_exists(translated)
             }
@@ -4293,7 +4320,7 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                     userfunc::reovim_user_func_ptr_ref((*partial).func.cast());
                     crate::allocation::xfree(owned.cast());
                 } else if funcref {
-                    (*partial).func = eval_host::find_function(translated);
+                    (*partial).func = userfunc::reovim_user_find_func(translated).cast::<c_void>();
                     userfunc::reovim_user_func_ptr_ref((*partial).func.cast());
                     crate::allocation::xfree(owned.cast());
                 } else {
@@ -4336,7 +4363,7 @@ evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (
         }
         let list = list_alloc_ret(ret, -3);
         if !error {
-            let program = eval_host::regex_compile(pattern, 3);
+            let program = crate::regex::reovim_vim_regcomp(pattern, 3).cast::<c_void>();
             if !program.is_null() {
                 let mut reg = RegMatch {
                     program,
@@ -4347,7 +4374,7 @@ evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (
                 };
                 let mut column = 0;
                 while *text != 0 || keep {
-                    let matches = *text != 0 && eval_host::regex_exec(&mut reg, text, column);
+                    let matches = *text != 0 && crate::regex::boundaries::reovim_regex_exec_newlines(ptr::addr_of_mut!(reg).cast(), text, column);
                     let end = if matches {
                         reg.start[0].cast_const()
                     } else {
@@ -4372,7 +4399,7 @@ evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (
                     };
                     text = reg.end[0];
                 }
-                eval_host::regex_free(reg.program);
+                crate::regex::boundaries::reovim_regex_free_program(reg.program.cast());
             }
         }
         *eval_host::cpoptions() = saved;
@@ -4407,7 +4434,7 @@ evaluation!(get_matches_in_str, reovim_get_matches_in_str, (e, text: *const u8, 
         let len = garray::string_len(text);
         let mut start = 0i32;
         loop {
-            if !eval_host::regex_exec(reg, text, start) {
+            if !crate::regex::boundaries::reovim_regex_exec_newlines(reg.cast(), text, start) {
                 break;
             }
             let dict = dict_alloc();
@@ -4477,7 +4504,7 @@ evaluation!(f_matchstrlist, reovim_f_matchstrlist, (e, args: *mut Value, ret: *m
         }
         let saved = *eval_host::cpoptions();
         *eval_host::cpoptions() = eval_host::empty_option();
-        let program = eval_host::regex_compile(pattern, 3);
+        let program = crate::regex::reovim_vim_regcomp(pattern, 3).cast::<c_void>();
         if !program.is_null() {
             let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
             (*reg.as_mut_ptr()).program = program;
@@ -4502,7 +4529,7 @@ evaluation!(f_matchstrlist, reovim_f_matchstrlist, (e, args: *mut Value, ret: *m
                     item = (*item).next;
                 }
             }
-            eval_host::regex_free((*reg.as_ptr()).program);
+            crate::regex::boundaries::reovim_regex_free_program((*reg.as_ptr()).program.cast());
         }
         *eval_host::cpoptions() = saved;
     }
@@ -4533,7 +4560,11 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
             }
             return;
         }
-        if !eval_host::buffer_loaded(buffer) {
+        if (*buffer
+            .byte_add(crate::value::window::BUFFER_MEMFILE)
+            .cast::<*mut c_void>())
+        .is_null()
+        {
             (crate::value::typval_retired::reovim_value_message)(eval_host::buffer_not_loaded());
             return;
         }
@@ -4562,7 +4593,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
         };
         let saved = *eval_host::cpoptions();
         *eval_host::cpoptions() = eval_host::empty_option();
-        let program = eval_host::regex_compile(pattern, 3);
+        let program = crate::regex::reovim_vim_regcomp(pattern, 3).cast::<c_void>();
         if !program.is_null() {
             let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
             (*reg.as_mut_ptr()).program = program;
@@ -4572,7 +4603,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
                 get_matches_in_str(e, text, reg.as_mut_ptr(), output, start, sub, true);
                 start = start.wrapping_add(1);
             }
-            eval_host::regex_free((*reg.as_ptr()).program);
+            crate::regex::boundaries::reovim_regex_free_program((*reg.as_ptr()).program.cast());
         }
         *eval_host::cpoptions() = saved;
     }
@@ -4667,7 +4698,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                     break 'work;
                 }
             }
-            let program = eval_host::regex_compile(pattern, 3);
+            let program = crate::regex::reovim_vim_regcomp(pattern, 3).cast::<c_void>();
             if program.is_null() {
                 break 'work;
             }
@@ -4694,7 +4725,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                         break;
                     }
                 }
-                matched = eval_host::regex_exec(regp, text, column);
+                matched = crate::regex::boundaries::reovim_regex_exec_newlines(regp.cast(), text, column);
                 if matched {
                     nth = nth.wrapping_sub(1);
                     if nth <= 0 {
@@ -4776,7 +4807,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                     }
                 }
             }
-            eval_host::regex_free((*regp).program);
+            crate::regex::boundaries::reovim_regex_free_program((*regp).program.cast());
         }
         if kind == 4 && list.is_null() && !(*ret).data.list.is_null() {
             let output = (*ret).data.list;
@@ -4825,9 +4856,6 @@ pub mod eval_host {
         }
     }
     pub(crate) use userfunc::reovim_user_function_exists as function_exists;
-    pub(crate) unsafe fn command_skip(a0: *const c_void) -> bool {
-        unsafe { (*a0.cast::<userfunc::ExCommand>()).skip != 0 }
-    }
     pub(crate) fn ends_command(a0: i32) -> bool {
         crate::completion::user::reovim_ends_excmd(a0) != 0
     }
@@ -4836,23 +4864,12 @@ pub mod eval_host {
         i32::from((0..=127).contains(&a0) && (a0 as u8).is_ascii_alphanumeric())
     }
     pub(crate) use crate::environment::reovim_vim_getenv as getenv;
+    pub(crate) use parser::reovim_eval_one_expr_in_str as interp_expr;
     pub use userfunc::reovim_user_call_func as call_func;
+    pub(crate) use userfunc::reovim_user_func_ptr_unref as function_unref;
     pub(crate) use userfunc::{
         reovim_user_call_simple_func as simple_func, reovim_user_call_simple_luafunc as simple_lua,
     };
-    pub(crate) unsafe fn regex_compile(a0: *const u8, a1: i32) -> *mut c_void {
-        unsafe { crate::regex::reovim_vim_regcomp(a0, a1).cast() }
-    }
-    pub(crate) unsafe fn regex_exec(a0: *mut RegMatch, a1: *const u8, a2: i32) -> bool {
-        unsafe { crate::regex::boundaries::reovim_regex_exec_newlines(a0.cast(), a1, a2) }
-    }
-    pub(crate) unsafe fn regex_free(a0: *mut c_void) {
-        unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(a0.cast());
-        }
-    }
-    pub(crate) use parser::reovim_eval_one_expr_in_str as interp_expr;
-    pub(crate) use userfunc::reovim_user_func_ptr_unref as function_unref;
     pub(crate) unsafe fn cursor_line() -> i32 {
         unsafe {
             (*(*current_window())
@@ -4861,65 +4878,21 @@ pub mod eval_host {
             .line
         }
     }
-    pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
-    pub(crate) unsafe fn lua_partial() -> *mut Partial {
-        unsafe { vars::reovim_vars_get_partial(101_i32) }
-    }
-    pub(crate) unsafe fn is_lua_partial(a0: *mut Partial) -> bool {
-        unsafe { a0 == lua_partial() }
-    }
-    pub(crate) unsafe fn format_values(
-        a0: *mut u8,
-        a1: usize,
-        a2: *const u8,
-        a3: *mut Value,
-    ) -> i32 {
-        // SAFETY: Caller guarantees `a0` has `a1` writable bytes, `a2` is a valid C format string,
-        // and `a3` points to a valid `Value` argument array.
-        unsafe { crate::format::output::reovim_vsnprintf_typval(a0, a1, a2, ptr::null_mut(), a3) }
-    }
+    pub(crate) use crate::autocmd::context::{
+        reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
+    };
     pub(crate) use crate::environment::reovim_os_env_exists as environment_exists;
+    pub(crate) use crate::options::lookup::reovim_find_option as option_find;
     pub(crate) use crate::regex::{
         reovim_reg_submatch as submatch_string, reovim_reg_submatch_list as submatch_list,
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
-    pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
-    pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
-    pub(crate) unsafe fn buffer_loaded(a0: *mut c_void) -> bool {
-        unsafe {
-            !(*a0
-                .byte_add(crate::value::window::BUFFER_MEMFILE)
-                .cast::<*mut c_void>())
-            .is_null()
-        }
-    }
-    pub(crate) use crate::options::lookup::reovim_find_option as option_find;
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
-    pub(crate) use vars::reovim_vars_complete as variable_completion;
-    pub(crate) unsafe fn two_string_error(a0: *const u8, a1: *const u8, a2: *const u8) {
-        unsafe {
-            let fmt = crate::value::typval_retired::reovim_value_translate(a0);
-            crate::message::semsg_fmt(
-                fmt,
-                &[
-                    crate::message::FormatArg::Str(a1),
-                    crate::message::FormatArg::Str(a2),
-                ],
-            );
-        }
-    }
-    pub(crate) unsafe fn option_free(a0: OptionValue) {
-        unsafe {
-            crate::options::reovim_optval_free(core::mem::transmute::<
-                OptionValue,
-                crate::options::OptionValue,
-            >(a0));
-        }
-    }
-    pub(crate) use crate::autocmd::context::{
-        reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
-    };
+    pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
+    pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
     pub(crate) use parser::reovim_encode_vim_list_to_buf as encode_list_buffer;
+    pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
+    pub(crate) use vars::reovim_vars_complete as variable_completion;
     pub(crate) use vars::reovim_vars_set as set_var;
     /// Pure Safe Rust formatter for a single `%d` integer template into a NUL-terminated buffer.
     pub(super) fn format_single_i32_template_into(out: &mut [u8], tmpl: &[u8], val: i32) -> usize {
@@ -4945,17 +4918,14 @@ pub mod eval_host {
         pos
     }
     pub(crate) use crate::allocation::reovim_free_block as free_block;
-    pub(crate) use parser::{
-        reovim_encode_init_lrstate as list_reader_init, reovim_encode_read_from_list as list_read,
-    };
-    pub(crate) unsafe fn find_function(a0: *const u8) -> *mut c_void {
-        unsafe { userfunc::reovim_user_find_func(a0).cast() }
-    }
     pub(crate) use crate::storage::memline::reovim_ml_get_buf as get_buffer_line;
     pub(crate) use crate::value::control::{
         reovim_value_check_buffer as check_buffer_arg, reovim_value_check_lnum as check_lnum_arg,
     };
     pub(crate) use parser::reovim_encode_tv2string as encode_string;
+    pub(crate) use parser::{
+        reovim_encode_init_lrstate as list_reader_init, reovim_encode_read_from_list as list_read,
+    };
     pub(crate) use userfunc::reovim_user_translated_function_exists as translated_exists;
 }
 
@@ -5013,5 +4983,15 @@ mod plain_name_tests {
         let n2 = eval_host::format_single_i32_template_into(&mut tiny, b"idx=%d", 12345);
         assert_eq!(n2, 5);
         assert_eq!(&tiny[..6], b"idx=1\0");
+    }
+
+    #[test]
+    fn skip_ascii_whitespace_and_digits_scan_byte_slices() {
+        assert_eq!(super::skip_ascii_whitespace_bytes(b" \t  abc"), 4);
+        assert_eq!(super::skip_ascii_whitespace_bytes(b"abc"), 0);
+        assert_eq!(super::skip_ascii_whitespace_bytes(b"   "), 3);
+        assert_eq!(super::skip_ascii_digits_bytes(b"12345abc"), 5);
+        assert_eq!(super::skip_ascii_digits_bytes(b"abc"), 0);
+        assert_eq!(super::skip_ascii_digits_bytes(b"09"), 2);
     }
 }

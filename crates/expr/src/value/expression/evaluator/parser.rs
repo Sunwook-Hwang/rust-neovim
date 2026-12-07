@@ -47,7 +47,11 @@ macro_rules! parser {
 #[inline]
 unsafe fn is_lua_partial(_e: &EvaluatorFrame, value: *const Value) -> bool {
     // SAFETY: the partial identity is read only after its tagged union member is active.
-    unsafe { (*value).kind == PARTIAL && eval_host::is_lua_partial((*value).data.pointer.cast()) }
+    unsafe {
+        (*value).kind == PARTIAL
+            && (*value).data.pointer.cast::<Partial>()
+                == super::vars::reovim_vars_get_partial(101_i32)
+    }
 }
 parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
     unsafe {
@@ -143,7 +147,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                         let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
                         let mut partial = ptr::null_mut();
                         if bytes.starts_with(b"v:lua.") {
-                            partial = eval_host::lua_partial();
+                            partial = super::vars::reovim_vars_get_partial(101_i32);
                         }
                         if !partial.is_null() {
                             (*ret).kind = PARTIAL;
@@ -946,7 +950,7 @@ parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) 
             e,
             &mut context,
             command,
-            !command.is_null() && eval_host::command_skip(command));
+            !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0);
         let mut result = 2;
         if simple {
             result = eval0_simple_funccal(e, source, tv, command, &mut context);
@@ -992,7 +996,12 @@ parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> 
 });
 parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -> i32, {
     unsafe {
-        if buffer.is_null() || !eval_host::buffer_loaded(buffer) {
+        if buffer.is_null()
+            || (*buffer
+                .byte_add(crate::value::window::BUFFER_MEMFILE)
+                .cast::<*mut c_void>())
+            .is_null()
+        {
             return -1;
         }
         let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
@@ -1015,7 +1024,12 @@ parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -
 parser!(buf_charidx_to_byteidx, (e, buffer: *mut c_void, line: i32, character: i32) -> i32, {
     unsafe {
         let mut character = character;
-        if buffer.is_null() || !eval_host::buffer_loaded(buffer) {
+        if buffer.is_null()
+            || (*buffer
+                .byte_add(crate::value::window::BUFFER_MEMFILE)
+                .cast::<*mut c_void>())
+            .is_null()
+        {
             return -1;
         }
         let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
@@ -1725,7 +1739,7 @@ parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut 
             let mut error = 5;
             let translated = fname_trans_sid(e, name, buffer.as_mut_ptr(), &mut owned, &mut error);
             let function = if error == 5 {
-                eval_host::find_function(translated)
+                userfunc::reovim_user_find_func(translated).cast::<c_void>()
             } else {
                 ptr::null_mut()
             };
@@ -2435,14 +2449,20 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
             }
         }
         append(e, &mut array, c"".as_ptr().cast(), 1);
-        eval_host::two_string_error(
-            message,
-            crate::value::typval_retired::reovim_value_translate(object),
-            if size == 0 {
-                crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
-            } else {
-                array.data
-            });
+        let fmt = crate::value::typval_retired::reovim_value_translate(message);
+        let arg1 = crate::value::typval_retired::reovim_value_translate(object);
+        let arg2 = if size == 0 {
+            crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
+        } else {
+            array.data
+        };
+        crate::message::semsg_fmt(
+            fmt,
+            &[
+                crate::message::FormatArg::Str(arg1),
+                crate::message::FormatArg::Str(arg2),
+            ],
+        );
         garray::clear(&mut array);
         0
     }
@@ -2579,13 +2599,17 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
         };
         let mut reg: RegMatch = core::mem::zeroed();
         reg.ignorecase = *eval_host::ignorecase() != 0;
-        reg.program = eval_host::regex_compile(pattern, 3);
+        reg.program = crate::regex::reovim_vim_regcomp(pattern, 3).cast();
         if !reg.program.is_null() {
             let mut tail = source;
             let end = source.add(length);
             let all = *flags == b'g';
             let mut zero = ptr::null_mut();
-            while eval_host::regex_exec(&mut reg, source, tail.offset_from(source) as i32) {
+            while crate::regex::boundaries::reovim_regex_exec_newlines(
+                ptr::addr_of_mut!(reg).cast(),
+                source,
+                tail.offset_from(source) as i32,
+            ) {
                 if reg.start[0] == reg.end[0] {
                     if zero == reg.start[0] {
                         let n = cluster(&e.expression, tail);
@@ -2627,7 +2651,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                     garray::string_len(tail) + 1);
                 array.len += end.offset_from(tail) as i32;
             }
-            eval_host::regex_free(reg.program);
+            crate::regex::boundaries::reovim_regex_free_program(reg.program.cast());
         }
         let (copy, len) = if array.data.is_null() {
             (source, length)
@@ -2776,7 +2800,7 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
     if **arg!=b'('{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
     else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
     else if !lua.is_null(){if evaluate{
-        let partial=eval_host::lua_partial();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
+        let partial=super::vars::reovim_vars_get_partial(101_i32);(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
     else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
    }
   }

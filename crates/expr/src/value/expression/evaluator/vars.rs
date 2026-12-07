@@ -1512,7 +1512,10 @@ unsafe fn let_option(
                             data: combined,
                             len: alen + blen,
                         };
-                        super::eval_host::option_free(old);
+                        crate::options::reovim_optval_free(core::mem::transmute::<
+                            super::OptionValue,
+                            crate::options::OptionValue,
+                        >(old));
                     }
                 }
             }
@@ -1528,8 +1531,14 @@ unsafe fn let_option(
             }
         }
         *end = saved;
-        super::eval_host::option_free(current);
-        super::eval_host::option_free(new);
+        crate::options::reovim_optval_free(core::mem::transmute::<
+            super::OptionValue,
+            crate::options::OptionValue,
+        >(current));
+        crate::options::reovim_optval_free(core::mem::transmute::<
+            super::OptionValue,
+            crate::options::OptionValue,
+        >(new));
         result
     }
 }

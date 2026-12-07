@@ -857,9 +857,9 @@ unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) 
         let mut program = prog.program.get();
         if program.is_null() || prog.key.get() != key {
             if !program.is_null() {
-                super::eval_host::regex_free(program);
+                crate::regex::boundaries::reovim_regex_free_program(program.cast());
             }
-            program = super::eval_host::regex_compile(pat.as_ptr(), 3);
+            program = crate::regex::reovim_vim_regcomp(pat.as_ptr(), 3).cast();
             prog.key.set(key);
         }
         let mut found = None;
@@ -868,7 +868,7 @@ unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) 
             let regp = reg.as_mut_ptr();
             (*regp).program = program;
             (*regp).ignorecase = ic;
-            if super::eval_host::regex_exec(regp.cast(), text, 0) {
+            if crate::regex::boundaries::reovim_regex_exec_newlines(regp.cast(), text, 0) {
                 found = Some((*regp).start[0].offset_from(text) as i64);
             }
             program = (*regp).program;
