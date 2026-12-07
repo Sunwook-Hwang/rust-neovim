@@ -198,15 +198,18 @@ pub(super) fn luv_getgid(s: LuvStack) -> i32 {
 /// `uv.os_getenv(name, [size]) -> string | (nil, err, name)`
 pub(super) fn luv_os_getenv(s: LuvStack) -> i32 {
     let name_bytes = s.check_lstring(1);
+    if s.type_at(2) > 0 {
+        let _ = s.check_integer(2);
+    }
     let Ok(cname) = CString::new(name_bytes) else {
-        return s.push_uv_error(-libc::EINVAL, Some(name_bytes));
+        return s.push_uv_error(-libc::EINVAL, None);
     };
     match getenv_bytes(&cname) {
         Ok(buf) => {
             s.push_bytes(&buf);
             1
         }
-        Err(status) => s.push_uv_error(status, Some(name_bytes)),
+        Err(status) => s.push_uv_error(status, None),
     }
 }
 
@@ -215,12 +218,12 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
     let nbytes = s.check_lstring(1);
     let vbytes = s.check_lstring(2);
     let (Ok(cname), Ok(cval)) = (CString::new(nbytes), CString::new(vbytes)) else {
-        return s.push_uv_error(-libc::EINVAL, Some(nbytes));
+        return s.push_uv_error(-libc::EINVAL, None);
     };
     // SAFETY: `cname` and `cval` are valid NUL-terminated C strings.
     let status = unsafe { os::setenv(cname.as_ptr().cast(), cval.as_ptr().cast()) };
     if status < 0 {
-        return s.push_uv_error(status as c_int, Some(nbytes));
+        return s.push_uv_error(status as c_int, None);
     }
     s.push_bool(true);
     1
@@ -230,12 +233,12 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
 pub(super) fn luv_os_unsetenv(s: LuvStack) -> i32 {
     let nbytes = s.check_lstring(1);
     let Ok(cname) = CString::new(nbytes) else {
-        return s.push_uv_error(-libc::EINVAL, Some(nbytes));
+        return s.push_uv_error(-libc::EINVAL, None);
     };
     // SAFETY: `cname` is a valid NUL-terminated C string.
     let status = unsafe { os::unsetenv(cname.as_ptr().cast()) };
     if status < 0 {
-        return s.push_uv_error(status as c_int, Some(nbytes));
+        return s.push_uv_error(status as c_int, None);
     }
     s.push_bool(true);
     1
@@ -464,13 +467,9 @@ pub(super) fn luv_set_process_title(s: LuvStack) -> i32 {
     1
 }
 
-/// `uv.os_getpriority([pid]) -> integer | (nil, err, name)`
+/// `uv.os_getpriority(pid) -> integer | (nil, err, name)`
 pub(super) fn luv_os_getpriority(s: LuvStack) -> i32 {
-    let pid = if s.get_top() >= 1 && s.type_at(1) != 0 {
-        s.check_integer(1) as i32
-    } else {
-        0
-    };
+    let pid = s.check_integer(1) as i32;
     let mut prio = 0i32;
     // SAFETY: `prio` is a valid writable `i32`.
     let status = unsafe { crate::ffi::libuv::uv_os_getpriority(pid, &mut prio) };
@@ -481,13 +480,10 @@ pub(super) fn luv_os_getpriority(s: LuvStack) -> i32 {
     1
 }
 
-/// `uv.os_setpriority([pid,] priority) -> true | (nil, err, name)`
+/// `uv.os_setpriority(pid, priority) -> true | (nil, err, name)`
 pub(super) fn luv_os_setpriority(s: LuvStack) -> i32 {
-    let (pid, prio) = if s.get_top() >= 2 {
-        (s.check_integer(1) as i32, s.check_integer(2) as i32)
-    } else {
-        (0, s.check_integer(1) as i32)
-    };
+    let pid = s.check_integer(1) as i32;
+    let prio = s.check_integer(2) as i32;
     let status = crate::ffi::libuv::uv_os_setpriority(pid, prio);
     if status < 0 {
         return s.push_uv_error(status, None);
