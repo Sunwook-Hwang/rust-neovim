@@ -639,7 +639,7 @@ fn stpncpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
 }
 
 #[inline]
-fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
+pub fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
     if let Some(limit) = dst.len().checked_sub(1) {
         let copied = src.len().min(limit);
         dst[..copied].copy_from_slice(&src[..copied]);

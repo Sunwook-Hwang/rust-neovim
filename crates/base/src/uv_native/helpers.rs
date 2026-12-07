@@ -273,43 +273,51 @@ pub fn uv_guess_handle(fd: i32) -> i32 {
     UV_UNKNOWN_HANDLE
 }
 
-pub fn uv_handle_type_name(kind: i32) -> *const u8 {
+pub fn handle_type_name_cstr(kind: i32) -> Option<&'static core::ffi::CStr> {
     match kind {
-        1 => c"async".as_ptr().cast(),
-        2 => c"check".as_ptr().cast(),
-        3 => c"fs_event".as_ptr().cast(),
-        4 => c"fs_poll".as_ptr().cast(),
-        5 => c"handle".as_ptr().cast(),
-        6 => c"idle".as_ptr().cast(),
-        7 => c"pipe".as_ptr().cast(),
-        8 => c"poll".as_ptr().cast(),
-        9 => c"prepare".as_ptr().cast(),
-        10 => c"process".as_ptr().cast(),
-        11 => c"stream".as_ptr().cast(),
-        12 => c"tcp".as_ptr().cast(),
-        13 => c"timer".as_ptr().cast(),
-        14 => c"tty".as_ptr().cast(),
-        15 => c"udp".as_ptr().cast(),
-        16 => c"signal".as_ptr().cast(),
-        17 => c"file".as_ptr().cast(),
-        _ => ptr::null(),
+        1 => Some(c"async"),
+        2 => Some(c"check"),
+        3 => Some(c"fs_event"),
+        4 => Some(c"fs_poll"),
+        5 => Some(c"handle"),
+        6 => Some(c"idle"),
+        7 => Some(c"pipe"),
+        8 => Some(c"poll"),
+        9 => Some(c"prepare"),
+        10 => Some(c"process"),
+        11 => Some(c"stream"),
+        12 => Some(c"tcp"),
+        13 => Some(c"timer"),
+        14 => Some(c"tty"),
+        15 => Some(c"udp"),
+        16 => Some(c"signal"),
+        17 => Some(c"file"),
+        _ => None,
+    }
+}
+
+pub fn uv_handle_type_name(kind: i32) -> *const u8 {
+    handle_type_name_cstr(kind).map_or(ptr::null(), |s| s.as_ptr().cast())
+}
+
+pub fn req_type_name_cstr(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        1 => Some(c"req"),
+        2 => Some(c"connect"),
+        3 => Some(c"write"),
+        4 => Some(c"shutdown"),
+        5 => Some(c"udp_send"),
+        6 => Some(c"fs"),
+        7 => Some(c"work"),
+        8 => Some(c"getaddrinfo"),
+        9 => Some(c"getnameinfo"),
+        10 => Some(c"random"),
+        _ => None,
     }
 }
 
 pub fn uv_req_type_name(kind: i32) -> *const u8 {
-    match kind {
-        1 => c"req".as_ptr().cast(),
-        2 => c"connect".as_ptr().cast(),
-        3 => c"write".as_ptr().cast(),
-        4 => c"shutdown".as_ptr().cast(),
-        5 => c"udp_send".as_ptr().cast(),
-        6 => c"fs".as_ptr().cast(),
-        7 => c"work".as_ptr().cast(),
-        8 => c"getaddrinfo".as_ptr().cast(),
-        9 => c"getnameinfo".as_ptr().cast(),
-        10 => c"random".as_ptr().cast(),
-        _ => ptr::null(),
-    }
+    req_type_name_cstr(kind).map_or(ptr::null(), |s| s.as_ptr().cast())
 }
 
 /// Synchronous `uv_random` path (`cb == NULL`).
@@ -351,19 +359,16 @@ mod tests {
 
     #[test]
     fn type_names_match_libuv() {
-        // SAFETY: Returned pointers are static NUL-terminated strings or null.
-        unsafe {
-            assert_eq!(CStr::from_ptr(uv_handle_type_name(7).cast()), c"pipe");
-            assert_eq!(CStr::from_ptr(uv_handle_type_name(12).cast()), c"tcp");
-            assert_eq!(CStr::from_ptr(uv_handle_type_name(14).cast()), c"tty");
-            assert_eq!(CStr::from_ptr(uv_handle_type_name(17).cast()), c"file");
-            assert!(uv_handle_type_name(0).is_null());
-            assert!(uv_handle_type_name(99).is_null());
+        assert_eq!(handle_type_name_cstr(7), Some(c"pipe"));
+        assert_eq!(handle_type_name_cstr(12), Some(c"tcp"));
+        assert_eq!(handle_type_name_cstr(14), Some(c"tty"));
+        assert_eq!(handle_type_name_cstr(17), Some(c"file"));
+        assert_eq!(handle_type_name_cstr(0), None);
+        assert_eq!(handle_type_name_cstr(99), None);
 
-            assert_eq!(CStr::from_ptr(uv_req_type_name(6).cast()), c"fs");
-            assert_eq!(CStr::from_ptr(uv_req_type_name(10).cast()), c"random");
-            assert!(uv_req_type_name(0).is_null());
-        }
+        assert_eq!(req_type_name_cstr(6), Some(c"fs"));
+        assert_eq!(req_type_name_cstr(10), Some(c"random"));
+        assert_eq!(req_type_name_cstr(0), None);
     }
 
     #[test]

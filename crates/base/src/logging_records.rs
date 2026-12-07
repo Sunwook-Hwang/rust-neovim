@@ -366,10 +366,7 @@ mod tests {
     #[test]
     fn direct_strlcpy_matches_expected_behavior() {
         let mut buf = [0u8; 5];
-        // SAFETY: `buf` has 5 writable bytes and `c"nvim.log"` is a valid NUL-terminated string.
-        let len = unsafe {
-            crate::text::reovim_text_strlcpy(buf.as_mut_ptr(), c"nvim.log".as_ptr().cast(), 5)
-        };
+        let len = crate::text::strlcpy_bytes(&mut buf, b"nvim.log");
         assert_eq!(len, 8);
         assert_eq!(&buf, b"nvim\0");
     }
