@@ -350,6 +350,7 @@ mod link_test_stubs_split {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_dump_set_option_copy_stats();
+        reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
         reovim_upcall_opt_lk_reovim_find_option(*const u8) -> i32;
         reovim_upcall_opt_option_variable(*const c_void, i32, i32) -> *mut c_void;
         reovim_upcall_opt_or_c_didset_window_options(*mut c_void, bool);

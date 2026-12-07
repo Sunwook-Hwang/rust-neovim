@@ -184,14 +184,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_str(fmt: *const u8, arg: 
 }
 
 /// # Safety
-/// Forwards `reovim_storage_open` for `reovim-text::spell_dictionary`.
-#[unsafe(export_name = "reovim_upcall_l3_storage_open")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_open(b: *mut c_void) -> i32 {
-    // SAFETY: caller guarantees `b` points to a newly allocated buffer struct.
-    unsafe { crate::storage::memline::lifecycle::reovim_storage_open(b) }
-}
-
-/// # Safety
 /// Forwards `reovim_regex_exec_program` for `reovim-text::spell_dictionary`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_exec_program")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_program(
@@ -965,18 +957,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_advance(col: i32) {
 }
 
 /// # Safety
-/// Emits a newline in the `z=` list unless UI ext_messages omits the trailing newline.
-#[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_newline")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_newline(is_last: bool) {
-    // SAFETY: uses global message host and L6 UI upcall.
-    unsafe {
-        if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) || !is_last {
-            crate::message::reovim_msg_putchar(i32::from(b'\n'));
-        }
-    }
-}
-
-/// # Safety
 /// Prompts the user to pick a suggestion number and restores message scroll state.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_choose_prompt")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
@@ -1020,16 +1000,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_state(
         *scroll_out = reovim_base::editor_globals::msg_scroll();
         *rows_out = *crate::message::host::rows();
         *verbose_out = *crate::message::host::verbose_level() as i32;
-    }
-}
-
-/// # Safety
-/// Sets ext_messages kind to `"confirm"`.
-#[unsafe(export_name = "reovim_upcall_l3_sugcmd_set_confirm_kind")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_set_confirm_kind() {
-    // SAFETY: uses global message host with static C string.
-    unsafe {
-        crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast());
     }
 }
 
@@ -1592,20 +1562,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32 {
     crate::spell::retired::p_ws_ptr()
 }
 
-/// Notifies change tracking after spell replacement for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_change_inserted")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_change_inserted(
-    lnum: i32,
-    col: i32,
-    old_len: i32,
-    new_len: i32,
-) {
-    // SAFETY: Caller passes valid buffer coordinates and byte lengths.
-    unsafe {
-        crate::storage::change::reovim_change_inserted(lnum, col, old_len, new_len);
-    }
-}
-
 /// Runs `do_search` for `:spellrepall` in `reovim-text::spell_output`.
 #[unsafe(export_name = "reovim_upcall_l3_out_do_search")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_do_search(
@@ -1624,16 +1580,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_do_search(
             0x400,
             core::ptr::null_mut(),
         )
-    }
-}
-
-/// Starts a `list_cmd` message output block for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_msg_start_list")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_start_list() {
-    // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
-    unsafe {
-        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        crate::message::reovim_msg_start();
     }
 }
 

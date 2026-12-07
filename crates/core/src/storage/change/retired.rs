@@ -3,7 +3,6 @@
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
 use super::{leader, notify, open, views};
-pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::typed_refs::BufferRef;
 
@@ -168,12 +167,6 @@ mod l2_upcall_exports {
             36 => (g::p_sr.get()).cast(),
             _ => (g::redraw_not_allowed.get()).cast(),
         }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_get_ve_flags")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_get_ve_flags(wp: *mut c_void) -> u32 {
-        // SAFETY: L2 upcall forwarding live `win_T*` to `get_ve_flags`.
-        unsafe { get_ve_flags(wp) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]

@@ -7,6 +7,9 @@ use crate::{
     spell_models::{Language, Slang},
     upcalls::{
         reovim_upcall_l2_undo_msg_end as msg_end,
+        reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
+        reovim_upcall_l2_undo_msg_start as msg_start,
+        reovim_upcall_l2s_inserted_bytes as change_inserted,
         reovim_upcall_l2s_ml_append_current as ml_append_current,
         reovim_upcall_l2s_ml_delete_current as ml_delete_current,
         reovim_upcall_l2s_ml_get_buf as ml_get_buf,
@@ -14,14 +17,12 @@ use crate::{
         reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
         reovim_upcall_l3_ml_get_length as ml_get_length,
-        reovim_upcall_l3_out_change_inserted as change_inserted,
         reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
         reovim_upcall_l3_out_iobuff_ptr as iobuff_ptr,
-        reovim_upcall_l3_out_msg_putchar as msg_putchar,
-        reovim_upcall_l3_out_msg_start_list as msg_start_list,
-        reovim_upcall_l3_out_p_ic_val as p_ic_val, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
-        reovim_upcall_l3_semsg_str as semsg_str, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
+        reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_out_p_ic_val as p_ic_val,
+        reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr, reovim_upcall_l3_semsg_str as semsg_str,
+        reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
         reovim_upcall_l4e_sub_message as sub_message,
         reovim_upcall_l5i_compl_add_infercase as compl_add_infercase,
@@ -470,7 +471,8 @@ unsafe fn info() {
         if characters::reovim_spell_no_check(window()) {
             return;
         }
-        msg_start_list();
+        msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        msg_start();
         let mut i = 0;
         while i < (*languages()).len && !*got_int_ptr() {
             let lp = entry(i);

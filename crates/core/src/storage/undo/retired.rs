@@ -652,12 +652,6 @@ mod l2_upcall_exports {
         }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_buffer_empty")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid buffer pointer.
-        unsafe { crate::storage::buffer::reovim_buffer_empty(buf) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_bt_dontwrite")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool {
         // SAFETY: Caller passes valid buffer pointer.

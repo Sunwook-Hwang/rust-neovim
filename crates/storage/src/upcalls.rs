@@ -101,7 +101,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
-    pub fn reovim_upcall_l2_ml_get_fileformat(buf: *mut c_void) -> i32;
+    pub fn reovim_upcall_opt_or_c_get_fileformat(buf: *const c_void) -> i32;
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub fn reovim_upcall_l2_fileio_p_enc() -> *mut u8;
@@ -112,7 +112,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
     pub fn reovim_upcall_l2_fileio_my_iconv_open(to: *const u8, from: *const u8) -> *mut c_void;
-    pub fn reovim_upcall_l2_fileio_get_fileformat_force(buf: *mut c_void, eap: *mut c_void) -> i32;
+    pub fn reovim_upcall_opt_reovim_get_fileformat_force(
+        buf: *const c_void,
+        eap: *const c_void,
+    ) -> i32;
     pub fn reovim_upcall_l3_emsg(msg: *const u8);
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
@@ -212,7 +215,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_curwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void;
-    pub fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool;
+    pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2s_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
@@ -331,7 +334,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
     pub fn reovim_upcall_l6s_showmode() -> i32;
     pub fn reovim_upcall_l2_chg_global_ptr(which: i32) -> *mut c_void;
-    pub fn reovim_upcall_l2_chg_get_ve_flags(wp: *mut c_void) -> u32;
+    pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(wp: *mut c_void) -> u32;
     pub fn reovim_upcall_l2s_storage_set_flags(buf: *mut c_void);
     pub fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
     pub fn reovim_upcall_l2_chg_update_changes(

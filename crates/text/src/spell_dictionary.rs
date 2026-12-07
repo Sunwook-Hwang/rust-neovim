@@ -6,6 +6,7 @@ use crate::{
     },
     spell_models::*,
     upcalls::{
+        reovim_upcall_l2s_ml_open as storage_open,
         reovim_upcall_l2s_storage_close as storage_close,
         reovim_upcall_l2s_storage_open_file as storage_open_file,
         reovim_upcall_l3_firstbuf_ptr as firstbuf_ptr,
@@ -15,7 +16,6 @@ use crate::{
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_regex_exec_program as regex_exec_program,
         reovim_upcall_l3_regex_free_program as regex_free_program,
-        reovim_upcall_l3_storage_open as storage_open,
     },
 };
 use core::{ffi::c_void, mem, ptr};

@@ -1,8 +1,9 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
-    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_get_fileformat, reovim_upcall_l2_ml_open_buffer,
-    reovim_upcall_l3_curbuf_ptr, reovim_upcall_l3_utf_head_off, reovim_upcall_l3_utfc_ptr2len,
+    reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_curbuf_ptr,
+    reovim_upcall_l3_utf_head_off, reovim_upcall_l3_utfc_ptr2len,
+    reovim_upcall_opt_or_c_get_fileformat,
 };
 use reovim_base::{
     Position,
@@ -2155,7 +2156,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let l = lines(b);
-        let dos = i32::from(!no_ff && reovim_upcall_l2_ml_get_fileformat(b) == 1);
+        let dos = i32::from(!no_ff && reovim_upcall_opt_or_c_get_fileformat(b.cast_const()) == 1);
         let mut extra = 0;
         let cache = n != 0 && dos == 0 && (*l).number == n;
         if n == 0 || (*l).number < n || !no_ff {

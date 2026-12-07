@@ -10,21 +10,20 @@ use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::sps_flags;
 use crate::spell_suggest_walk::spell_suggest_timeout;
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_out_msg_putchar as msg_putchar,
     reovim_upcall_l3_sugcmd_apply_replace as sugcmd_apply_replace,
     reovim_upcall_l3_sugcmd_choose_begin as sugcmd_choose_begin,
     reovim_upcall_l3_sugcmd_choose_prompt as sugcmd_choose_prompt,
     reovim_upcall_l3_sugcmd_cursor_line as sugcmd_cursor_line,
     reovim_upcall_l3_sugcmd_message as reovim_spell_sugcommand_message,
     reovim_upcall_l3_sugcmd_msg_advance as sugcmd_msg_advance,
-    reovim_upcall_l3_sugcmd_msg_newline as sugcmd_msg_newline,
     reovim_upcall_l3_sugcmd_msg_puts as sugcmd_msg_puts,
     reovim_upcall_l3_sugcmd_msg_state as sugcmd_msg_state,
-    reovim_upcall_l3_sugcmd_set_confirm_kind as sugcmd_set_confirm_kind,
     reovim_upcall_l3_sugcmd_undo_save_cursor as sugcmd_undo_save_cursor,
     reovim_upcall_l3_sugcmd_visual_select as sugcmd_visual_select,
     reovim_upcall_l3_utf_head_off as utf_head_off,
-    reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush,
+    reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush, reovim_upcall_l6u_has as ui_has,
 };
 use core::{mem, ptr};
 use reovim_base::{allocation, text};
@@ -107,7 +106,9 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
                 sugcmd_msg_advance(30);
                 put(&mut text, rl.then_some(1));
             }
-            sugcmd_msg_newline(i == count - 1);
+            if !ui_has(4) || i != count - 1 {
+                msg_putchar(i32::from(b'\n'));
+            }
         }
         sugcmd_choose_prompt(count, msg_scroll_save)
     }
@@ -204,7 +205,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             );
 
             let mut selected = count;
-            sugcmd_set_confirm_kind();
+            msg_ext_set_kind(c"confirm".as_ptr().cast());
             if sug.ga.len <= 0 {
                 reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
             } else if count > 0 {

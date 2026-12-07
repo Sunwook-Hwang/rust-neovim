@@ -262,13 +262,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
     unsafe { crate::storage::memline::native::ml_open_buffer() }
 }
 
-/// Reads the buffer fileformat (`EOL_*`) for `reovim-storage::memline`.
-#[unsafe(export_name = "reovim_upcall_l2_ml_get_fileformat")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_get_fileformat(buf: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a valid buffer pointer.
-    unsafe { crate::options::option_retired::c_get_fileformat(buf) }
-}
-
 /// Returns global `'encoding'` pointer for `reovim-storage::fileio_encoding`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_p_enc")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_enc() -> *mut u8 {
@@ -317,16 +310,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_my_iconv_open(
 ) -> *mut c_void {
     // SAFETY: Caller passes valid NUL-terminated encoding names.
     unsafe { crate::value::mbyte::reovim_my_iconv_open(to.cast_mut(), from.cast_mut()) }
-}
-
-/// Reads forced fileformat from buffer + `Exarg` for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_get_fileformat_force")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_get_fileformat_force(
-    buf: *mut c_void,
-    eap: *mut c_void,
-) -> i32 {
-    // SAFETY: Caller passes valid buffer and Exarg pointers.
-    unsafe { crate::options::reovim_get_fileformat_force(buf, eap) }
 }
 
 /// Closes an iconv descriptor for `reovim-storage::fileio_read_stream`.

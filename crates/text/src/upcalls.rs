@@ -38,7 +38,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
     pub fn reovim_upcall_l3_semsg_str(fmt: *const u8, arg: *const u8);
-    pub fn reovim_upcall_l3_storage_open(b: *mut c_void) -> i32;
+    pub fn reovim_upcall_l2s_ml_open(b: *mut c_void) -> i32;
     pub fn reovim_upcall_l2s_storage_open_file(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, del: i32);
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut crate::regex_types::Prog);
@@ -177,14 +177,14 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
     pub fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8);
     pub fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
-    pub fn reovim_upcall_l3_sugcmd_msg_newline(is_last: bool);
+    pub fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub fn reovim_upcall_l3_sugcmd_choose_prompt(count: i32, msg_scroll_save: i32) -> i32;
     pub fn reovim_upcall_l3_sugcmd_msg_state(
         scroll_out: *mut i32,
         rows_out: *mut i32,
         verbose_out: *mut i32,
     );
-    pub fn reovim_upcall_l3_sugcmd_set_confirm_kind();
+    pub fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8);
     pub fn reovim_upcall_l3_sugcmd_visual_select(
         cursor_lnum: i32,
         cursor_col: *mut i32,
@@ -281,9 +281,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
-    pub fn reovim_upcall_l3_out_change_inserted(lnum: i32, col: i32, old_len: i32, new_len: i32);
+    pub fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);
     pub fn reovim_upcall_l3_out_do_search(pattern: *const u8, len: usize) -> i32;
-    pub fn reovim_upcall_l3_out_msg_start_list();
+    pub fn reovim_upcall_l2_undo_msg_start();
     pub fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub fn reovim_upcall_l2_undo_msg_end() -> bool;
     pub fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
