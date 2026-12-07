@@ -1034,24 +1034,249 @@ pub const fn is_excessively_sparse_array(max: usize, items: usize) -> bool {
     max > items.saturating_mul(DEFAULT_SPARSE_RATIO) && max > DEFAULT_SPARSE_SAFE
 }
 
-unsafe fn lua_array_length(state: *mut State) -> Result<isize, String> {
+/// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
+/// Isolates all Lua C API FFI calls to 1-line boundary methods so the JSON encoder and decoder
+/// run in 100% Safe Rust.
+#[derive(Clone, Copy)]
+struct LuaStack(*mut State);
+
+impl LuaStack {
+    /// # Safety
+    /// `state` must be a valid, live `lua_State*` for the duration of the enclosing C callback.
+    #[inline]
+    unsafe fn from_raw(state: *mut State) -> Self {
+        Self(state)
+    }
+
+    #[inline]
+    fn get_top(self) -> i32 {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_gettop(self.0) }
+    }
+
+    #[inline]
+    fn type_at(self, idx: i32) -> i32 {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_type(self.0, idx) }
+    }
+
+    #[inline]
+    fn to_number(self, idx: i32) -> f64 {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_tonumber(self.0, idx) }
+    }
+
+    #[inline]
+    fn to_bool(self, idx: i32) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_toboolean(self.0, idx) != 0 }
+    }
+
+    #[inline]
+    fn bytes_at(&self, idx: i32) -> &[u8] {
+        let mut len = 0usize;
+        // SAFETY: `self.0` is a live `lua_State*`; returned pointer is valid while value stays on stack.
+        unsafe {
+            let ptr = lua_tolstring(self.0, idx, &mut len);
+            if ptr.is_null() || len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(ptr, len)
+            }
+        }
+    }
+
+    #[inline]
+    fn check_lstring(&self, idx: i32) -> &[u8] {
+        let mut len = 0usize;
+        // SAFETY: `self.0` is a live `lua_State*`; returned pointer is valid while value stays on stack.
+        unsafe {
+            let ptr = luaL_checklstring(self.0, idx, &mut len);
+            if ptr.is_null() || len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(ptr, len)
+            }
+        }
+    }
+
+    #[inline]
+    fn check_type(self, idx: i32, ty: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { luaL_checktype(self.0, idx, ty) };
+    }
+
+    #[inline]
+    fn check_stack(self, extra: i32) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_checkstack(self.0, extra) != 0 }
+    }
+
+    #[inline]
+    fn push_nil(self) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pushnil(self.0) };
+    }
+
+    #[inline]
+    fn push_bool(self, v: bool) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pushboolean(self.0, i32::from(v)) };
+    }
+
+    #[inline]
+    fn push_number(self, n: f64) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pushnumber(self.0, n) };
+    }
+
+    #[inline]
+    fn push_integer(self, n: isize) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pushinteger(self.0, n) };
+    }
+
+    #[inline]
+    fn push_bytes(self, bytes: &[u8]) {
+        // SAFETY: `self.0` is a live `lua_State*` and `bytes` is valid for `bytes.len()`.
+        unsafe { lua_pushlstring(self.0, bytes.as_ptr(), bytes.len()) };
+    }
+
+    #[inline]
+    fn push_value(self, idx: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pushvalue(self.0, idx) };
+    }
+
+    #[inline]
+    fn pop(self, n: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_pop(self.0, n) };
+    }
+
+    #[inline]
+    fn next(self, idx: i32) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_next(self.0, idx) != 0 }
+    }
+
+    #[inline]
+    fn raw_geti(self, idx: i32, n: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_rawgeti(self.0, idx, n) };
+    }
+
+    #[inline]
+    fn raw_seti(self, idx: i32, n: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_rawseti(self.0, idx, n) };
+    }
+
+    #[inline]
+    fn raw_set(self, idx: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_rawset(self.0, idx) };
+    }
+
+    #[inline]
+    fn get_table(self, idx: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_gettable(self.0, idx) };
+    }
+
+    #[inline]
+    fn get_field(self, idx: i32, name: &core::ffi::CStr) {
+        // SAFETY: `self.0` is a live `lua_State*` and `name` is NUL-terminated.
+        unsafe { lua_getfield(self.0, idx, name.as_ptr().cast()) };
+    }
+
+    #[inline]
+    fn create_table(self, narr: i32, nrec: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_createtable(self.0, narr, nrec) };
+    }
+
+    #[inline]
+    fn get_metatable(self, idx: i32) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_getmetatable(self.0, idx) != 0 }
+    }
+
+    #[inline]
+    fn set_metatable(self, idx: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe {
+            lua_setmetatable(self.0, idx);
+        }
+    }
+
+    #[inline]
+    fn get_metafield(self, idx: i32, name: &core::ffi::CStr) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*` and `name` is NUL-terminated.
+        unsafe { luaL_getmetafield(self.0, idx, name.as_ptr().cast()) != 0 }
+    }
+
+    #[inline]
+    fn raw_equal(self, a: i32, b: i32) -> bool {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_rawequal(self.0, a, b) != 0 }
+    }
+
+    #[inline]
+    fn obj_len(self, idx: i32) -> usize {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_objlen(self.0, idx) }
+    }
+
+    #[inline]
+    fn call(self, nargs: i32, nresults: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { lua_call(self.0, nargs, nresults) };
+    }
+
+    #[inline]
+    fn push_empty_dict_ref(self) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe {
+            let r = nlua_get_empty_dict_ref(self.0);
+            nlua_pushref(self.0, r);
+        }
+    }
+
+    #[inline]
+    fn push_nil_ref(self) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe {
+            let r = nlua_get_nil_ref(self.0);
+            nlua_pushref(self.0, r);
+        }
+    }
+
+    #[inline]
+    fn raise_error(self, msg: &str) -> ! {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { raise_lua_error(self.0, msg) }
+    }
+}
+
+fn lua_array_length(lua: LuaStack) -> Result<isize, String> {
     let mut max: usize = 0;
     let mut items: usize = 0;
 
-    unsafe { lua_pushnil(state) };
-    while unsafe { lua_next(state, -2) } != 0 {
-        if unsafe { lua_type(state, -2) } == LUA_TNUMBER {
-            let k = unsafe { lua_tonumber(state, -2) };
+    lua.push_nil();
+    while lua.next(-2) {
+        if lua.type_at(-2) == LUA_TNUMBER {
+            let k = lua.to_number(-2);
             if let Some(ku) = json_array_key(k) {
                 if ku > max {
                     max = ku;
                 }
                 items += 1;
-                unsafe { lua_pop(state, 1) };
+                lua.pop(1);
                 continue;
             }
         }
-        unsafe { lua_pop(state, 2) };
+        lua.pop(2);
         return Ok(-1);
     }
 
@@ -1062,33 +1287,27 @@ unsafe fn lua_array_length(state: *mut State) -> Result<isize, String> {
     Ok(max as isize)
 }
 
-unsafe fn encode_number(state: *mut State, index: i32, out: &mut Vec<u8>) -> Result<(), String> {
-    let num = unsafe { lua_tonumber(state, index) };
+fn encode_number(lua: LuaStack, index: i32, out: &mut Vec<u8>) -> Result<(), String> {
+    let num = lua.to_number(index);
     if num.is_nan() || num.is_infinite() {
         return Err(format!(
             "Cannot serialise {}: must not be NaN or Infinity",
-            lua_type_name(unsafe { lua_type(state, index) })
+            lua_type_name(lua.type_at(index))
         ));
     }
     format_g16(num, out);
     Ok(())
 }
 
-unsafe fn encode_string(state: *mut State, index: i32, escape_slash: bool, out: &mut Vec<u8>) {
-    let mut len = 0usize;
-    let ptr = unsafe { lua_tolstring(state, index, &mut len) };
-    let bytes = if ptr.is_null() || len == 0 {
-        &[][..]
-    } else {
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    };
+fn encode_string(lua: LuaStack, index: i32, escape_slash: bool, out: &mut Vec<u8>) {
+    let bytes = lua.bytes_at(index);
     out.push(b'"');
     append_escaped_bytes(bytes, escape_slash, out);
     out.push(b'"');
 }
 
-unsafe fn encode_array(
-    state: *mut State,
+fn encode_array(
+    lua: LuaStack,
     opts: &EncodeOptions<'_>,
     depth: usize,
     array_len: usize,
@@ -1106,15 +1325,13 @@ unsafe fn encode_array(
             append_newline_and_indent(out, indent, depth);
         }
         if raw {
-            unsafe { lua_rawgeti(state, -1, i as i32) };
+            lua.raw_geti(-1, i as i32);
         } else {
-            unsafe {
-                lua_pushinteger(state, i as isize);
-                lua_gettable(state, -2);
-            }
+            lua.push_integer(i as isize);
+            lua.get_table(-2);
         }
-        let res = unsafe { encode_value(state, opts, depth, out) };
-        unsafe { lua_pop(state, 1) };
+        let res = encode_value(lua, opts, depth, out);
+        lua.pop(1);
         res?;
     }
     if has_items && let Some(indent) = opts.indent {
@@ -1124,8 +1341,8 @@ unsafe fn encode_array(
     Ok(())
 }
 
-unsafe fn encode_object(
-    state: *mut State,
+fn encode_object(
+    lua: LuaStack,
     opts: &EncodeOptions<'_>,
     depth: usize,
     out: &mut Vec<u8>,
@@ -1135,19 +1352,13 @@ unsafe fn encode_object(
 
     if opts.sort_keys {
         let mut entries: Vec<KeyEntry> = Vec::new();
-        unsafe { lua_pushnil(state) };
-        while unsafe { lua_next(state, -2) } != 0 {
+        lua.push_nil();
+        while lua.next(-2) {
             has_items = true;
-            let keytype = unsafe { lua_type(state, -2) };
+            let keytype = lua.type_at(-2);
             let entry = match keytype {
                 LUA_TSTRING => {
-                    let mut len = 0usize;
-                    let ptr = unsafe { lua_tolstring(state, -2, &mut len) };
-                    let bytes = if ptr.is_null() || len == 0 {
-                        &[][..]
-                    } else {
-                        unsafe { core::slice::from_raw_parts(ptr, len) }
-                    };
+                    let bytes = lua.bytes_at(-2);
                     let mut escaped = Vec::with_capacity(bytes.len());
                     append_escaped_bytes(bytes, opts.escape_slash, &mut escaped);
                     KeyEntry {
@@ -1158,11 +1369,11 @@ unsafe fn encode_object(
                 }
                 LUA_TNUMBER => {
                     let mut escaped = Vec::with_capacity(24);
-                    if let Err(e) = unsafe { encode_number(state, -2, &mut escaped) } {
-                        unsafe { lua_pop(state, 2) };
+                    if let Err(e) = encode_number(lua, -2, &mut escaped) {
+                        lua.pop(2);
                         return Err(e);
                     }
-                    let num = unsafe { lua_tonumber(state, -2) };
+                    let num = lua.to_number(-2);
                     KeyEntry {
                         escaped,
                         order: entries.len(),
@@ -1171,14 +1382,14 @@ unsafe fn encode_object(
                 }
                 _ => {
                     let name = lua_type_name(keytype);
-                    unsafe { lua_pop(state, 2) };
+                    lua.pop(2);
                     return Err(format!(
                         "Cannot serialise {name}: table key must be number or string"
                     ));
                 }
             };
             entries.push(entry);
-            unsafe { lua_pop(state, 1) };
+            lua.pop(1);
         }
 
         sort_key_entries(&mut entries);
@@ -1197,18 +1408,18 @@ unsafe fn encode_object(
                 out.push(b' ');
             }
             match &entry.raw {
-                KeyRaw::Str(s) => unsafe { lua_pushlstring(state, s.as_ptr(), s.len()) },
-                KeyRaw::Num(n) => unsafe { lua_pushnumber(state, *n) },
+                KeyRaw::Str(s) => lua.push_bytes(s),
+                KeyRaw::Num(n) => lua.push_number(*n),
             }
-            unsafe { lua_gettable(state, -2) };
-            let res = unsafe { encode_value(state, opts, depth, out) };
-            unsafe { lua_pop(state, 1) };
+            lua.get_table(-2);
+            let res = encode_value(lua, opts, depth, out);
+            lua.pop(1);
             res?;
         }
     } else {
         let mut comma = false;
-        unsafe { lua_pushnil(state) };
-        while unsafe { lua_next(state, -2) } != 0 {
+        lua.push_nil();
+        while lua.next(-2) {
             has_items = true;
             if comma {
                 out.push(b',');
@@ -1217,23 +1428,23 @@ unsafe fn encode_object(
             if let Some(indent) = opts.indent {
                 append_newline_and_indent(out, indent, depth);
             }
-            let keytype = unsafe { lua_type(state, -2) };
+            let keytype = lua.type_at(-2);
             match keytype {
                 LUA_TNUMBER => {
                     out.push(b'"');
-                    if let Err(e) = unsafe { encode_number(state, -2, out) } {
-                        unsafe { lua_pop(state, 2) };
+                    if let Err(e) = encode_number(lua, -2, out) {
+                        lua.pop(2);
                         return Err(e);
                     }
                     out.extend_from_slice(b"\":");
                 }
                 LUA_TSTRING => {
-                    unsafe { encode_string(state, -2, opts.escape_slash, out) };
+                    encode_string(lua, -2, opts.escape_slash, out);
                     out.push(b':');
                 }
                 _ => {
                     let name = lua_type_name(keytype);
-                    unsafe { lua_pop(state, 2) };
+                    lua.pop(2);
                     return Err(format!(
                         "Cannot serialise {name}: table key must be a number or string"
                     ));
@@ -1242,11 +1453,11 @@ unsafe fn encode_object(
             if opts.indent.is_some() {
                 out.push(b' ');
             }
-            if let Err(e) = unsafe { encode_value(state, opts, depth, out) } {
-                unsafe { lua_pop(state, 2) };
+            if let Err(e) = encode_value(lua, opts, depth, out) {
+                lua.pop(2);
                 return Err(e);
             }
-            unsafe { lua_pop(state, 1) };
+            lua.pop(1);
         }
     }
 
@@ -1257,21 +1468,21 @@ unsafe fn encode_object(
     Ok(())
 }
 
-unsafe fn encode_value(
-    state: *mut State,
+fn encode_value(
+    lua: LuaStack,
     opts: &EncodeOptions<'_>,
     depth: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
-    let kind = unsafe { lua_type(state, -1) };
+    let kind = lua.type_at(-1);
     match kind {
         LUA_TSTRING => {
-            unsafe { encode_string(state, -1, opts.escape_slash, out) };
+            encode_string(lua, -1, opts.escape_slash, out);
             Ok(())
         }
-        LUA_TNUMBER => unsafe { encode_number(state, -1, out) },
+        LUA_TNUMBER => encode_number(lua, -1, out),
         LUA_TBOOLEAN => {
-            if unsafe { lua_toboolean(state, -1) } != 0 {
+            if lua.to_bool(-1) {
                 out.extend_from_slice(b"true");
             } else {
                 out.extend_from_slice(b"false");
@@ -1284,7 +1495,7 @@ unsafe fn encode_value(
         }
         LUA_TTABLE => {
             let next_depth = depth + 1;
-            if next_depth > DEFAULT_ENCODE_MAX_DEPTH || unsafe { lua_checkstack(state, 3) } == 0 {
+            if next_depth > DEFAULT_ENCODE_MAX_DEPTH || !lua.check_stack(3) {
                 return Err(format!(
                     "Cannot serialise, excessive nesting ({next_depth})"
                 ));
@@ -1294,44 +1505,39 @@ unsafe fn encode_value(
             let mut as_array = false;
             let mut raw = true;
 
-            let has_mt = unsafe { lua_getmetatable(state, -1) } != 0;
-            if has_mt {
-                let empty_dict_ref = unsafe { nlua_get_empty_dict_ref(state) };
-                unsafe { nlua_pushref(state, empty_dict_ref) };
-                if unsafe { lua_rawequal(state, -2, -1) } != 0 {
+            if lua.get_metatable(-1) {
+                lua.push_empty_dict_ref();
+                if lua.raw_equal(-2, -1) {
                     as_empty_dict = true;
                 }
                 raw = false;
-                unsafe { lua_pop(state, 2) };
+                lua.pop(2);
 
-                if unsafe { luaL_getmetafield(state, -1, c"__len".as_ptr().cast()) } != 0 {
-                    unsafe {
-                        lua_pushvalue(state, -2);
-                        lua_call(state, 1, 1);
-                        let _len = lua_tonumber(state, -1);
-                        lua_pop(state, 1);
-                    }
+                if lua.get_metafield(-1, c"__len") {
+                    lua.push_value(-2);
+                    lua.call(1, 1);
+                    let _len = lua.to_number(-1);
+                    lua.pop(1);
                     as_array = true;
                 }
             }
 
             if as_array {
-                let len = unsafe { lua_objlen(state, -1) };
-                unsafe { encode_array(state, opts, next_depth, len, raw, out) }
+                let len = lua.obj_len(-1);
+                encode_array(lua, opts, next_depth, len, raw, out)
             } else {
-                let len = unsafe { lua_array_length(state) }?;
+                let len = lua_array_length(lua)?;
                 if len > 0 || (len == 0 && !as_empty_dict) {
-                    unsafe { encode_array(state, opts, next_depth, len as usize, raw, out) }
+                    encode_array(lua, opts, next_depth, len as usize, raw, out)
                 } else {
-                    unsafe { encode_object(state, opts, next_depth, out) }
+                    encode_object(lua, opts, next_depth, out)
                 }
             }
         }
         LUA_TUSERDATA => {
-            let nil_ref = unsafe { nlua_get_nil_ref(state) };
-            unsafe { nlua_pushref(state, nil_ref) };
-            let is_nil = unsafe { lua_rawequal(state, -2, -1) } != 0;
-            unsafe { lua_pop(state, 1) };
+            lua.push_nil_ref();
+            let is_nil = lua.raw_equal(-2, -1);
+            lua.pop(1);
             if is_nil {
                 out.extend_from_slice(b"null");
                 Ok(())
@@ -1350,44 +1556,42 @@ unsafe fn encode_value(
 }
 
 unsafe extern "C-unwind" fn json_encode(state: *mut State) -> i32 {
+    // SAFETY: Lua invokes `json_encode` with a live `lua_State*`.
+    let lua = unsafe { LuaStack::from_raw(state) };
     let mut escape_slash = false;
     let mut indent_bytes: Option<Vec<u8>> = None;
     let mut sort_keys = false;
 
-    match unsafe { lua_gettop(state) } {
+    match lua.get_top() {
         1 => {}
         2 => {
-            unsafe { luaL_checktype(state, 2, LUA_TTABLE) };
+            lua.check_type(2, LUA_TTABLE);
 
-            unsafe { lua_getfield(state, 2, c"escape_slash".as_ptr().cast()) };
-            if unsafe { lua_type(state, -1) } != LUA_TNIL {
-                unsafe { luaL_checktype(state, -1, LUA_TBOOLEAN) };
-                escape_slash = unsafe { lua_toboolean(state, -1) } != 0;
+            lua.get_field(2, c"escape_slash");
+            if lua.type_at(-1) != LUA_TNIL {
+                lua.check_type(-1, LUA_TBOOLEAN);
+                escape_slash = lua.to_bool(-1);
             }
-            unsafe { lua_pop(state, 1) };
+            lua.pop(1);
 
-            unsafe { lua_getfield(state, 2, c"indent".as_ptr().cast()) };
-            if unsafe { lua_type(state, -1) } != LUA_TNIL {
-                let mut len = 0usize;
-                let ptr = unsafe { luaL_checklstring(state, -1, &mut len) };
-                if !ptr.is_null() && len > 0 {
-                    let s = unsafe { core::slice::from_raw_parts(ptr, len) };
-                    if s[0] != 0 {
-                        indent_bytes = Some(s.to_vec());
-                    }
+            lua.get_field(2, c"indent");
+            if lua.type_at(-1) != LUA_TNIL {
+                let s = lua.check_lstring(-1);
+                if !s.is_empty() && s[0] != 0 {
+                    indent_bytes = Some(s.to_vec());
                 }
             }
-            unsafe { lua_pop(state, 1) };
+            lua.pop(1);
 
-            unsafe { lua_getfield(state, 2, c"sort_keys".as_ptr().cast()) };
-            if unsafe { lua_type(state, -1) } != LUA_TNIL {
-                unsafe { luaL_checktype(state, -1, LUA_TBOOLEAN) };
-                sort_keys = unsafe { lua_toboolean(state, -1) } != 0;
+            lua.get_field(2, c"sort_keys");
+            if lua.type_at(-1) != LUA_TNIL {
+                lua.check_type(-1, LUA_TBOOLEAN);
+                sort_keys = lua.to_bool(-1);
             }
             // Pop sort_keys + opts table so value is at top of stack (-1).
-            unsafe { lua_pop(state, 2) };
+            lua.pop(2);
         }
-        _ => unsafe { raise_lua_error(state, "expected 1 or 2 arguments") },
+        _ => lua.raise_error("expected 1 or 2 arguments"),
     }
 
     struct EncodeBufGuard(Vec<u8>);
@@ -1424,17 +1628,17 @@ unsafe extern "C-unwind" fn json_encode(state: *mut State) -> i32 {
             indent: indent_bytes.as_deref(),
             sort_keys,
         };
-        unsafe { encode_value(state, &opts, 0, &mut guard.0) }
+        encode_value(lua, &opts, 0, &mut guard.0)
     };
 
     if result.is_ok() {
-        unsafe { lua_pushlstring(state, guard.0.as_ptr(), guard.0.len()) };
+        lua.push_bytes(&guard.0);
     }
 
     drop(guard);
     drop(indent_bytes);
     if let Err(err) = result {
-        unsafe { raise_lua_error(state, &err) };
+        lua.raise_error(&err);
     }
     1
 }
@@ -1460,29 +1664,31 @@ fn format_parse_error(expected: &str, token: &Token) -> String {
     )
 }
 
-unsafe fn decode_object(
-    state: *mut State,
+#[inline]
+fn is_utf16_or_utf32_json_bytes(data: &[u8]) -> bool {
+    data.len() >= 2 && (data[0] == 0 || data[1] == 0)
+}
+
+fn decode_object(
+    lua: LuaStack,
     lexer: &mut JsonLexer<'_>,
     opts: &DecodeOptions,
     depth: usize,
 ) -> Result<(), String> {
     let next_depth = depth + 1;
-    if next_depth > DEFAULT_DECODE_MAX_DEPTH || unsafe { lua_checkstack(state, 3) } == 0 {
+    if next_depth > DEFAULT_DECODE_MAX_DEPTH || !lua.check_stack(3) {
         return Err(format!(
             "Found too many nested data structures ({next_depth}) at character {}",
             lexer.pos
         ));
     }
 
-    unsafe { lua_createtable(state, 0, 0) };
+    lua.create_table(0, 0);
     let mut token = lexer.next_token();
 
     if token.kind == TokenKind::ObjEnd {
-        let empty_dict_ref = unsafe { nlua_get_empty_dict_ref(state) };
-        unsafe {
-            nlua_pushref(state, empty_dict_ref);
-            lua_setmetatable(state, -2);
-        }
+        lua.push_empty_dict_ref();
+        lua.set_metatable(-2);
         return Ok(());
     }
 
@@ -1490,8 +1696,7 @@ unsafe fn decode_object(
         if token.kind != TokenKind::String {
             return Err(format_parse_error("object key string", &token));
         }
-        let s = lexer.current_string();
-        unsafe { lua_pushlstring(state, s.as_ptr(), s.len()) };
+        lua.push_bytes(lexer.current_string());
 
         token = lexer.next_token();
         if token.kind != TokenKind::Colon {
@@ -1499,8 +1704,8 @@ unsafe fn decode_object(
         }
 
         token = lexer.next_token();
-        unsafe { decode_value(state, lexer, opts, next_depth, &token, opts.luanil_object) }?;
-        unsafe { lua_rawset(state, -3) };
+        decode_value(lua, lexer, opts, next_depth, &token, opts.luanil_object)?;
+        lua.raw_set(-3);
 
         token = lexer.next_token();
         if token.kind == TokenKind::ObjEnd {
@@ -1513,21 +1718,21 @@ unsafe fn decode_object(
     }
 }
 
-unsafe fn decode_array(
-    state: *mut State,
+fn decode_array(
+    lua: LuaStack,
     lexer: &mut JsonLexer<'_>,
     opts: &DecodeOptions,
     depth: usize,
 ) -> Result<(), String> {
     let next_depth = depth + 1;
-    if next_depth > DEFAULT_DECODE_MAX_DEPTH || unsafe { lua_checkstack(state, 2) } == 0 {
+    if next_depth > DEFAULT_DECODE_MAX_DEPTH || !lua.check_stack(2) {
         return Err(format!(
             "Found too many nested data structures ({next_depth}) at character {}",
             lexer.pos
         ));
     }
 
-    unsafe { lua_createtable(state, 0, 0) };
+    lua.create_table(0, 0);
     let mut token = lexer.next_token();
 
     if token.kind == TokenKind::ArrEnd {
@@ -1536,8 +1741,8 @@ unsafe fn decode_array(
 
     let mut i: i32 = 1;
     loop {
-        unsafe { decode_value(state, lexer, opts, next_depth, &token, opts.luanil_array) }?;
-        unsafe { lua_rawseti(state, -2, i) };
+        decode_value(lua, lexer, opts, next_depth, &token, opts.luanil_array)?;
+        lua.raw_seti(-2, i);
         i += 1;
 
         token = lexer.next_token();
@@ -1551,8 +1756,8 @@ unsafe fn decode_array(
     }
 }
 
-unsafe fn decode_value(
-    state: *mut State,
+fn decode_value(
+    lua: LuaStack,
     lexer: &mut JsonLexer<'_>,
     opts: &DecodeOptions,
     depth: usize,
@@ -1561,30 +1766,28 @@ unsafe fn decode_value(
 ) -> Result<(), String> {
     match token.kind {
         TokenKind::String => {
-            let s = lexer.current_string();
-            unsafe { lua_pushlstring(state, s.as_ptr(), s.len()) };
+            lua.push_bytes(lexer.current_string());
             Ok(())
         }
         TokenKind::Number => {
-            unsafe { lua_pushnumber(state, token.number) };
+            lua.push_number(token.number);
             Ok(())
         }
         TokenKind::Integer => {
-            unsafe { lua_pushinteger(state, token.integer) };
+            lua.push_integer(token.integer);
             Ok(())
         }
         TokenKind::Boolean => {
-            unsafe { lua_pushboolean(state, i32::from(token.boolean)) };
+            lua.push_bool(token.boolean);
             Ok(())
         }
-        TokenKind::ObjBegin => unsafe { decode_object(state, lexer, opts, depth) },
-        TokenKind::ArrBegin => unsafe { decode_array(state, lexer, opts, depth) },
+        TokenKind::ObjBegin => decode_object(lua, lexer, opts, depth),
+        TokenKind::ArrBegin => decode_array(lua, lexer, opts, depth),
         TokenKind::Null => {
             if use_luanil {
-                unsafe { lua_pushnil(state) };
+                lua.push_nil();
             } else {
-                let nil_ref = unsafe { nlua_get_nil_ref(state) };
-                unsafe { nlua_pushref(state, nil_ref) };
+                lua.push_nil_ref();
             }
             Ok(())
         }
@@ -1593,55 +1796,50 @@ unsafe fn decode_value(
 }
 
 unsafe extern "C-unwind" fn json_decode(state: *mut State) -> i32 {
+    // SAFETY: Lua invokes `json_decode` with a live `lua_State*`.
+    let lua = unsafe { LuaStack::from_raw(state) };
     let mut skip_comments = false;
     let mut opts = DecodeOptions {
         luanil_object: false,
         luanil_array: false,
     };
 
-    match unsafe { lua_gettop(state) } {
+    match lua.get_top() {
         1 => {}
         2 => {
-            unsafe { luaL_checktype(state, 2, LUA_TTABLE) };
+            lua.check_type(2, LUA_TTABLE);
 
-            unsafe { lua_getfield(state, 2, c"skip_comments".as_ptr().cast()) };
-            skip_comments = unsafe { lua_toboolean(state, -1) } != 0;
-            unsafe { lua_pop(state, 1) };
+            lua.get_field(2, c"skip_comments");
+            skip_comments = lua.to_bool(-1);
+            lua.pop(1);
 
-            unsafe { lua_getfield(state, 2, c"luanil".as_ptr().cast()) };
-            if unsafe { lua_type(state, -1) } == LUA_TNIL {
-                unsafe { lua_pop(state, 1) };
+            lua.get_field(2, c"luanil");
+            if lua.type_at(-1) == LUA_TNIL {
+                lua.pop(1);
             } else {
-                unsafe { luaL_checktype(state, -1, LUA_TTABLE) };
+                lua.check_type(-1, LUA_TTABLE);
 
-                unsafe { lua_getfield(state, -1, c"object".as_ptr().cast()) };
-                opts.luanil_object = unsafe { lua_toboolean(state, -1) } != 0;
-                unsafe { lua_pop(state, 1) };
+                lua.get_field(-1, c"object");
+                opts.luanil_object = lua.to_bool(-1);
+                lua.pop(1);
 
-                unsafe { lua_getfield(state, -1, c"array".as_ptr().cast()) };
-                opts.luanil_array = unsafe { lua_toboolean(state, -1) } != 0;
-                unsafe { lua_pop(state, 2) };
+                lua.get_field(-1, c"array");
+                opts.luanil_array = lua.to_bool(-1);
+                lua.pop(2);
             }
         }
-        _ => unsafe { raise_lua_error(state, "expected 1 or 2 arguments") },
+        _ => lua.raise_error("expected 1 or 2 arguments"),
     }
 
-    let mut json_len = 0usize;
-    let data_ptr = unsafe { luaL_checklstring(state, 1, &mut json_len) };
-    let data = if data_ptr.is_null() || json_len == 0 {
-        &[][..]
-    } else {
-        unsafe { core::slice::from_raw_parts(data_ptr, json_len) }
-    };
-
-    if data.len() >= 2 && (data[0] == 0 || data[1] == 0) {
-        unsafe { raise_lua_error(state, "JSON parser does not support UTF-16 or UTF-32") };
+    let data = lua.check_lstring(1);
+    if is_utf16_or_utf32_json_bytes(data) {
+        lua.raise_error("JSON parser does not support UTF-16 or UTF-32");
     }
 
     let result = {
         let mut lexer = JsonLexer::new(data, skip_comments);
         let token = lexer.next_token();
-        let r = unsafe { decode_value(state, &mut lexer, &opts, 0, &token, opts.luanil_object) };
+        let r = decode_value(lua, &mut lexer, &opts, 0, &token, opts.luanil_object);
         match r {
             Ok(()) => {
                 let end_tok = lexer.next_token();
@@ -1656,7 +1854,7 @@ unsafe extern "C-unwind" fn json_decode(state: *mut State) -> i32 {
     };
 
     if let Err(err) = result {
-        unsafe { raise_lua_error(state, &err) };
+        lua.raise_error(&err);
     }
     1
 }
@@ -1687,6 +1885,28 @@ pub(crate) unsafe extern "C-unwind" fn lua_cjson_new(state: *mut State) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_utf32_detection_and_parse_error_formatting() {
+        assert!(!is_utf16_or_utf32_json_bytes(b""));
+        assert!(!is_utf16_or_utf32_json_bytes(b"{"));
+        assert!(!is_utf16_or_utf32_json_bytes(b"{}"));
+        assert!(is_utf16_or_utf32_json_bytes(b"\0{"));
+        assert!(is_utf16_or_utf32_json_bytes(b"{\0"));
+
+        let tok = Token {
+            kind: TokenKind::Colon,
+            index: 4,
+            integer: 0,
+            number: 0.0,
+            boolean: false,
+            err_msg: "",
+        };
+        assert_eq!(
+            format_parse_error("value", &tok),
+            "Expected value but found T_COLON at character 5"
+        );
+    }
 
     fn fmt(v: f64) -> String {
         let mut out = Vec::new();
