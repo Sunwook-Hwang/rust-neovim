@@ -52,10 +52,8 @@ unsafe extern "C-unwind" {
     ) -> *mut crate::regex_types::Prog;
     pub fn reovim_upcall_l3_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8;
-    pub fn reovim_upcall_l3_spell_affix_conv_active(spin: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_spell_affix_convert(spin: *mut c_void, line: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l3_spell_affix_conv_setup_failed(spin: *mut c_void, enc: *mut u8) -> bool;
-    pub fn reovim_upcall_l3_spell_affix_conv_fail(spin: *mut c_void);
     pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_os_time() -> u64;
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
@@ -67,14 +65,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    pub fn reovim_upcall_l3_spell_sugfile_line_count(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l3_spell_sugfile_line(
-        buf: *mut c_void,
-        lnum: i32,
-        len: *mut i32,
-    ) -> *const u8;
     pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
-    pub fn reovim_upcall_l3_spell_builder_conv_none(spin: *mut c_void);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;

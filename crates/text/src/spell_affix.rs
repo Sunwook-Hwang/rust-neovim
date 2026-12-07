@@ -8,8 +8,6 @@ use crate::{
         reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
         reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
         reovim_upcall_l3_regex_free_program as regex_free_program,
-        reovim_upcall_l3_spell_affix_conv_active as reovim_spell_affix_conv_active,
-        reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
         reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
         reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
         reovim_upcall_l3_utf_head_off as utf_head_off,
@@ -1081,7 +1079,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             }
             allocation::reovim_xfree(pc.cast());
             let line;
-            if reovim_spell_affix_conv_active(spin) {
+            if *spin.cast::<u8>().add(112).cast::<i32>() != 0 {
                 pc = reovim_spell_affix_convert(spin, rline.as_mut_ptr());
                 if pc.is_null() {
                     message(M_CONV_FAILURE, fname, lnum, rline.as_ptr());
@@ -1118,7 +1116,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 if !ascii && reovim_spell_affix_conv_setup_failed(spin, (*aff).enc) {
                     message(M_CONV_UNSUPPORTED, fname, 0, (*aff).enc);
                 }
-                reovim_spell_affix_conv_fail(spin);
+                *spin.cast::<u8>().add(112 + 16).cast::<bool>() = true;
             } else if rule(c"FLAG", 2) && (*aff).flagtype == AFT_CHAR {
                 if eq(items[1], c"long") {
                     (*aff).flagtype = AFT_LONG;

@@ -15,10 +15,9 @@ use crate::spell_wordtree::{
 };
 use crate::spell_write::{self as write, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
+    reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
-    reovim_upcall_l3_spell_sugfile_line as reovim_spell_sugfile_line,
-    reovim_upcall_l3_spell_sugfile_line_count as reovim_spell_sugfile_line_count,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
@@ -177,12 +176,16 @@ unsafe fn write_file(spin: *mut c_void, fname: *const u8) {
 
             // <SUGTABLE>: <sugwcount> <sugline> ...
             let buf = *at::<*mut c_void>(spin, OFF_SI_SPELLBUF);
-            let wcount = reovim_spell_sugfile_line_count(buf);
+            let wcount = if buf.is_null() {
+                0
+            } else {
+                *buf.cast::<u8>().add(8).cast::<i32>()
+            };
             write::put_bytes(fd, wcount as u64, 4);
             for lnum in 1..=wcount {
                 // <sugline>: <sugnr> ... NUL
-                let mut len = 0i32;
-                let line = reovim_spell_sugfile_line(buf, lnum, &mut len);
+                let mut len = ml_get_buf_len(buf, lnum);
+                let line = ml_get_buf(buf, lnum).cast_const();
                 len += 1;
                 if fwrite(line.cast(), len as usize, 1, fd) == 0 {
                     emsg(c"E80: Error while writing".as_ptr().cast());
@@ -244,9 +247,12 @@ pub unsafe fn make(spin: *mut c_void, wfname: *const u8) {
             crate::spell_affix::smsg_fmt(
                 0,
                 c"Number of words after soundfolding: %d".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Unsigned(
-                    reovim_spell_sugfile_line_count(buf) as u64,
-                )],
+                &[crate::spell_affix::FormatArg::Unsigned(if buf.is_null() {
+                    0
+                } else {
+                    *buf.cast::<u8>().add(8).cast::<i32>()
+                }
+                    as u64)],
             );
 
             // Compress the soundfold trie.

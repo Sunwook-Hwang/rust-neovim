@@ -16,10 +16,7 @@ use crate::{
         reovim_msg_puts, reovim_msg_start,
     },
     startup::globals_retired,
-    storage::{
-        buffer_retired::buflist_findname_exp as buffer_findname_exp,
-        memline::native::{ml_get_buf as memline_get_buf, ml_get_buf_len},
-    },
+    storage::buffer_retired::buflist_findname_exp as buffer_findname_exp,
     upcalls_l4_eval::{
         reovim_upcall_l4e_alist_exp as get_arglist_exp,
         reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
@@ -150,18 +147,14 @@ pub const HLF_SPL: i32 = 40;
 const OPT_SPELLFILE: i32 = 285;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
-const CONV_NONE: i32 = 0;
 const VAR_LIST: i32 = 4;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
 // Struct sizes and field offsets verified against macOS arm64 Neovim C headers.
-pub(super) const BUF_ML_LINE_COUNT: usize = 8;
 const BUF_ML_MFP: usize = 16;
 const BUF_ORIG_MODE: usize = 368;
 const SI_CONV: usize = 112;
-const VC_TYPE: usize = 0;
-const VC_FAIL: usize = 16;
 const LIST_FIRST: usize = 0;
 const LISTITEM_NEXT: usize = 0;
 const LISTITEM_TV: usize = 16;
@@ -207,11 +200,6 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_active(spin: *mut c_void) -> bool {
-    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv.vc_type` is at `SI_CONV + VC_TYPE`.
-    unsafe { *spin.cast::<u8>().add(SI_CONV + VC_TYPE).cast::<i32>() != CONV_NONE }
-}
-
 pub(crate) unsafe extern "C" fn reovim_spell_affix_convert(
     spin: *mut c_void,
     line: *mut u8,
@@ -231,13 +219,6 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
         mbyte::convert_setup(conv, enc, *p_enc_ptr()) == FAIL
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_fail(spin: *mut c_void) {
-    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv.vc_fail` is at `SI_CONV + VC_FAIL`.
-    unsafe {
-        *spin.cast::<u8>().add(SI_CONV + VC_FAIL).cast::<bool>() = true;
     }
 }
 
@@ -278,32 +259,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
     unsafe { crate::storage::memline::ml_append_buf(buf, lnum, line, len, true) == FAIL }
 }
 
-pub(crate) unsafe extern "C" fn reovim_spell_sugfile_line_count(buf: *mut c_void) -> i32 {
-    // SAFETY: `buf` points to a valid `buf_T` whose `b_ml.ml_line_count` is at `BUF_ML_LINE_COUNT`.
-    unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buf) else {
-            return 0;
-        };
-        *buf_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUF_ML_LINE_COUNT)
-            .cast::<i32>()
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_spell_sugfile_line(
-    buf: *mut c_void,
-    lnum: i32,
-    len: *mut i32,
-) -> *const u8 {
-    // SAFETY: Caller guarantees `buf` is a live `buf_T` and `len` is writable.
-    unsafe {
-        *len = ml_get_buf_len(buf, lnum);
-        memline_get_buf(buf, lnum).cast_const()
-    }
-}
-
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
     // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
     unsafe {
@@ -319,13 +274,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
 ) -> bool {
     // SAFETY: Caller passes a NUL-terminated `arg` and writable `fcount`/`fnames` out-pointers.
     unsafe { get_arglist_exp(arg, fcount, fnames, false) == OK }
-}
-
-pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_none(spin: *mut c_void) {
-    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv.vc_type` is at `SI_CONV + VC_TYPE`.
-    unsafe {
-        *spin.cast::<u8>().add(SI_CONV + VC_TYPE).cast::<i32>() = CONV_NONE;
-    }
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_void) {

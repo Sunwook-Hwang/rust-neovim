@@ -21,7 +21,6 @@ use crate::upcalls::{
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
     reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
-    reovim_upcall_l3_spell_builder_conv_none as reovim_spell_builder_conv_none,
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
 };
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
@@ -183,7 +182,7 @@ pub unsafe fn build(
                 if error {
                     break;
                 }
-                reovim_spell_builder_conv_none(spin);
+                *spin.cast::<u8>().add(112).cast::<i32>() = 0;
                 *at::<i32>(spin, OFF_SI_REGION) = 1 << i;
                 let input = arg(first_in + i);
                 let fname = name(&[input, b".aff"]);

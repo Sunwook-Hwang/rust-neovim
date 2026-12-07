@@ -13,8 +13,6 @@ use crate::upcalls::{
     reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_os_time as os_time,
     reovim_upcall_l3_p_enc_ptr as p_enc_ptr, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_regex_exec_program as regex_exec_program,
-    reovim_upcall_l3_spell_affix_conv_active as reovim_spell_affix_conv_active,
-    reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
     reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,
@@ -641,7 +639,7 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
 
             let pc;
             let w;
-            if reovim_spell_affix_conv_active(spin) {
+            if *spin.cast::<u8>().add(112).cast::<i32>() != 0 {
                 pc = reovim_spell_affix_convert(spin, line.as_mut_ptr());
                 if pc.is_null() {
                     message(M_DIC_CONVERSION, fname, lnum, line.as_ptr(), 0);
@@ -818,7 +816,7 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             // Convert from "/encoding={encoding}" to 'encoding' when needed.
             allocation::reovim_xfree(pc.cast());
             let mut line;
-            if reovim_spell_affix_conv_active(spin) {
+            if *spin.cast::<u8>().add(112).cast::<i32>() != 0 {
                 pc = reovim_spell_affix_convert(spin, rline.as_mut_ptr());
                 if pc.is_null() {
                     message(M_WORD_CONVERSION, fname, lnum, rline.as_ptr(), 0);
@@ -833,7 +831,7 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             if *line == b'/' {
                 line = line.add(1);
                 if crate::spell_suggest_drive::bytes(line).starts_with(b"encoding=") {
-                    if reovim_spell_affix_conv_active(spin) {
+                    if *spin.cast::<u8>().add(112).cast::<i32>() != 0 {
                         message(M_ENCODING_DUPLICATE, fname, lnum, line.sub(1), 0);
                     } else if did_word {
                         message(M_ENCODING_LATE, fname, lnum, line.sub(1), 0);
@@ -845,7 +843,7 @@ pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
                             message(M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
                         }
                         allocation::reovim_xfree(enc.cast());
-                        reovim_spell_affix_conv_fail(spin);
+                        *spin.cast::<u8>().add(112 + 16).cast::<bool>() = true;
                     }
                     continue;
                 }

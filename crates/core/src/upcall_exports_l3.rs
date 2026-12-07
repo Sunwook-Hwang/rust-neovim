@@ -232,16 +232,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_enc_canonize(enc: *const u8) ->
 }
 
 /// # Safety
-/// Forwards `reovim_spell_affix_conv_active` for `reovim-text::spell_affix`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_affix_conv_active")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_active(
-    spin: *mut c_void,
-) -> bool {
-    // SAFETY: caller guarantees valid `spin`.
-    unsafe { crate::spell::retired::reovim_spell_affix_conv_active(spin) }
-}
-
-/// # Safety
 /// Forwards `reovim_spell_affix_convert` for `reovim-text::spell_affix`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_affix_convert")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_convert(
@@ -261,14 +251,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_setup_failed(
 ) -> bool {
     // SAFETY: caller guarantees valid `spin` and NUL-terminated `enc`.
     unsafe { crate::spell::retired::reovim_spell_affix_conv_setup_failed(spin, enc) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_affix_conv_fail` for `reovim-text::spell_affix`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_affix_conv_fail")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_fail(spin: *mut c_void) {
-    // SAFETY: caller guarantees valid `spin`.
-    unsafe { crate::spell::retired::reovim_spell_affix_conv_fail(spin) }
 }
 
 /// # Safety
@@ -342,39 +324,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *cons
 }
 
 /// # Safety
-/// Forwards `reovim_spell_sugfile_line_count` for `reovim-text::spell_sugfile`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_line_count")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_line_count(buf: *mut c_void) -> i32 {
-    // SAFETY: caller guarantees `buf` is a live suggestion buffer.
-    unsafe { crate::spell::retired::reovim_spell_sugfile_line_count(buf) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_sugfile_line` for `reovim-text::spell_sugfile`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_line")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_line(
-    buf: *mut c_void,
-    lnum: i32,
-    len: *mut i32,
-) -> *const u8 {
-    // SAFETY: caller guarantees `buf` is a live buffer and `len` is writable.
-    unsafe { crate::spell::retired::reovim_spell_sugfile_line(buf, lnum, len) }
-}
-
-/// # Safety
 /// Forwards `reovim_spell_sugfile_show` for `reovim-text::spell_sugfile`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_show")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_show(text: *const u8) {
     // SAFETY: caller guarantees NUL-terminated `text`.
     unsafe { crate::spell::retired::reovim_spell_sugfile_show(text) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_builder_conv_none` for `reovim-text::spell_builder`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_builder_conv_none")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_builder_conv_none(spin: *mut c_void) {
-    // SAFETY: caller guarantees valid `spin`.
-    unsafe { crate::spell::retired::reovim_spell_builder_conv_none(spin) }
 }
 
 /// # Safety
