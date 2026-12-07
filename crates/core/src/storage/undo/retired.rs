@@ -758,12 +758,6 @@ mod l2_upcall_exports {
         unsafe { crate::value::window::eval_retired::reovim_window_virtual_active(wp) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_setpcmark")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_setpcmark() {
-        // SAFETY: Delegates to `setpcmark`.
-        unsafe { crate::storage::memline::native::setpcmark() }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_concat_fnames")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_concat_fnames(
         f1: *const u8,
@@ -799,15 +793,6 @@ mod l2_upcall_exports {
     ) -> i32 {
         // SAFETY: Caller passes valid NUL-terminated path.
         unsafe { os_setperm(name, perm) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_os_localtime_r")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_localtime_r(
-        t: *const i64,
-        tm: *mut c_void,
-    ) -> *mut c_void {
-        // SAFETY: Caller passes valid time_t and tm pointers.
-        unsafe { os_localtime_r(t, tm.cast()).cast() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_messaging")]
@@ -920,14 +905,6 @@ mod l2_upcall_exports {
     ) -> bool {
         // SAFETY: Caller passes valid NUL-terminated directory path.
         unsafe { reovim_undo_native_make_directory(directory) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_metadata_string")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_metadata_string(
-        value: *mut c_void,
-    ) -> *const u8 {
-        // SAFETY: Caller passes valid `Value` pointer.
-        unsafe { reovim_undo_native_metadata_string(value.cast()) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_resolve")]

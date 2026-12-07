@@ -19,10 +19,6 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as ge
 
 pub(super) use crate::startup::globals_retired::curbuf;
 
-pub(super) use crate::upcalls_features::{
-    reovim_upcall_feat_fold_has_any_folding as hasAnyFolding,
-    reovim_upcall_feat_fold_has_folding_win as hasFoldingWin,
-};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, mb_prevptr};
@@ -96,19 +92,6 @@ pub(super) unsafe extern "C-unwind" fn readonly_warning() {
     }
 }
 pub(super) use crate::upcalls_l6_ui::ui_has_messages as external_messages;
-pub(super) unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live `win_T*` on the main thread.
-    unsafe { hasAnyFolding(window) != 0 }
-}
-pub(super) unsafe extern "C" fn fold(
-    window: *mut c_void,
-    line: i32,
-    first: *mut i32,
-    last: *mut i32,
-) -> bool {
-    // SAFETY: Caller passes a live `win_T*` and valid (or NULL) out-pointers `first`/`last`.
-    unsafe { hasFoldingWin(window, line, first, last, false, ptr::null_mut()) }
-}
 pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
     unsafe extern "C" fn lisp_indent_cb() -> i32 {
         // SAFETY: Delegates to L5 get_lisp_indent link-time downcall.
@@ -238,23 +221,6 @@ mod l2_upcall_exports {
     ) {
         // SAFETY: L2 upcall forwarding live `win_T*` and line number to `reovim_window_redraw_line`.
         unsafe { crate::value::window::eval_retired::reovim_window_redraw_line(buf, lnum) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_has_folding")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_has_folding(wp: *mut c_void) -> bool {
-        // SAFETY: L2 upcall forwarding live `win_T*` to `has_folding`.
-        unsafe { has_folding(wp) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_fold")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_fold(
-        wp: *mut c_void,
-        line: i32,
-        first: *mut i32,
-        last: *mut i32,
-    ) -> bool {
-        // SAFETY: L2 upcall forwarding live `win_T*` and out-pointers to `fold`.
-        unsafe { fold(wp, line, first, last) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_clr_eos")]

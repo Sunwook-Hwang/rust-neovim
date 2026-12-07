@@ -9,10 +9,10 @@ use reovim_base::{
 
 pub(super) use crate::upcalls::{
     reovim_upcall_feat_fold_find_wl_entry as find_wl_entry,
-    reovim_upcall_feat_fold_update as foldUpdate,
+    reovim_upcall_feat_fold_has_any_folding as has_folding,
+    reovim_upcall_feat_fold_has_folding_win as fold, reovim_upcall_feat_fold_update as foldUpdate,
     reovim_upcall_l2_chg_buffer_increment_tick as buffer_increment_tick,
-    reovim_upcall_l2_chg_fold as fold, reovim_upcall_l2_chg_get_ve_flags as get_ve_flags,
-    reovim_upcall_l2_chg_has_folding as has_folding,
+    reovim_upcall_l2_chg_get_ve_flags as get_ve_flags,
     reovim_upcall_l2_chg_invalid_count as invalid_count,
     reovim_upcall_l2_chg_mb_adjust_cursor as mb_adjust_cursor,
     reovim_upcall_l2_chg_mb_prevptr as mb_prevptr, reovim_upcall_l2_chg_msg_clr_eos as msg_clr_eos,

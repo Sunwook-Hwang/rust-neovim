@@ -241,7 +241,7 @@ unsafe extern "C-unwind" {
         undo: i32,
     );
     pub fn reovim_upcall_l2_undo_virtual_active(wp: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_undo_setpcmark();
+    pub fn reovim_upcall_l5e_m_setpcmark();
     pub fn reovim_upcall_l2_undo_concat_fnames(f1: *const u8, f2: *const u8, sep: bool) -> *mut u8;
     pub fn reovim_upcall_l2_undo_block_autocmds();
     pub fn reovim_upcall_l2_undo_unblock_autocmds();
@@ -249,7 +249,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_undo_os_setperm(name: *const u8, perm: i32) -> i32;
     pub fn reovim_upcall_l3_os_time() -> u64;
-    pub fn reovim_upcall_l2_undo_os_localtime_r(t: *const i64, tm: *mut c_void) -> *mut c_void;
     pub fn reovim_upcall_l2_undo_messaging() -> bool;
     pub fn reovim_upcall_l2_undo_msg_start();
     pub fn reovim_upcall_l2_undo_msg_end() -> bool;
@@ -279,7 +278,6 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l2_undo_native_list_message(header: bool);
     pub fn reovim_upcall_l2_undo_native_make_directory(directory: *const u8) -> bool;
-    pub fn reovim_upcall_l2_undo_native_metadata_string(value: *mut c_void) -> *const u8;
     pub fn reovim_upcall_l2_undo_native_resolve(name: *const u8, out: *mut u8) -> i32;
     pub fn reovim_upcall_l2_undo_native_descriptor_read(
         fd: i32,
@@ -386,12 +384,14 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_feat_fold_find_wl_entry(wp: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_feat_fold_update(wp: *mut c_void, top: i32, bot: i32);
-    pub fn reovim_upcall_l2_chg_has_folding(wp: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_chg_fold(
+    pub fn reovim_upcall_feat_fold_has_any_folding(wp: *mut c_void) -> i32;
+    pub fn reovim_upcall_feat_fold_has_folding_win(
         wp: *mut c_void,
         line: i32,
         first: *mut i32,
         last: *mut i32,
+        cache: bool,
+        info: *mut c_void,
     ) -> bool;
     pub fn reovim_upcall_l2_chg_msg_clr_eos();
     pub fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);

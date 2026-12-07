@@ -159,16 +159,30 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         *skip = 0;
                     }
                     retired::foldUpdate(win_ptr, line, last);
-                    let folded = retired::fold(win_ptr, line, &mut line, ptr::null_mut());
+                    let folded = retired::fold(
+                        win_ptr,
+                        line,
+                        &mut line,
+                        ptr::null_mut(),
+                        false,
+                        ptr::null_mut(),
+                    );
                     if win.read(win::CURSOR).line == line {
                         win.write(win::CLINE_FOLDED, folded);
                     }
-                    let folded = retired::fold(win_ptr, last, ptr::null_mut(), &mut last);
+                    let folded = retired::fold(
+                        win_ptr,
+                        last,
+                        ptr::null_mut(),
+                        &mut last,
+                        false,
+                        ptr::null_mut(),
+                    );
                     if win.read(win::CURSOR).line == last {
                         win.write(win::CLINE_FOLDED, folded);
                     }
                     views::reovim_change_invalidate_window(win_ptr, line, column, end, extra);
-                    if retired::has_folding(win_ptr) {
+                    if retired::has_folding(win_ptr) != 0 {
                         retired::set_topline(win_ptr, win.read(win::TOPLINE));
                     }
                     if win.read(win::RELATIVENUMBER) != 0 && extra != 0 {
