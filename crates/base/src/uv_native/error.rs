@@ -340,13 +340,17 @@ fn lookup(err: i32) -> Option<(&'static CStr, &'static CStr)> {
         .map(|&(_, name, msg)| (name, msg))
 }
 
-fn format_unknown_into(cell: &core::cell::RefCell<[u8; 64]>, err: i32) -> *const u8 {
+fn format_unknown_into_buf(buf: &mut [u8; 64], err: i32) -> &CStr {
     use std::io::Write;
-    let mut buf = cell.borrow_mut();
     buf.fill(0);
     let mut cur = &mut buf[..63];
     let _ = write!(cur, "Unknown system error {err}");
-    buf.as_ptr()
+    CStr::from_bytes_until_nul(buf).expect("63-byte write leaves NUL terminator")
+}
+
+fn format_unknown_into(cell: &core::cell::RefCell<[u8; 64]>, err: i32) -> *const u8 {
+    let mut buf = cell.borrow_mut();
+    format_unknown_into_buf(&mut buf, err).as_ptr().cast()
 }
 
 pub fn uv_err_name(err: i32) -> *const u8 {
@@ -385,29 +389,21 @@ mod tests {
 
     #[test]
     fn common_error_names_and_messages_match_libuv() {
-        // SAFETY: `uv_err_name` and `uv_strerror` return NUL-terminated pointers.
-        unsafe {
-            assert_eq!(CStr::from_ptr(uv_err_name(-2).cast()), c"ENOENT");
-            assert_eq!(
-                CStr::from_ptr(uv_strerror(-2).cast()),
-                c"no such file or directory"
-            );
-            assert_eq!(CStr::from_ptr(uv_err_name(-4095).cast()), c"EOF");
-            assert_eq!(CStr::from_ptr(uv_strerror(-4095).cast()), c"end of file");
-            assert_eq!(CStr::from_ptr(uv_err_name(-3008).cast()), c"EAI_NONAME");
-            assert_eq!(uv_translate_sys_error(2), -2);
-            assert_eq!(uv_translate_sys_error(0), 0);
-            assert_eq!(uv_translate_sys_error(-2), -2);
-            let unk_name = uv_err_name(-9999);
-            let unk_msg = uv_strerror(-8888);
-            assert_eq!(
-                CStr::from_ptr(unk_name.cast()),
-                c"Unknown system error -9999"
-            );
-            assert_eq!(
-                CStr::from_ptr(unk_msg.cast()),
-                c"Unknown system error -8888"
-            );
-        }
+        assert_eq!(lookup(-2), Some((c"ENOENT", c"no such file or directory")));
+        assert_eq!(lookup(-4095), Some((c"EOF", c"end of file")));
+        assert_eq!(lookup(-3008).map(|(n, _)| n), Some(c"EAI_NONAME"));
+        assert_eq!(lookup(-9999), None);
+        assert_eq!(uv_translate_sys_error(2), -2);
+        assert_eq!(uv_translate_sys_error(0), 0);
+        assert_eq!(uv_translate_sys_error(-2), -2);
+        let mut buf = [0u8; 64];
+        assert_eq!(
+            format_unknown_into_buf(&mut buf, -9999),
+            c"Unknown system error -9999"
+        );
+        assert_eq!(
+            format_unknown_into_buf(&mut buf, -8888),
+            c"Unknown system error -8888"
+        );
     }
 }

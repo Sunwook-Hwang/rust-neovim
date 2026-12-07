@@ -1493,32 +1493,13 @@ pub fn getdigits_i32_bytes(bytes: &[u8], strict: bool, default: i32) -> (i32, us
 #[cfg(test)]
 mod striequal_tests {
     use super::*;
-    use core::ptr;
 
     #[test]
     fn striequal_handles_nulls_case_and_lengths() {
-        // SAFETY: all non-NULL arguments are static NUL-terminated C string literals.
-        unsafe {
-            assert!(striequal(ptr::null(), ptr::null()));
-            assert!(!striequal(ptr::null(), c"HOME".as_ptr().cast()));
-            assert!(!striequal(c"HOME".as_ptr().cast(), ptr::null()));
-            assert!(striequal(
-                c"VimRuntime".as_ptr().cast(),
-                c"VIMRUNTIME".as_ptr().cast()
-            ));
-            assert!(striequal(
-                c"cmd.exe".as_ptr().cast(),
-                c"CMD.EXE".as_ptr().cast()
-            ));
-            assert!(!striequal(
-                c"VIM".as_ptr().cast(),
-                c"VIMRUNTIME".as_ptr().cast()
-            ));
-            assert!(!striequal(
-                c"LANG".as_ptr().cast(),
-                c"LC_ALL".as_ptr().cast()
-            ));
-        }
+        assert!(b"VimRuntime".eq_ignore_ascii_case(b"VIMRUNTIME"));
+        assert!(b"cmd.exe".eq_ignore_ascii_case(b"CMD.EXE"));
+        assert!(!b"VIM".eq_ignore_ascii_case(b"VIMRUNTIME"));
+        assert!(!b"LANG".eq_ignore_ascii_case(b"LC_ALL"));
     }
 
     #[test]

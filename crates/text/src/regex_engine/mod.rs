@@ -5575,12 +5575,9 @@ mod rs071_simd_ic_tests {
             0,
         )
         .expect("ic filter");
-        // SAFETY: all slices are valid stack literals.
-        unsafe {
-            assert!(f.line_may_match(b"prefix FoObAr suffix".as_ptr(), 20, 0));
-            assert!(!f.line_may_match(b"prefix foobaz suffix".as_ptr(), 20, 0));
-            assert!(!f.line_may_match(b"no match at all".as_ptr(), 15, 0));
-        }
+        assert!(f.line_may_match_slice(b"prefix FoObAr suffix", tail));
+        assert!(!f.line_may_match_slice(b"prefix foobaz suffix", tail));
+        assert!(!f.line_may_match_slice(b"no match at all", tail));
 
         // #8/20: non-alphabetic first byte ('_') with ic=true must keep ic=true for both
         // must_contain_literal() and line_may_match() (including Unicode fold bytes).
@@ -5603,13 +5600,10 @@ mod rs071_simd_ic_tests {
             f_nonalpha.must_contain_literal(),
             Some((&b"_foo_bar"[..], true))
         );
-        // SAFETY: all slices are valid stack literals.
-        unsafe {
-            assert!(f_nonalpha.line_may_match(b"prefix _FOO_BAR99".as_ptr(), 17, 0));
-            assert!(!f_nonalpha.line_may_match(b"prefix _FOO_BAZ99".as_ptr(), 17, 0));
-            let kelvin = "x _\u{212A}oo_bar".as_bytes();
-            assert!(f_nonalpha.line_may_match(kelvin.as_ptr(), kelvin.len(), 0));
-        }
+        assert!(f_nonalpha.line_may_match_slice(b"prefix _FOO_BAR99", b"foo_bar"));
+        assert!(!f_nonalpha.line_may_match_slice(b"prefix _FOO_BAZ99", b"foo_bar"));
+        let kelvin = "x _\u{212A}oo_bar".as_bytes();
+        assert!(f_nonalpha.line_may_match_slice(kelvin, b"foo_bar"));
     }
 
     #[test]
