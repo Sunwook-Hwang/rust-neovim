@@ -2666,6 +2666,16 @@ pub mod host {
     }
 
     #[inline]
+    pub fn frame_lock_val() -> i32 {
+        read_global(super::retired::reovim_window_frame_lock())
+    }
+
+    #[inline]
+    pub fn last_win_id_val() -> i32 {
+        read_global(super::retired::reovim_window_last_win_id())
+    }
+
+    #[inline]
     pub fn tabpages_iter() -> reovim_base::typed_refs::TabpageIter {
         iter_global(first_tab())
     }

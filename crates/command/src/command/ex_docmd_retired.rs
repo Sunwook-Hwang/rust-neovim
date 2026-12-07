@@ -271,8 +271,8 @@ pub(super) unsafe extern "C" fn get_highest_fnum() -> i32 {
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 #[inline]
-pub(crate) unsafe extern "C" fn win_valid(win: *const c_void) -> bool {
-    unsafe { crate::value::window::retired::win_valid(win.cast_mut().cast()) }
+pub(crate) extern "C" fn win_valid(win: *const c_void) -> bool {
+    crate::value::window::retired::win_valid(win.cast_mut().cast())
 }
 use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;

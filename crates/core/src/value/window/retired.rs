@@ -128,7 +128,7 @@ pub(super) unsafe extern "C" fn reovim_window_frame_trace(
 
 #[unsafe(no_mangle)]
 // 20 `reovim_window_*` helpers exported by `window.c` for `reovim_window_host` (in `eval/window.c`).
-pub unsafe extern "C" fn reovim_window_frame_lock() -> *mut i32 {
+pub extern "C" fn reovim_window_frame_lock() -> *mut i32 {
     frame_locked.get()
 }
 pub unsafe extern "C" fn reovim_window_split_lock() -> *mut i32 {
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn reovim_window_min_ch() -> *mut i64 {
 pub unsafe extern "C" fn reovim_window_command_frame() -> *mut bool {
     command_frame_height.get()
 }
-pub unsafe extern "C" fn reovim_window_last_win_id() -> *mut i32 {
+pub extern "C" fn reovim_window_last_win_id() -> *mut i32 {
     last_win_id.get()
 }
 pub unsafe extern "C" fn reovim_window_initial_snapshot() -> *mut bool {

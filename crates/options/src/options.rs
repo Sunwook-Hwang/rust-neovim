@@ -3684,14 +3684,12 @@ pub mod host {
     use super::*;
 
     #[inline]
-    pub unsafe fn cmdwin_valid_window(a0: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid window pointer; `super::host::windows()` is process-lifetime.
-        unsafe { crate::value::window::control::valid_window(a0) }
+    pub fn cmdwin_valid_window(a0: *mut c_void) -> bool {
+        crate::value::window::control::valid_window(a0)
     }
     #[inline]
-    pub unsafe fn cmdwin_last_window(a0: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid window pointer; `super::host::windows()` is process-lifetime.
-        unsafe { crate::value::window::control::last_window(a0) }
+    pub fn cmdwin_last_window(a0: *mut c_void) -> bool {
+        crate::value::window::control::last_window(a0)
     }
 }
 
