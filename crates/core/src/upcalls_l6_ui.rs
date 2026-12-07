@@ -373,6 +373,5 @@ mod link_test_stubs {
         reovim_upcall_l3_syn_can_spell(V, N, N) -> B;
         reovim_upcall_l3_syn_get_foldlevel(V, N) -> N;
         reovim_upcall_l3_syntax_clear(V);
-        reovim_upcall_l3_syntax_present(V) -> B;
     }
 }

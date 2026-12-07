@@ -320,9 +320,6 @@ mod link_test_stubs {
         reovim_upcall_l4d_fuzzy_search_for_match(V, *mut crate::value::mbyte::Position, *mut u8, N, *mut crate::value::mbyte::Position, *mut N, *mut *mut u8, *mut N) -> B;
         reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(V, *mut *mut *mut u8, N, B);
         reovim_upcall_l4d_fuzzy_dump_stats();
-        reovim_upcall_l2_init_highlight(B, B);
-        reovim_upcall_l2_highlight_changed();
-        reovim_upcall_l2_syn_check_group(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_check_group(*const u8, usize) -> N;
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_name2id_len(*const u8, usize) -> N;

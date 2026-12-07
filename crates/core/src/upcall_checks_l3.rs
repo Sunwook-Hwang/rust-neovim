@@ -160,12 +160,10 @@ check_upcall_l3!(
     unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8
 );
 
-
 check_upcall_l3!(
     reovim_upcall_l3_free_tagfunc_option,
     unsafe extern "C-unwind" fn()
 );
-
 
 check_upcall_l3!(
     reovim_upcall_l3_dump_exit_stats,

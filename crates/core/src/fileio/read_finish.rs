@@ -17,8 +17,8 @@ use crate::{
         undo::{file::reovim_undo_read_file, reovim_undo_clear_line, reovim_undo_first_changed},
     },
     text::length,
+    upcalls_features::reovim_upcall_feat_ex_aborting,
     upcalls_l4_display::reovim_upcall_l4d_diff_invalidate,
-    upcalls_l4_eval::reovim_upcall_l4e_aborting,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
     value::mbyte::Position,
 };
@@ -252,7 +252,7 @@ impl Reader {
                 if *crate::message::host::scrolled() == n {
                     reovim_base::editor_globals::set_msg_scroll(saved);
                 }
-                if reovim_upcall_l4e_aborting() {
+                if reovim_upcall_feat_ex_aborting() {
                     return 0;
                 }
             }

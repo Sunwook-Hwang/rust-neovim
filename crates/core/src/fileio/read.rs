@@ -21,7 +21,7 @@ use crate::{
         memline::lifecycle::reovim_storage_check_swap,
     },
     text::length,
-    upcalls_l4_eval::reovim_upcall_l4e_aborting,
+    upcalls_features::reovim_upcall_feat_ex_aborting,
     value::abi_types::Exarg,
     value::{mbyte::Position, window::reovim_bt_dontwrite},
 };
@@ -151,7 +151,7 @@ impl Reader {
                     self.event(1, self.short, ptr::null_mut())
                 };
                 if intercepted {
-                    let ok = !reovim_upcall_l4e_aborting();
+                    let ok = !reovim_upcall_feat_ex_aborting();
                     if ok && self.i.newfile() {
                         *field::<i32>(
                             *crate::value::window::host::current_buf(),
@@ -299,7 +299,7 @@ impl Reader {
                 }
                 self.event(2, self.short, *crate::value::window::host::current_buf());
                 reovim_change_save_format(*crate::value::window::host::current_buf());
-                return Err(i32::from(!reovim_upcall_l4e_aborting()));
+                return Err(i32::from(!reovim_upcall_feat_ex_aborting()));
             }
             if check_ro && file_ro || *field::<bool>(b, crate::value::window::BUFFER_HELP) {
                 *field::<i32>(b, crate::value::window::BUFFER_READONLY) = 1;
@@ -392,7 +392,7 @@ impl Reader {
                 if *crate::message::host::scrolled() == n {
                     reovim_base::editor_globals::set_msg_scroll(saved);
                 }
-                if reovim_upcall_l4e_aborting() {
+                if reovim_upcall_feat_ex_aborting() {
                     *crate::value::window::host::no_wait_return() -= 1;
                     reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                     *field::<i32>(

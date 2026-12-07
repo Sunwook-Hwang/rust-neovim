@@ -111,8 +111,8 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as check_pos;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_clear_error as api_clear_error;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_free_object as api_free_object;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_free_object;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_copy_object as copy_object;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free as grid_free;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as ui_comp_remove_grid;

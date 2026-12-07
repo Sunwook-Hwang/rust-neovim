@@ -2182,7 +2182,7 @@ unsafe fn start() {
             reovim_base::editor_globals::set_need_fileinfo(false);
         }
         if reovim_base::editor_globals::need_highlight_changed() {
-            crate::upcalls_l2::reovim_upcall_l2_highlight_changed();
+            crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
         }
         if *host::need_clear()
             || (*host::command_height() == 0 && reovim_base::editor_globals::redrawing_cmdline())
@@ -3210,7 +3210,7 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highl
                 None
             };
             let highlight = name.map_or(0, |name| {
-                crate::upcalls_l2::reovim_upcall_l2_syn_check_group(
+                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
                     name.as_ptr().cast(),
                     name.to_bytes().len(),
                 )
@@ -3234,7 +3234,7 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highl
             let mut buffer = [0u8; 10];
             let _ = format_progress_percent((*data).percent, &mut buffer);
             let text = copied_string(api_string(buffer.as_ptr()));
-            let highlight = crate::upcalls_l2::reovim_upcall_l2_syn_check_group(
+            let highlight = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
                 c"WarningMsg".as_ptr().cast(),
                 10,
             );

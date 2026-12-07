@@ -106,9 +106,6 @@ unsafe extern "C-unwind" {
         dict: *mut c_void,
     );
     pub fn reovim_upcall_l2_dump_hl_inspect_stats();
-    pub fn reovim_upcall_l2_init_highlight(both: bool, reset: bool);
-    pub fn reovim_upcall_l2_highlight_changed();
-    pub fn reovim_upcall_l2_syn_check_group(name: *const u8, len: usize) -> i32;
 
     // --- decoration, extmark, signs, shada ---
     pub fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);

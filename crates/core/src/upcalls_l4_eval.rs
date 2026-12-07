@@ -46,7 +46,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_ex_comclear(a: V);
     pub fn reovim_upcall_l4e_is_in_cmdwin() -> B;
     pub fn reovim_upcall_l4e_uc_clear(a: V);
-    pub fn reovim_upcall_l4e_aborting() -> B;
     pub fn reovim_upcall_l4e_should_abort(a: N) -> B;
     pub fn reovim_upcall_l4e_cause_errthrow(a: U, b: B, c: B, d: B, e: *mut B) -> B;
     pub fn reovim_upcall_l4e_enter_cleanup(a: V);
@@ -693,7 +692,6 @@ mod link_test_stubs_split {
         reovim_upcall_l3_regex_is_ident(N) -> B;
         reovim_upcall_l3_regex_is_file(N) -> B;
         reovim_upcall_l3_regex_word_text(*const u8, *const c_void) -> B;
-        reovim_upcall_l4e_aborting() -> B;
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
         reovim_upcall_l4e_estack_push(N, *mut u8, N) -> V;

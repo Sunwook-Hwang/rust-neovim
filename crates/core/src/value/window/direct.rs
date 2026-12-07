@@ -1522,8 +1522,8 @@ pub mod host_fns {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(d, v.cast(), 1);
         }
     }
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as script_aborting;
     pub(crate) use crate::upcalls_l3::reovim_upcall_l3_match_clear_matches as clear_matches;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_aborting as script_aborting;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon as can_abandon;
     #[inline]
     pub(crate) unsafe fn dialog_changed(b: *mut c_void) {

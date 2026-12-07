@@ -104,7 +104,7 @@ export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
 export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,ptr::null_mut())});
 export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(event,fname,io,force,buf,eap)});
 export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
- if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){*retval=0;}did
+ if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting(){*retval=0;}did
 });
 export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
 
@@ -141,9 +141,9 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
   let event=parse(arg,&mut arg);
   if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }
- if nothing && message && !crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){super::retired::reovim_autocmd_dispatch_message(1,start);}
+ if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,start);}
  if !did.is_null(){*did = !nothing;}
- if crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){0}else{1}
+ if crate::upcalls_features::reovim_upcall_feat_ex_aborting(){0}else{1}
 });
 
 pub unsafe fn is_autocmd_blocked() -> bool {

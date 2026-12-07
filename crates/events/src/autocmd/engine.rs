@@ -57,7 +57,7 @@ pub(super) unsafe fn apply(
             {
                 break 'run;
             }
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
+            if crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
                 break 'run;
             }
             if *SHELL_BUSY && flags & (SHELL | SHELL_POST) != 0 {

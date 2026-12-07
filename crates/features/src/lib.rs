@@ -619,10 +619,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
     unsafe { crate::fold::reovim_fold_method_manual(win) }
 }
 
-#[unsafe(export_name = "reovim_upcall_l4e_aborting")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_aborting() -> bool {
-    unsafe { crate::ex_eval::retired::c_aborting() }
-}
 #[unsafe(export_name = "reovim_upcall_l4e_should_abort")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_should_abort(ret: i32) -> bool {
     unsafe { crate::ex_eval::retired::c_should_abort(ret) }

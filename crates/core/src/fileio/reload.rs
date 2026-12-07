@@ -85,7 +85,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 reovim_shortmess(b'F'.into()),
             ) != 1
             {
-                if !crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
+                if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
                     retired::reload_error(
                         1,
                         *field::<*mut u8>(buf, crate::value::window::BUF_FNAME),

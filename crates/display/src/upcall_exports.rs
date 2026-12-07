@@ -95,13 +95,6 @@ e!(
     crate::fuzzy::dump_fuzzy_stats()
 );
 // Moved L2 highlight_group upcall exports.
-e!(reovim_upcall_l2_init_highlight, (both: B, reset: B), crate::highlight_group::reovim_init_highlight(both, reset));
-e!(
-    reovim_upcall_l2_highlight_changed,
-    (),
-    crate::highlight_group::reovim_highlight_changed()
-);
-e!(reovim_upcall_l2_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::reovim_syn_check_group(name, len));
 
 // L4 display (`highlight_group`) upcall exports.
 e!(reovim_upcall_l4d_hg_syn_check_group, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_check_group(name, len));

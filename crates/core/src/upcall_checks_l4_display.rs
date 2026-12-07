@@ -101,9 +101,6 @@ c!(
 c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
 
 // Moved L2 highlight_group upcalls.
-c_l2!(reovim_upcall_l2_init_highlight, (B, B));
-c_l2!(reovim_upcall_l2_highlight_changed, ());
-c_l2!(reovim_upcall_l2_syn_check_group, (*const u8, usize) -> N);
 
 // L4 display (`highlight_group`) upcalls.
 c!(reovim_upcall_l4d_hg_syn_check_group, (*const u8, usize) -> N);

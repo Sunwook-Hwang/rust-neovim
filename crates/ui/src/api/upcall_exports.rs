@@ -80,8 +80,6 @@ upcall_export!(reovim_upcall_l6a_reovim_api_copy_array_native, (a: Array, arena:
 upcall_export!(reovim_upcall_l6a_reovim_api_copy_object_native, (o: Object, arena: *mut Arena) -> Object, super::helpers::reovim_api_copy_object_native(o, arena));
 upcall_export!(reovim_upcall_l6a_reovim_api_cstr_as_string, (p: *const u8) -> String, super::helpers::reovim_api_cstr_as_string(p));
 upcall_export!(reovim_upcall_l6a_reovim_api_string_to_array_native, (s: String, crlf: bool, arena: *mut Arena) -> Array, super::helpers::reovim_api_string_to_array_native(s, crlf, arena));
-upcall_export!(reovim_upcall_l6a_entry_api_clear_error, (err: *mut Error), super::helpers::entry_api_clear_error(err));
-upcall_export!(reovim_upcall_l6a_entry_api_free_object, (o: Object), super::helpers::entry_api_free_object(o));
 upcall_export!(reovim_upcall_l6a_entry_copy_object, (o: Object, arena: *mut Arena) -> Object, super::helpers::entry_copy_object(o, arena));
 upcall_export!(reovim_upcall_l6a_copy_string, (s: String, arena: *mut Arena) -> String, super::helpers::direct::copy_string(s, arena));
 upcall_export!(reovim_upcall_l6a_arena_array, (arena: *mut Arena, n: usize) -> Array, super::helpers::arena_array(arena, n));

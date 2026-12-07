@@ -209,10 +209,10 @@ pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_ch
 retired_shim!(rem_backslash(a0: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0));
 retired_shim!(set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(a0, a1.cast_mut().cast(), a2));
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
+pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_aborting as aborting;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;

@@ -1666,13 +1666,13 @@ option_cb!(reovim_did_set_background, (args:*mut OptionSet) -> *const u8, {
     if !result.is_null() { return result; }
     if *(*args).old.string.data == **BACKGROUND { return ptr::null(); }
     let dark = **BACKGROUND == b'd';
-    crate::upcalls_l2::reovim_upcall_l2_init_highlight(false,false);
+    crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     if dark != (**BACKGROUND == b'd') && !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(c"g:colors_name".as_ptr().cast()).is_null() {
         crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(c"g:colors_name".as_ptr().cast(),12,true);
         free_option(*BACKGROUND);
         *BACKGROUND = duplicate_option_text(if dark { b"dark" } else { b"light" });
         if (*BACKGROUND).is_null() { *BACKGROUND = crate::options::host::empty(); }
-        crate::upcalls_l2::reovim_upcall_l2_init_highlight(false,false);
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_init(false,false);
     }
     for buffer in BufferIter::from_raw(*crate::value::window::host::first_buffer()) {
         let terminal: *mut c_void = buffer.read(buf::TERMINAL);
@@ -2051,7 +2051,7 @@ export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) ->
     *WindowRef::from_raw_unchecked(window).field(win::GRID_BLENDING) = WindowRef::from_raw_unchecked(window).read(win::BLEND) > 0;
 });
 export!(reovim_didset_options2, () -> (), {
-    crate::upcalls_l2::reovim_upcall_l2_highlight_changed();
+    crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
     reovim_set_chars_option(*crate::value::window::host::current_win(),WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0);
     reovim_set_chars_option(*crate::value::window::host::current_win(),WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0);
     crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim();
@@ -2093,9 +2093,9 @@ export!(reovim_parse_winhl_opt, (value:*const u8, window:*mut c_void) -> bool, {
         let targets = &remaining[colon+1..];
         let highlight = targets.as_ptr();
         let length = targets.iter().position(|&c| c == b',').unwrap_or(targets.len());
-        let group = if length != 0 { crate::upcalls_l2::reovim_upcall_l2_syn_check_group(highlight,length) } else { -1 };
+        let group = if length != 0 { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(highlight,length) } else { -1 };
         if group == 0 { return false; }
-        let link = if colon != 0 { crate::upcalls_l2::reovim_upcall_l2_syn_check_group(remaining.as_ptr(),colon) } else { 0 };
+        let link = if colon != 0 { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(remaining.as_ptr(),colon) } else { 0 };
         if link == 0 { return false; }
         if !window.is_null() {
             let attributes = crate::script::api_object::HlAttrs { rgb_ae_attr:0x4000,cterm_ae_attr:0,rgb_fg_color:-1,rgb_bg_color:-1,rgb_sp_color:-1,cterm_fg_color:0,cterm_bg_color:0,hl_blend:-1,url:-1 };

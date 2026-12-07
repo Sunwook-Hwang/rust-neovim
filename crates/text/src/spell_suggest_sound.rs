@@ -7,7 +7,7 @@ use crate::spell_suggest_list::{self as suggest_list, SugInfo};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
 use crate::upcalls::{
-    reovim_upcall_l3_internal_error as internal_error, reovim_upcall_l3_ml_get_buf as ml_get_buf,
+    reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l3_internal_error as internal_error,
 };
 use reovim_base::SyncCell;
 use reovim_base::{

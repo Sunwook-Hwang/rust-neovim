@@ -55,7 +55,6 @@ macro_rules! cfr {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_features::$n;
     };
 }
-cfr!(reovim_upcall_l4e_aborting, () -> B);
 cfr!(reovim_upcall_l4e_should_abort, (N) -> B);
 cfr!(reovim_upcall_l4e_cause_errthrow, (U, B, B, B, *mut B) -> B);
 cfr!(reovim_upcall_l4e_enter_cleanup, (V));

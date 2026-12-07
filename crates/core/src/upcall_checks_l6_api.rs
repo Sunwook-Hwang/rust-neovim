@@ -95,8 +95,6 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_array_native, (Array, A) -> 
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_object_native, (Object, A) -> Object);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_cstr_as_string, (*const u8) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_string_to_array_native, (String, bool, A) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_entry_api_clear_error, (E));
-check_upcall_l6a!(reovim_upcall_l6a_entry_api_free_object, (Object));
 check_upcall_l6a!(reovim_upcall_l6a_entry_copy_object, (Object, A) -> Object);
 check_upcall_l6a!(reovim_upcall_l6a_copy_string, (String, A) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_arena_array, (A, usize) -> Array);

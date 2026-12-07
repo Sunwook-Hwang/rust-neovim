@@ -6,9 +6,10 @@ use crate::{
     spell_language as language,
     spell_models::{Language, Slang},
     upcalls::{
-        reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-        reovim_upcall_l3_ml_get_buf as ml_get_buf, reovim_upcall_l3_ml_get_length as ml_get_length,
+        reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l3_curbuf_ptr as curbuf_ptr,
+        reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_emsg as emsg,
+        reovim_upcall_l3_got_int_ptr as got_int_ptr,
+        reovim_upcall_l3_ml_get_length as ml_get_length,
         reovim_upcall_l3_out_change_inserted as change_inserted,
         reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,

@@ -99,7 +99,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_builder_conv_none(spin: *mut c_void);
     pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l3_internal_error(msg: *const u8);
-    pub fn reovim_upcall_l3_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
+    pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l4e_profile_setlimit(msec: i64) -> u64;
     pub fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8;
@@ -157,7 +157,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
     pub fn reovim_upcall_l6s_redraw_later(w: *mut c_void, kind: i32);
     pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
-    pub fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool;
+    pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_decor_spell_col(
         w: *mut c_void,
         lnum: i32,

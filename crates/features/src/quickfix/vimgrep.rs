@@ -555,7 +555,10 @@ pub unsafe fn execute(e: *mut Exarg) {
                 b,
             )
         };
-        if !name.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
+        if !name.is_null()
+            && event(false)
+            && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
+        {
             return;
         }
         let mut win = ptr::null_mut();

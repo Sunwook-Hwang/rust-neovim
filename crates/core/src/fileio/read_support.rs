@@ -14,7 +14,7 @@ use crate::{
     message::reovim_msg,
     options::field,
     storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf},
-    upcalls_l4_eval::reovim_upcall_l4e_aborting,
+    upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, reovim_setfname},
 };
 use core::{ffi::c_void, ptr};
@@ -84,7 +84,7 @@ pub(super) unsafe fn set_name(name: *mut u8, short: *mut u8) -> i32 {
             apply(events()[0]);
         }
         apply(events()[1]);
-        if reovim_upcall_l4e_aborting() {
+        if reovim_upcall_feat_ex_aborting() {
             return 0;
         }
         if *crate::value::window::host::current_buf() != orig {
@@ -111,7 +111,7 @@ pub(super) unsafe fn set_name(name: *mut u8, short: *mut u8) -> i32 {
         {
             apply(events()[3]);
         }
-        if reovim_upcall_l4e_aborting() {
+        if reovim_upcall_feat_ex_aborting() {
             return 0;
         }
         if **field::<*mut u8>(

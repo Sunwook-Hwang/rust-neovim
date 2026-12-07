@@ -820,10 +820,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_internal_error;
     let _: unsafe extern "C-unwind" fn(*const u8) =
         crate::upcall_exports_l3::reovim_upcall_l3_internal_error;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8 =
-        reovim_text::upcalls::reovim_upcall_l3_ml_get_buf;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8 =
-        crate::upcall_exports_l3::reovim_upcall_l3_ml_get_buf;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_p_sps_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =

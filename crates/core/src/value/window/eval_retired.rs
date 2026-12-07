@@ -972,6 +972,10 @@ pub use crate::paths::retired::entry_fix_fname as fix_fname;
 pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
+pub use crate::upcalls_features::{
+    reovim_upcall_feat_qf_view_result as qf_view_result,
+    reovim_upcall_feat_tag_tagstack_clear_entry as tagstack_clear_entry,
+};
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
@@ -989,10 +993,6 @@ pub(crate) use crate::upcalls_l2::{
 };
 pub use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_ml_recover as ml_recover, reovim_upcall_l2s_undo_fmt_time as undo_fmt_time,
-};
-pub use crate::upcalls_features::{
-    reovim_upcall_feat_qf_view_result as qf_view_result,
-    reovim_upcall_feat_tag_tagstack_clear_entry as tagstack_clear_entry,
 };
 pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
 pub use crate::upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear;

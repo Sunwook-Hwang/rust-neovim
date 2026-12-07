@@ -132,10 +132,6 @@ const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
     reovim_text::upcalls::reovim_upcall_l3_syn_can_spell;
 const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_can_spell;
-const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
-    reovim_text::upcalls::reovim_upcall_l3_syntax_present;
-const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
-    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syntax_present;
 
 const _: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) =
     reovim_state::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd;

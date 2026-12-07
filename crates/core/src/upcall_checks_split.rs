@@ -680,19 +680,9 @@ check_upcall_same!(
     reovim_runtime::runtime_rs::upcall_exports_l8::reovim_upcall_l2_get_shada_parameter
 );
 check_upcall_same!(
-    reovim_upcall_l2_highlight_changed,
-    reovim_state::upcalls_l2::reovim_upcall_l2_highlight_changed,
-    reovim_display::upcall_exports::reovim_upcall_l2_highlight_changed
-);
-check_upcall_same!(
     reovim_upcall_l2_hl_invalidate_blends,
     reovim_state::upcalls_l2::reovim_upcall_l2_hl_invalidate_blends,
     reovim_display::upcall_exports::reovim_upcall_l2_hl_invalidate_blends
-);
-check_upcall_same!(
-    reovim_upcall_l2_init_highlight,
-    reovim_state::upcalls_l2::reovim_upcall_l2_init_highlight,
-    reovim_display::upcall_exports::reovim_upcall_l2_init_highlight
 );
 check_upcall_same!(
     reovim_upcall_l2_ns_hl_def,
@@ -708,11 +698,6 @@ check_upcall_same!(
     reovim_upcall_l2_sign_set_context_in_sign_cmd,
     reovim_state::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd,
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_sign_set_context_in_sign_cmd
-);
-check_upcall_same!(
-    reovim_upcall_l2_syn_check_group,
-    reovim_state::upcalls_l2::reovim_upcall_l2_syn_check_group,
-    reovim_display::upcall_exports::reovim_upcall_l2_syn_check_group
 );
 check_upcall_same!(
     reovim_upcall_l3_match_clear_matches,
@@ -738,11 +723,6 @@ check_upcall_same!(
     reovim_upcall_l3_syntax_clear,
     reovim_state::upcalls_l3::reovim_upcall_l3_syntax_clear,
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_syntax_clear
-);
-check_upcall_same!(
-    reovim_upcall_l4e_aborting,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_aborting,
-    reovim_features::reovim_upcall_l4e_aborting
 );
 check_upcall_same!(
     reovim_upcall_l4e_cause_errthrow,

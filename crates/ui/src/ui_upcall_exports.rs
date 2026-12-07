@@ -183,14 +183,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
 }
 
 /// # Safety
-/// Checks whether syntax highlighting is present on window `w`.
-#[unsafe(export_name = "reovim_upcall_l3_syntax_present")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe { crate::syntax::reovim_syntax_present(w) }
-}
-
-/// # Safety
 /// Sets completion context for `:sign` command arguments.
 #[unsafe(export_name = "reovim_upcall_l2_sign_set_context_in_sign_cmd")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_sign_set_context_in_sign_cmd(

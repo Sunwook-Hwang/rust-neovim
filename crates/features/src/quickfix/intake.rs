@@ -136,7 +136,8 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
 }
 unsafe fn pre(cmd: i32, group: usize, file: bool) -> bool {
     unsafe {
-        !(apply(cmd, group, false, file) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting())
+        !(apply(cmd, group, false, file)
+            && crate::upcalls_features::reovim_upcall_feat_ex_aborting())
     }
 }
 fn new_list(cmd: i32, group: usize) -> bool {

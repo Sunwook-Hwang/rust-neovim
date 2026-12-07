@@ -664,17 +664,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_internal_error(msg: *const u8) 
 }
 
 /// # Safety
-/// Forwards `memline::reovim_ml_get_buf` for `reovim-text::spell_suggest_sound`.
-#[unsafe(export_name = "reovim_upcall_l3_ml_get_buf")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_buf(
-    buf: *mut c_void,
-    lnum: i32,
-) -> *mut u8 {
-    // SAFETY: caller guarantees `buf` is a live buffer and `lnum` is in range.
-    unsafe { crate::storage::memline::reovim_ml_get_buf(buf, lnum) }
-}
-
-/// # Safety
 /// Returns the live global `p_sps` pointer for `reovim-text::spell_suggest_drive`.
 #[unsafe(export_name = "reovim_upcall_l3_p_sps_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {

@@ -33,7 +33,7 @@ unsafe extern "C-unwind" {
     /// `FullName_save` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_full_name_save(fname: *const u8, force: bool) -> *mut u8;
     /// `ml_get_buf` callback for `memfile`.
-    pub fn reovim_upcall_l3_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
+    pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     /// `ml_open_file` callback for `memfile`.
     pub fn reovim_upcall_l2s_storage_open_file(buf: *mut c_void);
     /// `error` callback for `memfile`.

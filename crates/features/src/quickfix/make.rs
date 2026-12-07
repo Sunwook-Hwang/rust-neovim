@@ -158,7 +158,10 @@ unsafe fn run(e: *mut Exarg) {
                 b,
             )
         };
-        if !au.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
+        if !au.is_null()
+            && event(false)
+            && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
+        {
             return;
         }
         let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {

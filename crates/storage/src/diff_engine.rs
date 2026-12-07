@@ -217,8 +217,9 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
         let data = xmalloc(size as usize).cast::<u8>();
         let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
         for n in start..=end {
-            let src = CStr::from_ptr(crate::upcalls::reovim_upcall_l3_ml_get_buf(buffer, n).cast())
-                .to_bytes();
+            let src =
+                CStr::from_ptr(crate::upcalls::reovim_upcall_l2s_ml_get_buf(buffer, n).cast())
+                    .to_bytes();
             let (line, rest) = dest.split_at_mut(src.len());
             if ignore_case {
                 folded_line(src, line);

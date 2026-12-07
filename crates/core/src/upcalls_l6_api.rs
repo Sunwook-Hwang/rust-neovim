@@ -119,8 +119,6 @@ unsafe extern "C-unwind" {
         crlf: bool,
         arena: A,
     ) -> Array;
-    pub fn reovim_upcall_l6a_entry_api_clear_error(err: E);
-    pub fn reovim_upcall_l6a_entry_api_free_object(o: Object);
     pub fn reovim_upcall_l6a_entry_copy_object(o: Object, arena: A) -> Object;
     pub fn reovim_upcall_l6a_copy_string(s: String, arena: A) -> String;
     pub fn reovim_upcall_l6a_arena_array(arena: A, n: usize) -> Array;
@@ -326,8 +324,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_call_script_ref(ScriptEngine, i32, i32, T, T);
         reovim_upcall_l6a_copy_string(String, A) -> String;
         reovim_upcall_l6a_dump_dispatch_stats();
-        reovim_upcall_l6a_entry_api_clear_error(E);
-        reovim_upcall_l6a_entry_api_free_object(Object);
         reovim_upcall_l6a_entry_copy_object(Object, A) -> Object;
         reovim_upcall_l6a_entry_cstr_as_string(*const u8) -> String;
         reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
