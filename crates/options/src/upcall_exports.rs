@@ -222,8 +222,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
     crate::options::reovim_ui_refresh_options()
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
-upcall_opt!(reovim_upcall_opt_ret_cmdline_color_error, (kind: i32, index: i32, start: i64, end: i64, previous: i64, length: i32, essage: *const u8), crate::options::retired::cmdline_color_error);
-upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (kind: i32, line: *const u8, error: *mut ApiError) -> ApiObject, crate::options::retired::completion_lua_names);
 upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (context: *mut c_void, index: i32) -> *mut u8, crate::options::retired::get_fileformat_name);
 upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);
 upcall_opt_host!(reovim_upcall_opt_vimrc_found, (filename: *mut u8, environment: *mut u8), crate::options::reovim_vimrc_found);

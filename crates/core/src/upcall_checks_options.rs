@@ -3,7 +3,6 @@
 use core::ffi::c_void;
 use reovim_options::upcall_exports as defs;
 use reovim_state::options_facade::*;
-use reovim_state::script::api_object::{ApiError, ApiObject};
 use reovim_state::upcalls_options as decls;
 
 macro_rules! check_upcall_opt {
@@ -140,11 +139,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) 
 check_upcall_opt!(reovim_upcall_opt_reovim_shortmess, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
-check_upcall_opt!(
-    reovim_upcall_opt_ret_cmdline_color_error,
-    (i32, i32, i64, i64, i64, i32, *const u8)
-);
-check_upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (i32, *const u8, *mut ApiError) -> ApiObject);
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (*mut c_void, i32) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));

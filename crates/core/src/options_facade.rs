@@ -357,8 +357,6 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
     pub use reovim_base::upcalls::emsg_cstr as error_message;
-    pub use up::reovim_upcall_opt_ret_cmdline_color_error as cmdline_color_error;
-    pub use up::reovim_upcall_opt_ret_completion_lua_names as completion_lua_names;
     pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
         // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
         unsafe { up::reovim_upcall_opt_ret_get_fileformat_name(context, index) }

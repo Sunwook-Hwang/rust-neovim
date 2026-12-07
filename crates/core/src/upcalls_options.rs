@@ -5,7 +5,6 @@
 #![allow(dead_code, improper_ctypes)]
 
 use crate::options_facade::*;
-use crate::script::api_object::{ApiError, ApiObject};
 use core::ffi::c_void;
 
 #[allow(clashing_extern_declarations)]
@@ -199,20 +198,6 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_ret_cmdline_color_error(
-        kind: i32,
-        index: i32,
-        start: i64,
-        end: i64,
-        previous: i64,
-        length: i32,
-        essage: *const u8,
-    );
-    pub fn reovim_upcall_opt_ret_completion_lua_names(
-        kind: i32,
-        line: *const u8,
-        error: *mut ApiError,
-    ) -> ApiObject;
     pub fn reovim_upcall_opt_ret_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);

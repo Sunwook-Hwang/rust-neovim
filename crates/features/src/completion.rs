@@ -1817,7 +1817,18 @@ export!(reovim_get_healthcheck_names, (_xp:*mut c_void,index:i32) -> *mut u8, {
     let needs_refresh = LUA_NAME_CACHE.with_borrow(|c| c.health_generation != generation || c.health_generation == 0);
     if needs_refresh {
         let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-        let result = crate::options::retired::completion_lua_names(0,ptr::null(),&mut error);
+        let text = crate::script::api_object::ApiString {
+            data: c"return vim.health._complete()".as_ptr().cast_mut().cast(),
+            size: c"return vim.health._complete()".to_bytes().len(),
+        };
+        let result = crate::upcalls::nlua_exec(
+            text,
+            ptr::null(),
+            crate::script::api_object::ApiArray { size: 0, capacity: 0, items: ptr::null_mut() },
+            0,
+            ptr::null_mut(),
+            (&raw mut error).cast(),
+        );
         crate::options::host::clear_error(&mut error);
         let old = LUA_NAME_CACHE.with_borrow_mut(|c| {
             let prev = c.health_names;
@@ -1839,7 +1850,27 @@ export!(reovim_get_lsp_arg, (xp:*mut c_void,index:i32) -> *mut u8, {
     });
     if needs_refresh {
         let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-        let result = crate::options::retired::completion_lua_names(1,line,&mut error);
+        let mut argument = crate::script::api_object::ApiObject {
+            kind: 4,
+            data: crate::script::api_object::ApiData {
+                string: crate::script::api_object::ApiString {
+                    data: line.cast_mut(),
+                    size: if line.is_null() { 0 } else { bytes(line).len() },
+                },
+            },
+        };
+        let text = crate::script::api_object::ApiString {
+            data: c"return require'vim._core.ex_cmd'.lsp_complete(...)".as_ptr().cast_mut().cast(),
+            size: c"return require'vim._core.ex_cmd'.lsp_complete(...)".to_bytes().len(),
+        };
+        let result = crate::upcalls::nlua_exec(
+            text,
+            ptr::null(),
+            crate::script::api_object::ApiArray { size: 1, capacity: 1, items: &raw mut argument },
+            0,
+            ptr::null_mut(),
+            (&raw mut error).cast(),
+        );
         crate::options::host::clear_error(&mut error);
         let old = LUA_NAME_CACHE.with_borrow_mut(|c| {
             c.lsp_line.clear();
@@ -4049,9 +4080,58 @@ unsafe fn command_color_error(
     unsafe {
         reovim_base::editor_globals::set_msg_scroll(1);
         crate::options::host::message_character(10);
-        crate::options::retired::cmdline_color_error(
-            kind, index, start, end, previous, length, message,
-        );
+        use crate::message::FormatArg::{Signed, Str};
+        const HLF_E: i32 = 6;
+        let (format, args): (&core::ffi::CStr, &[crate::message::FormatArg]) = match kind {
+            0 => (
+                c"%s",
+                &[Str(c"E5400: Callback should return list".as_ptr().cast())],
+            ),
+            1 => (
+                c"E5401: List item %i is not a List",
+                &[Signed(index.into())],
+            ),
+            2 => (
+                c"E5402: List item %i has incorrect length: %d /= 3",
+                &[Signed(index.into()), Signed(length.into())],
+            ),
+            3 => (
+                c"E5403: Chunk %i start %lld not in range [%lld, %i)",
+                &[
+                    Signed(index.into()),
+                    Signed(start),
+                    Signed(previous),
+                    Signed(length.into()),
+                ],
+            ),
+            4 => (
+                c"E5404: Chunk %i end %lld not in range (%lld, %i]",
+                &[
+                    Signed(index.into()),
+                    Signed(end),
+                    Signed(start),
+                    Signed(length.into()),
+                ],
+            ),
+            5 => (
+                c"E5405: Chunk %i start %lld splits multibyte character",
+                &[Signed(index.into()), Signed(start)],
+            ),
+            6 => (
+                c"E5406: Chunk %i end %lld splits multibyte character",
+                &[Signed(index.into()), Signed(end)],
+            ),
+            7 => (
+                c"E5407: Callback has thrown an exception: %s",
+                &[Str(message)],
+            ),
+            8 => (
+                c"E5408: Unable to get g:Nvim_color_cmdline callback: %s",
+                &[Str(message)],
+            ),
+            _ => (c"E685: Internal error: %s", &[Str(message)]),
+        };
+        crate::message::smsg_fmt(HLF_E, format.as_ptr().cast(), args);
     }
 }
 internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
