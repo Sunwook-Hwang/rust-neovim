@@ -375,7 +375,6 @@ pub mod upcall_exports {
     cmp_e!(reovim_upcall_l4e_globpath, (a: *mut u8, b: *mut u8, c: *mut crate::garray::GArray, d: i32, e: bool), cor::globpath(a, b, c, d, e));
     cmp_e!(reovim_upcall_l4e_cmdline_init, (), cob::cmdline_init());
     cmp_e!(reovim_upcall_l4e_ex_comclear, (a: *mut c_void), couc::ex_comclear(a));
-    cmp_e!(reovim_upcall_l4e_is_in_cmdwin, () -> bool, cob::reovim_is_in_cmdwin());
     cmp_e!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
 
     // Facade shims:

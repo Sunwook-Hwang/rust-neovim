@@ -79,8 +79,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_wordfile_ignored(spin: *mut c_void, count: i32);
     pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_semsg_ss(fmt: *const u8, s1: *const u8, s2: *const u8);
-    pub fn reovim_upcall_l3_estack_push(kind: i32, name: *mut u8, line: i32);
-    pub fn reovim_upcall_l3_estack_pop();
+    pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
+    pub fn reovim_upcall_rt_estack_pop();
     pub fn reovim_upcall_l3_spell_file_reading(notopen: bool, name: *const u8);
     pub fn reovim_upcall_l3_smsg_u(fmt: *const u8, n: u64);
     pub fn reovim_upcall_l3_semsg_u(fmt: *const u8, n: u64);
@@ -278,9 +278,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8;
     pub fn reovim_upcall_l3_out_p_ic_val() -> i32;
     pub fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32;
-    pub fn reovim_upcall_l3_out_ml_append_current(n: i32, p: *mut u8);
-    pub fn reovim_upcall_l3_out_ml_delete_current(n: i32);
-    pub fn reovim_upcall_l3_out_ml_replace_current(lnum: i32, line: *mut u8, copy: bool);
+    pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: i32, flags: i32) -> i32;
+    pub fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
+    pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
     pub fn reovim_upcall_l3_out_change_inserted(lnum: i32, col: i32, old_len: i32, new_len: i32);
     pub fn reovim_upcall_l3_out_do_search(pattern: *const u8, len: usize) -> i32;
     pub fn reovim_upcall_l3_out_msg_start_list();

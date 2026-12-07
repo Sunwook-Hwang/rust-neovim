@@ -165,6 +165,7 @@ mod test_stubs {
 
     macro_rules! stub_zero {
         ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
+            #[unsafe(no_mangle)]
             pub unsafe extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
                 // SAFETY: Return types are plain C POD / bool / pointers / unit.
                 unsafe { core::mem::zeroed() }

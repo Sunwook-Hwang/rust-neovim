@@ -77,7 +77,6 @@ unsafe extern "C-unwind" {
     // --- quickfix ---
 
     // --- tag ---
-    pub fn reovim_upcall_l3_free_tagfunc_option();
 
     // --- matches ---
     pub fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void);

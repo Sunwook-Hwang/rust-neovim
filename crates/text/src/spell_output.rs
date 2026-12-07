@@ -6,7 +6,11 @@ use crate::{
     spell_language as language,
     spell_models::{Language, Slang},
     upcalls::{
-        reovim_upcall_l2_undo_msg_end as msg_end, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
+        reovim_upcall_l2_undo_msg_end as msg_end,
+        reovim_upcall_l2s_ml_append_current as ml_append_current,
+        reovim_upcall_l2s_ml_delete_current as ml_delete_current,
+        reovim_upcall_l2s_ml_get_buf as ml_get_buf,
+        reovim_upcall_l2s_ml_replace_current as ml_replace_current,
         reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
         reovim_upcall_l3_ml_get_length as ml_get_length,
@@ -14,9 +18,6 @@ use crate::{
         reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
         reovim_upcall_l3_out_iobuff_ptr as iobuff_ptr,
-        reovim_upcall_l3_out_ml_append_current as ml_append_current,
-        reovim_upcall_l3_out_ml_delete_current as ml_delete_current,
-        reovim_upcall_l3_out_ml_replace_current as ml_replace_current,
         reovim_upcall_l3_out_msg_putchar as msg_putchar,
         reovim_upcall_l3_out_msg_start_list as msg_start_list,
         reovim_upcall_l3_out_p_ic_val as p_ic_val, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
@@ -178,7 +179,7 @@ unsafe fn word(
                     p = iobuff_ptr();
                 }
             }
-            append(n, p);
+            let _ = append(n, p, 0, 0);
         } else {
             let size = text::length(pattern);
             let equal = if dumpflags & ICASE != 0 {
@@ -360,7 +361,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
         }
         if do_region && !regions.is_null() && pattern.is_null() {
             format(&[c"/regions=".as_ptr().cast(), regions]);
-            append(n, iobuff_ptr());
+            let _ = append(n, iobuff_ptr(), 0, 0);
             n += 1;
         } else {
             do_region = false;
@@ -375,7 +376,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             }
             if pattern.is_null() {
                 format(&[c"# file: ".as_ptr().cast(), (*lang).sl_fname]);
-                append(n, iobuff_ptr());
+                let _ = append(n, iobuff_ptr(), 0, 0);
                 n += 1;
             }
             let patlen = if !pattern.is_null() && (*lang).sl_pbyts.is_null() {
@@ -506,7 +507,7 @@ unsafe fn ex_dump(forceit: bool) {
             if forceit { COUNT } else { 0 },
         );
         if line_count() > 1 {
-            ml_delete_current(line_count());
+            let _ = ml_delete_current(line_count(), 0);
         }
         redraw_later(window(), UPD_NOT_VALID);
     }
@@ -561,7 +562,7 @@ unsafe fn replace() {
                     new.add(text::length(new)),
                     text::length(suffix) + 1,
                 );
-                ml_replace_current((*cursor()).line, new, false);
+                let _ = ml_replace_current((*cursor()).line, new, false);
                 change_inserted(
                     (*cursor()).line,
                     (*cursor()).col,

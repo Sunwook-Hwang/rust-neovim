@@ -116,16 +116,6 @@ upcall_export!(
 );
 upcall_export!(reovim_upcall_l3_parse_spelllang, (wp: *mut c_void) -> *mut u8, crate::spell::retired::entry_parse_spelllang(wp));
 
-// --- tag ---
-#[unsafe(export_name = "reovim_upcall_l3_free_tagfunc_option")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_free_tagfunc_option() {
-    #[cfg(feature = "exitfree")]
-    // SAFETY: Matches `free_tagfunc_option` contract under `exitfree`.
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option()
-    }
-}
-
 // --- exit diagnostics ---
 #[unsafe(export_name = "reovim_upcall_l3_dump_exit_stats")]
 pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_dump_exit_stats() {

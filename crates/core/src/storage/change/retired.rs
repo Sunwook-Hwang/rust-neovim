@@ -176,22 +176,6 @@ mod l2_upcall_exports {
         unsafe { get_ve_flags(wp) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_chg_storage_set_flags")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_storage_set_flags(buf: *mut c_void) {
-        // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_storage_set_flags`.
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_set_flags(buf);
-        }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_storage_open_file")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_storage_open_file(buf: *mut c_void) {
-        // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_storage_open_file`.
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_open_file(buf);
-        }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
         // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_buffer_increment_tick`.

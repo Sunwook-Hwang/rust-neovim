@@ -6,13 +6,13 @@ use crate::{
     spell_models::{FromTo, SalItem, Slang},
     upcalls::{
         reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_emsg as emsg,
-        reovim_upcall_l3_estack_pop as estack_pop, reovim_upcall_l3_estack_push as estack_push,
         reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr, reovim_upcall_l3_semsg_ss as semsg_ss,
         reovim_upcall_l3_semsg_str as semsg_str,
         reovim_upcall_l3_spell_file_reading as reovim_spell_file_reading,
-        reovim_upcall_l3_vim_regcomp as vim_regcomp,
+        reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
+        reovim_upcall_rt_estack_push as estack_push,
     },
 };
 use core::{ffi::c_void, mem, ptr};
@@ -1127,7 +1127,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             } else {
                 old
             };
-            estack_push(9, name, 0);
+            let _ = estack_push(9, name, 0);
             stack = true;
             contents(&mut Reader::read_all(fd), p, name)
         };

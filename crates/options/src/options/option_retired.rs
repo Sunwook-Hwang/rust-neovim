@@ -116,7 +116,10 @@ use crate::startup::globals_retired::p_vsts;
 use crate::startup::globals_retired::p_wm;
 use crate::startup::globals_retired::spo_flags;
 #[cfg(feature = "exitfree")]
-pub(super) use crate::upcalls_l3::reovim_upcall_l3_free_tagfunc_option as free_tagfunc_option;
+#[cfg(feature = "exitfree")]
+pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option as free_tagfunc_option;
+#[cfg(not(feature = "exitfree"))]
+pub(super) unsafe fn free_tagfunc_option() {}
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_free_findfunc_opt as free_findfunc_option;
 #[cfg(feature = "exitfree")]

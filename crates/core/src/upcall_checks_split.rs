@@ -805,11 +805,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_l4e_init_incsearch
 );
 check_upcall_same!(
-    reovim_upcall_l4e_is_in_cmdwin,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_is_in_cmdwin,
-    reovim_features::upcall_exports::reovim_upcall_l4e_is_in_cmdwin
-);
-check_upcall_same!(
     reovim_upcall_l4e_leave_cleanup,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup,
     reovim_features::reovim_upcall_l4e_leave_cleanup

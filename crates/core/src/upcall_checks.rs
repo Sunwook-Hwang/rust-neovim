@@ -743,12 +743,9 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_semsg_ss;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8, *const u8) =
         crate::upcall_exports_l3::reovim_upcall_l3_semsg_ss;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32) =
-        reovim_text::upcalls::reovim_upcall_l3_estack_push;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32) =
-        crate::upcall_exports_l3::reovim_upcall_l3_estack_push;
-    let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_estack_pop;
-    let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_estack_pop;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32) -> *mut c_void =
+        reovim_text::upcalls::reovim_upcall_rt_estack_push;
+    let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_rt_estack_pop;
     let _: unsafe extern "C-unwind" fn(bool, *const u8) =
         reovim_text::upcalls::reovim_upcall_l3_spell_file_reading;
     let _: unsafe extern "C-unwind" fn(bool, *const u8) =
@@ -1063,18 +1060,12 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_out_p_ws_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_out_p_ws_ptr;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8) =
-        reovim_text::upcalls::reovim_upcall_l3_out_ml_append_current;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8) =
-        crate::upcall_exports_l3::reovim_upcall_l3_out_ml_append_current;
-    let _: unsafe extern "C-unwind" fn(i32) =
-        reovim_text::upcalls::reovim_upcall_l3_out_ml_delete_current;
-    let _: unsafe extern "C-unwind" fn(i32) =
-        crate::upcall_exports_l3::reovim_upcall_l3_out_ml_delete_current;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, bool) =
-        reovim_text::upcalls::reovim_upcall_l3_out_ml_replace_current;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, bool) =
-        crate::upcall_exports_l3::reovim_upcall_l3_out_ml_replace_current;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l2s_ml_append_current;
+    let _: unsafe extern "C-unwind" fn(i32, i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l2s_ml_delete_current;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, bool) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l2s_ml_replace_current;
     let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32) =
         reovim_text::upcalls::reovim_upcall_l3_out_change_inserted;
     let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32) =

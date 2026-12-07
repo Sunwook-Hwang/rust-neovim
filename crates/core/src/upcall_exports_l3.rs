@@ -509,26 +509,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_ss(
 }
 
 /// # Safety
-/// Forwards `runtime::reovim_estack_push` for `reovim-text::spell_file_read`.
-#[unsafe(export_name = "reovim_upcall_l3_estack_push")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_estack_push(kind: i32, name: *mut u8, line: i32) {
-    // SAFETY: caller guarantees NUL-terminated `name`.
-    unsafe {
-        let _ = crate::runtime::reovim_estack_push(kind, name, line);
-    }
-}
-
-/// # Safety
-/// Forwards `runtime::reovim_estack_pop` for `reovim-text::spell_file_read`.
-#[unsafe(export_name = "reovim_upcall_l3_estack_pop")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_estack_pop() {
-    // SAFETY: paired with a prior `reovim_estack_push`.
-    unsafe {
-        crate::runtime::reovim_estack_pop();
-    }
-}
-
-/// # Safety
 /// Forwards `reovim_spell_file_reading` for `reovim-text::spell_file_read`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_file_reading")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_file_reading(
@@ -1610,37 +1590,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ic_val() -> i32 {
 #[unsafe(export_name = "reovim_upcall_l3_out_p_ws_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32 {
     crate::spell::retired::p_ws_ptr()
-}
-
-/// Appends a line to the current buffer for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_ml_append_current")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_append_current(n: i32, p: *mut u8) {
-    // SAFETY: Caller passes valid line number and NUL-terminated line buffer.
-    unsafe {
-        crate::storage::memline::reovim_ml_append_current(n, p, 0, 0);
-    }
-}
-
-/// Deletes a line in the current buffer for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_ml_delete_current")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_delete_current(n: i32) {
-    // SAFETY: Caller passes valid 1-based line number in current buffer.
-    unsafe {
-        crate::storage::memline::reovim_ml_delete_current(n, 0);
-    }
-}
-
-/// Replaces a line in the current buffer for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_ml_replace_current")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_replace_current(
-    lnum: i32,
-    line: *mut u8,
-    copy: bool,
-) {
-    // SAFETY: Caller passes valid line number and heap-allocated line buffer.
-    unsafe {
-        crate::storage::memline::reovim_ml_replace_current(lnum, line, copy);
-    }
 }
 
 /// Notifies change tracking after spell replacement for `reovim-text::spell_output`.
