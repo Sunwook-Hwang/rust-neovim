@@ -82,10 +82,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_profile_divide(a: u64, b: N) -> u64;
     pub fn reovim_upcall_l4e_time_init(a: U, b: U);
     pub fn reovim_upcall_l4e_time_start(a: U);
-    pub fn reovim_upcall_l4e_estack_pop();
     pub fn reovim_upcall_l4e_estack_push(a: N, b: *mut u8, c: N) -> V;
-    pub fn reovim_upcall_l4e_source_runtime_vim_lua(a: *mut u8, b: N) -> N;
-    pub fn reovim_upcall_l4e_estack_sfile(a: N) -> *mut u8;
     pub fn reovim_upcall_l4e_expand_runtime_cmd(a: *mut u8, b: *mut N, c: *mut *mut *mut u8) -> N;
     pub fn reovim_upcall_l4e_expand_packadd_dir(a: *mut u8, b: *mut N, c: *mut *mut *mut u8) -> N;
     pub fn reovim_upcall_l4e_expand_rt_dir(
@@ -98,7 +95,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_set_ctx_runtime_cmd(a: V, b: U);
     pub fn reovim_upcall_l4e_runtimepath_default(a: B) -> *mut u8;
     pub fn reovim_upcall_l4e_do_in_runtimepath(a: *mut u8, b: N, c: RtpCb, d: V) -> N;
-    pub fn reovim_upcall_l4e_do_source(a: *mut u8, b: B, c: N, d: *mut N) -> N;
     pub fn reovim_upcall_l4e_runtime_init();
     pub fn reovim_upcall_l4e_estack_init();
     pub fn reovim_upcall_l4e_load_plugins();
@@ -428,7 +424,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_body_end(a: V);
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
-    pub fn reovim_upcall_l4e_x_strcase_save(s: U, upper: B) -> *mut u8;
     pub fn reovim_upcall_l4e_x_getdigits_int(cursor: *mut *mut u8, strict: B, default: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_check_for_string_arg(args: *const Tv, idx: N) -> N;
     pub fn reovim_upcall_l4e_x_tv_check_for_number_arg(args: *const Tv, idx: N) -> N;
@@ -621,7 +616,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_vars_new_script(N);
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
-        reovim_upcall_l4e_x_strcase_save(U, B) -> *mut u8;
         reovim_upcall_l4e_x_getdigits_int(*mut *mut u8, B, N) -> N;
         reovim_upcall_l4e_x_tv_check_for_string_arg(*const Tv, N) -> N;
         reovim_upcall_l4e_x_tv_check_for_number_arg(*const Tv, N) -> N;
@@ -747,9 +741,7 @@ mod link_test_stubs_split {
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_compute_cmdrow();
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
-        reovim_upcall_l4e_estack_pop();
         reovim_upcall_l4e_estack_push(N, *mut u8, N) -> V;
-        reovim_upcall_l4e_estack_sfile(N) -> *mut u8;
         reovim_upcall_l4e_globpath(*mut u8, *mut u8, *mut crate::garray::GArray, N, B);
         reovim_upcall_l4e_min_vim_version() -> N;
         reovim_upcall_l4e_profile_dump();

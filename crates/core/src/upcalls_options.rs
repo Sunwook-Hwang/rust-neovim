@@ -337,12 +337,6 @@ unsafe extern "C-unwind" {
         a0: *mut c_void,
         a1: i32,
     ) -> crate::value::abi_types::CommandExprAst;
-    pub fn reovim_upcall_opt_set_option_value(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    ) -> *const u8;
-    pub fn reovim_upcall_opt_st_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
     /// `&p_vfile` ('verbosefile'), which reovim-options defines.

@@ -236,6 +236,7 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
 }
 pub use reovim_base::text::skip_to_option_part_cstr as reovim_skip_to_option_part;
 pub use reovim_base::text::valid_name_cstr as reovim_valid_name;
+pub use up::reovim_upcall_opt_or_c_set_option_value as set_option_value;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
 pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
 pub use up::reovim_upcall_opt_reovim_makefoldset as reovim_makefoldset;
@@ -258,7 +259,6 @@ pub use up::reovim_upcall_opt_reovim_set_tty_option as reovim_set_tty_option;
 pub use up::reovim_upcall_opt_reovim_shortmess as reovim_shortmess;
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
 pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
-pub use up::reovim_upcall_opt_set_option_value as set_option_value;
 pub use up::reovim_upcall_opt_vimrc_found as vimrc_found;
 
 pub mod lifecycle {
@@ -286,7 +286,7 @@ pub mod lookup {
 
 pub mod strings {
     use super::*;
-    pub use up::reovim_upcall_opt_st_free_string_option as free_string_option;
+    pub use up::reovim_upcall_opt_st_reovim_free_string_option as free_string_option;
     pub use up::reovim_upcall_opt_st_reovim_free_string_option as reovim_free_string_option;
 }
 

@@ -795,11 +795,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_l4e_do_in_runtimepath
 );
 check_upcall_same!(
-    reovim_upcall_l4e_do_source,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_do_source,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_do_source
-);
-check_upcall_same!(
     reovim_upcall_l4e_enter_cleanup,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup,
     reovim_features::reovim_upcall_l4e_enter_cleanup
@@ -810,19 +805,9 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_init
 );
 check_upcall_same!(
-    reovim_upcall_l4e_estack_pop,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_pop,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_pop
-);
-check_upcall_same!(
     reovim_upcall_l4e_estack_push,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_push,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_push
-);
-check_upcall_same!(
-    reovim_upcall_l4e_estack_sfile,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_sfile
 );
 check_upcall_same!(
     reovim_upcall_l4e_ex_comclear,
@@ -968,11 +953,6 @@ check_upcall_same!(
     reovim_upcall_l4e_should_abort,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_should_abort,
     reovim_features::reovim_upcall_l4e_should_abort
-);
-check_upcall_same!(
-    reovim_upcall_l4e_source_runtime_vim_lua,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_source_runtime_vim_lua
 );
 check_upcall_same!(
     reovim_upcall_l4e_text_locked_msg,

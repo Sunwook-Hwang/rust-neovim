@@ -18,7 +18,6 @@ macro_rules! c {
 }
 
 c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
-c!(reovim_upcall_l4e_x_strcase_save, (U, B) -> *mut u8);
 c!(reovim_upcall_l4e_x_getdigits_int, (*mut *mut u8, B, N) -> N);
 c!(reovim_upcall_l4e_x_tv_check_for_string_arg, (*const Tv, N) -> N);
 c!(reovim_upcall_l4e_x_tv_check_for_number_arg, (*const Tv, N) -> N);

@@ -1274,7 +1274,7 @@ pub mod host_fns {
     #[inline]
     pub(crate) unsafe fn modeline_pop(_length: i32) {
         // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop() }
+        unsafe { crate::upcalls_runtime::reovim_upcall_rt_estack_pop() }
     }
     #[inline]
     pub(crate) unsafe fn exit_editor() {

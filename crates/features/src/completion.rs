@@ -2007,7 +2007,7 @@ export!(reovim_concat_pattern_with_buffer_match, (pattern:*mut u8,length:i32,end
             let mut temporary = Vec::with_capacity(suffix_length + 1);
             temporary.extend_from_slice(core::slice::from_raw_parts(suffix, suffix_length));
             temporary.push(0);
-            let converted = crate::upcalls_l4_eval::reovim_upcall_l4e_x_strcase_save(temporary.as_ptr(),false);
+            let converted = crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save(temporary.as_ptr(),false);
             ptr::copy(converted,result.add(length as usize),suffix_length);
             crate::allocation::xfree(converted.cast());
         } else { ptr::copy(suffix,result.add(length as usize),suffix_length); }

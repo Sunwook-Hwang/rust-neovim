@@ -152,7 +152,6 @@ use crate::startup::globals_retired::{
     p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
@@ -160,6 +159,7 @@ pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_msg_show as ui_call_msg_show,
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
+pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as estack_sfile;
 use crate::value::abi_types::exestack;
 use crate::value::mbyte::retired::reovim_mb_unescape_buffer;
 

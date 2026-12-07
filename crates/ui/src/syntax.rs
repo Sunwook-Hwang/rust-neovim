@@ -3173,7 +3173,9 @@ unsafe extern "C" fn reovim_syntax_expand_filename(
 }
 unsafe extern "C" fn reovim_syntax_source(name: *mut u8) -> i32 {
     // SAFETY: `reovim_syntax_source` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_do_source(name, false, 0, ptr::null_mut()) }
+    unsafe {
+        reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(name, false, 0, ptr::null_mut())
+    }
 }
 unsafe extern "C" fn reovim_syntax_source_cb(
     num_fnames: i32,
@@ -3188,7 +3190,7 @@ unsafe extern "C" fn reovim_syntax_source_cb(
         }
         let count = if all { num_fnames } else { 1 };
         for i in 0..count {
-            let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_do_source(
+            let _ = reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(
                 *fnames.add(i as usize),
                 false,
                 0,

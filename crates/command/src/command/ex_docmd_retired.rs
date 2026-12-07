@@ -770,7 +770,7 @@ pub(super) unsafe extern "C" fn reovim_filename_oldfiles() -> *mut List {
     unsafe { get_vim_var_list(VV_OLDFILES) }
 }
 
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as reovim_filename_stack;
+pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as reovim_filename_stack;
 
 #[inline(always)]
 unsafe fn sourcing_entry() -> *mut u8 {

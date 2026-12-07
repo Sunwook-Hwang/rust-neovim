@@ -9,8 +9,8 @@ use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reo
 use crate::{
     allocation::Arena, autocmd::apply_autocmds, decoration::ApiString, garray::GArray,
     startup::globals_retired,
-    upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as c_source_runtime_vim_lua,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
+    upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
     value::abi_types::ScriptContext, value::abi_types::exestack,
 };
 use core::{

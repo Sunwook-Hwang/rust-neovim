@@ -248,12 +248,12 @@ pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as 
 pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as source_runtime_vim_lua;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show;
+use crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as source_runtime_vim_lua;
 
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
 pub use crate::paths::retired::entry_expand_wildcards as expand_wildcards;

@@ -3,14 +3,11 @@
 
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
-    allocation::xfree,
-    environment::access::os_getenv,
+    allocation::xfree, environment::access::os_getenv,
     upcalls_l3::reovim_upcall_l3_qf_jump as qf_jump,
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_estack_pop as estack_pop, reovim_upcall_l4e_estack_push as estack_push,
-    },
-    value::abi_types::ScriptContext,
+    upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push,
+    upcalls_runtime::reovim_upcall_rt_estack_pop as estack_pop, value::abi_types::ScriptContext,
 };
 use core::ffi::{c_char, c_int};
 use core::ptr;

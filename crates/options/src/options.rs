@@ -2287,7 +2287,7 @@ export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
             ptr::copy_nonoverlapping(part.as_ptr(),output.as_mut_ptr().add(position),copied);
             position += copied;
         }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua(output.as_mut_ptr(), 1);
+        crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(output.as_mut_ptr(), 1);
     }
 });
 export!(reovim_apply_optionset_autocmd, (index:i32, flags:i32, old:OptionValue, old_global:OptionValue, old_local:OptionValue, new:OptionValue, error:*const u8) -> (), {

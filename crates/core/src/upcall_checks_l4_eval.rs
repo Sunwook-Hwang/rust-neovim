@@ -57,17 +57,13 @@ macro_rules! crt {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_runtime::upcall_exports::$n;
     };
 }
-crt!(reovim_upcall_l4e_estack_pop, ());
 crt!(reovim_upcall_l4e_estack_push, (N, *mut u8, N) -> V);
-crt!(reovim_upcall_l4e_source_runtime_vim_lua, (*mut u8, N) -> N);
-crt!(reovim_upcall_l4e_estack_sfile, (N) -> *mut u8);
 crt!(reovim_upcall_l4e_expand_runtime_cmd, (*mut u8, *mut N, *mut *mut *mut u8) -> N);
 crt!(reovim_upcall_l4e_expand_packadd_dir, (*mut u8, *mut N, *mut *mut *mut u8) -> N);
 crt!(reovim_upcall_l4e_expand_rt_dir, (*mut u8, N, *mut N, *mut *mut *mut u8, *mut *mut u8) -> N);
 crt!(reovim_upcall_l4e_set_ctx_runtime_cmd, (V, U));
 crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
 crt!(reovim_upcall_l4e_do_in_runtimepath, (*mut u8, N, RtpCb, V) -> N);
-crt!(reovim_upcall_l4e_do_source, (*mut u8, B, N, *mut N) -> N);
 crt!(reovim_upcall_l4e_runtime_init, ());
 crt!(reovim_upcall_l4e_estack_init, ());
 crt!(reovim_upcall_l4e_load_plugins, ());

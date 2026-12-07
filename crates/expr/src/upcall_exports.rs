@@ -33,7 +33,6 @@ macro_rules! e {
 }
 
 e!(reovim_upcall_l4e_x_isfilec_or_wc, (c: N) -> B, et::reovim_vim_isfilec_or_wc(c));
-e!(reovim_upcall_l4e_x_strcase_save, (s: U, upper: B) -> *mut u8, et::reovim_strcase_save(s, upper));
 e!(reovim_upcall_l4e_x_getdigits_int, (cursor: *mut *mut u8, strict: B, default: N) -> N, et::reovim_getdigits_int(cursor, strict, default));
 e!(reovim_upcall_l4e_x_tv_check_for_string_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_string_arg(args, idx));
 e!(reovim_upcall_l4e_x_tv_check_for_number_arg, (args: *const Tv, idx: N) -> N, ex::reovim_tv_check_for_number_arg(args, idx));

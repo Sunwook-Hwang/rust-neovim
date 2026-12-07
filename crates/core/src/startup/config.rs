@@ -6,7 +6,7 @@ use crate::{
     allocation::{xfree, xmalloc},
     environment::stdpaths::{get_appname, stdpaths_user_conf_subpath},
     filesystem::os_path_exists,
-    upcalls_l4_eval::reovim_upcall_l4e_do_source as do_source,
+    upcalls_runtime::reovim_upcall_rt_do_source as do_source,
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};

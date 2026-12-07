@@ -54,7 +54,6 @@ pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bufref_valid as bufr
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_modelines;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regcomp as vim_regcomp;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regfree as vim_regfree;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop as estack_pop;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as should_abort;
 pub(super) use crate::upcalls_l4_eval::{
@@ -69,6 +68,7 @@ pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as 
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_handle as find_buffer_by_handle;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_object_to_vim as object_to_vim;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
+pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_pop as estack_pop;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::check_lnums_nested;
