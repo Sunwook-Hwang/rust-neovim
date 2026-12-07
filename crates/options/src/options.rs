@@ -2140,7 +2140,7 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
         let height = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::VIEW_HEIGHT) as i64;
         if (*value <= 0 || (*value > height && height > 0)) && reovim_base::editor_globals::full_screen() {
             if *value != 0 { result = crate::options::host::scroll_error(); }
-            *value = crate::value::window::control::default_scroll(*crate::value::window::host::current_win());
+            *value = crate::value::window::control::curwin_default_scroll();
         }
     }
     result

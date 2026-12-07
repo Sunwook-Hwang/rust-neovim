@@ -86,9 +86,16 @@ pub extern "C" fn reovim_prevwin_curwin() -> *mut c_void {
             .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
     }
 }
-control!(reovim_win_default_scroll,(window:*mut c_void)->i64,{default_scroll(window)});
-pub unsafe fn default_scroll(window: *mut c_void) -> i64 {
-    unsafe { i64::from((load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) / 2).max(1)) }
+control!(reovim_win_default_scroll,(window:*mut c_void)->i64,{reovim_base::typed_refs::LiveWindow::from_raw(window).map_or(1, default_scroll_live)});
+
+/// Pure Safe Rust default `'scroll'` calculation (`max(view_height / 2, 1)`).
+pub fn default_scroll_live(window: reovim_base::typed_refs::LiveWindow<'_>) -> i64 {
+    i64::from((window.view_height() / 2).max(1))
+}
+
+/// Pure Safe Rust default `'scroll'` for the current window.
+pub fn curwin_default_scroll() -> i64 {
+    super::host::curwin_live().map_or(1, default_scroll_live)
 }
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16)});
 control!(reovim_win_locked,(window:*mut c_void)->i32,{i32::from(load::<bool>(window,crate::value::window::WIN_LOCKED))});

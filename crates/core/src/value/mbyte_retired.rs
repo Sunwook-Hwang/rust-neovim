@@ -501,8 +501,7 @@ pub mod mbyte_hf {
         reovim_mbyte_errno as get_errno, reovim_mbyte_locale as locale_setting,
         reovim_mbyte_redraw as redraw, reovim_mbyte_show as show,
         reovim_mbyte_wide_lower as wide_lower, reovim_mbyte_wide_upper as wide_upper,
-        reovim_mbyte_width_error as width_error, schar_from_buf as store,
-        utf_char2cells as char_cells,
+        reovim_mbyte_width_error as width_error, utf_char2cells as char_cells,
     };
     pub use crate::environment::access::reovim_os_getenv_noalloc as getenv;
     pub use crate::ffi::libc_ext::{
