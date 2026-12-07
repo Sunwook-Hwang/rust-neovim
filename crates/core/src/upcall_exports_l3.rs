@@ -114,7 +114,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32 {
 #[unsafe(export_name = "reovim_upcall_l3_mb_isupper")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_isupper(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static live host table.
-    unsafe { crate::value::mbyte::reovim_mb_isupper(c) }
+    crate::value::mbyte::reovim_mb_isupper(c)
 }
 
 /// # Safety
@@ -122,7 +122,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_isupper(c: i32) -> bool {
 #[unsafe(export_name = "reovim_upcall_l3_mb_islower")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_islower(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static live host table.
-    unsafe { crate::value::mbyte::reovim_mb_islower(c) }
+    crate::value::mbyte::reovim_mb_islower(c)
 }
 
 /// # Safety
@@ -130,7 +130,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_islower(c: i32) -> bool {
 #[unsafe(export_name = "reovim_upcall_l3_mb_toupper")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_toupper(c: i32) -> i32 {
     // SAFETY: `reovim_mbyte_host` is a static live host table.
-    unsafe { crate::value::mbyte::reovim_mb_toupper(c) }
+    crate::value::mbyte::reovim_mb_toupper(c)
 }
 
 /// # Safety
@@ -919,7 +919,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_iemsg(msg: *const u8) {
 #[unsafe(export_name = "reovim_upcall_l3_regex_mb_tolower")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32 {
     // SAFETY: pure codepoint lowercase conversion.
-    unsafe { crate::value::mbyte::reovim_mb_tolower(c) }
+    crate::value::mbyte::reovim_mb_tolower(c)
 }
 
 /// # Safety

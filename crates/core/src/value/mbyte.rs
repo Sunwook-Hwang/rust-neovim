@@ -285,8 +285,8 @@ unsafe fn enc_locale() -> *mut u8 {
         enc_canonize(buf.as_mut_ptr())
     }
 }
-unsafe fn mb_toupper(c: i32) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn mb_toupper(c: i32) -> i32 {
+    // SAFETY: Reads `cmp_flags` global and calls stateless libc/utf8proc case conversion on `i32`.
     unsafe {
         let cmp_flags = *crate::startup::globals_retired::cmp_flags
             .get()
@@ -304,8 +304,8 @@ unsafe fn mb_toupper(c: i32) -> i32 {
         }
     }
 }
-unsafe fn mb_tolower(c: i32) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn mb_tolower(c: i32) -> i32 {
+    // SAFETY: Reads `cmp_flags` global and calls stateless libc/utf8proc case conversion on `i32`.
     unsafe {
         let cmp_flags = *crate::startup::globals_retired::cmp_flags
             .get()
@@ -502,8 +502,14 @@ export!(reovim_enc_alias_search, enc_alias_search, (name: *const u8) -> i32);
 export!(reovim_enc_canon_props, enc_canon_props, (name: *const u8) -> i32);
 export!(reovim_enc_canonize, enc_canonize, (name: *mut u8) -> *mut u8);
 export!(reovim_enc_locale, enc_locale, () -> *mut u8);
-export!(reovim_mb_toupper, mb_toupper, (c: i32) -> i32);
-export!(reovim_mb_tolower, mb_tolower, (c: i32) -> i32);
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_toupper(c: i32) -> i32 {
+    mb_toupper(c)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_tolower(c: i32) -> i32 {
+    mb_tolower(c)
+}
 export!(reovim_schar_from_buf_first, schar_from_buf_first, (buf: *const u8, len: usize, first: bool) -> u32);
 export!(reovim_intable, intable, (table: *const Interval, len: usize, c: i32) -> bool);
 export!(reovim_utf_head_off, utf_head_off, (base: *const u8, p: *const u8) -> i32);
@@ -1055,21 +1061,27 @@ unsafe fn previous_pointer(base: *mut u8, text: *mut u8) -> *mut u8 {
     }
 }
 export!(reovim_mb_prevptr,previous_pointer,(base:*mut u8,text:*mut u8)->*mut u8);
-unsafe fn lowercase(character: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { mb_toupper(character) != character }
+fn lowercase(character: i32) -> bool {
+    mb_toupper(character) != character
 }
-unsafe fn uppercase(character: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { mb_tolower(character) != character }
+fn uppercase(character: i32) -> bool {
+    mb_tolower(character) != character
 }
-unsafe fn alphabetic(character: i32) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { lowercase(character) || uppercase(character) }
+fn alphabetic(character: i32) -> bool {
+    lowercase(character) || uppercase(character)
 }
-export!(reovim_mb_islower,lowercase,(character:i32)->bool);
-export!(reovim_mb_isupper,uppercase,(character:i32)->bool);
-export!(reovim_mb_isalpha,alphabetic,(character:i32)->bool);
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_islower(character: i32) -> bool {
+    lowercase(character)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_isupper(character: i32) -> bool {
+    uppercase(character)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_isalpha(character: i32) -> bool {
+    alphabetic(character)
+}
 pub type WideToBytes = unsafe extern "C" fn(*const u16, i32, *mut u8, i32) -> i32;
 pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i32;
 pub type ConversionError = unsafe extern "C" fn() -> i32;

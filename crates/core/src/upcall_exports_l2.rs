@@ -476,7 +476,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_option_var(which: i32) -> 
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_isalpha")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
-    unsafe { crate::value::mbyte::reovim_mb_isalpha(c) }
+    crate::value::mbyte::reovim_mb_isalpha(c)
 }
 
 /// Case-insensitive string compare for `reovim-storage::paths::compare`.
