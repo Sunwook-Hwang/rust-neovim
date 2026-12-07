@@ -17,24 +17,35 @@ mod windows;
 
 pub(crate) use crate::event::lifecycle::leave::getout;
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{CStr, c_char, c_int};
 use core::slice;
 
-use crate::ffi::libc_ext::atoi;
+fn parse_number_arg(bytes: &[u8], index: &mut usize, default: c_int) -> c_int {
+    let start = *index;
+    if !bytes.get(start).is_some_and(u8::is_ascii_digit) {
+        return default;
+    }
+    let mut end = start;
+    let mut val: i64 = 0;
+    while let Some(&b) = bytes.get(end) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        val = val.saturating_mul(10).saturating_add(i64::from(b - b'0'));
+        end += 1;
+    }
+    *index = end;
+    val.clamp(i64::from(c_int::MIN), i64::from(c_int::MAX)) as c_int
+}
 
-// Preserve the C runtime's behavior for numbers outside the range of an int.
 unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {
+    // SAFETY: Caller passes a valid NUL-terminated C string and writable `index`.
     unsafe {
-        let mut digit = text.offset(*index as isize);
-        if !(*digit as u8).is_ascii_digit() {
-            return default;
-        }
-        let number = atoi(digit.cast());
-        while (*digit as u8).is_ascii_digit() {
-            *index += 1;
-            digit = digit.add(1);
-        }
-        number
+        let bytes = CStr::from_ptr(text).to_bytes();
+        let mut idx = (*index).max(0) as usize;
+        let value = parse_number_arg(bytes, &mut idx, default);
+        *index = idx as c_int;
+        value
     }
 }
 
@@ -129,12 +140,13 @@ mod tests {
 
     #[test]
     fn window_counts_leave_the_next_option_letter_unconsumed() {
-        for (arg, value, end) in [(c"-o123R", 123, 5), (c"-oR", -1, 2), (c"-o", -1, 2)] {
+        for (arg, value, end) in [
+            (b"-o123R".as_slice(), 123, 5),
+            (b"-oR", -1, 2),
+            (b"-o", -1, 2),
+        ] {
             let mut index = 2;
-            assert_eq!(
-                unsafe { get_number_arg(arg.as_ptr(), &mut index, -1) },
-                value
-            );
+            assert_eq!(parse_number_arg(arg, &mut index, -1), value);
             assert_eq!(index, end);
         }
     }

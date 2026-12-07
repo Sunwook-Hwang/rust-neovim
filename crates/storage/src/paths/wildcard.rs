@@ -24,8 +24,12 @@ fn is_backtick_quoted(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0] == b'`' && bytes[bytes.len() - 1] == b'`'
 }
 
-/// Replaces every occurrence of `opposite` with `normal` in `bytes`.
-fn replace_slashes_in_place(bytes: &mut [u8], normal: u8, opposite: u8) {
+/// Replaces every occurrence of `opposite` with `normal` in `bytes` unless `has_url` is set or
+/// `bytes` is a backtick-quoted command of length > 2.
+pub fn adjust_slashes_bytes(bytes: &mut [u8], normal: u8, opposite: u8, has_url: bool) {
+    if has_url || (bytes.len() > 2 && is_backtick_quoted(bytes)) {
+        return;
+    }
     for b in bytes {
         if *b == opposite {
             *b = normal;
@@ -47,11 +51,9 @@ pub unsafe extern "C" fn reovim_path_adjust_slashes(
     // SAFETY: Caller passes a valid writable NUL-terminated path string.
     unsafe {
         let len = length(path);
+        let has_url = with_url(path) != 0;
         let bytes = slice::from_raw_parts_mut(path, len);
-        if with_url(path) != 0 || (len > 2 && is_backtick_quoted(bytes)) {
-            return;
-        }
-        replace_slashes_in_place(bytes, normal as u8, opposite as u8);
+        adjust_slashes_bytes(bytes, normal as u8, opposite as u8, has_url);
     }
 }
 
@@ -190,20 +192,16 @@ mod tests {
 
     #[test]
     fn slash_adjust_respects_quoted_commands_and_urls() {
-        for (input, expected) in [
-            ("a/b\\c", "a\\b\\c"),
-            ("file:/dir/a", "file:/dir/a"),
-            ("`a/b`", "`a/b`"),
-            ("`a/b", "`a\\b"),
-            ("a/́/b", "a\\́\\b"),
+        for (input, has_url, expected) in [
+            ("a/b\\c", false, "a\\b\\c"),
+            ("file:/dir/a", true, "file:/dir/a"),
+            ("`a/b`", false, "`a/b`"),
+            ("`a/b", false, "`a\\b"),
+            ("a/́/b", false, "a\\́\\b"),
         ] {
             let mut buf = input.as_bytes().to_vec();
-            buf.push(0);
-            // SAFETY: `buf` is a valid NUL-terminated mutable buffer.
-            unsafe {
-                reovim_path_adjust_slashes(buf.as_mut_ptr(), b'\\' as c_char, b'/' as c_char);
-            }
-            assert_eq!(&buf[..buf.len() - 1], expected.as_bytes());
+            adjust_slashes_bytes(&mut buf, b'\\', b'/', has_url);
+            assert_eq!(buf, expected.as_bytes());
         }
     }
 }
