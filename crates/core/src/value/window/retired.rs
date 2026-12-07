@@ -131,22 +131,22 @@ pub(super) unsafe extern "C" fn reovim_window_frame_trace(
 pub extern "C" fn reovim_window_frame_lock() -> *mut i32 {
     frame_locked.get()
 }
-pub unsafe extern "C" fn reovim_window_split_lock() -> *mut i32 {
+pub extern "C" fn reovim_window_split_lock() -> *mut i32 {
     split_disallowed.get()
 }
-pub unsafe extern "C" fn reovim_window_close_lock() -> *mut i32 {
+pub extern "C" fn reovim_window_close_lock() -> *mut i32 {
     close_disallowed.get()
 }
-pub unsafe extern "C" fn reovim_window_min_ch() -> *mut i64 {
+pub extern "C" fn reovim_window_min_ch() -> *mut i64 {
     min_set_ch.get()
 }
-pub unsafe extern "C" fn reovim_window_command_frame() -> *mut bool {
+pub extern "C" fn reovim_window_command_frame() -> *mut bool {
     command_frame_height.get()
 }
 pub extern "C" fn reovim_window_last_win_id() -> *mut i32 {
     last_win_id.get()
 }
-pub unsafe extern "C" fn reovim_window_initial_snapshot() -> *mut bool {
+pub extern "C" fn reovim_window_initial_snapshot() -> *mut bool {
     did_initial_scroll_size_snapshot.get()
 }
 pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {

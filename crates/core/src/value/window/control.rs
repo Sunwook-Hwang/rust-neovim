@@ -103,8 +103,14 @@ pub fn valid_window(window: *mut c_void) -> bool {
     };
     super::host::windows_iter().any(|w| w == target)
 }
-control!(reovim_window_layout_lock,()->(),{*retired::reovim_window_split_lock()+=1;*retired::reovim_window_close_lock()+=1;});
-control!(reovim_window_layout_unlock,()->(),{*retired::reovim_window_split_lock()-=1;*retired::reovim_window_close_lock()-=1;});
+pub fn reovim_window_layout_lock() {
+    super::host::split_lock_inc(1);
+    super::host::close_lock_inc(1);
+}
+pub fn reovim_window_layout_unlock() {
+    super::host::split_lock_inc(-1);
+    super::host::close_lock_inc(-1);
+}
 pub unsafe extern "C" fn log_frame(frame: *mut c_void) {
     unsafe {
         // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host

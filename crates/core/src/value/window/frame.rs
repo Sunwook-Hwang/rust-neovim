@@ -3086,17 +3086,14 @@ unsafe fn win_new_screensize() {
     }
 }
 export!(reovim_win_new_screensize,win_new_screensize,()->());
-unsafe fn may_make_initial_scroll_size_snapshot() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let initialized = retired::reovim_window_initial_snapshot();
-        if !*initialized {
-            *initialized = true;
-            snapshot_windows_scroll_size();
-        }
+fn may_make_initial_scroll_size_snapshot() {
+    if super::host::take_initial_snapshot() {
+        snapshot_windows_scroll_size();
     }
 }
-export!(reovim_may_make_initial_scroll_size_snapshot,may_make_initial_scroll_size_snapshot,()->());
+pub fn reovim_may_make_initial_scroll_size_snapshot() {
+    may_make_initial_scroll_size_snapshot();
+}
 unsafe fn win_ui_flush(validate: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -4002,17 +3999,16 @@ unsafe fn win_unclose_buffer(window: *mut c_void, reference: *mut BufferRef, dec
     }
 }
 export!(reovim_win_unclose_buffer,win_unclose_buffer,(window:*mut c_void,reference:*mut BufferRef,decremented:bool)->());
-unsafe fn trigger_winnewpre() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        *retired::reovim_window_split_lock() += 1;
-        *retired::reovim_window_close_lock() += 1;
-        super::host::autocmd_null(super::EVENT_WINNEWPRE);
-        *retired::reovim_window_split_lock() -= 1;
-        *retired::reovim_window_close_lock() -= 1;
-    }
+fn trigger_winnewpre() {
+    super::host::split_lock_inc(1);
+    super::host::close_lock_inc(1);
+    super::host::autocmd_null(super::EVENT_WINNEWPRE);
+    super::host::split_lock_inc(-1);
+    super::host::close_lock_inc(-1);
 }
-export!(reovim_trigger_winnewpre,trigger_winnewpre,()->());
+pub fn reovim_trigger_winnewpre() {
+    trigger_winnewpre();
+}
 unsafe fn do_autocmd_winclosed(window: *mut c_void) {
     static RECURSIVE: SyncCell<bool> = SyncCell::new(false);
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.

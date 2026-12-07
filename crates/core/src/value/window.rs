@@ -2525,6 +2525,12 @@ pub mod host {
     }
 
     #[inline]
+    fn write_global<T: Copy>(slot: *mut T, value: T) {
+        // SAFETY: Editor scalar globals are always initialized and writable on the main thread.
+        unsafe { *slot = value }
+    }
+
+    #[inline]
     pub fn curwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         live_global(current_win())
     }
@@ -2673,6 +2679,29 @@ pub mod host {
     #[inline]
     pub fn last_win_id_val() -> i32 {
         read_global(super::retired::reovim_window_last_win_id())
+    }
+
+    #[inline]
+    pub fn split_lock_inc(delta: i32) {
+        let slot = super::retired::reovim_window_split_lock();
+        write_global(slot, read_global(slot) + delta);
+    }
+
+    #[inline]
+    pub fn close_lock_inc(delta: i32) {
+        let slot = super::retired::reovim_window_close_lock();
+        write_global(slot, read_global(slot) + delta);
+    }
+
+    #[inline]
+    pub fn take_initial_snapshot() -> bool {
+        let slot = super::retired::reovim_window_initial_snapshot();
+        if read_global(slot) {
+            false
+        } else {
+            write_global(slot, true);
+            true
+        }
     }
 
     #[inline]
