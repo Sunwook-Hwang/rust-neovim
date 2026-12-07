@@ -37,7 +37,7 @@ use reovim_base::typed_refs::{BufferRef, WindowRef};
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
 use crate::ffi::libc_ext::{isalnum, setlocale, strcmp, towlower, towupper};
-use crate::grapheme::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful};
+use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::retired::msg::emsg;
 use crate::message::retired::msg::msg;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
@@ -448,19 +448,19 @@ pub extern "C" fn reovim_mbyte_errno() -> i32 {
     reovim_storage::filesystem_buffered::current_errno()
 }
 
-pub unsafe extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {
+pub extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {
     // SAFETY: `isalnum` takes a character code with no memory preconditions.
     unsafe { isalnum(c) != 0 }
 }
 
-pub unsafe extern "C" fn reovim_mbyte_redraw() {
+pub extern "C" fn reovim_mbyte_redraw() {
     // SAFETY: Schedules full redraw on the main thread.
     unsafe {
         redraw_all_later(UPD_NOT_VALID);
     }
 }
 
-pub unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
+pub extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
     let mut buf = [0u8; 96];
     let Some(err) = format_width_error(kind, value, &mut buf) else {
         return;
@@ -628,7 +628,7 @@ pub unsafe extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
 
-pub unsafe extern "C" fn utf_char2cells(c: i32) -> i32 {
+pub extern "C" fn utf_char2cells(c: i32) -> i32 {
     if c < 0x80 {
         return 1;
     }
@@ -713,9 +713,8 @@ pub unsafe extern "C" fn mb_ptr2char_adv(pp: *mut *const u8) -> i32 {
 
 pub use crate::text_unicode::reovim_text_char_adv as mb_cptr2char_adv;
 
-pub unsafe extern "C" fn utf_iscomposing_first(c: i32) -> bool {
-    // SAFETY: Queries grapheme-break composing predicate with static callback.
-    unsafe { grapheme::reovim_utf_iscomposing_first(c, utf8proc_grapheme_break) }
+pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
+    grapheme::utf_iscomposing_first(c)
 }
 
 #[cfg(not(test))]
