@@ -761,24 +761,20 @@ pub mod host_fns {
 
     // --- Autocmds ---
     #[inline]
-    pub(crate) unsafe fn autocmd(event: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    fn apply_autocmd_buf(event: i32, buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
+        let buf_ptr = buf.map_or(ptr::null_mut(), |b| b.as_ptr());
+        // SAFETY: `buf_ptr` is null or a live `buf_T` on the editor main thread.
         unsafe {
-            crate::autocmd::apply_autocmds(
-                event,
-                ptr::null(),
-                ptr::null(),
-                false,
-                *super::host::current_buf(),
-            );
+            crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, buf_ptr);
         }
     }
     #[inline]
-    pub(crate) unsafe fn autocmd_null(event: i32) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, ptr::null_mut());
-        }
+    pub(crate) fn autocmd(event: i32) {
+        apply_autocmd_buf(event, super::host::curbuf_live());
+    }
+    #[inline]
+    pub(crate) fn autocmd_null(event: i32) {
+        apply_autocmd_buf(event, None);
     }
     #[inline]
     pub(crate) unsafe fn autocmd_named(event: i32, name: *const u8, b: *mut c_void) {

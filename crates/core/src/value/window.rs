@@ -1526,51 +1526,64 @@ pub fn reovim_win_find_tabpage(target: *mut c_void) -> *mut c_void {
     win_find_tabpage(target)
 }
 unsafe fn frame_append(after: *mut c_void, fr: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveFrame, LiveFrameMut};
+    // SAFETY: Caller guarantees `after` and `fr` are live `frame_T` on the main thread.
     unsafe {
-        let next = load::<*mut c_void>(after, crate::value::window::FRAME_NEXT);
-        *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = next;
-        *field::<*mut c_void>(after, crate::value::window::FRAME_NEXT) = fr;
-        if !next.is_null() {
-            *field::<*mut c_void>(next, FRAME_PREV) = fr
+        let (Some(mut after_mut), Some(mut fr_mut)) =
+            (LiveFrameMut::from_raw(after), LiveFrameMut::from_raw(fr))
+        else {
+            return;
+        };
+        let next_ref = after_mut.as_ref().next().map(LiveFrame::raw);
+        let fr_ref = fr_mut.raw();
+        fr_mut.set_next(next_ref);
+        after_mut.set_next(Some(fr_ref));
+        if let Some(mut next_mut) = next_ref.map(|r| r.as_live_mut()) {
+            next_mut.set_prev(Some(fr_ref));
         }
-        *field::<*mut c_void>(fr, FRAME_PREV) = after
+        fr_mut.set_prev(Some(after_mut.raw()));
     }
 }
 export!(reovim_frame_append,frame_append,(after:*mut c_void,fr:*mut c_void)->());
 unsafe fn frame_insert(before: *mut c_void, fr: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveFrame, LiveFrameMut};
+    // SAFETY: Caller guarantees `before` and `fr` are live `frame_T` on the main thread.
     unsafe {
-        let prev = load::<*mut c_void>(before, FRAME_PREV);
-        *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = before;
-        *field::<*mut c_void>(fr, FRAME_PREV) = prev;
-        *field::<*mut c_void>(before, FRAME_PREV) = fr;
-        if !prev.is_null() {
-            *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = fr
-        } else {
-            *field::<*mut c_void>(
-                load(fr, crate::value::window::FRAME_PARENT),
-                crate::value::window::FRAME_CHILD,
-            ) = fr
+        let (Some(mut before_mut), Some(mut fr_mut)) =
+            (LiveFrameMut::from_raw(before), LiveFrameMut::from_raw(fr))
+        else {
+            return;
+        };
+        let prev_ref = before_mut.as_ref().prev().map(LiveFrame::raw);
+        let fr_ref = fr_mut.raw();
+        fr_mut.set_next(Some(before_mut.raw()));
+        fr_mut.set_prev(prev_ref);
+        before_mut.set_prev(Some(fr_ref));
+        if let Some(mut prev_mut) = prev_ref.map(|r| r.as_live_mut()) {
+            prev_mut.set_next(Some(fr_ref));
+        } else if let Some(mut parent_mut) = fr_mut.as_ref().parent().map(|p| p.raw().as_live_mut())
+        {
+            parent_mut.set_child(Some(fr_ref));
         }
     }
 }
 export!(reovim_frame_insert,frame_insert,(before:*mut c_void,fr:*mut c_void)->());
 unsafe fn frame_remove(fr: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::LiveFrame;
+    // SAFETY: Caller guarantees `fr` is a live `frame_T` on the main thread.
     unsafe {
-        let prev = load::<*mut c_void>(fr, FRAME_PREV);
-        let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
-        if !prev.is_null() {
-            *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = next
-        } else {
-            *field::<*mut c_void>(
-                load(fr, crate::value::window::FRAME_PARENT),
-                crate::value::window::FRAME_CHILD,
-            ) = next
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return;
+        };
+        let prev_ref = live_fr.prev().map(LiveFrame::raw);
+        let next_ref = live_fr.next().map(LiveFrame::raw);
+        if let Some(mut prev_mut) = prev_ref.map(|r| r.as_live_mut()) {
+            prev_mut.set_next(next_ref);
+        } else if let Some(mut parent_mut) = live_fr.parent().map(|p| p.raw().as_live_mut()) {
+            parent_mut.set_child(next_ref);
         }
-        if !next.is_null() {
-            *field::<*mut c_void>(next, FRAME_PREV) = prev
+        if let Some(mut next_mut) = next_ref.map(|r| r.as_live_mut()) {
+            next_mut.set_prev(prev_ref);
         }
     }
 }
