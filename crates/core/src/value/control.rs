@@ -1,11 +1,9 @@
 //! Recursive value locks share Native depth state across reentrant diagnostics.
 use super::expr_types::Partial;
 use super::*;
-unsafe fn change_lock(value: *mut i32, lock: bool) {
-    unsafe {
-        if *value != 2 {
-            *value = i32::from(lock);
-        }
+fn change_lock(value: &mut i32, lock: bool) {
+    if *value != 2 {
+        *value = i32::from(lock);
     }
 }
 pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, check_refs: bool) {
@@ -22,18 +20,18 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
             return;
         }
         *crate::value::typval_retired::ctrl_hf::depth() += 1;
-        change_lock(ptr::addr_of_mut!((*value).lock), lock);
+        change_lock(&mut (*value).lock, lock);
         match (*value).kind {
             BLOB => {
                 let blob = (*value).data.blob;
                 if !blob.is_null() && !(check_refs && (*blob).refs > 1) {
-                    change_lock(ptr::addr_of_mut!((*blob).lock), lock);
+                    change_lock(&mut (*blob).lock, lock);
                 }
             }
             LIST => {
                 let list = (*value).data.list;
                 if !list.is_null() && !(check_refs && (*list).refs > 1) {
-                    change_lock(ptr::addr_of_mut!((*list).lock), lock);
+                    change_lock(&mut (*list).lock, lock);
                     if !(0..=1).contains(&deep) {
                         let mut item = (*list).first;
                         while !item.is_null() {
@@ -51,7 +49,7 @@ pub unsafe extern "C" fn item_lock(value: *mut Value, deep: i32, lock: bool, che
             DICT => {
                 let dict = (*value).data.dict;
                 if !dict.is_null() && !(check_refs && (*dict).refs > 1) {
-                    change_lock(ptr::addr_of_mut!((*dict).lock), lock);
+                    change_lock(&mut (*dict).lock, lock);
                     if !(0..=1).contains(&deep) {
                         let table = ptr::addr_of_mut!((*dict).table);
                         let mut remaining = (*table).used;
@@ -199,18 +197,11 @@ pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *cons
 #[cfg(unix)]
 pub use crate::ffi::libc_ext::readlink;
 pub use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
-unsafe fn stable_result(
-    a: *const SortItem,
-    b: *const SortItem,
-    result: i32,
-    keep_zero: bool,
-) -> i32 {
-    unsafe {
-        if result == 0 && !keep_zero {
-            if (*a).index > (*b).index { 1 } else { -1 }
-        } else {
-            result
-        }
+fn stable_result(a: &SortItem, b: &SortItem, result: i32, keep_zero: bool) -> i32 {
+    if result == 0 && !keep_zero {
+        if a.index > b.index { 1 } else { -1 }
+    } else {
+        result
     }
 }
 pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
@@ -304,7 +295,7 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             crate::allocation::xfree(owned_a.cast());
             crate::allocation::xfree(owned_b.cast());
         }
-        stable_result(a, b, result, keep_zero)
+        stable_result(&*a, &*b, result, keep_zero)
     }
 }
 pub unsafe extern "C" fn item_compare_function(
@@ -368,7 +359,7 @@ pub unsafe extern "C" fn item_compare_function(
             result = crate::value::typval_retired::ctrl_hf::compare_fail();
         }
         crate::value::typval_retired::entry_tv_clear(&mut value);
-        stable_result(a, b, result, keep_zero)
+        stable_result(&*a, &*b, result, keep_zero)
     }
 }
 /// # Safety
