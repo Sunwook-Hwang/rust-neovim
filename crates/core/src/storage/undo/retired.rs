@@ -665,17 +665,6 @@ mod l2_upcall_exports {
         }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_update_unload")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_update_unload(
-        buf: *mut c_void,
-        reload: bool,
-    ) {
-        // SAFETY: Caller passes valid buffer pointer.
-        unsafe {
-            crate::storage::updates::reovim_update_unload(buf, reload);
-        }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_concat_fnames")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_concat_fnames(
         f1: *const u8,

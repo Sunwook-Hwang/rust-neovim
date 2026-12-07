@@ -191,7 +191,6 @@ pub fn dump_set_option_copy_stats() {
 }
 pub use reovim_base::text::copy_option_part_cstr as reovim_copy_option_part;
 pub use up::reovim_upcall_opt_free_option as free_option;
-pub use up::reovim_upcall_opt_magic_isset as magic_isset;
 pub use up::reovim_upcall_opt_option_variable as option_variable;
 pub use up::reovim_upcall_opt_reovim_ExpandOldSetting as reovim_ExpandOldSetting;
 pub use up::reovim_upcall_opt_reovim_ExpandSettingSubtract as reovim_ExpandSettingSubtract;
@@ -218,6 +217,7 @@ pub use up::reovim_upcall_opt_reovim_get_option_value_for as reovim_get_option_v
 pub use up::reovim_upcall_opt_reovim_get_scrolloff_value as reovim_get_scrolloff_value;
 pub use up::reovim_upcall_opt_reovim_get_showbreak_value as reovim_get_showbreak_value;
 pub use up::reovim_upcall_opt_reovim_get_tty_option as reovim_get_tty_option;
+pub use up::reovim_upcall_opt_reovim_magic_isset as magic_isset;
 pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     name: OptionString,
     flags: i32,
@@ -297,18 +297,13 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
     pub use up::reovim_upcall_opt_or_c_free_all_options as c_free_all_options;
     pub use up::reovim_upcall_opt_or_c_get_equalprg as c_get_equalprg;
-    pub use up::reovim_upcall_opt_or_c_get_fileformat as c_get_fileformat;
-    pub use up::reovim_upcall_opt_or_c_get_findfunc as c_get_findfunc;
     pub use up::reovim_upcall_opt_or_c_get_flp_value as c_get_flp_value;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
     pub use up::reovim_upcall_opt_or_c_get_option_sctx as c_get_option_sctx;
-    pub use up::reovim_upcall_opt_or_c_get_scrolloff_value as c_get_scrolloff_value;
-    pub use up::reovim_upcall_opt_or_c_get_showbreak_value as c_get_showbreak_value;
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
     pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;
     pub use up::reovim_upcall_opt_or_c_option_has_type as c_option_has_type;
     pub use up::reovim_upcall_opt_or_c_option_set_callback_func as c_option_set_callback_func;
-    pub use up::reovim_upcall_opt_or_c_optval_free as c_optval_free;
     pub use up::reovim_upcall_opt_or_c_reset_modifiable as c_reset_modifiable;
     pub use up::reovim_upcall_opt_or_c_set_helplang_default as c_set_helplang_default;
     pub use up::reovim_upcall_opt_or_c_set_init_1 as c_set_init_1;
@@ -317,11 +312,16 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_option_direct as c_set_option_direct;
     pub use up::reovim_upcall_opt_or_c_set_option_value as c_set_option_value;
     pub use up::reovim_upcall_opt_or_c_set_option_value_give_err as c_set_option_value_give_err;
-    pub use up::reovim_upcall_opt_or_c_shortmess as c_shortmess;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
+    pub use up::reovim_upcall_opt_reovim_get_fileformat as c_get_fileformat;
+    pub use up::reovim_upcall_opt_reovim_get_findfunc as c_get_findfunc;
     pub use up::reovim_upcall_opt_reovim_get_option_value as c_get_option_value;
+    pub use up::reovim_upcall_opt_reovim_get_scrolloff_value as c_get_scrolloff_value;
+    pub use up::reovim_upcall_opt_reovim_get_showbreak_value as c_get_showbreak_value;
+    pub use up::reovim_upcall_opt_reovim_optval_free as c_optval_free;
     pub use up::reovim_upcall_opt_reovim_set_fileformat as c_set_fileformat;
     pub use up::reovim_upcall_opt_reovim_set_options_bin as c_set_options_bin;
+    pub use up::reovim_upcall_opt_reovim_shortmess as c_shortmess;
 }
 
 pub mod retired {

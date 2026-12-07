@@ -101,7 +101,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub fn reovim_upcall_l2_ml_open_buffer() -> i32;
-    pub fn reovim_upcall_opt_or_c_get_fileformat(buf: *const c_void) -> i32;
+    pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub fn reovim_upcall_l2_fileio_p_enc() -> *mut u8;
@@ -219,7 +219,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
-    pub fn reovim_upcall_l2_undo_update_unload(buf: *mut c_void, reload: bool);
+    pub fn reovim_upcall_l2s_update_unload(buf: *mut c_void, reload: bool);
     pub fn reovim_upcall_l4d_em_splice_cols(
         buf: *mut c_void,
         start_row: i32,
