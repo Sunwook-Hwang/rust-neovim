@@ -95,12 +95,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fold_init(w: *mut c_void);
     pub fn reovim_upcall_l2_fold_clear(w: *mut c_void);
     pub fn reovim_upcall_l2_fold_clone(source: *mut GArray, target: *mut GArray);
-    pub fn reovim_upcall_l2_has_folding(
-        w: *mut c_void,
-        line: i32,
-        first: *mut i32,
-        last: *mut i32,
-    ) -> bool;
 
     // --- highlight & highlight_group ---
     pub fn reovim_upcall_l2_hl_invalidate_blends();
@@ -144,6 +138,5 @@ mod link_test_stubs_split {
         reovim_upcall_l2_fold_clone(*mut GArray, *mut GArray);
         reovim_upcall_l2_fold_delete_tree(*mut c_void, *mut GArray);
         reovim_upcall_l2_fold_update_all(*mut c_void);
-        reovim_upcall_l2_has_folding(*mut c_void, i32, *mut i32, *mut i32) -> bool;
     }
 }

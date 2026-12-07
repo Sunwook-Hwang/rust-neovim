@@ -719,14 +719,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_buf(
 }
 
 /// # Safety
-/// Forwards `input::os::reovim_os_breakcheck` for `reovim-text::spell_suggest_walk`.
-#[unsafe(export_name = "reovim_upcall_l3_os_breakcheck")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_breakcheck() {
-    // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
-}
-
-/// # Safety
 /// Returns the live global `p_sps` pointer for `reovim-text::spell_suggest_drive`.
 #[unsafe(export_name = "reovim_upcall_l3_p_sps_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {

@@ -200,8 +200,8 @@ unsafe extern "C" fn reovim_file_search_wild_equal(
         while *a != 0 && *b != 0 {
             let (x, y) = (reovim_utf_ptr2char(a), reovim_utf_ptr2char(b));
             let equal = if *h.ignore_case != 0 {
-                crate::upcalls::reovim_upcall_l2_path_mb_tolower(x)
-                    == crate::upcalls::reovim_upcall_l2_path_mb_tolower(y)
+                crate::upcalls::reovim_upcall_l3_regex_mb_tolower(x)
+                    == crate::upcalls::reovim_upcall_l3_regex_mb_tolower(y)
             } else {
                 x == y
             };

@@ -8,11 +8,11 @@ use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP};
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_os_breakcheck as os_breakcheck,
     reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
     reovim_upcall_l3_profile_passed_limit as profile_passed_limit,
-    reovim_upcall_l3_profile_setlimit as profile_setlimit,
     reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l4e_profile_setlimit as profile_setlimit,
+    reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{ffi::CStr, mem, ptr};
 use reovim_base::SyncCell;

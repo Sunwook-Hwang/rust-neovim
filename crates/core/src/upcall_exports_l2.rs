@@ -72,14 +72,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_cloexec(fd: i32) {
 }
 
 /// # Safety
-/// Forwards `os_breakcheck` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_os_breakcheck")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_breakcheck() {
-    // SAFETY: forwards to `input::os::retired::os_breakcheck`.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
-}
-
-/// # Safety
 /// Forwards `os_char_avail` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_char_avail")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_char_avail() -> bool {
@@ -173,25 +165,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_lines_info(
         *count = (*lines).count;
         *flags = (*lines).flags;
     }
-}
-
-/// # Safety
-/// Forwards `memline::reovim_ml_get_length` for `reovim-storage::diff_engine`.
-#[unsafe(export_name = "reovim_upcall_l2_diff_ml_get_length")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_get_length(
-    buffer: *mut c_void,
-    lnum: i32,
-) -> i32 {
-    // SAFETY: forwards to `reovim_ml_get_length` with the active memline host.
-    unsafe { crate::storage::memline::reovim_ml_get_length(buffer, lnum) }
-}
-
-/// # Safety
-/// Caller must ensure the option table is initialized.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_default_fileformat")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_default_fileformat() -> i32 {
-    // SAFETY: option table is initialized.
-    unsafe { crate::options::reovim_default_fileformat() }
 }
 
 /// # Safety
@@ -666,13 +639,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool
     unsafe { crate::value::mbyte::reovim_mb_isalpha(c) }
 }
 
-/// Converts a codepoint to uppercase for `reovim-storage::paths::compare`.
-#[unsafe(export_name = "reovim_upcall_l2_path_mb_toupper")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_toupper(c: i32) -> i32 {
-    // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
-    unsafe { crate::value::mbyte::reovim_mb_toupper(c) }
-}
-
 /// Case-insensitive string compare for `reovim-storage::paths::compare`.
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_strcmp_ic")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
@@ -726,13 +692,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
         m.prog = prog.cast();
         crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(&mut m, line, 0, false)
     }
-}
-
-/// Converts a codepoint to lowercase for `reovim-storage::paths::file_search::state`.
-#[unsafe(export_name = "reovim_upcall_l2_path_mb_tolower")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_tolower(c: i32) -> i32 {
-    // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
-    unsafe { crate::value::mbyte::reovim_mb_tolower(c) }
 }
 
 /// Returns global `'cpoptions'` pointer for `reovim-storage::paths::file_search::init`.

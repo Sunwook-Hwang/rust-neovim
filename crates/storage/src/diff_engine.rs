@@ -208,7 +208,7 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
         }
         let mut size = 0i32;
         for n in start..=end {
-            let len = crate::upcalls::reovim_upcall_l2_diff_ml_get_length(buffer, n);
+            let len = crate::upcalls::reovim_upcall_l3_ml_get_length(buffer, n);
             let Some(next) = size.checked_add(len).and_then(|s| s.checked_add(1)) else {
                 return false;
             };

@@ -122,7 +122,7 @@ pub(super) unsafe fn path_compare_inline(
                 |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, ar) as usize;
             let fold = |c| {
                 if ic {
-                    crate::upcalls::reovim_upcall_l2_path_mb_toupper(c)
+                    crate::upcalls::reovim_upcall_l3_mb_toupper(c)
                 } else {
                     c
                 }

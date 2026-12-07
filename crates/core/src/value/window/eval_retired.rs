@@ -971,11 +971,12 @@ pub(crate) use crate::paths::file_search::grab_file_name;
 pub use crate::paths::retired::entry_fix_fname as fix_fname;
 pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
+pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
     reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat,
-    reovim_upcall_l2_has_folding as hasFolding, reovim_upcall_l2_msg_add_lines as msg_add_lines,
+    reovim_upcall_l2_msg_add_lines as msg_add_lines,
     reovim_upcall_l2_shorten_fnames as shorten_fnames,
     reovim_upcall_l2_time_differs as time_differs,
 };

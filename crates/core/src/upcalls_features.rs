@@ -920,6 +920,7 @@ mod link_test_stubs_split {
     crate::upcall_link_test_stubs! {
         reovim_upcall_feat_fold_find_wl_entry(*mut core::ffi::c_void, i32) -> i32;
         reovim_upcall_feat_fold_has_any_folding(*mut core::ffi::c_void) -> i32;
+        reovim_upcall_feat_fold_has_folding(*mut core::ffi::c_void, i32, *mut i32, *mut i32) -> bool;
         reovim_upcall_feat_fold_has_folding_win(*mut core::ffi::c_void, i32, *mut i32, *mut i32, bool, *mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_method_manual(*mut core::ffi::c_void) -> bool;
         reovim_upcall_feat_fold_update(*mut core::ffi::c_void, i32, i32);

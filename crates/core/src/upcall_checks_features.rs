@@ -160,10 +160,6 @@ check_upcall_l2_features!(
         *mut reovim_state::garray::GArray,
     )
 );
-check_upcall_l2_features!(
-    reovim_upcall_l2_has_folding,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void, i32, *mut i32, *mut i32) -> bool
-);
 
 /// Downcalls defined at the `reovim-features` crate root.
 macro_rules! check_upcall_feat_root {

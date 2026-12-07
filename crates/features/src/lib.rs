@@ -562,15 +562,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clone(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { crate::fold::reovim_fold_clone(source, target) }
 }
-#[unsafe(export_name = "reovim_upcall_l2_has_folding")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_has_folding(
-    w: *mut core::ffi::c_void,
-    line: i32,
-    first: *mut i32,
-    last: *mut i32,
-) -> bool {
-    unsafe { crate::fold::retired::entry_hasFolding(w, line, first, last) }
-}
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_any_folding")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_has_any_folding(
     win: *mut core::ffi::c_void,
@@ -729,10 +720,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
     }
 }
 
-#[unsafe(export_name = "reovim_upcall_l3_profile_setlimit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_setlimit(msec: i64) -> u64 {
-    unsafe { crate::profile::reovim_profile_setlimit(msec, crate::os_time::reovim_os_hrtime) }
-}
 #[unsafe(export_name = "reovim_upcall_l3_profile_passed_limit")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool {
     unsafe { crate::profile::reovim_profile_passed_limit(tm, crate::os_time::reovim_os_hrtime) }
@@ -849,10 +836,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_prof_child_enter(a: *mut u64) 
 #[unsafe(export_name = "reovim_upcall_l4e_prof_child_exit")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_prof_child_exit(a: *mut u64) {
     unsafe { crate::profile_retired::prof_child_exit(a) }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_time_msg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_msg(a: *const u8, b: *const u64) {
-    unsafe { crate::profile_retired::time_msg(a, b) }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_time_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_init(a: *const u8, b: *const u8) {

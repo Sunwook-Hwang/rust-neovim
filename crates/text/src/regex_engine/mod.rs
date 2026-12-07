@@ -55,7 +55,6 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_toupper as case_upper;
 pub(crate) use crate::upcalls::reovim_upcall_l3_ml_get_buf as get_line;
-pub(crate) use crate::upcalls::reovim_upcall_l3_os_breakcheck as poll_breakcheck;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_bt_error as reovim_regex_bt_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_class_error as reovim_regex_class_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_getdigits as getdigits;
@@ -67,6 +66,7 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_regex_message_arg as message_arg
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_sub_error as reovim_regex_sub_error;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_word_text as word_text;
+pub(crate) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as poll_breakcheck;
 pub(crate) use allocation::reovim_xcalloc as calloc;
 pub use allocation::reovim_xfree as free;
 pub use allocation::reovim_xmalloc as alloc;

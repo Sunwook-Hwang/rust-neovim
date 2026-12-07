@@ -55,7 +55,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
     pub fn reovim_upcall_l4e_prof_child_enter(a: *mut u64);
     pub fn reovim_upcall_l4e_prof_child_exit(a: *mut u64);
-    pub fn reovim_upcall_l4e_time_msg(a: U, b: *const u64);
     pub fn reovim_upcall_l4e_profile_dump();
     pub fn reovim_upcall_l4e_time_finish();
     pub fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> B;

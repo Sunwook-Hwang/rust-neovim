@@ -925,11 +925,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_l4e_time_init
 );
 check_upcall_same!(
-    reovim_upcall_l4e_time_msg,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_time_msg,
-    reovim_features::reovim_upcall_l4e_time_msg
-);
-check_upcall_same!(
     reovim_upcall_l4e_time_start,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_time_start,
     reovim_features::reovim_upcall_l4e_time_start

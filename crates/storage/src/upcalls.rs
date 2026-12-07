@@ -29,7 +29,6 @@ unsafe extern "C-unwind" {
     /// `cloexec` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_cloexec(fd: i32);
     /// `os_breakcheck` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_os_breakcheck();
     /// `os_char_avail` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_os_char_avail() -> bool;
     /// `FullName_save` callback for `memfile`.
@@ -59,9 +58,9 @@ unsafe extern "C-unwind" {
         flags: *mut i32,
     );
     /// `memline::reovim_ml_get_length` callback for `diff_engine`.
-    pub fn reovim_upcall_l2_diff_ml_get_length(buffer: *mut c_void, lnum: i32) -> i32;
+    pub fn reovim_upcall_l3_ml_get_length(buffer: *mut c_void, lnum: i32) -> i32;
     /// `options::reovim_default_fileformat` callback for `fileio_read_lines`.
-    pub fn reovim_upcall_l2_fileio_default_fileformat() -> i32;
+    pub fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
     pub fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
     /// `storage::memline::reovim_ml_append_current` callback for `fileio_read_lines`.
@@ -182,14 +181,14 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_l2_path_option_var(opt_idx: i32) -> *const c_void;
     pub fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
-    pub fn reovim_upcall_l2_path_mb_toupper(c: i32) -> i32;
+    pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
     pub fn reovim_upcall_l2_path_arabic_shaping() -> bool;
     pub fn reovim_upcall_l2_path_emsg_silent_ptr() -> *mut i32;
     pub fn reovim_upcall_l2_path_fix_case(name: *mut u8);
     pub fn reovim_upcall_l2_path_regexec_ic(prog: *mut c_void, ic: bool, line: *mut u8) -> bool;
     // PR A4l (`paths/file_search` 5 submodules)
-    pub fn reovim_upcall_l2_path_mb_tolower(c: i32) -> i32;
+    pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l2_fs_p_cpo() -> *mut u8;
     pub fn reovim_upcall_l2_fs_init_error(invalid_depth: bool);
     pub fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void;

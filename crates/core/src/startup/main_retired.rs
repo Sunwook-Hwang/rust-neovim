@@ -315,7 +315,7 @@ pub(super) unsafe fn startup_time_msg(message: *const c_char) {
             .cast::<*mut c_void>())
         .is_null()
         {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_time_msg(message.cast(), ptr::null());
+            crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message.cast(), ptr::null());
         }
     }
 }

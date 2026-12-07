@@ -108,7 +108,7 @@ use crate::ffi::libc_ext::setlocale;
 use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
 
 unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_msg(mesg, start.cast()) }
+    unsafe { crate::upcalls_features::reovim_upcall_feat_prof_time_msg(mesg, start.cast()) }
 }
 
 unsafe fn get_locale_val(category: i32) -> *mut u8 {
