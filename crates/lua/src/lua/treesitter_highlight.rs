@@ -12,7 +12,7 @@ use crate::ffi::{
         lua_checkstack, lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean,
         lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber,
         lua_pushvalue, lua_rawgeti, lua_rawseti, lua_setfield, lua_setmetatable, lua_settop,
-        lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata, luaL_newmetatable,
+        lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata,
     },
     treesitter::{
         Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant,
@@ -25,6 +25,7 @@ use crate::ffi::{
         ts_query_string_value_for_id, ts_tree_included_ranges, ts_tree_root_node,
     },
 };
+use crate::lua::stack::LuaStack;
 use core::{
     ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
@@ -1136,57 +1137,56 @@ unsafe extern "C-unwind" fn ts_compile_highlight_plan(s: *mut State) -> i32 {
     }
 }
 
-unsafe extern "C-unwind" fn ts_hl_plan_gc(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_hl_plan_gc(lua: LuaStack) -> i32 {
+    let ud = lua.check_udata(1, PLAN_META).cast::<*mut TsHighlightPlan>();
     // SAFETY: `__gc` receives a `reovim_ts_hl_plan` userdata whose pointer was created via `Box::into_raw`.
     unsafe {
-        let ud = luaL_checkudata(s, 1, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
         if !(*ud).is_null() {
             purge_ts_hl_cache_plan(*ud as usize);
             drop(Box::from_raw(*ud));
             *ud = ptr::null_mut();
         }
-        0
     }
+    0
 }
 
-unsafe extern "C-unwind" fn ts_hl_cache_invalidate(s: *mut State) -> i32 {
-    // SAFETY: Caller passes `(buf, start_row, end_row)` integers.
-    unsafe {
-        let buf = lua_tointeger(s, 1) as i32;
-        let start_row = lua_tointeger(s, 2) as i32;
-        let end_row = lua_tointeger(s, 3) as i32;
-        invalidate_ts_hl_cache_buf(buf, start_row, end_row);
-        0
-    }
+extern "C-unwind" fn ts_hl_cache_invalidate(lua: LuaStack) -> i32 {
+    let buf = lua.to_integer(1) as i32;
+    let start_row = lua.to_integer(2) as i32;
+    let end_row = lua.to_integer(3) as i32;
+    invalidate_ts_hl_cache_buf(buf, start_row, end_row);
+    0
 }
 
-unsafe extern "C-unwind" fn ts_hl_cursor_gc(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_hl_cursor_gc(lua: LuaStack) -> i32 {
+    let ud = lua
+        .check_udata(1, CURSOR_META)
+        .cast::<*mut TsHighlightCursor>();
     // SAFETY: `__gc` receives a `reovim_ts_hl_cursor` userdata whose pointer was created via `Box::into_raw`.
     unsafe {
-        let ud =
-            luaL_checkudata(s, 1, CURSOR_META.as_ptr().cast()).cast::<*mut TsHighlightCursor>();
         if !(*ud).is_null() {
             drop(Box::from_raw(*ud));
             *ud = ptr::null_mut();
         }
-        0
     }
+    0
 }
 
 /// `vim.rvim.ts_cursor_close(cursor)` — deterministically releases C `TSQueryCursor` and buffers.
-unsafe extern "C-unwind" fn ts_cursor_close(s: *mut State) -> i32 {
-    // SAFETY: Accepts nil or a `reovim_ts_hl_cursor` userdata.
+extern "C-unwind" fn ts_cursor_close(lua: LuaStack) -> i32 {
+    if lua.type_at(1) == LUA_TNIL {
+        return 0;
+    }
+    let ud = lua
+        .check_udata(1, CURSOR_META)
+        .cast::<*mut TsHighlightCursor>();
+    // SAFETY: `ud` points to a valid `reovim_ts_hl_cursor` userdata pointer.
     unsafe {
-        if lua_type(s, 1) == LUA_TNIL {
-            return 0;
-        }
-        let ud =
-            luaL_checkudata(s, 1, CURSOR_META.as_ptr().cast()).cast::<*mut TsHighlightCursor>();
         if !(*ud).is_null() {
             (**ud).close();
         }
-        0
     }
+    0
 }
 
 /// `vim.rvim.ts_highlight_range(buf, ns, tstree, tsquery, plan, cursor, next_row, next_col,
@@ -1793,17 +1793,18 @@ unsafe extern "C-unwind" fn ts_compile_injection_plan(s: *mut State) -> i32 {
     }
 }
 
-unsafe extern "C-unwind" fn ts_inj_plan_gc(s: *mut State) -> i32 {
+extern "C-unwind" fn ts_inj_plan_gc(lua: LuaStack) -> i32 {
+    let ud = lua
+        .check_udata(1, INJ_PLAN_META)
+        .cast::<*mut TsInjectionPlan>();
     // SAFETY: `__gc` receives a `reovim_ts_inj_plan` userdata created via `Box::into_raw`.
     unsafe {
-        let ud =
-            luaL_checkudata(s, 1, INJ_PLAN_META.as_ptr().cast()).cast::<*mut TsInjectionPlan>();
         if !(*ud).is_null() {
             drop(Box::from_raw(*ud));
             *ud = ptr::null_mut();
         }
-        0
     }
+    0
 }
 
 /// Pure Safe Rust `#offset!` range validator: applies `[dr1, dc1, dr2, dc2]` deltas to a node's
@@ -1865,14 +1866,11 @@ unsafe fn compute_range6_with_offset(buf: i32, node: Node, offset: Option<[i32; 
     }
 }
 
-unsafe fn push_range6(s: *mut State, r: [u32; 6]) {
-    // SAFETY: Caller has a live Lua state with stack room for 2 slots.
-    unsafe {
-        lua_createtable(s, 6, 0);
-        for (i, &v) in r.iter().enumerate() {
-            lua_pushinteger(s, v as isize);
-            lua_rawseti(s, -2, (i + 1) as i32);
-        }
+fn push_range6(lua: LuaStack, r: [u32; 6]) {
+    lua.create_table(6, 0);
+    for (i, &v) in r.iter().enumerate() {
+        lua.push_integer(v as isize);
+        lua.raw_seti(-2, (i + 1) as i32);
     }
 }
 
@@ -2074,7 +2072,7 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
             lua_rawseti(s, -2, 4);
             lua_createtable(s, item.ranges.len() as i32, 0);
             for (ri, r) in item.ranges.into_iter().enumerate() {
-                push_range6(s, r);
+                push_range6(LuaStack::from_raw(s), r);
                 lua_rawseti(s, -2, (ri + 1) as i32);
             }
             lua_rawseti(s, -2, 5);
@@ -2089,46 +2087,47 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
 /// # Safety
 /// Caller must supply a live Lua state with the `vim` table at stack top (`-1`).
 pub(crate) unsafe fn register_on_vim(state: *mut State) {
-    // SAFETY: Caller supplies a live Lua state with the `vim` table at `-1`; all stack
-    // operations are balanced before returning.
+    // SAFETY: Caller supplies a live Lua state with the `vim` table at `-1`.
+    let lua = unsafe { LuaStack::from_raw(state) };
+    if lua.new_metatable(PLAN_META) {
+        lua.push_cclosure(ts_hl_plan_gc, 0);
+        lua.set_field(-2, c"__gc");
+    }
+    lua.pop(1);
+
+    if lua.new_metatable(CURSOR_META) {
+        lua.push_cclosure(ts_hl_cursor_gc, 0);
+        lua.set_field(-2, c"__gc");
+    }
+    lua.pop(1);
+
+    if lua.new_metatable(INJ_PLAN_META) {
+        lua.push_cclosure(ts_inj_plan_gc, 0);
+        lua.set_field(-2, c"__gc");
+    }
+    lua.pop(1);
+
+    lua.get_field(-1, c"rvim");
+    if lua.type_at(-1) != LUA_TTABLE {
+        lua.pop(1);
+        lua.create_table(0, 8);
+        lua.push_value(-1);
+        lua.set_field(-3, c"rvim");
+    }
+
+    lua.push_cclosure(ts_cursor_close, 0);
+    lua.set_field(-2, c"ts_cursor_close");
+
+    lua.push_cclosure(ts_hl_cache_invalidate, 0);
+    lua.set_field(-2, c"ts_hl_cache_invalidate");
+
+    // SAFETY: `state` is live with `vim.rvim` at stack top; raw callbacks follow Lua C ABI.
     unsafe {
-        if luaL_newmetatable(state, PLAN_META.as_ptr().cast()) != 0 {
-            lua_pushcclosure(state, ts_hl_plan_gc, 0);
-            lua_setfield(state, -2, c"__gc".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-
-        if luaL_newmetatable(state, CURSOR_META.as_ptr().cast()) != 0 {
-            lua_pushcclosure(state, ts_hl_cursor_gc, 0);
-            lua_setfield(state, -2, c"__gc".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-
-        if luaL_newmetatable(state, INJ_PLAN_META.as_ptr().cast()) != 0 {
-            lua_pushcclosure(state, ts_inj_plan_gc, 0);
-            lua_setfield(state, -2, c"__gc".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-
-        lua_getfield(state, -1, c"rvim".as_ptr().cast());
-        if lua_type(state, -1) != LUA_TTABLE {
-            lua_settop(state, -2);
-            lua_createtable(state, 0, 8);
-            lua_pushvalue(state, -1);
-            lua_setfield(state, -3, c"rvim".as_ptr().cast());
-        }
-
         lua_pushcclosure(state, ts_compile_highlight_plan, 0);
         lua_setfield(state, -2, c"ts_compile_highlight_plan".as_ptr().cast());
 
         lua_pushcclosure(state, ts_highlight_range, 0);
         lua_setfield(state, -2, c"ts_highlight_range".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_cursor_close, 0);
-        lua_setfield(state, -2, c"ts_cursor_close".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_hl_cache_invalidate, 0);
-        lua_setfield(state, -2, c"ts_hl_cache_invalidate".as_ptr().cast());
 
         lua_pushcclosure(state, ts_compile_injection_plan, 0);
         lua_setfield(state, -2, c"ts_compile_injection_plan".as_ptr().cast());
@@ -2137,9 +2136,9 @@ pub(crate) unsafe fn register_on_vim(state: *mut State) {
         lua_setfield(state, -2, c"ts_match_injections".as_ptr().cast());
 
         super::async_parse::register_lua(state);
-
-        lua_settop(state, -2);
     }
+
+    lua.pop(1);
 }
 
 #[cfg(test)]
