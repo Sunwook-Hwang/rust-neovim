@@ -363,7 +363,10 @@ mod tests {
 
     #[test]
     fn direct_tui_render_schar_and_utf_helpers_match_expected_behavior() {
-        unsafe extern "C" fn mock_property(c: i32) -> u32 {
+        use reovim_base::unicode::utf_ambiguous_slice;
+        use reovim_base::utf8::decode_with_length_slice;
+
+        fn mock_property(c: i32) -> u32 {
             match c {
                 0x2500 => 1 | 4,  // ambiguous width
                 0x1f600 => 2 | 8, // emoji-like
@@ -385,47 +388,23 @@ mod tests {
             0
         );
 
-        unsafe {
-            assert_eq!(
-                super::reovim_utf_ptr2char(c"A".as_ptr().cast()),
-                i32::from(b'A')
-            );
-            assert_eq!(super::reovim_utf_ptr2char(c"─".as_ptr().cast()), 0x2500);
-            assert_eq!(super::reovim_utf_ptr2char(c"\xff".as_ptr().cast()), 0xff);
+        assert_eq!(decode_with_length_slice(b"A").1, i32::from(b'A'));
+        assert_eq!(decode_with_length_slice("─".as_bytes()).1, 0x2500);
+        assert_eq!(decode_with_length_slice(b"\xff").1, 0xff);
 
-            assert!(!super::reovim_utf_ambiguous(
-                c"A".as_ptr().cast(),
-                mock_property
-            ));
-            assert!(super::reovim_utf_ambiguous(
-                c"─".as_ptr().cast(),
-                mock_property
-            ));
-            assert!(super::reovim_utf_ambiguous(
-                c"😀".as_ptr().cast(),
-                mock_property
-            ));
-            // ASCII followed by VS-16 (U+FE0F = EF B8 8F) is ambiguous.
-            assert!(super::reovim_utf_ambiguous(
-                c"#\xef\xb8\x8f".as_ptr().cast(),
-                mock_property
-            ));
+        assert!(!utf_ambiguous_slice(b"A", mock_property));
+        assert!(utf_ambiguous_slice("─".as_bytes(), mock_property));
+        assert!(utf_ambiguous_slice("😀".as_bytes(), mock_property));
+        // ASCII followed by VS-16 (U+FE0F = EF B8 8F) is ambiguous.
+        assert!(utf_ambiguous_slice(b"#\xef\xb8\x8f", mock_property));
 
-            // Every single-byte ASCII schar (1..=127) is non-ambiguous and width 1,
-            // matching the ASCII fast path in `reovim_tui_print_cell_at_pos`.
-            for b in 1u8..=127 {
-                let data = u32::from_ne_bytes([b, 0, 0, 0]);
-                assert_eq!(super::controller::schar_get_ascii(data), b as i8);
-                let nul_terminated = [b, 0];
-                assert_eq!(
-                    super::reovim_utf_ptr2char(nul_terminated.as_ptr()),
-                    i32::from(b)
-                );
-                assert!(!super::reovim_utf_ambiguous(
-                    nul_terminated.as_ptr(),
-                    mock_property
-                ));
-            }
+        // Every single-byte ASCII schar (1..=127) is non-ambiguous and width 1,
+        // matching the ASCII fast path in `reovim_tui_print_cell_at_pos`.
+        for b in 1u8..=127 {
+            let data = u32::from_ne_bytes([b, 0, 0, 0]);
+            assert_eq!(super::controller::schar_get_ascii(data), b as i8);
+            assert_eq!(decode_with_length_slice(&[b]).1, i32::from(b));
+            assert!(!utf_ambiguous_slice(&[b], mock_property));
         }
     }
 }

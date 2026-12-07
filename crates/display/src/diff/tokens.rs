@@ -361,9 +361,10 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{unicode::reovim_mb_class, value::mbyte::retired::pack_unicode_property};
+    use crate::value::mbyte::retired::pack_unicode_property;
+    use reovim_base::unicode::mb_class_slice;
 
-    unsafe extern "C" fn mock_property(c: i32) -> u32 {
+    fn mock_property(c: i32) -> u32 {
         // Emoji-like boundclass (19 = Extended_Pictographic) for U+1F600, standard width 1 otherwise.
         let raw = if c == 0x1f600 { 2 | (19 << 8) } else { 1 };
         pack_unicode_property(raw)
@@ -397,23 +398,9 @@ mod tests {
         for c in b'a'..=b'z' {
             chartab[(c as usize) >> 6] |= 1u64 << (c & 63);
         }
-        unsafe {
-            assert_eq!(
-                reovim_mb_class(c" ".as_ptr().cast(), chartab.as_ptr(), mock_property),
-                0
-            );
-            assert_eq!(
-                reovim_mb_class(c"!".as_ptr().cast(), chartab.as_ptr(), mock_property),
-                1
-            );
-            assert_eq!(
-                reovim_mb_class(c"a".as_ptr().cast(), chartab.as_ptr(), mock_property),
-                2
-            );
-            assert_eq!(
-                reovim_mb_class(c"😀".as_ptr().cast(), chartab.as_ptr(), mock_property),
-                3
-            );
-        }
+        assert_eq!(mb_class_slice(b" ", &chartab, mock_property), 0);
+        assert_eq!(mb_class_slice(b"!", &chartab, mock_property), 1);
+        assert_eq!(mb_class_slice(b"a", &chartab, mock_property), 2);
+        assert_eq!(mb_class_slice("😀".as_bytes(), &chartab, mock_property), 3);
     }
 }
