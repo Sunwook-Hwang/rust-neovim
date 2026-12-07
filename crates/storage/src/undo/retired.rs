@@ -68,6 +68,7 @@ pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
 #[cfg(windows)]
 pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
+pub(super) use crate::change::notify::reovim_change_modified as changed;
 pub(super) use crate::fileio_stdio::reovim_fileio_read_number as read_number_stream;
 pub(super) use crate::filesystem_descriptors::{
     reovim_os_fopen as os_fopen, reovim_os_open as os_open,
@@ -76,20 +77,18 @@ pub(super) use crate::upcalls::{
     reovim_upcall_feat_cmp_text_locked as text_locked,
     reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg,
     reovim_upcall_feat_fold_open_cursor as foldOpenCursor,
-    reovim_upcall_l2_mf_os_fsync as os_fsync,
+    reovim_upcall_l2_mf_os_fsync as os_fsync, reovim_upcall_l2_mf_read_eintr as read_eintr,
     reovim_upcall_l2_undo_block_autocmds as block_autocmds,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
     reovim_upcall_l2_undo_buffer_empty as buffer_empty,
-    reovim_upcall_l2_undo_buffer_type as buffer_type, reovim_upcall_l2_undo_changed as changed,
-    reovim_upcall_l2_undo_messaging as messaging, reovim_upcall_l2_undo_msg_end as msg_end,
+    reovim_upcall_l2_undo_buffer_type as buffer_type, reovim_upcall_l2_undo_messaging as messaging,
+    reovim_upcall_l2_undo_msg_end as msg_end,
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l2_undo_msg_start as msg_start,
     reovim_upcall_l2_undo_native_apply_error as reovim_undo_native_apply_error,
     reovim_upcall_l2_undo_native_calendar as reovim_undo_native_calendar,
     reovim_upcall_l2_undo_native_corruption as reovim_undo_native_corruption,
-    reovim_upcall_l2_undo_native_descriptor_read as reovim_undo_native_descriptor_read,
     reovim_upcall_l2_undo_native_error as reovim_undo_native_error,
-    reovim_upcall_l2_undo_native_extmark as reovim_undo_native_extmark,
     reovim_upcall_l2_undo_native_file_acl as reovim_undo_native_file_acl,
     reovim_upcall_l2_undo_native_file_group as reovim_undo_native_file_group,
     reovim_upcall_l2_undo_native_file_message as reovim_undo_native_file_message,
@@ -110,6 +109,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
+    reovim_upcall_l4d_em_apply_undo as extmark_apply_undo,
     reovim_upcall_l5c_check_cursor_col as check_cursor_col,
     reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
     reovim_upcall_l5c_check_pos as check_pos, reovim_upcall_l5i_edit_beginline as beginline,

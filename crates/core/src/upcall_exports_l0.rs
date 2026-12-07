@@ -64,13 +64,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf_composinglike(
 }
 
 /// # Safety
-/// Returns the current process ID.
-#[unsafe(export_name = "reovim_upcall_l0_os_get_pid")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_get_pid() -> i64 {
-    crate::environment::reovim_os_get_pid()
-}
-
-/// # Safety
 /// Forwards `reovim_log_path_init` for `reovim-base::logging_records`.
 #[unsafe(export_name = "reovim_upcall_l0_log_path_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l0_log_path_init(

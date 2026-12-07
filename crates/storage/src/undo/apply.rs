@@ -213,11 +213,11 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         };
         if undo {
             for extmark in extmark_slice.iter().rev() {
-                retired::reovim_undo_native_extmark((extmark as *const Extmark).cast(), undo);
+                retired::extmark_apply_undo(*extmark, undo);
             }
         } else {
             for extmark in extmark_slice {
-                retired::reovim_undo_native_extmark((extmark as *const Extmark).cast(), undo);
+                retired::extmark_apply_undo(*extmark, undo);
             }
         }
         if (*header).flags & 4 != 0 {

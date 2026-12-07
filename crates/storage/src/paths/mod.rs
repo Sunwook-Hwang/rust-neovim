@@ -42,7 +42,6 @@ pub(crate) mod retired {
     #[cfg(windows)]
     pub(super) const PATHSEP_STR: *const u8 = c"\\".as_ptr().cast();
 
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_expand_env as expand_env;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_expand_env_save_opt as expand_env_save_opt;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_fix_case as entry_path_fix_case;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_get_cmd_output as get_cmd_output;
@@ -56,6 +55,7 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_realpath as os_realpath;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir as os_scandir;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir_next as os_scandir_next;
+    pub(super) use crate::upcalls::reovim_upcall_l3_expand_env as expand_env;
     pub(super) use crate::upcalls::reovim_upcall_l3_os_isdir as os_isdir;
     pub(super) use crate::upcalls::reovim_upcall_l3_os_path_exists as os_path_exists;
     pub(super) use crate::upcalls::reovim_upcall_l4e_globpath as globpath;

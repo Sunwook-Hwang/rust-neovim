@@ -57,7 +57,8 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
                 if *glob::NEED_WAIT_RETURN.ptr()
                     && *glob::EMSG_SILENT.ptr() == 0
                     && !*glob::IN_ASSERT_FAILS.ptr()
-                    && !retired::external_messages()
+                    && !retired::ui_has(4)
+                // K_UI_MESSAGES
                 {
                     retired::msg_delay(2002, true);
                     retired::wait_return(1);

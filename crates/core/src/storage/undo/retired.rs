@@ -54,7 +54,6 @@ use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
 pub(super) use crate::filesystem::reovim_os_getperm as os_getperm;
 pub(super) use crate::os_time::entry_os_localtime_r as os_localtime_r;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
-pub(super) use crate::storage::change::retired::changed;
 #[cfg(unix)]
 use crate::storage::memline::native::resolve_symlink;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_undo;
@@ -674,12 +673,6 @@ mod l2_upcall_exports {
         unsafe { crate::value::window::reovim_bt_dontwrite(buf) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_changed")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_changed(buf: *mut c_void) {
-        // SAFETY: Delegates to `changed`.
-        unsafe { changed(buf) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_update_tick")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void) {
         // SAFETY: Caller passes valid buffer pointer.
@@ -787,15 +780,6 @@ mod l2_upcall_exports {
         unsafe { reovim_undo_native_replay_message(kind) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_extmark")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_extmark(
-        object: *const c_void,
-        undo: bool,
-    ) {
-        // SAFETY: Caller passes valid extmark pointer.
-        unsafe { reovim_undo_native_extmark(object.cast(), undo) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_apply_error")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_apply_error() {
         // SAFETY: Delegates to `reovim_undo_native_apply_error`.
@@ -855,16 +839,6 @@ mod l2_upcall_exports {
     ) -> i32 {
         // SAFETY: Caller passes valid path and output buffer.
         unsafe { reovim_undo_native_resolve(name, out) }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_undo_native_descriptor_read")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_descriptor_read(
-        fd: i32,
-        out: *mut u8,
-        length: usize,
-    ) -> isize {
-        // SAFETY: Caller passes valid fd and output buffer.
-        unsafe { reovim_undo_native_descriptor_read(fd, out, length) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_file_group")]

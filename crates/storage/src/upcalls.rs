@@ -113,7 +113,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
     pub fn reovim_upcall_l2_fileio_my_iconv_open(to: *const u8, from: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l2_fileio_get_fileformat_force(buf: *mut c_void, eap: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_fileio_has_undofile(name: *const u8) -> bool;
     pub fn reovim_upcall_l3_emsg(msg: *const u8);
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
@@ -163,7 +162,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_path_os_closedir(dir: *mut c_void);
     pub fn reovim_upcall_l2_path_link_exists(name: *const u8) -> bool;
     pub fn reovim_upcall_l2_path_link_id(name: *const u8, id: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_path_expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usize;
+    pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     pub fn reovim_upcall_l2_path_expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
     pub fn reovim_upcall_l2_path_get_cmd_output(
         cmd: *mut u8,
@@ -216,7 +215,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_buffer_type(buf: *mut c_void, kind: i32) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_undo_changed(buf: *mut c_void);
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
     pub fn reovim_upcall_l2_undo_update_unload(buf: *mut c_void, reload: bool);
     pub fn reovim_upcall_l4d_em_splice_cols(
@@ -247,7 +245,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_native_error(id: i32);
     pub fn reovim_upcall_l2_undo_native_corruption(tag: *const u8, name: *const u8);
     pub fn reovim_upcall_l2_undo_native_replay_message(kind: i32);
-    pub fn reovim_upcall_l2_undo_native_extmark(object: *const c_void, undo: bool);
+    pub fn reovim_upcall_l4d_em_apply_undo(undo_info: crate::undo::codec::Extmark, undo: bool);
     pub fn reovim_upcall_l2_undo_native_apply_error();
     pub fn reovim_upcall_l2_undo_native_time_error(step: i32, internal: bool);
     pub fn reovim_upcall_l2_undo_native_calendar(
@@ -266,11 +264,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_native_list_message(header: bool);
     pub fn reovim_upcall_l2_undo_native_make_directory(directory: *const u8) -> bool;
     pub fn reovim_upcall_l2_undo_native_resolve(name: *const u8, out: *mut u8) -> i32;
-    pub fn reovim_upcall_l2_undo_native_descriptor_read(
-        fd: i32,
-        out: *mut u8,
-        length: usize,
-    ) -> isize;
     pub fn reovim_upcall_l2_undo_native_file_group(
         original: *const u8,
         filename: *const u8,
@@ -387,7 +380,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_readonly_event(buf: *mut c_void);
     pub fn reovim_upcall_l2_chg_readonly_warning();
     pub fn reovim_upcall_l6u_active() -> usize;
-    pub fn reovim_upcall_l2_chg_ui_ext_messages() -> bool;
+    pub fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub fn reovim_upcall_l2_chg_open_lisp_indent();
     pub fn reovim_upcall_l2_chg_mb_adjust_cursor();
     pub fn reovim_upcall_l2_chg_mb_prevptr(base: *mut u8, p: *mut u8) -> *mut u8;

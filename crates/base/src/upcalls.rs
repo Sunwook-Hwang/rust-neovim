@@ -36,8 +36,6 @@ unsafe extern "C-unwind" {
         p2: *const u8,
         state: *mut i32,
     ) -> bool;
-    /// `os_get_pid()` callback for `logging_records`.
-    pub fn reovim_upcall_l0_os_get_pid() -> i64;
     /// `reovim_log_path_init(...)` callback for `logging_records`.
     pub fn reovim_upcall_l0_log_path_init(
         path: *mut c_char,

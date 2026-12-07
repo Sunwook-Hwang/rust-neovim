@@ -489,16 +489,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_ignored(
 }
 
 /// # Safety
-/// Forwards `message::semsg_bytes` for `reovim-text`.
-#[unsafe(export_name = "reovim_upcall_l3_semsg_bytes")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_bytes(ptr: *const u8, len: usize) {
-    // SAFETY: caller guarantees `[ptr, ptr + len)` is a valid byte slice.
-    unsafe {
-        crate::message::semsg_bytes(core::slice::from_raw_parts(ptr, len));
-    }
-}
-
-/// # Safety
 /// Forwards 2-string `message::semsg_fmt` for `reovim-text`.
 #[unsafe(export_name = "reovim_upcall_l3_semsg_ss")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_ss(
@@ -1704,15 +1694,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
     // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
     unsafe {
         crate::message::reovim_msg_putchar(c);
-    }
-}
-
-/// Ends a message output block for `reovim-text::spell_output`.
-#[unsafe(export_name = "reovim_upcall_l3_out_msg_end")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_end() {
-    // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
-    unsafe {
-        crate::message::reovim_msg_end();
     }
 }
 

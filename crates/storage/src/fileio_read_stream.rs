@@ -8,10 +8,11 @@ use crate::memline::{
     ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, reovim_ml_get,
     reovim_ml_length,
 };
+use crate::undo::metadata::has_undofile;
 use crate::upcalls::{
     reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_exarg_info,
     reovim_upcall_l2_fileio_get_fileformat_force as reovim_get_fileformat_force,
-    reovim_upcall_l2_fileio_has_undofile as has_undofile, reovim_upcall_l2_fileio_iconv_close,
+    reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
     reovim_upcall_l2_fileio_p_ccv as p_ccv, reovim_upcall_l2_fileio_p_fencs as p_fencs,
     reovim_upcall_l2_fileio_p_ffs as p_ffs,

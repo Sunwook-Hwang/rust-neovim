@@ -91,7 +91,6 @@ pub(super) unsafe extern "C-unwind" fn readonly_warning() {
         set_vim_var_string(VV_WARNINGMSG, warning, -1);
     }
 }
-pub(super) use crate::upcalls_l6_ui::ui_has_messages as external_messages;
 pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
     unsafe extern "C" fn lisp_indent_cb() -> i32 {
         // SAFETY: Delegates to L5 get_lisp_indent link-time downcall.
@@ -257,12 +256,6 @@ mod l2_upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
         // SAFETY: L2 upcall emitting W10 readonly warning on the main thread.
         unsafe { readonly_warning() }
-    }
-
-    #[unsafe(export_name = "reovim_upcall_l2_chg_ui_ext_messages")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_ui_ext_messages() -> bool {
-        // SAFETY: L2 upcall querying external messages UI capability on the main thread.
-        unsafe { external_messages() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_open_lisp_indent")]

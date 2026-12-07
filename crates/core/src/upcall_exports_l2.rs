@@ -329,13 +329,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_get_fileformat_force(
     unsafe { crate::options::reovim_get_fileformat_force(buf, eap) }
 }
 
-/// Checks whether a filename has an undofile for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_has_undofile")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_has_undofile(name: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated buffer filename.
-    unsafe { crate::storage::undo::metadata::has_undofile(name.cast_mut()) }
-}
-
 /// Closes an iconv descriptor for `reovim-storage::fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_close")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void) {
@@ -504,17 +497,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_link_id(
         id.cast::<crate::filesystem::FileId>().write(info.id());
         true
     }
-}
-
-/// Expands environment variables into `dst` for `reovim-storage::paths`.
-#[unsafe(export_name = "reovim_upcall_l2_path_expand_env")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_expand_env(
-    src: *mut u8,
-    dst: *mut u8,
-    dstlen: i32,
-) -> usize {
-    // SAFETY: Caller passes valid source and destination buffers.
-    unsafe { crate::environment::expand::reovim_expand_env(src.cast_const().cast(), dst, dstlen) }
 }
 
 /// Expands environment variables allocating a copy for `reovim-storage::paths`.

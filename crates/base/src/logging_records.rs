@@ -214,7 +214,7 @@ unsafe fn instance_name(
         let parent_bytes = CStr::from_ptr(parent.cast()).to_bytes();
         let server_bytes = CStr::from_ptr(server.cast()).to_bytes();
         let pid = if parent_bytes.is_empty() && server_bytes.is_empty() {
-            crate::upcalls::reovim_upcall_l0_os_get_pid()
+            crate::environment_identity::reovim_os_get_pid()
         } else {
             0
         };
