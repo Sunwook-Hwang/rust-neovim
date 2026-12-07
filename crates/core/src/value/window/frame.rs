@@ -241,29 +241,25 @@ pub(super) unsafe fn frame_setwidth(fr: *mut c_void, width: i32) {
     unsafe { frame_setwidth_ref(FrameRef::from_raw_unchecked(fr), width) }
 }
 export!(reovim_frame_setwidth,frame_setwidth,(fr:*mut c_void,width:i32)->());
-unsafe fn win_setheight_win_ref(height: i32, win: reovim_base::typed_refs::WindowRef) {
+unsafe fn win_setheight_win_ref(height: i32, win: WindowRef) {
     // SAFETY: Caller guarantees `win` is a live `win_T` on the main thread.
     unsafe {
+        let live_win = win.as_live();
         let wp = win.as_ptr();
         let height = clamp_win_height(
             height,
             wp == *super::host::current_win(),
             *super::host::min_height(),
-            load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT),
+            live_win.bar_height(),
         );
-        if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
+        if live_win.is_floating() {
             *field::<i32>(wp, super::WIN_CONFIG_HEIGHT) = height.max(1);
             configure_float_copy(wp, field(wp, crate::value::window::WIN_CONFIG));
             crate::value::window::eval_retired::reovim_window_redraw_level(wp, super::UPDATE_VALID)
-        } else {
-            let fr = FrameRef::from_raw_unchecked(load(wp, crate::value::window::WIN_FRAME));
+        } else if let Some(fr) = live_win.frame() {
             frame_setheight_ref(
-                fr,
-                frame_outer_height(
-                    height,
-                    load::<i32>(wp, crate::value::window::WIN_HSEP),
-                    load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT),
-                ),
+                fr.raw(),
+                frame_outer_height(height, live_win.hsep(), live_win.status_height()),
             );
             win_comp_pos();
             crate::value::window::frame::reovim_win_fix_scroll(true);
@@ -277,32 +273,24 @@ unsafe fn win_setheight_win_ref(height: i32, win: reovim_base::typed_refs::Windo
 }
 unsafe fn win_setheight_win(height: i32, win: *mut c_void) {
     // SAFETY: Caller guarantees `win` is a live non-null `win_T` on the main thread.
-    unsafe {
-        win_setheight_win_ref(
-            height,
-            reovim_base::typed_refs::WindowRef::from_raw_unchecked(win),
-        )
-    }
+    unsafe { win_setheight_win_ref(height, WindowRef::from_raw_unchecked(win)) }
 }
 export!(reovim_win_setheight_win,win_setheight_win,(height:i32,win:*mut c_void)->());
-unsafe fn win_setwidth_win_ref(width: i32, win: reovim_base::typed_refs::WindowRef) {
+unsafe fn win_setwidth_win_ref(width: i32, win: WindowRef) {
     // SAFETY: Caller guarantees `win` is a live `win_T` on the main thread.
     unsafe {
+        let live_win = win.as_live();
         let wp = win.as_ptr();
         let width = clamp_win_width(width, wp == *super::host::current_win(), *super::MIN_WIDTH);
-        if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
+        if live_win.is_floating() {
             *field::<i32>(wp, super::WIN_CONFIG_WIDTH) = width;
             configure_float_copy(wp, field(wp, crate::value::window::WIN_CONFIG));
             crate::value::window::eval_retired::reovim_window_redraw_level(
                 wp,
                 crate::value::window::UPDATE_INVALID,
             )
-        } else {
-            let fr = FrameRef::from_raw_unchecked(load(wp, crate::value::window::WIN_FRAME));
-            frame_setwidth_ref(
-                fr,
-                frame_outer_width(width, load::<i32>(wp, crate::value::window::WIN_VSEP)),
-            );
+        } else if let Some(fr) = live_win.frame() {
+            frame_setwidth_ref(fr.raw(), frame_outer_width(width, live_win.vsep()));
             win_comp_pos();
             crate::value::window::eval_retired::reovim_window_redraw_level(
                 ptr::null_mut(),
@@ -313,12 +301,7 @@ unsafe fn win_setwidth_win_ref(width: i32, win: reovim_base::typed_refs::WindowR
 }
 unsafe fn win_setwidth_win(width: i32, win: *mut c_void) {
     // SAFETY: Caller guarantees `win` is a live non-null `win_T` on the main thread.
-    unsafe {
-        win_setwidth_win_ref(
-            width,
-            reovim_base::typed_refs::WindowRef::from_raw_unchecked(win),
-        )
-    }
+    unsafe { win_setwidth_win_ref(width, WindowRef::from_raw_unchecked(win)) }
 }
 export!(reovim_win_setwidth_win,win_setwidth_win,(width:i32,win:*mut c_void)->());
 pub(super) unsafe fn win_drag_status_line(dragwin: *mut c_void, mut offset: i32) {

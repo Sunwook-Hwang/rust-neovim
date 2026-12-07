@@ -209,8 +209,9 @@ unsafe fn find_wininfo_ref(buf: BufHandle, options: bool, skip_diff: bool) -> *m
                 let window = load::<*mut c_void>(info, super::INFO_WINDOW);
                 let other_tab_diff = wininfo_other_tab_diff(info);
                 let optset = options && load::<bool>(info, super::INFO_OPTSET);
-                let same_buffer = !window.is_null()
-                    && load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer;
+                let same_buffer = reovim_base::typed_refs::LiveWindow::from_raw(window)
+                    .and_then(reovim_base::typed_refs::LiveWindow::buffer)
+                    .is_some_and(|b| b.raw() == buf);
                 if matches_wininfo_fallback(other_tab_diff, options, optset, same_buffer) {
                     return info;
                 }
@@ -245,15 +246,16 @@ export!(reovim_buflist_findfmark,buflist_findfmark,(buffer:*mut c_void)->*mut c_
 unsafe fn buflist_name_nr(number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
     // SAFETY: Caller passes writable `name`/`line` out-pointers on the main thread.
     unsafe {
-        let Some(buf) = BufHandle::from_raw(buflist_findnr(number)) else {
+        let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buflist_findnr(number))
+        else {
             return 0;
         };
-        let buffer = buf.as_ptr();
-        if load::<*mut u8>(buffer, crate::value::window::BUF_FNAME).is_null() {
+        let fname = live_buf.read(reovim_base::typed_refs::buf::FNAME);
+        if fname.is_null() {
             return 0;
         }
-        *name = load(buffer, crate::value::window::BUF_FNAME);
-        let mark = buflist_findfmark_ref(buf);
+        *name = fname;
+        let mark = buflist_findfmark_ref(live_buf.raw());
         *line = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION).line;
         1
     }
