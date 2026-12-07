@@ -51,7 +51,7 @@ unsafe fn is_lua_partial(_e: &EvaluatorFrame, value: *const Value) -> bool {
 }
 parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
     unsafe {
-        let evaluate = evaluating(context);
+        let evaluate = is_evaluating(context.as_ref());
         (*ret).kind = UNKNOWN;
         let start = (*arg).cast_const();
         while matches!(**arg, b'!' | b'-' | b'+') {
@@ -205,7 +205,7 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
 });
 parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
     unsafe {
-        let evaluate = evaluating(context);
+        let evaluate = is_evaluating(context.as_ref());
         *arg = (*arg).add(2);
         let mut base = ptr::read(ret);
         (*ret).kind = UNKNOWN;
@@ -488,7 +488,7 @@ parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -
 });
 parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
     unsafe {
-        let evaluate = evaluating(context);
+        let evaluate = is_evaluating(context.as_ref());
         if check_can_index(e, ret, evaluate, verbose) == 0 {
             return 0;
         }
@@ -679,7 +679,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
 });
 parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
     unsafe {
-        let evaluate = evaluating(context);
+        let evaluate = is_evaluating(context.as_ref());
         let mut result = 1;
         let mut dict = ptr::null_mut();
         let mut lua_name = ptr::null();
@@ -1866,7 +1866,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
     unsafe {
         let mut argv: [Value; 21] = core::mem::zeroed();
         let mut argc = 0;
-        let evaluate = evaluating(context);
+        let evaluate = is_evaluating(context.as_ref());
         let mut p = *arg;
         let partial = (*call).partial;
         let mut result = get_func_arguments(
@@ -2750,7 +2750,7 @@ parser_export!(f_string,reovim_f_string,(args:*mut Value,ret:*mut Value)->());
 
 parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32,{
  unsafe{
-  let evaluate=evaluating(context);*arg=(*arg).add(2);let mut base=*ret;(*ret).kind=UNKNOWN;
+  let evaluate=is_evaluating(context.as_ref());*arg=(*arg).add(2);let mut base=*ret;(*ret).kind=UNKNOWN;
   let mut name=*arg;let mut lua=ptr::null_mut();let mut alias=ptr::null_mut();
   let bytes=std::ffi::CStr::from_ptr(name.cast()).to_bytes();
   let len=if bytes.starts_with(b"v:lua."){
