@@ -333,23 +333,6 @@ pub unsafe extern "C" fn reovim_rpc_mpack_bin(value: String, buffer: *mut Buffer
 }
 
 /// # Safety
-/// `data[..len]` is readable and `buffer` is a live `Buffer` with at least 6 bytes of header room.
-pub unsafe extern "C" fn reovim_rpc_mpack_ext(
-    data: *mut u8,
-    len: usize,
-    kind: i8,
-    buffer: *mut Buffer,
-) {
-    let mut buf = [0u8; 6];
-    let n = encode_ext_header(len, kind, &mut buf);
-    // SAFETY: Caller guarantees `buffer` is live with header room and `data[..len]` is readable.
-    unsafe {
-        bytes(ptr::addr_of_mut!((*buffer).cursor), &buf[..n]);
-        reovim_rpc_mpack_raw(data, len, buffer);
-    }
-}
-
-/// # Safety
 /// `buffer` is a live `Buffer` with at least 12 bytes of room.
 pub unsafe extern "C" fn reovim_rpc_mpack_handle(kind: i32, value: i32, buffer: *mut Buffer) {
     let mut buf = [0u8; 12];

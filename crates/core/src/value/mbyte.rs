@@ -1085,23 +1085,6 @@ unsafe fn alphabetic(character: i32) -> bool {
 export!(reovim_mb_islower,lowercase,(character:i32)->bool);
 export!(reovim_mb_isupper,uppercase,(character:i32)->bool);
 export!(reovim_mb_isalpha,alphabetic,(character:i32)->bool);
-/// # Safety
-/// The comparator's two slots address nonempty lists with numeric first items.
-pub unsafe extern "C" fn reovim_tv_nr_compare(left: *const c_void, right: *const c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let a = (*(**left.cast::<*const List>()).first).value.data.number;
-        let b = (*(**right.cast::<*const List>()).first).value.data.number;
-        if a == b {
-            0
-        } else if a > b {
-            1
-        } else {
-            -1
-        }
-    }
-}
-
 pub type WideToBytes = unsafe extern "C" fn(*const u16, i32, *mut u8, i32) -> i32;
 pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i32;
 pub type ConversionError = unsafe extern "C" fn() -> i32;

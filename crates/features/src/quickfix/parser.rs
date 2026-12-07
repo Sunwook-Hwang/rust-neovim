@@ -727,16 +727,6 @@ field_export!(reovim_qf_field_v, 11);
 field_export!(reovim_qf_field_s, 12);
 field_export!(reovim_qf_field_o, 13);
 /// # Safety
-/// The filename capture can be temporarily NUL terminated and restored.
-pub unsafe extern "C" fn reovim_qf_field_f(
-    m: *mut crate::regex::Match,
-    index: i32,
-    f: *mut Fields,
-    prefix: i32,
-) -> i32 {
-    unsafe { field(m, index, f, 0, prefix) }
-}
-/// # Safety
 /// The capture index and tail output slot are valid.
 pub use self::tail as reovim_qf_field_r;
 

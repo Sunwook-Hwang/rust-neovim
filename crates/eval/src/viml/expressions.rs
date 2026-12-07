@@ -154,14 +154,6 @@ pub unsafe extern "C" fn reovim_viml_shift_position(position: Position, shift: u
     }
 }
 /// # Safety
-/// Position is an initialized Native value.
-pub unsafe extern "C" fn reovim_viml_recolumn(position: Position, column: usize) -> Position {
-    Position {
-        line: position.line,
-        column,
-    }
-}
-/// # Safety
 /// Start points into a parser reader line; error text retains its original borrowed lifetime.
 pub unsafe extern "C" fn reovim_viml_set_error(
     state: *const State,
@@ -257,11 +249,6 @@ const NODE_PROPERTIES: [(i32, i32); 39] = [
 /// Kind is one of the original ExprASTNodeType values.
 pub unsafe extern "C" fn reovim_viml_node_level(kind: i32) -> i32 {
     NODE_PROPERTIES[kind as usize].0
-}
-/// # Safety
-/// Kind is one of the original ExprASTNodeType values.
-pub unsafe extern "C" fn reovim_viml_node_associativity(kind: i32) -> i32 {
-    NODE_PROPERTIES[kind as usize].1
 }
 /// # Safety
 /// Parse type is an initialized original enum value.

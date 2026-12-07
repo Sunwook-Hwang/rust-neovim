@@ -831,19 +831,6 @@ unsafe fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Ordering {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_item_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        let a = &*left.cast::<Item>();
-        let b = &*right.cast::<Item>();
-        item_order(a, b, CStr::from_ptr(a.pattern.cast()).count_bytes()) as i32
-    }
-}
-
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_fuzmatch_str_free(matches: *mut StringMatch, count: i32) {
     unsafe {
         if matches.is_null() {

@@ -659,10 +659,6 @@ pub unsafe extern "C" fn utf_char2cells(c: i32) -> i32 {
     }
 }
 
-pub unsafe extern "C" fn reovim_emoji_like(c: i32) -> bool {
-    grapheme::reovim_prop_is_emojilike(crate::utf8proc::boundclass(c))
-}
-
 pub unsafe extern "C" fn utf_ptr2cells(p_in: *const u8) -> i32 {
     // SAFETY: Caller passes a valid pointer to a NUL-terminated UTF-8 byte sequence.
     unsafe {

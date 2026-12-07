@@ -204,29 +204,6 @@ unsafe fn invoke(
     }
 }
 /// # Safety
-/// The host and argument array belong to the active native editor.
-pub unsafe extern "C" fn reovim_decor_provider_invoke(
-    index: i32,
-    name: *const u8,
-    reference: i32,
-    args: ApiArray,
-    default_true: bool,
-    result: *mut ApiArray,
-) -> bool {
-    // SAFETY: host points to the process-lifetime decoration host singleton; the other pointers follow this function's documented contract.
-    unsafe {
-        invoke(
-            &DecorProviders,
-            index as usize,
-            name,
-            reference,
-            args,
-            default_true,
-            result,
-        )
-    }
-}
-/// # Safety
 /// Window and host point to live native editor storage.
 pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
     window: *mut c_void,
@@ -952,13 +929,6 @@ unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
     }
 }
 /// # Safety
-/// Decoration chains are owned by the native editor and safe to destroy now.
-pub unsafe extern "C" fn reovim_decor_free_inner(vt: *mut VirtText, first: u32) {
-    unsafe {
-        free_inner(&Decorations, vt, first);
-    }
-}
-/// # Safety
 /// Decoration and host belong to the active native editor.
 pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration) {
     unsafe {
@@ -1319,16 +1289,6 @@ unsafe fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: 
                 .read(reovim_state::typed_refs::tab::NEXT)
                 .cast();
         }
-    }
-}
-/// # Safety
-/// Buffer and host belong to the active editor.
-pub unsafe extern "C" fn reovim_may_force_numberwidth_recompute(
-    buffer: *mut c_void,
-    unplace: bool,
-) {
-    unsafe {
-        recompute_number_width(&Decorations, buffer, unplace);
     }
 }
 unsafe fn put_sign(
