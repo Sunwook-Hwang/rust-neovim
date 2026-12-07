@@ -1662,13 +1662,6 @@ unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut Dec
         *item = index;
     }
 }
-/// # Safety
-/// State and range reference live native decoration storage.
-pub unsafe extern "C" fn reovim_decor_range_insert(state: *mut DecorState, range: *mut DecorRange) {
-    unsafe {
-        insert_range(&Decorations, state, range);
-    }
-}
 unsafe fn add_virtual(
     h: &Decorations,
     state: *mut DecorState,
@@ -1837,39 +1830,6 @@ unsafe fn add_inline(
             let mut sh = inline_sign(decor.data.highlight);
             add_sign(h, state, start, end, &mut sh, owned, namespace, mark, 0);
         }
-    }
-}
-/// # Safety
-/// State and decoration reference native storage valid during range insertion.
-pub unsafe extern "C" fn reovim_decor_range_add_from_inline(
-    state: *mut DecorState,
-    start_row: i32,
-    start_col: i32,
-    end_row: i32,
-    end_col: i32,
-    decor: InlineDecoration,
-    owned: bool,
-    namespace: u32,
-    mark: u32,
-) {
-    // SAFETY: host points to the process-lifetime decoration host singleton; the other pointers follow this function's documented contract.
-    unsafe {
-        add_inline(
-            &Decorations,
-            state,
-            MarkPos {
-                row: start_row,
-                col: start_col,
-            },
-            MarkPos {
-                row: end_row,
-                col: end_col,
-            },
-            decor,
-            owned,
-            namespace,
-            mark,
-        );
     }
 }
 /// # Safety

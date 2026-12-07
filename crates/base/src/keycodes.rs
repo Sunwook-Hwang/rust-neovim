@@ -314,30 +314,6 @@ pub unsafe fn reovim_simplify_key(c: i32, mods: *mut i32) -> i32 {
 
 /// # Safety
 /// The borrowed table and arguments obey the corresponding pinned C contract.
-pub unsafe fn reovim_handle_x_keys(c: i32) -> i32 {
-    handle_x_keys(c)
-}
-
-/// # Safety
-/// `mods` is a valid writable pointer; `did` is null or writable.
-pub unsafe fn reovim_extract_modifiers(
-    c: i32,
-    mods: *mut i32,
-    simplify: bool,
-    did: *mut bool,
-) -> i32 {
-    // SAFETY: `mods` is a valid writable pointer; `did` is null or writable.
-    unsafe {
-        let (out, simplified) = extract_modifiers_safe(c, &mut *mods, simplify);
-        if simplified && !did.is_null() {
-            *did = true;
-        }
-        out
-    }
-}
-
-/// # Safety
-/// The borrowed table and arguments obey the corresponding pinned C contract.
 pub unsafe fn reovim_find_special_key_in_table(c: i32) -> i32 {
     find_special_key_in_table(c)
 }

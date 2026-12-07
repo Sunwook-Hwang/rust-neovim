@@ -292,38 +292,6 @@ pub(crate) unsafe fn reovim_viml_debug_node(link: *const *const Node, prefix: *c
         }
     }
 }
-/// # Safety
-/// Stack contains initialized AST links; diagnostic host and text are live.
-#[allow(dead_code)]
-pub(crate) unsafe fn reovim_viml_debug_stack(
-    stack: *const Vector<*mut *mut Node, 16>,
-    message: *const u8,
-) {
-    unsafe {
-        fprintf(
-            crate::viml::retired::stderr,
-            c"\n%sstack: %zu:\n".as_ptr().cast(),
-            message,
-            (*stack).size,
-        );
-        for index in 0..(*stack).size {
-            reovim_viml_debug_node((*(*stack).items.add(index)).cast(), c"-".as_ptr().cast());
-        }
-    }
-}
-/// # Safety
-/// Token and diagnostic host satisfy the token representation contract.
-#[allow(dead_code)]
-pub(crate) unsafe fn reovim_viml_debug_token(state: *const State, token: Token) {
-    // SAFETY: Caller guarantees `state` and `token` satisfy `reovim_viml_token_string`'s contract.
-    unsafe {
-        fprintf(
-            crate::viml::retired::stderr,
-            c"\ntkn: %s\n".as_ptr().cast(),
-            reovim_viml_token_string(state, token, ptr::null_mut()),
-        );
-    }
-}
 
 #[cfg(test)]
 mod tests {

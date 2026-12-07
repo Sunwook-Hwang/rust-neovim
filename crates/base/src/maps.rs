@@ -784,28 +784,6 @@ pub unsafe fn reovim_mh_put_glyph(set: *mut Set, key: ApiString, status: *mut i3
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_pmap_del2(map: *mut Map, key: *const u8) {
-    // SAFETY: Caller grants exclusive access to `map` with heap-allocated pointer keys and values.
-    unsafe {
-        let mut key = key;
-        let mut allocated = ptr::null_mut::<c_void>();
-        let mut value = ptr::null_mut::<c_void>();
-        reovim_map_del(
-            map,
-            ptr::addr_of_mut!(key).cast(),
-            core::mem::size_of::<*const u8>(),
-            2,
-            core::mem::size_of::<*mut c_void>(),
-            ptr::addr_of_mut!(value).cast(),
-            ptr::addr_of_mut!(allocated).cast(),
-        );
-        crate::array_host::free(allocated);
-        crate::array_host::free(value);
-    }
-}
-
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_set_put(
     set: *mut Set,
     key: *const u8,

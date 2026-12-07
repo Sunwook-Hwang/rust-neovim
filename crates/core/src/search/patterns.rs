@@ -1244,28 +1244,6 @@ unsafe fn cmdline_search_stat(
         show_count(message);
     }
 }
-/// # Safety
-/// Search positions, bounded message buffer and editor services satisfy the pinned C contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_cmdline_search_stat(
-    dir: i32,
-    pos: *mut crate::value::mbyte::Position,
-    cursor: *mut crate::value::mbyte::Position,
-    wrapped: bool,
-    message: *mut u8,
-    capacity: usize,
-    recompute: bool,
-    maxcount: i32,
-    timeout: i32,
-) {
-    // SAFETY: Called on the main thread with valid search state and pattern pointers.
-    unsafe {
-        cmdline_search_stat(
-            dir, pos, cursor, wrapped, message, capacity, recompute, maxcount, timeout,
-        );
-    }
-}
-
 unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::Value) {
     use crate::value::mbyte::Position;
     use crate::value::{

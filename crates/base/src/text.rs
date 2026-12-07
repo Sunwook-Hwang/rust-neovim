@@ -1088,20 +1088,6 @@ pub struct KeyValue {
     pub length: usize,
 }
 /// # Safety
-/// Comparator records and their nullable strings satisfy native lifetime rules.
-pub unsafe fn reovim_cmp_keyvalue(
-    left: *const core::ffi::c_void,
-    right: *const core::ffi::c_void,
-    compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-) -> i32 {
-    // SAFETY: `left` and `right` address valid `KeyValue` records compatible with `compare`.
-    unsafe {
-        let left = &*left.cast::<KeyValue>();
-        let right = &*right.cast::<KeyValue>();
-        compare(left.value, right.value, left.length.max(right.length))
-    }
-}
-/// # Safety
 /// Non-NULL inputs are terminated, and the callback retains native locale semantics.
 pub unsafe fn reovim_striequal(
     left: *const u8,
