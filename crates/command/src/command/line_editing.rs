@@ -326,9 +326,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 *normal_native::state() = saved;
                 text
             };
-            (*crate::startup::globals_retired::lines_left
-                .get()
-                .cast::<i32>()) = *super::ex_cmds_retired::printing_native::rows() - 1;
+            reovim_base::editor_globals::set_lines_left(
+                *super::ex_cmds_retired::printing_native::rows() - 1,
+            );
             if text.is_null() {
                 break;
             }

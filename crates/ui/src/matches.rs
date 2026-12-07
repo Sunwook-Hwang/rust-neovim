@@ -88,10 +88,6 @@ pub(crate) fn last_line() -> *const i32 {
     retired::search_last_line.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn cursor_line() -> *mut i32 {
-    retired::search_hl_has_cursor_lnum.get().cast()
-}
-#[inline(always)]
 pub(crate) fn compatibility() -> *const *const u8 {
     retired::p_cpo.get().cast_const().cast()
 }
@@ -622,7 +618,7 @@ pub unsafe fn update_search_hl(
                     if s == global && (*s).cursor {
                         (*s).current = window_attr(w, HLF_LC);
                         if (*s).current != (*s).attr {
-                            *cursor_line() = n
+                            reovim_base::editor_globals::set_search_hl_has_cursor_lnum(n)
                         }
                     } else {
                         (*s).current = (*s).attr

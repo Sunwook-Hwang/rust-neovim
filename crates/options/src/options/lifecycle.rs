@@ -46,7 +46,7 @@ option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::
 option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{let value=WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_FLAGS);(if value!=0 {value} else {*crate::startup::globals_retired::ve_flags.get().cast_const().cast::<u32>()}) & !VIRTUAL_MASK});
 option_cb!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,{let value=WindowRef::from_raw_unchecked(window).read(win::SIDE_SCROLL);if value<0 {*crate::startup::globals_retired::p_siso.get().cast_const().cast::<i64>()} else {value}});
 option_cb!(reovim_check_redraw,(flags:u32)->(),{reovim_check_redraw_for(*crate::value::window::host::current_buf(),*crate::value::window::host::current_win(),flags)});
-option_safe!(reovim_redraw_titles,()->(),{*super::NEED_TITLE=true;*crate::options::host::tabline_redraw()=true});
+option_safe!(reovim_redraw_titles,()->(),{reovim_base::editor_globals::set_need_maketitle(1);*crate::options::host::tabline_redraw()=true});
 option_cb!(reovim_check_blending,(window:*mut c_void)->(),{let win=WindowRef::from_raw_unchecked(window);win.write(win::BLENDING,win.read(win::BLEND)>0 || (win.read(win::FLOATING)&&win.read(win::SHADOW)))});
 option_cb!(reovim_check_win_options,(window:*mut c_void)->(),{let win=WindowRef::from_raw_unchecked(window);reovim_check_winopt(win.field(win::OPTIONS));reovim_check_winopt(win.field(win::ALL_OPTIONS))});
 option_cb!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),{let (from,to)=(WindowRef::from_raw_unchecked(from),WindowRef::from_raw_unchecked(to));reovim_copy_winopt(from.field(win::OPTIONS),to.field(win::OPTIONS));reovim_copy_winopt(from.field(win::ALL_OPTIONS),to.field(win::ALL_OPTIONS));reovim_didset_window_options(to.as_ptr(),true)});

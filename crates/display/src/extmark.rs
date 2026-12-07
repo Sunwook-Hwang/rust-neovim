@@ -20,13 +20,6 @@ const SIGN_COUNT_LEN: usize = 9;
 fn current_buf() -> *mut *mut c_void {
     crate::decoration_provider::curbuf.get().cast()
 }
-#[inline(always)]
-fn splice_pending() -> *const i32 {
-    crate::decoration_provider::curbuf_splice_pending
-        .get()
-        .cast_const()
-        .cast()
-}
 const NO_UNDO: u16 = 1 << 4;
 const INVALIDATE: u16 = 1 << 5;
 const DECOR_EXT: u16 = 1 << 7;
@@ -757,7 +750,7 @@ pub unsafe extern "C" fn extmark_adjust(
 ) {
     // SAFETY: Caller provides a live buffer `b` and valid 1-based line adjustment coordinates.
     unsafe {
-        if *splice_pending() != 0 {
+        if reovim_base::editor_globals::curbuf_splice_pending() != 0 {
             return;
         }
         let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true) as isize;

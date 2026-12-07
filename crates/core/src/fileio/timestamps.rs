@@ -64,7 +64,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
                 *crate::value::window::host::current_buf(),
                 retired::ro_locked_offset(),
             ) > 0
-            || *retired::allbuf_lock_ptr() > 0
+            || reovim_base::editor_globals::allbuf_lock() > 0
         {
             reovim_base::editor_globals::set_need_check_timestamps(true);
             return 0;
@@ -260,7 +260,9 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         c"".as_ptr().cast(),
                         0,
                     );
-                    *retired::allbuf_lock_ptr() += 1;
+                    reovim_base::editor_globals::set_allbuf_lock(
+                        reovim_base::editor_globals::allbuf_lock() + 1,
+                    );
                     let event_name = *field::<*mut u8>(b, crate::value::window::BUF_FNAME);
                     let mut handled = reovim_autocmd_apply(
                         retired::EVENT_FILECHANGEDSHELL,
@@ -269,7 +271,9 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         false,
                         b,
                     );
-                    *retired::allbuf_lock_ptr() -= 1;
+                    reovim_base::editor_globals::set_allbuf_lock(
+                        reovim_base::editor_globals::allbuf_lock() - 1,
+                    );
                     *BUSY.get() = false;
                     if handled {
                         if !window::reovim_bufref_valid(saved.as_mut_ptr()) {

@@ -219,7 +219,7 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
         retired::storage_set_flags(b);
         retired::redraw_buf_status_later(b);
         *glob::REDRAW_TAB.ptr() = true;
-        *glob::TITLE.ptr() = true;
+        reovim_base::editor_globals::set_need_maketitle(1);
     }
 }
 
@@ -242,7 +242,7 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
             }
             retired::redraw_buf_status_later(b);
             *glob::REDRAW_TAB.ptr() = true;
-            *glob::TITLE.ptr() = true;
+            reovim_base::editor_globals::set_need_maketitle(1);
             retired::buffer_increment_tick(b);
         } else if always {
             retired::buffer_increment_tick(b);
@@ -255,7 +255,7 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
 pub unsafe extern "C-unwind" fn reovim_change_inserted(line: i32, col: i32, old: i32, new: i32) {
     // SAFETY: Main-thread current buffer and extmark state are live across the notification.
     unsafe {
-        if *glob::SPLICE_PENDING.ptr() == 0 {
+        if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
             retired::extmark_splice_cols(current(), line - 1, col, old, new, 1);
         }
         views::reovim_change_bytes(line, col);

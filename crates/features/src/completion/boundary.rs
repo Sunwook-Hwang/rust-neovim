@@ -63,7 +63,7 @@ pub(super) unsafe fn init_line(first: i32, indent: i32, line: *mut c_void) {
 internal_boundary!(reovim_init_ccline,(first:i32,indent:i32)->(), {init_line(first,indent,ccline())});
 internal_boundary!(reovim_cmd_startcol,()->i32, {command_load::<i32>(ccline(),6)+i32::from(command_load::<i32>(ccline(),5)!=0)});
 internal_boundary!(reovim_cmdline_at_end,()->bool, {command_load::<i32>(ccline(),3)>=command_load::<i32>(ccline(),2)});
-internal_boundary!(reovim_cmdline_charsize,(index:i32)->i32, {if *crate::options::host::cmdline_stars()>0 {1} else {crate::options::retired::ptr2cells(command_load::<*const u8>(ccline(),0).offset(index as isize))}});
+internal_boundary!(reovim_cmdline_charsize,(index:i32)->i32, {if reovim_base::editor_globals::cmdline_star()>0 {1} else {crate::options::retired::ptr2cells(command_load::<*const u8>(ccline(),0).offset(index as isize))}});
 internal_boundary!(reovim_cmdline_overstrike,()->bool, {command_load::<i32>(ccline(),9)!=0});
 internal_boundary!(reovim_cmdline_init,()->(), {ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE)});
 internal_boundary!(reovim_get_cmdline_firstc,()->i32, {command_load(ccline(),5)});

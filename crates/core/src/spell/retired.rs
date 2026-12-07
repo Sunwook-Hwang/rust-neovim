@@ -607,7 +607,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
                 crate::message::smsg_bytes(0, &buf[..written]);
             }
             4 | 5 => {
-                let rtl = *globals_retired::cmdmsg_rl.get().cast_const().cast::<bool>();
+                let rtl = reovim_base::editor_globals::cmdmsg_rl();
                 if let Some(out) = format_sugcommand_prompt(kind, rtl, cstr_prefix_bytes(text, n)) {
                     let io = iobuff_ptr();
                     crate::message::copy_bytes_to_buf(io, IOSIZE, &out);

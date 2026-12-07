@@ -106,9 +106,7 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
             *crate::startup::globals_retired::msg_no_more
                 .get()
                 .cast::<bool>() = true;
-            *crate::startup::globals_retired::lines_left
-                .get()
-                .cast::<i32>() = -1;
+            reovim_base::editor_globals::set_lines_left(-1);
         }
         let code = child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut());
         if !*crate::startup::globals_retired::got_int

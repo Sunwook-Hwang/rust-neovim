@@ -1663,7 +1663,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         }
         crate::autocmd::retired::block_autocmds();
         *crate::value::window::host::redrawing_disabled() += 1;
-        *globals_retired::no_u_sync.get().cast::<i32>() += 1;
+        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         let mut window = crate::value::window::reovim_win_float_find_preview();
         if window.is_null() {
             window = crate::value::window::reovim_win_float_create_preview(false, true);
@@ -1685,7 +1685,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         let mut line = 0;
         let mut width = 0;
         preview_text(window, info, &mut line, &mut width);
-        *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
+        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
         *crate::value::window::host::redrawing_disabled() -= 1;
         crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID);
         if !adjust_info(window, width, scratch) {
@@ -1993,7 +1993,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                     );
                 }
                 *crate::value::window::host::redrawing_disabled() += 1;
-                *globals_retired::no_u_sync.get().cast::<i32>() += 1;
+                reovim_base::editor_globals::set_no_u_sync(
+                    reovim_base::editor_globals::no_u_sync() + 1,
+                );
                 if !floating {
                     resized = crate::command::printing::reovim_tag_prepare_preview(false);
                 } else {
@@ -2006,7 +2008,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                         resized = true;
                     }
                 }
-                *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
+                reovim_base::editor_globals::set_no_u_sync(
+                    reovim_base::editor_globals::no_u_sync() - 1,
+                );
                 *crate::value::window::host::redrawing_disabled() -= 1;
                 reovim_base::editor_globals::set_g_do_tagpreview(0);
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -2035,7 +2039,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                     {
                         crate::value::window::reovim_buf_clear();
                     } else {
-                        *globals_retired::no_u_sync.get().cast::<i32>() += 1;
+                        reovim_base::editor_globals::set_no_u_sync(
+                            reovim_base::editor_globals::no_u_sync() + 1,
+                        );
                         result = crate::command::file_edit::reovim_do_ecmd(
                             0,
                             ptr::null_mut(),
@@ -2045,7 +2051,9 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             0,
                             ptr::null_mut(),
                         );
-                        *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
+                        reovim_base::editor_globals::set_no_u_sync(
+                            reovim_base::editor_globals::no_u_sync() - 1,
+                        );
                         if result == 1 {
                             use crate::options::{OptionData, OptionString, OptionValue};
                             for (index, text) in SCRATCH_OPTIONS.into_iter().zip([
@@ -2175,9 +2183,13 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                                 REDRAW_SOME_VALID,
                             );
                             if resized && valid_window(saved_window) {
-                                *globals_retired::no_u_sync.get().cast::<i32>() += 1;
+                                reovim_base::editor_globals::set_no_u_sync(
+                                    reovim_base::editor_globals::no_u_sync() + 1,
+                                );
                                 enter_window(saved_window, true);
-                                *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
+                                reovim_base::editor_globals::set_no_u_sync(
+                                    reovim_base::editor_globals::no_u_sync() - 1,
+                                );
                                 (*screen_host())
                                     .update_topline(*crate::value::window::host::current_win());
                             }
@@ -2185,9 +2197,13 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                             crate::screen::reovim_update_screen();
                             (*s).visible = true;
                             if !resized && valid_window(saved_window) {
-                                *globals_retired::no_u_sync.get().cast::<i32>() += 1;
+                                reovim_base::editor_globals::set_no_u_sync(
+                                    reovim_base::editor_globals::no_u_sync() + 1,
+                                );
                                 enter_window(saved_window, true);
-                                *globals_retired::no_u_sync.get().cast::<i32>() -= 1;
+                                reovim_base::editor_globals::set_no_u_sync(
+                                    reovim_base::editor_globals::no_u_sync() - 1,
+                                );
                             }
                             (*s).visible = false;
                             crate::screen::reovim_update_screen();

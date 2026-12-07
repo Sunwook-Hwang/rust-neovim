@@ -179,9 +179,11 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         *cursorline = adjust_cursorline(*cursorline, line, end, extra);
                     }
                 }
-                let search_cursor_line = glob::SEARCH_HL_HAS_CURSOR_LNUM.ptr();
-                if win_ptr == *window::current_win() && extra != 0 && *search_cursor_line >= line {
-                    *search_cursor_line += extra;
+                let search_cursor_line = reovim_base::editor_globals::search_hl_has_cursor_lnum();
+                if win_ptr == *window::current_win() && extra != 0 && search_cursor_line >= line {
+                    reovim_base::editor_globals::set_search_hl_has_cursor_lnum(
+                        search_cursor_line + extra,
+                    );
                 }
             }
         }

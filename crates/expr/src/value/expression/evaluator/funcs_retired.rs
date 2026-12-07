@@ -115,7 +115,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::Rows;
     pub(crate) use crate::startup::globals_retired::capture_ga;
     pub(crate) use crate::startup::globals_retired::cmdline_row;
-    pub(crate) use crate::startup::globals_retired::cmdline_star;
     pub(crate) use crate::startup::globals_retired::curtab;
     pub(crate) use crate::startup::globals_retired::did_emsg;
     pub(crate) use crate::startup::globals_retired::e_api_error;
@@ -130,7 +129,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::firstwin;
     pub(crate) use crate::startup::globals_retired::got_int;
     pub(crate) use crate::startup::globals_retired::lastbuf;
-    pub(crate) use crate::startup::globals_retired::lines_left;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::msg_col;
     pub(crate) use crate::startup::globals_retired::msg_row;

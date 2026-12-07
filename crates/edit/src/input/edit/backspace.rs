@@ -81,9 +81,8 @@ pub unsafe extern "C" fn reovim_ins_bs(
                                     .col)))
                     || (!crate::input::edit::controller::backspace_allowed(105)
                         && !reovim_base::editor_globals::arrow_used()
-                        && *crate::startup::globals_retired::ai_col.get().cast::<i32>() > 0
-                        && (*cursor()).col
-                            <= *crate::startup::globals_retired::ai_col.get().cast::<i32>())
+                        && reovim_base::editor_globals::ai_col() > 0
+                        && (*cursor()).col <= reovim_base::editor_globals::ai_col())
                     || (!crate::input::edit::controller::backspace_allowed(108)
                         && (*cursor()).col == 0)))
         {
@@ -97,9 +96,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
         if in_indent {
             *crate::input::edit::edit_hf::cindent() = false;
         }
-        *crate::startup::globals_retired::end_comment_pending
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_end_comment_pending(0);
         if *(crate::input::edit::retired::revins_on
             .get()
             .cast_const()
@@ -159,10 +156,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 crate::input::edit::edit_hf::decrement();
             } else {
                 if *crate::input::state::state_hf::mode() & 0x200 == 0
-                    || (*cursor()).line
-                        > *crate::startup::globals_retired::orig_line_count
-                            .get()
-                            .cast::<i32>()
+                    || (*cursor()).line > reovim_base::editor_globals::orig_line_count()
                 {
                     temp = crate::input::edit::lifecycle::cursor_character();
                     (*cursor()).line -= 1;

@@ -76,13 +76,6 @@ pub const fn no_local() -> i64 {
     -123456
 }
 #[inline(always)]
-pub fn no_sync() -> *const i32 {
-    crate::startup::globals_retired::no_u_sync
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub fn sandbox() -> *const i32 {
     crate::startup::globals_retired::sandbox
         .get()
@@ -598,7 +591,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void) {
 pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool) {
     // SAFETY: Caller guarantees `curbuf` and `no_u_sync` global are live.
     unsafe {
-        if current_buf().read(buf::UNDO_SYNCED) || (!force && *no_sync() > 0) {
+        if current_buf().read(buf::UNDO_SYNCED)
+            || (!force && reovim_base::editor_globals::no_u_sync() > 0)
+        {
             return;
         }
         if reovim_undo_level(current()) < 0 {

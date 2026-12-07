@@ -236,7 +236,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
                 ptr::null_mut(),
                 0,
             );
-            *editing_native::lines_left() = *super::navigation::rows() - 1;
+            reovim_base::editor_globals::set_lines_left(*super::navigation::rows() - 1);
             if (line != (*cursor()).line
                 || tick
                     != super::ex_docmd_retired::reovim_editing_changedtick(*super::ranges::buffer()))

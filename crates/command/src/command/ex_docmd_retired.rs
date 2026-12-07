@@ -1946,12 +1946,6 @@ pub(crate) mod editing_native {
             .cast::<i32>()
     }
     #[inline]
-    pub(crate) fn lines_left() -> *mut i32 {
-        crate::startup::globals_retired::lines_left
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn ex_getter() -> Option<Getter> {
         Some(getexline)
     }

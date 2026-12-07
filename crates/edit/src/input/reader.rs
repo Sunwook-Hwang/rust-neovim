@@ -521,13 +521,6 @@ pub(crate) mod rh_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn command_star() -> *const i32 {
-        crate::startup::globals_retired::cmdline_star
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn show_mode() -> *const i32 {
         crate::startup::globals_retired::p_smd
             .get()
@@ -860,7 +853,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         }
                         if *crate::input::state::state_hf::mode() & 8 != 0
                             && command_active()
-                            && *rh_hf::command_star() == 0
+                            && reovim_base::editor_globals::cmdline_star() == 0
                         {
                             let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
                             if crate::value::expression::text::reovim_ptr2cells(tail) == 1

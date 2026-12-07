@@ -93,10 +93,6 @@ pub(super) fn cmdline_row() -> *mut i32 {
 pub(super) fn msg_row() -> *mut i32 {
     crate::startup::globals_retired::msg_row.get().cast()
 }
-#[inline]
-pub(super) fn lines_left() -> *mut i32 {
-    crate::startup::globals_retired::lines_left.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {

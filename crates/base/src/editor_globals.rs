@@ -165,6 +165,18 @@ static MUST_REDRAW: AtomicI32 = AtomicI32::new(0);
 static TAB_PAGE_CLICK_DEFS_SIZE: AtomicUsize = AtomicUsize::new(0);
 static TSLUA_QUERY_PARSE_COUNT: AtomicU64 = AtomicU64::new(0);
 static VISUAL_MODE: AtomicI32 = AtomicI32::new(b'v' as i32);
+static AI_COL: AtomicI32 = AtomicI32::new(0);
+static ALLBUF_LOCK: AtomicI32 = AtomicI32::new(0);
+static CMDLINE_STAR: AtomicI32 = AtomicI32::new(0);
+static CMDMSG_RL: AtomicBool = AtomicBool::new(false);
+static CURBUF_SPLICE_PENDING: AtomicI32 = AtomicI32::new(0);
+static END_COMMENT_PENDING: AtomicI32 = AtomicI32::new(0);
+static HIGHLIGHT_MATCH: AtomicI32 = AtomicI32::new(0);
+static LINES_LEFT: AtomicI32 = AtomicI32::new(-1);
+static NEED_MAKETITLE: AtomicI32 = AtomicI32::new(1);
+static NO_U_SYNC: AtomicI32 = AtomicI32::new(0);
+static ORIG_LINE_COUNT: AtomicI32 = AtomicI32::new(0);
+static SEARCH_HL_HAS_CURSOR_LNUM: AtomicI32 = AtomicI32::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2116,6 +2128,150 @@ pub fn set_visual_mode(value: i32) {
     VISUAL_MODE.store(value, Ordering::Relaxed);
 }
 
+/// Autoindent column (`ai_col`).
+#[inline]
+pub fn ai_col() -> i32 {
+    AI_COL.load(Ordering::Relaxed)
+}
+
+/// Set `ai_col`.
+#[inline]
+pub fn set_ai_col(value: i32) {
+    AI_COL.store(value, Ordering::Relaxed);
+}
+
+/// All-buffers lock nesting count (`allbuf_lock`).
+#[inline]
+pub fn allbuf_lock() -> i32 {
+    ALLBUF_LOCK.load(Ordering::Relaxed)
+}
+
+/// Set `allbuf_lock`.
+#[inline]
+pub fn set_allbuf_lock(value: i32) {
+    ALLBUF_LOCK.store(value, Ordering::Relaxed);
+}
+
+/// Whether `inputsecret()` masks command-line characters with `*` (`cmdline_star`).
+#[inline]
+pub fn cmdline_star() -> i32 {
+    CMDLINE_STAR.load(Ordering::Relaxed)
+}
+
+/// Set `cmdline_star`.
+#[inline]
+pub fn set_cmdline_star(value: i32) {
+    CMDLINE_STAR.store(value, Ordering::Relaxed);
+}
+
+/// Right-to-left command-line message display (`cmdmsg_rl`).
+#[inline]
+pub fn cmdmsg_rl() -> bool {
+    CMDMSG_RL.load(Ordering::Relaxed)
+}
+
+/// Set `cmdmsg_rl`.
+#[inline]
+pub fn set_cmdmsg_rl(value: bool) {
+    CMDMSG_RL.store(value, Ordering::Relaxed);
+}
+
+/// Pending splice count for `curbuf` (`curbuf_splice_pending`).
+#[inline]
+pub fn curbuf_splice_pending() -> i32 {
+    CURBUF_SPLICE_PENDING.load(Ordering::Relaxed)
+}
+
+/// Set `curbuf_splice_pending`.
+#[inline]
+pub fn set_curbuf_splice_pending(value: i32) {
+    CURBUF_SPLICE_PENDING.store(value, Ordering::Relaxed);
+}
+
+/// Pending end-of-comment character in Insert mode (`end_comment_pending`).
+#[inline]
+pub fn end_comment_pending() -> i32 {
+    END_COMMENT_PENDING.load(Ordering::Relaxed)
+}
+
+/// Set `end_comment_pending`.
+#[inline]
+pub fn set_end_comment_pending(value: i32) {
+    END_COMMENT_PENDING.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:match` highlight is active (`highlight_match`).
+#[inline]
+pub fn highlight_match() -> i32 {
+    HIGHLIGHT_MATCH.load(Ordering::Relaxed)
+}
+
+/// Set `highlight_match`.
+#[inline]
+pub fn set_highlight_match(value: i32) {
+    HIGHLIGHT_MATCH.store(value, Ordering::Relaxed);
+}
+
+/// Lines remaining before `--More--` prompt (`lines_left`, default `-1`).
+#[inline]
+pub fn lines_left() -> i32 {
+    LINES_LEFT.load(Ordering::Relaxed)
+}
+
+/// Set `lines_left`.
+#[inline]
+pub fn set_lines_left(value: i32) {
+    LINES_LEFT.store(value, Ordering::Relaxed);
+}
+
+/// Whether window title needs updating (`need_maketitle`, default `1`).
+#[inline]
+pub fn need_maketitle() -> i32 {
+    NEED_MAKETITLE.load(Ordering::Relaxed)
+}
+
+/// Set `need_maketitle`.
+#[inline]
+pub fn set_need_maketitle(value: i32) {
+    NEED_MAKETITLE.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count suppressing undo sync (`no_u_sync`).
+#[inline]
+pub fn no_u_sync() -> i32 {
+    NO_U_SYNC.load(Ordering::Relaxed)
+}
+
+/// Set `no_u_sync`.
+#[inline]
+pub fn set_no_u_sync(value: i32) {
+    NO_U_SYNC.store(value, Ordering::Relaxed);
+}
+
+/// Original line count before a change (`orig_line_count`).
+#[inline]
+pub fn orig_line_count() -> i32 {
+    ORIG_LINE_COUNT.load(Ordering::Relaxed)
+}
+
+/// Set `orig_line_count`.
+#[inline]
+pub fn set_orig_line_count(value: i32) {
+    ORIG_LINE_COUNT.store(value, Ordering::Relaxed);
+}
+
+/// Cursor line number for `CurSearch` highlighting (`search_hl_has_cursor_lnum`).
+#[inline]
+pub fn search_hl_has_cursor_lnum() -> i32 {
+    SEARCH_HL_HAS_CURSOR_LNUM.load(Ordering::Relaxed)
+}
+
+/// Set `search_hl_has_cursor_lnum`.
+#[inline]
+pub fn set_search_hl_has_cursor_lnum(value: i32) {
+    SEARCH_HL_HAS_CURSOR_LNUM.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2808,5 +2964,58 @@ mod tests {
         let before_ts = tslua_query_parse_count();
         inc_tslua_query_parse_count();
         assert_eq!(tslua_query_parse_count(), before_ts.wrapping_add(1));
+    }
+
+    #[test]
+    fn pillar_a13_scalar_globals_roundtrip() {
+        assert_eq!(lines_left(), -1);
+        set_lines_left(24);
+        assert_eq!(lines_left(), 24);
+        set_lines_left(-1);
+
+        assert_eq!(need_maketitle(), 1);
+        set_need_maketitle(0);
+        assert_eq!(need_maketitle(), 0);
+        set_need_maketitle(1);
+
+        set_ai_col(4);
+        assert_eq!(ai_col(), 4);
+        set_ai_col(0);
+
+        set_allbuf_lock(1);
+        assert_eq!(allbuf_lock(), 1);
+        set_allbuf_lock(0);
+
+        set_cmdline_star(1);
+        assert_eq!(cmdline_star(), 1);
+        set_cmdline_star(0);
+
+        set_cmdmsg_rl(true);
+        assert!(cmdmsg_rl());
+        set_cmdmsg_rl(false);
+
+        set_curbuf_splice_pending(2);
+        assert_eq!(curbuf_splice_pending(), 2);
+        set_curbuf_splice_pending(0);
+
+        set_end_comment_pending(b'/' as i32);
+        assert_eq!(end_comment_pending(), b'/' as i32);
+        set_end_comment_pending(0);
+
+        set_highlight_match(1);
+        assert_eq!(highlight_match(), 1);
+        set_highlight_match(0);
+
+        set_no_u_sync(1);
+        assert_eq!(no_u_sync(), 1);
+        set_no_u_sync(0);
+
+        set_orig_line_count(100);
+        assert_eq!(orig_line_count(), 100);
+        set_orig_line_count(0);
+
+        set_search_hl_has_cursor_lnum(5);
+        assert_eq!(search_hl_has_cursor_lnum(), 5);
+        set_search_hl_has_cursor_lnum(0);
     }
 }

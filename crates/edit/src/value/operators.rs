@@ -806,11 +806,7 @@ unsafe fn pbyte(mut lp: Position, c: i32) {
             lp.col = if len > 1 { len - 2 } else { 0 };
         }
         *p.offset(lp.col as isize) = c as u8;
-        if *crate::startup::globals_retired::curbuf_splice_pending
-            .get()
-            .cast::<i32>()
-            == 0
-        {
+        if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
             ops_hf::splice_cols(lp.line - 1, lp.col, 1, 1);
         }
     }
@@ -2629,7 +2625,7 @@ unsafe fn do_join(
                 }
             }
 
-            if t > 0 && *ops_hf::splice_pending_count() == 0 {
+            if t > 0 && reovim_base::editor_globals::curbuf_splice_pending() == 0 {
                 let removed = curr.offset_from(curr_start) as i32;
                 {
                     let __rem = removed;
@@ -2697,7 +2693,9 @@ unsafe fn do_join(
         // column.  This is not Vi compatible, but Vi deletes the marks, thus that
         // should not really be a problem.
 
-        *ops_hf::splice_pending_count() += 1;
+        reovim_base::editor_globals::set_curbuf_splice_pending(
+            reovim_base::editor_globals::curbuf_splice_pending() + 1,
+        );
 
         let mut shifts = vec![(0i32, 0i32); count];
         let mut t = count as i32 - 1;
@@ -2766,7 +2764,9 @@ unsafe fn do_join(
         (*cur).line += 1;
         crate::storage::change::retired::del_lines(count as i32 - 1, false);
         (*cur).line = t;
-        *ops_hf::splice_pending_count() -= 1;
+        reovim_base::editor_globals::set_curbuf_splice_pending(
+            reovim_base::editor_globals::curbuf_splice_pending() - 1,
+        );
         *(*crate::startup::globals_retired::curbuf
             .get()
             .cast::<*mut u8>())
@@ -3254,7 +3254,9 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                     }
                     // replace the line
                     let _ = crate::storage::memline::native::ml_replace((*cur).line, newp, false);
-                    *ops_hf::splice_pending_count() += 1;
+                    reovim_base::editor_globals::set_curbuf_splice_pending(
+                        reovim_base::editor_globals::curbuf_splice_pending() + 1,
+                    );
                     let baselnum = (*cur).line;
                     if !after_p.is_null() {
                         let _ = crate::storage::memline::native::ml_append(
@@ -3268,7 +3270,9 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                         (*oend).line += 1;
                         ops_hf::xfree(after_p.cast());
                     }
-                    *ops_hf::splice_pending_count() -= 1;
+                    reovim_base::editor_globals::set_curbuf_splice_pending(
+                        reovim_base::editor_globals::curbuf_splice_pending() - 1,
+                    );
                     ops_hf::extmark_splice(
                         baselnum - 1,
                         bd.textcol,
@@ -3873,14 +3877,15 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                         {
                             crate::input::edit::retired::entry_beginline(0x01);
                             *crate::startup::globals_retired::did_ai.get().cast::<bool>() = true;
-                            *crate::startup::globals_retired::ai_col.get().cast::<i32>() =
+                            reovim_base::editor_globals::set_ai_col(
                                 (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                     *crate::startup::globals_retired::curwin
                                         .get()
                                         .cast::<*mut c_void>(),
                                 )
                                 .field(reovim_state::typed_refs::win::CURSOR))
-                                .col;
+                                .col,
+                            );
                         } else {
                             crate::input::edit::retired::entry_beginline(0);
                         }
@@ -4012,7 +4017,9 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                         return 0;
                     }
 
-                    *ops_hf::splice_pending_count() += 1;
+                    reovim_base::editor_globals::set_curbuf_splice_pending(
+                        reovim_base::editor_globals::curbuf_splice_pending() + 1,
+                    );
                     let startpos = *cur; // start position for delete
                     let deleted_bytes = get_region_bytecount(
                         b,
@@ -4038,7 +4045,9 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                     );
                     *cur = curpos; // restore curwin->w_cursor
                     do_join(2, false, false, false, false);
-                    *ops_hf::splice_pending_count() -= 1;
+                    reovim_base::editor_globals::set_curbuf_splice_pending(
+                        reovim_base::editor_globals::curbuf_splice_pending() - 1,
+                    );
                     ops_hf::extmark_splice(
                         startpos.line - 1,
                         startpos.col,

@@ -807,9 +807,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 .to_bytes()
                                 .contains(&(IDS[7] as u8))
                                 {
-                                    (*crate::startup::globals_retired::no_u_sync
-                                        .get()
-                                        .cast::<i32>()) += 1;
+                                    reovim_base::editor_globals::set_no_u_sync(
+                                        reovim_base::editor_globals::no_u_sync() + 1,
+                                    );
                                 }
                                 while (*FLAGS.get()).do_ask {
                                     if reovim_base::editor_globals::exmode_active() {
@@ -940,9 +940,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         if (*crate::startup::globals_retired::search_match_lines.get().cast::<i32>()) == 0 && (*crate::startup::globals_retired::search_match_endcol.get().cast::<i32>()) == 0 {
                                         (*crate::startup::globals_retired::search_match_endcol.get().cast::<i32>()) = 1;
                                     }
-                                        (*crate::startup::globals_retired::highlight_match
-                                            .get()
-                                            .cast::<bool>()) = true;
+                                        reovim_base::editor_globals::set_highlight_match(1);
                                         super::ex_docmd_retired::update_topline(
                                             *super::ranges::window(),
                                         );
@@ -983,9 +981,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         );
                                         typed =
                                             prompt_for_input(prompt, HLF_R, true, ptr::null_mut());
-                                        (*crate::startup::globals_retired::highlight_match
-                                            .get()
-                                            .cast::<bool>()) = false;
+                                        reovim_base::editor_globals::set_highlight_match(0);
                                         reovim_xfree(prompt.cast());
                                         reovim_base::editor_globals::set_msg_didout(false);
                                         gotocmdline(true);
@@ -1033,9 +1029,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 .to_bytes()
                                 .contains(&(IDS[7] as u8))
                                 {
-                                    (*crate::startup::globals_retired::no_u_sync
-                                        .get()
-                                        .cast::<i32>()) -= 1;
+                                    reovim_base::editor_globals::set_no_u_sync(
+                                        reovim_base::editor_globals::no_u_sync() - 1,
+                                    );
                                 }
                                 if typed == 110 {
                                     if nmatch > 1 {

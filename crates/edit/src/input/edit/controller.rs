@@ -256,18 +256,16 @@ pub unsafe extern "C" fn reovim_ins_del() {
             } else {
                 (*super::cursor()).col = column;
                 if *crate::input::state::state_hf::mode() & 0x200 != 0
-                    && *crate::startup::globals_retired::orig_line_count
-                        .get()
-                        .cast::<i32>()
+                    && reovim_base::editor_globals::orig_line_count()
                         > *super::buffer()
                             .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
                             .cast::<i32>()
                 {
-                    *crate::startup::globals_retired::orig_line_count
-                        .get()
-                        .cast::<i32>() = *super::buffer()
-                        .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                        .cast::<i32>();
+                    reovim_base::editor_globals::set_orig_line_count(
+                        *super::buffer()
+                            .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
+                            .cast::<i32>(),
+                    );
                 }
             }
         } else if crate::input::edit::lifecycle::delete_character(false) == 0 {

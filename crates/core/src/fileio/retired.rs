@@ -479,10 +479,6 @@ pub(super) fn already_warned_ptr() -> *mut bool {
     ALREADY_WARNED.get()
 }
 
-pub(super) fn allbuf_lock_ptr() -> *mut i32 {
-    globals_retired::allbuf_lock.get().cast()
-}
-
 pub(super) fn autoread_ptr() -> *const i32 {
     globals_retired::p_ar.get().cast_const().cast()
 }

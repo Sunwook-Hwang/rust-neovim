@@ -130,13 +130,13 @@ pub(crate) unsafe fn reovim_storage_swap_exists(buffer: *mut c_void, name: *mut 
     unsafe {
         native::set_vim_var_string(47i32, name, -1);
         native::set_vim_var_string(48i32, ptr::null(), -1);
-        *crate::startup::globals_retired::allbuf_lock
-            .get()
-            .cast::<i32>() += 1;
+        reovim_base::editor_globals::set_allbuf_lock(
+            reovim_base::editor_globals::allbuf_lock() + 1,
+        );
         native::swap_event(*field::<*mut u8>(buffer, native::BUF_FNAME));
-        *crate::startup::globals_retired::allbuf_lock
-            .get()
-            .cast::<i32>() -= 1;
+        reovim_base::editor_globals::set_allbuf_lock(
+            reovim_base::editor_globals::allbuf_lock() - 1,
+        );
         native::set_vim_var_string(47i32, ptr::null(), -1);
         match *native::get_vim_var_str(48i32) {
             b'o' => 1,

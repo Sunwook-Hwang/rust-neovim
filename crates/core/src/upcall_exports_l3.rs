@@ -1072,10 +1072,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
             .add(crate::options::RIGHTLEFT_WINDOW)
             .cast::<i32>()
             != 0;
-        *crate::message::host::command_rightleft().cast_mut() = rl;
+        reovim_base::editor_globals::set_cmdmsg_rl(rl);
         crate::message::reovim_msg_start();
         *crate::message::host::message_row() = *crate::message::host::rows() - 1;
-        *crate::message::host::lines_left() = *crate::message::host::rows();
+        reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());
         crate::spell::retired::reovim_spell_sugcommand_message(4, badlen, badptr);
         crate::message::reovim_msg_clr_eos();
         crate::message::reovim_msg_putchar(i32::from(b'\n'));
@@ -1126,7 +1126,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
     // SAFETY: uses global prompt upcall and message host.
     unsafe {
         let mut mouse_used = false;
-        *crate::message::host::command_rightleft().cast_mut() = false;
+        reovim_base::editor_globals::set_cmdmsg_rl(false);
         *crate::message::host::column() = 0;
         let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
             core::ptr::null_mut(),
@@ -1141,7 +1141,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
                     .cast::<i32>()
                     - reovim_base::editor_globals::mouse_row());
         }
-        *crate::message::host::lines_left() = *crate::message::host::rows();
+        reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());
         *crate::message::host::scroll() = msg_scroll_save;
         selected
     }

@@ -1857,8 +1857,4 @@ pub(crate) mod host_retired {
     pub(crate) fn did_cursorhold() -> *mut bool {
         globals::did_cursorhold.get().cast()
     }
-    #[inline(always)]
-    pub(crate) fn no_undo_sync() -> *mut i32 {
-        globals::no_u_sync.get().cast()
-    }
 }

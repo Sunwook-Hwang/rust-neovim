@@ -35,8 +35,8 @@ let need=crate::input::edit::edit_hf::need_undo().cast_mut();
   *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())= *cursor();if (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col>(*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).col&&!*need{*crate::input::edit::retired::update_Insstart_orig.get().cast::<bool>()=false;}
   *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=crate::input::edit::retired::reovim_insert_line_width(current_line());
   if crate::storage::undo::reovim_undo_save_cursor()==1{reovim_base::editor_globals::set_arrow_used(false);*need=false;}
-  *crate::startup::globals_retired::ai_col.get().cast::<i32>()=0;
-  if *crate::input::state::state_hf::mode()&0x200!=0{*crate::startup::globals_retired::orig_line_count.get().cast::<i32>()= *buffer().add(LINE_COUNT_OFFSET).cast::<i32>();*crate::startup::globals_retired::vr_lines_changed.get().cast::<i32>()=1;}
+  reovim_base::editor_globals::set_ai_col(0);
+  if *crate::input::state::state_hf::mode()&0x200!=0{reovim_base::editor_globals::set_orig_line_count(*buffer().add(LINE_COUNT_OFFSET).cast::<i32>());*crate::startup::globals_retired::vr_lines_changed.get().cast::<i32>()=1;}
   input_buffer::reovim_ResetRedobuff();input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast());*crate::input::edit::retired::new_insert_skip.get().cast::<i32>()=2;
  }else if *need&&crate::storage::undo::reovim_undo_save_cursor()==1{*need=false;}
  open_fold();i32::from(!(reovim_base::editor_globals::arrow_used()||*need))

@@ -1917,13 +1917,13 @@ unsafe fn echo(chunks: Array, history: bool, opts: *const EchoOptions, err: *mut
         };
         let (saved_wait, saved_lines, saved_any) = (
             *crate::message::host::wait_return(),
-            *crate::message::host::lines_left(),
+            reovim_base::editor_globals::lines_left(),
             reovim_base::editor_globals::msg_didany(),
         );
         let mut needs_clear = !history;
         if opts.truncate {
             *vim_hf::no_wait_return() += 1;
-            *crate::message::host::lines_left() = 0;
+            reovim_base::editor_globals::set_lines_left(0);
             reovim_base::editor_globals::set_msg_didany(true);
             *crate::message::host::no_more().cast_mut() = true;
         }
@@ -1939,7 +1939,7 @@ unsafe fn echo(chunks: Array, history: bool, opts: *const EchoOptions, err: *mut
         if opts.truncate {
             *crate::message::host::no_more().cast_mut() = false;
             reovim_base::editor_globals::set_msg_didany(saved_any);
-            *crate::message::host::lines_left() = saved_lines;
+            reovim_base::editor_globals::set_lines_left(saved_lines);
             *vim_hf::no_wait_return() -= 1;
             *crate::message::host::wait_return() = saved_wait;
         }

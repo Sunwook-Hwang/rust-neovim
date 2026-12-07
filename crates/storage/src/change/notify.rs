@@ -66,6 +66,6 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
             reovim_change_internal(buffer);
         }
         retired::buffer_increment_tick(buffer);
-        *glob::HIGHLIGHT_MATCH.ptr() = false;
+        reovim_base::editor_globals::set_highlight_match(0);
     }
 }

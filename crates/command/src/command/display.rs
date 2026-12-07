@@ -63,13 +63,6 @@ pub(crate) fn redraw_command() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn need_title() -> *const bool {
-    crate::startup::globals_retired::need_maketitle
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn message_column() -> *mut i32 {
     crate::startup::globals_retired::msg_col.get().cast::<i32>()
 }
@@ -154,7 +147,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
             super::ex_docmd_retired::redraw_curbuf_later(id(4));
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-        if *self::need_title() {
+        if reovim_base::editor_globals::need_maketitle() != 0 {
             super::ex_docmd_retired::maketitle();
         }
         *self::disabled() = disabled;

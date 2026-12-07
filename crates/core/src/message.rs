@@ -1585,7 +1585,7 @@ export!(reovim_msg_ui_flush,()->(), {let g=host::message_grid();if *host::ui_ext
 unsafe fn line_flush() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::command_rightleft() {
+        if reovim_base::editor_globals::cmdmsg_rl() {
             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror(
                 (*host::message_grid()).cols,
             );
@@ -1597,7 +1597,7 @@ unsafe fn cursor_goto(row: i32, col: i32) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let mut row = row;
-        let mut col = if *host::command_rightleft() {
+        let mut col = if reovim_base::editor_globals::cmdmsg_rl() {
             *host::columns() - 1 - col
         } else {
             col
@@ -1675,7 +1675,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                 if *host::more() != 0 && !recurse {
                     store_scroll(&mut saved_text, cursor, highlight, &mut saved_column, 1);
                 }
-                if *host::no_more() && *host::lines_left() == 0 {
+                if *host::no_more() && reovim_base::editor_globals::lines_left() == 0 {
                     break;
                 }
                 *host::column() = 0;
@@ -1684,7 +1684,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
             }
             if *host::message_row() >= *host::rows() {
                 *host::message_row() = *host::rows() - 1;
-                if *host::no_more() && *host::lines_left() == 0 {
+                if *host::no_more() && reovim_base::editor_globals::lines_left() == 0 {
                     break;
                 }
                 if !recurse {
@@ -1699,11 +1699,13 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                     if *host::command_row() > 0 && !reovim_base::editor_globals::exmode_active() {
                         *host::command_row() -= 1;
                     }
-                    if *host::lines_left() > 0 {
-                        *host::lines_left() -= 1;
+                    if reovim_base::editor_globals::lines_left() > 0 {
+                        reovim_base::editor_globals::set_lines_left(
+                            reovim_base::editor_globals::lines_left() - 1,
+                        );
                     }
                     if *host::more() != 0
-                        && *host::lines_left() == 0
+                        && reovim_base::editor_globals::lines_left() == 0
                         && *host::state() != retired::MODE_HITRETURN
                         && !*host::no_more()
                         && !reovim_base::editor_globals::exmode_active()
@@ -1823,12 +1825,12 @@ unsafe fn clear_eos() {
         if *host::ui_ext().add(4) {
             return;
         }
-        let start = if *host::command_rightleft() {
+        let start = if reovim_base::editor_globals::cmdmsg_rl() {
             0
         } else {
             *host::column()
         };
-        let end = if *host::command_rightleft() {
+        let end = if reovim_base::editor_globals::cmdmsg_rl() {
             *host::columns() - *host::column()
         } else {
             *host::columns()
@@ -1905,7 +1907,7 @@ unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll) -> *mut Scroll {
 export!(reovim_msg_clr_eos_force,()->(), {clear_eos()});
 export!(reovim_msg_clr_eos,()->(), {if *host::silent()==0 {clear_eos();}});
 export!(reovim_msg_clr_cmdline,()->(), {*host::message_row()= *host::command_row();*host::column()=0;clear_eos();});
-export!(reovim_msg_starthere,()->(), {*host::lines_left()= *host::command_row();reovim_base::editor_globals::set_msg_didany(false);});
+export!(reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(*host::command_row());reovim_base::editor_globals::set_msg_didany(false);});
 export!(reovim_msg_advance,(column:i32)->(), {if *host::silent()!=0 {*host::column()=column;}else{let target=column.min(*host::columns()-1);loop {if *host::column()>=target {break;}put_character(32,0);}}});
 export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {keep_message(text,highlight)});
 export!(reovim_msg_id_exists,(id:i64)->bool, {id>0 && id<*host::next_id()});
@@ -2021,7 +2023,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
                 scroll = -999999;
             } else if code == i32::from(b'G') {
                 scroll = 999999;
-                *host::lines_left() = 999999;
+                reovim_base::editor_globals::set_lines_left(999999);
             } else if code == i32::from(b':') || code == i32::from(b'q') || code == 3 || code == 27
             {
                 scroll = 0;
@@ -2039,7 +2041,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
                     *host::interrupt() = true;
                     *host::quit_more() = true;
                 }
-                *host::lines_left() = *host::rows() - 1;
+                reovim_base::editor_globals::set_lines_left(*host::rows() - 1);
             } else if code == retired::PAGER_KEYS[6] {
                 retired::multiqueue_process_events((*host::resize_events()).cast());
                 redraw = true;
@@ -2127,7 +2129,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
                     more_message(false);
                     continue;
                 }
-                *host::lines_left() = scroll;
+                reovim_base::editor_globals::set_lines_left(scroll);
             }
             break;
         }
@@ -2190,8 +2192,10 @@ unsafe fn start() {
             returned = true;
             *host::command_row() = *host::message_row();
         }
-        if !reovim_base::editor_globals::msg_didany() || *host::lines_left() < 0 {
-            *host::lines_left() = *host::command_row();
+        if !reovim_base::editor_globals::msg_didany()
+            || reovim_base::editor_globals::lines_left() < 0
+        {
+            reovim_base::editor_globals::set_lines_left(*host::command_row());
             reovim_base::editor_globals::set_msg_didany(false);
         }
         if *host::silent() == 0 {
@@ -2232,7 +2236,7 @@ unsafe fn delay(mut milliseconds: u64, ignore: bool) {
 }
 export!(reovim_msg_start,()->(), {start()});
 export!(reovim_msg_end,()->bool, {end()});
-export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;reovim_base::editor_globals::set_emsg_on_display(false);*host::command_row()= *host::message_row();*host::column()=0;if *host::silent()==0 {clear_eos();}*host::lines_left()= -1;});
+export!(reovim_msg_end_prompt,()->(), {*host::wait_return()=false;reovim_base::editor_globals::set_emsg_on_display(false);*host::command_row()= *host::message_row();*host::column()=0;if *host::silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
 export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (*host::command_height()>0 || *host::ui_ext().add(4))});
 export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
 export!(reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && *host::scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && *host::error_silent()==0 && !*host::assert_fails() && !*host::ui_ext().add(4) {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {*host::scroll()=0;}}});
@@ -2760,7 +2764,7 @@ unsafe fn wait_return(redraw: i32) {
         *host::wait_return() = false;
         reovim_base::editor_globals::set_did_wait_return(true);
         reovim_base::editor_globals::set_emsg_on_display(false);
-        *host::lines_left() = -1;
+        reovim_base::editor_globals::set_lines_left(-1);
         reset_source();
         if !(*host::kept()).is_null()
             && screen_size(*host::kept())
@@ -3842,7 +3846,7 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
         if *host::silent() == 0 {
             clear_eos();
         }
-        *host::lines_left() = -1;
+        reovim_base::editor_globals::set_lines_left(-1);
         result
     }
 }

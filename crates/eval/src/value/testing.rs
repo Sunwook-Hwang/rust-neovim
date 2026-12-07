@@ -818,7 +818,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         (*retired::need_wait_return()) = false;
         reovim_base::editor_globals::set_emsg_on_display(false);
         retired::msg_reset_scroll();
-        (*retired::lines_left()) = *retired::Rows();
+        reovim_base::editor_globals::set_lines_left(*retired::Rows());
         crate::allocation::xfree((*retired::emsg_assert_fails_msg()).cast());
         (*retired::emsg_assert_fails_msg()) = ptr::null_mut();
         crate::allocation::xfree(allocated.cast());

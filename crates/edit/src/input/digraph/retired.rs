@@ -32,13 +32,6 @@ pub(super) fn allow_keys_ptr() -> *mut i32 {
     crate::startup::globals_retired::allow_keys.get().cast()
 }
 #[inline]
-pub(super) fn cmdline_star_ptr() -> *const i32 {
-    crate::startup::globals_retired::cmdline_star
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 pub(super) fn msg_col_ptr() -> *const i32 {
     crate::startup::globals_retired::msg_col
         .get()

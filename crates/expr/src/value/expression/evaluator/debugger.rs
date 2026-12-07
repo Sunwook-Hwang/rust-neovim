@@ -821,7 +821,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 retired::reovim_debugger_native_execute_line(line, DOCMD_FLAGS);
                 reovim_base::editor_globals::set_debug_break_level(level);
             }
-            (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
+            reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         }
         crate::allocation::xfree(line.cast());
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_sub(1);
@@ -829,7 +829,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
         (*retired::need_wait_return()) = false;
         (*retired::msg_scroll()) = saved_scroll;
-        (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
+        reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         (*retired::State()) = saved_state;
         reovim_base::editor_globals::set_debug_mode(false);
         (*retired::did_emsg()) = saved_error;

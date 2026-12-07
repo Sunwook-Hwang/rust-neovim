@@ -2973,10 +2973,10 @@ unsafe fn maketitle() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if !super::host::title_redrawing() {
-            *super::NEED_TITLE = true;
+            reovim_base::editor_globals::set_need_maketitle(1);
             return;
         }
-        *super::NEED_TITLE = false;
+        reovim_base::editor_globals::set_need_maketitle(0);
         let previous_title = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(false);
         let previous_icon = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(true);
         if *super::TITLE_ENABLED == 0

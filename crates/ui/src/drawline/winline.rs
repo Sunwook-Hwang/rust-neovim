@@ -311,7 +311,7 @@ pub(super) unsafe fn reovim_winline_visual(
                     }
                 }
             }
-            if !*globals::highlight_match.get().cast_const().cast::<bool>()
+            if !reovim_base::editor_globals::highlight_match() != 0
                 && in_current
                 && cursor_block(
                     **crate::startup::globals_retired::p_sel
@@ -327,7 +327,7 @@ pub(super) unsafe fn reovim_winline_visual(
                 (*out).area = true;
                 (*out).attr = attribute(w, VISUAL_ATTR);
             }
-        } else if *globals::highlight_match.get().cast_const().cast::<bool>()
+        } else if reovim_base::editor_globals::highlight_match() != 0
             && w == *crate::value::window::host::current_win()
             && !foldtext
             && n >= (*field::<Position>(
@@ -1547,7 +1547,7 @@ pub(super) unsafe fn kernel_priority(
         }
         out.primary = if area != 0 {
             let attr = combine(line.line_attribute, area);
-            if !*globals::highlight_match.get().cast_const().cast::<bool>() {
+            if !reovim_base::editor_globals::highlight_match() != 0 {
                 combine(search, attr)
             } else {
                 attr

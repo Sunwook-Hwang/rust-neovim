@@ -1456,7 +1456,7 @@ function!(get_function_body,reovim_user_get_function_body,(command:*mut ExComman
                 line=if let Some(get)=(*command).getline{get(i32::from(b':'),(*command).cookie,indent,concatenate)}else{retired::getcmdline(i32::from(b':'),0,indent,concatenate)};
                 *to_free=line;
             }
-            if *fn_host::key_typed(){*fn_host::lines_left()=*fn_host::rows()-1;}
+            if *fn_host::key_typed(){reovim_base::editor_globals::set_lines_left(*fn_host::rows()-1);}
             if line.is_null(){
                 if let Some(ref m) = marker {
                     let mut cstr = Vec::with_capacity(m.len() + 1);

@@ -118,7 +118,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             .cast::<i32>()
             .cast_mut() = crate::input::edit::movement::MAX_COLUMN;
         if !*crate::startup::globals_retired::did_ai.get().cast::<bool>() {
-            *crate::startup::globals_retired::ai_col.get().cast::<i32>() = 0;
+            reovim_base::editor_globals::set_ai_col(0);
         }
         if (*s).command_character != 0
             && *crate::startup::globals_retired::restart_edit
@@ -149,11 +149,11 @@ pub unsafe extern "C" fn reovim_insert_enter(
         } else if matches!((*s).command_character, 86 | 118) {
             *mode = 0x310;
             (*s).replace_state = 0x310;
-            *crate::startup::globals_retired::orig_line_count
-                .get()
-                .cast::<i32>() = *super::buffer()
-                .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-                .cast::<i32>();
+            reovim_base::editor_globals::set_orig_line_count(
+                *super::buffer()
+                    .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
+                    .cast::<i32>(),
+            );
             *crate::startup::globals_retired::vr_lines_changed
                 .get()
                 .cast::<i32>() = 1;

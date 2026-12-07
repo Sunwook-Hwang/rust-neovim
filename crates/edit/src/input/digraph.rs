@@ -265,7 +265,7 @@ export!(reovim_get_digraph,(command_line:bool)->i32,h,{
     if first == 27 { return 0; }
     if first < 0 { return first; }
     if command_line {
-        if cells(first) == 1 && first < 128 && (*retired::cmdline_star_ptr()) == 0 {
+        if cells(first) == 1 && first < 128 && reovim_base::editor_globals::cmdline_star() == 0 {
             put_command(first as i8,true);
         }
     } else { retired::add_to_showcmd(first); }

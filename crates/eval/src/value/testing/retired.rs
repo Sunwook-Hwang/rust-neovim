@@ -77,10 +77,6 @@ pub(super) fn need_wait_return() -> *mut bool {
         .get()
         .cast()
 }
-#[inline]
-pub(super) fn lines_left() -> *mut i32 {
-    crate::startup::globals_retired::lines_left.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {

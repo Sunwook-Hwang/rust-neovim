@@ -7,7 +7,6 @@
 //! checks every field against the C headers.
 use crate::decoration::{Provider, ProviderVec};
 pub(crate) use crate::script::{Object, ScriptFn};
-pub use crate::startup::globals_retired::curbuf_splice_pending;
 use core::cell::{Cell, RefCell};
 use reovim_base::SyncCell;
 use std::collections::BTreeMap;

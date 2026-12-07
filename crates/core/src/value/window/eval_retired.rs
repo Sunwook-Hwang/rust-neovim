@@ -889,7 +889,6 @@ use crate::startup::globals_retired::msg_row;
 use crate::startup::globals_retired::msg_scroll;
 use crate::startup::globals_retired::msg_scrolled;
 use crate::startup::globals_retired::msg_silent;
-pub(crate) use crate::startup::globals_retired::need_maketitle;
 use crate::startup::globals_retired::need_wait_return;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 use crate::startup::globals_retired::no_wait_return;

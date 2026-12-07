@@ -195,10 +195,6 @@ pub(crate) const TITLE_FORMAT: *mut *mut u8 = crate::value::window::eval_retired
 pub(crate) const ICON_FORMAT: *mut *mut u8 = crate::value::window::eval_retired::p_iconstring
     .get()
     .cast();
-/// `&need_maketitle`
-pub(crate) const NEED_TITLE: *mut bool = crate::value::window::eval_retired::need_maketitle
-    .get()
-    .cast();
 /// `NameBuff`
 pub(crate) const LIST_NAME_BUFFER: *mut u8 =
     crate::value::window::eval_retired::NameBuff.get().cast();

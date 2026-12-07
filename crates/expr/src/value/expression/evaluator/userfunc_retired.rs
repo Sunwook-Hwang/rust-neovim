@@ -378,10 +378,6 @@ pub mod user_host {
         globals_retired::msg_scroll.get().cast()
     }
     #[inline(always)]
-    pub fn lines_left() -> *mut i32 {
-        globals_retired::lines_left.get().cast()
-    }
-    #[inline(always)]
     pub fn rows() -> *const i32 {
         globals_retired::Rows.get().cast_const().cast()
     }

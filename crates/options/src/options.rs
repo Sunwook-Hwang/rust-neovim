@@ -512,7 +512,7 @@ option_safe!(reovim_set_fileformat, (style:i32, flags:i32) -> (), {
     }
     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_status_later(*crate::value::window::host::current_buf());
     *crate::options::host::tabline_redraw() = true;
-    *NEED_TITLE = true;
+    reovim_base::editor_globals::set_need_maketitle(1);
 });
 export!(reovim_get_scrolloff_value, (window:*mut c_void) -> i64, {
     let buffer = WindowRef::from_raw_unchecked(window).read(win::BUFFER);
@@ -915,7 +915,7 @@ option_cb!(reovim_did_set_textwidth, (_args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_titlelen, (args:*mut OptionSet) -> *const u8, {
-    if *STARTUP!=2 && (*args).old.number!= *TITLE_LENGTH { *NEED_TITLE=true; }
+    if *STARTUP!=2 && (*args).old.number!= *TITLE_LENGTH { reovim_base::editor_globals::set_need_maketitle(1); }
     ptr::null()
 });
 export!(reovim_did_set_global_undolevels, (value:i64,old:i64) -> *const u8, {
@@ -3046,7 +3046,7 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
             }
             *WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::REDR_STATUS) = true;
             *crate::value::window::host::redraw_tabline() = true;
-            *NEED_TITLE = true;
+            reovim_base::editor_globals::set_need_maketitle(1);
         }
         Some(reovim_optval_copy(
             reovim_optval_from_varp(index, variable)))

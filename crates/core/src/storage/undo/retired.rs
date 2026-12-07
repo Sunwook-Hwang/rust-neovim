@@ -643,7 +643,6 @@ mod l2_upcall_exports {
         use crate::startup::globals_retired as g;
         match which {
             0 => (g::p_ul.get()).cast(),
-            1 => (g::no_u_sync.get()).cast(),
             2 => (g::sandbox.get()).cast(),
             3 => g::textlock.get().cast(),
             4 => (g::p_verbose.get()).cast(),

@@ -126,7 +126,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
   if internal{internal_format(width,second_indent,flags,character==0,character);}
  }
  if character==0{return;}
- if *crate::startup::globals_retired::did_ai.get().cast::<bool>()&&character== *crate::startup::globals_retired::end_comment_pending.get().cast::<i32>(){
+ if *crate::startup::globals_retired::did_ai.get().cast::<bool>()&&character== reovim_base::editor_globals::end_comment_pending(){
   let mut leader=[0u8;50];let line=super::arrow::current_line();let mut option=core::ptr::null_mut();
   let length=crate::storage::change::leader::reovim_change_leader_length(line,&mut option,false,true);
   if length>0&&!CStr::from_ptr(option.cast()).to_bytes().iter().all(|byte|*byte!=b'm'){
@@ -136,13 +136,13 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
    while *option!=0&&*option.sub(1)!=b':'{option=option.add(1);}
    let end=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast())as i32;
    let mut index=(*super::cursor()).col;loop{index-=1;if index<0||!white(*line.add(index as usize)as i32){break;}}index+=1;index-=middle;
-   if index>=0&&end>0&&leader[(end-1)as usize]as i32== *crate::startup::globals_retired::end_comment_pending.get().cast::<i32>(){
+   if index>=0&&end>0&&leader[(end-1)as usize]as i32== reovim_base::editor_globals::end_comment_pending(){
     super::lifecycle::reovim_backspace_until_column(index);
     crate::storage::change::reovim_change_insert_bytes(leader.as_mut_ptr(),(end-1)as usize);
    }
   }
  }
- *crate::startup::globals_retired::end_comment_pending.get().cast::<i32>()=0;*crate::startup::globals_retired::did_ai.get().cast::<bool>()=false;*crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;
+ reovim_base::editor_globals::set_end_comment_pending(0);*crate::startup::globals_retired::did_ai.get().cast::<bool>()=false;*crate::startup::globals_retired::did_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si.get().cast::<bool>()=false;*crate::startup::globals_retired::can_si_back.get().cast::<bool>()=false;
  if !special(character)&&crate::text_unicode::reovim_text_charlen(character)==1&&!has_event(CHARACTER_PRE_EVENT)
   &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc()!=0&&*crate::input::state::state_hf::mode()&0x100==0&&!crate::input::edit::controller::indent_on()&&*crate::startup::globals_retired::p_ri.get().cast::<i32>()==0{
   let mut text=[0u8;101];let mut column=0;text[0]=character as u8;let mut length=1usize;if width>0{column=super::ui::reovim_get_nolist_virtcol();}

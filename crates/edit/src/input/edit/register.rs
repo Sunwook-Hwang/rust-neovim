@@ -31,9 +31,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
         }
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
         *crate::input::buffer::buffer_hf::allow_keys() -= 1;
-        *crate::startup::globals_retired::no_u_sync
-            .get()
-            .cast::<i32>() += 1;
+        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         if name == 61 {
             let saved = *cursor();
             reovim_base::editor_globals::set_u_sync_once(2);
@@ -70,9 +68,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
                 redraw = true;
             }
         }
-        *crate::startup::globals_retired::no_u_sync
-            .get()
-            .cast::<i32>() -= 1;
+        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
         if reovim_base::editor_globals::u_sync_once() == 1 {
             *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
         }

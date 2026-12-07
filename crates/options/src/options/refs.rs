@@ -105,8 +105,6 @@ pub(crate) const SPELL_VALUES: *const *const u8 =
     (&raw const crate::options::retired::opt_spo_values).cast();
 /// `&p_magic`
 pub(crate) const MAGIC: *const i32 = (crate::options::retired::p_magic.get().cast_const()).cast();
-/// `&need_maketitle`
-pub(crate) const NEED_TITLE: *mut bool = crate::options::retired::need_maketitle.get().cast();
 /// `&p_ea`
 pub(crate) const EQUALALWAYS: *const i32 =
     (crate::options::retired::p_ea.get().cast_const()).cast();

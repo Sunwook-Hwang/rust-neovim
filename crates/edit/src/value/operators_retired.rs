@@ -1570,12 +1570,6 @@ pub(crate) mod ops_hf {
             .cast_const()
             .cast::<i32>()
     }
-    #[inline(always)]
-    pub(crate) fn splice_pending_count() -> *mut i32 {
-        crate::startup::globals_retired::curbuf_splice_pending
-            .get()
-            .cast::<i32>()
-    }
     pub(crate) use super::has_format_option;
     pub(crate) use super::utf_ptr2char as ptr2char;
     #[inline(always)]

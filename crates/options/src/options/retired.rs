@@ -25,14 +25,11 @@ use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
 use crate::startup::globals_retired::State;
 pub(crate) use crate::startup::globals_retired::VIsual_active;
-use crate::startup::globals_retired::allbuf_lock;
 use crate::startup::globals_retired::allow_keys;
 pub(crate) use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;
-use crate::startup::globals_retired::cmdline_star;
 pub(crate) use crate::startup::globals_retired::cmdmod;
-use crate::startup::globals_retired::cmdmsg_rl;
 use crate::startup::globals_retired::cmdpreview;
 use crate::startup::globals_retired::cmdwin_level;
 pub(crate) use crate::startup::globals_retired::cot_flags;
@@ -46,15 +43,12 @@ pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::global_busy;
 use crate::startup::globals_retired::got_int;
-use crate::startup::globals_retired::highlight_match;
 use crate::startup::globals_retired::km_startsel;
 pub(crate) use crate::startup::globals_retired::km_stopsel;
-use crate::startup::globals_retired::lines_left;
 use crate::startup::globals_retired::magic_overruled;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_no_more;
 use crate::startup::globals_retired::msg_silent;
-pub(crate) use crate::startup::globals_retired::need_maketitle;
 use crate::startup::globals_retired::new_last_cmdline;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::opt_bkc_values;
@@ -1896,20 +1890,12 @@ pub(super) mod host_fns {
         CMDLINE_OFFSETS.as_ptr()
     }
     #[inline(always)]
-    pub fn cmdline_stars() -> *const i32 {
-        cmdline_star.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_window_level() -> *const i32 {
         cmdwin_level.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn text_lock() -> *const i32 {
         textlock.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn all_buffer_lock() -> *const i32 {
-        (allbuf_lock.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn locked_buffer_error() -> *const u8 {
@@ -1926,10 +1912,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn key_typed() -> *const bool {
         KeyTyped.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn message_lines_left() -> *mut i32 {
-        lines_left.get().cast()
     }
     #[inline(always)]
     pub fn message_no_more() -> *mut bool {
@@ -2054,10 +2036,6 @@ pub(super) mod host_fns {
         (search_match_endcol.get().cast_const()).cast()
     }
     #[inline(always)]
-    pub fn search_highlight_match() -> *mut bool {
-        highlight_match.get().cast()
-    }
-    #[inline(always)]
     pub fn search_highlight_option() -> *const i32 {
         p_hls.get().cast_const().cast()
     }
@@ -2180,10 +2158,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_escape_option() -> u8 {
         120
-    }
-    #[inline(always)]
-    pub fn cmdline_rtl() -> *const bool {
-        cmdmsg_rl.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_key_rules() -> *const CommandKeyRule {

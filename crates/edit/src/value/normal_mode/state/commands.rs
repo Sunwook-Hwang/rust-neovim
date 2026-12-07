@@ -47,9 +47,9 @@ unsafe fn read_composing(s: *mut NormalState) {
         }
         (*s).ca.composing[(*s).ca.composing_length as usize] = 0;
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        *crate::value::normal_mode::host::no_undo_sync() += 1;
+        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         buffer::reovim_gotchars_ignore();
-        *crate::value::normal_mode::host::no_undo_sync() -= 1;
+        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
     }
 }
 

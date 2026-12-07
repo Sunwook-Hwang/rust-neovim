@@ -50,10 +50,6 @@ mod host {
         crate::startup::globals_retired::trylevel.get().cast()
     }
     #[inline(always)]
-    pub(super) fn ai_col() -> *mut i32 {
-        crate::startup::globals_retired::ai_col.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn did_throw() -> *mut bool {
         crate::startup::globals_retired::did_throw.get().cast()
     }
@@ -104,12 +100,6 @@ mod host {
     #[inline(always)]
     pub(super) fn insstart() -> *mut Position {
         crate::startup::globals_retired::Insstart.get().cast()
-    }
-    #[inline(always)]
-    pub(super) fn splice_pending() -> *mut i32 {
-        crate::startup::globals_retired::curbuf_splice_pending
-            .get()
-            .cast()
     }
     pub(super) use crate::cursor::plines::reovim_getvcol_nolist as vcol_nolist;
     pub(super) use crate::cursor::plines::reovim_win_chartabsize as chartabsize;
@@ -1013,7 +1003,9 @@ unsafe fn ins_try_si(c: i32) {
             ));
             set_indent(0, 1);
         }
-        *host::ai_col() = (*host::ai_col()).min((*cursor()).col);
+        reovim_base::editor_globals::set_ai_col(
+            reovim_base::editor_globals::ai_col().min((*cursor()).col),
+        );
     }
 }
 export!(reovim_ins_try_si,ins_try_si,(c:i32) -> ());
@@ -1520,11 +1512,13 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
                     (*host::insstart()).col - less
                 };
             }
-            *host::ai_col() = if *host::ai_col() <= less {
-                0
-            } else {
-                *host::ai_col() - less
-            };
+            reovim_base::editor_globals::set_ai_col(
+                if reovim_base::editor_globals::ai_col() <= less {
+                    0
+                } else {
+                    reovim_base::editor_globals::ai_col() - less
+                },
+            );
         }
         if *host::state() & 0x100 != 0 && *host::state() & 0x200 == 0 && start_col >= 0 {
             while start_col > (*cursor()).col {
@@ -1545,11 +1539,15 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
             let new_col = (*cursor()).col;
             crate::storage::memline::native::ml_replace((*cursor()).line, original, false);
             (*cursor()).col = original_col;
-            *host::splice_pending() += 1;
+            reovim_base::editor_globals::set_curbuf_splice_pending(
+                reovim_base::editor_globals::curbuf_splice_pending() + 1,
+            );
             retired::backspace_until_column(0);
             retired::ins_bytes(new_line);
             crate::allocation::xfree(new_line.cast());
-            *host::splice_pending() -= 1;
+            reovim_base::editor_globals::set_curbuf_splice_pending(
+                reovim_base::editor_globals::curbuf_splice_pending() - 1,
+            );
             let delta = original_col - new_col;
             retired::native_edit_splice(
                 (*cursor()).line - 1,

@@ -402,7 +402,7 @@ unsafe fn comment(
     // SAFETY: Caller guarantees `w.saved`, current buffer, and comments option remain live.
     unsafe {
         let forward = dir == retired::FORWARD;
-        *glob::END_COMMENT_PENDING.ptr() = 0;
+        reovim_base::editor_globals::set_end_comment_pending(0);
         let mut lead_flags = ptr::null_mut();
         let mut start = 0;
         w.lead_len = if flags & 2 != 0 {
@@ -450,7 +450,7 @@ unsafe fn comment(
             (*cursor()).col,
         );
         w.lead_len = plan.lead_len;
-        *glob::END_COMMENT_PENDING.ptr() = plan.end_comment_pending;
+        reovim_base::editor_globals::set_end_comment_pending(plan.end_comment_pending);
         let mut extra_space = plan.extra_space;
 
         if w.lead_len > 0 {
@@ -680,7 +680,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             first_char: 0,
         };
         if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
-            w.next = if (*cursor()).line < *glob::ORIG_LINE_COUNT.ptr() {
+            w.next = if (*cursor()).line < reovim_base::editor_globals::orig_line_count() {
                 save_line((*cursor()).line + 1)
             } else {
                 let p = allocation::reovim_xmalloc(1).cast::<u8>();
@@ -708,7 +708,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         }
         crate::undo::reovim_undo_clear_line(current());
         *glob::DID_SI.ptr() = false;
-        *glob::AI_COL.ptr() = 0;
+        reovim_base::editor_globals::set_ai_col(0);
         w.truncate = dir == retired::FORWARD && *glob::DID_AI.ptr();
         smart(&mut w, dir, flags, second, do_si);
         let do_cindent = *glob::PASTE.ptr() == 0
@@ -757,9 +757,11 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             *glob::DID_AI.ptr() = true;
             less_cols -= w.lead_len;
         } else {
-            *glob::END_COMMENT_PENDING.ptr() = 0;
+            reovim_base::editor_globals::set_end_comment_pending(0);
         }
-        *glob::SPLICE_PENDING.ptr() += 1;
+        reovim_base::editor_globals::set_curbuf_splice_pending(
+            reovim_base::editor_globals::curbuf_splice_pending() + 1,
+        );
         let old = *cursor();
         let old_flags = *glob::CMDMOD.ptr();
         let mut prompt_moved = ptr::null_mut();
@@ -794,7 +796,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             let mut appended;
             if *glob::STATE.ptr() & MODE_VREPLACE_FLAG == 0
-                || old.line >= *glob::ORIG_LINE_COUNT.ptr()
+                || old.line >= reovim_base::editor_globals::orig_line_count()
             {
                 if memline::reovim_ml_append_current((*cursor()).line, w.extra, 0, 0) == 0 {
                     break 'edit false;
@@ -830,7 +832,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     retired::set_indent(w.new_indent, 10);
                 }
                 less_cols -= (*cursor()).col;
-                *glob::AI_COL.ptr() = (*cursor()).col;
+                reovim_base::editor_globals::set_ai_col((*cursor()).col);
                 if is_normal_replace(*glob::STATE.ptr()) {
                     for _ in 0..(*cursor()).col {
                         retired::replace_push_nul();
@@ -935,7 +937,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     true,
                 );
             }
-            *glob::SPLICE_PENDING.ptr() -= 1;
+            reovim_base::editor_globals::set_curbuf_splice_pending(
+                reovim_base::editor_globals::curbuf_splice_pending() - 1,
+            );
             (*cursor()).col = w.new_column;
             (*cursor()).extra = 0;
             let virtual_state = if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
@@ -952,12 +956,12 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     && option(buf::AUTOINDENT) != 0
                 {
                     retired::open_lisp_indent();
-                    *glob::AI_COL.ptr() = retired::getwhitecols_curline() as i32;
+                    reovim_base::editor_globals::set_ai_col(retired::getwhitecols_curline() as i32);
                 } else if do_cindent
                     || (option(buf::AUTOINDENT) != 0 && retired::use_indentexpr_for_lisp())
                 {
                     retired::do_c_expr_indent();
-                    *glob::AI_COL.ptr() = retired::getwhitecols_curline() as i32;
+                    reovim_base::editor_globals::set_ai_col(retired::getwhitecols_curline() as i32);
                 }
             }
             if virtual_state != 0 {

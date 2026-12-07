@@ -372,7 +372,7 @@ pub(super) unsafe fn apply(
             }
             if *super::CURRENT_BUFFER == old_buffer && flags & RESTORE_CHANGED != 0 {
                 if (*field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0) != saved_changed {
-                    *NEED_TITLE = true;
+                    reovim_base::editor_globals::set_need_maketitle(1);
                 }
                 *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) = i32::from(saved_changed);
             }
@@ -464,9 +464,6 @@ pub(crate) const REDRAW_DISABLED: *mut i32 = crate::startup::globals_retired::Re
     .cast();
 /// `&KeyTyped`
 pub(crate) const KEY_TYPED: *mut bool = crate::startup::globals_retired::KeyTyped.get().cast();
-/// `&need_maketitle`
-pub(crate) const NEED_TITLE: *mut bool =
-    crate::startup::globals_retired::need_maketitle.get().cast();
 /// `&did_emsg`
 pub(crate) const DID_EMSG: *mut i32 = crate::startup::globals_retired::did_emsg.get().cast();
 /// `MAXPATHL`

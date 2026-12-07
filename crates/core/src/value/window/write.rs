@@ -1297,7 +1297,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     .contains(&b'Z')
             {
                 *field::<i32>(buffer, crate::value::window::BUFFER_READONLY) = 0;
-                *super::NEED_TITLE = true;
+                reovim_base::editor_globals::set_need_maketitle(1);
                 super::host::status_redraw_all();
             }
             end = end.min(load(buffer, crate::value::window::BUF_LINES));

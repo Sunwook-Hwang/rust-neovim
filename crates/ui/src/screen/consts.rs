@@ -41,11 +41,6 @@ pub(crate) const VIRTUALEDIT_BLOCK: u32 = 5;
 pub(crate) const MATCH_NEXT: usize = 0;
 /// `offsetof(matchitem_T, mit_match.regprog)`
 pub(crate) const MATCH_PROGRAM: usize = 24;
-/// `&search_hl_has_cursor_lnum`
-pub(crate) const CURSOR_SEARCH_LINE: *mut i32 =
-    crate::startup::globals_retired::search_hl_has_cursor_lnum
-        .get()
-        .cast();
 /// `&exiting`
 pub(crate) const EXITING: *const bool = crate::startup::globals_retired::exiting
     .get()
@@ -56,9 +51,6 @@ pub(crate) const FORBIDDEN: *const bool = crate::startup::globals_retired::redra
     .get()
     .cast_const()
     .cast();
-/// `&need_maketitle`
-pub(crate) const NEED_TITLE: *mut bool =
-    crate::startup::globals_retired::need_maketitle.get().cast();
 /// `FR_LEAF`
 pub(crate) const FRAME_LEAF: i32 = 0;
 /// `FR_ROW`
@@ -239,8 +231,6 @@ pub(crate) const EDIT_SUBMODE_EXTRA: *const *mut u8 =
 /// `&msg_no_more`
 pub(crate) const MESSAGE_NO_MORE: *mut bool =
     crate::startup::globals_retired::msg_no_more.get().cast();
-/// `&lines_left`
-pub(crate) const LINES_LEFT: *mut i32 = crate::startup::globals_retired::lines_left.get().cast();
 /// `&VIsual_select`
 pub(crate) const VISUAL_SELECT: *const bool = crate::startup::globals_retired::VIsual_select
     .get()

@@ -112,8 +112,6 @@ pub(super) mod glob {
     use super::{GlobalKey, Position, c_void};
 
     pub(in super::super) const REDRAW_TAB: GlobalKey<bool> = GlobalKey::new(0);
-    pub(in super::super) const TITLE: GlobalKey<bool> = GlobalKey::new(1);
-    pub(in super::super) const SPLICE_PENDING: GlobalKey<i32> = GlobalKey::new(2);
     pub(in super::super) const DELCOMBINE: GlobalKey<i32> = GlobalKey::new(3);
     pub(in super::super) const RESTART: GlobalKey<i32> = GlobalKey::new(4);
     pub(in super::super) const STATE: GlobalKey<i32> = GlobalKey::new(5);
@@ -130,26 +128,21 @@ pub(super) mod glob {
     pub(in super::super) const SILENT_MODE: GlobalKey<bool> = GlobalKey::new(16);
     pub(in super::super) const EMSG_SILENT: GlobalKey<i32> = GlobalKey::new(17);
     pub(in super::super) const IN_ASSERT_FAILS: GlobalKey<bool> = GlobalKey::new(18);
-    pub(in super::super) const HIGHLIGHT_MATCH: GlobalKey<bool> = GlobalKey::new(19);
     pub(in super::super) const NEED_WAIT_RETURN: GlobalKey<bool> = GlobalKey::new(20);
     pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);
     pub(in super::super) const CURRENT_TAB: GlobalKey<*mut c_void> = GlobalKey::new(22);
     pub(in super::super) const INSSTART: GlobalKey<Position> = GlobalKey::new(23);
-    pub(in super::super) const AI_COL: GlobalKey<i32> = GlobalKey::new(24);
     pub(in super::super) const CAN_SI: GlobalKey<bool> = GlobalKey::new(25);
     pub(in super::super) const CAN_SI_BACK: GlobalKey<bool> = GlobalKey::new(26);
     pub(in super::super) const CMDMOD: GlobalKey<i32> = GlobalKey::new(27);
     pub(in super::super) const DID_AI: GlobalKey<bool> = GlobalKey::new(28);
     pub(in super::super) const DID_SI: GlobalKey<bool> = GlobalKey::new(29);
-    pub(in super::super) const END_COMMENT_PENDING: GlobalKey<i32> = GlobalKey::new(30);
     pub(in super::super) const INHIBIT_DELETE_COUNT: GlobalKey<i32> = GlobalKey::new(31);
     pub(in super::super) const LAST_CURSORMOVED: GlobalKey<Position> = GlobalKey::new(32);
     pub(in super::super) const LAST_CURSORMOVED_WIN: GlobalKey<*mut c_void> = GlobalKey::new(33);
-    pub(in super::super) const ORIG_LINE_COUNT: GlobalKey<i32> = GlobalKey::new(34);
     pub(in super::super) const PASTE: GlobalKey<i32> = GlobalKey::new(35);
     pub(in super::super) const SHIFTROUND: GlobalKey<i32> = GlobalKey::new(36);
     pub(in super::super) const REDRAW_NOT_ALLOWED: GlobalKey<bool> = GlobalKey::new(37);
-    pub(in super::super) const SEARCH_HL_HAS_CURSOR_LNUM: GlobalKey<i32> = GlobalKey::new(38);
     pub(in super::super) const VR_LINES_CHANGED: GlobalKey<i32> = GlobalKey::new(39);
 }
 
