@@ -101,8 +101,8 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2s_update_unload as update_unload, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_firstbuf_ptr as firstbuf_ptr, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_remove as os_remove,
-    reovim_upcall_l3_os_time as os_time, reovim_upcall_l3_out_msg_putchar as msg_putchar,
-    reovim_upcall_l3_sugcmd_msg_puts as msg_puts, reovim_upcall_l3_verbose_enter as verbose_enter,
+    reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
+    reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
     reovim_upcall_l4d_em_apply_undo as extmark_apply_undo,
     reovim_upcall_l5c_check_cursor_col as check_cursor_col,
@@ -113,6 +113,7 @@ pub(super) use crate::upcalls::{
 };
 pub(super) use reovim_base::libc_ext::{close, fclose, fdopen, fflush, fread, fwrite, getc};
 pub(super) use reovim_base::text::copy_option_part_cstr as copy_option_part;
+pub(super) use reovim_base::upcalls::os_time_secs as os_time;
 
 fn format_into_cstr_buf(out: &mut [u8], args: core::fmt::Arguments<'_>) {
     if out.is_empty() {

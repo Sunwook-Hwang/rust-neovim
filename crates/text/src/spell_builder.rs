@@ -18,13 +18,14 @@ use crate::spell_wordtree::{
 };
 use crate::spell_write::{self as write, OFF_SI_ADD, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
-    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_isdir as os_isdir,
+    reovim_upcall_l3_os_path_exists as os_path_exists,
     reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
 };
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
 use reovim_base::paths::path_tail_cstr as path_tail;
+use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{garray, hashtab};
 
 const SPELLINFO_SIZE: usize = 736;

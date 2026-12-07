@@ -26,7 +26,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
-    pub fn reovim_upcall_l3_emsg(s: *const u8);
     pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
@@ -55,7 +54,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_affix_convert(spin: *mut c_void, line: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l3_spell_affix_conv_setup_failed(spin: *mut c_void, enc: *mut u8) -> bool;
     pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
-    pub fn reovim_upcall_l3_os_time() -> u64;
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
     pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
@@ -143,7 +141,6 @@ unsafe extern "C-unwind" {
         endpoint: *mut u8,
     ) -> bool;
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
-    pub fn reovim_upcall_l3_sugcmd_message(kind: i32, len: i32, ptr: *const u8);
     pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
     pub fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8);
     pub fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
@@ -191,7 +188,6 @@ unsafe extern "C-unwind" {
     // L3 regex engine upcalls.
     pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
-    pub fn reovim_upcall_l3_regex_iemsg(msg: *const u8);
     pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
@@ -205,7 +201,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void;
     pub fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool;
     pub fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8;
-    pub fn reovim_upcall_l3_regex_arabic_shaping() -> bool;
     pub fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
     pub fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_tv_list_append_string(
@@ -252,4 +247,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub fn reovim_upcall_l2_undo_msg_end() -> bool;
     pub fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
+}
+
+/// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).
+///
+/// # Safety
+/// Must be called on the main editor thread with initialized global options.
+pub unsafe fn arabic_shaping() -> bool {
+    // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
+    unsafe { *reovim_upcall_l3_p_arshape_ptr() != 0 && *reovim_upcall_l3_p_tbidi_ptr() == 0 }
 }

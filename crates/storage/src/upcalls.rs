@@ -33,8 +33,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     /// `ml_open_file` callback for `memfile`.
     pub fn reovim_upcall_l2s_storage_open_file(buf: *mut c_void);
-    /// `error` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_error(kind: i32);
     /// `diff::compare::cluster` callback for `diff_engine`.
     pub fn reovim_upcall_l2_diff_cluster(p: *const u8) -> i32;
     /// `diff::compare::fold` callback for `diff_engine`.
@@ -100,7 +98,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    pub fn reovim_upcall_l2_fileio_p_enc() -> *mut u8;
+    pub fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l2_fileio_p_ccv() -> *mut u8;
     pub fn reovim_upcall_l2_fileio_p_fencs() -> *mut u8;
     pub fn reovim_upcall_l2_fileio_p_ffs() -> *mut u8;
@@ -112,7 +110,8 @@ unsafe extern "C-unwind" {
         buf: *const c_void,
         eap: *const c_void,
     ) -> i32;
-    pub fn reovim_upcall_l3_emsg(msg: *const u8);
+    pub fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32;
+    pub fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32;
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
@@ -180,7 +179,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
-    pub fn reovim_upcall_l3_regex_arabic_shaping() -> bool;
     pub fn reovim_upcall_l2_path_emsg_silent_ptr() -> *mut i32;
     pub fn reovim_upcall_l2_path_fix_case(name: *mut u8);
     pub fn reovim_upcall_l2_path_regexec_ic(prog: *mut c_void, ic: bool, line: *mut u8) -> bool;
@@ -232,7 +230,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_feat_fold_open_cursor();
     pub fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_undo_os_setperm(name: *const u8, perm: i32) -> i32;
-    pub fn reovim_upcall_l3_os_time() -> u64;
     pub fn reovim_upcall_l2_undo_messaging() -> bool;
     pub fn reovim_upcall_l2_undo_msg_start();
     pub fn reovim_upcall_l2_undo_msg_end() -> bool;
@@ -385,4 +382,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_chg_open_lisp_indent();
     pub fn reovim_upcall_l2_chg_mb_adjust_cursor();
     pub fn reovim_upcall_l2_chg_mb_prevptr(base: *mut u8, p: *mut u8) -> *mut u8;
+}
+
+/// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).
+///
+/// # Safety
+/// Must be called on the main editor thread with initialized global options.
+pub unsafe fn arabic_shaping() -> bool {
+    // SAFETY: `p_arshape` and `p_tbidi` are live process-global `i32` options.
+    unsafe { *reovim_upcall_l3_p_arshape_ptr() != 0 && *reovim_upcall_l3_p_tbidi_ptr() == 0 }
 }

@@ -10,8 +10,8 @@ use crate::spell_wordtree::{
 };
 use crate::upcalls::{
     reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_os_time as os_time,
-    reovim_upcall_l3_p_enc_ptr as p_enc_ptr, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
+    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_regex_exec_program as regex_exec_program,
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
@@ -25,6 +25,7 @@ use core::{
     mem, ptr,
 };
 use reovim_base::allocation;
+use reovim_base::upcalls::os_time_secs as os_time;
 use reovim_base::{
     hash::reovim_hash_hash,
     hashtab::{self, HashTable},

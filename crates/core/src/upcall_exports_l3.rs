@@ -131,16 +131,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_head_off(
 }
 
 /// # Safety
-/// Forwards `message::emsg` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_emsg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_emsg(s: *const u8) {
-    // SAFETY: caller guarantees `s` is a valid NUL-terminated error message.
-    unsafe {
-        crate::message::emsg(s);
-    }
-}
-
-/// # Safety
 /// Forwards `reovim_os_fopen` for `reovim-text::spell_write`.
 #[unsafe(export_name = "reovim_upcall_l3_os_fopen")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
@@ -261,14 +251,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len:
     unsafe {
         crate::message::smsg_bytes(0, core::slice::from_raw_parts(ptr, len));
     }
-}
-
-/// # Safety
-/// Forwards `reovim_os_time` for `reovim-text::spell_wordfile`.
-#[unsafe(export_name = "reovim_upcall_l3_os_time")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_time() -> u64 {
-    // SAFETY: OS wall-clock query has no pointer preconditions.
-    unsafe { crate::os_time::reovim_os_time() }
 }
 
 /// # Safety
@@ -569,18 +551,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) 
 }
 
 /// # Safety
-/// Forwards `reovim_spell_sugcommand_message` for `reovim-text::spell_suggest_command`.
-#[unsafe(export_name = "reovim_upcall_l3_sugcmd_message")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_message(
-    kind: i32,
-    len: i32,
-    ptr: *const u8,
-) {
-    // SAFETY: caller upholds `reovim_spell_sugcommand_message`'s pointer contract.
-    unsafe { crate::spell::retired::reovim_spell_sugcommand_message(kind, len, ptr) }
-}
-
-/// # Safety
 /// Starts the `z=` suggestion list display and returns whether `'rightleft'` is active.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_choose_begin")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
@@ -598,7 +568,27 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
         crate::message::reovim_msg_start();
         *crate::message::host::message_row() = *crate::message::host::rows() - 1;
         reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());
-        crate::spell::retired::reovim_spell_sugcommand_message(4, badlen, badptr);
+        let slice = if badptr.is_null() || badlen <= 0 {
+            &[][..]
+        } else {
+            let cap = badlen as usize;
+            let mut len = 0;
+            while len < cap && *badptr.add(len) != 0 {
+                len += 1;
+            }
+            core::slice::from_raw_parts(badptr, len)
+        };
+        let (prefix, suffix) = if rl {
+            (b":ot \"".as_slice(), b"\" egnahC".as_slice())
+        } else {
+            (b"Change \"".as_slice(), b"\" to:".as_slice())
+        };
+        let mut out = Vec::with_capacity(prefix.len() + slice.len() + suffix.len() + 1);
+        out.extend_from_slice(prefix);
+        out.extend_from_slice(slice);
+        out.extend_from_slice(suffix);
+        out.push(0);
+        crate::message::reovim_msg_puts(out.as_ptr());
         crate::message::reovim_msg_clr_eos();
         crate::message::reovim_msg_putchar(i32::from(b'\n'));
         reovim_base::editor_globals::set_msg_scroll(1);
@@ -764,16 +754,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
 }
 
 /// # Safety
-/// Forwards `reovim_iemsg` for `reovim-text::regex_engine`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_iemsg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_iemsg(msg: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `msg`.
-    unsafe {
-        crate::message::reovim_iemsg(msg);
-    }
-}
-
-/// # Safety
 /// Forwards `mbyte::reovim_mb_tolower` for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_mb_tolower")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32 {
@@ -847,13 +827,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mu
         .get()
         .cast_const()
         .cast()
-}
-
-/// # Safety
-/// Forwards `arabic_shaping()`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_arabic_shaping")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_arabic_shaping() -> bool {
-    crate::value::mbyte::arabic_shaping()
 }
 
 /// # Safety

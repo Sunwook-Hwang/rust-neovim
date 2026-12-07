@@ -180,7 +180,7 @@ impl Expansion {
                     0,
                     false,
                     utf8proc_grapheme_break_stateful,
-                    crate::upcalls::reovim_upcall_l3_regex_arabic_shaping(),
+                    crate::upcalls::arabic_shaping(),
                 ) as usize;
                 ptr::copy_nonoverlapping(p, buf.add(index), n);
                 index += n;

@@ -145,13 +145,7 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
         let state = &*h.state;
         let _mb = &*state.mbyte;
         let cluster = |p| {
-            reovim_cluster_len(
-                p,
-                0,
-                false,
-                state.breaks,
-                crate::upcalls::reovim_upcall_l3_regex_arabic_shaping(),
-            ) as usize
+            reovim_cluster_len(p, 0, false, state.breaks, crate::upcalls::arabic_shaping()) as usize
         };
         let filechar = |c: u8| {
             reovim_text_chartab(

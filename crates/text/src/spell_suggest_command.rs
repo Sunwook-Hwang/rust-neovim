@@ -12,11 +12,11 @@ use crate::spell_suggest_walk::spell_suggest_timeout;
 use crate::upcalls::{
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_out_msg_putchar as msg_putchar,
+    reovim_upcall_l3_smsg_bytes as smsg_bytes,
     reovim_upcall_l3_sugcmd_apply_replace as sugcmd_apply_replace,
     reovim_upcall_l3_sugcmd_choose_begin as sugcmd_choose_begin,
     reovim_upcall_l3_sugcmd_choose_prompt as sugcmd_choose_prompt,
     reovim_upcall_l3_sugcmd_cursor_line as sugcmd_cursor_line,
-    reovim_upcall_l3_sugcmd_message as reovim_spell_sugcommand_message,
     reovim_upcall_l3_sugcmd_msg_advance as sugcmd_msg_advance,
     reovim_upcall_l3_sugcmd_msg_puts as sugcmd_msg_puts,
     reovim_upcall_l3_sugcmd_msg_state as sugcmd_msg_state,
@@ -27,6 +27,72 @@ use crate::upcalls::{
 };
 use core::{mem, ptr};
 use reovim_base::{allocation, text};
+
+unsafe fn reovim_spell_sugcommand_message(kind: i32, n: i32, text: *const u8) {
+    match kind {
+        1 => {
+            let msg = b"E756: Spell checking is not possible";
+            // SAFETY: Static byte slice passed to `semsg_bytes` upcall.
+            unsafe {
+                reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+            }
+        }
+        2 => {
+            let msg = b"No suggestions";
+            // SAFETY: Static byte slice passed to `smsg_bytes` upcall.
+            unsafe {
+                smsg_bytes(msg.as_ptr(), msg.len());
+            }
+        }
+        3 => {
+            let msg = format!("Only {} suggestions", i64::from(n));
+            // SAFETY: Formatted UTF-8 bytes passed to `smsg_bytes` upcall.
+            unsafe {
+                smsg_bytes(msg.as_ptr(), msg.len());
+            }
+        }
+        4 | 5 => {
+            let slice = if text.is_null() || n <= 0 {
+                &[][..]
+            } else {
+                let cap = n as usize;
+                // SAFETY: Caller guarantees `text` is readable up to NUL or `cap` bytes.
+                unsafe {
+                    let mut len = 0;
+                    while len < cap && *text.add(len) != 0 {
+                        len += 1;
+                    }
+                    core::slice::from_raw_parts(text, len)
+                }
+            };
+            let mut out = if kind == 4 {
+                let rtl = reovim_base::editor_globals::cmdmsg_rl();
+                let (prefix, suffix) = if rtl {
+                    (b":ot \"".as_slice(), b"\" egnahC".as_slice())
+                } else {
+                    (b"Change \"".as_slice(), b"\" to:".as_slice())
+                };
+                let mut buf = Vec::with_capacity(prefix.len() + slice.len() + suffix.len() + 1);
+                buf.extend_from_slice(prefix);
+                buf.extend_from_slice(slice);
+                buf.extend_from_slice(suffix);
+                buf
+            } else {
+                let mut buf = Vec::with_capacity(4 + slice.len() + 2);
+                buf.extend_from_slice(b" < \"");
+                buf.extend_from_slice(slice);
+                buf.push(b'"');
+                buf
+            };
+            out.push(0);
+            // SAFETY: `out` is NUL-terminated.
+            unsafe {
+                sugcmd_msg_puts(out.as_ptr());
+            }
+        }
+        _ => {}
+    }
+}
 
 const MAXWLEN: usize = 254;
 const IOSIZE: usize = 1025;

@@ -5,8 +5,8 @@ use crate::{
     spell_dictionary::{self as dictionary, first_lang},
     spell_models::{FromTo, SalItem, Slang},
     upcalls::{
-        reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_emsg as emsg,
-        reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
+        reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_os_fopen as os_fopen,
+        reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
         reovim_upcall_l3_verbose_enter as verbose_enter,
@@ -18,6 +18,7 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::allocation;
 use reovim_base::paths::path_tail_cstr as path_tail;
+use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
     garray::{self, GArray},
     grapheme::utf8proc_grapheme_break_stateful,

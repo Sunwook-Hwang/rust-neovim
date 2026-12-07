@@ -1,6 +1,6 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
-    reovim_upcall_l2_pat_regexec_file, reovim_upcall_l3_emsg, reovim_upcall_l3_regex_free_program,
+    reovim_upcall_l2_pat_regexec_file, reovim_upcall_l3_regex_free_program,
     reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
 };
 use core::{ffi::c_void, ptr, slice};
@@ -178,7 +178,7 @@ pub unsafe fn translate(
                 reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
             }
             Err(msg) => {
-                reovim_upcall_l3_emsg(msg.as_ptr().cast());
+                reovim_base::upcalls::emsg_cstr(msg.as_ptr().cast());
                 ptr::null_mut()
             }
         }

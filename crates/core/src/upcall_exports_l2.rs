@@ -38,45 +38,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
 }
 
 /// # Safety
-/// Emits memfile error messages matching the retired `memfile.c` diagnostics.
-#[unsafe(export_name = "reovim_upcall_l2_mf_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_error(kind: i32) {
-    // SAFETY: all message literals are static NUL-terminated C strings.
-    unsafe {
-        let perror = |text: &core::ffi::CStr| {
-            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-            crate::message::semsg_fmt(
-                c"%s: %s".as_ptr().cast(),
-                &[
-                    crate::message::FormatArg::Str(text.as_ptr().cast()),
-                    crate::message::FormatArg::Str(crate::ffi::libc_ext::strerror(code)),
-                ],
-            );
-        };
-        match kind {
-            0 => {
-                crate::message::emsg(c"E72: Close error on swap file".as_ptr().cast());
-            }
-            1 => crate::message::reovim_iemsg(c"E293: Block was not locked".as_ptr().cast()),
-            2 => perror(c"E294: Seek error in swap file read"),
-            3 => perror(c"E295: Read error in swap file"),
-            4 => perror(c"E296: Seek error in swap file write"),
-            5 => {
-                crate::message::emsg(c"E297: Write error in swap file".as_ptr().cast());
-            }
-            6 => {
-                crate::message::emsg(
-                    c"E300: Swap file already exists (symlink attack?)"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            _ => {}
-        }
-    }
-}
-
-/// # Safety
 /// `buffer` must be a valid buffer pointer and `count`/`flags` non-null writable pointers.
 #[unsafe(export_name = "reovim_upcall_l2_diff_ml_lines_info")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_lines_info(
@@ -226,18 +187,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_v
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
     // SAFETY: Delegates to `memline::native::ml_open_buffer`.
     unsafe { crate::storage::memline::native::ml_open_buffer() }
-}
-
-/// Returns global `'encoding'` pointer for `reovim-storage::fileio_encoding`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_p_enc")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_p_enc() -> *mut u8 {
-    // SAFETY: `p_enc` is a process-global option string pointer.
-    unsafe {
-        *crate::startup::globals_retired::p_enc
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
 }
 
 /// Returns global `'charconvert'` pointer for `reovim-storage::fileio_read_stream`.

@@ -9,13 +9,14 @@ use crate::{
     },
     spell_models::Language,
     upcalls::{
-        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
+        reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_regex_exec_cap as regex_exec_cap,
         reovim_upcall_l3_utf_head_off as utf_head_off,
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
     garray::GArray, grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, utf8,
 };

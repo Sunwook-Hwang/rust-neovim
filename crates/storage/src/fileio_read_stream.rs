@@ -14,7 +14,7 @@ use crate::upcalls::{
     reovim_upcall_l2_fileio_iconv_close,
     reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
     reovim_upcall_l2_fileio_p_ccv as p_ccv, reovim_upcall_l2_fileio_p_fencs as p_fencs,
-    reovim_upcall_l2_fileio_p_ffs as p_ffs, reovim_upcall_l3_curbuf_ptr, reovim_upcall_l3_emsg,
+    reovim_upcall_l2_fileio_p_ffs as p_ffs, reovim_upcall_l3_curbuf_ptr,
     reovim_upcall_l3_enc_canonize as reovim_enc_canonize, reovim_upcall_l3_got_int_ptr,
     reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat,
@@ -321,7 +321,7 @@ impl<'a> Stream<'a> {
                             return Action::Run;
                         }
                         if s.fd < 0 {
-                            reovim_upcall_l3_emsg(
+                            reovim_base::upcalls::emsg_cstr(
                                 c"E202: Conversion made file unreadable!".as_ptr().cast(),
                             );
                             s.error = true;

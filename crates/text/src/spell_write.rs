@@ -10,8 +10,9 @@ use crate::spell_models::{
 };
 use crate::spell_sugtable as sugtable;
 use crate::spell_wordtree::{self as wordtree, Node, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, at};
-use crate::upcalls::{reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_os_fopen as os_fopen};
+use crate::upcalls::reovim_upcall_l3_os_fopen as os_fopen;
 use core::{ffi::c_void, ptr};
+use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{garray::GArray, hashtab::HashTable, unicode};
 
 use crate::spell_affix::{empty as hash_item_empty, strlen};

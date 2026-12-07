@@ -29,8 +29,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2s_storage_set_flags as storage_set_flags,
     reovim_upcall_l3_check_linecomment as check_linecomment,
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
-    reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_os_time as undo_os_time,
-    reovim_upcall_l3_showmatch as showmatch,
+    reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l4d_diff_internal as diff_internal,
@@ -74,6 +73,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_opt_lc_reovim_get_ve_flags as get_ve_flags,
 };
 pub(super) use reovim_base::grapheme::utf_iscomposing_first;
+pub(super) use reovim_base::upcalls::os_time_secs as undo_os_time;
 
 pub(super) const FORWARD: i32 = 1;
 const KEY_OPEN_FORW: i32 = 0x101;

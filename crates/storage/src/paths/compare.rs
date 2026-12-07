@@ -116,8 +116,7 @@ pub(super) unsafe fn path_compare_inline(
                     return 0;
                 }
             }
-            let ar = *arabic
-                .get_or_insert_with(|| crate::upcalls::reovim_upcall_l3_regex_arabic_shaping());
+            let ar = *arabic.get_or_insert_with(|| crate::upcalls::arabic_shaping());
             let cluster =
                 |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, ar) as usize;
             let fold = |c| {
@@ -274,7 +273,7 @@ pub unsafe extern "C" fn reovim_path_fnamencmp(
                 compare_bytes_n(sa, sb, len)
             };
         }
-        let arabic = crate::upcalls::reovim_upcall_l3_regex_arabic_shaping();
+        let arabic = crate::upcalls::arabic_shaping();
         let cluster =
             |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;
         let slash = |c| matches!(c, 47 | 92);

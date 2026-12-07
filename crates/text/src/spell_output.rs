@@ -16,8 +16,7 @@ use crate::{
         reovim_upcall_l2s_ml_get_buf_len as ml_get_length,
         reovim_upcall_l2s_ml_replace_current as ml_replace_current,
         reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
-        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-        reovim_upcall_l3_out_do_search as do_search,
+        reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
         reovim_upcall_l3_out_iobuff_ptr as iobuff_ptr,
         reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_out_p_ic_val as p_ic_val,
@@ -33,6 +32,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::allocation;
+use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
     garray::GArray,
     hashtab, render, text,

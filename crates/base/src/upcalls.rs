@@ -64,3 +64,32 @@ unsafe extern "C-unwind" {
         bsl: bool,
     ) -> *mut u8;
 }
+
+/// Emits a NUL-terminated error message via `reovim_upcall_l0_semsg_bytes`.
+///
+/// # Safety
+/// `msg` must point to a valid NUL-terminated byte string.
+pub unsafe fn emsg_cstr(msg: *const u8) {
+    // SAFETY: Caller guarantees `msg` is a valid NUL-terminated C string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(msg.cast()).to_bytes() };
+    // SAFETY: `bytes` is a valid readable slice for the duration of the upcall.
+    unsafe { reovim_upcall_l0_semsg_bytes(bytes.as_ptr(), bytes.len()) };
+}
+
+/// Emits a NUL-terminated internal error message via `reovim_upcall_l0_siemsg_bytes`.
+///
+/// # Safety
+/// `msg` must point to a valid NUL-terminated byte string.
+pub unsafe fn iemsg_cstr(msg: *const u8) {
+    // SAFETY: Caller guarantees `msg` is a valid NUL-terminated C string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(msg.cast()).to_bytes() };
+    // SAFETY: `bytes` is a valid readable slice for the duration of the upcall.
+    unsafe { reovim_upcall_l0_siemsg_bytes(bytes.as_ptr(), bytes.len()) };
+}
+
+/// Returns current wall-clock Unix timestamp in seconds.
+pub fn os_time_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}

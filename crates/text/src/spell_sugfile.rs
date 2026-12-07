@@ -16,8 +16,8 @@ use crate::spell_wordtree::{
 use crate::spell_write::{self as write, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
 use crate::upcalls::{
     reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
-    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
@@ -25,6 +25,7 @@ use crate::upcalls::{
 };
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::libc_ext::{fclose, fputc, fwrite};
+use reovim_base::upcalls::emsg_cstr as emsg;
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;

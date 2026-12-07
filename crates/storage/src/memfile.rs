@@ -817,13 +817,40 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
 use crate::ffi::libc_ext::{close, lseek};
 use crate::filesystem_descriptors::reovim_os_open as os_open;
 use crate::upcalls::{
-    reovim_upcall_l2_mf_block_size as block_size, reovim_upcall_l2_mf_error as error,
+    reovim_upcall_l2_mf_block_size as block_size,
     reovim_upcall_l2_mf_full_name_save as FullName_save, reovim_upcall_l2_mf_os_fsync as os_fsync,
     reovim_upcall_l2_path_link_exists as link_exists, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
     reovim_upcall_l2s_storage_open_file as ml_open_file, reovim_upcall_l3_os_remove as os_remove,
     reovim_upcall_l5i_os_breakcheck as os_breakcheck,
     reovim_upcall_l5i_os_char_avail as os_char_avail,
 };
+
+unsafe fn error(kind: i32) {
+    let emit_err = |msg: &[u8]| unsafe {
+        reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+    };
+    let perror = |prefix: &str| {
+        let os_err = std::io::Error::last_os_error();
+        let text = format!("{prefix}: {os_err}");
+        emit_err(text.as_bytes());
+    };
+    match kind {
+        0 => emit_err(b"E72: Close error on swap file"),
+        1 => {
+            let msg = b"E293: Block was not locked";
+            // SAFETY: Static byte slice passed to `siemsg_bytes` upcall.
+            unsafe {
+                reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
+            }
+        }
+        2 => perror("E294: Seek error in swap file read"),
+        3 => perror("E295: Read error in swap file"),
+        4 => perror("E296: Seek error in swap file write"),
+        5 => emit_err(b"E297: Write error in swap file"),
+        6 => emit_err(b"E300: Swap file already exists (symlink attack?)"),
+        _ => {}
+    }
+}
 /// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
 const OPEN_FLAGS: [i32; 5] = [0x400, 0x800, 2, 0x200, 0x100];

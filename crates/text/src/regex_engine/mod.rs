@@ -4,8 +4,7 @@ pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
-    reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
-    reovim_upcall_l3_regex_arabic_shaping as regex_arabic_shaping,
+    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
@@ -51,10 +50,10 @@ pub use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
 use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 pub(crate) use crate::upcalls::reovim_upcall_l2s_ml_get_buf as get_line;
-pub(crate) use crate::upcalls::reovim_upcall_l3_emsg as message;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_isupper as is_upper;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_toupper as case_upper;
+pub(crate) use reovim_base::upcalls::emsg_cstr as message;
 pub(crate) fn format_regex_bt_error(kind: i32, magic: bool, c: i32) -> Option<(bool, String)> {
     let slash = if magic { "" } else { "\\" };
     let ch = (c as u8) as char;
@@ -104,7 +103,6 @@ pub(crate) unsafe fn getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 
         val
     }
 }
-pub(crate) use crate::upcalls::reovim_upcall_l3_regex_iemsg as internal_message;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_is_ident as is_ident;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
@@ -117,6 +115,7 @@ pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
 pub(crate) use boundaries::reovim_regex_word as is_word;
 pub(crate) use garray::reovim_ga_grow as grow;
 pub(crate) use reovim_base::grapheme::utf_iscomposing_legacy as iscomposing;
+pub(crate) use reovim_base::upcalls::iemsg_cstr as internal_message;
 pub(crate) use reovim_base::upcalls::vim_isprintc as is_print;
 
 #[inline(always)]

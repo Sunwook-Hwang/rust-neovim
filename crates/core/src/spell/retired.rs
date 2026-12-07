@@ -69,10 +69,6 @@ fn navigation_warning_text(backwards: bool) -> &'static CStr {
     }
 }
 
-fn format_spell_only_suggestions(n: i32, buf: &mut [u8; 64]) -> usize {
-    crate::message::format_into_stack_buf(buf, format_args!("Only {} suggestions", i64::from(n)))
-}
-
 /// Returns the NUL-terminated prefix of `p` capped at `max_len` bytes, or `&[]`
 /// when `p` is null or `max_len <= 0`.
 ///
@@ -112,31 +108,6 @@ fn format_wordlist_word_msg(added: bool, word: &[u8], path: &[u8]) -> Vec<u8> {
 }
 
 /// Formats the suggestion prompt or trailing suffix for `:spell` / `z=`.
-fn format_sugcommand_prompt(kind: i32, rtl: bool, text: &[u8]) -> Option<Vec<u8>> {
-    match kind {
-        4 => {
-            let (prefix, suffix) = if rtl {
-                (b":ot \"".as_slice(), b"\" egnahC".as_slice())
-            } else {
-                (b"Change \"".as_slice(), b"\" to:".as_slice())
-            };
-            let mut out = Vec::with_capacity(prefix.len() + text.len() + suffix.len());
-            out.extend_from_slice(prefix);
-            out.extend_from_slice(text);
-            out.extend_from_slice(suffix);
-            Some(out)
-        }
-        5 => {
-            let mut out = Vec::with_capacity(4 + text.len() + 1);
-            out.extend_from_slice(b" < \"");
-            out.extend_from_slice(text);
-            out.push(b'"');
-            Some(out)
-        }
-        _ => None,
-    }
-}
-
 // Constants verified against macOS arm64 Neovim C headers.
 pub const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
@@ -422,38 +393,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
-    kind: i32,
-    n: i32,
-    text: *const u8,
-) {
-    // SAFETY: Caller supplies a valid `text` buffer of length `n` for kinds 4 and 5.
-    unsafe {
-        match kind {
-            1 => {
-                emsg(s(c"E756: Spell checking is not possible"));
-            }
-            2 => {
-                reovim_msg(s(c"No suggestions"), 0);
-            }
-            3 => {
-                let mut buf = [0u8; 64];
-                let written = format_spell_only_suggestions(n, &mut buf);
-                crate::message::smsg_bytes(0, &buf[..written]);
-            }
-            4 | 5 => {
-                let rtl = reovim_base::editor_globals::cmdmsg_rl();
-                if let Some(out) = format_sugcommand_prompt(kind, rtl, cstr_prefix_bytes(text, n)) {
-                    let io = iobuff_ptr();
-                    crate::message::copy_bytes_to_buf(io, IOSIZE, &out);
-                    reovim_msg_puts(io);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 // ============================================================================
 // Sync impls and the 2 remaining C-facing host tables (referenced by normal.c)
 // ============================================================================
@@ -513,10 +452,7 @@ pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        format_spell_only_suggestions, format_sugcommand_prompt, format_wordlist_word_msg,
-        navigation_warning_text,
-    };
+    use super::{format_wordlist_word_msg, navigation_warning_text};
 
     #[test]
     fn spell_navigation_and_count_formatters() {
@@ -528,9 +464,6 @@ mod tests {
             navigation_warning_text(false),
             c"search hit BOTTOM, continuing at TOP"
         );
-        let mut buf = [0u8; 64];
-        let n2 = format_spell_only_suggestions(3, &mut buf);
-        assert_eq!(&buf[..n2], b"Only 3 suggestions");
     }
 
     #[test]
@@ -543,22 +476,5 @@ mod tests {
             format_wordlist_word_msg(false, b"typo", b"en.add"),
             b"Word 'typo' removed from en.add"
         );
-    }
-
-    #[test]
-    fn formats_sugcommand_prompts_ltr_rtl_and_suffix() {
-        assert_eq!(
-            format_sugcommand_prompt(4, false, b"teh").as_deref(),
-            Some(b"Change \"teh\" to:".as_slice())
-        );
-        assert_eq!(
-            format_sugcommand_prompt(4, true, b"teh").as_deref(),
-            Some(b":ot \"teh\" egnahC".as_slice())
-        );
-        assert_eq!(
-            format_sugcommand_prompt(5, false, b"the").as_deref(),
-            Some(b" < \"the\"".as_slice())
-        );
-        assert_eq!(format_sugcommand_prompt(99, false, b"x"), None);
     }
 }
