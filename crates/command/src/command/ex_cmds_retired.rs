@@ -726,8 +726,9 @@ pub(crate) use crate::command::printing::{
     reovim_set_swapcommand as retired_set_swapcommand,
 };
 pub(crate) use crate::command::shell_controller::reovim_do_bang as retired_do_bang;
+pub use crate::command::substitution::reovim_sub_get as retired_sub_get_replacement;
 pub(crate) use crate::command::substitution::{
-    reovim_sub_get as retired_sub_get_replacement, reovim_sub_set as retired_sub_set_replacement,
+    reovim_sub_set as retired_sub_set_replacement,
     reovim_vimgrep_pattern as retired_skip_vimgrep_pat,
 };
 pub(crate) use crate::command::write_commands::reovim_write_getfile as retired_getfile;

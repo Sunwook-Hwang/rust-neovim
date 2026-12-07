@@ -147,7 +147,7 @@ unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                     || !e.nextcmd.is_null()
                     || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
                         >= 0;
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_openscript(name, direct);
+                reovim_edit::input::buffer::reovim_openscript(name, direct);
                 return;
             }
         }

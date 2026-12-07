@@ -147,7 +147,6 @@ e!(
 );
 e!(reovim_upcall_l5i_os_isatty, (a: N) -> B, iosr::os_isatty(a));
 e!(reovim_upcall_l5i_os_char_avail, () -> B, iosr::os_char_avail());
-e!(reovim_upcall_l5i_buf_openscript, (a: *mut u8, b: B), ib::reovim_openscript(a, b));
 e!(reovim_upcall_l5i_buf_using_script, () -> N, ibr::using_script());
 e!(reovim_upcall_l5i_buf_typebuf_maplen, () -> N, ibr::typebuf_maplen());
 e!(reovim_upcall_l5i_st_get_real_state, () -> N, ist::reovim_get_real_state());
@@ -227,7 +226,6 @@ e!(reovim_upcall_l5i_reg_get_spec, (a: N, b: *mut *mut u8, c: *mut B, d: B) -> B
 e!(reovim_upcall_l5i_reg_cmdline_paste, (a: N, b: B, c: B) -> B, irr::entry_cmdline_paste_reg(a, b, c));
 e!(reovim_upcall_l5i_reg_get_expr, () -> N, irr::entry_get_expr_register());
 e!(reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8, irr::entry_get_expr_line());
-e!(reovim_upcall_l5i_reg_op_get, (a: i8) -> CV, ir::op_reg_get(a).cast());
 e!(reovim_upcall_l5i_reg_op_set, (a: i8, b: crate::value::abi_types::YankRegister, c: B) -> B, ir::op_reg_set(a, b, c));
 e!(reovim_upcall_l5i_reg_op_global_iter, (a: CV, b: *mut u8, c: V, d: *mut B) -> CV, ir::op_global_reg_iter(a, b, c.cast(), d));
 e!(reovim_upcall_l5i_reg_default_name, () -> N, ir::get_default_register_name());
@@ -260,9 +258,6 @@ e!(
 e!(reovim_upcall_l5i_edit_buf_prompt_text, (a: CV) -> *mut u8, ier::entry_buf_prompt_text(a));
 e!(reovim_upcall_l5i_edit_cursor_down_inner, (a: V, b: N, c: B), ie::motion::reovim_cursor_down_inner(a, b, c));
 e!(reovim_upcall_l5i_edit_cursor_up_inner, (a: V, b: N, c: B), ie::motion::reovim_cursor_up_inner(a, b, c));
-e!(reovim_upcall_l5i_h_iter, (a: CV, b: u8, c: B, d: V) -> CV, super::reovim_hist_iter(a, b, c, d.cast()));
-e!(reovim_upcall_l5i_h_clr, (a: N) -> N, super::clr_history(a));
-e!(reovim_upcall_l5i_h_get_array, (a: u8, b: *mut *mut N, c: *mut *mut N) -> V, super::hist_get_array(a, b, c).cast());
 e!(reovim_upcall_l5i_buf_open_scriptin, (a: *mut u8) -> B, ib::open_scriptin(a));
 e!(
     reovim_upcall_l5i_buf_close_all_scripts,

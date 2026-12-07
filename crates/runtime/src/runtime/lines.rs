@@ -4,16 +4,16 @@ use crate::{
     allocation::xmemdupz,
     garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
     options::{field, load},
-    upcalls_l4_eval::{
-        Getter, reovim_upcall_l4e_cmd_getline_cookie as reovim_cmd_getline_cookie,
-        reovim_upcall_l4e_cmd_getline_equal as reovim_cmd_getline_equal,
-        reovim_upcall_l4e_cmd_source_getter as source_getter,
-    },
+    upcalls_l4_eval::Getter,
     value::abi_types::Exarg,
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
+};
+use reovim_command::command::{
+    commandline::source_getter,
+    lines::{reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
 };
 #[repr(C)]
 pub(super) struct Layout {

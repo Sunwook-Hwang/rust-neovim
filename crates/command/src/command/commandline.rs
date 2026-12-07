@@ -583,7 +583,7 @@ pub unsafe fn reovim_do_cmdline(
 
 pub use self::reovim_do_cmdline as do_cmdline;
 
-pub(crate) fn source_getter() -> *const c_void {
+pub fn source_getter() -> *const c_void {
     commandline_native::source_getter()
 }
 

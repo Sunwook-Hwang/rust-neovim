@@ -43,8 +43,8 @@ use crate::upcalls_l3::{
     reovim_upcall_l3_get_substitute_pattern as entry_get_substitute_pattern,
     reovim_upcall_l3_search_was_last_used as search_was_last_used,
 };
-use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_get_replacement as retired_sub_get_replacement;
 use crate::value::abi_types::longVersion;
+use reovim_command::command::ex_cmds_retired::retired_sub_get_replacement;
 unsafe extern "C" fn get_search_pattern(p: *mut Pattern) {
     unsafe { entry_get_search_pattern(p.cast()) }
 }

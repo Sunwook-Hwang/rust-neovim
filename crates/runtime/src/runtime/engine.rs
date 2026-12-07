@@ -8,9 +8,7 @@ use crate::{
     options::{field, load, vimrc_found},
     text::case_compare::strcasecmp,
     upcalls::{nlua_exec_file, nlua_exec_ga},
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_cmd_source_getter, reovim_upcall_l4e_do_cmdline as do_cmdline,
-    },
+    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline,
     upcalls_l4_eval::{
         reovim_upcall_l4e_e_restore_funccal as restore_funccal,
         reovim_upcall_l4e_e_save_funccal as save_funccal,
@@ -509,7 +507,7 @@ unsafe fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
     // SAFETY: reovim-command hands out the address of its `Getter`-typed source line reader.
     unsafe {
         core::mem::transmute::<*const core::ffi::c_void, crate::upcalls_l4_eval::Getter>(
-            reovim_upcall_l4e_cmd_source_getter(),
+            reovim_command::command::commandline::source_getter(),
         )
     }
 }

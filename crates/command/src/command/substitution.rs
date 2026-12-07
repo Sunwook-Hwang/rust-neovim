@@ -194,7 +194,7 @@ unsafe fn prefix(p: *const u8, b: &[u8]) -> bool {
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
-pub(crate) unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
+pub unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
     unsafe {
         *output = *native::replacement();
     }

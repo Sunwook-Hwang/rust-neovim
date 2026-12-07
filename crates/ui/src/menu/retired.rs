@@ -41,9 +41,9 @@ use core::{
 
 // C functions and globals the tables name. Other modules declare some of them with other
 // pointee types or the other unwind ABI.
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exec_normal_cmd as exec_normal_cmd;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_restore_current_state as restore_current_state;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_save_current_state as save_current_state;
+pub(super) use reovim_command::command::ex_docmd_retired::{
+    exec_normal_cmd, restore_current_state, save_current_state,
+};
 
 pub(super) use crate::autocmd::retired::apply_autocmds;
 pub use crate::message::reovim_msg_outtrans as msg_outtrans;

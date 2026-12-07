@@ -5181,7 +5181,7 @@ unsafe fn syn_cmd_include(args: *mut c_void, _syncing: i32) {
             *field::<*mut u8>(args, syn_hf::ex_arg()) = rest;
         }
         *field::<u32>(args, syn_hf::ex_argt()) |= 0x008 | 0x010;
-        crate::upcalls_l4_eval::reovim_upcall_l4e_separate_nextcmd(args.cast());
+        reovim_command::command::filename::reovim_separate_nextcmd(args.cast());
         let arg = command_argument(args);
         let source = *arg == b'<' || *arg == b'$' || syn_hf::path_absolute(arg);
         if source {

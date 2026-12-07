@@ -131,11 +131,9 @@ e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -
 e!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
 e!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
 e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N, ecr::retired_getfile(a, b, c, d, e, f));
-e!(reovim_upcall_l4e_sub_get_replacement, (a: *mut Replacement), ecr::retired_sub_get_replacement(a));
 e!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_sub_set_replacement(a));
 e!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
-e!(reovim_upcall_l4e_separate_nextcmd, (a: *mut Exarg), cfn::reovim_separate_nextcmd(a));
 e!(reovim_upcall_l4e_expand_filename, (a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N, cfn::reovim_expand_filename(a, b, c));
 e!(reovim_upcall_l4e_help_heuristic, (a: U, b: N, c: B) -> N, ch::reovim_help_heuristic(a, b, c));
 e!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a));
@@ -153,12 +151,6 @@ e!(
     cm::ex_docmd_retired::handle_did_throw()
 );
 e!(reovim_upcall_l4e_cmd_checkforcmd, (a: *mut *mut u8, b: U, c: N) -> B, cm::arguments::reovim_cmd_checkforcmd(a, b, c));
-e!(reovim_upcall_l4e_cmd_exec_normal_cmd, (a: *mut u8, b: N, c: B), cm::ex_docmd_retired::exec_normal_cmd(a, b, c));
-e!(reovim_upcall_l4e_cmd_save_current_state, (a: V) -> B, cm::ex_docmd_retired::save_current_state(a));
-e!(reovim_upcall_l4e_cmd_restore_current_state, (a: V), cm::ex_docmd_retired::restore_current_state(a));
-e!(reovim_upcall_l4e_cmd_source_getter, () -> CV, cm::commandline::source_getter());
-e!(reovim_upcall_l4e_cmd_getline_cookie, (a: CV, b: V) -> V, cm::lines::reovim_cmd_getline_cookie(a, b));
-e!(reovim_upcall_l4e_cmd_getline_equal, (a: CV, b: V, c: CV) -> B, cm::lines::reovim_cmd_getline_equal(a, b, c));
 e!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
 e!(reovim_upcall_l4e_cmd_exists, (a: U) -> N, cm::ex_docmd_retired::cmd_exists(a));
 e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));

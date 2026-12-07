@@ -22,10 +22,7 @@ use crate::{
         reovim_upcall_l4e_v_get_list as get_vim_var_list,
     },
     upcalls_l5_input::{
-        reovim_upcall_l5i_h_clr as clr_history,
-        reovim_upcall_l5i_h_get_array as hist_get_array_raw,
-        reovim_upcall_l5i_h_init as init_history, reovim_upcall_l5i_reg_op_get as op_reg_get_raw,
-        reovim_upcall_l5i_reg_op_set as op_reg_set,
+        reovim_upcall_l5i_h_init as init_history, reovim_upcall_l5i_reg_op_set as op_reg_set,
     },
     value::abi_types::YankRegister,
     value::{
@@ -60,9 +57,11 @@ use crate::upcalls_l3::{
     reovim_upcall_l3_set_search_pattern as entry_set_search_pattern,
     reovim_upcall_l3_set_substitute_pattern as entry_set_substitute_pattern,
 };
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_sub_get_replacement as retired_sub_get_replacement,
-    reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement,
+use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
+use reovim_command::command::ex_cmds_retired::retired_sub_get_replacement;
+use reovim_edit::input::{
+    register::reovim_op_reg_get as op_reg_get_raw, reovim_clr_history as clr_history,
+    reovim_hist_get_array as hist_get_array_raw,
 };
 unsafe fn get_search_pattern(p: *mut Pattern) {
     unsafe { entry_get_search_pattern(p.cast()) }
