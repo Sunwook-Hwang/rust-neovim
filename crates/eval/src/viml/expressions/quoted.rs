@@ -158,23 +158,6 @@ struct Shift {
     length: usize,
     unknown: bool,
 }
-unsafe fn append(
-    output: *mut *mut u8,
-    capacity: &mut usize,
-    size: &mut usize,
-    bytes: *const u8,
-    length: usize,
-) {
-    unsafe {
-        let needed = size.wrapping_add(length);
-        if needed > *capacity {
-            *capacity = needed.max(capacity.saturating_mul(2));
-            *output = crate::allocation::xrealloc((*output).cast(), *capacity).cast();
-        }
-        ptr::copy_nonoverlapping(bytes, (*output).add(*size), length);
-        *size = needed;
-    }
-}
 unsafe fn highlight(
     state: *mut State,
     token: Token,
@@ -213,29 +196,15 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
         let double = token.kind == 16;
         let groups = quote_highlight_groups(double, invalid);
         highlight(state, token, token.start.column, 1, groups.quote);
-        let mut storage = MaybeUninit::<Vector<Shift, 16>>::uninit();
-        let shifts = storage.as_mut_ptr();
-        initialize(shifts);
-        let mut capacity = end - 1;
-        let mut output = if capacity == 0 {
-            ptr::null_mut()
-        } else {
-            crate::allocation::xmalloc(capacity + usize::from(!double)).cast::<u8>()
-        };
-        let mut size = 0;
+        let mut shifts: Vec<Shift> = Vec::new();
+        let mut buf: Vec<u8> = Vec::with_capacity(end - 1);
         let mut position = 1;
         let special = if double { b'\\' } else { b'\'' };
         while position < end {
             let start = position;
             position += find_next_special(&src[position..], special);
             if position > start {
-                append(
-                    &mut output,
-                    &mut capacity,
-                    &mut size,
-                    source.add(start),
-                    position - start,
-                )
+                buf.extend_from_slice(&src[start..position]);
             }
             if position == end {
                 break;
@@ -243,24 +212,12 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
             let original = position;
             let mut unrecognized = false;
             if !double {
-                append(
-                    &mut output,
-                    &mut capacity,
-                    &mut size,
-                    source.add(position),
-                    1,
-                );
+                buf.push(src[position]);
                 position += 2;
             } else {
                 position += 1;
                 if position == end {
-                    append(
-                        &mut output,
-                        &mut capacity,
-                        &mut size,
-                        source.add(original),
-                        1,
-                    );
+                    buf.push(src[original]);
                     break;
                 }
                 let ch = src[position];
@@ -323,13 +280,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                                     source.add(position),
                                     crate::value::mbyte::retired::utf_composinglike,
                                 ) as usize;
-                                append(
-                                    &mut output,
-                                    &mut capacity,
-                                    &mut size,
-                                    source.add(position),
-                                    cluster,
-                                );
+                                buf.extend_from_slice(&src[position..position + cluster]);
                                 position += cluster;
                                 length = 0;
                             }
@@ -340,50 +291,37 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                                 source.add(position),
                                 crate::value::mbyte::retired::utf_composinglike,
                             ) as usize;
-                            append(
-                                &mut output,
-                                &mut capacity,
-                                &mut size,
-                                source.add(position),
-                                cluster,
-                            );
+                            buf.extend_from_slice(&src[position..position + cluster]);
                             position += cluster;
                             length = 0;
                         }
                     }
                 }
                 if length != 0 {
-                    append(
-                        &mut output,
-                        &mut capacity,
-                        &mut size,
-                        bytes.as_ptr(),
-                        length,
-                    )
+                    buf.extend_from_slice(&bytes[..length]);
                 }
             }
             if !(*state).colors.is_null() {
-                push(
-                    shifts,
-                    Shift {
-                        start: token.start.column + original,
-                        length: position - original,
-                        unknown: unrecognized,
-                    },
-                )
+                shifts.push(Shift {
+                    start: token.start.column + original,
+                    length: position - original,
+                    unknown: unrecognized,
+                });
             }
         }
-        if !double && !output.is_null() {
-            *output.add(size) = 0;
-        }
+        let size = buf.len();
+        let output = if size == 0 {
+            ptr::null_mut()
+        } else {
+            crate::allocation::xmemdupz(buf.as_ptr().cast(), size).cast::<u8>()
+        };
         (*node).data.string = StringValue {
             value: output,
             size,
         };
         if !(*state).colors.is_null() {
             let mut column = token.start.column + 1;
-            for index in 0..(*shifts).size {
-                let shift = *(*shifts).items.add(index);
+            for shift in &shifts {
                 if shift.start > column {
                     highlight(state, token, column, shift.start - column, groups.body)
                 }
@@ -419,7 +357,6 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                 groups.quote,
             )
         }
-        destroy(shifts);
     }
 }
 crate::foundations::layout!(
