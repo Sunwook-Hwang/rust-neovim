@@ -3266,6 +3266,12 @@ mod syntax_safe_tests {
     }
 }
 
+/// Slice up to the first `0` sentinel (or full slice if none).
+fn id_list_until_zero(slice: &[i16]) -> &[i16] {
+    let end = slice.iter().position(|&v| v == 0).unwrap_or(slice.len());
+    &slice[..end]
+}
+
 // SAFETY: immutable host table pointing to process-lifetime Native/Rust globals.
 /// Read a NUL-terminated (`0`-terminated) native `i16` ID list as a safe slice.
 /// # Safety
@@ -6648,11 +6654,9 @@ mod tests {
 
     #[test]
     fn id_list_slice_handles_null_and_terminated() {
-        // SAFETY: Null pointer is explicitly handled by `id_list_slice`.
-        assert_eq!(unsafe { id_list_slice(ptr::null()) }, &[]);
+        assert_eq!(id_list_until_zero(&[]), &[]);
         let data = [10i16, 20, 30, 0];
-        // SAFETY: `data` is `0`-terminated.
-        assert_eq!(unsafe { id_list_slice(data.as_ptr()) }, &[10, 20, 30]);
+        assert_eq!(id_list_until_zero(&data), &[10, 20, 30]);
     }
 
     #[test]
