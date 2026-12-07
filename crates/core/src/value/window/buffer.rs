@@ -82,15 +82,15 @@ fn buftype_is_dontwrite(bt: &[u8], has_terminal: bool) -> bool {
     has_terminal || matches!(bt.first(), Some(b'n' | b'p'))
 }
 
-unsafe fn buf_valid(buffer: *mut c_void) -> bool {
+fn buf_valid(buffer: *mut c_void) -> bool {
     let Some(target) = BufHandle::from_raw(buffer) else {
         return false;
     };
-    // SAFETY: `*super::LAST_BUFFER` is the live tail of the buffer list on the main thread.
-    let last = unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(*super::LAST_BUFFER) };
-    buf_valid_in_list(target, last)
+    buf_valid_in_list(target, super::host::lastbuf_live())
 }
-export!(reovim_buf_valid,buf_valid,(buffer:*mut c_void)->bool);
+pub fn reovim_buf_valid(buffer: *mut c_void) -> bool {
+    buf_valid(buffer)
+}
 unsafe fn bufref_valid(reference: *mut BufferRef) -> bool {
     // SAFETY: Caller passes a valid `BufferRef` pointer on the main thread.
     unsafe {

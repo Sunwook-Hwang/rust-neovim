@@ -982,26 +982,39 @@ unsafe fn get_maximum_wincount(fr: *mut c_void, height: i32) -> i32 {
     }
 }
 export!(reovim_get_maximum_wincount,get_maximum_wincount,(fr:*mut c_void,height:i32)->i32);
-unsafe fn valid_tabpage_win(target: *mut c_void) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(target_tp) = TabpageRef::from_raw(target) else {
-            return 0;
-        };
-        for tp in TabpageIter::from_raw(*super::host::first_tab()) {
-            if tp == target_tp {
-                for wp in WindowIter::from_raw(first(tp.as_ptr())) {
-                    if crate::value::window::frame::reovim_win_valid_any_tab(wp.as_ptr()) {
-                        return 1;
-                    }
-                }
-                return 0;
-            }
-        }
-        0
+/// Pure Safe Rust lookup of the first window in `tab` (using `firstwin` when `tab == curtab`).
+#[inline]
+fn first_win_of_tab<'a>(tab: reovim_base::typed_refs::LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
+    if super::host::curtab_live() == Some(tab) {
+        super::host::firstwin_live()
+    } else {
+        tab.first_win()
     }
 }
-export!(reovim_valid_tabpage_win,valid_tabpage_win,(target:*mut c_void)->i32);
+
+fn valid_tabpage_win(target: *mut c_void) -> i32 {
+    let Some(target_tp) = TabpageRef::from_raw(target) else {
+        return 0;
+    };
+    let mut tab = super::host::firsttab_live();
+    while let Some(tp) = tab {
+        if tp.raw() == target_tp {
+            let mut win = first_win_of_tab(tp);
+            while let Some(wp) = win {
+                if win_valid_any_tab(wp.as_ptr()) {
+                    return 1;
+                }
+                win = wp.next();
+            }
+            return 0;
+        }
+        tab = tp.next();
+    }
+    0
+}
+pub fn reovim_valid_tabpage_win(target: *mut c_void) -> i32 {
+    valid_tabpage_win(target)
+}
 /// Pure Safe Rust line-number clamp returning `(clamped, was_adjusted)`.
 #[inline]
 fn clamp_lnum_for_lines(value: i32, max_lines: i32) -> (i32, bool) {
@@ -1893,31 +1906,35 @@ unsafe fn win_size_restore(array: *mut GArray) {
 }
 export!(reovim_win_size_restore,win_size_restore,(array:*mut GArray)->());
 
-pub(super) unsafe fn valid_tabpage(target: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(target_tp) = TabpageRef::from_raw(target) else {
-            return false;
-        };
-        TabpageIter::from_raw(*super::host::first_tab()).any(|t| t == target_tp)
-    }
+pub(super) fn valid_tabpage(target: *mut c_void) -> bool {
+    let Some(target_tp) = TabpageRef::from_raw(target) else {
+        return false;
+    };
+    super::host::tabpages_iter().any(|t| t == target_tp)
 }
-export!(reovim_valid_tabpage,valid_tabpage,(target:*mut c_void)->bool);
-unsafe fn win_valid_any_tab(target: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(target_win) = WindowRef::from_raw(target) else {
-            return false;
-        };
-        for tab in TabpageIter::from_raw(*super::host::first_tab()) {
-            if WindowIter::from_raw(first(tab.as_ptr())).any(|w| w == target_win) {
+pub fn reovim_valid_tabpage(target: *mut c_void) -> bool {
+    valid_tabpage(target)
+}
+fn win_valid_any_tab(target: *mut c_void) -> bool {
+    let Some(target_win) = WindowRef::from_raw(target) else {
+        return false;
+    };
+    let mut tab = super::host::firsttab_live();
+    while let Some(tp) = tab {
+        let mut win = first_win_of_tab(tp);
+        while let Some(wp) = win {
+            if wp.raw() == target_win {
                 return true;
             }
+            win = wp.next();
         }
-        false
+        tab = tp.next();
     }
+    false
 }
-export!(reovim_win_valid_any_tab,win_valid_any_tab,(target:*mut c_void)->bool);
+pub fn reovim_win_valid_any_tab(target: *mut c_void) -> bool {
+    win_valid_any_tab(target)
+}
 
 /// Pure Safe Rust default `'scroll'` value for a window view height.
 #[inline]

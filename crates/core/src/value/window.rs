@@ -2426,6 +2426,73 @@ pub mod host {
         }
     }
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol as validate_virtual_column;
+
+    #[inline]
+    fn live_global<'a, Tag>(
+        slot: *const *mut c_void,
+    ) -> Option<reovim_base::typed_refs::LiveRef<'a, Tag>> {
+        // SAFETY: Editor global pointer slots (`curwin`, `curbuf`, `firstwin`, `firstbuf`,
+        // `lastbuf`, `curtab`, `firsttab`) always hold null or a live native struct on the main thread.
+        unsafe { reovim_base::typed_refs::LiveRef::from_raw(*slot) }
+    }
+
+    #[inline]
+    fn iter_global<Tag: reovim_base::typed_refs::LinkedListTag>(
+        slot: *const *mut c_void,
+    ) -> reovim_base::typed_refs::ListIter<Tag> {
+        // SAFETY: Editor global list heads always point to a live, non-cyclic intrusive list on the main thread.
+        unsafe { reovim_base::typed_refs::ListIter::from_raw(*slot) }
+    }
+
+    #[inline]
+    pub fn curwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+        live_global(current_win())
+    }
+
+    #[inline]
+    pub fn curbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
+        live_global(current_buf())
+    }
+
+    #[inline]
+    pub fn firstwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+        live_global(first_win())
+    }
+
+    #[inline]
+    pub fn firstbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
+        live_global(first_buffer())
+    }
+
+    #[inline]
+    pub fn lastbuf_live<'a>() -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
+        live_global(super::LAST_BUFFER)
+    }
+
+    #[inline]
+    pub fn curtab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+        live_global(current_tab())
+    }
+
+    #[inline]
+    pub fn firsttab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+        live_global(first_tab())
+    }
+
+    #[inline]
+    pub fn tabpages_iter() -> reovim_base::typed_refs::TabpageIter {
+        iter_global(first_tab())
+    }
+
+    #[inline]
+    pub fn windows_iter() -> reovim_base::typed_refs::WindowIter {
+        iter_global(first_win())
+    }
+
+    #[inline]
+    pub fn buffers_iter() -> reovim_base::typed_refs::BufferIter {
+        iter_global(first_buffer())
+    }
 }
 
 pub use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
