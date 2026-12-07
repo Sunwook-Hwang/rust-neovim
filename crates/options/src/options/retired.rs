@@ -187,73 +187,62 @@ macro_rules! retired_shim {
 }
 
 retired_shim!(last_set_msg(a0: OptionContext) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(core::mem::transmute::<OptionContext, crate::value::abi_types::ScriptContext>(a0)));
-retired_shim!(pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32) => crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(a0.cast(), a1, a2, a3, a4));
-retired_shim!(safe sb_text_start_cmdline() => crate::message::reovim_sb_text_start_cmdline());
-pub use crate::autocmd::retired::set_context_in_autocmd;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
 retired_shim!(xmalloc(a0: usize) -> *mut u8 => crate::allocation::xmalloc(a0).cast());
-pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
-pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
-retired_shim!(call_func_retlist(a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void => crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist(a0.cast(), a1, a2.cast()));
-retired_shim!(call_func_retstr(a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void => crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr(a0.cast(), a1, a2.cast()));
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
-pub use crate::paths::retired::entry_expand_wildcards_eval as expand_wildcards_eval;
+pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
+pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 retired_shim!(rem_backslash(a0: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0));
-retired_shim!(set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(a0, a1.cast_mut().cast(), a2));
-pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
-pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
-pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
-retired_shim!(expand_argopt(a0: *mut u8, a1: *mut c_void, a2: *mut crate::value::abi_types::Match, a3: *mut *mut *mut u8, a4: *mut i32) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(a0, a1, a2.cast(), a3, a4));
-retired_shim!(expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 => crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1));
-pub use crate::options::option_retired::c_find_option_len as find_option_len;
-pub use crate::options::option_retired::c_get_option as get_option;
-pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
-pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
-retired_shim!(match_user(a0: *mut u8) -> i32 => crate::environment::users::entry_match_user(a0.cast_const().cast()));
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::buffer_option_operations;
+pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
+pub use crate::options::option_retired::c_find_option_len as find_option_len;
+pub use crate::options::option_retired::c_get_option as get_option;
 pub(crate) use crate::options::option_retired::c_reovim_buffer_option_callback as reovim_buffer_option_callback;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
 pub(crate) use crate::options::option_retired::c_reovim_dependent_option_indices as reovim_dependent_option_indices;
 pub use crate::options::option_retired::c_reovim_option_completion_state as reovim_option_completion_state;
 pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
 pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
+pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
+pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
+pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show;
 use crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as source_runtime_vim_lua;
 
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
-pub use crate::paths::retired::entry_expand_wildcards as expand_wildcards;
 // File-scope state of the retired file.
 
 /// `static char *set_opt_callback_orig_option = NULL;`
@@ -1448,38 +1437,6 @@ pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
 retired_shim!(
     /// `emsg(_(message))`
     error_message(message: *const u8) => { crate::message::emsg(message); }
-);
-retired_shim!(safe
-    /// `vim_beep(kOptBoFlagWildmode)`
-    completion_beep() => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(524288)
-);
-retired_shim!(safe
-    /// `vim_beep(kOptBoFlagError)`
-    cmdline_error_beep() => crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(64)
-);
-retired_shim!(safe
-    /// `ui_has(kUICmdline)`
-    cmdline_external_ui() -> bool => crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)
-);
-retired_shim!(safe
-    /// `ui_has(kUIWildmenu)`
-    completion_external_wildmenu() -> bool => crate::upcalls_l6_ui::reovim_upcall_l6u_has(3)
-);
-retired_shim!(safe
-    /// `ui_call_cmdline_pos(position, level)`
-    cmdline_ui_position(position: i32, level: i32) => crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_pos(i64::from(position), i64::from(level))
-);
-retired_shim!(
-    /// `semsg(_(e_nomatch2), pattern)`
-    completion_no_match(pattern: *const u8) => { semsg_fmt(c"E480: No match: %s".as_ptr().cast(), &[Str(pattern)]); }
-);
-retired_shim!(
-    /// `semsg(_(e_invarg2), type)`
-    completion_type_error(kind: *const u8) => { semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[Str(kind)]); }
-);
-retired_shim!(safe
-    /// `eval_has_provider("clipboard", false)`
-    cmdline_clipboard_provider() -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(c"clipboard".as_ptr().cast(), false)
 );
 /// `viml_parser_init(state, parser_simple_get_line, cookie, colors)` (an inline wrapper of
 /// `reovim_viml_init`).

@@ -140,8 +140,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) 
 check_upcall_opt!(reovim_upcall_opt_reovim_shortmess, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_call_func_retlist, (*const u8, i32, *mut crate::value::Value) -> *mut c_void);
-check_upcall_opt!(reovim_upcall_opt_ret_call_func_retstr, (*const u8, i32, *mut crate::value::Value) -> *mut c_void);
 check_upcall_opt!(
     reovim_upcall_opt_ret_cmdline_color_error,
     (i32, i32, i64, i64, i64, i32, *const u8)

@@ -199,16 +199,6 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_ret_call_func_retlist(
-        a0: *const u8,
-        a1: i32,
-        a2: *mut crate::value::Value,
-    ) -> *mut c_void;
-    pub fn reovim_upcall_opt_ret_call_func_retstr(
-        a0: *const u8,
-        a1: i32,
-        a2: *mut crate::value::Value,
-    ) -> *mut c_void;
     pub fn reovim_upcall_opt_ret_cmdline_color_error(
         kind: i32,
         index: i32,

@@ -1685,7 +1685,7 @@ export!(reovim_set_context_for_wildcard_arg, (command:*mut c_void,argument:*cons
     }
 });
 
-pub type UserExpand = unsafe extern "C" fn(*const u8, i32, *mut crate::value::Value) -> *mut c_void;
+pub type UserExpand = unsafe extern "C-unwind" fn(*const c_void, i32, *mut c_void) -> *mut c_void;
 export!(reovim_call_user_expand_func, (callback:UserExpand,xp:*mut c_void) -> *mut c_void, {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     let saved_context = *crate::options::host::current_context();
@@ -1709,7 +1709,7 @@ export!(reovim_call_user_expand_func, (callback:UserExpand,xp:*mut c_void) -> *m
         crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}},
     ];
     *crate::options::host::current_context().cast_mut() = load(xp,crate::options::EXPAND_SCRIPT_CONTEXT);
-    let result = callback(name,3,arguments.as_mut_ptr());
+    let result = callback(name.cast(), 3, arguments.as_mut_ptr().cast());
     *crate::options::host::current_context().cast_mut() = saved_context;
     let text = command_load::<*mut u8>(line,0);
     if !text.is_null() { *text.add(command_load::<i32>(line,2) as usize) = keep; }
@@ -1720,7 +1720,7 @@ export!(reovim_ExpandUserDefined, (pattern:*const u8,xp:*mut c_void,expression:*
     let fuzzy = reovim_cmdline_fuzzy_complete(pattern);
     *matches = ptr::null_mut();
     *count = 0;
-    let returned = reovim_call_user_expand_func(crate::options::retired::call_func_retstr,xp).cast::<u8>();
+    let returned = reovim_call_user_expand_func(crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr,xp).cast::<u8>();
     if returned.is_null() { return 0; }
     let has_pattern = *load::<*mut u8>(xp,crate::options::EXPAND_PATTERN) != 0;
     let mut start = returned;
@@ -1788,7 +1788,7 @@ export!(reovim_process_user_list, (list:*mut crate::value::List,matches:*mut *mu
 export!(reovim_ExpandUserList, (xp:*mut c_void,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
     *matches = ptr::null_mut();
     *count = 0;
-    let list = reovim_call_user_expand_func(crate::options::retired::call_func_retlist,xp).cast::<crate::value::List>();
+    let list = reovim_call_user_expand_func(crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist,xp).cast::<crate::value::List>();
     if list.is_null() { return 0; }
     reovim_process_user_list(list,matches,count);
     1
@@ -1908,7 +1908,7 @@ export!(reovim_expand_files_and_dirs, (xp:*mut c_void,pattern:*mut u8,matches:*m
         else if current == context(20) { flags = (flags | 1 | 0x20000) & !2; }
         else { flags = (flags | 1) & !2; }
         if options & 0x100 != 0 { flags |= 0x100; }
-        crate::options::retired::expand_wildcards_eval(&mut pattern,count,matches,flags)
+        crate::paths::retired::entry_expand_wildcards_eval(&mut pattern,count,matches,flags)
     };
     if owned { crate::allocation::xfree(pattern.cast()); }
     result
@@ -2181,7 +2181,7 @@ export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mu
 
 export!(reovim_expand_shellcmd_onedir, (pattern:*mut u8,path_length:usize,matches:*mut *mut *mut u8,count:*mut i32,flags:i32,table:*mut crate::hashtab::HashTable,array:*mut crate::garray::GArray) -> (), {
     let mut pattern=pattern;
-    if crate::options::retired::expand_wildcards(1,&mut pattern,count,matches,flags) != 1 { return; }
+    if crate::paths::retired::entry_expand_wildcards(1,&mut pattern,count,matches,flags) != 1 { return; }
     crate::garray::reovim_ga_grow(array,*count);
     for index in 0..*count as usize {
         let mut name = *(*matches).add(index);
@@ -4517,7 +4517,7 @@ export!(reovim_set_context_by_cmdname, (command:*const u8,index:i32,xp:*mut c_vo
         9 => { let next=reovim_find_cmd_after_global_cmd(argument);if next.is_null() && *(*crate::completion::retired::reovim_completion_runtime()).may_expand { reovim_set_context_with_pattern(xp); }return next; } // GLOBAL
         10 => { let next=reovim_find_cmd_after_substitute_cmd(argument);if next.is_null() && *(*crate::completion::retired::reovim_completion_runtime()).may_expand { reovim_set_context_with_pattern(xp); }return next; } // SUBSTITUTE
         11 => return reovim_find_cmd_after_isearch_cmd(xp,argument), // ISEARCH
-        12 => return crate::options::retired::set_context_in_autocmd(xp,argument.cast_mut(),rule.context!=0), // AUTOCMD
+        12 => return crate::autocmd::retired::set_context_in_autocmd(xp,argument.cast_mut(),rule.context!=0), // AUTOCMD
         13 => { reovim_set_context_in_set_cmd(xp,argument.cast_mut(),rule.context); } // SET
         14 => { *field::<i32>(xp,crate::options::EXPAND_CONTEXT)=if *crate::options::host::wildoption_flags() & crate::options::COMPLETION_TAGFILE_FLAG!=0 { context(35) } else { context(21) };*field::<*const u8>(xp,crate::options::EXPAND_PATTERN)=argument; } // TAG
         15 => { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_set_context_syntax(xp, argument); } // SYNTAX
