@@ -293,6 +293,8 @@ pub mod strings {
 pub mod option_retired {
     use super::*;
     pub use reovim_base::text::skip_to_option_part_cstr as c_skip_to_option_part;
+    pub use up::reovim_upcall_opt_lc_reovim_get_sidescrolloff_value as c_get_sidescrolloff_value;
+    pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as c_get_ve_flags;
     pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
     pub use up::reovim_upcall_opt_or_c_didset_window_options as c_didset_window_options;
@@ -304,18 +306,14 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_get_flp_value as c_get_flp_value;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
     pub use up::reovim_upcall_opt_or_c_get_option_sctx as c_get_option_sctx;
-    pub use up::reovim_upcall_opt_or_c_get_option_value as c_get_option_value;
     pub use up::reovim_upcall_opt_or_c_get_scrolloff_value as c_get_scrolloff_value;
     pub use up::reovim_upcall_opt_or_c_get_showbreak_value as c_get_showbreak_value;
-    pub use up::reovim_upcall_opt_or_c_get_sidescrolloff_value as c_get_sidescrolloff_value;
-    pub use up::reovim_upcall_opt_or_c_get_ve_flags as c_get_ve_flags;
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
     pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;
     pub use up::reovim_upcall_opt_or_c_option_has_type as c_option_has_type;
     pub use up::reovim_upcall_opt_or_c_option_set_callback_func as c_option_set_callback_func;
     pub use up::reovim_upcall_opt_or_c_optval_free as c_optval_free;
     pub use up::reovim_upcall_opt_or_c_reset_modifiable as c_reset_modifiable;
-    pub use up::reovim_upcall_opt_or_c_set_fileformat as c_set_fileformat;
     pub use up::reovim_upcall_opt_or_c_set_helplang_default as c_set_helplang_default;
     pub use up::reovim_upcall_opt_or_c_set_init_1 as c_set_init_1;
     pub use up::reovim_upcall_opt_or_c_set_init_2 as c_set_init_2;
@@ -323,9 +321,11 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_option_direct as c_set_option_direct;
     pub use up::reovim_upcall_opt_or_c_set_option_value as c_set_option_value;
     pub use up::reovim_upcall_opt_or_c_set_option_value_give_err as c_set_option_value_give_err;
-    pub use up::reovim_upcall_opt_or_c_set_options_bin as c_set_options_bin;
     pub use up::reovim_upcall_opt_or_c_shortmess as c_shortmess;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
+    pub use up::reovim_upcall_opt_reovim_get_option_value as c_get_option_value;
+    pub use up::reovim_upcall_opt_reovim_set_fileformat as c_set_fileformat;
+    pub use up::reovim_upcall_opt_reovim_set_options_bin as c_set_options_bin;
 }
 
 pub mod retired {

@@ -36,11 +36,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_or_c_get_flp_value(buffer: *mut c_void) -> *mut u8;
     pub fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void;
     pub fn reovim_upcall_opt_or_c_get_option_sctx(index: i32) -> *mut OptionContext;
-    pub fn reovim_upcall_opt_or_c_get_option_value(index: i32, flags: i32) -> OptionValue;
     pub fn reovim_upcall_opt_or_c_get_scrolloff_value(window: *mut c_void) -> i64;
     pub fn reovim_upcall_opt_or_c_get_showbreak_value(window: *mut c_void) -> *mut u8;
-    pub fn reovim_upcall_opt_or_c_get_sidescrolloff_value(window: *mut c_void) -> i64;
-    pub fn reovim_upcall_opt_or_c_get_ve_flags(window: *mut c_void) -> u32;
     pub fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
     pub fn reovim_upcall_opt_or_c_is_tty_option(name: *const u8) -> bool;
     pub fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool;
@@ -50,7 +47,6 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_opt_or_c_optval_free(value: OptionValue);
     pub fn reovim_upcall_opt_or_c_reset_modifiable();
-    pub fn reovim_upcall_opt_or_c_set_fileformat(style: i32, flags: i32);
     pub fn reovim_upcall_opt_or_c_set_helplang_default(language: *const u8);
     pub fn reovim_upcall_opt_or_c_set_init_1(clean: bool);
     pub fn reovim_upcall_opt_or_c_set_init_2(headless: bool);
@@ -71,7 +67,6 @@ unsafe extern "C-unwind" {
         value: OptionValue,
         flags: i32,
     );
-    pub fn reovim_upcall_opt_or_c_set_options_bin(old: i32, new: i32, flags: i32);
     pub fn reovim_upcall_opt_or_c_shortmess(character: i32) -> bool;
     pub fn reovim_upcall_opt_or_c_was_set_insecurely(
         window: *mut c_void,

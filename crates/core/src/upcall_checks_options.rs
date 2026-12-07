@@ -50,18 +50,14 @@ check_upcall_opt!(reovim_upcall_opt_or_c_get_findfunc, () -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_flp_value, (*mut c_void) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option_sctx, (i32) -> *mut OptionContext);
-check_upcall_opt!(reovim_upcall_opt_or_c_get_option_value, (i32, i32) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_scrolloff_value, (*mut c_void) -> i64);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_showbreak_value, (*mut c_void) -> *mut u8);
-check_upcall_opt!(reovim_upcall_opt_or_c_get_sidescrolloff_value, (*mut c_void) -> i64);
-check_upcall_opt!(reovim_upcall_opt_or_c_get_ve_flags, (*mut c_void) -> u32);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_tty_option, (*const u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_option_has_type, (i32, i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_option_set_callback_func, (*mut u8, *mut crate::value::Callback) -> i32);
 check_upcall_opt!(reovim_upcall_opt_or_c_optval_free, (OptionValue));
 check_upcall_opt!(reovim_upcall_opt_or_c_reset_modifiable, ());
-check_upcall_opt!(reovim_upcall_opt_or_c_set_fileformat, (i32, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_helplang_default, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_1, (bool));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_2, (bool));
@@ -75,7 +71,6 @@ check_upcall_opt!(
     reovim_upcall_opt_or_c_set_option_value_give_err,
     (i32, OptionValue, i32)
 );
-check_upcall_opt!(reovim_upcall_opt_or_c_set_options_bin, (i32, i32, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_shortmess, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_option_variable, (i32, i32) -> *mut c_void);
