@@ -202,11 +202,6 @@ check_upcall!(
     unsafe extern "C-unwind" fn() -> i32
 );
 check_upcall!(
-    reovim_lua_deferred_safe,
-    executor::reovim_lua_deferred_safe,
-    unsafe extern "C-unwind" fn() -> bool
-);
-check_upcall!(
     reovim_lua_ref_is_function,
     executor::reovim_lua_ref_is_function,
     unsafe extern "C-unwind" fn(i32) -> bool

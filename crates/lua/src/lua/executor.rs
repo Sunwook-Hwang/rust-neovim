@@ -204,12 +204,8 @@ unsafe fn duplicate_error(text: *const u8) -> *mut u8 {
 }
 unsafe fn fast_call(state: *mut State, nargs: i32, mut nresults: i32, flags: i32) -> i32 {
     unsafe {
-        *crate::lua::converter::executor::retired::in_fast_callback
-            .get()
-            .cast::<i32>() = (*crate::lua::converter::executor::retired::in_fast_callback
-            .get()
-            .cast::<i32>())
-        .wrapping_add(1);
+        crate::lua::converter::executor::retired::in_fast_callback
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let before = lua_gettop(state);
         let status = pcall(state, nargs, nresults);
         let result = if status != 0 {
@@ -234,12 +230,8 @@ unsafe fn fast_call(state: *mut State, nargs: i32, mut nresults: i32, flags: i32
             }
             nresults
         };
-        *crate::lua::converter::executor::retired::in_fast_callback
-            .get()
-            .cast::<i32>() = (*crate::lua::converter::executor::retired::in_fast_callback
-            .get()
-            .cast::<i32>())
-        .wrapping_sub(1);
+        crate::lua::converter::executor::retired::in_fast_callback
+            .fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
         result
     }
 }
@@ -552,12 +544,14 @@ runtime!(reovim_lua_init_argv,(h,state:*mut State,argv:*mut *mut u8,argc:i32,sta
     count
 });
 runtime!(reovim_lua_in_fast_event,(_h,state:*mut State)->i32,{
-    lua_pushboolean(state, i32::from(*crate::lua::converter::executor::retired::in_fast_callback.get().cast::<i32>() > 0));
+    lua_pushboolean(state, i32::from(crate::lua::converter::executor::retired::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) > 0));
     1
 });
-runtime!(reovim_lua_deferred_safe,(_h)->bool,{
-    *crate::lua::converter::executor::retired::in_fast_callback.get().cast::<i32>() == 0
-});
+pub extern "C-unwind" fn reovim_lua_deferred_safe() -> bool {
+    crate::lua::converter::executor::retired::in_fast_callback
+        .load(core::sync::atomic::Ordering::Relaxed)
+        == 0
+}
 runtime!(reovim_lua_is_thread,(h,state:*mut State)->i32,{
     let _ = h;
     lua_getfield(state, REGISTRY, c"nvim.thread".as_ptr().cast());
@@ -868,7 +862,7 @@ runtime!(reovim_lua_wait_condition,(h,state:*mut State,status:*mut i32,result:*m
     true
 });
 runtime!(reovim_lua_wait,(h,state:*mut State)->i32,{
-    if *crate::lua::converter::executor::retired::in_fast_callback.get().cast::<i32>() != 0 {
+    if crate::lua::converter::executor::retired::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) != 0 {
         return luaL_error(state, retired::E_FAST_API_DISABLED.as_ptr().cast(), c"vim.wait".as_ptr());
     }
     let number = luaL_checknumber(state, 1);
@@ -1058,7 +1052,7 @@ runtime!(reovim_lua_print,(h,state:*mut State)->i32,{
     lua_getfield(state, REGISTRY, c"nvim.thread".as_ptr().cast());
     let thread = lua_toboolean(state, -1) != 0;
     pop(state, 1);
-    if thread || *crate::lua::converter::executor::retired::in_fast_callback.get().cast::<i32>() != 0 {
+    if thread || crate::lua::converter::executor::retired::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) != 0 {
         retired::queue(thread, retired::nlua_print_event, (*message).data.cast(), (*message).len as isize as *mut c_void);
     } else {
         let mut args = [
@@ -1585,7 +1579,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     };
     let mut length = 0;
     let name = luaL_checklstring(state, 1, &mut length);
-    if *crate::lua::converter::executor::retired::in_fast_callback.get().cast_const().cast::<i32>() != 0
+    if crate::lua::converter::executor::retired::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) != 0
         && !reovim_lua_viml_fast(name)
     {
         let capacity = crate::garray::string_len(name).min(100)

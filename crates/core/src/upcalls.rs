@@ -81,7 +81,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32;
     pub fn reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
     pub fn reovim_lua_ref_count() -> i32;
-    pub fn reovim_lua_deferred_safe() -> bool;
     pub fn reovim_lua_ref_is_function(ref_: i32) -> bool;
     pub fn reovim_lua_exec(
         text: ApiString,
@@ -177,7 +176,6 @@ mod test_stubs {
         reovim_lua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32;
         reovim_lua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> !;
         reovim_lua_ref_count() -> i32;
-        reovim_lua_deferred_safe() -> bool;
         reovim_lua_ref_is_function(ref_: i32) -> bool;
         reovim_lua_exec(text: ApiString, name: *const u8, args: ApiArray, mode: i32, arena: *mut Arena, error: *mut ApiError) -> ApiObject;
         reovim_lua_ex_lua(command: *mut ExCommand);

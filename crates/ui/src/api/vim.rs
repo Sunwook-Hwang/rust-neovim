@@ -1430,7 +1430,7 @@ unsafe fn runtime_named(
     err: *mut Error,
 ) -> Array {
     unsafe {
-        if (*opts).do_source && !executor::reovim_lua_deferred_safe() {
+        if (*opts).do_source && !crate::script::is_deferred_safe() {
             validation(err, b"'do_source' used in fast callback");
             return helpers::empty_array();
         }

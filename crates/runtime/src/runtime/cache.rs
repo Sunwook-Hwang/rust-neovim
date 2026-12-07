@@ -97,7 +97,7 @@ pub unsafe fn reovim_runtime_search_path_validate() {
     // SAFETY: Main-thread validation and rebuild of the runtime search path cache.
     unsafe {
         let c = super::retired::cache_host();
-        if !executor::reovim_lua_deferred_safe() || *c.valid {
+        if !crate::script::is_deferred_safe() || *c.valid {
             return;
         }
         if (*c.reference).is_null() {

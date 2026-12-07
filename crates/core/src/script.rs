@@ -297,9 +297,7 @@ mod lua_refs {
 /// Whether deferred-unsafe work may run now: false inside any fast callback (Lua luv,
 /// native uv). Same rule as `vim.in_fast_event()`.
 pub fn is_deferred_safe() -> bool {
-    // SAFETY: the counter is a main-thread global only touched through `FastCallbackGuard`
-    // and Lua's own `fast_call`.
-    unsafe { lua_abi::in_fast_callback.get().cast_const().read() == 0 }
+    lua_abi::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) == 0
 }
 
 /// Marks a fast (uv) callback for its lifetime: raises the counter Lua's `fast_call`
@@ -310,11 +308,7 @@ pub struct FastCallbackGuard {
 
 impl FastCallbackGuard {
     pub fn enter() -> Self {
-        // SAFETY: main-thread global; paired with the decrement in `drop`.
-        unsafe {
-            let counter = lua_abi::in_fast_callback.get();
-            *counter = (*counter).wrapping_add(1);
-        }
+        lua_abi::in_fast_callback.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         Self {
             _not_send: core::marker::PhantomData,
         }
@@ -323,11 +317,7 @@ impl FastCallbackGuard {
 
 impl Drop for FastCallbackGuard {
     fn drop(&mut self) {
-        // SAFETY: undoes the increment of `enter`.
-        unsafe {
-            let counter = lua_abi::in_fast_callback.get();
-            *counter = (*counter).wrapping_sub(1);
-        }
+        lua_abi::in_fast_callback.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     }
 }
 

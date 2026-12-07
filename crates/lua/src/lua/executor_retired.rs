@@ -230,7 +230,7 @@ pub unsafe extern "C-unwind" fn nlua_exec(
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_is_deferred_safe() -> bool {
     // SAFETY: Main-thread Lua runtime state is initialized.
-    unsafe { reovim_lua_deferred_safe() }
+    reovim_lua_deferred_safe()
 }
 /// # Safety
 /// As the C function.

@@ -65,13 +65,13 @@ pub(super) unsafe fn do_exrc_initialization() {
 }
 
 #[cfg(test)]
-fn ubsan_default_options() -> *const c_char {
-    c"print_stacktrace=1".as_ptr()
+fn ubsan_default_options() -> &'static core::ffi::CStr {
+    c"print_stacktrace=1"
 }
 
 #[cfg(test)]
-fn asan_default_options() -> *const c_char {
-    c"handle_abort=1,handle_sigill=1".as_ptr()
+fn asan_default_options() -> &'static core::ffi::CStr {
+    c"handle_abort=1,handle_sigill=1"
 }
 
 pub(super) unsafe fn usage() {
@@ -128,19 +128,10 @@ pub(super) unsafe fn usage() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ffi::CStr;
 
     #[test]
     fn sanitizer_options_are_nul_terminated() {
-        unsafe {
-            assert_eq!(
-                CStr::from_ptr(ubsan_default_options()),
-                c"print_stacktrace=1"
-            );
-            assert_eq!(
-                CStr::from_ptr(asan_default_options()),
-                c"handle_abort=1,handle_sigill=1"
-            );
-        }
+        assert_eq!(ubsan_default_options(), c"print_stacktrace=1");
+        assert_eq!(asan_default_options(), c"handle_abort=1,handle_sigill=1");
     }
 }

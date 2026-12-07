@@ -53,15 +53,10 @@ const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
 
 #[inline(always)]
-unsafe fn nlua_is_deferred_safe() -> bool {
-    // SAFETY: `in_fast_callback` is a main-thread static i32 initialized for the editor lifetime.
-    unsafe {
-        *crate::lua::converter::executor::retired::in_fast_callback
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-    }
+fn nlua_is_deferred_safe() -> bool {
+    crate::lua::converter::executor::retired::in_fast_callback
+        .load(core::sync::atomic::Ordering::Relaxed)
+        == 0
 }
 
 use super::executor::reovim_lua_free_ref as api_free_luaref;

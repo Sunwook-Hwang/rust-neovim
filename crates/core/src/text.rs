@@ -3,7 +3,6 @@
 pub use reovim_base::text::*;
 
 pub mod strings_retired;
-mod strings_retired_prep;
 
 /// # Safety
 /// `s` must point to a NUL-terminated string.
