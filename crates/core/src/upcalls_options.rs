@@ -200,8 +200,6 @@ unsafe extern "C-unwind" {
         index: i32,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_ret_aborting() -> bool;
-    pub fn reovim_upcall_opt_ret_backslash_halve_save(a0: *const u8) -> *mut u8;
     pub fn reovim_upcall_opt_ret_call_func_retlist(
         a0: *const u8,
         a1: i32,
@@ -223,11 +221,6 @@ unsafe extern "C-unwind" {
         essage: *const u8,
     );
     pub fn reovim_upcall_opt_ret_cmdline_error_beep();
-    pub fn reovim_upcall_opt_ret_cmdline_expression_parser_init(
-        state: *mut c_void,
-        cookie: *mut c_void,
-        colors: *mut c_void,
-    );
     pub fn reovim_upcall_opt_ret_cmdline_external_ui() -> bool;
     pub fn reovim_upcall_opt_ret_cmdline_ui_position(position: i32, level: i32);
     pub fn reovim_upcall_opt_ret_completion_beep();
@@ -240,9 +233,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_ret_completion_no_match(pattern: *const u8);
     pub fn reovim_upcall_opt_ret_completion_type_error(kind: *const u8);
     pub fn reovim_upcall_opt_ret_error_message(essage: *const u8);
-    pub fn reovim_upcall_opt_ret_excmd_get_argt(a0: i32) -> u32;
-    pub fn reovim_upcall_opt_ret_excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32;
-    pub fn reovim_upcall_opt_ret_execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32;
     pub fn reovim_upcall_opt_ret_expand_argopt(
         a0: *mut u8,
         a1: *mut c_void,
@@ -259,17 +249,6 @@ unsafe extern "C-unwind" {
         one: bool,
         start: *const u8,
     );
-    pub fn reovim_upcall_opt_ret_expand_findfunc(
-        a0: *mut u8,
-        a1: *mut *mut *mut u8,
-        a2: *mut i32,
-    ) -> i32;
-    pub fn reovim_upcall_opt_ret_expand_tags(
-        a0: bool,
-        a1: *mut u8,
-        a2: *mut i32,
-        a3: *mut *mut *mut u8,
-    ) -> i32;
     pub fn reovim_upcall_opt_ret_expand_wildcards(
         a0: i32,
         a1: *mut *mut u8,
@@ -283,20 +262,10 @@ unsafe extern "C-unwind" {
         a2: *mut *mut *mut u8,
         a3: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_ret_find_help_tags(
-        a0: *const u8,
-        a1: *mut i32,
-        a2: *mut *mut *mut u8,
-        a3: bool,
-    ) -> i32;
-    pub fn reovim_upcall_opt_ret_get_echo_hl_id() -> i32;
     pub fn reovim_upcall_opt_ret_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8;
     pub fn reovim_upcall_opt_ret_init_window_config(config: *mut c_void);
-    pub fn reovim_upcall_opt_ret_last_search_pattern() -> *mut u8;
-    pub fn reovim_upcall_opt_ret_last_search_pattern_len() -> usize;
     pub fn reovim_upcall_opt_ret_last_set_msg(a0: OptionContext);
     pub fn reovim_upcall_opt_ret_match_user(a0: *mut u8) -> i32;
-    pub fn reovim_upcall_opt_ret_ptr2cells(a0: *const u8) -> i32;
     pub fn reovim_upcall_opt_ret_pum_display(
         a0: *mut PopupItem,
         a1: i32,
@@ -316,20 +285,7 @@ unsafe extern "C-unwind" {
         a1: *mut u8,
         a2: bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_opt_ret_skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8;
-    pub fn reovim_upcall_opt_ret_transchar(a0: i32) -> *mut u8;
     pub fn reovim_upcall_opt_ret_translate(ext: *const u8) -> *const u8;
-    pub fn reovim_upcall_opt_ret_u_undo_and_forget(a0: i32, a1: bool) -> bool;
-    pub fn reovim_upcall_opt_ret_undo_cmdmod(a0: *mut c_void);
-    pub fn reovim_upcall_opt_ret_vim_isprintc(a0: i32) -> bool;
-    pub fn reovim_upcall_opt_ret_vim_iswordc(a0: i32) -> bool;
-    pub fn reovim_upcall_opt_ret_vim_strsize(a0: *const u8) -> i32;
-    pub fn reovim_upcall_opt_ret_viml_parser_destroy(a0: *mut c_void);
-    pub fn reovim_upcall_opt_ret_viml_pexpr_free_ast(a0: crate::value::abi_types::CommandExprAst);
-    pub fn reovim_upcall_opt_ret_viml_pexpr_parse(
-        a0: *mut c_void,
-        a1: i32,
-    ) -> crate::value::abi_types::CommandExprAst;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
     /// `&p_vfile` ('verbosefile'), which reovim-options defines.

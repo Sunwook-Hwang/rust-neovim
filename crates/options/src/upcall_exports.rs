@@ -222,8 +222,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
     crate::options::reovim_ui_refresh_options()
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
-upcall_opt!(reovim_upcall_opt_ret_aborting, () -> bool, crate::options::retired::aborting);
-upcall_opt!(reovim_upcall_opt_ret_backslash_halve_save, (a0: *const u8) -> *mut u8, crate::options::retired::backslash_halve_save);
 upcall_opt!(reovim_upcall_opt_ret_call_func_retlist, (a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void, crate::options::retired::call_func_retlist);
 upcall_opt!(reovim_upcall_opt_ret_call_func_retstr, (a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void, crate::options::retired::call_func_retstr);
 #[unsafe(export_name = "reovim_upcall_opt_ret_cmdline_clipboard_provider")]
@@ -235,7 +233,6 @@ upcall_opt!(reovim_upcall_opt_ret_cmdline_color_error, (kind: i32, index: i32, s
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_ret_cmdline_error_beep() {
     crate::options::retired::cmdline_error_beep()
 }
-upcall_opt!(reovim_upcall_opt_ret_cmdline_expression_parser_init, (state: *mut c_void, cookie: *mut c_void, colors: *mut c_void), crate::options::retired::cmdline_expression_parser_init);
 #[unsafe(export_name = "reovim_upcall_opt_ret_cmdline_external_ui")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_ret_cmdline_external_ui() -> bool {
     crate::options::retired::cmdline_external_ui()
@@ -259,25 +256,15 @@ upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (kind: i32, line: *const
 upcall_opt!(reovim_upcall_opt_ret_completion_no_match, (pattern: *const u8), crate::options::retired::completion_no_match);
 upcall_opt!(reovim_upcall_opt_ret_completion_type_error, (kind: *const u8), crate::options::retired::completion_type_error);
 upcall_opt!(reovim_upcall_opt_ret_error_message, (essage: *const u8), crate::options::retired::error_message);
-upcall_opt!(reovim_upcall_opt_ret_excmd_get_argt, (a0: i32) -> u32, crate::options::retired::excmd_get_argt);
-upcall_opt!(reovim_upcall_opt_ret_excmd_get_cmdidx, (a0: *const u8, a1: usize) -> i32, crate::options::retired::excmd_get_cmdidx);
-upcall_opt!(reovim_upcall_opt_ret_execute_cmd, (a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32, crate::options::retired::execute_cmd);
 upcall_opt!(reovim_upcall_opt_ret_expand_argopt, (a0: *mut u8, a1: *mut c_void, a2: *mut crate::value::abi_types::Match, a3: *mut *mut *mut u8, a4: *mut i32) -> i32, crate::options::retired::expand_argopt);
 upcall_opt!(reovim_upcall_opt_ret_expand_env_save_opt, (a0: *mut u8, a1: bool) -> *mut u8, crate::options::retired::expand_env_save_opt);
 upcall_opt!(reovim_upcall_opt_ret_expand_environment, (source: *const u8, out: *mut u8, capacity: usize, escape: bool, one: bool, start: *const u8), crate::options::retired::expand_environment);
-upcall_opt!(reovim_upcall_opt_ret_expand_findfunc, (a0: *mut u8, a1: *mut *mut *mut u8, a2: *mut i32) -> i32, crate::options::retired::expand_findfunc);
-upcall_opt!(reovim_upcall_opt_ret_expand_tags, (a0: bool, a1: *mut u8, a2: *mut i32, a3: *mut *mut *mut u8) -> i32, crate::options::retired::expand_tags);
 upcall_opt!(reovim_upcall_opt_ret_expand_wildcards, (a0: i32, a1: *mut *mut u8, a2: *mut i32, a3: *mut *mut *mut u8, a4: i32) -> i32, crate::options::retired::expand_wildcards);
 upcall_opt!(reovim_upcall_opt_ret_expand_wildcards_eval, (a0: *mut *mut u8, a1: *mut i32, a2: *mut *mut *mut u8, a3: i32) -> i32, crate::options::retired::expand_wildcards_eval);
-upcall_opt!(reovim_upcall_opt_ret_find_help_tags, (a0: *const u8, a1: *mut i32, a2: *mut *mut *mut u8, a3: bool) -> i32, crate::options::retired::find_help_tags);
-upcall_opt!(reovim_upcall_opt_ret_get_echo_hl_id, () -> i32, crate::options::retired::get_echo_hl_id);
 upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (context: *mut c_void, index: i32) -> *mut u8, crate::options::retired::get_fileformat_name);
 upcall_opt!(reovim_upcall_opt_ret_init_window_config, (config: *mut c_void), crate::options::retired::init_window_config);
-upcall_opt!(reovim_upcall_opt_ret_last_search_pattern, () -> *mut u8, crate::options::retired::last_search_pattern);
-upcall_opt!(reovim_upcall_opt_ret_last_search_pattern_len, () -> usize, crate::options::retired::last_search_pattern_len);
 upcall_opt!(reovim_upcall_opt_ret_last_set_msg, (a0: OptionContext), crate::options::retired::last_set_msg);
 upcall_opt!(reovim_upcall_opt_ret_match_user, (a0: *mut u8) -> i32, crate::options::retired::match_user);
-upcall_opt!(reovim_upcall_opt_ret_ptr2cells, (a0: *const u8) -> i32, crate::options::retired::ptr2cells);
 upcall_opt!(reovim_upcall_opt_ret_pum_display, (a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32), crate::options::retired::pum_display);
 upcall_opt!(reovim_upcall_opt_ret_rem_backslash, (a0: *const u8) -> bool, crate::options::retired::rem_backslash);
 #[unsafe(export_name = "reovim_upcall_opt_ret_sb_text_start_cmdline")]
@@ -286,17 +273,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_ret_sb_text_start_cmdline() {
 }
 upcall_opt!(reovim_upcall_opt_ret_set_context_for_expression, (a0: *mut c_void, a1: *const u8, a2: i32), crate::options::retired::set_context_for_expression);
 upcall_opt!(reovim_upcall_opt_ret_set_context_in_autocmd, (a0: *mut c_void, a1: *mut u8, a2: bool) -> *mut u8, crate::options::retired::set_context_in_autocmd);
-upcall_opt!(reovim_upcall_opt_ret_skip_cmd_arg, (a0: *mut u8, a1: bool) -> *mut u8, crate::options::retired::skip_cmd_arg);
-upcall_opt!(reovim_upcall_opt_ret_transchar, (a0: i32) -> *mut u8, crate::options::retired::transchar);
 upcall_opt!(reovim_upcall_opt_ret_translate, (ext: *const u8) -> *const u8, crate::options::retired::translate);
-upcall_opt!(reovim_upcall_opt_ret_u_undo_and_forget, (a0: i32, a1: bool) -> bool, crate::options::retired::u_undo_and_forget);
-upcall_opt!(reovim_upcall_opt_ret_undo_cmdmod, (a0: *mut c_void), crate::options::retired::undo_cmdmod);
-upcall_opt!(reovim_upcall_opt_ret_vim_isprintc, (a0: i32) -> bool, crate::options::retired::vim_isprintc);
-upcall_opt!(reovim_upcall_opt_ret_vim_iswordc, (a0: i32) -> bool, crate::options::retired::vim_iswordc);
-upcall_opt!(reovim_upcall_opt_ret_vim_strsize, (a0: *const u8) -> i32, crate::options::retired::vim_strsize);
-upcall_opt!(reovim_upcall_opt_ret_viml_parser_destroy, (a0: *mut c_void), crate::options::retired::viml_parser_destroy);
-upcall_opt!(reovim_upcall_opt_ret_viml_pexpr_free_ast, (a0: crate::value::abi_types::CommandExprAst), crate::options::retired::viml_pexpr_free_ast);
-upcall_opt!(reovim_upcall_opt_ret_viml_pexpr_parse, (a0: *mut c_void, a1: i32) -> crate::value::abi_types::CommandExprAst, crate::options::retired::viml_pexpr_parse);
 upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);
 upcall_opt_host!(reovim_upcall_opt_vimrc_found, (filename: *mut u8, environment: *mut u8), crate::options::reovim_vimrc_found);
 #[unsafe(export_name = "reovim_upcall_opt_p_vfile_ptr")]

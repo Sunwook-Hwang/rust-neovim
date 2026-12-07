@@ -141,8 +141,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_set_tty_option, (*const u8, *mut u8) 
 check_upcall_opt!(reovim_upcall_opt_reovim_shortmess, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_ui_refresh_options, ());
 check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_aborting, () -> bool);
-check_upcall_opt!(reovim_upcall_opt_ret_backslash_halve_save, (*const u8) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_ret_call_func_retlist, (*const u8, i32, *mut crate::value::Value) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_ret_call_func_retstr, (*const u8, i32, *mut crate::value::Value) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_ret_cmdline_clipboard_provider, () -> bool);
@@ -151,10 +149,6 @@ check_upcall_opt!(
     (i32, i32, i64, i64, i64, i32, *const u8)
 );
 check_upcall_opt!(reovim_upcall_opt_ret_cmdline_error_beep, ());
-check_upcall_opt!(
-    reovim_upcall_opt_ret_cmdline_expression_parser_init,
-    (*mut c_void, *mut c_void, *mut c_void)
-);
 check_upcall_opt!(reovim_upcall_opt_ret_cmdline_external_ui, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_ret_cmdline_ui_position, (i32, i32));
 check_upcall_opt!(reovim_upcall_opt_ret_completion_beep, ());
@@ -163,28 +157,18 @@ check_upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (i32, *const u8, *
 check_upcall_opt!(reovim_upcall_opt_ret_completion_no_match, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_ret_completion_type_error, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_ret_error_message, (*const u8));
-check_upcall_opt!(reovim_upcall_opt_ret_excmd_get_argt, (i32) -> u32);
-check_upcall_opt!(reovim_upcall_opt_ret_excmd_get_cmdidx, (*const u8, usize) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_execute_cmd, (*mut c_void, *mut c_void, bool) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_expand_argopt, (*mut u8, *mut c_void, *mut crate::value::abi_types::Match, *mut *mut *mut u8, *mut i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_expand_env_save_opt, (*mut u8, bool) -> *mut u8);
 check_upcall_opt!(
     reovim_upcall_opt_ret_expand_environment,
     (*const u8, *mut u8, usize, bool, bool, *const u8)
 );
-check_upcall_opt!(reovim_upcall_opt_ret_expand_findfunc, (*mut u8, *mut *mut *mut u8, *mut i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_expand_tags, (bool, *mut u8, *mut i32, *mut *mut *mut u8) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_expand_wildcards, (i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_expand_wildcards_eval, (*mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_find_help_tags, (*const u8, *mut i32, *mut *mut *mut u8, bool) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_get_echo_hl_id, () -> i32);
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (*mut c_void, i32) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_ret_init_window_config, (*mut c_void));
-check_upcall_opt!(reovim_upcall_opt_ret_last_search_pattern, () -> *mut u8);
-check_upcall_opt!(reovim_upcall_opt_ret_last_search_pattern_len, () -> usize);
 check_upcall_opt!(reovim_upcall_opt_ret_last_set_msg, (OptionContext));
 check_upcall_opt!(reovim_upcall_opt_ret_match_user, (*mut u8) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_ptr2cells, (*const u8) -> i32);
 check_upcall_opt!(
     reovim_upcall_opt_ret_pum_display,
     (*mut PopupItem, i32, i32, bool, i32)
@@ -196,20 +180,7 @@ check_upcall_opt!(
     (*mut c_void, *const u8, i32)
 );
 check_upcall_opt!(reovim_upcall_opt_ret_set_context_in_autocmd, (*mut c_void, *mut u8, bool) -> *mut u8);
-check_upcall_opt!(reovim_upcall_opt_ret_skip_cmd_arg, (*mut u8, bool) -> *mut u8);
-check_upcall_opt!(reovim_upcall_opt_ret_transchar, (i32) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_ret_translate, (*const u8) -> *const u8);
-check_upcall_opt!(reovim_upcall_opt_ret_u_undo_and_forget, (i32, bool) -> bool);
-check_upcall_opt!(reovim_upcall_opt_ret_undo_cmdmod, (*mut c_void));
-check_upcall_opt!(reovim_upcall_opt_ret_vim_isprintc, (i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_ret_vim_iswordc, (i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_ret_vim_strsize, (*const u8) -> i32);
-check_upcall_opt!(reovim_upcall_opt_ret_viml_parser_destroy, (*mut c_void));
-check_upcall_opt!(
-    reovim_upcall_opt_ret_viml_pexpr_free_ast,
-    (crate::value::abi_types::CommandExprAst)
-);
-check_upcall_opt!(reovim_upcall_opt_ret_viml_pexpr_parse, (*mut c_void, i32) -> crate::value::abi_types::CommandExprAst);
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
 check_upcall_opt!(reovim_upcall_opt_p_vfile_ptr, () -> *mut *mut u8);

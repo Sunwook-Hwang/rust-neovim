@@ -332,6 +332,16 @@ pub mod retired {
     pub use crate::options::option_retired::{
         c_csh_like_shell as csh_like_shell, c_get_option as get_option,
     };
+    pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
+    pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags as find_help_tags;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
     pub use crate::upcalls_l4_eval::{
         reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags,
         reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir,
@@ -344,14 +354,11 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show,
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
-    pub use up::reovim_upcall_opt_ret_aborting as aborting;
-    pub use up::reovim_upcall_opt_ret_backslash_halve_save as backslash_halve_save;
     pub use up::reovim_upcall_opt_ret_call_func_retlist as call_func_retlist;
     pub use up::reovim_upcall_opt_ret_call_func_retstr as call_func_retstr;
     pub use up::reovim_upcall_opt_ret_cmdline_clipboard_provider as cmdline_clipboard_provider;
     pub use up::reovim_upcall_opt_ret_cmdline_color_error as cmdline_color_error;
     pub use up::reovim_upcall_opt_ret_cmdline_error_beep as cmdline_error_beep;
-    pub use up::reovim_upcall_opt_ret_cmdline_expression_parser_init as cmdline_expression_parser_init;
     pub use up::reovim_upcall_opt_ret_cmdline_external_ui as cmdline_external_ui;
     pub use up::reovim_upcall_opt_ret_cmdline_ui_position as cmdline_ui_position;
     pub use up::reovim_upcall_opt_ret_completion_beep as completion_beep;
@@ -360,46 +367,39 @@ pub mod retired {
     pub use up::reovim_upcall_opt_ret_completion_no_match as completion_no_match;
     pub use up::reovim_upcall_opt_ret_completion_type_error as completion_type_error;
     pub use up::reovim_upcall_opt_ret_error_message as error_message;
-    pub use up::reovim_upcall_opt_ret_excmd_get_argt as excmd_get_argt;
-    pub use up::reovim_upcall_opt_ret_excmd_get_cmdidx as excmd_get_cmdidx;
-    pub use up::reovim_upcall_opt_ret_execute_cmd as execute_cmd;
     pub use up::reovim_upcall_opt_ret_expand_argopt as expand_argopt;
     pub use up::reovim_upcall_opt_ret_expand_env_save_opt as expand_env_save_opt;
     pub use up::reovim_upcall_opt_ret_expand_environment as expand_environment;
-    pub use up::reovim_upcall_opt_ret_expand_findfunc as expand_findfunc;
-    pub use up::reovim_upcall_opt_ret_expand_tags as expand_tags;
     pub use up::reovim_upcall_opt_ret_expand_wildcards as expand_wildcards;
     pub use up::reovim_upcall_opt_ret_expand_wildcards_eval as expand_wildcards_eval;
-    pub use up::reovim_upcall_opt_ret_find_help_tags as find_help_tags;
-    pub use up::reovim_upcall_opt_ret_get_echo_hl_id as get_echo_hl_id;
     pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
         // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
         unsafe { up::reovim_upcall_opt_ret_get_fileformat_name(context, index) }
     }
+    pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
+    pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
     pub use up::reovim_upcall_opt_ret_init_window_config as init_window_config;
-    pub use up::reovim_upcall_opt_ret_last_search_pattern as last_search_pattern;
-    pub use up::reovim_upcall_opt_ret_last_search_pattern_len as last_search_pattern_len;
     pub use up::reovim_upcall_opt_ret_last_set_msg as last_set_msg;
     pub use up::reovim_upcall_opt_ret_match_user as match_user;
-    pub use up::reovim_upcall_opt_ret_ptr2cells as ptr2cells;
     pub use up::reovim_upcall_opt_ret_pum_display as pum_display;
     pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated string pointer.
         unsafe { up::reovim_upcall_opt_ret_rem_backslash(a0) }
     }
+    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar as transchar;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
     pub use crate::xmalloc_u8 as xmalloc;
     pub use up::reovim_upcall_opt_ret_sb_text_start_cmdline as sb_text_start_cmdline;
     pub use up::reovim_upcall_opt_ret_set_context_for_expression as set_context_for_expression;
     pub use up::reovim_upcall_opt_ret_set_context_in_autocmd as set_context_in_autocmd;
-    pub use up::reovim_upcall_opt_ret_skip_cmd_arg as skip_cmd_arg;
-    pub use up::reovim_upcall_opt_ret_transchar as transchar;
     pub use up::reovim_upcall_opt_ret_translate as translate;
-    pub use up::reovim_upcall_opt_ret_u_undo_and_forget as u_undo_and_forget;
-    pub use up::reovim_upcall_opt_ret_undo_cmdmod as undo_cmdmod;
-    pub use up::reovim_upcall_opt_ret_vim_isprintc as vim_isprintc;
-    pub use up::reovim_upcall_opt_ret_vim_iswordc as vim_iswordc;
-    pub use up::reovim_upcall_opt_ret_vim_strsize as vim_strsize;
-    pub use up::reovim_upcall_opt_ret_viml_parser_destroy as viml_parser_destroy;
-    pub use up::reovim_upcall_opt_ret_viml_pexpr_free_ast as viml_pexpr_free_ast;
-    pub use up::reovim_upcall_opt_ret_viml_pexpr_parse as viml_pexpr_parse;
 }
