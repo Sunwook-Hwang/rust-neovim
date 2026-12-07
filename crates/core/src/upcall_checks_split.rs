@@ -825,29 +825,14 @@ check_upcall_same!(
     reovim_eval::upcall_exports::reovim_upcall_l4e_min_vim_version
 );
 check_upcall_same!(
-    reovim_upcall_l4e_profile_divide,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_divide,
-    reovim_features::reovim_upcall_l4e_profile_divide
-);
-check_upcall_same!(
     reovim_upcall_l4e_profile_dump,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_dump,
     reovim_features::reovim_upcall_l4e_profile_dump
 );
 check_upcall_same!(
-    reovim_upcall_l4e_profile_msg,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_msg,
-    reovim_features::reovim_upcall_l4e_profile_msg
-);
-check_upcall_same!(
     reovim_upcall_l4e_profile_passed_limit,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit,
     reovim_features::reovim_upcall_l4e_profile_passed_limit
-);
-check_upcall_same!(
-    reovim_upcall_l4e_profile_passed_limit_clk,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit_clk,
-    reovim_features::reovim_upcall_l4e_profile_passed_limit_clk
 );
 check_upcall_same!(
     reovim_upcall_l4e_profile_setlimit,

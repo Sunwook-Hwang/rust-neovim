@@ -331,10 +331,7 @@ pub unsafe fn next_search_hl(
             return;
         }
         loop {
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit_clk(
-                (*s).deadline,
-                clock(),
-            ) {
+            if reovim_features::profile::reovim_profile_passed_limit((*s).deadline, clock()) {
                 (*s).line = 0;
                 break;
             }

@@ -3,7 +3,7 @@ use crate::value::mbyte::Position;
 use core::ffi::c_void;
 use core::ptr;
 
-pub(crate) mod retired;
+pub mod retired;
 
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {

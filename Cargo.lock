@@ -324,6 +324,7 @@ dependencies = [
  "reovim-command",
  "reovim-display",
  "reovim-edit",
+ "reovim-expr",
  "reovim-features",
  "reovim-state",
  "reovim-ui",

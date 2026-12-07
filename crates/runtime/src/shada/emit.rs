@@ -1,12 +1,6 @@
 //! Gather editor state, merge on-disk records, and write ShaDa in its established record order.
 use super::{history::*, merge::*, pack::*, snapshots::*, *};
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_e_get_copy_id as get_copy_id,
-    reovim_upcall_l4e_e_set_ref_in_ht as set_ref_in_ht,
-    reovim_upcall_l4e_e_set_ref_in_list_items as set_ref_in_list_items,
-};
 use crate::upcalls_l5_edit::{
-    reovim_upcall_l5e_m_buffer_iter as mark_buffer_iter,
     reovim_upcall_l5e_m_global_iter as mark_global_iter,
     reovim_upcall_l5e_m_set_last_cursor as set_last_cursor,
 };
@@ -23,6 +17,11 @@ use crate::{
     },
 };
 use core::mem;
+use reovim_edit::value::marks::direct::mark_buffer_iter;
+use reovim_expr::value::expression::evaluator::{
+    direct::get_copy_id,
+    gc::direct::{set_ref_in_ht, set_ref_in_list_items},
+};
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) tab_next: usize,

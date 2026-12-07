@@ -6,24 +6,17 @@ use super::{
     snapshots::*,
     *,
 };
-use crate::upcalls_l5_edit::{
-    reovim_upcall_l5e_m_free_fmark as free_fmark, reovim_upcall_l5e_m_free_xfmark as free_xfmark,
-    reovim_upcall_l5e_m_set_global as mark_set_global,
-    reovim_upcall_l5e_m_set_local as mark_set_local,
-};
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
     maps::{self, Map, Set},
     options::magic_isset,
     os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
     upcalls_l4_eval::{
-        reovim_upcall_l4e_e_var_set_global as var_set_global,
         reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
         reovim_upcall_l4e_v_get_list as get_vim_var_list,
     },
-    upcalls_l5_input::{
-        reovim_upcall_l5i_h_init as init_history, reovim_upcall_l5i_reg_op_set as op_reg_set,
-    },
+    upcalls_l5_input::reovim_upcall_l5i_h_init as init_history,
     value::abi_types::YankRegister,
     value::{
         List,
@@ -60,9 +53,11 @@ use crate::upcalls_l3::{
 use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
 use reovim_command::command::ex_cmds_retired::retired_sub_get_replacement;
 use reovim_edit::input::{
-    register::reovim_op_reg_get as op_reg_get_raw, reovim_clr_history as clr_history,
-    reovim_hist_get_array as hist_get_array_raw,
+    register::{reovim_op_reg_get as op_reg_get_raw, reovim_op_reg_set as op_reg_set},
+    reovim_clr_history as clr_history, reovim_hist_get_array as hist_get_array_raw,
 };
+use reovim_edit::value::marks::direct::{free_xfmark, mark_set_global, mark_set_local};
+use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
 unsafe fn get_search_pattern(p: *mut Pattern) {
     unsafe { entry_get_search_pattern(p.cast()) }
 }

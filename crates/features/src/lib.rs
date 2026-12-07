@@ -727,31 +727,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_finish() {
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> bool {
     unsafe { crate::profile_retired::profile_passed_limit(a) }
 }
-#[unsafe(export_name = "reovim_upcall_l4e_profile_passed_limit_clk")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_passed_limit_clk(
-    a: u64,
-    b: unsafe extern "C" fn() -> u64,
-) -> bool {
-    unsafe { crate::profile::reovim_profile_passed_limit(a, b) }
-}
 #[unsafe(export_name = "reovim_upcall_l4e_profile_setlimit")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
     a: i64,
     b: unsafe extern "C" fn() -> u64,
 ) -> u64 {
     unsafe { crate::profile::reovim_profile_setlimit(a, b) }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_profile_msg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_msg(
-    a: u64,
-    b: *mut u8,
-    c: usize,
-) -> *const u8 {
-    unsafe { crate::profile::reovim_profile_msg(a, b, c) }
-}
-#[unsafe(export_name = "reovim_upcall_l4e_profile_divide")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_divide(a: u64, b: i32) -> u64 {
-    crate::profile::reovim_profile_divide(a, b)
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_msg")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_msg(

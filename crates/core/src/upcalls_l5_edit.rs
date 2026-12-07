@@ -26,7 +26,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_setmark_pos(a: N, b: *mut Position, c: N, d: *mut MarkView) -> N;
     pub fn reovim_upcall_l5e_m_set_last_cursor(a: V);
     pub fn reovim_upcall_l5e_m_free_fmark(a: Mark);
-    pub fn reovim_upcall_l5e_m_free_xfmark(a: ExtendedMark);
     pub fn reovim_upcall_l5e_m_clear_fmark(a: *mut Mark, b: u64);
     pub fn reovim_upcall_l5e_m_clrallmarks(a: V, b: u64);
     pub fn reovim_upcall_l5e_m_copy_jumplist(a: V, b: V);
@@ -39,11 +38,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_mb_adjustpos(a: V, b: *mut Position);
     pub fn reovim_upcall_l5e_m_forget_file(a: V, b: N);
     pub fn reovim_upcall_l5e_m_jumplist_forget_file(a: V, b: N);
-    pub fn reovim_upcall_l5e_m_buffer_iter(a: CV, b: V, c: *mut c_char, d: *mut Mark) -> CV;
     pub fn reovim_upcall_l5e_m_global_iter(a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV;
-    pub fn reovim_upcall_l5e_m_jumplist_iter(a: CV, b: V, c: *mut ExtendedMark) -> CV;
-    pub fn reovim_upcall_l5e_m_set_global(a: i8, b: ExtendedMark, c: B) -> B;
-    pub fn reovim_upcall_l5e_m_set_local(a: i8, b: V, c: Mark, d: B) -> B;
     pub fn reovim_upcall_l5e_i_set_indent(a: N, b: N) -> B;
     pub fn reovim_upcall_l5e_i_copy_indent(a: N, b: *mut u8) -> B;
     pub fn reovim_upcall_l5e_i_get_indent() -> N;
@@ -66,7 +61,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_native_edit_findmatch(a: N) -> *mut Position;
     pub fn reovim_upcall_l5e_ci_parse_cino(a: V);
     pub fn reovim_upcall_l5e_ci_is_pos_in_string(a: U, b: N) -> N;
-    pub fn reovim_upcall_l5e_ci_find_start_comment(a: N) -> *mut Position;
     pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: U) -> B;
     pub fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub fn reovim_upcall_l5e_ci_in_cinkeys(a: N, b: N, c: B) -> B;
@@ -95,7 +89,6 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l5e_ci_find_start_comment(N) -> *mut Position;
         reovim_upcall_l5e_ci_parse_cino(V);
         reovim_upcall_l5e_i_briopt_check(*mut u8, V) -> B;
         reovim_upcall_l5e_i_dump_breakindent_stats();
@@ -112,7 +105,6 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_adjust(N, N, N, N, N);
         reovim_upcall_l5e_m_adjust_buf(V, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_adjust_nofold(N, N, N, N, N);
-        reovim_upcall_l5e_m_buffer_iter(CV, V, *mut c_char, *mut Mark) -> CV;
         reovim_upcall_l5e_m_check(*mut Mark, *mut U) -> B;
         reovim_upcall_l5e_m_checkpcmark();
         reovim_upcall_l5e_m_cleanup_jumplist(V, B);
@@ -124,19 +116,15 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_forget_file(V, N);
         reovim_upcall_l5e_m_free_fmark(Mark);
         reovim_upcall_l5e_m_free_jumplist(V);
-        reovim_upcall_l5e_m_free_xfmark(ExtendedMark);
         reovim_upcall_l5e_m_get(V, V, *mut Mark, N, N) -> *mut Mark;
         reovim_upcall_l5e_m_get_buf_local_marks(V, V);
         reovim_upcall_l5e_m_get_global_marks(V);
         reovim_upcall_l5e_m_get_visual(V, N) -> *mut Mark;
         reovim_upcall_l5e_m_global_iter(CV, *mut c_char, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_jumplist_forget_file(V, N);
-        reovim_upcall_l5e_m_jumplist_iter(CV, V, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_mb_adjustpos(V, *mut Position);
         reovim_upcall_l5e_m_move_to(*mut Mark, N) -> N;
-        reovim_upcall_l5e_m_set_global(i8, ExtendedMark, B) -> B;
         reovim_upcall_l5e_m_set_last_cursor(V);
-        reovim_upcall_l5e_m_set_local(i8, V, Mark, B) -> B;
         reovim_upcall_l5e_m_setmark(N) -> N;
         reovim_upcall_l5e_m_setmark_pos(N, *mut Position, N, *mut MarkView) -> N;
         reovim_upcall_l5e_m_setpcmark();

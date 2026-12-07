@@ -152,7 +152,6 @@ c!(reovim_upcall_l5i_reg_get_spec, (N, *mut *mut u8, *mut B, B) -> B);
 c!(reovim_upcall_l5i_reg_cmdline_paste, (N, B, B) -> B);
 c!(reovim_upcall_l5i_reg_get_expr, () -> N);
 c!(reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8);
-c!(reovim_upcall_l5i_reg_op_set, (i8, crate::value::abi_types::YankRegister, B) -> B);
 c!(reovim_upcall_l5i_reg_op_global_iter, (CV, *mut u8, V, *mut B) -> CV);
 c!(reovim_upcall_l5i_reg_default_name, () -> N);
 c!(reovim_upcall_l5i_reg_clear, ());

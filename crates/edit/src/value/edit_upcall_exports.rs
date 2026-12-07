@@ -50,7 +50,6 @@ e!(reovim_upcall_l5e_m_setmark, (a: N) -> N, mr::entry_setmark(a));
 e!(reovim_upcall_l5e_m_setmark_pos, (a: N, b: *mut Position, c: N, d: *mut MarkView) -> N, mr::entry_setmark_pos(a, b, c, d));
 e!(reovim_upcall_l5e_m_set_last_cursor, (a: V), m::direct::set_last_cursor(a));
 e!(reovim_upcall_l5e_m_free_fmark, (a: Mark), m::direct::free_fmark(a));
-e!(reovim_upcall_l5e_m_free_xfmark, (a: ExtendedMark), m::direct::free_xfmark(a));
 e!(reovim_upcall_l5e_m_clear_fmark, (a: *mut Mark, b: u64), m::reovim_clear_fmark(a, b));
 e!(reovim_upcall_l5e_m_clrallmarks, (a: V, b: u64), m::reovim_clrallmarks(a, b));
 e!(reovim_upcall_l5e_m_copy_jumplist, (a: V, b: V), m::reovim_copy_jumplist(a, b));
@@ -63,11 +62,7 @@ e!(reovim_upcall_l5e_m_fm_getname, (a: *mut Mark, b: N) -> *mut u8, m::reovim_fm
 e!(reovim_upcall_l5e_m_mb_adjustpos, (a: V, b: *mut Position), mr::entry_mark_mb_adjustpos(a, b));
 e!(reovim_upcall_l5e_m_forget_file, (a: V, b: N), mr::entry_mark_forget_file(a, b));
 e!(reovim_upcall_l5e_m_jumplist_forget_file, (a: V, b: N), mr::entry_mark_jumplist_forget_file(a, b));
-e!(reovim_upcall_l5e_m_buffer_iter, (a: CV, b: V, c: *mut c_char, d: *mut Mark) -> CV, m::direct::mark_buffer_iter(a, b, c, d));
 e!(reovim_upcall_l5e_m_global_iter, (a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV, m::direct::mark_global_iter(a, b, c));
-e!(reovim_upcall_l5e_m_jumplist_iter, (a: CV, b: V, c: *mut ExtendedMark) -> CV, m::direct::mark_jumplist_iter(a, b, c));
-e!(reovim_upcall_l5e_m_set_global, (a: i8, b: ExtendedMark, c: B) -> B, m::direct::mark_set_global(a, b, c));
-e!(reovim_upcall_l5e_m_set_local, (a: i8, b: V, c: Mark, d: B) -> B, m::direct::mark_set_local(a, b, c, d));
 e!(reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
 e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b));
 e!(reovim_upcall_l5e_i_get_indent, () -> N, io::get_indent());
@@ -98,7 +93,6 @@ e!(reovim_upcall_l5e_i_native_tabstop, () -> N, ir::native_tabstop());
 e!(reovim_upcall_l5e_i_native_edit_findmatch, (a: N) -> *mut Position, ir::native_edit_findmatch(a));
 e!(reovim_upcall_l5e_ci_parse_cino, (a: V), cir::native_parse_cino(a));
 e!(reovim_upcall_l5e_ci_is_pos_in_string, (a: U, b: N) -> N, cir::native_is_pos_in_string(a, b));
-e!(reovim_upcall_l5e_ci_find_start_comment, (a: N) -> *mut Position, cir::native_find_start_comment(a));
 e!(reovim_upcall_l5e_ci_cin_is_cinword, (a: U) -> B, cir::native_cin_is_cinword(a));
 e!(
     reovim_upcall_l5e_ci_do_c_expr_indent,

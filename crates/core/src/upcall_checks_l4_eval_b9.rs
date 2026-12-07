@@ -54,7 +54,6 @@ c!(reovim_upcall_l4e_x_ex_breakadd, (*mut ExCommand));
 c!(reovim_upcall_l4e_x_dbg_check_skipped, (*mut ExCommand) -> B);
 c!(reovim_upcall_l4e_x_dbg_find_breakpoint, (B, *mut u8, N) -> N);
 c!(reovim_upcall_l4e_x_has_profiling, (B, *mut u8, *mut B) -> B);
-c!(reovim_upcall_l4e_x_dbg_breakpoint, (*mut u8, N));
 c!(reovim_upcall_l4e_x_get_expr_name, (V, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_get_function_name, (V, N) -> *mut u8);
 c!(reovim_upcall_l4e_x_vars_new_script, (N));
@@ -149,7 +148,6 @@ c!(
     reovim_upcall_l4e_p_set_selfdict,
     (*mut crate::value::Value, *mut crate::value::Dict)
 );
-c!(reovim_upcall_l4e_p_encode_vim_to_msgpack, (V, *mut crate::value::Value, U) -> N);
 c!(reovim_upcall_l4e_e_cb_copy, (*mut Cb, *mut Cb));
 c!(reovim_upcall_l4e_e_cb_free, (*mut Cb));
 c!(reovim_upcall_l4e_e_cb_put, (*mut Cb, *mut Tv));
@@ -204,15 +202,9 @@ c!(reovim_upcall_l4e_e_last_set_msg, (ScriptContext));
 c!(reovim_upcall_l4e_e_set_argv_var, (V, N));
 c!(reovim_upcall_l4e_e_set_context_for_expr, (V, V, N));
 c!(reovim_upcall_l4e_e_timer_teardown, ());
-c!(reovim_upcall_l4e_e_get_copy_id, () -> N);
 c!(reovim_upcall_l4e_e_gc_collect, (B) -> B);
 c!(reovim_upcall_l4e_e_gc_item, (*mut Tv, N, V, V) -> B);
-c!(reovim_upcall_l4e_e_set_ref_in_ht, (*mut crate::hashtab::HashTable, N, V) -> B);
-c!(reovim_upcall_l4e_e_set_ref_in_list_items, (*mut crate::value::List, N, V) -> B);
-c!(reovim_upcall_l4e_e_var_flavour, (U) -> N);
-c!(reovim_upcall_l4e_e_var_set_global, (U, Tv));
 c!(reovim_upcall_l4e_e_set_reg_var, (N));
-c!(reovim_upcall_l4e_e_get_globvar_ht, () -> *mut crate::hashtab::HashTable);
 c!(reovim_upcall_l4e_e_dump_userfunc_stats, ());
 c!(reovim_upcall_l4e_e_invoke_all_defer, ());
 c!(reovim_upcall_l4e_e_user_add_defer, (*mut u8, N, *mut Tv));

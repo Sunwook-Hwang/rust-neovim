@@ -2240,21 +2240,21 @@ pub mod direct {
 
     pub(crate) use super::reovim_cleanup_jumplist as cleanup_jumplist;
     pub(crate) use super::reovim_free_fmark as free_fmark;
-    pub(crate) use super::reovim_free_xfmark as free_xfmark;
+    pub use super::reovim_free_xfmark as free_xfmark;
     pub use super::reovim_mark_adjust_buf as mark_adjust_buf;
-    pub(crate) use super::reovim_mark_buffer_iter as mark_buffer_iter;
+    pub use super::reovim_mark_buffer_iter as mark_buffer_iter;
     pub(crate) use super::reovim_mark_get as mark_get;
     pub(crate) use super::reovim_mark_global_iter as mark_global_iter;
-    pub(crate) use super::reovim_mark_jumplist_iter as mark_jumplist_iter;
+    pub use super::reovim_mark_jumplist_iter as mark_jumplist_iter;
     pub(crate) use super::reovim_set_last_cursor as set_last_cursor;
     pub(crate) use super::reovim_setpcmark as setpcmark;
 
-    pub(crate) unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
+    pub unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
         // SAFETY: Caller obeys the `reovim_mark_set_global` C-ABI contract.
         unsafe { reovim_mark_set_global(name as c_char, m, update) }
     }
 
-    pub(crate) unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
+    pub unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
         // SAFETY: Caller obeys the `reovim_mark_set_local` C-ABI contract.
         unsafe { reovim_mark_set_local(name as c_char, b, m, update) }
     }

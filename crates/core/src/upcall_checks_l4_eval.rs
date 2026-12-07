@@ -61,10 +61,7 @@ cfr!(reovim_upcall_l4e_leave_cleanup, (V));
 cfr!(reovim_upcall_l4e_profile_dump, ());
 cfr!(reovim_upcall_l4e_time_finish, ());
 cfr!(reovim_upcall_l4e_profile_passed_limit, (u64) -> B);
-cfr!(reovim_upcall_l4e_profile_passed_limit_clk, (u64, Clock) -> B);
 cfr!(reovim_upcall_l4e_profile_setlimit, (i64, Clock) -> u64);
-cfr!(reovim_upcall_l4e_profile_msg, (u64, *mut u8, usize) -> U);
-cfr!(reovim_upcall_l4e_profile_divide, (u64, N) -> u64);
 cfr!(reovim_upcall_l4e_time_init, (U, U));
 cfr!(reovim_upcall_l4e_time_start, (U));
 

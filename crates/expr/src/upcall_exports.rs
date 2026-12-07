@@ -70,7 +70,6 @@ e!(reovim_upcall_l4e_x_ex_breakadd, (eap: *mut ExCommand), edr::entry_ex_breakad
 e!(reovim_upcall_l4e_x_dbg_check_skipped, (eap: *mut ExCommand) -> B, edr::entry_dbg_check_skipped(eap));
 e!(reovim_upcall_l4e_x_dbg_find_breakpoint, (file: B, fname: *mut u8, after: N) -> N, edr::entry_dbg_find_breakpoint(file, fname, after));
 e!(reovim_upcall_l4e_x_has_profiling, (file: B, fname: *mut u8, fp: *mut B) -> B, edr::entry_has_profiling(file, fname, fp));
-e!(reovim_upcall_l4e_x_dbg_breakpoint, (name: *mut u8, lnum: N), edr::entry_dbg_breakpoint(name, lnum));
 e!(reovim_upcall_l4e_x_get_expr_name, (xp: V, idx: N) -> *mut u8, ee::funcs_retired::get_expr_name(xp, idx));
 e!(reovim_upcall_l4e_x_get_function_name, (xp: V, idx: N) -> *mut u8, ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx));
 e!(reovim_upcall_l4e_x_vars_new_script, (index: N), evv::reovim_vars_new_script(index));
@@ -268,7 +267,6 @@ mod c6b {
     e!(reovim_upcall_l4e_p_restore_v_event, (a: *mut crate::value::Dict, b: *mut SavedEvent), ep2::reovim_restore_v_event(a, b));
     e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(a, b, c, d, e));
     e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(a, b));
-    e!(reovim_upcall_l4e_p_encode_vim_to_msgpack, (a: V, b: *mut crate::value::Value, c: U) -> N, ep2::encoding::retired::retired_encode_vim_to_msgpack(a.cast(), b, c));
     use crate::value::expression::{self as ex, evaluator as ee};
     e!(reovim_upcall_l4e_e_cb_copy, (a: *mut Cb, b: *mut Cb), ex::reovim_callback_copy(a, b));
     e!(reovim_upcall_l4e_e_cb_free, (a: *mut Cb), ex::reovim_callback_free(a));
@@ -323,15 +321,9 @@ mod c6b {
         (),
         ee::retired::timer_teardown()
     );
-    e!(reovim_upcall_l4e_e_get_copy_id, () -> N, ee::direct::get_copy_id());
     e!(reovim_upcall_l4e_e_gc_collect, (a: B) -> B, ee::gc::collect(a));
     e!(reovim_upcall_l4e_e_gc_item, (a: *mut Tv, b: N, c: V, d: V) -> B, ee::gc::reovim_gc_item(crate::value::expression::evaluator::eval_host::gc(), a, b, c.cast(), d.cast()));
-    e!(reovim_upcall_l4e_e_set_ref_in_ht, (a: *mut crate::hashtab::HashTable, b: N, c: V) -> B, ee::gc::direct::set_ref_in_ht(a, b, c.cast()));
-    e!(reovim_upcall_l4e_e_set_ref_in_list_items, (a: *mut crate::value::List, b: N, c: V) -> B, ee::gc::direct::set_ref_in_list_items(a, b, c.cast()));
-    e!(reovim_upcall_l4e_e_var_flavour, (a: U) -> N, ep2::direct::var_flavour(a));
-    e!(reovim_upcall_l4e_e_var_set_global, (a: U, b: Tv), ep2::direct::var_set_global(a, b));
     e!(reovim_upcall_l4e_e_set_reg_var, (a: N), ep2::direct::set_reg_var(a));
-    e!(reovim_upcall_l4e_e_get_globvar_ht, () -> *mut crate::hashtab::HashTable, ev::get_globvar_ht());
     e!(
         reovim_upcall_l4e_e_dump_userfunc_stats,
         (),

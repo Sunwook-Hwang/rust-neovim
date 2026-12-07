@@ -15,7 +15,7 @@ struct Additional {
     bytes: [u8; 0],
 }
 use crate::filesystem::buffered::entry_file_flush;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_vim_to_msgpack;
+use reovim_expr::value::expression::evaluator::parser::encoding::retired::retired_encode_vim_to_msgpack;
 unsafe fn file_flush(file: *mut File) -> i32 {
     unsafe { entry_file_flush(file.cast()) }
 }
@@ -24,7 +24,8 @@ unsafe fn encode_vim_to_msgpack(
     value: *mut Value,
     description: *const u8,
 ) -> i32 {
-    unsafe { reovim_upcall_l4e_p_encode_vim_to_msgpack(packer.cast(), value, description) }
+    // SAFETY: caller provides a valid msgpack packer, Value pointer, and NUL-terminated description.
+    unsafe { retired_encode_vim_to_msgpack(packer.cast(), value, description) }
 }
 fn buffer_needs_flush(remaining: isize) -> bool {
     remaining < 36

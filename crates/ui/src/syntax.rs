@@ -444,10 +444,10 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet as unlet;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_divide as profile_divide;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab as init_chartab;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value as get_var;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_var;
+    pub(crate) use reovim_features::profile::reovim_profile_divide as profile_divide;
     #[inline]
     pub(crate) unsafe fn digits(pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
         // SAFETY: Caller passes a valid NUL-terminated cursor pointer.
@@ -2332,7 +2332,7 @@ unsafe fn syn_sync(window: *mut c_void, mut start_line: i32, last_valid: *mut Sy
             let position = field::<[i32; 3]>(window, syn_hf::win_cursor());
             (*position)[0] = start_line;
             (*position)[1] = 0;
-            if !crate::upcalls_l5_edit::reovim_upcall_l5e_ci_find_start_comment(
+            if !reovim_edit::value::cindent::retired::native_find_start_comment(
                 (*(*syn_hf::runtime_state()).syn_block).sync_maxlines,
             )
             .is_null()
@@ -4739,7 +4739,7 @@ unsafe fn syntime_report() {
         let mut index = 0;
         while index < (*gap).len && !*syn_hf::got_int() {
             let entry = (*gap).data.cast::<TimeEntry>().add(index as usize);
-            syn_hf::puts(crate::upcalls_l4_eval::reovim_upcall_l4e_profile_msg(
+            syn_hf::puts(reovim_features::profile::reovim_profile_msg(
                 (*entry).total,
                 PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
                 32,
@@ -4752,14 +4752,14 @@ unsafe fn syntime_report() {
             syn_hf::outnum((*entry).matched);
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(26);
-            syn_hf::puts(crate::upcalls_l4_eval::reovim_upcall_l4e_profile_msg(
+            syn_hf::puts(reovim_features::profile::reovim_profile_msg(
                 (*entry).slowest,
                 PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
                 32,
             ));
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(38);
-            syn_hf::puts(crate::upcalls_l4_eval::reovim_upcall_l4e_profile_msg(
+            syn_hf::puts(reovim_features::profile::reovim_profile_msg(
                 (*entry).average,
                 PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
                 32,
@@ -4783,7 +4783,7 @@ unsafe fn syntime_report() {
         garray::clear(gap);
         if !*syn_hf::got_int() {
             syn_hf::puts(c"\n".as_ptr().cast());
-            syn_hf::puts(crate::upcalls_l4_eval::reovim_upcall_l4e_profile_msg(
+            syn_hf::puts(reovim_features::profile::reovim_profile_msg(
                 total,
                 PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
                 32,
