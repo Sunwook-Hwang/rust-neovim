@@ -143,11 +143,6 @@ const IDX_CP949: i32 = 47;
 const IDX_CP950: i32 = 48;
 const IDX_MACROMAN: i32 = 57;
 
-// SAFETY: `Encoding` and `Alias` contain pointers to immutable static C strings.
-unsafe impl Sync for Encoding {}
-// SAFETY: `Alias` contains pointers to immutable static C strings.
-unsafe impl Sync for Alias {}
-
 pub static utf8len_tab: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 1?
@@ -186,19 +181,12 @@ pub static utf8len_tab_zero: [u8; 256] = [
     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 0, 0, // F?
 ];
 
-const fn enc(name: &'static CStr, props: i32, codepage: i32) -> Encoding {
-    Encoding {
-        name: name.as_ptr().cast(),
-        props,
-        codepage,
-    }
+const fn enc(name: &'static CStr, props: i32, _codepage: i32) -> Encoding {
+    Encoding { name, props }
 }
 
 const fn alias(name: &'static CStr, canonical: i32) -> Alias {
-    Alias {
-        name: name.as_ptr().cast(),
-        canonical,
-    }
+    Alias { name, canonical }
 }
 
 static ENC_CANON_TABLE: [Encoding; 59] = [
@@ -263,7 +251,7 @@ static ENC_CANON_TABLE: [Encoding; 59] = [
     enc(c"hp-roman8", ENC_8BIT, 0),
 ];
 
-static ENC_ALIAS_TABLE: [Alias; 64] = [
+static ENC_ALIAS_TABLE: [Alias; 63] = [
     alias(c"ansi", IDX_LATIN_1),
     alias(c"iso-8859-1", IDX_LATIN_1),
     alias(c"latin2", IDX_ISO_2),
@@ -327,10 +315,6 @@ static ENC_ALIAS_TABLE: [Alias; 64] = [
     alias(c"950", IDX_BIG5),
     alias(c"mac", IDX_MACROMAN),
     alias(c"mac-roman", IDX_MACROMAN),
-    Alias {
-        name: ptr::null(),
-        canonical: 0,
-    },
 ];
 
 pub static reovim_mb_unescape_buffer: SyncCell<[u8; 6]> = SyncCell::new([0; 6]);
@@ -499,16 +483,12 @@ pub unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
 pub mod mbyte_hf {
     use super::*;
     #[inline(always)]
-    pub fn encodings() -> *const Encoding {
-        ENC_CANON_TABLE.as_ptr()
+    pub fn encodings() -> &'static [Encoding] {
+        &ENC_CANON_TABLE
     }
     #[inline(always)]
-    pub fn encodings_len() -> usize {
-        ENC_CANON_TABLE.len()
-    }
-    #[inline(always)]
-    pub fn aliases() -> *const Alias {
-        ENC_ALIAS_TABLE.as_ptr()
+    pub fn aliases() -> &'static [Alias] {
+        &ENC_ALIAS_TABLE
     }
     #[inline(always)]
     pub fn default_encoding() -> *const *const u8 {
@@ -1205,7 +1185,7 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
 
 pub unsafe extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
     // SAFETY: Queries canonical encoding table by index on the main thread.
-    unsafe { reovim_get_encoding_name(idx) }
+    reovim_get_encoding_name(idx)
 }
 
 pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {

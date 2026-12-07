@@ -22,16 +22,13 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells_direc
 pub unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
-#[repr(C)]
 pub struct Encoding {
-    name: *const u8,
-    props: i32,
-    codepage: i32,
+    pub(super) name: &'static core::ffi::CStr,
+    pub(super) props: i32,
 }
-#[repr(C)]
 pub struct Alias {
-    name: *const u8,
-    canonical: i32,
+    pub(super) name: &'static core::ffi::CStr,
+    pub(super) canonical: i32,
 }
 #[repr(C)]
 pub struct Interval {
@@ -199,37 +196,21 @@ unsafe fn duplicate(s: *const u8) -> *mut u8 {
         p
     }
 }
-unsafe fn enc_canon_search_bytes(name: &[u8]) -> i32 {
-    // SAFETY: `retired::mbyte_hf::encodings()` holds `encodings_len()` static entries with valid C names.
-    unsafe {
-        let table = core::slice::from_raw_parts(
-            retired::mbyte_hf::encodings(),
-            retired::mbyte_hf::encodings_len(),
-        );
-        for (i, entry) in table.iter().enumerate() {
-            if core::ffi::CStr::from_ptr(entry.name.cast()).to_bytes() == name {
-                return i as i32;
-            }
-        }
-        -1
-    }
+fn enc_canon_search_bytes(name: &[u8]) -> i32 {
+    retired::mbyte_hf::encodings()
+        .iter()
+        .position(|entry| entry.name.to_bytes() == name)
+        .map_or(-1, |i| i as i32)
 }
 unsafe fn enc_canon_search(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name.
     unsafe { enc_canon_search_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes()) }
 }
-unsafe fn enc_alias_search_bytes(name: &[u8]) -> i32 {
-    // SAFETY: `retired::mbyte_hf::aliases()` is a NUL-entry-terminated static table with valid C names.
-    unsafe {
-        let mut row = retired::mbyte_hf::aliases();
-        while !(*row).name.is_null() {
-            if core::ffi::CStr::from_ptr((*row).name.cast()).to_bytes() == name {
-                return (*row).canonical;
-            }
-            row = row.add(1);
-        }
-        -1
-    }
+fn enc_alias_search_bytes(name: &[u8]) -> i32 {
+    retired::mbyte_hf::aliases()
+        .iter()
+        .find(|entry| entry.name.to_bytes() == name)
+        .map_or(-1, |entry| entry.canonical)
 }
 unsafe fn enc_alias_search(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name.
@@ -241,7 +222,7 @@ unsafe fn enc_canon_props(name: *const u8) -> i32 {
         let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         let i = enc_canon_search_bytes(bytes);
         if i >= 0 {
-            (*retired::mbyte_hf::encodings().add(i as usize)).props
+            retired::mbyte_hf::encodings()[i as usize].props
         } else {
             fallback_encoding_props(bytes)
         }
@@ -268,7 +249,12 @@ unsafe fn enc_canonize(name: *mut u8) -> *mut u8 {
         }
         let alias_idx = enc_alias_search_bytes(suffix);
         if alias_idx >= 0 {
-            return duplicate((*retired::mbyte_hf::encodings().add(alias_idx as usize)).name);
+            return duplicate(
+                retired::mbyte_hf::encodings()[alias_idx as usize]
+                    .name
+                    .as_ptr()
+                    .cast(),
+            );
         }
         crate::allocation::xmemdupz(normalized.as_ptr().cast(), normalized.len()).cast()
     }
@@ -1046,19 +1032,18 @@ unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void
 export!(reovim_f_getcellwidths, f_getcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 export!(reovim_f_setcellwidths, f_setcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 
-unsafe fn encoding_name(index: i32) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if index >= retired::mbyte_hf::encodings_len() as i32 {
-            ptr::null_mut()
-        } else {
-            (*retired::mbyte_hf::encodings().add(index as usize))
-                .name
-                .cast_mut()
-        }
+fn encoding_name(index: i32) -> *mut u8 {
+    if index < 0 {
+        return ptr::null_mut();
     }
+    retired::mbyte_hf::encodings()
+        .get(index as usize)
+        .map_or(ptr::null_mut(), |e| e.name.as_ptr().cast::<u8>().cast_mut())
 }
-export!(reovim_get_encoding_name,encoding_name,(index:i32)->*mut u8);
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_get_encoding_name(index: i32) -> *mut u8 {
+    encoding_name(index)
+}
 unsafe fn previous_pointer(base: *mut u8, text: *mut u8) -> *mut u8 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
