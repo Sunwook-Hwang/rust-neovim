@@ -563,6 +563,19 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
         // SAFETY: `LiveRefMut<'a, Tag>` guarantees `self.raw` points to a live writable `Tag`.
         unsafe { self.raw.write(offset, value) }
     }
+
+    /// Consumes `self` and follows an intrusive pointer field to a live mutable [`LiveRefMut`].
+    #[inline(always)]
+    pub fn into_linked_mut<OtherTag>(
+        self,
+        offset: FieldOffset<Tag, *mut c_void>,
+    ) -> Option<LiveRefMut<'a, OtherTag>> {
+        let raw = self.as_ref().read_linked::<OtherTag>(offset)?.raw();
+        Some(LiveRefMut {
+            raw,
+            _life: PhantomData,
+        })
+    }
 }
 
 impl<'a> LiveBuffer<'a> {
@@ -815,6 +828,16 @@ impl<'a> LiveWindowMut<'a> {
             win::FRAME,
             fr.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
         );
+    }
+
+    #[inline(always)]
+    pub fn into_next(self) -> Option<LiveWindowMut<'a>> {
+        self.into_linked_mut(win::NEXT)
+    }
+
+    #[inline(always)]
+    pub fn into_prev(self) -> Option<LiveWindowMut<'a>> {
+        self.into_linked_mut(win::PREV)
     }
 }
 

@@ -2540,8 +2540,18 @@ pub mod host {
     }
 
     #[inline]
+    pub fn firstwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
+        live_global_mut(first_win())
+    }
+
+    #[inline]
     pub fn lastwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         live_global(last_win())
+    }
+
+    #[inline]
+    pub fn lastwin_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveWindowMut<'a>> {
+        live_global_mut(last_win())
     }
 
     #[inline]
@@ -2560,6 +2570,11 @@ pub mod host {
     }
 
     #[inline]
+    pub fn curtab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
+        live_global_mut(current_tab())
+    }
+
+    #[inline]
     pub fn firsttab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
         live_global(first_tab())
     }
@@ -2572,6 +2587,11 @@ pub mod host {
     #[inline]
     pub fn topframe_live<'a>() -> Option<reovim_base::typed_refs::LiveFrame<'a>> {
         live_global(topframe())
+    }
+
+    #[inline]
+    pub fn topframe_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveFrameMut<'a>> {
+        live_global_mut(topframe())
     }
 
     #[inline]

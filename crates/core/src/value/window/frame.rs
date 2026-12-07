@@ -1506,33 +1506,30 @@ unsafe fn win_goto_hor(backward: bool, count: i32) {
 export!(reovim_win_goto_ver,win_goto_ver,(backward:bool,count:i32)->());
 export!(reovim_win_goto_hor,win_goto_hor,(backward:bool,count:i32)->());
 
-unsafe fn win_init_size() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(mut live_win) = LiveWindowMut::from_raw(*super::host::first_win()) else {
-            return;
-        };
-        let window = live_win.as_ptr();
-        let height = rows_available() as i32;
-        let bar_height = live_win.as_ref().bar_height();
-        let cols = *super::host::columns();
-        live_win.set_height(height);
-        *field::<i32>(window, super::WIN_PREV_HEIGHT) = height;
-        *field::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) = height - bar_height;
-        *field::<i32>(window, super::WIN_OUTER_HEIGHT) = height;
-        *field::<i32>(window, crate::value::window::WIN_ROW_OFFSET) = bar_height;
-        live_win.set_width(cols);
-        *field::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) = cols;
-        *field::<i32>(window, super::WIN_OUTER_WIDTH) = cols;
-        if let Some(mut top) =
-            reovim_base::typed_refs::LiveFrameMut::from_raw(*super::host::topframe())
-        {
-            top.set_height(height);
-            top.set_width(cols);
-        }
+fn win_init_size() {
+    use reovim_base::typed_refs::win;
+    let Some(mut live_win) = super::host::firstwin_live_mut() else {
+        return;
+    };
+    let height = rows_available() as i32;
+    let bar_height = live_win.as_ref().bar_height();
+    let cols = super::host::columns_val();
+    live_win.set_height(height);
+    live_win.write(win::PREV_HEIGHT, height);
+    live_win.write(win::VIEW_HEIGHT, height - bar_height);
+    live_win.write(win::OUTER_HEIGHT, height);
+    live_win.write(win::ROW_OFFSET, bar_height);
+    live_win.set_width(cols);
+    live_win.write(win::VIEW_WIDTH, cols);
+    live_win.write(win::OUTER_WIDTH, cols);
+    if let Some(mut top) = super::host::topframe_live_mut() {
+        top.set_height(height);
+        top.set_width(cols);
     }
 }
-export!(reovim_win_init_size,win_init_size,()->());
+pub fn reovim_win_init_size() {
+    win_init_size();
+}
 unsafe fn win_new_screen_rows() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1677,26 +1674,33 @@ unsafe fn win_fdccol_count(window: *mut c_void) -> i32 {
     }
 }
 export!(reovim_win_fdccol_count,win_fdccol_count,(window:*mut c_void)->i32);
-unsafe fn snapshot_windows_scroll_size() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        for wp_ref in WindowIter::from_raw(first(*super::host::current_tab())) {
-            let live_w = wp_ref.as_live();
-            let window = wp_ref.as_ptr();
-            for (destination, value) in [
-                (super::WIN_LAST_TOPLINE, live_w.topline()),
-                (super::WIN_LAST_TOPFILL, live_w.topfill()),
-                (super::WIN_LAST_LEFTCOL, live_w.leftcol()),
-                (super::WIN_LAST_SKIPCOL, live_w.skipcol()),
-                (super::WIN_LAST_WIDTH, live_w.width()),
-                (super::WIN_LAST_HEIGHT, live_w.height()),
-            ] {
-                *field::<i32>(window, destination) = value;
-            }
-        }
+fn snapshot_windows_scroll_size() {
+    use reovim_base::typed_refs::win;
+    let mut cur = super::host::firstwin_live_mut();
+    while let Some(mut live_w) = cur {
+        let (topline, topfill, leftcol, skipcol, width, height) = {
+            let r = live_w.as_ref();
+            (
+                r.topline(),
+                r.topfill(),
+                r.leftcol(),
+                r.skipcol(),
+                r.width(),
+                r.height(),
+            )
+        };
+        live_w.write(win::LAST_TOPLINE, topline);
+        live_w.write(win::LAST_TOPFILL, topfill);
+        live_w.write(win::LAST_LEFTCOL, leftcol);
+        live_w.write(win::LAST_SKIPCOL, skipcol);
+        live_w.write(win::LAST_WIDTH, width);
+        live_w.write(win::LAST_HEIGHT, height);
+        cur = live_w.into_next();
     }
 }
-export!(reovim_snapshot_windows_scroll_size,snapshot_windows_scroll_size,()->());
+pub fn reovim_snapshot_windows_scroll_size() {
+    snapshot_windows_scroll_size();
+}
 
 unsafe fn make_win_info_dict(
     width: i32,
