@@ -84,7 +84,7 @@ pub(super) static reovim_register_expression_depth: SyncCell<i32> = SyncCell::ne
 pub(crate) static reovim_yank_recursive: SyncCell<bool> = SyncCell::new(false);
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
-pub(super) unsafe extern "C" fn reovim_register_plural(
+pub(super) extern "C" fn reovim_register_plural(
     one: *const u8,
     many: *const u8,
     count: usize,
@@ -179,10 +179,8 @@ mod tests {
     #[test]
     fn plural_matches_ngettext_fallback() {
         let (one, many) = (c"one".as_ptr().cast(), c"many".as_ptr().cast());
-        unsafe {
-            assert_eq!(reovim_register_plural(one, many, 1), one);
-            assert_eq!(reovim_register_plural(one, many, 0), many);
-            assert_eq!(reovim_register_plural(one, many, 2), many);
-        }
+        assert_eq!(reovim_register_plural(one, many, 1), one);
+        assert_eq!(reovim_register_plural(one, many, 0), many);
+        assert_eq!(reovim_register_plural(one, many, 2), many);
     }
 }

@@ -177,37 +177,50 @@ unsafe fn map_get<T: Copy>(map: *mut Map, key: *const u8, size: usize, kind: u32
         .cast::<T>()
     }
 }
+#[inline(always)]
+fn cached_attribute_in_slices(buckets: &[u32], keys: &[u64], values: &[i32], tag: u64) -> i32 {
+    if buckets.is_empty() {
+        return 0;
+    }
+    let mask = (buckets.len() - 1) as u32;
+    let mut index = ((tag >> 33) ^ tag ^ (tag << 11)) as u32 & mask;
+    let start = index;
+    let mut step = 0u32;
+    loop {
+        let entry = buckets[index as usize];
+        if entry == 0 {
+            return 0;
+        }
+        if entry != u32::MAX {
+            let position = (entry - 1) as usize;
+            if keys[position] == tag {
+                return values[position];
+            }
+        }
+        step = step.wrapping_add(1);
+        index = index.wrapping_add(step) & mask;
+        // Native probing aborts on a corrupt/full table as well.
+        if index == start {
+            std::process::abort();
+        }
+    }
+}
+
 // These three caches have Native uint64_t keys and int values. Keep insertion,
 // ownership and invalidation in the shared map implementation.
 #[inline(always)]
 unsafe fn cached_attribute(map: *mut Map, tag: u64) -> i32 {
+    // SAFETY: Caller passes a valid `Map` whose bucket/key/value buffers match its metadata.
     unsafe {
         let set = &(*map).set;
         if set.hash.buckets == 0 {
             return 0;
         }
-        let mask = set.hash.buckets - 1;
-        let mut index = ((tag >> 33) ^ tag ^ (tag << 11)) as u32 & mask;
-        let start = index;
-        let mut step = 0u32;
-        loop {
-            let entry = *set.hash.hash.add(index as usize);
-            if entry == 0 {
-                return 0;
-            }
-            if entry != u32::MAX {
-                let position = (entry - 1) as usize;
-                if ptr::read_unaligned(set.keys.cast::<u64>().add(position)) == tag {
-                    return ptr::read_unaligned((*map).values.cast::<i32>().add(position));
-                }
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            // Native probing aborts on a corrupt/full table as well.
-            if index == start {
-                std::process::abort();
-            }
-        }
+        let buckets = core::slice::from_raw_parts(set.hash.hash, set.hash.buckets as usize);
+        let len = set.hash.keys as usize;
+        let keys = core::slice::from_raw_parts(set.keys.cast::<u64>(), len);
+        let values = core::slice::from_raw_parts((*map).values.cast::<i32>(), len);
+        cached_attribute_in_slices(buckets, keys, values, tag)
     }
 }
 unsafe fn map_put<T: Copy>(map: *mut Map, key: *const u8, size: usize, kind: u32, value: T) {
@@ -876,38 +889,20 @@ mod cache_tests {
     fn fixed_cache_preserves_collisions_tombstones_and_misses() {
         // Keys 1 and 17 collide in a 16-bucket table. The second lives at
         // the next quadratic-probe slot, behind a tombstone.
-        let mut keys = [1u64, 17];
-        let mut values = [23i32, 47];
+        let keys = [1u64, 17];
+        let values = [23i32, 47];
         let mut buckets = [0u32; 16];
         buckets[1] = 1;
         buckets[2] = 2;
-        let mut map = Map {
-            set: Set {
-                hash: MapHash {
-                    buckets: 16,
-                    size: 2,
-                    occupied: 2,
-                    upper: 12,
-                    keys: 2,
-                    capacity: 2,
-                    hash: buckets.as_mut_ptr(),
-                },
-                keys: keys.as_mut_ptr().cast(),
-            },
-            values: values.as_mut_ptr().cast(),
-        };
-        unsafe {
-            assert_eq!(cached_attribute(&mut map, 1), 23);
-            assert_eq!(cached_attribute(&mut map, 17), 47);
-            assert_eq!(cached_attribute(&mut map, 33), 0);
-            buckets[1] = u32::MAX;
-            assert_eq!(cached_attribute(&mut map, 1), 0);
-            assert_eq!(cached_attribute(&mut map, 17), 47);
-            buckets.fill(0);
-            assert_eq!(cached_attribute(&mut map, 17), 0);
-            map.set.hash.buckets = 0;
-            assert_eq!(cached_attribute(&mut map, 17), 0);
-        }
+        assert_eq!(cached_attribute_in_slices(&buckets, &keys, &values, 1), 23);
+        assert_eq!(cached_attribute_in_slices(&buckets, &keys, &values, 17), 47);
+        assert_eq!(cached_attribute_in_slices(&buckets, &keys, &values, 33), 0);
+        buckets[1] = u32::MAX;
+        assert_eq!(cached_attribute_in_slices(&buckets, &keys, &values, 1), 0);
+        assert_eq!(cached_attribute_in_slices(&buckets, &keys, &values, 17), 47);
+        buckets.fill(0);
+        assert_eq!(cached_attribute_in_slices(&buckets, &keys, &values, 17), 0);
+        assert_eq!(cached_attribute_in_slices(&[], &keys, &values, 17), 0);
     }
 
     #[test]
