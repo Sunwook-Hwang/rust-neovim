@@ -147,15 +147,7 @@ check_upcall_opt!(
     (i32, i32, i64, i64, i64, i32, *const u8)
 );
 check_upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (i32, *const u8, *mut ApiError) -> ApiObject);
-check_upcall_opt!(reovim_upcall_opt_ret_completion_no_match, (*const u8));
-check_upcall_opt!(reovim_upcall_opt_ret_completion_type_error, (*const u8));
-check_upcall_opt!(
-    reovim_upcall_opt_ret_expand_environment,
-    (*const u8, *mut u8, usize, bool, bool, *const u8)
-);
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (*mut c_void, i32) -> *mut u8);
-check_upcall_opt!(reovim_upcall_opt_ret_init_window_config, (*mut c_void));
-check_upcall_opt!(reovim_upcall_opt_ret_last_set_msg, (OptionContext));
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
 check_upcall_opt!(reovim_upcall_opt_p_vfile_ptr, () -> *mut *mut u8);

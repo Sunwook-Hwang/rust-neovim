@@ -205,10 +205,7 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     .cast::<i64>()
                     > 0
                 {
-                    retired::last_set_msg(core::mem::transmute::<
-                        crate::value::abi_types::ScriptContext,
-                        crate::options::OptionContext,
-                    >((*cmd).context));
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg((*cmd).context);
                 }
                 retired::line_breakcheck();
                 if *crate::startup::globals_retired::got_int

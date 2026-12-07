@@ -2307,7 +2307,13 @@ unsafe fn redraw(config: *mut c_void) {
             col_off = 1;
             extra_space = true;
         }
-        crate::options::retired::init_window_config(config);
+        let base = config.cast::<u8>();
+        core::ptr::write_bytes(base, 0, 480);
+        base.add(4).cast::<i32>().write(-1);
+        base.add(49).cast::<bool>().write(true);
+        base.add(50).cast::<bool>().write(true);
+        base.add(56).cast::<i32>().write(50);
+        base.add(472).cast::<i32>().write(i32::MAX);
         let border = border_width();
         let mut border_attr = 0;
         let mut border_char = 0;

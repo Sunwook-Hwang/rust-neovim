@@ -223,19 +223,7 @@ unsafe extern "C-unwind" {
         line: *const u8,
         error: *mut ApiError,
     ) -> ApiObject;
-    pub fn reovim_upcall_opt_ret_completion_no_match(pattern: *const u8);
-    pub fn reovim_upcall_opt_ret_completion_type_error(kind: *const u8);
-    pub fn reovim_upcall_opt_ret_expand_environment(
-        source: *const u8,
-        out: *mut u8,
-        capacity: usize,
-        escape: bool,
-        one: bool,
-        start: *const u8,
-    );
     pub fn reovim_upcall_opt_ret_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8;
-    pub fn reovim_upcall_opt_ret_init_window_config(config: *mut c_void);
-    pub fn reovim_upcall_opt_ret_last_set_msg(a0: OptionContext);
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
     /// `&p_vfile` ('verbosefile'), which reovim-options defines.

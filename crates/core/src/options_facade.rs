@@ -361,9 +361,6 @@ pub mod retired {
     pub use up::reovim_upcall_opt_ret_call_func_retstr as call_func_retstr;
     pub use up::reovim_upcall_opt_ret_cmdline_color_error as cmdline_color_error;
     pub use up::reovim_upcall_opt_ret_completion_lua_names as completion_lua_names;
-    pub use up::reovim_upcall_opt_ret_completion_no_match as completion_no_match;
-    pub use up::reovim_upcall_opt_ret_completion_type_error as completion_type_error;
-    pub use up::reovim_upcall_opt_ret_expand_environment as expand_environment;
     pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
         // SAFETY: Caller passes a valid `expand_T` pointer on the main thread.
         unsafe { up::reovim_upcall_opt_ret_get_fileformat_name(context, index) }
@@ -371,8 +368,6 @@ pub mod retired {
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
-    pub use up::reovim_upcall_opt_ret_init_window_config as init_window_config;
-    pub use up::reovim_upcall_opt_ret_last_set_msg as last_set_msg;
     pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated string pointer.
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }

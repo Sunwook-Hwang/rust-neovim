@@ -60,7 +60,6 @@ pub(in crate::completion) use crate::message::{
     reovim_message_filtered as message_filtered, reovim_msg_outtrans as msg_outtrans,
     reovim_msg_outtrans_special as msg_outtrans_special, reovim_msg_puts_title as msg_puts_title,
 };
-pub(in crate::completion) use crate::options::retired::last_set_msg;
 pub(in crate::completion) use crate::runtime::retired::exestack;
 use crate::upcalls as lua;
 pub(in crate::completion) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;

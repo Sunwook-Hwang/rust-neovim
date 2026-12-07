@@ -1319,7 +1319,7 @@ export!(reovim_ExpandOne_start, (mode:i32,xp:*mut c_void,pattern:*mut u8,options
     if status == 0 { return ptr::null_mut(); }
     let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT);
     if count == 0 {
-        if options & 0x40 == 0 { crate::options::retired::completion_no_match(pattern); }
+        if options & 0x40 == 0 { crate::message::semsg_fmt(c"E480: No match: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(pattern)]); }
     } else {
         reovim_ExpandEscape(xp,pattern,count,load(xp,crate::options::EXPAND_FILES),options);
         if !matches!(mode,6..=8) {
@@ -2848,12 +2848,12 @@ export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut 
         *field::<*const u8>(xp,crate::options::EXPAND_LINE) = pattern;
         let current = crate::completion::user_context::usercmd_retired::cmdcomplete_str_to_type(kind);
         *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = current;
-        if current == context(9) { crate::options::retired::completion_type_error(kind); return; }
+        if current == context(9) { crate::message::semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(kind)]); return; }
         if current == context(32) {
-            if !has_prefix(kind, b"custom,") { crate::options::retired::completion_type_error(kind); return; }
+            if !has_prefix(kind, b"custom,") { crate::message::semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(kind)]); return; }
             *field::<*const u8>(xp,crate::options::EXPAND_ARGUMENT) = kind.add(7);
         } else if current == context(33) {
-            if !has_prefix(kind, b"customlist,") { crate::options::retired::completion_type_error(kind); return; }
+            if !has_prefix(kind, b"customlist,") { crate::message::semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[crate::message::FormatArg::Str(kind)]); return; }
             *field::<*const u8>(xp,crate::options::EXPAND_ARGUMENT) = kind.add(11);
         } else if current == context(2) || current == crate::options::COMPLETION_SIGN_TYPE || current == *crate::options::host::completion_special_contexts().add(5) || current == context(31) {
             if current == context(2) { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_set_context(xp,c"menu".as_ptr().cast(),load(xp,crate::options::EXPAND_PATTERN),false); }

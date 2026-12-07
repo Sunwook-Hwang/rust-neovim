@@ -502,10 +502,10 @@ unsafe fn field(
                 }
                 let c = *end;
                 *end = 0;
-                crate::options::retired::expand_environment(
+                crate::environment::expand::reovim_expand_env_esc(
                     p,
                     (*f).filename,
-                    COMMAND_SIZE,
+                    COMMAND_SIZE as i32,
                     false,
                     false,
                     ptr::null(),

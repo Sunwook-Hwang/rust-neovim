@@ -226,12 +226,7 @@ upcall_opt!(reovim_upcall_opt_ret_call_func_retlist, (a0: *const u8, a1: i32, a2
 upcall_opt!(reovim_upcall_opt_ret_call_func_retstr, (a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void, crate::options::retired::call_func_retstr);
 upcall_opt!(reovim_upcall_opt_ret_cmdline_color_error, (kind: i32, index: i32, start: i64, end: i64, previous: i64, length: i32, essage: *const u8), crate::options::retired::cmdline_color_error);
 upcall_opt!(reovim_upcall_opt_ret_completion_lua_names, (kind: i32, line: *const u8, error: *mut ApiError) -> ApiObject, crate::options::retired::completion_lua_names);
-upcall_opt!(reovim_upcall_opt_ret_completion_no_match, (pattern: *const u8), crate::options::retired::completion_no_match);
-upcall_opt!(reovim_upcall_opt_ret_completion_type_error, (kind: *const u8), crate::options::retired::completion_type_error);
-upcall_opt!(reovim_upcall_opt_ret_expand_environment, (source: *const u8, out: *mut u8, capacity: usize, escape: bool, one: bool, start: *const u8), crate::options::retired::expand_environment);
 upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (context: *mut c_void, index: i32) -> *mut u8, crate::options::retired::get_fileformat_name);
-upcall_opt!(reovim_upcall_opt_ret_init_window_config, (config: *mut c_void), crate::options::retired::init_window_config);
-upcall_opt!(reovim_upcall_opt_ret_last_set_msg, (a0: OptionContext), crate::options::retired::last_set_msg);
 upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);
 upcall_opt_host!(reovim_upcall_opt_vimrc_found, (filename: *mut u8, environment: *mut u8), crate::options::reovim_vimrc_found);
 #[unsafe(export_name = "reovim_upcall_opt_p_vfile_ptr")]
