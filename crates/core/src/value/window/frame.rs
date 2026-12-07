@@ -3126,11 +3126,15 @@ unsafe fn win_ui_flush(validate: bool) {
 }
 export!(reovim_win_ui_flush,win_ui_flush,(validate:bool)->());
 
-unsafe fn swap_window_field(first: *mut c_void, second: *mut c_void, offset: usize) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        ptr::swap(field::<i32>(first, offset), field::<i32>(second, offset));
-    }
+fn swap_window_field(
+    first: &mut LiveWindowMut<'_>,
+    second: &mut LiveWindowMut<'_>,
+    offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, i32>,
+) {
+    let a = first.read(offset);
+    let b = second.read(offset);
+    first.write(offset, b);
+    second.write(offset, a);
 }
 unsafe fn win_exchange(mut count: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -3199,12 +3203,17 @@ unsafe fn win_exchange(mut count: i32) {
                 frame_append(previous_frame, frame);
             }
         }
-        for offset in [
-            crate::value::window::WIN_STATUS_HEIGHT,
-            crate::value::window::WIN_VSEP,
-            crate::value::window::WIN_HSEP,
-        ] {
-            swap_window_field(current, window, offset);
+        if let (Some(mut cur_live), Some(mut win_live)) = (
+            LiveWindowMut::from_raw(current),
+            LiveWindowMut::from_raw(window),
+        ) {
+            for offset in [
+                reovim_base::typed_refs::win::STATUS_HEIGHT,
+                reovim_base::typed_refs::win::VSEP,
+                reovim_base::typed_refs::win::HSEP,
+            ] {
+                swap_window_field(&mut cur_live, &mut win_live, offset);
+            }
         }
         frame_fix_height(current);
         frame_fix_height(window);
@@ -3286,11 +3295,33 @@ unsafe fn win_rotate(upwards: bool, mut count: i32) {
                 );
                 frame_insert(first, frame);
             }
-            swap_window_field(last, moved, crate::value::window::WIN_STATUS_HEIGHT);
-            swap_window_field(last, moved, crate::value::window::WIN_HSEP);
+            if let (Some(mut last_live), Some(mut moved_live)) = (
+                LiveWindowMut::from_raw(last),
+                LiveWindowMut::from_raw(moved),
+            ) {
+                swap_window_field(
+                    &mut last_live,
+                    &mut moved_live,
+                    reovim_base::typed_refs::win::STATUS_HEIGHT,
+                );
+                swap_window_field(
+                    &mut last_live,
+                    &mut moved_live,
+                    reovim_base::typed_refs::win::HSEP,
+                );
+            }
             frame_fix_height(moved);
             frame_fix_height(last);
-            swap_window_field(last, moved, crate::value::window::WIN_VSEP);
+            if let (Some(mut last_live), Some(mut moved_live)) = (
+                LiveWindowMut::from_raw(last),
+                LiveWindowMut::from_raw(moved),
+            ) {
+                swap_window_field(
+                    &mut last_live,
+                    &mut moved_live,
+                    reovim_base::typed_refs::win::VSEP,
+                );
+            }
             frame_fix_width(moved);
             frame_fix_width(last);
             win_comp_pos();
@@ -3321,8 +3352,21 @@ unsafe fn win_move_after(moved: *mut c_void, after: *mut c_void) {
             }
             if moved == *super::host::last_win() {
                 let previous = load::<*mut c_void>(moved, crate::value::window::WIN_PREV);
-                swap_window_field(previous, moved, crate::value::window::WIN_STATUS_HEIGHT);
-                swap_window_field(previous, moved, crate::value::window::WIN_HSEP);
+                if let (Some(mut prev_live), Some(mut moved_live)) = (
+                    LiveWindowMut::from_raw(previous),
+                    LiveWindowMut::from_raw(moved),
+                ) {
+                    swap_window_field(
+                        &mut prev_live,
+                        &mut moved_live,
+                        reovim_base::typed_refs::win::STATUS_HEIGHT,
+                    );
+                    swap_window_field(
+                        &mut prev_live,
+                        &mut moved_live,
+                        reovim_base::typed_refs::win::HSEP,
+                    );
+                }
                 if load::<i32>(previous, crate::value::window::WIN_VSEP) == 1 {
                     *field::<i32>(previous, crate::value::window::WIN_VSEP) = 0;
                     *field::<i32>(
@@ -3333,8 +3377,21 @@ unsafe fn win_move_after(moved: *mut c_void, after: *mut c_void) {
                     *field::<i32>(frame, crate::value::window::FRAME_WIDTH) += 1;
                 }
             } else if after == *super::host::last_win() {
-                swap_window_field(moved, after, crate::value::window::WIN_STATUS_HEIGHT);
-                swap_window_field(moved, after, crate::value::window::WIN_HSEP);
+                if let (Some(mut moved_live), Some(mut after_live)) = (
+                    LiveWindowMut::from_raw(moved),
+                    LiveWindowMut::from_raw(after),
+                ) {
+                    swap_window_field(
+                        &mut moved_live,
+                        &mut after_live,
+                        reovim_base::typed_refs::win::STATUS_HEIGHT,
+                    );
+                    swap_window_field(
+                        &mut moved_live,
+                        &mut after_live,
+                        reovim_base::typed_refs::win::HSEP,
+                    );
+                }
                 if load::<i32>(moved, crate::value::window::WIN_VSEP) == 1 {
                     *field::<i32>(after, crate::value::window::WIN_VSEP) = 1;
                     *field::<i32>(after_frame, crate::value::window::FRAME_WIDTH) += 1;
