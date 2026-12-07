@@ -1,6 +1,6 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
-use super::stack::Stack;
+use super::stack::{LuaStack, Stack};
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::ffi::luajit::{
@@ -118,98 +118,91 @@ pub const fn classify_untyped_table_kind(
     }
 }
 
-unsafe fn traverse(state: *mut State) -> TableProps {
-    unsafe {
-        let mut total = 0usize;
-        let mut value_type = 0;
-        let mut has_value = false;
-        let mut other = 0usize;
-        let mut result = TableProps::empty();
-        if lua_checkstack(state, lua_gettop(state) + 3) == 0 {
-            converter_retired::reovim_lua_stack_error(lua_gettop(state) + 2);
-            return result;
-        }
-        lua_pushnil(state);
-        while lua_next(state, -2) != 0 {
-            match lua_type(state, -2) {
-                STRING => {
-                    let mut length = 0;
-                    let text = lua_tolstring(state, -2, &mut length);
-                    if core::slice::from_raw_parts(text, length).contains(&0) {
-                        result.string_with_nul = true;
-                    }
-                    result.string_keys += 1;
+fn traverse(lua: LuaStack) -> TableProps {
+    let mut total = 0usize;
+    let mut value_type = 0;
+    let mut has_value = false;
+    let mut other = 0usize;
+    let mut result = TableProps::empty();
+    if !lua.check_stack(lua.get_top() + 3) {
+        // SAFETY: reports Lua stack overflow to the editor error subsystem.
+        unsafe { converter_retired::reovim_lua_stack_error(lua.get_top() + 2) };
+        return result;
+    }
+    lua.push_nil();
+    while lua.next(-2) {
+        match lua.type_at(-2) {
+            STRING => {
+                if lua.bytes_at(-2).contains(&0) {
+                    result.string_with_nul = true;
                 }
-                NUMBER => {
-                    let number = lua_tonumber(state, -2);
-                    if let Some(idx) = lua_array_index_key(number) {
-                        result.max_index = result.max_index.max(idx);
-                    } else {
-                        other += 1;
-                    }
+                result.string_keys += 1;
+            }
+            NUMBER => {
+                let number = lua.to_number(-2);
+                if let Some(idx) = lua_array_index_key(number) {
+                    result.max_index = result.max_index.max(idx);
+                } else {
+                    other += 1;
                 }
-                BOOLEAN => {
-                    if lua_toboolean(state, -2) != 0 {
-                        if lua_type(state, -1) == NUMBER {
-                            if let Some(kind) = lua_typed_table_kind(lua_tonumber(state, -1)) {
-                                result.has_type = true;
-                                result.kind = kind;
-                            } else {
-                                other += 1;
-                            }
+            }
+            BOOLEAN => {
+                if lua.to_bool(-2) {
+                    if lua.type_at(-1) == NUMBER {
+                        if let Some(kind) = lua_typed_table_kind(lua.to_number(-1)) {
+                            result.has_type = true;
+                            result.kind = kind;
                         } else {
                             other += 1;
                         }
                     } else {
-                        has_value = true;
-                        value_type = lua_type(state, -1);
-                        if value_type == NUMBER {
-                            result.value = lua_tonumber(state, -1);
-                        }
+                        other += 1;
+                    }
+                } else {
+                    has_value = true;
+                    value_type = lua.type_at(-1);
+                    if value_type == NUMBER {
+                        result.value = lua.to_number(-1);
                     }
                 }
-                _ => {
-                    other += 1;
-                }
             }
-            total += 1;
-            pop(state, 1);
-        }
-        if result.has_type {
-            if result.kind == FLOAT_OBJECT && (!has_value || value_type != NUMBER) {
-                result.kind = NIL;
-            } else if result.kind == ARRAY_OBJECT
-                && result.max_index != 0
-                && result.max_index
-                    != total - 1 - other - usize::from(has_value) - result.string_keys
-            {
-                result.max_index = 0;
-                loop {
-                    lua_rawgeti(state, -1, (result.max_index as i32).wrapping_add(1));
-                    let empty = lua_type(state, -1) == NIL;
-                    pop(state, 1);
-                    if empty {
-                        break;
-                    }
-                    result.max_index += 1;
-                }
-            }
-        } else {
-            result.kind =
-                classify_untyped_table_kind(total, result.max_index, other, result.string_keys);
-            if result.kind == ARRAY_OBJECT && total == 0 && lua_getmetatable(state, -1) != 0 {
-                executor::retired::nlua_pushref(
-                    state,
-                    converter_retired::reovim_lua_empty_dictionary(),
-                );
-                if lua_rawequal(state, -2, -1) != 0 {
-                    result.kind = DICT_OBJECT;
-                }
-                pop(state, 2);
+            _ => {
+                other += 1;
             }
         }
-        result
+        total += 1;
+        lua.pop(1);
     }
+    if result.has_type {
+        if result.kind == FLOAT_OBJECT && (!has_value || value_type != NUMBER) {
+            result.kind = NIL;
+        } else if result.kind == ARRAY_OBJECT
+            && result.max_index != 0
+            && result.max_index != total - 1 - other - usize::from(has_value) - result.string_keys
+        {
+            result.max_index = 0;
+            loop {
+                lua.raw_geti(-1, (result.max_index as i32).wrapping_add(1));
+                let empty = lua.type_at(-1) == NIL;
+                lua.pop(1);
+                if empty {
+                    break;
+                }
+                result.max_index += 1;
+            }
+        }
+    } else {
+        result.kind =
+            classify_untyped_table_kind(total, result.max_index, other, result.string_keys);
+        if result.kind == ARRAY_OBJECT && total == 0 && lua.get_metatable(-1) {
+            lua.push_empty_dict_ref();
+            if lua.raw_equal(-2, -1) {
+                result.kind = DICT_OBJECT;
+            }
+            lua.pop(2);
+        }
+    }
+    result
 }
 macro_rules! convert {
     ($symbol:ident,($state:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block) => {
@@ -282,7 +275,7 @@ unsafe fn check_type(state: *mut State, error: *mut ApiError, kind: i32) -> Tabl
             }
             return TableProps::empty();
         }
-        let mut props = traverse(state);
+        let mut props = traverse(LuaStack::from_raw(state));
         if kind == DICT_OBJECT
             && props.kind == ARRAY_OBJECT
             && props.max_index == 0
@@ -705,7 +698,7 @@ unsafe fn pop_object_mode<const REFERENCE: bool>(
                     }
                 }
                 TABLE => {
-                    let props = traverse(state);
+                    let props = traverse(LuaStack::from_raw(state));
                     match props.kind {
                         ARRAY_OBJECT => {
                             (*current.object).kind = ARRAY_OBJECT;
@@ -935,29 +928,29 @@ convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut A
     }
 });
 convert!(reovim_lua_init_types,(state)->(),{
-    unsafe {
-        lua_pushlstring(state, b"type_idx".as_ptr(), 8);
-        lua_pushboolean(state, 1);
-        lua_rawset(state, -3);
-        lua_pushlstring(state, b"val_idx".as_ptr(), 7);
-        lua_pushboolean(state, 0);
-        lua_rawset(state, -3);
-        lua_pushlstring(state, b"types".as_ptr(), 5);
-        lua_createtable(state, 0, 3);
-        for (name, kind) in [
-            (b"float".as_slice(), FLOAT_OBJECT),
-            (b"array".as_slice(), ARRAY_OBJECT),
-            (b"dictionary".as_slice(), DICT_OBJECT),
-        ] {
-            lua_pushlstring(state, name.as_ptr(), name.len());
-            lua_pushnumber(state, f64::from(kind));
-            lua_rawset(state, -3);
-            lua_pushnumber(state, f64::from(kind));
-            lua_pushlstring(state, name.as_ptr(), name.len());
-            lua_rawset(state, -3);
-        }
-        lua_rawset(state, -3);
+    // SAFETY: Caller guarantees `state` is a live `lua_State*`.
+    let lua = unsafe { LuaStack::from_raw(state) };
+    lua.push_bytes(b"type_idx");
+    lua.push_bool(true);
+    lua.raw_set(-3);
+    lua.push_bytes(b"val_idx");
+    lua.push_bool(false);
+    lua.raw_set(-3);
+    lua.push_bytes(b"types");
+    lua.create_table(0, 3);
+    for (name, kind) in [
+        (b"float".as_slice(), FLOAT_OBJECT),
+        (b"array".as_slice(), ARRAY_OBJECT),
+        (b"dictionary".as_slice(), DICT_OBJECT),
+    ] {
+        lua.push_bytes(name);
+        lua.push_number(f64::from(kind));
+        lua.raw_set(-3);
+        lua.push_number(f64::from(kind));
+        lua.push_bytes(name);
+        lua.raw_set(-3);
     }
+    lua.raw_set(-3);
 });
 
 #[derive(Clone, Copy)]
@@ -1088,7 +1081,7 @@ pub unsafe fn pop_value(state: *mut State, output: *mut Value) -> bool {
                         pop(state, 1);
                         reference = executor::retired::nlua_ref_global(state, -1);
                     }
-                    let props = traverse(state);
+                    let props = traverse(LuaStack::from_raw(state));
                     let mut recursive = false;
                     for index in 0..stack.len() {
                         let parent = stack.item(index);
@@ -1366,3 +1359,45 @@ crate::foundations::layout!(
         highlight
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lua_array_index_key_accepts_positive_integers_only() {
+        assert_eq!(lua_array_index_key(1.0), Some(1));
+        assert_eq!(lua_array_index_key(42.0), Some(42));
+        assert_eq!(lua_array_index_key(0.0), None);
+        assert_eq!(lua_array_index_key(-1.0), None);
+        assert_eq!(lua_array_index_key(1.5), None);
+        assert_eq!(lua_array_index_key(f64::NAN), None);
+        assert_eq!(lua_array_index_key(f64::INFINITY), None);
+    }
+
+    #[test]
+    fn lua_typed_table_kind_matches_api_tags() {
+        assert_eq!(
+            lua_typed_table_kind(f64::from(FLOAT_OBJECT)),
+            Some(FLOAT_OBJECT)
+        );
+        assert_eq!(
+            lua_typed_table_kind(f64::from(ARRAY_OBJECT)),
+            Some(ARRAY_OBJECT)
+        );
+        assert_eq!(
+            lua_typed_table_kind(f64::from(DICT_OBJECT)),
+            Some(DICT_OBJECT)
+        );
+        assert_eq!(lua_typed_table_kind(999.0), None);
+    }
+
+    #[test]
+    fn classify_untyped_table_kind_distinguishes_array_dict_and_mixed() {
+        assert_eq!(classify_untyped_table_kind(0, 0, 0, 0), ARRAY_OBJECT);
+        assert_eq!(classify_untyped_table_kind(3, 3, 0, 0), ARRAY_OBJECT);
+        assert_eq!(classify_untyped_table_kind(2, 0, 0, 2), DICT_OBJECT);
+        assert_eq!(classify_untyped_table_kind(2, 1, 0, 1), NIL);
+        assert_eq!(classify_untyped_table_kind(1, 0, 1, 0), NIL);
+    }
+}
