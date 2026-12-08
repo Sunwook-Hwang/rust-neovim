@@ -3778,9 +3778,9 @@ struct PreviewVector {
 }
 
 impl PreviewVector {
-    fn push_bytes(&mut self, src: &[u8]) {
-        let item_size = src.len();
-        // SAFETY: `self` is a valid `kvec_t`-layout vector with element stride `item_size`.
+    fn push_raw(&mut self, src: *const u8, item_size: usize) {
+        // SAFETY: `self` is a valid `kvec_t`-layout vector with element stride `item_size`,
+        // and `src` points to `item_size` initialized bytes (or a `Copy` C-ABI value).
         unsafe {
             if self.size == self.capacity {
                 let capacity = if self.capacity == 0 {
@@ -3796,21 +3796,17 @@ impl PreviewVector {
                 self.items = items;
                 self.capacity = capacity;
             }
-            ptr::copy_nonoverlapping(
-                src.as_ptr(),
-                self.items.add(self.size * item_size),
-                item_size,
-            );
+            ptr::copy_nonoverlapping(src, self.items.add(self.size * item_size), item_size);
             self.size += 1;
         }
     }
 
+    fn push_bytes(&mut self, src: &[u8]) {
+        self.push_raw(src.as_ptr(), src.len());
+    }
+
     fn push_typed<T: Copy>(&mut self, value: T) {
-        let item_size = core::mem::size_of::<T>();
-        // SAFETY: `value` is a `Copy` C-ABI value of `item_size` bytes.
-        let src =
-            unsafe { core::slice::from_raw_parts((&raw const value).cast::<u8>(), item_size) };
-        self.push_bytes(src);
+        self.push_raw((&raw const value).cast::<u8>(), core::mem::size_of::<T>());
     }
 }
 fn preview_copy_view(window: *mut c_void, view: *mut c_void, restore: bool) {
