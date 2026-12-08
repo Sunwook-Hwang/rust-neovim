@@ -103,9 +103,12 @@ fn empty_view() -> View {
 unsafe fn free<T>(p: *mut T) {
     unsafe { xfree(p.cast()) }
 }
-unsafe fn search(e: &mut Entry, force: bool) {
+unsafe fn search(mut e: Entry, force: bool) {
+    // SAFETY: Main-thread search pattern restore; transfers ownership of `pattern` and `extra` when applied.
     unsafe {
-        let s = e.data.search;
+        let EntryData::Search(s) = e.data else {
+            return;
+        };
         if !force {
             let mut current = MaybeUninit::uninit();
             if s.substitute {
@@ -115,7 +118,6 @@ unsafe fn search(e: &mut Entry, force: bool) {
             };
             let pat = current.assume_init();
             if !pat.text.is_null() && pat.timestamp >= e.timestamp {
-                reovim_shada_free_shada_entry(e);
                 return;
             }
         }
@@ -133,6 +135,7 @@ unsafe fn search(e: &mut Entry, force: bool) {
                 offset: s.offset,
             },
         };
+        e.disarm();
         if s.substitute {
             set_substitute_pattern(pat)
         } else {
@@ -144,29 +147,36 @@ unsafe fn search(e: &mut Entry, force: bool) {
         }
     }
 }
-unsafe fn replacement(e: &mut Entry, force: bool) {
+unsafe fn replacement(mut e: Entry, force: bool) {
+    // SAFETY: Main-thread substitute replacement restore; transfers ownership of `text` and `extra` when applied.
     unsafe {
+        let EntryData::Substitution(text) = e.data else {
+            return;
+        };
         if !force {
             let mut p = MaybeUninit::uninit();
             sub_get_replacement(p.as_mut_ptr());
             let p = p.assume_init();
             if !p.text.is_null() && p.timestamp >= e.timestamp {
-                reovim_shada_free_shada_entry(e);
                 return;
             }
         }
-        let text = e.data.substitution;
+        let extra = e.extra;
+        e.disarm();
         sub_set_replacement(Replacement {
             text,
             timestamp: e.timestamp,
-            extra: e.extra,
+            extra,
         });
         regtilde(text, i32::from(magic_isset()), false);
     }
 }
-unsafe fn register(e: &mut Entry, force: bool) {
+unsafe fn register(mut e: Entry, force: bool) {
+    // SAFETY: Main-thread register restore; transfers ownership of `contents` and `extra` when saved.
     unsafe {
-        let r = e.data.reg;
+        let EntryData::Register(r) = e.data else {
+            return;
+        };
         let save = matches!(r.kind, 0..=2)
             && (force
                 || op_reg_get_raw(r.name as i8)
@@ -185,21 +195,25 @@ unsafe fn register(e: &mut Entry, force: bool) {
                 },
                 r.unnamed,
             );
-        if !save {
-            reovim_shada_free_shada_entry(e);
+        if save {
+            e.disarm();
         }
     }
 }
-unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, e: &mut Entry, force: bool) {
-    // SAFETY: Caller supplies a valid global-mark entry on the main thread.
+unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool) {
+    // SAFETY: Caller supplies a valid global-mark or jump entry on the main thread.
     unsafe {
+        let is_global = matches!(e.data, EntryData::GlobalMark(_));
+        let (EntryData::GlobalMark(m) | EntryData::Jump(m)) = &mut e.data else {
+            return;
+        };
         let layout = retired::restore();
-        let buf = reovim_shada_find_buffer(cache, e.data.mark.filename);
+        let buf = reovim_shada_find_buffer(cache, m.filename);
         if !buf.is_null() {
-            free(e.data.mark.filename);
-            e.data.mark.filename = ptr::null_mut();
+            free(m.filename);
+            m.filename = ptr::null_mut();
         }
-        let m = e.data.mark;
+        let m = *m;
         let fm = ExtendedMark {
             mark: EditorMark {
                 position: position(m.position),
@@ -214,9 +228,9 @@ unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, e: &mut Entry, for
             },
             name: m.filename,
         };
-        if e.kind == 7 {
-            if !mark_set_global(m.name as i8, fm, !force) {
-                reovim_shada_free_shada_entry(e);
+        if is_global {
+            if mark_set_global(m.name as i8, fm, !force) {
+                e.disarm();
             }
             return;
         }
@@ -254,10 +268,10 @@ unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, e: &mut Entry, for
         }
         let slice = core::slice::from_raw_parts_mut(list, 100);
         let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) else {
-            reovim_shada_free_shada_entry(e);
             return;
         };
         slice[pos] = fm;
+        e.disarm();
         let count = (count + 1).min(100);
         write(
             *crate::startup::globals_retired::curwin
@@ -283,12 +297,14 @@ unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, e: &mut Entry, for
         }
     }
 }
-unsafe fn buffers(e: &mut Entry) {
+unsafe fn buffers(mut e: Entry) {
+    // SAFETY: Main-thread buffer list restore; transfers `b.extra` to created buffers and drops the rest.
     unsafe {
+        let EntryData::Buffers(items) = &mut e.data else {
+            return;
+        };
         let layout = retired::restore();
-        let v = e.data.buffers;
-        for i in 0..v.count {
-            let b = &mut *v.items.add(i);
+        for b in items.iter_mut() {
             let short = path_try_shorten_fname(b.filename);
             let buf = reovim_buflist_new(b.filename, short, 0, 2);
             if !buf.is_null() {
@@ -317,7 +333,6 @@ unsafe fn buffers(e: &mut Entry) {
                 b.extra = ptr::null_mut();
             }
         }
-        reovim_shada_free_shada_entry(e);
     }
 }
 struct Restore {
@@ -331,31 +346,33 @@ struct Restore {
     histories: [Merger; 5],
 }
 impl Restore {
-    unsafe fn local_mark(&mut self, e: &mut Entry) {
-        // SAFETY: Caller supplies a valid local-mark entry on the main thread.
+    unsafe fn local_mark(&mut self, mut e: Entry) {
+        // SAFETY: Caller supplies a valid local-mark or change entry on the main thread.
         unsafe {
+            let is_local = matches!(e.data, EntryData::LocalMark(_));
+            let (EntryData::LocalMark(m_ref) | EntryData::Change(m_ref)) = &mut e.data else {
+                return;
+            };
             let layout = retired::restore();
-            let name = e.data.mark.filename;
+            let name = m_ref.filename;
             let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
             if self.get_old && self.names.insert(name_bytes.into()) {
                 let saved = if self.marks {
                     xstrdup(name)
                 } else {
-                    e.data.mark.filename = ptr::null_mut();
+                    m_ref.filename = ptr::null_mut();
                     name
                 };
                 tv_list_append_allocated_string(self.oldfiles, saved);
             }
             if !self.marks {
-                reovim_shada_free_shada_entry(e);
                 return;
             }
             let b = reovim_shada_find_buffer(&mut self.files, name);
             if b.is_null() {
-                reovim_shada_free_shada_entry(e);
                 return;
             }
-            let m = e.data.mark;
+            let m = *m_ref;
             let fm = EditorMark {
                 position: position(m.position),
                 number: read(b, layout.number),
@@ -363,10 +380,9 @@ impl Restore {
                 view: empty_view(),
                 additional: e.extra,
             };
-            if e.kind == 10 {
-                if !mark_set_local(m.name as i8, b, fm, !self.force) {
-                    reovim_shada_free_shada_entry(e);
-                    return;
+            if is_local {
+                if mark_set_local(m.name as i8, b, fm, !self.force) {
+                    e.extra = ptr::null_mut();
                 }
             } else {
                 self.changed.insert(b as usize);
@@ -390,38 +406,34 @@ impl Restore {
                 if let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) {
                     slice[pos] = fm;
                     write(b, layout.change_count, (count + 1).min(100));
-                } else {
-                    free(fm.additional);
+                    e.extra = ptr::null_mut();
                 }
             }
-            free(name);
         }
     }
-    unsafe fn consume(&mut self, e: &mut Entry) {
+    unsafe fn consume(&mut self, mut e: Entry) {
+        // SAFETY: Main-thread dispatch of a parsed ShaDa `Entry`.
         unsafe {
-            match e.kind {
-                0 => std::process::abort(),
-                -1 => {}
-                1 => reovim_shada_free_shada_entry(e),
-                2 => search(e, self.force),
-                3 => replacement(e, self.force),
-                4 => {
-                    if let Some(h) = self.histories.get_mut(e.data.history.kind as usize) {
-                        reovim_shada_hms_insert(h, e, true);
-                    } else {
-                        reovim_shada_free_shada_entry(e);
+            match &mut e.data {
+                EntryData::Empty => std::process::abort(),
+                EntryData::Unknown { .. } | EntryData::Header(_) => {}
+                EntryData::Search(_) => search(e, self.force),
+                EntryData::Substitution(_) => replacement(e, self.force),
+                EntryData::History(h) => {
+                    if let Some(merger) = self.histories.get_mut(h.kind as usize) {
+                        reovim_shada_hms_insert(merger, e, true);
                     }
                 }
-                5 => register(e, self.force),
-                6 => {
-                    var_set_global(e.data.variable.name, e.data.variable.value);
-                    e.data.variable.value.kind = 0;
-                    reovim_shada_free_shada_entry(e);
+                EntryData::Register(_) => register(e, self.force),
+                EntryData::Variable(v) => {
+                    var_set_global(v.name, v.value);
+                    v.value.kind = 0;
                 }
-                7 | 8 => global_mark(&mut self.files, e, self.force),
-                9 => buffers(e),
-                10 | 11 => self.local_mark(e),
-                _ => std::process::abort(),
+                EntryData::GlobalMark(_) | EntryData::Jump(_) => {
+                    global_mark(&mut self.files, e, self.force)
+                }
+                EntryData::Buffers(_) => buffers(e),
+                EntryData::LocalMark(_) | EntryData::Change(_) => self.local_mark(e),
             }
         }
     }
@@ -522,9 +534,9 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
             );
         }
         loop {
-            let mut e = MaybeUninit::uninit();
-            match reovim_shada_read_next_item(fp, e.as_mut_ptr(), wanted, 0) {
-                Status::Success => state.consume(&mut e.assume_init()),
+            let mut e = Entry::empty();
+            match reovim_shada_read_next_item(fp, &mut e, wanted, 0) {
+                Status::Success => state.consume(e),
                 Status::Malformed => continue,
                 _ => break,
             }

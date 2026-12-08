@@ -87,18 +87,23 @@ pub(super) unsafe fn walk_windows(mut f: impl FnMut(Native)) {
     }
 }
 fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
+    let mark = Mark {
+        name,
+        filename: fname,
+        position: [m.position.line, m.position.col, m.position.extra],
+    };
+    let data = match kind {
+        7 => EntryData::GlobalMark(mark),
+        8 => EntryData::Jump(mark),
+        10 => EntryData::LocalMark(mark),
+        11 => EntryData::Change(mark),
+        _ => std::process::abort(),
+    };
     Entry {
-        kind,
         owned: false,
         timestamp: m.timestamp,
         extra: m.additional,
-        data: Data {
-            mark: Mark {
-                name,
-                filename: fname,
-                position: [m.position.line, m.position.col, m.position.extra],
-            },
-        },
+        data,
     }
 }
 
@@ -170,20 +175,17 @@ unsafe fn header(out: &mut Packer, limit: usize) -> bool {
                 )),
             },
         ];
-        let entry = Entry {
-            kind: 1,
+        let mut entry = Entry {
             owned: false,
             timestamp: os_time(),
             extra: ptr::null_mut(),
-            data: Data {
-                header: ApiDict {
-                    size: pairs.len(),
-                    capacity: pairs.len(),
-                    items: pairs.as_mut_ptr(),
-                },
-            },
+            data: EntryData::Header(ApiDict {
+                size: pairs.len(),
+                capacity: pairs.len(),
+                items: pairs.as_mut_ptr(),
+            }),
         };
-        reovim_shada_pack_entry(out, &raw const entry, 0) != 2
+        reovim_shada_pack_entry(out, &mut entry, 0) != 2
     }
 }
 unsafe fn variable_allowed(v: &Value) -> bool {
@@ -220,20 +222,19 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
                 let mut copy = MaybeUninit::uninit();
                 tv_copy(&v, copy.as_mut_ptr());
                 let mut e = Entry {
-                    kind: 6,
                     owned: false,
                     timestamp: stamp,
                     extra: ptr::null_mut(),
-                    data: Data {
-                        variable: Variable {
-                            name: name.cast_mut(),
-                            value: copy.assume_init(),
-                        },
-                    },
+                    data: EntryData::Variable(Variable {
+                        name: name.cast_mut(),
+                        value: copy.assume_init(),
+                    }),
                 };
-                let status = reovim_shada_pack_entry(out, &e, limit);
+                let status = reovim_shada_pack_entry(out, &mut e, limit);
                 tv_clear(&mut v);
-                tv_clear(&raw mut e.data.variable.value);
+                if let EntryData::Variable(var) = &mut e.data {
+                    tv_clear(&raw mut var.value);
+                }
                 if status == 2 {
                     return false;
                 }
@@ -324,10 +325,15 @@ unsafe fn capture_file(w: &mut WriterState, buf: Native) {
     }
 }
 unsafe fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> bool {
+    // SAFETY: Caller supplies an initialized `Packer` and valid `Entry` slice.
     unsafe {
         for e in items {
-            if e.kind != 0 && reovim_shada_pack_pfreed_entry(out, e, limit) == 2 {
-                return false;
+            if !e.is_empty() {
+                let status = reovim_shada_pack_entry(out, e, limit);
+                *e = Entry::empty();
+                if status == 2 {
+                    return false;
+                }
             }
         }
         true
@@ -349,20 +355,14 @@ unsafe fn write_records(
             return 2;
         }
         if !reovim_find_shada_parameter(i32::from(b'%')).is_null() {
-            let (timestamp, mut items) = reovim_shada_get_buflist(removable);
-            let e = Entry {
-                kind: 9,
+            let (timestamp, items) = reovim_shada_get_buflist(removable);
+            let mut e = Entry {
                 owned: false,
                 timestamp,
                 extra: ptr::null_mut(),
-                data: Data {
-                    buffers: Buffers {
-                        count: items.len(),
-                        items: items.as_mut_ptr(),
-                    },
-                },
+                data: EntryData::Buffers(items),
             };
-            let status = reovim_shada_pack_entry(out, &e, 0);
+            let status = reovim_shada_pack_entry(out, &mut e, 0);
             if status == 2 {
                 return 2;
             }
@@ -396,13 +396,10 @@ unsafe fn write_records(
             let r = r.assume_init();
             if !r.text.is_null() {
                 w.replacement = Entry {
-                    kind: 3,
                     timestamp: r.timestamp,
                     owned: false,
                     extra: r.extra,
-                    data: Data {
-                        substitution: r.text,
-                    },
+                    data: EntryData::Substitution(r.text),
                 };
             }
         }
@@ -436,17 +433,14 @@ unsafe fn write_records(
         );
         if o.global_marks && !reovim_shada_ignore_buf(*CURBUF, removable) && pos[0] != 0 {
             let e = Entry {
-                kind: 7,
                 owned: false,
                 timestamp: os_time(),
                 extra: ptr::null_mut(),
-                data: Data {
-                    mark: Mark {
-                        name: b'0',
-                        position: pos,
-                        filename: read(*CURBUF, retired::io().fullname),
-                    },
-                },
+                data: EntryData::GlobalMark(Mark {
+                    name: b'0',
+                    position: pos,
+                    filename: read(*CURBUF, retired::io().fullname),
+                }),
             };
             replace_numbered_mark(&mut w.numbered, 0, e);
         }
@@ -472,7 +466,7 @@ unsafe fn write_records(
                 return 2;
             }
             for extra_entry in &mut f.extra {
-                if reovim_shada_pack_pfreed_entry(out, extra_entry, 0) == 2 {
+                if reovim_shada_pack_entry(out, extra_entry, 0) == 2 {
                     return 2;
                 }
             }
@@ -483,10 +477,11 @@ unsafe fn write_records(
                 let history = &mut w.histories[idx];
                 reovim_shada_hms_insert_whole_neovim_history(history);
                 for slot_idx in history.list.ordered_indices() {
-                    let entry_ptr = history.list.entry_mut(slot_idx) as *mut Entry;
-                    if reovim_shada_pack_pfreed_entry(out, entry_ptr, o.limit) == 2 {
+                    let entry = history.list.entry_mut(slot_idx);
+                    if reovim_shada_pack_entry(out, entry, o.limit) == 2 {
                         return 2;
                     }
+                    *entry = Entry::empty();
                 }
                 if result == 2 {
                     return 2;

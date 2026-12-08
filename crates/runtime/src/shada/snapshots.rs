@@ -125,11 +125,7 @@ pub(super) fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
 /// Shifts `list` to open a slot for inserting a mark/jump at `idx` (within capacity `list.len()`).
 /// Returns the destination index to write into, or `None` if the entry should be dropped
 /// (`idx < 0` or the list is already at capacity and `idx == 0`).
-pub(super) fn marklist_insert_slot<T: Copy>(
-    list: &mut [T],
-    len: usize,
-    idx: isize,
-) -> Option<usize> {
+pub(super) fn marklist_insert_slot<T>(list: &mut [T], len: usize, idx: isize) -> Option<usize> {
     if idx < 0 {
         return None;
     }
@@ -141,12 +137,12 @@ pub(super) fn marklist_insert_slot<T: Copy>(
         }
         pos -= 1;
         if pos > 0 {
-            list.copy_within(1..=pos, 0);
+            list[0..=pos].rotate_left(1);
         }
         Some(pos)
     } else {
         if pos < len {
-            list.copy_within(pos..len, pos + 1);
+            list[pos..=len].rotate_right(1);
         }
         Some(pos)
     }
@@ -190,43 +186,41 @@ pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec
         (stamp, items)
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_add_search_pattern(
-    out: *mut Entry,
+pub(super) unsafe fn reovim_shada_add_search_pattern(
+    out: &mut Entry,
     get: unsafe extern "C" fn(*mut Pattern),
     substitute: bool,
     last_search: bool,
     highlighted: bool,
 ) {
+    // SAFETY: Caller supplies a valid pattern getter on the main thread.
     unsafe {
         let mut pat = MaybeUninit::uninit();
         get(pat.as_mut_ptr());
         let pat = pat.assume_init();
         if !pat.text.is_null() {
             let last = substitute ^ last_search;
-            out.write(Entry {
-                kind: 2,
+            *out = Entry {
                 owned: false,
                 timestamp: pat.timestamp,
                 extra: pat.extra,
-                data: Data {
-                    search: Search {
-                        fields: 0,
-                        magic: pat.magic,
-                        smartcase: !pat.no_smartcase,
-                        has_offset: !substitute && pat.offset.line,
-                        at_end: !substitute && pat.offset.end,
-                        last,
-                        substitute,
-                        highlight: last && highlighted,
-                        backward: !substitute && pat.offset.direction == b'?',
-                        offset: if substitute { 0 } else { pat.offset.offset },
-                        pattern: ApiString {
-                            data: pat.text,
-                            size: CStr::from_ptr(pat.text.cast()).count_bytes(),
-                        },
+                data: EntryData::Search(Search {
+                    fields: 0,
+                    magic: pat.magic,
+                    smartcase: !pat.no_smartcase,
+                    has_offset: !substitute && pat.offset.line,
+                    at_end: !substitute && pat.offset.end,
+                    last,
+                    substitute,
+                    highlight: last && highlighted,
+                    backward: !substitute && pat.offset.direction == b'?',
+                    offset: if substitute { 0 } else { pat.offset.offset },
+                    pattern: ApiString {
+                        data: pat.text,
+                        size: CStr::from_ptr(pat.text.cast()).count_bytes(),
                     },
-                },
-            });
+                }),
+            };
         }
     }
 }
@@ -251,24 +245,21 @@ pub(super) unsafe fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], l
             if limit < 0 || reg.count <= limit as usize {
                 let index = (retired::snapshots().reg_index)(i32::from(name)) as usize;
                 regs[index] = Entry {
-                    kind: 5,
                     owned: false,
                     timestamp: reg.timestamp,
                     extra: reg.additional,
-                    data: Data {
-                        reg: Register {
-                            name,
-                            kind: reg.motion,
-                            contents: reg.lines,
-                            unnamed,
-                            count: reg.count,
-                            width: if reg.motion == 2 {
-                                reg.width as usize
-                            } else {
-                                0
-                            },
+                    data: EntryData::Register(Register {
+                        name,
+                        kind: reg.motion,
+                        contents: reg.lines,
+                        unnamed,
+                        count: reg.count,
+                        width: if reg.motion == 2 {
+                            reg.width as usize
+                        } else {
+                            0
                         },
-                    },
+                    }),
                 };
             }
             if iter.is_null() {
@@ -277,19 +268,17 @@ pub(super) unsafe fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], l
         }
     }
 }
-pub(super) unsafe fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut entry: Entry) {
-    // SAFETY: Caller passes an initialized numbered mark array and valid `entry` with `idx < 10`.
-    unsafe {
-        reovim_shada_free_shada_entry(&mut marks[9]);
-        for (i, m) in marks[idx..9].iter_mut().enumerate() {
-            if m.kind == 7 {
-                m.data.mark.name = b'1' + (idx + i) as u8;
-            }
+pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut entry: Entry) {
+    for (i, m) in marks[idx..9].iter_mut().enumerate() {
+        if let EntryData::GlobalMark(mark) = &mut m.data {
+            mark.name = b'1' + (idx + i) as u8;
         }
-        marks.copy_within(idx..9, idx + 1);
-        entry.data.mark.name = b'0' + idx as u8;
-        marks[idx] = entry;
     }
+    marks[idx..10].rotate_right(1);
+    if let EntryData::GlobalMark(mark) = &mut entry.data {
+        mark.name = b'0' + idx as u8;
+    }
+    marks[idx] = entry;
 }
 pub(super) unsafe fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: *mut u8) {
     // SAFETY: Main-thread traversal over the global buffer list with valid scratch `part`.
@@ -367,17 +356,14 @@ pub(super) unsafe fn reovim_shada_init_jumps(
                 };
                 if !name.is_null() {
                     out[count] = Entry {
-                        kind: 8,
                         owned: false,
                         timestamp: fm.mark.timestamp,
                         extra: fm.mark.additional,
-                        data: Data {
-                            mark: Mark {
-                                name: 0,
-                                position: [pos.line, pos.col, pos.extra],
-                                filename: name,
-                            },
-                        },
+                        data: EntryData::Jump(Mark {
+                            name: 0,
+                            position: [pos.line, pos.col, pos.extra],
+                            filename: name,
+                        }),
                     };
                     count += 1;
                 }
@@ -427,5 +413,30 @@ mod tests {
         assert_eq!(marklist_insert_slot(&mut arr, 4, 4), Some(3));
         arr[3] = 40;
         assert_eq!(&arr, &[20, 25, 30, 40]);
+    }
+
+    #[test]
+    fn replace_numbered_mark_shifts_and_renumbers() {
+        let make_mark = |ts: u64| Entry {
+            owned: false,
+            timestamp: ts,
+            data: EntryData::GlobalMark(Mark {
+                name: b'0',
+                position: [ts as i32, 0, 0],
+                filename: ptr::null_mut(),
+            }),
+            extra: ptr::null_mut(),
+        };
+        let mut marks: [Entry; 10] = core::array::from_fn(|_| Entry::empty());
+        replace_numbered_mark(&mut marks, 0, make_mark(10));
+        replace_numbered_mark(&mut marks, 0, make_mark(20));
+        replace_numbered_mark(&mut marks, 1, make_mark(15));
+        assert_eq!(marks[0].timestamp, 20);
+        assert_eq!(marks[0].mark().unwrap().name, b'0');
+        assert_eq!(marks[1].timestamp, 15);
+        assert_eq!(marks[1].mark().unwrap().name, b'1');
+        assert_eq!(marks[2].timestamp, 10);
+        assert_eq!(marks[2].mark().unwrap().name, b'2');
+        assert!(marks[3].is_empty());
     }
 }

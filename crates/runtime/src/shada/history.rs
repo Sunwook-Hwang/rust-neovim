@@ -56,62 +56,201 @@ pub(super) struct Variable {
 }
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub(super) struct Unknown {
-    pub kind: u64,
-    pub bytes: *mut u8,
-    pub len: usize,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
 pub(super) struct Buffer {
     pub pos: [i32; 3],
     pub filename: *mut u8,
     pub extra: Native,
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub(super) struct Buffers {
-    pub count: usize,
-    pub items: *mut Buffer,
+
+pub(super) enum EntryData {
+    Empty,
+    Unknown { kind: u64, bytes: Vec<u8> },
+    Header(ApiDict),
+    Search(Search),
+    Substitution(*mut u8),
+    History(History),
+    Register(Register),
+    Variable(Variable),
+    GlobalMark(Mark),
+    Jump(Mark),
+    Buffers(Vec<Buffer>),
+    LocalMark(Mark),
+    Change(Mark),
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub(super) union Data {
-    pub header: ApiDict,
-    pub mark: Mark,
-    pub search: Search,
-    pub history: History,
-    pub reg: Register,
-    pub variable: Variable,
-    pub unknown: Unknown,
-    pub substitution: *mut u8,
-    pub buffers: Buffers,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub(super) struct Entry {
-    pub kind: i32,
-    pub owned: bool,
-    pub timestamp: u64,
-    pub data: Data,
-    pub extra: Native,
-}
-impl Entry {
-    pub(super) const fn zeroed() -> Self {
-        Self {
-            kind: 0,
-            owned: false,
-            timestamp: 0,
-            data: Data {
-                substitution: ptr::null_mut(),
-            },
-            extra: ptr::null_mut(),
+
+impl EntryData {
+    pub(super) fn default_for_kind(kind: i32) -> Self {
+        match kind {
+            0 => Self::Empty,
+            1 => Self::Header(ApiDict {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            }),
+            2 => Self::Search(Search {
+                fields: 0,
+                magic: true,
+                smartcase: false,
+                has_offset: false,
+                at_end: false,
+                last: true,
+                substitute: false,
+                highlight: false,
+                backward: false,
+                offset: 0,
+                pattern: ApiString {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+            }),
+            3 => Self::Substitution(ptr::null_mut()),
+            4 => Self::History(History {
+                kind: 0,
+                text: ptr::null_mut(),
+                separator: 0,
+            }),
+            5 => Self::Register(Register {
+                name: 0,
+                kind: 0,
+                contents: ptr::null_mut(),
+                unnamed: false,
+                count: 0,
+                width: 0,
+            }),
+            6 => Self::Variable(Variable {
+                name: ptr::null_mut(),
+                value: Value {
+                    kind: 0,
+                    lock: 0,
+                    data: crate::value::Payload {
+                        pointer: ptr::null_mut(),
+                    },
+                },
+            }),
+            7 => Self::GlobalMark(Mark {
+                name: b'"',
+                position: [1, 0, 0],
+                filename: ptr::null_mut(),
+            }),
+            8 => Self::Jump(Mark {
+                name: 0,
+                position: [1, 0, 0],
+                filename: ptr::null_mut(),
+            }),
+            9 => Self::Buffers(Vec::new()),
+            10 => Self::LocalMark(Mark {
+                name: b'"',
+                position: [1, 0, 0],
+                filename: ptr::null_mut(),
+            }),
+            11 => Self::Change(Mark {
+                name: 0,
+                position: [1, 0, 0],
+                filename: ptr::null_mut(),
+            }),
+            _ => std::process::abort(),
         }
     }
 }
+
+pub(super) struct Entry {
+    pub owned: bool,
+    pub timestamp: u64,
+    pub data: EntryData,
+    pub extra: Native,
+}
+
+impl Entry {
+    pub(super) const fn empty() -> Self {
+        Self {
+            owned: false,
+            timestamp: 0,
+            data: EntryData::Empty,
+            extra: ptr::null_mut(),
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        matches!(self.data, EntryData::Empty)
+    }
+
+    pub(super) fn kind_u64(&self) -> u64 {
+        match &self.data {
+            EntryData::Empty => 0,
+            EntryData::Unknown { kind, .. } => *kind,
+            EntryData::Header(_) => 1,
+            EntryData::Search(_) => 2,
+            EntryData::Substitution(_) => 3,
+            EntryData::History(_) => 4,
+            EntryData::Register(_) => 5,
+            EntryData::Variable(_) => 6,
+            EntryData::GlobalMark(_) => 7,
+            EntryData::Jump(_) => 8,
+            EntryData::Buffers(_) => 9,
+            EntryData::LocalMark(_) => 10,
+            EntryData::Change(_) => 11,
+        }
+    }
+
+    pub(super) fn mark(&self) -> Option<&Mark> {
+        match &self.data {
+            EntryData::GlobalMark(m)
+            | EntryData::Jump(m)
+            | EntryData::LocalMark(m)
+            | EntryData::Change(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.owned = false;
+        self.extra = ptr::null_mut();
+    }
+}
+
 impl Default for Entry {
     fn default() -> Self {
-        Self::zeroed()
+        Self::empty()
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        if !self.owned {
+            return;
+        }
+        // SAFETY: When `self.owned` is true, raw pointers inside `self.data` and `self.extra`
+        // were allocated via `xmalloc`/API helpers and have not been transferred out.
+        unsafe {
+            match &mut self.data {
+                EntryData::Empty | EntryData::Unknown { .. } => {}
+                EntryData::Header(d) => api_free_dict(*d),
+                EntryData::Search(s) => api_free_string(s.pattern),
+                EntryData::Substitution(p) => xfree(p.cast()),
+                EntryData::History(h) => xfree(h.text.cast()),
+                EntryData::Register(r) => {
+                    for i in 0..r.count {
+                        api_free_string(*r.contents.add(i));
+                    }
+                    xfree(r.contents.cast());
+                }
+                EntryData::Variable(v) => {
+                    xfree(v.name.cast());
+                    tv_clear(&raw mut v.value);
+                }
+                EntryData::GlobalMark(m)
+                | EntryData::Jump(m)
+                | EntryData::LocalMark(m)
+                | EntryData::Change(m) => xfree(m.filename.cast()),
+                EntryData::Buffers(items) => {
+                    for b in items.iter() {
+                        xfree(b.filename.cast());
+                        xfree(b.extra.cast());
+                    }
+                }
+            }
+            xfree(self.extra.cast());
+        }
     }
 }
 
@@ -287,126 +426,79 @@ impl Default for Merger {
             merging: false,
             reading: false,
             iter: ptr::null(),
-            last: Entry::zeroed(),
+            last: Entry::empty(),
             kind: 0,
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_free_shada_entry(p: *mut Entry) {
-    // SAFETY: Caller supplies a nullable `Entry` whose owned pointers were allocated via `xmalloc`/API.
-    unsafe {
-        if p.is_null() || !(*p).owned {
-            return;
-        }
-        let e = &mut *p;
-        match e.kind {
-            -1 => xfree(e.data.unknown.bytes.cast()),
-            0 => {}
-            1 => api_free_dict(e.data.header),
-            2 => api_free_string(e.data.search.pattern),
-            3 => xfree(e.data.substitution.cast()),
-            4 => xfree(e.data.history.text.cast()),
-            5 => {
-                let r = e.data.reg;
-                for i in 0..r.count {
-                    api_free_string(*r.contents.add(i));
-                }
-                xfree(r.contents.cast());
-            }
-            6 => {
-                xfree(e.data.variable.name.cast());
-                tv_clear(&raw mut e.data.variable.value);
-            }
-            7 | 8 | 10 | 11 => xfree(e.data.mark.filename.cast()),
-            9 => {
-                let v = e.data.buffers;
-                for i in 0..v.count {
-                    let b = *v.items.add(i);
-                    xfree(b.filename.cast());
-                    xfree(b.extra.cast());
-                }
-                xfree(v.items.cast());
-            }
-            _ => {}
-        }
-        xfree(e.extra.cast());
-        e.extra = ptr::null_mut();
-    }
-}
-unsafe extern "C" fn reovim_shada_hist_iter(
+unsafe fn reovim_shada_hist_iter(
     it: *const c_void,
     kind: u8,
     take: bool,
-    out: *mut Entry,
+    out: &mut Entry,
 ) -> *const c_void {
-    // SAFETY: Caller supplies a valid history iterator handle and writable `out`.
+    // SAFETY: Caller supplies a valid history iterator handle on the main thread.
     unsafe {
         let mut hist = MaybeUninit::<HistoryEntry>::uninit();
         let next = reovim_edit::input::reovim_hist_iter(it, kind, take, hist.as_mut_ptr().cast());
         // hist_iter only initializes the string pointer at end of iteration.
-        out.write(Entry::zeroed());
+        *out = Entry::empty();
         let ptr = hist.as_ptr();
         if !(*ptr).string.is_null() {
             let h = hist.assume_init();
-            (*out).kind = 4;
-            (*out).owned = take;
-            (*out).timestamp = h.timestamp;
-            (*out).extra = h.additional;
-            (*out).data.history = History {
-                kind,
-                text: h.string,
-                separator: if kind == 1 {
-                    *h.string.add(h.length + 1)
-                } else {
-                    0
-                },
+            *out = Entry {
+                owned: take,
+                timestamp: h.timestamp,
+                extra: h.additional,
+                data: EntryData::History(History {
+                    kind,
+                    text: h.string,
+                    separator: if kind == 1 {
+                        *h.string.add(h.length + 1)
+                    } else {
+                        0
+                    },
+                }),
             };
         }
         next
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
-    p: *mut Merger,
-    source: *const Entry,
-    iterate: bool,
-) {
-    // SAFETY: Caller supplies a live `Merger` and readable `Entry` with NUL-terminated history text.
+pub(super) unsafe fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: bool) {
+    // SAFETY: Caller supplies a live `Merger` and a `History` entry with NUL-terminated text.
     unsafe {
-        let e = *source;
         if iterate {
-            while (*p).last.kind != 0 && (*p).last.timestamp < e.timestamp {
-                reovim_shada_hms_insert(p, &raw const (*p).last, false);
-                if (*p).iter.is_null() {
-                    (*p).last.kind = 0;
+            while !p.last.is_empty() && p.last.timestamp < entry.timestamp {
+                let last = mem::take(&mut p.last);
+                reovim_shada_hms_insert(p, last, false);
+                if p.iter.is_null() {
                     break;
                 }
-                (*p).iter =
-                    reovim_shada_hist_iter((*p).iter, (*p).kind, (*p).reading, &raw mut (*p).last);
+                p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
             }
         }
-        let l = &mut (*p).list;
-        let key_bytes = CStr::from_ptr(e.data.history.text.cast()).to_bytes();
+        let EntryData::History(h) = &entry.data else {
+            return;
+        };
+        let key_bytes = CStr::from_ptr(h.text.cast()).to_bytes();
+        let l = &mut p.list;
         if let Some(idx) = l.get_by_text(key_bytes) {
             let existing_ts = l.entry_at(idx).timestamp;
-            if e.timestamp > existing_ts {
-                let mut evicted = l.remove(idx);
-                reovim_shada_free_shada_entry(&raw mut evicted);
+            if entry.timestamp > existing_ts {
+                l.remove(idx);
             } else {
-                if !iterate && e.timestamp == existing_ts {
-                    let mut old = l.replace_entry(idx, e);
-                    reovim_shada_free_shada_entry(&raw mut old);
+                if !iterate && entry.timestamp == existing_ts {
+                    l.replace_entry(idx, entry);
                 }
                 return;
             }
         }
-        let after = l.find_insert_after(e.timestamp);
-        if let Some(mut evicted) = l.insert_after(after, key_bytes.to_vec(), e) {
-            reovim_shada_free_shada_entry(&raw mut evicted);
-        }
+        let after = l.find_insert_after(entry.timestamp);
+        l.insert_after(after, key_bytes.to_vec(), entry);
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_hms_init(
-    p: *mut Merger,
+pub(super) unsafe fn reovim_shada_hms_init(
+    p: &mut Merger,
     kind: u8,
     size: usize,
     merge: bool,
@@ -414,28 +506,28 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_init(
 ) {
     // SAFETY: Caller supplies a live `Merger` on the main thread.
     unsafe {
-        (*p).list.init(size);
-        (*p).merging = merge;
-        (*p).reading = reading;
-        (*p).iter = reovim_shada_hist_iter(ptr::null(), kind, reading, &raw mut (*p).last);
-        (*p).kind = kind;
+        p.list.init(size);
+        p.merging = merge;
+        p.reading = reading;
+        p.iter = reovim_shada_hist_iter(ptr::null(), kind, reading, &mut p.last);
+        p.kind = kind;
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: *mut Merger) {
+pub(super) unsafe fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
     // SAFETY: Caller supplies an initialized `Merger`.
     unsafe {
-        while (*p).last.kind != 0 {
-            reovim_shada_hms_insert(p, &raw const (*p).last, false);
-            if (*p).iter.is_null() {
+        while !p.last.is_empty() {
+            let last = mem::take(&mut p.last);
+            reovim_shada_hms_insert(p, last, false);
+            if p.iter.is_null() {
                 break;
             }
-            (*p).iter =
-                reovim_shada_hist_iter((*p).iter, (*p).kind, (*p).reading, &raw mut (*p).last);
+            p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
-    p: *const Merger,
+pub(super) unsafe fn reovim_shada_hms_to_he_array(
+    p: &mut Merger,
     out: *mut HistoryEntry,
     idx: *mut i32,
     count: *mut i32,
@@ -443,15 +535,21 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
     // SAFETY: Caller supplies an initialized `Merger` and writable `out`/`idx`/`count`.
     unsafe {
         let mut n = 0;
-        for slot_idx in (*p).list.ordered_indices() {
-            let e = *(*p).list.entry_at(slot_idx);
-            let text = e.data.history.text;
+        for slot_idx in p.list.ordered_indices() {
+            let e = p.list.entry_mut(slot_idx);
+            let EntryData::History(h) = e.data else {
+                continue;
+            };
+            let text = h.text;
+            let extra = e.extra;
+            let timestamp = e.timestamp;
+            e.disarm();
             out.add(n).write(HistoryEntry {
-                timestamp: e.timestamp,
+                timestamp,
                 number: n as i32 + 1,
                 string: text,
                 length: CStr::from_ptr(text.cast()).count_bytes(),
-                additional: e.extra,
+                additional: extra,
             });
             n += 1;
         }
@@ -475,10 +573,38 @@ mod tests {
     use super::*;
 
     fn test_entry(ts: u64) -> Entry {
-        let mut e = Entry::zeroed();
-        e.kind = 4;
-        e.timestamp = ts;
-        e
+        Entry {
+            owned: false,
+            timestamp: ts,
+            data: EntryData::default_for_kind(4),
+            extra: ptr::null_mut(),
+        }
+    }
+
+    #[test]
+    fn entry_data_default_for_kind_and_kind_u64() {
+        assert!(Entry::empty().is_empty());
+        assert_eq!(Entry::empty().kind_u64(), 0);
+        for k in 1..=11 {
+            let e = Entry {
+                owned: false,
+                timestamp: 42,
+                data: EntryData::default_for_kind(k),
+                extra: ptr::null_mut(),
+            };
+            assert!(!e.is_empty());
+            assert_eq!(e.kind_u64(), k as u64);
+        }
+        let u = Entry {
+            owned: true,
+            timestamp: 99,
+            data: EntryData::Unknown {
+                kind: 999,
+                bytes: vec![1, 2, 3],
+            },
+            extra: ptr::null_mut(),
+        };
+        assert_eq!(u.kind_u64(), 999);
     }
 
     #[test]

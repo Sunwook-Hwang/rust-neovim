@@ -2,26 +2,16 @@
 use super::{
     Host, KeyDict__shada_buflist_item_get_field, KeyDict__shada_mark_get_field,
     KeyDict__shada_register_get_field, KeyDict__shada_search_pat_get_field,
-    emit::Layout as WriteLayout,
-    history::{
-        Buffers as EntryBuffers, Data as EntryData, Entry, History as EntryHistory,
-        Mark as EntryMark, Register as EntryRegister, Search as EntrySearch,
-        Variable as EntryVariable,
-    },
-    merge::FileMarks,
-    restore::Layout as RestoreLayout,
-    snapshots::Layout as SnapshotsLayout,
-    write_file::Info,
+    emit::Layout as WriteLayout, merge::FileMarks, restore::Layout as RestoreLayout,
+    snapshots::Layout as SnapshotsLayout, write_file::Info,
 };
 use crate::{
-    decoration::{ApiDict, ApiString},
     filesystem::{Stat, reovim_os_fileinfo},
-    value::{Payload, Value, mbyte::Position},
+    value::mbyte::Position,
 };
 use core::{
     ffi::c_char,
     mem::{MaybeUninit, offset_of, size_of},
-    ptr,
 };
 use std::sync::OnceLock;
 
@@ -61,7 +51,6 @@ unsafe impl Send for WriteLayout {}
 unsafe impl Sync for WriteLayout {}
 unsafe impl Send for RestoreLayout {}
 unsafe impl Sync for RestoreLayout {}
-unsafe impl Sync for Entry {}
 
 fn io_message(index: i32) -> *const c_char {
     const MESSAGES: &[&core::ffi::CStr] = &[
@@ -177,175 +166,6 @@ pub(super) unsafe fn file_info(path: *const u8, out: *mut Info) -> bool {
         true
     }
 }
-
-pub(super) const DEFAULT_VALUES: [Entry; 12] = [
-    Entry {
-        kind: 0,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            substitution: ptr::null_mut(),
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 1,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            header: ApiDict {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 2,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            search: EntrySearch {
-                fields: 0,
-                magic: true,
-                smartcase: false,
-                has_offset: false,
-                at_end: false,
-                last: true,
-                substitute: false,
-                highlight: false,
-                backward: false,
-                offset: 0,
-                pattern: ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 3,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            substitution: ptr::null_mut(),
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 4,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            history: EntryHistory {
-                kind: 0,
-                text: ptr::null_mut(),
-                separator: 0,
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 5,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            reg: EntryRegister {
-                name: 0,
-                kind: 0,
-                contents: ptr::null_mut(),
-                unnamed: false,
-                count: 0,
-                width: 0,
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 6,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            variable: EntryVariable {
-                name: ptr::null_mut(),
-                value: Value {
-                    kind: 0,
-                    lock: 0,
-                    data: Payload {
-                        pointer: ptr::null_mut(),
-                    },
-                },
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 7,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            mark: EntryMark {
-                name: b'"',
-                position: [1, 0, 0],
-                filename: ptr::null_mut(),
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 8,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            mark: EntryMark {
-                name: 0,
-                position: [1, 0, 0],
-                filename: ptr::null_mut(),
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 9,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            buffers: EntryBuffers {
-                count: 0,
-                items: ptr::null_mut(),
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 10,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            mark: EntryMark {
-                name: b'"',
-                position: [1, 0, 0],
-                filename: ptr::null_mut(),
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-    Entry {
-        kind: 11,
-        owned: false,
-        timestamp: 0,
-        data: EntryData {
-            mark: EntryMark {
-                name: 0,
-                position: [1, 0, 0],
-                filename: ptr::null_mut(),
-            },
-        },
-        extra: ptr::null_mut(),
-    },
-];
 
 static IO: OnceLock<Host> = OnceLock::new();
 static SNAPSHOTS: OnceLock<SnapshotsLayout> = OnceLock::new();
