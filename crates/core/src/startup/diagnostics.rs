@@ -11,23 +11,29 @@ use crate::{
 use core::ffi::CStr;
 use core::ptr;
 
-use crate::ffi::libc_ext::fprintf;
+use std::io::Write;
 
 use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
 pub(super) fn print_mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) {
-    // SAFETY: `msg`, `arg`, and `detail` are valid NUL-terminated CStr references.
-    unsafe {
-        let stderr = host::c_stderr();
+    // SAFETY: `host::argv0()` is null or a valid NUL-terminated C string from `main`.
+    let name_bytes = unsafe {
         let name = path_tail(host::argv0().cast());
         signal_stop();
-        fprintf(stderr, c"%s: %s".as_ptr().cast(), name, msg.as_ptr());
-        for part in [arg, detail].into_iter().flatten() {
-            fprintf(stderr, c": \"%s\"".as_ptr().cast(), part.as_ptr());
-        }
-        fprintf(stderr, c"\nMore info with \"".as_ptr().cast());
-        fprintf(stderr, c"%s -h\"\n".as_ptr().cast(), name);
+        CStr::from_ptr(name.cast()).to_bytes()
+    };
+    let mut out = std::io::stderr();
+    let _ = out.write_all(name_bytes);
+    let _ = out.write_all(b": ");
+    let _ = out.write_all(msg.to_bytes());
+    for part in [arg, detail].into_iter().flatten() {
+        let _ = out.write_all(b": \"");
+        let _ = out.write_all(part.to_bytes());
+        let _ = out.write_all(b"\"");
     }
+    let _ = out.write_all(b"\nMore info with \"");
+    let _ = out.write_all(name_bytes);
+    let _ = out.write_all(b" -h\"\n");
 }
 
 pub(super) fn mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) -> ! {
@@ -55,11 +61,12 @@ pub(super) fn do_exrc_initialization() {
         lua_getfield(state, host::LUA_GLOBALSINDEX, c"require".as_ptr().cast());
         lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());
         if nlua_pcall(state, 1, 0) != 0 {
-            fprintf(
-                host::c_stderr(),
-                c"%s\n".as_ptr().cast(),
-                lua_tolstring(state, -1, ptr::null_mut()),
-            );
+            let err_ptr = lua_tolstring(state, -1, ptr::null_mut());
+            if !err_ptr.is_null() {
+                let mut out = std::io::stderr();
+                let _ = out.write_all(CStr::from_ptr(err_ptr.cast()).to_bytes());
+                let _ = out.write_all(b"\n");
+            }
         }
     }
 }
@@ -75,54 +82,46 @@ fn asan_default_options() -> &'static core::ffi::CStr {
 }
 
 pub(super) fn usage() {
-    // SAFETY: Writes static NUL-terminated help strings to C `stdout` before exiting.
+    // SAFETY: Stops signal handling before writing help text and exiting.
     unsafe {
-        let stdout = host::c_stdout();
         signal_stop();
-        for line in [
-            c"Usage:\n",
-            c"  nvim [options] [file ...]\n",
-            c"\nOptions:\n",
-            c"  --cmd <cmd>           Execute <cmd> before any config\n",
-            c"  +<cmd>, -c <cmd>      Execute <cmd> after config and first file\n",
-            c"  -l <script> [args...] Execute Lua <script> (with optional args)\n",
-            c"  -S <session>          Source <session> after loading the first file\n",
-            c"  -s <scriptin>         Read Normal mode commands from <scriptin>\n",
-            c"  -u <config>           Use this config file\n",
-        ] {
-            fprintf(stdout, line.as_ptr().cast());
-        }
-        fprintf(stdout, c"\n".as_ptr().cast());
-        for line in [
-            c"  -d                    Diff mode\n",
-            c"  -es, -Es              Silent (batch) mode\n",
-            c"  -h, --help            Print this help message\n",
-            c"  -i <shada>            Use this shada file\n",
-            c"  -n                    No swap file, use memory only\n",
-            c"  -o[N]                 Open N windows (default: one per file)\n",
-            c"  -O[N]                 Open N vertical windows (default: one per file)\n",
-            c"  -p[N]                 Open N tab pages (default: one per file)\n",
-            c"  -R                    Read-only (view) mode\n",
-            c"  -v, --version         Print version information\n",
-            c"  -V[N][file]           Verbose [level][file]\n",
-        ] {
-            fprintf(stdout, line.as_ptr().cast());
-        }
-        fprintf(stdout, c"\n".as_ptr().cast());
-        for line in [
-            c"  --                    Only file names after this\n",
-            c"  --api-info            Write msgpack-encoded API metadata to stdout\n",
-            c"  --clean               \"Factory defaults\" (skip user config and plugins, shada)\n",
-            c"  --embed               Use stdin/stdout as a msgpack-rpc channel\n",
-            c"  --headless            Don't start a user interface\n",
-            c"  --listen <address>    Serve RPC API from this address\n",
-            c"  --remote[-subcommand] Execute commands remotely on a server\n",
-            c"  --server <address>    Connect to this Nvim server\n",
-            c"  --startuptime <file>  Write startup timing messages to <file>\n",
-            c"\nSee \":help startup-options\" for all options.\n",
-        ] {
-            fprintf(stdout, line.as_ptr().cast());
-        }
+    }
+    let mut out = std::io::stdout();
+    for line in [
+        "Usage:\n",
+        "  nvim [options] [file ...]\n",
+        "\nOptions:\n",
+        "  --cmd <cmd>           Execute <cmd> before any config\n",
+        "  +<cmd>, -c <cmd>      Execute <cmd> after config and first file\n",
+        "  -l <script> [args...] Execute Lua <script> (with optional args)\n",
+        "  -S <session>          Source <session> after loading the first file\n",
+        "  -s <scriptin>         Read Normal mode commands from <scriptin>\n",
+        "  -u <config>           Use this config file\n",
+        "\n",
+        "  -d                    Diff mode\n",
+        "  -es, -Es              Silent (batch) mode\n",
+        "  -h, --help            Print this help message\n",
+        "  -i <shada>            Use this shada file\n",
+        "  -n                    No swap file, use memory only\n",
+        "  -o[N]                 Open N windows (default: one per file)\n",
+        "  -O[N]                 Open N vertical windows (default: one per file)\n",
+        "  -p[N]                 Open N tab pages (default: one per file)\n",
+        "  -R                    Read-only (view) mode\n",
+        "  -v, --version         Print version information\n",
+        "  -V[N][file]           Verbose [level][file]\n",
+        "\n",
+        "  --                    Only file names after this\n",
+        "  --api-info            Write msgpack-encoded API metadata to stdout\n",
+        "  --clean               \"Factory defaults\" (skip user config and plugins, shada)\n",
+        "  --embed               Use stdin/stdout as a msgpack-rpc channel\n",
+        "  --headless            Don't start a user interface\n",
+        "  --listen <address>    Serve RPC API from this address\n",
+        "  --remote[-subcommand] Execute commands remotely on a server\n",
+        "  --server <address>    Connect to this Nvim server\n",
+        "  --startuptime <file>  Write startup timing messages to <file>\n",
+        "\nSee \":help startup-options\" for all options.\n",
+    ] {
+        let _ = out.write_all(line.as_bytes());
     }
 }
 
