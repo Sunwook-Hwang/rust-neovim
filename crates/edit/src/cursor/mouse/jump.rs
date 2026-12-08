@@ -169,7 +169,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             grid = reovim_base::editor_globals::mouse_grid();
         }
         let old = *crate::value::window::host::current_win();
-        let old_cursor = *position(old);
+        let old_cursor = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(old));
         let foldclick = !keep && statuscolumn;
         let (mut status_offset, mut separator_offset) =
             with_mouse_state(|s| (s.jump.status_offset, s.jump.separator_offset));
@@ -271,11 +271,13 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                         0x100
                     };
                 }
-                (*position(*crate::value::window::host::current_win())).line =
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                        *crate::value::window::host::current_win(),
-                    )
-                    .read(reovim_state::typed_refs::win::TOPLINE);
+                (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::value::window::host::current_win(),
+                )))
+                .line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::value::window::host::current_win(),
+                )
+                .read(reovim_state::typed_refs::win::TOPLINE);
             }
         } else if status_offset != 0 {
             let d = with_mouse_state(|s| s.dragwin);
@@ -463,7 +465,8 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     - 1;
             } else if row == 0 {
                 let w = *crate::value::window::host::current_win();
-                let n = (*position(w)).line;
+                let n =
+                    (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).line;
                 if *dragging > 0
                     && n == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(w))
                         .read(reovim_state::typed_refs::buf::LINES)
@@ -478,7 +481,12 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         let (mut screen_col, mut fold_flags) = (-1, 0);
         check_grid(&mut screen_col, &mut fold_flags);
         let w = *crate::value::window::host::current_win();
-        if reovim_mouse_comp_pos(w, &mut row, &mut col, &mut (*position(w)).line) {
+        if reovim_mouse_comp_pos(
+            w,
+            &mut row,
+            &mut col,
+            &mut (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).line,
+        ) {
             reovim_base::editor_globals::set_mouse_past_bottom(true);
         }
         if flags & 2 != 0 && !*crate::value::window::host::visual_active() {
@@ -512,7 +520,9 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             *inclusive = false;
         }
         let mut count = if statuscolumn { 8 | 0x1000 } else { 1 };
-        let now = *position(*crate::value::window::host::current_win());
+        let now = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::value::window::host::current_win(),
+        ));
         if *crate::value::window::host::current_win() != old
             || now.line != old_cursor.line
             || now.col != old_cursor.col

@@ -3,7 +3,9 @@ pub mod click;
 pub mod control;
 pub mod jump;
 pub mod retired;
-use super::viewport::{buffer, col_off, col_off2, position};
+use super::viewport::{
+    buffer, position, reovim_win_col_off as col_off, reovim_win_col_off2 as col_off2,
+};
 use super::{field, load, plines};
 pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;
@@ -285,10 +287,16 @@ fn longest() -> i32 {
         let mut best = 0;
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
             .read(reovim_state::typed_refs::win::TOPLINE)
-            <= (*position(current())).line
+            <= (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::window::host::current_win(),
+            )))
+            .line
             && reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
                 .read(reovim_state::typed_refs::win::BOTLINE)
-                > (*position(current())).line
+                > (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::value::window::host::current_win(),
+                )))
+                .line
             && reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
                 .read(reovim_state::typed_refs::win::BOTLINE)
                 <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -308,15 +316,28 @@ fn longest() -> i32 {
                     maximum = length;
                     best = n;
                 } else if length == maximum
-                    && (n - (*position(current())).line).abs()
-                        < (best - (*position(current())).line).abs()
+                    && (n
+                        - (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                            *crate::value::window::host::current_win(),
+                        )))
+                        .line)
+                        .abs()
+                        < (best
+                            - (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                                *crate::value::window::host::current_win(),
+                            )))
+                            .line)
+                            .abs()
                 {
                     best = n;
                 }
                 n += 1;
             }
         } else {
-            best = (*position(current())).line;
+            best = (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::window::host::current_win(),
+            )))
+            .line;
         }
         best
     }
@@ -580,10 +601,14 @@ fn horizontal(left: i32) -> bool {
             return false;
         }
         if !crate::foundations::state_retired::entry_virtual_active(w)
-            && left > line_len((*position(w)).line)
+            && left
+                > line_len(
+                    (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).line,
+                )
         {
-            (*position(w)).line = longest();
-            (*position(w)).col = 0;
+            (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).line =
+                longest();
+            (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).col = 0;
         }
         super::reovim_set_leftcol(left)
     }

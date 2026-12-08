@@ -45,11 +45,22 @@ pub static reovim_move_scratch_layout: [usize; 5] = [
 ];
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `move.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(@emit [] $c,$name,($($arg:$ty),*)->$ret,$body);
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(@emit [unsafe] $c,$name,($($arg:$ty),*)->$ret,{
+            // SAFETY: Caller upholds the C entry-point contract of the retired `move.c`.
+            unsafe{$body}
+        });
+    };
+    (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `move.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub $($uns)* extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+    };
+}
 type Window = *mut c_void;
 type Value = crate::value::Value;
 use super::*;
@@ -58,14 +69,14 @@ entry!("plines_correct_topline",entry_plines_correct_topline,(w:Window,n:i32,nex
 entry!("set_valid_virtcol",entry_set_valid_virtcol,(w:Window,col:i32)->(),reovim_set_valid_virtcol(w,col));
 entry!("sms_marker_overlap",entry_sms_marker_overlap,(w:Window,extra:i32)->i32,reovim_sms_marker_overlap(w,extra));
 entry!("update_topline",entry_update_topline,(w:Window)->(),scroll::reovim_update_topline(w));
-entry!("update_curswant_force",entry_update_curswant_force,()->(),reovim_update_curswant_force());
-entry!("update_curswant",entry_update_curswant,()->(),reovim_update_curswant());
+entry!(safe "update_curswant_force",entry_update_curswant_force,()->(),reovim_update_curswant_force());
+entry!(safe "update_curswant",entry_update_curswant,()->(),reovim_update_curswant());
 entry!("check_cursor_moved",entry_check_cursor_moved,(w:Window)->(),reovim_check_cursor_moved(w));
 entry!("changed_window_setting",entry_changed_window_setting,(w:Window)->(),reovim_changed_window_setting(w));
-entry!("changed_window_setting_all",entry_changed_window_setting_all,()->(),reovim_changed_window_setting_all());
+entry!(safe "changed_window_setting_all",entry_changed_window_setting_all,()->(),reovim_changed_window_setting_all());
 entry!("set_topline",entry_set_topline,(w:Window,n:i32)->(),reovim_set_topline(w,n));
 entry!("changed_cline_bef_curs",entry_changed_cline_bef_curs,(w:Window)->(),reovim_changed_cline_bef_curs(w));
-entry!("changed_line_abv_curs",entry_changed_line_abv_curs,()->(),reovim_changed_line_abv_curs());
+entry!(safe "changed_line_abv_curs",entry_changed_line_abv_curs,()->(),reovim_changed_line_abv_curs());
 entry!("changed_line_abv_curs_win",entry_changed_line_abv_curs_win,(w:Window)->(),reovim_changed_line_abv_curs_win(w));
 entry!("validate_botline_win",entry_validate_botline_win,(w:Window)->(),reovim_validate_botline_win(w));
 entry!("invalidate_botline_win",entry_invalidate_botline_win,(w:Window)->(),reovim_invalidate_botline_win(w));
@@ -82,13 +93,13 @@ entry!("textpos2screenpos",entry_textpos2screenpos,(w:Window,pos:*mut Position,r
     scroll::reovim_textpos2screenpos(w,pos,row,scol,ccol,ecol,local));
 entry!("f_screenpos",entry_f_screenpos,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),scroll::reovim_f_screenpos(args,ret,data));
 entry!("f_virtcol2col",entry_f_virtcol2col,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),scroll::reovim_f_virtcol2col(args,ret,data));
-entry!("scroll_redraw",entry_scroll_redraw,(up:i32,count:i32)->(),scroll::reovim_scroll_redraw(up,count));
+entry!(safe "scroll_redraw",entry_scroll_redraw,(up:i32,count:i32)->(),scroll::reovim_scroll_redraw(up,count));
 entry!("scrolldown",entry_scrolldown,(w:Window,count:i32,byfold:i32)->bool,scroll::reovim_scrolldown(w,count,byfold));
 entry!("scrollup",entry_scrollup,(w:Window,count:i32,byfold:bool)->bool,scroll::reovim_scrollup(w,count,byfold));
-entry!("adjust_skipcol",entry_adjust_skipcol,()->(),reovim_adjust_skipcol());
+entry!(safe "adjust_skipcol",entry_adjust_skipcol,()->(),reovim_adjust_skipcol());
 entry!("check_topfill",entry_check_topfill,(w:Window,down:bool)->(),reovim_check_topfill(w,down));
-entry!("scrolldown_clamp",entry_scrolldown_clamp,()->(),scroll::reovim_scrolldown_clamp());
-entry!("scrollup_clamp",entry_scrollup_clamp,()->(),scroll::reovim_scrollup_clamp());
+entry!(safe "scrolldown_clamp",entry_scrolldown_clamp,()->(),scroll::reovim_scrolldown_clamp());
+entry!(safe "scrollup_clamp",entry_scrollup_clamp,()->(),scroll::reovim_scrollup_clamp());
 entry!("scroll_cursor_top",entry_scroll_cursor_top,(w:Window,min_scroll:i32,always:i32)->(),scroll::reovim_scroll_cursor_top(w,min_scroll,always));
 entry!("set_empty_rows",entry_set_empty_rows,(w:Window,used:i32)->(),reovim_set_empty_rows(w,used));
 entry!("scroll_cursor_bot",entry_scroll_cursor_bot,(w:Window,min_scroll:i32,set_topbot:bool)->(),scroll::reovim_scroll_cursor_bot(w,min_scroll,set_topbot));
@@ -101,7 +112,7 @@ entry!("pagescroll",entry_pagescroll,(dir:i32,count:i32,half:bool)->i32,{
     let mut command = CommandScratch { operator: &raw mut operator, rest: [0; 80] };
     scroll::reovim_pagescroll(dir,count,half,(&raw mut operator).cast(),(&raw mut command).cast())
 });
-entry!("do_check_cursorbind",entry_do_check_cursorbind,()->(),scroll::reovim_do_check_cursorbind());
+entry!(safe "do_check_cursorbind",entry_do_check_cursorbind,()->(),scroll::reovim_do_check_cursorbind());
 
 /// `lineoff_T` of the retired file, which the scroll owner reads through `LineOffset`.
 const _: () = assert!(size_of::<LineOffset>() == 12 && align_of::<LineOffset>() == 4);

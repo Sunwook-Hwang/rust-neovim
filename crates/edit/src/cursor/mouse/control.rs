@@ -239,10 +239,14 @@ pub fn reovim_ins_mousescroll(dir: i32) {
             }
             crate::input::edit::ui::reovim_undisplay_dollar();
         }
-        let original = *position(*crate::value::window::host::current_win());
+        let original = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::value::window::host::current_win(),
+        ));
         scroll(&mut cap);
         guard.restore();
-        let now = *position(*crate::value::window::host::current_win());
+        let now = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+            *crate::value::window::host::current_win(),
+        ));
         if now.line != original.line || now.col != original.col || now.extra != original.extra {
             let mut original = original;
             crate::input::edit::arrow::reovim_start_arrow(&mut original);
