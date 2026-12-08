@@ -111,6 +111,34 @@ impl Value {
             }
         }
     }
+    /// Clears any owned payload (string/list/dict/blob/partial) in this `Value` and resets it.
+    #[inline]
+    pub fn clear(&mut self) {
+        if !clear_scalar_ref(self) {
+            // SAFETY: `self` is a live, exclusively accessible `Value` on the editor main thread.
+            unsafe { crate::value::typval_retired::entry_tv_clear(self) };
+        }
+    }
+
+    /// Allocates a Vimscript `List` into this `Value` slot and returns a mutable handle.
+    #[inline]
+    pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
+        let l = List::alloc_new(len)?;
+        l.refs += 1;
+        self.kind = LIST;
+        self.lock = 0;
+        self.data.list = l;
+        Some(ListMut(l))
+    }
+
+    /// Allocates a Vimscript `Dict` into this `Value` slot and returns a mutable handle.
+    #[inline]
+    pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
+        let d = Dict::alloc_new(1)?;
+        self.kind = DICT;
+        self.data.dict = d;
+        Some(DictMut(d))
+    }
 }
 
 impl Default for Value {
@@ -140,11 +168,7 @@ impl OwnedValue {
 impl Drop for OwnedValue {
     #[inline]
     fn drop(&mut self) {
-        // SAFETY: `self.0` is an initialized owned `Value` on the editor main thread;
-        // `clear_value` is a no-op for `UNKNOWN` and releases any owned container/string.
-        unsafe {
-            clear_value(&mut self.0);
-        }
+        self.0.clear();
     }
 }
 
@@ -341,10 +365,7 @@ impl<'a> EvalArgs<'a> {
 }
 
 /// Borrowed mutable view of a live Vimscript `List`.
-pub struct ListMut<'a> {
-    ptr: core::ptr::NonNull<List>,
-    _life: core::marker::PhantomData<&'a mut List>,
-}
+pub struct ListMut<'a>(&'a mut List);
 
 impl<'a> ListMut<'a> {
     /// Wraps a non-null raw `*mut List` at an FFI boundary.
@@ -353,48 +374,38 @@ impl<'a> ListMut<'a> {
     /// If non-null, `ptr` must point to a live `List` valid for `'a` on the editor main thread.
     #[inline]
     pub unsafe fn from_raw(ptr: *mut List) -> Option<Self> {
-        core::ptr::NonNull::new(ptr).map(|ptr| Self {
-            ptr,
-            _life: core::marker::PhantomData,
-        })
+        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
+        unsafe { ptr.as_mut().map(Self) }
     }
 
     /// Returns the raw `*mut List` pointer for interop.
     #[inline]
     pub fn as_ptr(&mut self) -> *mut List {
-        self.ptr.as_ptr()
+        self.0 as *mut List
     }
 
     /// Appends an `i64` number to the list.
     #[inline]
     pub fn append_number(&mut self, n: i64) {
-        // SAFETY: `self.ptr` is a live `List` on the editor main thread.
-        unsafe { list_append_number(self.ptr.as_ptr(), n) }
+        self.0.append_number(n);
     }
 
     /// Appends a byte string to the list.
     #[inline]
     pub fn append_bytes(&mut self, bytes: &[u8]) {
-        // SAFETY: `self.ptr` is a live `List` and `bytes` is a valid readable slice.
-        unsafe { list_append_string(self.ptr.as_ptr(), bytes.as_ptr(), bytes.len() as isize) }
+        self.0.append_bytes(bytes);
     }
 
     /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns a mutable handle.
     #[inline]
     pub fn append_new_list(&mut self, len: isize) -> Option<ListMut<'_>> {
-        // SAFETY: `self.ptr` is a live `List` on the editor main thread; `list_alloc` returns a live `List`.
-        unsafe {
-            let inner = list_alloc(len);
-            list_append_list(self.ptr.as_ptr(), inner);
-            ListMut::from_raw(inner)
-        }
+        self.0.append_new_list(len).map(ListMut)
     }
 
-    /// Appends an existing dictionary pointer to the list (transferring a ref).
+    /// Appends an existing dictionary to the list (incrementing its refcount).
     #[inline]
     pub fn append_dict(&mut self, dict: DictMut<'_>) {
-        // SAFETY: Both `self.ptr` and `dict.ptr` are live containers on the editor main thread.
-        unsafe { list_append_dict(self.ptr.as_ptr(), dict.ptr.as_ptr()) }
+        self.0.append_dict(dict.0);
     }
 }
 
@@ -427,10 +438,7 @@ impl LiveVarsOwner for reovim_base::typed_refs::LiveTabpage<'_> {
 
 /// Borrowed read-only view of a live Vimscript `Dict`.
 #[derive(Clone, Copy)]
-pub struct DictRef<'a> {
-    ptr: core::ptr::NonNull<Dict>,
-    _life: core::marker::PhantomData<&'a Dict>,
-}
+pub struct DictRef<'a>(&'a Dict);
 
 impl<'a> DictRef<'a> {
     /// Wraps a non-null raw `*const Dict` at an FFI boundary.
@@ -439,21 +447,14 @@ impl<'a> DictRef<'a> {
     /// If non-null, `ptr` must point to a live `Dict` valid for `'a` on the editor main thread.
     #[inline]
     pub unsafe fn from_raw(ptr: *const Dict) -> Option<Self> {
-        core::ptr::NonNull::new(ptr.cast_mut()).map(|ptr| Self {
-            ptr,
-            _life: core::marker::PhantomData,
-        })
+        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
+        unsafe { ptr.as_ref().map(Self) }
     }
 
     /// Looks up `key` in the dictionary and returns a borrowed [`ValueRef`] if present.
     #[inline]
     pub fn find_value(self, key: &[u8]) -> Option<ValueRef<'a>> {
-        // SAFETY: `self.ptr` is a live `Dict` and `key` is a valid byte slice of `key.len()` bytes.
-        unsafe {
-            dict_find(self.ptr.as_ptr(), key.as_ptr(), key.len() as isize)
-                .as_ref()
-                .map(|item| ValueRef::from_value(&item.value))
-        }
+        self.0.find_value(key).map(ValueRef::from_value)
     }
 
     /// Looks up `key` and converts its value to `i64` via [`ValueRef::number_or_zero`].
@@ -470,39 +471,21 @@ impl<'a> DictRef<'a> {
 }
 
 /// Borrowed mutable view of a live Vimscript `Dict`.
-pub struct DictMut<'a> {
-    ptr: core::ptr::NonNull<Dict>,
-    _life: core::marker::PhantomData<&'a mut Dict>,
-}
+pub struct DictMut<'a>(&'a mut Dict);
 
 impl<'a> DictMut<'a> {
-    #[inline]
-    fn alloc_with_refs(refs: i32) -> Option<Self> {
-        // SAFETY: Editor main-thread allocator returns a fresh live `Dict`; initializing `refs` matches the caller's ownership contract.
-        unsafe {
-            let ptr = dict_alloc();
-            if ptr.is_null() {
-                return None;
-            }
-            if refs != 0 {
-                (*ptr).refs = refs;
-            }
-            Self::from_raw(ptr)
-        }
-    }
-
     /// Allocates a new empty Vimscript dictionary (`refs == 0`) on the editor main thread.
     /// Intended for dicts immediately attached to a parent list/dict (which increments `refs`).
     #[inline]
-    pub fn alloc() -> Option<Self> {
-        Self::alloc_with_refs(0)
+    pub fn alloc() -> Option<DictMut<'static>> {
+        Dict::alloc_new(0).map(DictMut)
     }
 
     /// Allocates a new owned Vimscript dictionary (`refs == 1`) on the editor main thread.
     /// Intended for callers returning a standalone `*mut Dict` that will later be `dict_unref`'d.
     #[inline]
-    pub fn alloc_owned() -> Option<Self> {
-        Self::alloc_with_refs(1)
+    pub fn alloc_owned() -> Option<DictMut<'static>> {
+        Dict::alloc_new(1).map(DictMut)
     }
 
     /// Wraps a non-null raw `*mut Dict` at an FFI boundary.
@@ -511,57 +494,38 @@ impl<'a> DictMut<'a> {
     /// If non-null, `ptr` must point to a live `Dict` valid for `'a` on the editor main thread.
     #[inline]
     pub unsafe fn from_raw(ptr: *mut Dict) -> Option<Self> {
-        core::ptr::NonNull::new(ptr).map(|ptr| Self {
-            ptr,
-            _life: core::marker::PhantomData,
-        })
+        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
+        unsafe { ptr.as_mut().map(Self) }
     }
 
     /// Returns the raw `*mut Dict` pointer for interop.
     #[inline]
     pub fn as_ptr(&mut self) -> *mut Dict {
-        self.ptr.as_ptr()
+        self.0 as *mut Dict
     }
 
     /// Consumes this handle and returns the underlying raw `*mut Dict` pointer.
     #[inline]
     pub fn into_raw(self) -> *mut Dict {
-        self.ptr.as_ptr()
+        self.0 as *mut Dict
     }
 
     /// Adds a numeric entry (`key -> n`) to the dictionary.
     #[inline]
     pub fn add_number(&mut self, key: &[u8], n: i64) -> i32 {
-        // SAFETY: `self.ptr` is a live `Dict` and `key` is a valid byte slice.
-        unsafe { dict_add_nr(self.ptr.as_ptr(), key.as_ptr(), key.len(), n) }
+        self.0.add_number(key, n)
     }
 
     /// Adds a list entry (`key -> list`) to the dictionary.
     #[inline]
     pub fn add_list(&mut self, key: &[u8], list: ListMut<'_>) -> i32 {
-        // SAFETY: Both `self.ptr` and `list.ptr` are live containers on the editor main thread.
-        unsafe {
-            dict_add_list(
-                self.ptr.as_ptr(),
-                key.as_ptr(),
-                key.len(),
-                list.ptr.as_ptr(),
-            )
-        }
+        self.0.add_list(key, list.0)
     }
 
     /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
     #[inline]
     pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> i32 {
-        // SAFETY: `self.ptr` is a live `Dict` and `owner` exposes its live Vimscript variables `Dict`.
-        unsafe {
-            dict_add_dict(
-                self.ptr.as_ptr(),
-                key.as_ptr(),
-                key.len(),
-                owner.vars_dict_ptr(),
-            )
-        }
+        self.0.add_dict_ptr(key, owner.vars_dict_ptr())
     }
 
     /// Allocates a new list with capacity hint `len`, populates it with `fill`, and attaches it under `key`.
@@ -572,8 +536,7 @@ impl<'a> DictMut<'a> {
         len: isize,
         fill: impl FnOnce(&mut ListMut<'_>),
     ) -> i32 {
-        // SAFETY: `list_alloc` returns a fresh live `List` on the editor main thread.
-        let Some(mut list) = (unsafe { ListMut::from_raw(list_alloc(len)) }) else {
+        let Some(mut list) = List::alloc_new(len).map(ListMut) else {
             return -1;
         };
         fill(&mut list);
@@ -638,18 +601,13 @@ impl<'a> ValueMut<'a> {
     /// Allocates a Vimscript `List` into this return slot and returns a mutable handle.
     #[inline]
     pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
-        // SAFETY: `self.0` is a valid writable `Value` on the editor main thread.
-        unsafe { ListMut::from_raw(list_alloc_ret(self.0, len)) }
+        self.0.alloc_list(len)
     }
 
     /// Allocates a Vimscript `Dict` into this return slot and returns a mutable handle.
     #[inline]
     pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
-        // SAFETY: `self.0` is a valid writable `Value` on the editor main thread.
-        unsafe {
-            dict_alloc_ret(self.0);
-            DictMut::from_raw(self.0.data.dict)
-        }
+        self.0.alloc_dict()
     }
 }
 #[repr(C)]
@@ -749,6 +707,143 @@ pub struct Blob {
     pub array: GArray,
     pub refs: i32,
     pub lock: i32,
+}
+
+impl List {
+    /// Allocates a new live Vimscript `List` on the editor main thread.
+    #[inline]
+    pub fn alloc_new(len: isize) -> Option<&'static mut Self> {
+        // SAFETY: `list_alloc` returns a freshly allocated, initialized `List` on the main thread.
+        unsafe { list_alloc(len).as_mut() }
+    }
+
+    /// Appends an owned `Value` to this list and returns a mutable reference to the stored slot.
+    #[inline]
+    pub fn append_owned(&mut self, value: Value) -> &mut Value {
+        // SAFETY: `self` is a live `List`; ownership of `value` transfers into the new node.
+        unsafe { &mut *list_append_owned(self, value) }
+    }
+
+    /// Appends an `i64` number to this list.
+    #[inline]
+    pub fn append_number(&mut self, number: i64) {
+        self.append_owned(Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload { number },
+        });
+    }
+
+    /// Appends a copied byte string to this list.
+    #[inline]
+    pub fn append_bytes(&mut self, bytes: &[u8]) {
+        let string = duplicate_bytes(bytes);
+        self.append_owned(Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload { string },
+        });
+    }
+
+    /// Appends a child list to this list, incrementing its reference count.
+    #[inline]
+    pub fn append_list(&mut self, inner: &mut List) {
+        self.append_owned(Value {
+            kind: LIST,
+            lock: 0,
+            data: Payload { list: inner },
+        });
+        inner.refs += 1;
+    }
+
+    /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns it.
+    #[inline]
+    pub fn append_new_list(&mut self, len: isize) -> Option<&mut List> {
+        let inner = List::alloc_new(len)?;
+        self.append_list(inner);
+        Some(inner)
+    }
+
+    /// Appends a dictionary to this list, incrementing its reference count.
+    #[inline]
+    pub fn append_dict(&mut self, dict: &mut Dict) {
+        self.append_owned(Value {
+            kind: DICT,
+            lock: 0,
+            data: Payload { dict },
+        });
+        dict.refs += 1;
+    }
+}
+
+impl Dict {
+    /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
+    #[inline]
+    pub fn alloc_new(refs: i32) -> Option<&'static mut Self> {
+        // SAFETY: `dict_alloc` returns a freshly allocated, initialized `Dict` on the main thread.
+        let dict = unsafe { dict_alloc().as_mut() }?;
+        if refs != 0 {
+            dict.refs = refs;
+        }
+        Some(dict)
+    }
+
+    /// Looks up `key` in this dictionary and returns a borrowed `&Value` if present.
+    #[inline]
+    pub fn find_value(&self, key: &[u8]) -> Option<&Value> {
+        // SAFETY: `self` is a live `Dict` and `key` is a valid byte slice of `key.len()` bytes.
+        unsafe {
+            dict_find(self, key.as_ptr(), key.len() as isize)
+                .as_ref()
+                .map(|item| &item.value)
+        }
+    }
+
+    /// Inserts an owned `Value` under `key` into this dictionary.
+    #[inline]
+    pub fn add_owned(&mut self, key: &[u8], value: Value) -> i32 {
+        // SAFETY: `self` is a live `Dict` and `key` is a valid byte slice.
+        unsafe { dict_add_owned(self, key.as_ptr(), key.len(), value) }
+    }
+
+    /// Adds a numeric entry (`key -> n`) to this dictionary.
+    #[inline]
+    pub fn add_number(&mut self, key: &[u8], number: i64) -> i32 {
+        self.add_owned(
+            key,
+            Value {
+                kind: NUMBER,
+                lock: 0,
+                data: Payload { number },
+            },
+        )
+    }
+
+    /// Adds a list entry (`key -> list`) to this dictionary.
+    #[inline]
+    pub fn add_list(&mut self, key: &[u8], list: &mut List) -> i32 {
+        self.add_owned(
+            key,
+            Value {
+                kind: LIST,
+                lock: 0,
+                data: Payload { list },
+            },
+        )
+    }
+
+    /// Adds a dictionary pointer entry (`key -> dict`) to this dictionary.
+    #[inline]
+    pub fn add_dict_ptr(&mut self, key: &[u8], dict: *mut Dict) -> i32 {
+        self.add_owned(
+            key,
+            Value {
+                kind: DICT,
+                lock: 0,
+                data: Payload { dict },
+            },
+        )
+    }
 }
 
 /// Head of list of all dictionaries (retires `eval/gc.c`).
@@ -883,11 +978,9 @@ pub unsafe extern "C" fn clear_scalar(tv: *mut Value) -> bool {
 pub use self::clear_scalar as reovim_value_clear_scalar;
 #[inline(always)]
 pub unsafe fn clear_value(tv: *mut Value) {
-    // SAFETY: primitive values clear without C reentry; all owning values use the original host traversal.
-    unsafe {
-        if !clear_scalar(tv) {
-            crate::value::typval_retired::entry_tv_clear(tv);
-        }
+    // SAFETY: Caller passes null or a live exclusively accessible `Value`.
+    if let Some(value) = unsafe { tv.as_mut() } {
+        value.clear();
     }
 }
 #[inline(always)]
