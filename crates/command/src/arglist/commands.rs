@@ -240,12 +240,12 @@ pub(super) fn reovim_arglist_args(e: *mut Exarg) {
                 return;
             }
             crate::completion::reovim_gotocmdline(true);
-            let mut items: Vec<*mut u8> = (*current_list(h))
+            let items: Vec<*mut u8> = (*current_list(h))
                 .entries()
                 .iter()
                 .map(|item| retired::alist_name(item))
                 .collect();
-            super::retired::list_in_columns(items.as_mut_ptr(), items.len() as i32, *index(h));
+            super::retired::list_in_columns(&items, *index(h));
         } else if (*e).cmdidx == CMD_ARGLOCAL {
             let dest = list_of(*crate::value::window::host::current_win(), h);
             crate::garray::grow(&raw mut (*dest).entries, (*h.global).entries.len);

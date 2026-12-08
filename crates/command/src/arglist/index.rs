@@ -25,7 +25,7 @@ pub(super) fn matches_buffer(
     }
 }
 
-pub unsafe extern "C" fn reovim_arglist_editing_index_default(win: *mut c_void) -> bool {
+pub(crate) fn reovim_arglist_editing_index_default(win: *mut c_void) -> bool {
     // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
         let h = super::retired::state_host();
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn reovim_arglist_editing_index_default(win: *mut c_void) 
     }
 }
 
-pub unsafe extern "C" fn reovim_arglist_check_index_default(win: *mut c_void) {
+pub(crate) fn reovim_arglist_check_index_default(win: *mut c_void) {
     // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
         let h = super::retired::state_host();

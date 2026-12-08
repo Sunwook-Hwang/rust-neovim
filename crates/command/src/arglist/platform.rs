@@ -42,7 +42,7 @@ pub(crate) fn reovim_arglist_expand_startup(
     }
 }
 
-fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*mut u8)) {
+fn adjust_list(list: *mut super::ArgList, adjust: fn(*mut u8)) {
     // SAFETY: `list` is a live `ArgList` with initialized entries on the editor main thread.
     unsafe {
         for i in 0..(*list).entries.len {

@@ -98,9 +98,9 @@ struct Host {
     global: *mut ArgList,
     interrupted: *const bool,
     lock_error: fn(),
-    adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
+    adjust_slashes: Option<fn(*mut u8)>,
     win_index_invalid: usize,
-    no_match: unsafe extern "C" fn(*const u8),
+    no_match: fn(*const u8),
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }
 
@@ -213,19 +213,19 @@ pub mod retired {
     unsafe impl Send for all::AllCfg {}
     unsafe impl Sync for all::AllCfg {}
     #[inline]
-    pub(super) unsafe extern "C" fn list_in_columns(items: *mut *mut u8, size: i32, current: i32) {
-        // SAFETY: Caller passes `size` valid NUL-terminated item pointers on the editor main thread.
+    pub(super) fn list_in_columns(items: &[*mut u8], current: i32) {
+        // SAFETY: `items` contains valid NUL-terminated item pointers on the editor main thread.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_list_in_columns(
-                items.cast_const().cast(),
-                size,
+                items.as_ptr().cast(),
+                items.len() as i32,
                 current,
             )
         }
     }
 
     #[cfg(windows)]
-    unsafe extern "C" fn slash_adjust(p: *mut u8) {
+    fn slash_adjust(p: *mut u8) {
         // SAFETY: `p` is a valid mutable NUL-terminated path string.
         unsafe { crate::paths::native::adjust_slashes(p) }
     }
@@ -239,7 +239,7 @@ pub mod retired {
         emit_emsg(c"E1156: Cannot change the argument list recursively");
     }
 
-    unsafe extern "C" fn no_match(pattern: *const u8) {
+    fn no_match(pattern: *const u8) {
         if pattern.is_null() {
             emit_emsg(c"E479: No match");
         } else {
@@ -306,7 +306,7 @@ pub mod retired {
         })
     }
 
-    pub unsafe extern "C" fn alist_clear(al: *mut ArgList) {
+    pub(crate) fn alist_clear(al: *mut ArgList) {
         // SAFETY: `al` is a live `ArgList` pointer and we are on the editor thread.
         unsafe {
             let h = state_host();
@@ -319,11 +319,11 @@ pub mod retired {
             clear(&raw mut (*al).entries);
         }
     }
-    pub unsafe extern "C" fn alist_init(al: *mut ArgList) {
+    pub(crate) fn alist_init(al: *mut ArgList) {
         // SAFETY: `al` is a valid writable `ArgList` pointer.
         unsafe { reovim_ga_init(&raw mut (*al).entries, size_of::<Entry>() as i32, 5) }
     }
-    pub unsafe extern "C" fn alist_unlink(al: *mut ArgList) {
+    pub(crate) fn alist_unlink(al: *mut ArgList) {
         // SAFETY: `al` is a live `ArgList` pointer and we are on the editor thread.
         unsafe {
             let h = state_host();
@@ -336,7 +336,7 @@ pub mod retired {
             }
         }
     }
-    pub unsafe extern "C" fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
+    pub(crate) fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
         // SAFETY: `al` and `fname` obey the `alist_add` main-thread contract.
         unsafe {
             let h = state_host();
@@ -358,7 +358,7 @@ pub mod retired {
             set_locked(win, false, h);
         }
     }
-    pub unsafe extern "C" fn alist_set(
+    pub(crate) fn alist_set(
         al: *mut ArgList,
         count: i32,
         files: *mut *mut u8,
@@ -396,7 +396,7 @@ pub mod retired {
             }
         }
     }
-    pub unsafe extern "C" fn alist_name(aep: *const Entry) -> *mut u8 {
+    pub unsafe fn alist_name(aep: *const Entry) -> *mut u8 {
         // SAFETY: `aep` is a valid `Entry` pointer on the editor main thread.
         unsafe {
             let buf = reovim_buflist_findnr((*aep).number);
@@ -410,7 +410,7 @@ pub mod retired {
             (*aep).name
         }
     }
-    pub unsafe extern "C" fn get_arglist_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    pub fn get_arglist_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
         // SAFETY: Editor main thread has a valid current window and argument list.
         unsafe {
             let list = &*current_list(state_host());
@@ -431,8 +431,8 @@ pub mod retired {
     pub extern "C-unwind" fn set_arglist(str_: *mut u8) {
         edit::reovim_arglist_replace(str_, state_host());
     }
-    pub use index::reovim_arglist_check_index_default as check_arg_idx;
-    pub use index::reovim_arglist_editing_index_default as editing_arg_idx;
+    pub(crate) use index::reovim_arglist_check_index_default as check_arg_idx;
+    pub(crate) use index::reovim_arglist_editing_index_default as editing_arg_idx;
     #[unsafe(export_name = "ex_argdedupe")]
     pub extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
         index::reovim_arglist_dedupe(state_host());
