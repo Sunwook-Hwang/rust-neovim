@@ -54,7 +54,6 @@ pub(super) type LuaFn = unsafe extern "C-unwind" fn(*mut State) -> i32;
 type SafeLuaFn = fn(LuvStack) -> i32;
 type CfPcall = unsafe extern "C-unwind" fn(*mut State, i32, i32, i32) -> i32;
 type CfCpcall = unsafe extern "C-unwind" fn(*mut State, LuaFn, *mut c_void, i32) -> i32;
-pub(super) type Method = (&'static CStr, LuaFn);
 type SafeMethod = (&'static CStr, SafeLuaFn);
 use stack::LuvStack;
 pub(super) type RawHandle = *mut c_void;
@@ -204,21 +203,6 @@ fn register_safe_functions_stack(s: LuvStack, functions: &[SafeMethod]) {
         lua.push_lightuserdata(function as *mut c_void);
         lua.push_cclosure(safe_lua_trampoline, 1);
         lua.set_field(-2, name);
-    }
-}
-
-/// Register new closures in the table at the top of the Lua stack.
-///
-/// # Safety
-/// `l` is live and has a table on top. The functions obey the Lua C ABI.
-#[inline(never)]
-pub(super) unsafe fn register_functions(l: *mut State, functions: &[Method]) {
-    for &(name, function) in functions {
-        // SAFETY: The closure is pushed above the caller's table and popped by lua_setfield.
-        unsafe {
-            lua::lua_pushcclosure(l, function, 0);
-            lua::lua_setfield(l, -2, name.as_ptr().cast());
-        }
     }
 }
 

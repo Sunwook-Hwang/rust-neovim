@@ -103,10 +103,10 @@ pub(super) fn register(s: LuvStack) {
     s.register_safe_functions(loop_api::FUNCTIONS);
     work::register(s);
     for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
-        super::handle::register_metatable_with_safe(s, kind, &[], methods);
+        super::handle::register_metatable(s, kind, methods);
         s.register_safe_functions(functions);
     }
-    super::stream::register_metatable_with_safe(s, super::HandleKind::Tcp, &[], tcp::METHODS);
+    super::stream::register_metatable(s, super::HandleKind::Tcp, tcp::METHODS);
     s.register_safe_functions(tcp::FUNCTIONS);
     s.register_safe_functions(dns::FUNCTIONS);
     thread::register(s);

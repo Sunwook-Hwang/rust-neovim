@@ -2,7 +2,7 @@
 
 use super::{
     HandleKind, LuvStack, REGISTRY, State, context, fs, fs_event, fs_poll, handle, hooks, lua,
-    pipe, process, register_functions, req, set_loop, signal, stream, tty,
+    pipe, process, req, set_loop, signal, stream, tty,
 };
 use crate::runtime_rs::uv::{error::UvError, luv_handle, luv_loop};
 use core::{ffi::c_void, ptr};
@@ -65,8 +65,8 @@ pub(super) fn open_common_stack(s: LuvStack) -> i32 {
         s.create_table(0, 0);
         s.set_field(REGISTRY, class);
     }
-    handle::register_metatable_with_safe(s, HandleKind::Handle, &[], &[]);
-    handle::register_metatable_with_safe(s, HandleKind::Stream, &[], &[]);
+    handle::register_metatable(s, HandleKind::Handle, &[]);
+    handle::register_metatable(s, HandleKind::Stream, &[]);
     s.register_safe_functions(handle::METHODS);
     s.register_safe_functions(handle::MODULE_FUNCTIONS);
     s.register_safe_functions(stream::METHODS);
@@ -78,21 +78,18 @@ pub(super) fn open_common_stack(s: LuvStack) -> i32 {
         (HandleKind::Process, process::FUNCTIONS, process::METHODS),
     ] {
         s.register_safe_functions(funcs);
-        handle::register_metatable_with_safe(s, kind, &[], methods);
+        handle::register_metatable(s, kind, methods);
     }
     req::register_metatables(s, fs::scandir_gc);
     s.register_safe_functions(&[(c"cancel", req::cancel), (c"req_get_type", req::get_type)]);
-    // SAFETY: `s` has the luv module table at the top of the stack.
-    unsafe {
-        fs::register_dir_metatable(l);
-        register_functions(l, fs::FUNCTIONS);
-    }
+    fs::register_dir_metatable(s);
+    s.register_safe_functions(fs::FUNCTIONS);
     for (kind, funcs, methods) in [
         (HandleKind::Pipe, pipe::FUNCTIONS, pipe::METHODS),
         (HandleKind::Tty, tty::FUNCTIONS, tty::METHODS),
     ] {
         s.register_safe_functions(funcs);
-        stream::register_metatable_with_safe(s, kind, &[], methods);
+        stream::register_metatable(s, kind, methods);
     }
     super::f1::register(s);
     1

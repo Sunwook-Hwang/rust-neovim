@@ -26,10 +26,10 @@ fn sparse_stdio_environment_exit_and_spawn_failure() {
             s.create_table(0, 2);
             s.set_field(REGISTRY, key);
         }
-        stream::register_metatable_with_safe(s, HandleKind::Pipe, &[], &[]);
+        stream::register_metatable(s, HandleKind::Pipe, &[]);
         s.create_table(0, 5);
         s.register_safe_functions(FUNCTIONS);
-        handle::register_metatable_with_safe(s, KIND, &[], METHODS);
+        handle::register_metatable(s, KIND, METHODS);
         s.set_field(-10002, c"uv");
         let pipe = handle::alloc(l, HandleKind::Pipe);
         assert_eq!(legacy::init_pipe(loop_, pipe, 0), 0);

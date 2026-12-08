@@ -5,7 +5,7 @@
 
 use core::ffi::CStr;
 
-use super::{Method, REGISTRY, SafeMethod};
+use super::{REGISTRY, SafeMethod};
 use crate::ffi::luajit as lua;
 use crate::lua::converter::State;
 use crate::lua::stack::LuaStack;
@@ -284,12 +284,6 @@ impl LuvStack {
     #[inline]
     pub(super) fn new_metatable(self, name: &CStr) {
         super::new_metatable_stack(self, name);
-    }
-
-    #[inline]
-    pub(super) fn register_functions(self, methods: &[Method]) {
-        // SAFETY: `self.raw()` is a live `lua_State*` with a table at stack top.
-        unsafe { super::register_functions(self.raw(), methods) };
     }
 
     #[inline]

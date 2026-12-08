@@ -1,8 +1,7 @@
 //! Lua userdata and callback references for libuv handles.
 
 use super::{
-    CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, Method, NOREF, REFNIL, RawHandle,
-    SafeMethod,
+    CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, REFNIL, RawHandle, SafeMethod,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
 use crate::lua::converter::State;
@@ -428,12 +427,7 @@ pub(super) const METHODS: &[SafeMethod] = &[
 ];
 pub(super) const MODULE_FUNCTIONS: &[SafeMethod] = &[(c"handle_get_type", get_type)];
 
-pub(super) fn register_metatable_with_safe(
-    s: LuvStack,
-    kind: HandleKind,
-    methods: &[Method],
-    safe_methods: &[SafeMethod],
-) {
+pub(super) fn register_metatable(s: LuvStack, kind: HandleKind, methods: &[SafeMethod]) {
     s.get_registry_field(c"uv_handle");
     if kind.is_abstract() {
         // luv replaces these abstract metatables' registry names with membership tables.
@@ -443,12 +437,8 @@ pub(super) fn register_metatable_with_safe(
         s.new_metatable(kind.metatable());
     }
     s.register_safe_functions(&[(c"__tostring", tostring), (c"__gc", gc)]);
-    s.create_table(
-        0,
-        (methods.len() + safe_methods.len() + METHODS.len() + 1) as i32,
-    );
-    s.register_functions(methods);
-    s.register_safe_functions(safe_methods);
+    s.create_table(0, (methods.len() + METHODS.len() + 1) as i32);
+    s.register_safe_functions(methods);
     s.register_safe_functions(METHODS);
     s.register_safe_functions(&[(c"get_type", get_type)]);
     s.set_field(-2, c"__index");

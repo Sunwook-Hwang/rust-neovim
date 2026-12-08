@@ -1,8 +1,8 @@
 //! Methods shared by Lua pipe, TCP, and TTY userdata.
 
 use super::{
-    CallbackSlot, HandleKind, LuvStack, Method, NOREF, REGISTRY, RawHandle, RawReq, ReqKind,
-    SafeMethod, context, handle, req,
+    CallbackSlot, HandleKind, LuvStack, NOREF, REGISTRY, RawHandle, RawReq, ReqKind, SafeMethod,
+    context, handle, req,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
 use crate::lua::converter::State;
@@ -356,13 +356,8 @@ pub(super) const MODULE_FUNCTIONS: &[SafeMethod] = &[
     (c"stream_get_write_queue_size", queue_size),
 ];
 
-pub(super) fn register_metatable_with_safe(
-    s: LuvStack,
-    kind: HandleKind,
-    methods: &[Method],
-    safe_methods: &[SafeMethod],
-) {
-    handle::register_metatable_with_safe(s, kind, methods, safe_methods);
+pub(super) fn register_metatable(s: LuvStack, kind: HandleKind, methods: &[SafeMethod]) {
+    handle::register_metatable(s, kind, methods);
     s.get_registry_field(c"uv_stream");
     s.get_registry_field(kind.metatable());
     s.get_field(-1, c"__index");

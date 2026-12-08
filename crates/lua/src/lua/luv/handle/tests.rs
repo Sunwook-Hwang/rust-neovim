@@ -44,9 +44,9 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
 
         s.create_table(0, 3);
         s.set_field(REGISTRY, c"uv_handle");
-        register_metatable_with_safe(s, HandleKind::Handle, &[], &[]);
-        register_metatable_with_safe(s, HandleKind::Stream, &[], &[]);
-        register_metatable_with_safe(s, HandleKind::Timer, &[], &[]);
+        register_metatable(s, HandleKind::Handle, &[]);
+        register_metatable(s, HandleKind::Stream, &[]);
+        register_metatable(s, HandleKind::Timer, &[]);
         s.create_table(0, 10);
         s.register_safe_functions(METHODS);
         s.register_safe_functions(MODULE_FUNCTIONS);

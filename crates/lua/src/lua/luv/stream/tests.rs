@@ -30,7 +30,7 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
             s.set_field(REGISTRY, key);
         }
         req::register_metatables(s, unused_scandir_gc);
-        register_metatable_with_safe(s, HandleKind::Pipe, &[], &[]);
+        register_metatable(s, HandleKind::Pipe, &[]);
         s.create_table(0, 14);
         s.register_safe_functions(METHODS);
         s.register_safe_functions(MODULE_FUNCTIONS);
