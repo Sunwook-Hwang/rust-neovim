@@ -9,7 +9,7 @@
     dead_code
 )]
 
-use super::{EXT_COUNT, RemoteUi, reovim_ui_log};
+use super::{EXT_COUNT, RemoteUi, reovim_ui_log_cstr};
 pub use super::{
     reovim_do_autocmd_uienter_all as do_autocmd_uienter_all, reovim_ui_active as ui_active,
     reovim_ui_add_cb as ui_add_cb, reovim_ui_busy_start as ui_busy_start,
@@ -81,7 +81,7 @@ pub(crate) fn ui_count_ptr() -> *mut usize {
 }
 
 // Static C callbacks of retired `ui.c`.
-pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
+pub(super) fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::Uncomposed,
         RemoteUiScalarEvent::GridCursorGoto {
@@ -342,16 +342,11 @@ fn dispatch_scalar_ui_event<const N: usize>(
     args: [UiEventScalar; N],
 ) {
     let mut items = args.map(UiEventScalar::to_api_object);
-    // SAFETY: `UiEventScalar` encodes only scalar `ApiObject` values (Bool, Int, Window)
-    // with no borrowed raw pointers, and `name` is a valid static NUL-terminated C string.
-    unsafe { dispatch_ui_event(slot, name, &mut items) }
+    dispatch_ui_event(slot, name, &mut items);
 }
 
 /// Dispatches a non-reentrant UI event with `items` to `ui_call_event`.
-///
-/// # Safety
-/// Every `ApiObject` in `items` must satisfy `reovim_ui_call_event`'s validity requirements.
-unsafe fn dispatch_ui_event(slot: UiEventSlot, name: &core::ffi::CStr, items: &mut [ApiObject]) {
+fn dispatch_ui_event(slot: UiEventSlot, name: &core::ffi::CStr, items: &mut [ApiObject]) {
     let Some(_guard) = UiEventReentryGuard::try_enter(slot) else {
         return;
     };
@@ -600,179 +595,171 @@ fn broadcast_remote_ui_scalar(target: UiBroadcastTarget, event: RemoteUiScalarEv
             }
             i += 1;
         }
-        if any_call {
-            reovim_ui_log(event.name().as_ptr().cast());
-        }
+    }
+    if any_call {
+        reovim_ui_log_cstr(event.name());
     }
 }
 
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
-pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
         }
-        if any_call {
-            reovim_ui_log(c"mode_info_set".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"mode_info_set");
     }
 }
 
-pub unsafe extern "C" fn ui_call_update_menu() {
+pub fn ui_call_update_menu() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::UpdateMenu);
 }
 
-pub unsafe extern "C" fn ui_call_busy_start() {
+pub fn ui_call_busy_start() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::BusyStart);
 }
 
-pub unsafe extern "C" fn ui_call_busy_stop() {
+pub fn ui_call_busy_stop() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::BusyStop);
 }
 
-pub unsafe extern "C" fn ui_call_mouse_on() {
+pub fn ui_call_mouse_on() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::MouseOn);
 }
 
-pub unsafe extern "C" fn ui_call_mouse_off() {
+pub fn ui_call_mouse_off() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::MouseOff);
 }
 
-pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_mode_change(ui.cast(), mode, mode_idx);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_mode_change(ui.cast(), mode, mode_idx);
         }
-        if any_call {
-            reovim_ui_log(c"mode_change".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"mode_change");
     }
 }
 
-pub unsafe extern "C" fn ui_call_bell() {
+pub fn ui_call_bell() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Bell);
 }
 
-pub unsafe extern "C" fn ui_call_visual_bell() {
+pub fn ui_call_visual_bell() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::VisualBell);
 }
 
-pub unsafe extern "C" fn ui_call_flush() {
+pub fn ui_call_flush() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Flush);
 }
 
-pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
+pub fn ui_call_restart(listen_addr: ApiString) {
     let mut items = [api_str(listen_addr)];
-    // SAFETY: Caller upholds the `ui_call_restart` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::Restart, c"restart", &mut items) }
+    dispatch_ui_event(UiEventSlot::Restart, c"restart", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_suspend() {
+pub fn ui_call_suspend() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Suspend);
 }
 
-pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_set_title(ui.cast(), title);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_set_title(title: ApiString) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_set_title(ui.cast(), title);
         }
-        if any_call {
-            reovim_ui_log(c"set_title".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"set_title");
     }
 }
 
-pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_set_icon(ui.cast(), icon);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_set_icon(icon: ApiString) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_set_icon(ui.cast(), icon);
         }
-        if any_call {
-            reovim_ui_log(c"set_icon".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"set_icon");
     }
 }
 
-pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_screenshot(ui.cast(), path);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_screenshot(path: ApiString) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_screenshot(ui.cast(), path);
         }
-        if any_call {
-            reovim_ui_log(c"screenshot".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"screenshot");
     }
 }
 
-pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_option_set(ui.cast(), name, value);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_option_set(name: ApiString, value: ApiObject) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_option_set(ui.cast(), name, value);
         }
-        if any_call {
-            reovim_ui_log(c"option_set".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"option_set");
     }
 }
 
-pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_chdir(ui.cast(), path);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_chdir(path: ApiString) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_chdir(ui.cast(), path);
         }
-        if any_call {
-            reovim_ui_log(c"chdir".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"chdir");
     }
 }
 
-pub unsafe extern "C" fn ui_call_stop() {
+pub fn ui_call_stop() {
     broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Stop);
 }
 
-pub unsafe extern "C" fn ui_call_default_colors_set(
+pub fn ui_call_default_colors_set(
     rgb_fg: i64,
     rgb_bg: i64,
     rgb_sp: i64,
@@ -804,46 +791,39 @@ pub(crate) fn any_ui_has_hlstate() -> bool {
     false
 }
 
-pub unsafe extern "C" fn ui_call_hl_attr_define(
-    id: i64,
-    rgb_attrs: HlAttrs,
-    cterm_attrs: HlAttrs,
-    info: ApiArray,
-) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_hl_attr_define(id: i64, rgb_attrs: HlAttrs, cterm_attrs: HlAttrs, info: ApiArray) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
         }
-        if any_call {
-            reovim_ui_log(c"hl_attr_define".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"hl_attr_define");
     }
 }
 
-pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_hl_group_set(ui.cast(), name, id);
-                any_call = true;
-            }
-            i += 1;
+pub fn ui_call_hl_group_set(name: ApiString, id: i64) {
+    let mut any_call = false;
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: `attached_ui_at(i)` yields a live attached `RemoteUi` on the main thread.
+        unsafe {
+            remote_ui_hl_group_set(ui.cast(), name, id);
         }
-        if any_call {
-            reovim_ui_log(c"hl_group_set".as_ptr().cast());
-        }
+        any_call = true;
+        i += 1;
+    }
+    if any_call {
+        reovim_ui_log_cstr(c"hl_group_set");
     }
 }
 
-pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64) {
+pub fn ui_call_grid_resize(grid: i64, width: i64, height: i64) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::Uncomposed,
         RemoteUiScalarEvent::GridResize {
@@ -854,7 +834,7 @@ pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64)
     );
 }
 
-pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, height: i64) {
+pub fn ui_composed_call_grid_resize(grid: i64, width: i64, height: i64) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::Composed,
         RemoteUiScalarEvent::GridResize {
@@ -865,28 +845,28 @@ pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, hei
     );
 }
 
-pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
+pub fn ui_call_grid_clear(grid: i64) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::All,
         RemoteUiScalarEvent::GridClear { grid },
     );
 }
 
-pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
+pub fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::Uncomposed,
         RemoteUiScalarEvent::GridCursorGoto { grid, row, col },
     );
 }
 
-pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
+pub fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::Composed,
         RemoteUiScalarEvent::GridCursorGoto { grid, row, col },
     );
 }
 
-pub unsafe extern "C" fn ui_call_grid_scroll(
+pub fn ui_call_grid_scroll(
     grid: i64,
     top: i64,
     bot: i64,
@@ -909,7 +889,7 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
     );
 }
 
-pub unsafe extern "C" fn ui_composed_call_grid_scroll(
+pub fn ui_composed_call_grid_scroll(
     grid: i64,
     top: i64,
     bot: i64,
@@ -932,7 +912,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
     );
 }
 
-pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
+pub fn ui_call_grid_destroy(grid: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::GridDestroy,
         c"grid_destroy",
@@ -976,7 +956,7 @@ pub unsafe extern "C" fn ui_call_raw_line(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"raw_line".as_ptr().cast());
+            reovim_ui_log_cstr(c"raw_line");
         }
     }
 }
@@ -1014,19 +994,12 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"raw_line".as_ptr().cast());
+            reovim_ui_log_cstr(c"raw_line");
         }
     }
 }
 
-pub unsafe extern "C" fn ui_call_win_pos(
-    grid: i64,
-    win: i32,
-    startrow: i64,
-    startcol: i64,
-    width: i64,
-    height: i64,
-) {
+pub fn ui_call_win_pos(grid: i64, win: i32, startrow: i64, startcol: i64, width: i64, height: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::WinPos,
         c"win_pos",
@@ -1041,37 +1014,39 @@ pub unsafe extern "C" fn ui_call_win_pos(
     );
 }
 
-pub unsafe extern "C" fn ui_call_win_float_pos(
-    grid: i64,
-    win: i32,
-    anchor: ApiString,
-    anchor_grid: i64,
-    anchor_row: f64,
-    anchor_col: f64,
-    mouse_enabled: bool,
-    zindex: i64,
-    compindex: i64,
-    screen_row: i64,
-    screen_col: i64,
-) {
-    let mut items = [
-        api_int(grid),
-        api_win(win),
-        api_str(anchor),
-        api_int(anchor_grid),
-        api_float(anchor_row),
-        api_float(anchor_col),
-        api_bool(mouse_enabled),
-        api_int(zindex),
-        api_int(compindex),
-        api_int(screen_row),
-        api_int(screen_col),
-    ];
-    // SAFETY: Caller upholds the `ui_call_win_float_pos` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::WinFloatPos, c"win_float_pos", &mut items) }
+/// Typed parameters for the `win_float_pos` UI event.
+pub struct WinFloatPosArgs {
+    pub grid: i64,
+    pub win: i32,
+    pub anchor: ApiString,
+    pub anchor_grid: i64,
+    pub anchor_row: f64,
+    pub anchor_col: f64,
+    pub mouse_enabled: bool,
+    pub zindex: i64,
+    pub compindex: i64,
+    pub screen_row: i64,
+    pub screen_col: i64,
 }
 
-pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
+pub fn ui_call_win_float_pos(args: WinFloatPosArgs) {
+    let mut items = [
+        api_int(args.grid),
+        api_win(args.win),
+        api_str(args.anchor),
+        api_int(args.anchor_grid),
+        api_float(args.anchor_row),
+        api_float(args.anchor_col),
+        api_bool(args.mouse_enabled),
+        api_int(args.zindex),
+        api_int(args.compindex),
+        api_int(args.screen_row),
+        api_int(args.screen_col),
+    ];
+    dispatch_ui_event(UiEventSlot::WinFloatPos, c"win_float_pos", &mut items);
+}
+
+pub fn ui_call_win_external_pos(grid: i64, win: i32) {
     dispatch_scalar_ui_event(
         UiEventSlot::WinExternalPos,
         c"win_external_pos",
@@ -1079,7 +1054,7 @@ pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
+pub fn ui_call_win_hide(grid: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::WinHide,
         c"win_hide",
@@ -1087,7 +1062,7 @@ pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
+pub fn ui_call_win_close(grid: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::WinClose,
         c"win_close",
@@ -1095,7 +1070,7 @@ pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_msg_set_pos(
+pub fn ui_call_msg_set_pos(
     grid: i64,
     row: i64,
     scrolled: bool,
@@ -1103,6 +1078,7 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
     zindex: i64,
     compindex: i64,
 ) {
+    // SAFETY: Main-thread UI dispatch; `attached_ui_at` yields live `RemoteUi` pointers.
     unsafe {
         ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
         let mut any_call = false;
@@ -1115,37 +1091,40 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
             i += 1;
         }
         if any_call {
-            reovim_ui_log(c"msg_set_pos".as_ptr().cast());
+            reovim_ui_log_cstr(c"msg_set_pos");
         }
     }
 }
 
-pub unsafe extern "C" fn ui_call_win_viewport(
-    grid: i64,
-    win: i32,
-    topline: i64,
-    botline: i64,
-    curline: i64,
-    curcol: i64,
-    line_count: i64,
-    scroll_delta: i64,
-) {
+/// Typed parameters for the `win_viewport` UI event.
+pub struct WinViewportArgs {
+    pub grid: i64,
+    pub win: i32,
+    pub topline: i64,
+    pub botline: i64,
+    pub curline: i64,
+    pub curcol: i64,
+    pub line_count: i64,
+    pub scroll_delta: i64,
+}
+
+pub fn ui_call_win_viewport(args: WinViewportArgs) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::All,
         RemoteUiScalarEvent::WinViewport {
-            grid,
-            win,
-            topline,
-            botline,
-            curline,
-            curcol,
-            line_count,
-            scroll_delta,
+            grid: args.grid,
+            win: args.win,
+            topline: args.topline,
+            botline: args.botline,
+            curline: args.curline,
+            curcol: args.curcol,
+            line_count: args.line_count,
+            scroll_delta: args.scroll_delta,
         },
     );
 }
 
-pub unsafe extern "C" fn ui_call_win_viewport_margins(
+pub fn ui_call_win_viewport_margins(
     grid: i64,
     win: i32,
     top: i64,
@@ -1166,14 +1145,7 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
     );
 }
 
-pub unsafe extern "C" fn ui_call_win_extmark(
-    grid: i64,
-    win: i32,
-    ns_id: i64,
-    mark_id: i64,
-    row: i64,
-    col: i64,
-) {
+pub fn ui_call_win_extmark(grid: i64, win: i32, ns_id: i64, mark_id: i64, row: i64, col: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::WinExtmark,
         c"win_extmark",
@@ -1188,13 +1160,7 @@ pub unsafe extern "C" fn ui_call_win_extmark(
     );
 }
 
-pub unsafe extern "C" fn ui_call_popupmenu_show(
-    items: ApiArray,
-    selected: i64,
-    row: i64,
-    col: i64,
-    grid: i64,
-) {
+pub fn ui_call_popupmenu_show(items: ApiArray, selected: i64, row: i64, col: i64, grid: i64) {
     let mut items = [
         api_array(items),
         api_int(selected),
@@ -1202,15 +1168,14 @@ pub unsafe extern "C" fn ui_call_popupmenu_show(
         api_int(col),
         api_int(grid),
     ];
-    // SAFETY: Caller upholds the `ui_call_popupmenu_show` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::PopupmenuShow, c"popupmenu_show", &mut items) }
+    dispatch_ui_event(UiEventSlot::PopupmenuShow, c"popupmenu_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_popupmenu_hide() {
+pub fn ui_call_popupmenu_hide() {
     dispatch_scalar_ui_event(UiEventSlot::PopupmenuHide, c"popupmenu_hide", []);
 }
 
-pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
+pub fn ui_call_popupmenu_select(selected: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::PopupmenuSelect,
         c"popupmenu_select",
@@ -1218,7 +1183,7 @@ pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_tabline_update(
+pub fn ui_call_tabline_update(
     current: i32,
     tabs: ApiArray,
     current_buffer: i32,
@@ -1230,11 +1195,10 @@ pub unsafe extern "C" fn ui_call_tabline_update(
         api_buf(current_buffer),
         api_array(buffers),
     ];
-    // SAFETY: Caller upholds the `ui_call_tabline_update` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::TablineUpdate, c"tabline_update", &mut items) }
+    dispatch_ui_event(UiEventSlot::TablineUpdate, c"tabline_update", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_show(
+pub fn ui_call_cmdline_show(
     content: ApiArray,
     pos: i64,
     firstc: ApiString,
@@ -1252,11 +1216,10 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
         api_int(level),
         api_int(hl_id),
     ];
-    // SAFETY: Caller upholds the `ui_call_cmdline_show` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::CmdlineShow, c"cmdline_show", &mut items) }
+    dispatch_ui_event(UiEventSlot::CmdlineShow, c"cmdline_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
+pub fn ui_call_cmdline_pos(pos: i64, level: i64) {
     dispatch_scalar_ui_event(
         UiEventSlot::CmdlinePos,
         c"cmdline_pos",
@@ -1264,19 +1227,16 @@ pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
+pub fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
     let mut items = [api_str(c), api_bool(shift), api_int(level)];
-    // SAFETY: Caller upholds the `ui_call_cmdline_special_char` C-ABI contract for `ui_call_event`.
-    unsafe {
-        dispatch_ui_event(
-            UiEventSlot::CmdlineSpecialChar,
-            c"cmdline_special_char",
-            &mut items,
-        )
-    }
+    dispatch_ui_event(
+        UiEventSlot::CmdlineSpecialChar,
+        c"cmdline_special_char",
+        &mut items,
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
+pub fn ui_call_cmdline_hide(level: i64, abort: bool) {
     dispatch_scalar_ui_event(
         UiEventSlot::CmdlineHide,
         c"cmdline_hide",
@@ -1284,35 +1244,29 @@ pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
     );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_block_show(lines: ApiArray) {
+pub fn ui_call_cmdline_block_show(lines: ApiArray) {
     let mut items = [api_array(lines)];
-    // SAFETY: Caller upholds the `ui_call_cmdline_block_show` C-ABI contract for `ui_call_event`.
-    unsafe {
-        dispatch_ui_event(
-            UiEventSlot::CmdlineBlockShow,
-            c"cmdline_block_show",
-            &mut items,
-        )
-    }
+    dispatch_ui_event(
+        UiEventSlot::CmdlineBlockShow,
+        c"cmdline_block_show",
+        &mut items,
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_block_append(lines: ApiArray) {
+pub fn ui_call_cmdline_block_append(lines: ApiArray) {
     let mut items = [api_array(lines)];
-    // SAFETY: Caller upholds the `ui_call_cmdline_block_append` C-ABI contract for `ui_call_event`.
-    unsafe {
-        dispatch_ui_event(
-            UiEventSlot::CmdlineBlockAppend,
-            c"cmdline_block_append",
-            &mut items,
-        )
-    }
+    dispatch_ui_event(
+        UiEventSlot::CmdlineBlockAppend,
+        c"cmdline_block_append",
+        &mut items,
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
+pub fn ui_call_cmdline_block_hide() {
     dispatch_scalar_ui_event(UiEventSlot::CmdlineBlockHide, c"cmdline_block_hide", []);
 }
 
-pub unsafe extern "C" fn ui_call_msg_show(
+pub fn ui_call_msg_show(
     kind: ApiString,
     content: ApiArray,
     replace_last: bool,
@@ -1330,39 +1284,34 @@ pub unsafe extern "C" fn ui_call_msg_show(
         id,
         api_str(trigger),
     ];
-    // SAFETY: Caller upholds the `ui_call_msg_show` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::MsgShow, c"msg_show", &mut items) }
+    dispatch_ui_event(UiEventSlot::MsgShow, c"msg_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_msg_clear() {
+pub fn ui_call_msg_clear() {
     dispatch_scalar_ui_event(UiEventSlot::MsgClear, c"msg_clear", []);
 }
 
-pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
+pub fn ui_call_msg_showcmd(content: ApiArray) {
     let mut items = [api_array(content)];
-    // SAFETY: Caller upholds the `ui_call_msg_showcmd` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::MsgShowcmd, c"msg_showcmd", &mut items) }
+    dispatch_ui_event(UiEventSlot::MsgShowcmd, c"msg_showcmd", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_msg_showmode(content: ApiArray) {
+pub fn ui_call_msg_showmode(content: ApiArray) {
     let mut items = [api_array(content)];
-    // SAFETY: Caller upholds the `ui_call_msg_showmode` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::MsgShowmode, c"msg_showmode", &mut items) }
+    dispatch_ui_event(UiEventSlot::MsgShowmode, c"msg_showmode", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_msg_ruler(content: ApiArray) {
+pub fn ui_call_msg_ruler(content: ApiArray) {
     let mut items = [api_array(content)];
-    // SAFETY: Caller upholds the `ui_call_msg_ruler` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::MsgRuler, c"msg_ruler", &mut items) }
+    dispatch_ui_event(UiEventSlot::MsgRuler, c"msg_ruler", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
+pub fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
     let mut items = [api_array(entries), api_bool(prev_cmd)];
-    // SAFETY: Caller upholds the `ui_call_msg_history_show` C-ABI contract for `ui_call_event`.
-    unsafe { dispatch_ui_event(UiEventSlot::MsgHistoryShow, c"msg_history_show", &mut items) }
+    dispatch_ui_event(UiEventSlot::MsgHistoryShow, c"msg_history_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
+pub fn ui_call_error_exit(status: i64) {
     broadcast_remote_ui_scalar(
         UiBroadcastTarget::All,
         RemoteUiScalarEvent::ErrorExit { status },

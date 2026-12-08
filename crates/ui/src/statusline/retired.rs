@@ -230,14 +230,13 @@ pub(crate) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i3
     }
 }
 /// `ui_call_tabline_update((Tabpage)tab, tabs, (Buffer)buffer, buffers);`
-pub(super) unsafe extern "C" fn reovim_status_tabline_event(
+pub(super) fn reovim_status_tabline_event(
     tab: i64,
     tabs: ApiArray,
     buffer: i64,
     buffers: ApiArray,
 ) {
-    // SAFETY: Caller passes valid tabpage/buffer handles and API arrays.
-    unsafe { crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers) }
+    crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers);
 }
 /// `local ? _(msg_loclist) : _(msg_qflist)`
 pub(super) unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {

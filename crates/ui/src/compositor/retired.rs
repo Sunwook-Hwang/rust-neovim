@@ -87,11 +87,25 @@ pub(super) extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
 }
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    (safe $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the retired `ui_compositor.c` C ABI contract.
+            unsafe { $body }
+        }
+    };
+}
 entry!("ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init());
 // `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
 entry!("ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem());
@@ -125,7 +139,7 @@ entry!("ui_comp_msg_set_pos",entry_ui_comp_msg_set_pos,(grid:i64,row:i64,scrolle
     reovim_ui_comp_msg_set_pos(grid,row,scrolled,sep_char,zindex,compindex));
 entry!("ui_comp_grid_scroll",entry_ui_comp_grid_scroll,(grid:i64,top:i64,bot:i64,left:i64,right:i64,rows:i64,cols:i64)->(),
     reovim_ui_comp_grid_scroll(grid,top,bot,left,right,rows,cols));
-entry!("ui_comp_grid_resize",entry_ui_comp_grid_resize,(grid:i64,width:i64,height:i64)->(),
+entry!(safe "ui_comp_grid_resize",entry_ui_comp_grid_resize,(grid:i64,width:i64,height:i64)->(),
     reovim_ui_comp_grid_resize(grid,width,height));
 
 #[cfg(test)]

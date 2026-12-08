@@ -13,9 +13,23 @@ type B = bool;
 type I = i64;
 type N = i32;
 macro_rules! e {
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller obeys target L6 ui/ui_client ABI contract; static host is a singleton.
             unsafe { $body }
@@ -23,97 +37,97 @@ macro_rules! e {
     };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
             // SAFETY: Caller obeys target L6 ui/ui_client ABI contract; static host is a singleton.
             unsafe { $body }
         }
     };
 }
-e!(reovim_upcall_l6u_init, (), u::init());
+e!(safe reovim_upcall_l6u_init, (), u::init());
 e!(
-    reovim_upcall_l6u_do_autocmd_uienter_all,
+    safe reovim_upcall_l6u_do_autocmd_uienter_all,
     (),
     u::do_autocmd_uienter_all()
 );
-e!(reovim_upcall_l6u_flush, (), u::flush());
-e!(reovim_upcall_l6u_has, (ext: N) -> B, ur::ui_has(ext));
-e!(reovim_upcall_l6u_ext, () -> *mut B, ur::ui_ext_ptr());
-e!(reovim_upcall_l6u_count, () -> *mut usize, ur::ui_count_ptr());
-e!(reovim_upcall_l6u_cursor_shape, (), u::ui_cursor_shape());
+e!(safe reovim_upcall_l6u_flush, (), u::flush());
+e!(safe reovim_upcall_l6u_has, (ext: N) -> B, ur::ui_has(ext));
+e!(safe reovim_upcall_l6u_ext, () -> *mut B, ur::ui_ext_ptr());
+e!(safe reovim_upcall_l6u_count, () -> *mut usize, ur::ui_count_ptr());
+e!(safe reovim_upcall_l6u_cursor_shape, (), u::ui_cursor_shape());
 e!(
-    reovim_upcall_l6u_cursor_shape_no_check_conceal,
+    safe reovim_upcall_l6u_cursor_shape_no_check_conceal,
     (),
     u::reovim_ui_cursor_shape_no_check_conceal()
 );
-e!(reovim_upcall_l6u_cursor_goto, (row: N, col: N), ur::ui_cursor_goto(row, col));
-e!(reovim_upcall_l6u_grid_cursor_goto, (grid: N, row: N, col: N), u::reovim_ui_grid_cursor_goto(grid, row, col));
-e!(reovim_upcall_l6u_check_cursor_grid, (grid: N), u::reovim_ui_check_cursor_grid(grid));
-e!(reovim_upcall_l6u_current_row, () -> N, ur::ui_current_row());
-e!(reovim_upcall_l6u_current_col, () -> N, ur::ui_current_col());
-e!(reovim_upcall_l6u_busy_start, (), u::ui_busy_start());
-e!(reovim_upcall_l6u_busy_stop, (), u::ui_busy_stop());
+e!(safe reovim_upcall_l6u_cursor_goto, (row: N, col: N), ur::ui_cursor_goto(row, col));
+e!(safe reovim_upcall_l6u_grid_cursor_goto, (grid: N, row: N, col: N), u::reovim_ui_grid_cursor_goto(grid, row, col));
+e!(safe reovim_upcall_l6u_check_cursor_grid, (grid: N), u::reovim_ui_check_cursor_grid(grid));
+e!(safe reovim_upcall_l6u_current_row, () -> N, ur::ui_current_row());
+e!(safe reovim_upcall_l6u_current_col, () -> N, ur::ui_current_col());
+e!(safe reovim_upcall_l6u_busy_start, (), u::ui_busy_start());
+e!(safe reovim_upcall_l6u_busy_stop, (), u::ui_busy_stop());
 e!(
-    reovim_upcall_l6u_mode_info_set,
+    safe reovim_upcall_l6u_mode_info_set,
     (),
     u::reovim_ui_mode_info_set()
 );
 e!(
-    reovim_upcall_l6u_check_mouse,
+    safe reovim_upcall_l6u_check_mouse,
     (),
     u::reovim_ui_check_mouse()
 );
-e!(reovim_upcall_l6u_mouse_has, (mode: N) -> B, u::reovim_ui_mouse_has(mode));
+e!(safe reovim_upcall_l6u_mouse_has, (mode: N) -> B, u::reovim_ui_mouse_has(mode));
 e!(
-    reovim_upcall_l6u_default_colors_set,
+    safe reovim_upcall_l6u_default_colors_set,
     (),
     u::reovim_ui_default_colors_set()
 );
-e!(reovim_upcall_l6u_refresh, (), u::reovim_ui_refresh());
-e!(reovim_upcall_l6u_rgb_attached, () -> B, ur::ui_rgb_attached());
-e!(reovim_upcall_l6u_gui_attached, () -> B, ur::ui_gui_attached());
-e!(reovim_upcall_l6u_active, () -> usize, ur::ui_active());
-e!(reovim_upcall_l6u_vim_beep, (val: u32), ur::vim_beep(val));
-e!(reovim_upcall_l6u_any_ui_has_hlstate, () -> B, ur::any_ui_has_hlstate());
+e!(safe reovim_upcall_l6u_refresh, (), u::reovim_ui_refresh());
+e!(safe reovim_upcall_l6u_rgb_attached, () -> B, ur::ui_rgb_attached());
+e!(safe reovim_upcall_l6u_gui_attached, () -> B, ur::ui_gui_attached());
+e!(safe reovim_upcall_l6u_active, () -> usize, ur::ui_active());
+e!(safe reovim_upcall_l6u_vim_beep, (val: u32), ur::vim_beep(val));
+e!(safe reovim_upcall_l6u_any_ui_has_hlstate, () -> B, ur::any_ui_has_hlstate());
 e!(reovim_upcall_l6u_remote_ui_has_hlstate, (ui: CV) -> B, (*ui.cast::<u::RemoteUi>()).extensions[7]);
 e!(reovim_upcall_l6u_line, (g: G, r: N, inv: B, s: N, e: N, cl: N, attr: N, wrap: B), u::reovim_ui_line(g.cast(), r, inv, s, e, cl, attr, wrap));
-e!(reovim_upcall_l6u_c_chdir, (p: S), ur::ui_call_chdir(p));
-e!(reovim_upcall_l6u_c_cmdline_block_append, (l: A), ur::ui_call_cmdline_block_append(l));
-e!(reovim_upcall_l6u_c_cmdline_block_show, (l: A), ur::ui_call_cmdline_block_show(l));
-e!(reovim_upcall_l6u_c_cmdline_pos, (pos: I, lv: I), ur::ui_call_cmdline_pos(pos, lv));
-e!(reovim_upcall_l6u_c_cmdline_show, (c: A, pos: I, fc: S, pr: S, ind: I, lv: I, hl: I), ur::ui_call_cmdline_show(c, pos, fc, pr, ind, lv, hl));
-e!(reovim_upcall_l6u_c_error_exit, (st: I), ur::ui_call_error_exit(st));
-e!(reovim_upcall_l6u_c_grid_destroy, (g: I), ur::ui_call_grid_destroy(g));
-e!(reovim_upcall_l6u_c_grid_resize, (g: I, w: I, h: I), ur::ui_call_grid_resize(g, w, h));
-e!(reovim_upcall_l6u_c_grid_scroll, (g: I, t: I, b: I, l: I, r: I, rows: I, cols: I), ur::ui_call_grid_scroll(g, t, b, l, r, rows, cols));
-e!(reovim_upcall_l6u_c_hl_attr_define, (id: I, rgb: HlAttrs, ct: HlAttrs, info: A), ur::ui_call_hl_attr_define(id, rgb, ct, info));
-e!(reovim_upcall_l6u_c_msg_showcmd, (c: A), ur::ui_call_msg_showcmd(c));
-e!(reovim_upcall_l6u_c_option_set, (n: S, v: O), ur::ui_call_option_set(n, v));
-e!(reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));
-e!(reovim_upcall_l6u_c_set_title, (t: S), ur::ui_call_set_title(t));
-e!(reovim_upcall_l6u_c_stop, (), ur::ui_call_stop());
-e!(reovim_upcall_l6u_c_suspend, (), ur::ui_call_suspend());
-e!(reovim_upcall_l6u_c_win_close, (g: I), ur::ui_call_win_close(g));
-e!(reovim_upcall_l6u_c_win_hide, (g: I), ur::ui_call_win_hide(g));
+e!(safe reovim_upcall_l6u_c_chdir, (p: S), ur::ui_call_chdir(p));
+e!(safe reovim_upcall_l6u_c_cmdline_block_append, (l: A), ur::ui_call_cmdline_block_append(l));
+e!(safe reovim_upcall_l6u_c_cmdline_block_show, (l: A), ur::ui_call_cmdline_block_show(l));
+e!(safe reovim_upcall_l6u_c_cmdline_pos, (pos: I, lv: I), ur::ui_call_cmdline_pos(pos, lv));
+e!(safe reovim_upcall_l6u_c_cmdline_show, (c: A, pos: I, fc: S, pr: S, ind: I, lv: I, hl: I), ur::ui_call_cmdline_show(c, pos, fc, pr, ind, lv, hl));
+e!(safe reovim_upcall_l6u_c_error_exit, (st: I), ur::ui_call_error_exit(st));
+e!(safe reovim_upcall_l6u_c_grid_destroy, (g: I), ur::ui_call_grid_destroy(g));
+e!(safe reovim_upcall_l6u_c_grid_resize, (g: I, w: I, h: I), ur::ui_call_grid_resize(g, w, h));
+e!(safe reovim_upcall_l6u_c_grid_scroll, (g: I, t: I, b: I, l: I, r: I, rows: I, cols: I), ur::ui_call_grid_scroll(g, t, b, l, r, rows, cols));
+e!(safe reovim_upcall_l6u_c_hl_attr_define, (id: I, rgb: HlAttrs, ct: HlAttrs, info: A), ur::ui_call_hl_attr_define(id, rgb, ct, info));
+e!(safe reovim_upcall_l6u_c_msg_showcmd, (c: A), ur::ui_call_msg_showcmd(c));
+e!(safe reovim_upcall_l6u_c_option_set, (n: S, v: O), ur::ui_call_option_set(n, v));
+e!(safe reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));
+e!(safe reovim_upcall_l6u_c_set_title, (t: S), ur::ui_call_set_title(t));
+e!(safe reovim_upcall_l6u_c_stop, (), ur::ui_call_stop());
+e!(safe reovim_upcall_l6u_c_suspend, (), ur::ui_call_suspend());
+e!(safe reovim_upcall_l6u_c_win_close, (g: I), ur::ui_call_win_close(g));
+e!(safe reovim_upcall_l6u_c_win_hide, (g: I), ur::ui_call_win_hide(g));
 e!(
-    reovim_upcall_l6u_c_cmdline_block_hide,
+    safe reovim_upcall_l6u_c_cmdline_block_hide,
     (),
     ur::ui_call_cmdline_block_hide()
 );
-e!(reovim_upcall_l6u_c_cmdline_hide, (lv: I, ab: B), ur::ui_call_cmdline_hide(lv, ab));
-e!(reovim_upcall_l6u_c_cmdline_special_char, (c: S, sh: B, lv: I), ur::ui_call_cmdline_special_char(c, sh, lv));
-e!(reovim_upcall_l6u_c_set_icon, (ic: S), ur::ui_call_set_icon(ic));
-e!(reovim_upcall_l6u_c_msg_history_show, (e: A, pc: B), ur::ui_call_msg_history_show(e, pc));
-e!(reovim_upcall_l6u_c_msg_set_pos, (g: I, r: I, sc: B, sep: S, z: I, ci: I), ur::ui_call_msg_set_pos(g, r, sc, sep, z, ci));
-e!(reovim_upcall_l6u_c_msg_show, (k: S, c: A, rl: B, h: B, ap: B, id: O, tr: S), ur::ui_call_msg_show(k, c, rl, h, ap, id, tr));
-e!(reovim_upcall_l6u_c_msg_showmode, (c: A), ur::ui_call_msg_showmode(c));
-e!(reovim_upcall_l6u_c_win_external_pos, (g: I, w: N), ur::ui_call_win_external_pos(g, w));
-e!(reovim_upcall_l6u_c_win_float_pos, (g: I, w: N, a: S, ag: I, ar: f64, ac: f64, me: B, z: I, ci: I, sr: I, sc: I), ur::ui_call_win_float_pos(g, w, a, ag, ar, ac, me, z, ci, sr, sc));
-e!(reovim_upcall_l6u_c_win_pos, (g: I, w: N, sr: I, sc: I, wd: I, ht: I), ur::ui_call_win_pos(g, w, sr, sc, wd, ht));
-e!(reovim_upcall_l6u_c_win_viewport, (g: I, w: N, tl: I, bl: I, cl: I, cc: I, lc: I, sd: I), ur::ui_call_win_viewport(g, w, tl, bl, cl, cc, lc, sd));
-e!(reovim_upcall_l6u_c_win_viewport_margins, (g: I, w: N, t: I, b: I, l: I, r: I), ur::ui_call_win_viewport_margins(g, w, t, b, l, r));
+e!(safe reovim_upcall_l6u_c_cmdline_hide, (lv: I, ab: B), ur::ui_call_cmdline_hide(lv, ab));
+e!(safe reovim_upcall_l6u_c_cmdline_special_char, (c: S, sh: B, lv: I), ur::ui_call_cmdline_special_char(c, sh, lv));
+e!(safe reovim_upcall_l6u_c_set_icon, (ic: S), ur::ui_call_set_icon(ic));
+e!(safe reovim_upcall_l6u_c_msg_history_show, (e: A, pc: B), ur::ui_call_msg_history_show(e, pc));
+e!(safe reovim_upcall_l6u_c_msg_set_pos, (g: I, r: I, sc: B, sep: S, z: I, ci: I), ur::ui_call_msg_set_pos(g, r, sc, sep, z, ci));
+e!(safe reovim_upcall_l6u_c_msg_show, (k: S, c: A, rl: B, h: B, ap: B, id: O, tr: S), ur::ui_call_msg_show(k, c, rl, h, ap, id, tr));
+e!(safe reovim_upcall_l6u_c_msg_showmode, (c: A), ur::ui_call_msg_showmode(c));
+e!(safe reovim_upcall_l6u_c_win_external_pos, (g: I, w: N), ur::ui_call_win_external_pos(g, w));
+e!(safe reovim_upcall_l6u_c_win_float_pos, (g: I, w: N, a: S, ag: I, ar: f64, ac: f64, me: B, z: I, ci: I, sr: I, sc: I), ur::ui_call_win_float_pos(ur::WinFloatPosArgs { grid: g, win: w, anchor: a, anchor_grid: ag, anchor_row: ar, anchor_col: ac, mouse_enabled: me, zindex: z, compindex: ci, screen_row: sr, screen_col: sc }));
+e!(safe reovim_upcall_l6u_c_win_pos, (g: I, w: N, sr: I, sc: I, wd: I, ht: I), ur::ui_call_win_pos(g, w, sr, sc, wd, ht));
+e!(safe reovim_upcall_l6u_c_win_viewport, (g: I, w: N, tl: I, bl: I, cl: I, cc: I, lc: I, sd: I), ur::ui_call_win_viewport(ur::WinViewportArgs { grid: g, win: w, topline: tl, botline: bl, curline: cl, curcol: cc, line_count: lc, scroll_delta: sd }));
+e!(safe reovim_upcall_l6u_c_win_viewport_margins, (g: I, w: N, t: I, b: I, l: I, r: I), ur::ui_call_win_viewport_margins(g, w, t, b, l, r));
 e!(
-    reovim_upcall_l6u_free_all_mem,
+    safe reovim_upcall_l6u_free_all_mem,
     (),
     u::reovim_ui_free_all_mem()
 );

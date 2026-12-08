@@ -2935,17 +2935,9 @@ api_entry!("nvim__stats",nvim__stats,safe,(arena:*mut Arena)->Dict,stats(arena))
 api_entry_export!("nvim_list_uis",nvim_list_uis,safe,(arena:*mut Arena)->Array,list_uis(arena));
 api_entry!("nvim_get_proc_children",nvim_get_proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array,proc_children(pid,arena,&mut *err));
 api_entry!("nvim_get_proc",nvim_get_proc,(pid:i64,arena:*mut Arena,err:*mut Error)->Object,proc_info(pid,arena,&mut *err));
-pub fn nvim_select_popupmenu_item(
-    item: i64,
-    insert: bool,
-    finish: bool,
-    opts: *mut c_void,
-    err: *mut Error,
-) {
-    select_popup(item, insert, finish, opts, err);
-}
+api_entry_export!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,safe,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->(),select_popup(item,insert,finish,opts,err));
 api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array,inspect_cell(grid,row,col,arena,&mut *err));
-api_entry!("nvim__screenshot",nvim__screenshot,(path:String)->(),screenshot(path));
+api_entry!("nvim__screenshot",nvim__screenshot,safe,(path:String)->(),screenshot(path));
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,safe,()->(),invalidate_glyphs());
 api_entry!("nvim__unpack",nvim__unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object,unpack(text,arena,&mut *err));
 api_entry!("nvim_del_mark",nvim_del_mark,(name:String,err:*mut Error)->bool,del_mark(name,&mut *err));

@@ -98,8 +98,7 @@ pub mod upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l6u_cl_free_all_mem")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { uc::reovim_ui_client_free_all_mem() }
+        uc::reovim_ui_client_free_all_mem();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_ascii_runs_negotiated")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> bool {
@@ -107,8 +106,7 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_attach_to_restarted_server")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_attach_to_restarted_server() }
+        ucr::ui_client_attach_to_restarted_server();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_get_redraw_handler")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_get_redraw_handler(
@@ -121,13 +119,11 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_stop")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_stop() }
+        ucr::ui_client_stop();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_run")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_run() }
+        ucr::ui_client_run()
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_start_server")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_start_server(
@@ -209,8 +205,7 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_l6u_c_hl_group_set")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(name: ApiString, id: i64) {
-        // SAFETY: Caller passes valid `ApiString` highlight group name.
-        unsafe { crate::ui::retired::ui_call_hl_group_set(name, id) }
+        crate::ui::retired::ui_call_hl_group_set(name, id);
     }
 }
 

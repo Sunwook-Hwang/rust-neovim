@@ -256,9 +256,7 @@ unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
     unsafe { *STATE & 0x80 != 0 && current() == term }
 }
 unsafe extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
-    unsafe {
-        vim_beep(retired::transport().bell);
-    }
+    vim_beep(retired::transport().bell);
     1
 }
 unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {

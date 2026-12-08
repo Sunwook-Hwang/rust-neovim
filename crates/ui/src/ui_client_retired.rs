@@ -225,7 +225,8 @@ pub(super) unsafe fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *co
     }
 }
 
-pub(super) unsafe fn reovim_ui_client_replace_stdin(fd: i32) {
+pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {
+    // SAFETY: Replaces stdin fd 0 during main-thread UI client server spawn.
     unsafe {
         let _ = close(0);
         #[cfg(windows)]
@@ -335,22 +336,29 @@ pub(super) unsafe fn reovim_ui_client_log(
     }
 }
 
-pub(super) unsafe fn reovim_ui_client_parse_highlight(
+pub(super) fn reovim_ui_client_parse_highlight(
     d: ApiDict,
-    dict: *mut KeyHighlight,
-    err: *mut ApiError,
-    url: *mut bool,
+    dict: &mut KeyHighlight,
+    err: &mut ApiError,
+    url: &mut bool,
 ) -> bool {
-    unsafe {
-        let valid = api_dict_to_keydict(dict.cast(), KeyDict_highlight_get_field, d, err);
-        if valid {
-            *url = ((*dict).present & HIGHLIGHT_URL_KEY_MASK) != 0;
-        }
-        valid
+    // SAFETY: `dict` and `err` are valid mutable references; `d` is a valid highlight `ApiDict`.
+    let valid = unsafe {
+        api_dict_to_keydict(
+            (dict as *mut KeyHighlight).cast(),
+            KeyDict_highlight_get_field,
+            d,
+            err,
+        )
+    };
+    if valid {
+        *url = (dict.present & HIGHLIGHT_URL_KEY_MASK) != 0;
     }
+    valid
 }
 
-pub(super) unsafe fn reovim_ui_client_process_events() {
+pub(super) fn reovim_ui_client_process_events() {
+    // SAFETY: `main_loop` is initialized on the main thread during UI client execution.
     unsafe {
         let events = *main_loop
             .get()
@@ -462,7 +470,8 @@ pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32
 // Generated `ui_client_event_*` handlers from `ui_events_client.generated.h` (22).
 
 #[inline]
-unsafe fn log_event_error(func: &core::ffi::CStr, msg: &core::ffi::CStr) {
+fn log_event_error(func: &core::ffi::CStr, msg: &core::ffi::CStr) {
+    // SAFETY: `func` and `msg` are valid NUL-terminated C strings.
     unsafe {
         crate::logging::log_cstr(LOGLVL_ERR, ptr::null(), func, 0, true, msg);
     }

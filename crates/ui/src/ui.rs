@@ -524,7 +524,8 @@ fn boolean(value: bool) -> ApiObject {
         data: crate::decoration::ApiData { boolean: value },
     }
 }
-pub unsafe fn override_ui() -> bool {
+pub fn override_ui() -> bool {
+    // SAFETY: Main-thread UI state; `0..*ui_hf::count()` indices hold live `RemoteUi` pointers.
     unsafe {
         for i in 0..*ui_hf::count() {
             if (*client(i)).override_capabilities {
@@ -534,9 +535,9 @@ pub unsafe fn override_ui() -> bool {
         false
     }
 }
-/// # Safety
-/// Host references live native UI clients and termguicolors configuration.
-pub unsafe extern "C" fn reovim_ui_rgb_attached() -> bool {
+/// Reports whether an RGB-capable UI or `'termguicolors'` is attached.
+pub fn reovim_ui_rgb_attached() -> bool {
+    // SAFETY: Main-thread editor globals and attached `RemoteUi` slots are initialized.
     unsafe {
         if *crate::startup::globals_retired::p_tgc
             .get()
@@ -555,9 +556,9 @@ pub unsafe extern "C" fn reovim_ui_rgb_attached() -> bool {
         false
     }
 }
-/// # Safety
-/// Host references live native UI clients.
-pub unsafe extern "C" fn reovim_ui_gui_attached() -> bool {
+/// Reports whether a non-TTY (GUI) UI is attached.
+pub fn reovim_ui_gui_attached() -> bool {
+    // SAFETY: Main-thread UI state; `0..*ui_hf::count()` indices hold live `RemoteUi` pointers.
     unsafe {
         for i in 0..*ui_hf::count() {
             let ui = client(i);
@@ -568,10 +569,10 @@ pub unsafe extern "C" fn reovim_ui_gui_attached() -> bool {
         false
     }
 }
-/// # Safety
-/// Host references live native UI clients.
+/// Reports whether any attached UI overrides terminal capabilities.
 pub use override_ui as reovim_ui_override;
-pub unsafe fn refresh() {
+pub fn refresh() {
+    // SAFETY: Main-thread UI refresh accesses live attached `RemoteUi`s, options, and screen state.
     unsafe {
         if *crate::startup::globals_retired::ui_client_channel_id
             .get()
@@ -646,12 +647,10 @@ pub unsafe fn refresh() {
         with_ui_state(|s| s.pending_has_mouse = None);
     }
 }
-/// # Safety
-/// Host points to native UI negotiation, option and screen state.
+/// Refreshes UI dimensions, extensions, and screen state.
 pub use refresh as reovim_ui_refresh;
-/// # Safety
-/// Host points to native UI clients.
-pub unsafe extern "C" fn reovim_ui_pum_get_height() -> i32 {
+/// Returns the minimum popupmenu height across attached UIs.
+pub fn reovim_ui_pum_get_height() -> i32 {
     // SAFETY: Caller guarantees `ui_count` attached `RemoteUi` pointers are live.
     unsafe {
         let count = *ui_hf::count();
@@ -712,15 +711,14 @@ pub unsafe extern "C" fn reovim_ui_set_ext_option(ui: *mut RemoteUi, extension: 
         set_extension(ui, extension as usize, active);
     }
 }
-/// # Safety
-/// Host points to native cursor state.
-pub unsafe extern "C" fn reovim_ui_grid_cursor_goto(grid: i32, row: i32, col: i32) {
+/// Updates the pending UI cursor position on `grid`.
+pub fn reovim_ui_grid_cursor_goto(grid: i32, row: i32, col: i32) {
     with_ui_state(|s| {
         s.goto(grid, row, col);
     });
 }
-unsafe fn mouse_has(mode: i32) -> bool {
-    // SAFETY: Caller guarantees `p_mouse` is a valid NUL-terminated option string and `curbuf` is live.
+fn mouse_has(mode: i32) -> bool {
+    // SAFETY: Main-thread `p_mouse` is a valid NUL-terminated option string and `curbuf` is live.
     unsafe {
         let p_mouse = *crate::startup::globals_retired::p_mouse
             .get()
@@ -734,15 +732,13 @@ unsafe fn mouse_has(mode: i32) -> bool {
         u8::try_from(mode).is_ok_and(|m| mouse_option_matches(bytes, m, is_help))
     }
 }
-/// # Safety
-/// Host references native mouse configuration and current buffer.
-pub unsafe extern "C" fn reovim_ui_mouse_has(mode: i32) -> bool {
-    unsafe { mouse_has(mode) }
+/// Reports whether `'mouse'` enables mouse support for `mode`.
+pub fn reovim_ui_mouse_has(mode: i32) -> bool {
+    mouse_has(mode)
 }
-/// # Safety
-/// Host references native mouse configuration and mode state.
-pub unsafe extern "C" fn reovim_ui_check_mouse() {
-    // SAFETY: Caller guarantees `p_mouse`, `State`, and `VIsual_active` globals are initialized.
+/// Recomputes whether mouse support is active for the current editor mode.
+pub fn reovim_ui_check_mouse() {
+    // SAFETY: Main-thread `p_mouse`, `State`, and `VIsual_active` globals are initialized.
     unsafe {
         with_ui_state(|s| s.has_mouse = false);
         if **crate::startup::globals_retired::p_mouse
@@ -767,10 +763,9 @@ pub unsafe extern "C" fn reovim_ui_check_mouse() {
         }
     }
 }
-/// # Safety
-/// Host points to native cursor mode state.
-pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal() {
-    // SAFETY: Caller guarantees `ui_hf::mode_idx` may be queried on the main thread.
+/// Updates the cursor shape mode index without re-checking conceal lines.
+pub fn reovim_ui_cursor_shape_no_check_conceal() {
+    // SAFETY: `ui_hf::mode_idx` is safe to query on the main thread.
     unsafe {
         if !reovim_base::editor_globals::full_screen() {
             return;
@@ -781,9 +776,9 @@ pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal() {
         });
     }
 }
-/// # Safety
-/// Host points to native current window geometry and compositor grids.
-pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin() -> bool {
+/// Reports whether the cursor in the current window is obscured by a floating window.
+pub fn reovim_ui_cursor_is_behind_floatwin() -> bool {
+    // SAFETY: Main-thread `State`, `curwin`, and compositor grids are live.
     unsafe {
         if *crate::startup::globals_retired::State
             .get()
@@ -927,20 +922,20 @@ unsafe fn invoke_event(
 pub fn update_callback_extensions() {
     with_ui_event_cbs(UiEventCallbackRegistry::recompute_ext);
 }
-pub unsafe fn remove_callback(namespace: u32, check_error: bool) {
+pub fn remove_callback(namespace: u32, check_error: bool) {
     match with_ui_event_cbs(|reg| reg.remove(namespace, check_error)) {
         RemoveCallbackOutcome::NotFound | RemoveCallbackOutcome::Kept => {}
         RemoveCallbackOutcome::Removed {
             reference,
             excessive_errors: too_many,
         } => {
-            // SAFETY: Caller guarantees Lua runtime and UI state are live on the main thread.
+            // SAFETY: Main-thread Lua runtime is live for freeing the removed callback ref.
             unsafe {
                 crate::upcalls::reovim_lua_free_ref(reference);
-                refresh();
-                if too_many {
-                    excessive_errors(namespace);
-                }
+            }
+            refresh();
+            if too_many {
+                excessive_errors(namespace);
             }
         }
     }
@@ -1104,9 +1099,9 @@ pub unsafe extern "C" fn reovim_ui_line(
         }
     }
 }
-/// # Safety
-/// Host references native UI state, windows and synchronous event services.
-pub unsafe extern "C" fn reovim_ui_flush() {
+/// Flushes pending UI state, cursor, mode, and message updates to attached UIs.
+pub fn reovim_ui_flush() {
+    // SAFETY: Main-thread UI flush accesses live editor globals, windows, and UI dispatchers.
     unsafe {
         debug_assert_eq!(
             *crate::startup::globals_retired::ui_client_channel_id
@@ -1316,9 +1311,9 @@ pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena) -> ApiArray {
     }
 }
 
-/// # Safety
-/// Host references native beep state, options and event services.
-pub unsafe extern "C" fn reovim_vim_beep(value: u32) {
+/// Triggers the editor beep or visual bell according to `'belloff'` and `'visualbell'`.
+pub fn reovim_vim_beep(value: u32) {
+    // SAFETY: Main-thread beep reads initialized editor option globals and dispatches UI bell events.
     unsafe {
         reovim_base::editor_globals::set_called_vim_beep(true);
         if *crate::startup::globals_retired::emsg_silent
@@ -1457,12 +1452,16 @@ pub unsafe extern "C" fn reovim_ui_log(name: *const u8) {
         }
     }
 }
-/// # Safety
-/// Pointer arguments must reference live native storage matching this ABI,
-/// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_ui_free_all_mem() {
+/// Logs a static C-string UI event name when debug assertions are enabled.
+pub(crate) fn reovim_ui_log_cstr(name: &'static core::ffi::CStr) {
+    // SAFETY: `name` is a static NUL-terminated C string literal.
+    unsafe { reovim_ui_log(name.as_ptr().cast()) }
+}
+
+/// Frees all UI event callback references during shutdown.
+pub fn reovim_ui_free_all_mem() {
     let refs = with_ui_event_cbs(UiEventCallbackRegistry::drain_refs);
-    // SAFETY: Caller invokes during shutdown while Lua runtime is still valid for ref cleanup.
+    // SAFETY: Invoked during main-thread shutdown while the Lua runtime is still valid for ref cleanup.
     unsafe {
         for reference in refs {
             crate::upcalls::reovim_lua_free_ref(reference);
@@ -1470,11 +1469,11 @@ pub unsafe extern "C" fn reovim_ui_free_all_mem() {
     }
 }
 
-unsafe fn may_set_colors() {
+fn may_set_colors() {
     if with_ui_state(UiRuntimeState::take_pending_default_colors) {
-        // SAFETY: Caller guarantees normal color globals are initialized and UI callbacks are valid.
-        unsafe {
-            retired::ui_call_default_colors_set(
+        // SAFETY: Main-thread normal color globals are initialized.
+        let (fg, bg) = unsafe {
+            (
                 i64::from(
                     *crate::startup::globals_retired::normal_fg
                         .get()
@@ -1487,88 +1486,99 @@ unsafe fn may_set_colors() {
                         .cast_const()
                         .cast::<i32>(),
                 ),
-                i64::from(reovim_base::editor_globals::normal_sp()),
-                i64::from(reovim_base::editor_globals::cterm_normal_fg_color()),
-                i64::from(reovim_base::editor_globals::cterm_normal_bg_color()),
-            );
-        }
+            )
+        };
+        retired::ui_call_default_colors_set(
+            fg,
+            bg,
+            i64::from(reovim_base::editor_globals::normal_sp()),
+            i64::from(reovim_base::editor_globals::cterm_normal_fg_color()),
+            i64::from(reovim_base::editor_globals::cterm_normal_bg_color()),
+        );
     }
 }
-unsafe fn default_colors() {
+fn default_colors() {
     with_ui_state(|s| s.pending_default_colors = true);
-    // SAFETY: Caller guarantees `starting` global is initialized.
-    unsafe {
-        if *crate::startup::globals_retired::starting
+    // SAFETY: Main-thread `starting` global is initialized.
+    let starting = unsafe {
+        *crate::startup::globals_retired::starting
             .get()
             .cast_const()
             .cast::<i32>()
-            == 0
-        {
-            may_set_colors();
-        }
+    };
+    if starting == 0 {
+        may_set_colors();
     }
 }
 macro_rules! core_export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Live Native UI state and its existing service contracts remain valid.
-pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
- };
+    (safe $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
+        pub fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Main-thread UI state and service contracts are live.
+            unsafe { $body }
+        }
+    };
+    (safe_body $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
+        pub fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+    ($name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
+        /// # Safety
+        /// Live Native UI state and its existing service contracts remain valid.
+        pub unsafe fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds live native UI state and pointer preconditions.
+            unsafe { $body }
+        }
+    };
 }
-core_export!(reovim_do_autocmd_uienter_all,()->(),{let mut i=0;while i<*ui_hf::count() {retired::do_autocmd_uienter((*client(i)).channel,true);i+=1;}});
+core_export!(safe reovim_do_autocmd_uienter_all,()->(),{let mut i=0;while i<*ui_hf::count() {retired::do_autocmd_uienter((*client(i)).channel,true);i+=1;}});
 core_export!(reovim_free_ui_event_callback,(callback:*mut EventCallback)->(),{crate::upcalls::reovim_lua_free_ref((*callback).reference);crate::allocation::reovim_xfree(callback.cast());});
-core_export!(reovim_ui_active,()->usize,{*ui_hf::count()});
-core_export!(reovim_ui_can_attach_more,()->bool,{*ui_hf::count()<MAX_UI_COUNT});
-core_export!(reovim_ui_has,(extension:i32)->bool,{*ui_hf::extensions().add(extension as usize)});
+core_export!(safe reovim_ui_active,()->usize,{*ui_hf::count()});
+core_export!(safe reovim_ui_can_attach_more,()->bool,{*ui_hf::count()<MAX_UI_COUNT});
+core_export!(safe reovim_ui_has,(extension:i32)->bool,{*ui_hf::extensions().add(extension as usize)});
 
 pub(crate) use reovim_ui_flush as flush;
 pub(crate) use reovim_ui_has as has;
 pub(crate) use reovim_ui_init as init;
-/// # Safety
-/// Live Native UI state and its existing service contracts remain valid.
-pub unsafe fn reovim_ui_check_cursor_grid(grid: i32) {
+/// Resets pending cursor state if it targets `grid`.
+pub fn reovim_ui_check_cursor_grid(grid: i32) {
     with_ui_state(|s| s.check_cursor_grid(grid));
 }
-/// # Safety
-/// Live Native UI state and its existing service contracts remain valid.
-pub unsafe fn reovim_ui_current_col() -> i32 {
+/// Returns the current UI cursor column.
+pub fn reovim_ui_current_col() -> i32 {
     with_ui_state(|s| s.cursor_col)
 }
-/// # Safety
-/// Live Native UI state and its existing service contracts remain valid.
-pub unsafe fn reovim_ui_current_row() -> i32 {
+/// Returns the current UI cursor row.
+pub fn reovim_ui_current_row() -> i32 {
     with_ui_state(|s| s.cursor_row)
 }
-/// # Safety
-/// Live Native UI state and its existing service contracts remain valid.
-pub unsafe fn reovim_ui_cursor_goto(row: i32, col: i32) {
+/// Moves the pending UI cursor on the default grid to `(row, col)`.
+pub fn reovim_ui_cursor_goto(row: i32, col: i32) {
     with_ui_state(|s| {
         s.goto(DEFAULT_GRID_HANDLE, row, col);
     });
 }
-core_export!(reovim_ui_cursor_shape,()->(),{reovim_ui_cursor_shape_no_check_conceal();crate::screen::reovim_conceal_check_cursor_line();});
-core_export!(reovim_ui_busy_start,()->(),{if with_ui_state(UiRuntimeState::busy_start) {retired::ui_call_busy_start();}});
-core_export!(reovim_ui_busy_stop,()->(),{if with_ui_state(UiRuntimeState::busy_stop) {retired::ui_call_busy_stop();}});
-core_export!(reovim_ui_default_colors_set,()->(),{default_colors()});
-core_export!(reovim_ui_may_set_default_colors,()->(),{may_set_colors()});
-/// # Safety
-/// Live Native UI state and its existing service contracts remain valid.
-pub unsafe fn reovim_ui_mode_info_set() {
+core_export!(safe_body reovim_ui_cursor_shape,()->(),{reovim_ui_cursor_shape_no_check_conceal();crate::screen::reovim_conceal_check_cursor_line();});
+core_export!(safe_body reovim_ui_busy_start,()->(),{if with_ui_state(UiRuntimeState::busy_start) {retired::ui_call_busy_start();}});
+core_export!(safe_body reovim_ui_busy_stop,()->(),{if with_ui_state(UiRuntimeState::busy_stop) {retired::ui_call_busy_stop();}});
+core_export!(safe_body reovim_ui_default_colors_set,()->(),{default_colors()});
+core_export!(safe_body reovim_ui_may_set_default_colors,()->(),{may_set_colors()});
+/// Marks cursor mode info as needing an update on the next flush.
+pub fn reovim_ui_mode_info_set() {
     with_ui_state(|s| s.pending_mode_info_update = true);
 }
-core_export!(reovim_ui_init,()->(),{(*(crate::startup::globals_retired::default_grid.get().cast::<core::ffi::c_void>().cast::<crate::compositor::Grid>())).handle=1;(*crate::message::host::view()).target=crate::startup::globals_retired::default_grid.get().cast::<core::ffi::c_void>().cast();crate::compositor::reovim_ui_comp_init();});
-core_export!(reovim_ui_refresh_event,(args:*mut *mut c_void)->(),{let _=args;reovim_ui_refresh();});
-core_export!(reovim_ui_schedule_refresh,()->(),{retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback,core::ptr::null_mut());});
+core_export!(safe reovim_ui_init,()->(),{(*(crate::startup::globals_retired::default_grid.get().cast::<core::ffi::c_void>().cast::<crate::compositor::Grid>())).handle=1;(*crate::message::host::view()).target=crate::startup::globals_retired::default_grid.get().cast::<core::ffi::c_void>().cast();crate::compositor::reovim_ui_comp_init();});
+core_export!(safe_body reovim_ui_refresh_event,(args:*mut *mut c_void)->(),{let _=args;reovim_ui_refresh();});
+core_export!(safe reovim_ui_schedule_refresh,()->(),{retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback,core::ptr::null_mut());});
 core_export!(reovim_ui_attach_error,(namespace:u32,name:*const u8,text:*const u8)->(),{let ns=crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);retired::reovim_ui_callback_log(name,ns,text);let mut args=[crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:name.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:ns.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:text.cast_mut()}},crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];crate::message::schedule_typed(c"Error in \"%s\" UI event handler (ns=%s):\n%s".as_ptr().cast(),args.as_mut_ptr(),true);});
 /// # Safety
 /// Event argv[0] contains the live host enqueued by the matching scheduler.
 pub unsafe extern "C" fn reovim_ui_refresh_callback(_args: *mut *mut c_void) {
-    unsafe {
-        reovim_ui_refresh();
-    }
+    reovim_ui_refresh();
 }
 
-unsafe fn excessive_errors(namespace: u32) {
+fn excessive_errors(namespace: u32) {
+    // SAFETY: Main-thread message scheduling with valid namespace name and format string.
     unsafe {
         let ns = crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);
         let mut args = [

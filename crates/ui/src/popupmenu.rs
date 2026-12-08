@@ -1213,8 +1213,7 @@ fn ext_select(item: i32, insert: bool, finish: bool) {
 }
 fn height() -> i32 {
     if pum_state(|s| s.external.get()) {
-        // SAFETY: `reovim_ui_pum_get_height` queries main-thread attached UI list.
-        let height = unsafe { crate::ui::reovim_ui_pum_get_height() };
+        let height = crate::ui::reovim_ui_pum_get_height();
         if height != 0 {
             return height;
         }
@@ -1879,19 +1878,16 @@ pub unsafe fn reovim_pum_set_info(selected: i32, info: *mut u8) -> *mut c_void {
 }
 fn mouse_event_option(enabled: bool) {
     use crate::decoration::{ApiData, ApiObject, ApiString};
-    // SAFETY: Dispatches a static option_set UI event on the main editor thread.
-    unsafe {
-        crate::ui::retired::ui_call_option_set(
-            ApiString {
-                data: c"mousemoveevent".as_ptr().cast_mut().cast(),
-                size: 14,
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: enabled },
-            },
-        );
-    }
+    crate::ui::retired::ui_call_option_set(
+        ApiString {
+            data: c"mousemoveevent".as_ptr().cast_mut().cast(),
+            size: 14,
+        },
+        ApiObject {
+            kind: 1,
+            data: ApiData { boolean: enabled },
+        },
+    );
 }
 /// # Safety
 /// `menu` must point to a valid `Menu` tree on the main editor thread.
@@ -3162,22 +3158,19 @@ fn pum_float_position(
     screen_row: i64,
     screen_col: i64,
 ) {
-    // SAFETY: Dispatches `win_float_pos` UI event on the main editor thread.
-    unsafe {
-        crate::ui::retired::ui_call_win_float_pos(
-            grid,
-            win as i32,
-            anchor,
-            anchor_grid,
-            anchor_row,
-            anchor_col,
-            mouse_enabled,
-            zindex,
-            compindex,
-            screen_row,
-            screen_col,
-        );
-    }
+    crate::ui::retired::ui_call_win_float_pos(crate::ui::retired::WinFloatPosArgs {
+        grid,
+        win: win as i32,
+        anchor,
+        anchor_grid,
+        anchor_row,
+        anchor_col,
+        mouse_enabled,
+        zindex,
+        compindex,
+        screen_row,
+        screen_col,
+    });
 }
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]

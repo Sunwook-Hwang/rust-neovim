@@ -101,17 +101,14 @@ pub(super) fn reovim_screen_send_window_extmark(
     row: i32,
     column: i32,
 ) {
-    // SAFETY: UI extmark event dispatch runs on the main editor thread.
-    unsafe {
-        ui_call_win_extmark(
-            i64::from(grid),
-            win,
-            i64::from(ns),
-            mark as i64,
-            i64::from(row),
-            i64::from(column),
-        );
-    }
+    ui_call_win_extmark(
+        i64::from(grid),
+        win,
+        i64::from(ns),
+        mark as i64,
+        i64::from(row),
+        i64::from(column),
+    );
 }
 /// `spellvars_T zero_spell = { 0 }; return win_line(win, line, start, end, numbers, concealed,
 ///   display ? spell : &zero_spell, fold);`

@@ -814,11 +814,19 @@ macro_rules! export {
     };
 }
 macro_rules! internal {
+    (safe $name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
+        #[allow(clippy::too_many_arguments)]
+        pub fn $name($($arg: $ty),*) -> $ret {
+            let $h = &Compositor;
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Native compositor state is live; arguments obey the native UI contract.
         #[allow(clippy::too_many_arguments)]
         pub unsafe fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees native compositor state and pointer arguments are live.
             unsafe { let $h = &Compositor; $body }
         }
     };
@@ -1059,9 +1067,10 @@ internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left:
         if (*h.debug_flags() & retired::RDB_COMPOSITOR) != 0 { debug_delay(h, 2); }
     }
 });
-internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), _h, {
+internal!(safe reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), _h, {
     if handle == 1 {
-        retired::ui_composed_call_grid_resize(1, width, height); retired::reovim_compositor_resized(width as i32, height as i32);
+        retired::ui_composed_call_grid_resize(1, width, height);
+        retired::reovim_compositor_resized(width as i32, height as i32);
         compose_line_buf_resize(width as usize);
     }
 });
