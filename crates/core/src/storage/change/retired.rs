@@ -7,8 +7,8 @@ use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::message::{
-    reovim_msg_clr_eos as msg_clr_eos, reovim_msg_delay as msg_delay,
-    reovim_msg_source as msg_source, reovim_wait_return as wait_return,
+    msg_delay, reovim_msg_clr_eos as msg_clr_eos, reovim_msg_source as msg_source,
+    reovim_wait_return as wait_return,
 };
 pub use crate::message::{
     reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts_hl as msg_puts_hl,
@@ -149,8 +149,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_delay")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool) {
-        // SAFETY: L2 upcall delaying message display on the main thread.
-        unsafe { msg_delay(ms, ignore_input) }
+        msg_delay(ms, ignore_input)
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_wait_return")]

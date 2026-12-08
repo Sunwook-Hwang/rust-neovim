@@ -9,7 +9,7 @@ use crate::{
         },
         reovim_fileio_read_eintr,
     },
-    message::{FormatArg, semsg_fmt, smsg_fmt},
+    message::{FormatArg, smsg_fmt},
     startup::globals_retired,
     value::abi_types::Exarg,
 };
@@ -329,22 +329,23 @@ pub(super) enum ReloadError {
 }
 
 impl ReloadError {
-    const fn format_cstr(self) -> &'static CStr {
+    const fn prefix(self) -> &'static [u8] {
         match self {
-            Self::PrepareFailed => c"E462: Could not prepare for reloading \"%s\"",
-            Self::ReloadFailed => c"E321: Could not reload \"%s\"",
+            Self::PrepareFailed => b"E462: Could not prepare for reloading \"",
+            Self::ReloadFailed => b"E321: Could not reload \"",
         }
     }
 }
 
 pub(super) fn reload_error(kind: ReloadError, name: Option<&CStr>) {
-    let name_ptr = name.map_or(ptr::null(), |c| c.as_ptr().cast());
-    // SAFETY: Runs on the editor main thread with static format string and nullable NUL-terminated `name_ptr`.
-    unsafe {
-        semsg_fmt(
-            kind.format_cstr().as_ptr().cast(),
-            &[FormatArg::Str(name_ptr)],
-        );
+    let prefix = kind.prefix();
+    let name_bytes = name.map_or(b"(null)".as_slice(), CStr::to_bytes);
+    let mut msg = Vec::with_capacity(prefix.len() + name_bytes.len() + 2);
+    msg.extend_from_slice(prefix);
+    msg.extend_from_slice(name_bytes);
+    msg.extend_from_slice(b"\"\0");
+    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
+        crate::message::emsg_cstr(cstr);
     }
 }
 

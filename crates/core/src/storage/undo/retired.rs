@@ -394,10 +394,7 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
         let _ = (original, filename, fd, perm);
     }
 }
-pub(super) unsafe extern "C" fn reovim_undo_native_file_acl(
-    original: *const u8,
-    filename: *const u8,
-) {
+pub(super) extern "C" fn reovim_undo_native_file_acl(original: *const u8, filename: *const u8) {
     let acl = os_get_acl(original);
     os_set_acl(filename, acl);
     os_free_acl(acl);
@@ -820,8 +817,7 @@ mod l2_upcall_exports {
         original: *const u8,
         filename: *const u8,
     ) {
-        // SAFETY: Caller passes valid paths.
-        unsafe { reovim_undo_native_file_acl(original, filename) }
+        reovim_undo_native_file_acl(original, filename)
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_owner_matches")]
