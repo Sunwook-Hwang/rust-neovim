@@ -350,7 +350,8 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         }
         nlua_init_defaults();
         host::startup_time_msg(c"init default mappings & autocommands");
-        let none = !params.use_vimrc.is_null() && CStr::from_ptr(params.use_vimrc) == c"NONE";
+        let use_vimrc = (!params.use_vimrc.is_null()).then(|| CStr::from_ptr(params.use_vimrc));
+        let none = use_vimrc == Some(c"NONE");
         if none {
             *globals_retired::p_lpl.get().cast::<i32>() = i32::from(params.clean);
         }
@@ -358,7 +359,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         if !none || params.clean {
             filetype_plugin_enable();
         }
-        config::source_startup_scripts(params);
+        config::source_startup_scripts(use_vimrc);
         if !none || params.clean {
             filetype_maybe_enable();
             syn_maybe_enable();
