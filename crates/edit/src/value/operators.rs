@@ -42,6 +42,141 @@ impl RedoVisualGuard {
     }
 }
 
+/// Safe Rust line builder that assembles edited buffer lines in a `Vec<u8>` and hands off a
+/// NUL-terminated `xmalloc` buffer to `ml_replace` at a single centralized FFI boundary.
+struct XmallocLineBuf(Vec<u8>);
+
+impl XmallocLineBuf {
+    fn with_capacity(cap: usize) -> Self {
+        Self(Vec::with_capacity(cap))
+    }
+
+    fn push_slice(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn push_repeat(&mut self, byte: u8, count: usize) {
+        self.0.resize(self.0.len() + count, byte);
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[cfg(test)]
+    fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Allocates a NUL-terminated `xmalloc` buffer containing the assembled bytes for `ml_replace`.
+    fn into_xmalloc_cstr(self) -> *mut u8 {
+        let len = self.0.len();
+        // SAFETY: `xmalloc` returns a freshly allocated, non-overlapping writable buffer of `len + 1` bytes.
+        unsafe {
+            let ptr = crate::foundations::memory_retired::xmalloc(len + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(self.0.as_ptr(), ptr, len);
+            *ptr.add(len) = 0;
+            ptr
+        }
+    }
+}
+
+/// Pure Safe Rust builder for right-shifted block lines in `shift_block`.
+fn build_shift_right_line(
+    old_line: &[u8],
+    prefix_len: usize,
+    tabs: usize,
+    spaces: usize,
+    tail_offset: usize,
+) -> XmallocLineBuf {
+    let tail = old_line.get(tail_offset..).unwrap_or(&[]);
+    let mut out = XmallocLineBuf::with_capacity(prefix_len + tabs + spaces + tail.len());
+    out.push_slice(&old_line[..prefix_len.min(old_line.len())]);
+    out.push_repeat(TAB, tabs);
+    out.push_repeat(b' ', spaces);
+    out.push_slice(tail);
+    out
+}
+
+/// Pure Safe Rust builder for left-shifted block lines in `shift_block`.
+fn build_shift_left_line(
+    old_line: &[u8],
+    fixedlen: usize,
+    fill: usize,
+    non_white_offset: usize,
+) -> XmallocLineBuf {
+    let tail = old_line.get(non_white_offset..).unwrap_or(&[]);
+    let mut out = XmallocLineBuf::with_capacity(fixedlen + fill + tail.len());
+    out.push_slice(&old_line[..fixedlen.min(old_line.len())]);
+    out.push_repeat(b' ', fill);
+    out.push_slice(tail);
+    out
+}
+
+/// Pure Safe Rust builder for visual-block insert/append lines in `block_insert`.
+/// Returns `(built_line, end_col, skipped_tab_bytes)`.
+fn build_block_insert_line(
+    old_line: &[u8],
+    startcol: usize,
+    spaces: usize,
+    inserted: &[u8],
+    split_tab_width: Option<usize>,
+) -> (XmallocLineBuf, usize, i32) {
+    let prefix_end = startcol.min(old_line.len());
+    let (post_spaces, tail_start, skipped) = match split_tab_width {
+        Some(ts_val) if spaces > 0 && old_line.get(prefix_end) == Some(&TAB) => {
+            (ts_val.saturating_sub(spaces), prefix_end + 1, 1)
+        }
+        _ => (0, prefix_end, 0),
+    };
+    let tail = old_line.get(tail_start..).unwrap_or(&[]);
+    let mut out = XmallocLineBuf::with_capacity(
+        prefix_end + spaces + inserted.len() + post_spaces + tail.len(),
+    );
+    out.push_slice(&old_line[..prefix_end]);
+    out.push_repeat(b' ', spaces);
+    out.push_slice(inserted);
+    out.push_repeat(b' ', post_spaces);
+    let end_col = out.len();
+    out.push_slice(tail);
+    (out, end_col, skipped)
+}
+
+/// Pure Safe Rust builder for visual-block change continuation lines in `op_change`.
+fn build_block_change_line(
+    old_line: &[u8],
+    textcol: usize,
+    extra_spaces: usize,
+    inserted: &[u8],
+) -> XmallocLineBuf {
+    let prefix_end = textcol.min(old_line.len());
+    let tail = old_line.get(prefix_end..).unwrap_or(&[]);
+    let mut out =
+        XmallocLineBuf::with_capacity(prefix_end + extra_spaces + inserted.len() + tail.len());
+    out.push_slice(&old_line[..prefix_end]);
+    out.push_repeat(b' ', extra_spaces);
+    out.push_slice(inserted);
+    out.push_slice(tail);
+    out
+}
+
+/// Pure Safe Rust builder for visual-block deleted lines in `op_delete`.
+fn build_block_delete_line(
+    old_line: &[u8],
+    textcol: usize,
+    textlen: usize,
+    spaces: usize,
+) -> XmallocLineBuf {
+    let prefix_end = textcol.min(old_line.len());
+    let tail_start = textcol.saturating_add(textlen).min(old_line.len());
+    let tail = &old_line[tail_start..];
+    let mut out = XmallocLineBuf::with_capacity(prefix_end + spaces + tail.len());
+    out.push_slice(&old_line[..prefix_end]);
+    out.push_repeat(b' ', spaces);
+    out.push_slice(tail);
+    out
+}
+
 impl Drop for RedoVisualGuard {
     fn drop(&mut self) {
         redo_visual_set(self.saved);
@@ -555,26 +690,19 @@ unsafe fn shift_block(oap: *mut c_void, amount: i32) {
             let col_pre = bd.pre_whitesp_c - i32::from(bd.startspaces != 0);
             bd.textcol -= col_pre;
 
-            let new_line_len =
-                bd.textcol + tabs + spaces + (old_line_len - bd.textstart.offset_from(oldp) as i32);
-            newp =
-                crate::foundations::memory_retired::xmalloc(new_line_len as usize + 1).cast::<u8>();
-            ptr::copy(oldp, newp, bd.textcol as usize);
+            let old_slice = core::slice::from_raw_parts(oldp, old_line_len as usize);
+            let tail_offset = bd.textstart.offset_from(oldp) as usize;
             startcol = bd.textcol;
             oldlen = bd.textstart.offset_from(old_textstart) as i32 + col_pre;
             newlen = tabs + spaces;
-            ptr::write_bytes(newp.offset(bd.textcol as isize), TAB, tabs as usize);
-            ptr::write_bytes(
-                newp.offset((bd.textcol + tabs) as isize),
-                b' ',
+            newp = build_shift_right_line(
+                old_slice,
+                bd.textcol as usize,
+                tabs as usize,
                 spaces as usize,
-            );
-            // Note that STRMOVE() copies the trailing NUL.
-            ptr::copy(
-                bd.textstart,
-                newp.offset((bd.textcol + tabs + spaces) as isize),
-                strlen(bd.textstart) + 1,
-            );
+                tail_offset,
+            )
+            .into_xmalloc_cstr();
         } else {
             // left
             // The character column position of the beginning of the block is
@@ -623,26 +751,18 @@ unsafe fn shift_block(oap: *mut c_void, amount: i32) {
             let fill = destination_col - verbatim_copy_width;
 
             let fixedlen = verbatim_copy_end.offset_from(oldp) as i32;
-            // The replacement line will consist of:
-            // - the beginning of the original line up to "verbatim_copy_end",
-            // - "fill" number of spaces,
-            // - the rest of the line, pointed to by non_white.
-            let new_line_len =
-                fixedlen + fill + (old_line_len - non_white.offset_from(oldp) as i32);
-
-            newp =
-                crate::foundations::memory_retired::xmalloc(new_line_len as usize + 1).cast::<u8>();
+            let old_slice = core::slice::from_raw_parts(oldp, old_line_len as usize);
+            let non_white_offset = non_white.offset_from(oldp) as usize;
             startcol = fixedlen;
             oldlen = bd.textcol + non_white.offset_from(bd.textstart) as i32 - fixedlen;
             newlen = fill;
-            ptr::copy(oldp, newp, fixedlen as usize);
-            ptr::write_bytes(newp.offset(fixedlen as isize), b' ', fill as usize);
-            // Note that STRMOVE() copies the trailing NUL.
-            ptr::copy(
-                non_white,
-                newp.offset((fixedlen + fill) as isize),
-                strlen(non_white) + 1,
-            );
+            newp = build_shift_left_line(
+                old_slice,
+                fixedlen as usize,
+                fill as usize,
+                non_white_offset,
+            )
+            .into_xmalloc_cstr();
         }
         // replace the line
         let _ = crate::storage::memline::native::ml_replace((*cur).line, newp, false);
@@ -669,7 +789,6 @@ unsafe fn block_insert(
         let start: Position = load(oap, ops_hf::op_start());
         let end: Position = load(oap, ops_hf::op_end());
         let mut ts_val;
-        let mut count = 0; // extra spaces to replace a cut TAB
         let mut spaces = 0; // non-zero if cutting a TAB
         let mut offset; // pointer along new line
         let oldstate = *ops_hf::state();
@@ -683,14 +802,11 @@ unsafe fn block_insert(
                     break 'body; // OP_INSERT, line ends before block start
                 }
 
-                let mut oldp: *const u8 = ops_hf::line(lnum);
+                let oldp: *const u8 = ops_hf::line(lnum);
 
                 if b_insert {
                     ts_val = (*bdp).start_char_vcols;
                     spaces = (*bdp).startspaces;
-                    if spaces != 0 {
-                        count = ts_val - 1; // we're cutting a TAB
-                    }
                     offset = (*bdp).textcol;
                 } else {
                     // append
@@ -702,9 +818,6 @@ unsafe fn block_insert(
                         } else {
                             0
                         };
-                        if spaces != 0 {
-                            count = ts_val - 1; // we're cutting a TAB
-                        }
                         offset = (*bdp).textcol + (*bdp).textlen - i32::from(spaces != 0);
                     } else {
                         // spaces = number of spaces after the end of the line
@@ -712,7 +825,6 @@ unsafe fn block_insert(
                             spaces =
                                 (load::<i32>(oap, ops_hf::op_end_vcol()) - (*bdp).end_vcol) + 1;
                         }
-                        count = spaces;
                         offset = (*bdp).textcol + (*bdp).textlen;
                     }
                 }
@@ -723,56 +835,19 @@ unsafe fn block_insert(
                 }
                 spaces = spaces.max(0); // can happen when the cursor was moved
 
-                let newp = crate::foundations::memory_retired::xmalloc(
-                    ops_hf::line_len(lnum) as usize
-                        + spaces as usize
-                        + slen
-                        + if spaces > 0 && (*bdp).is_short == 0 {
-                            (ts_val - spaces) as usize
-                        } else {
-                            0
-                        }
-                        + count as usize
-                        + 1,
-                )
-                .cast::<u8>();
-
-                // copy up to shifted part
-                ptr::copy(oldp, newp, offset as usize);
-                oldp = oldp.offset(offset as isize);
+                let old_slice = core::slice::from_raw_parts(oldp, ops_hf::line_len(lnum) as usize);
+                let inserted = core::slice::from_raw_parts(s, slen);
                 let startcol = offset;
-
-                // insert pre-padding
-                ptr::write_bytes(newp.offset(offset as isize), b' ', spaces as usize);
-
-                // copy the new text
-                ptr::copy(s, newp.offset((offset + spaces) as isize), slen);
-                offset += slen as i32;
-
-                let mut skipped = 0;
-                if spaces > 0 && (*bdp).is_short == 0 {
-                    if *oldp == TAB {
-                        // insert post-padding
-                        ptr::write_bytes(
-                            newp.offset((offset + spaces) as isize),
-                            b' ',
-                            (ts_val - spaces) as usize,
-                        );
-                        // We're splitting a TAB, don't copy it.
-                        oldp = oldp.add(1);
-                        // We allowed for that TAB, remember this now
-                        count += 1;
-                        skipped = 1;
-                    } else {
-                        // Not a TAB, no extra spaces
-                        count = spaces;
-                    }
-                }
-
-                if spaces > 0 {
-                    offset += count;
-                }
-                ptr::copy(oldp, newp.offset(offset as isize), strlen(oldp) + 1);
+                let split_tab_width = ((*bdp).is_short == 0).then_some(ts_val as usize);
+                let (built, end_col, skipped) = build_block_insert_line(
+                    old_slice,
+                    startcol as usize,
+                    spaces as usize,
+                    inserted,
+                    split_tab_width,
+                );
+                offset = end_col as i32;
+                let newp = built.into_xmalloc_cstr();
 
                 let _ = crate::storage::memline::native::ml_replace(lnum, newp, false);
                 ops_hf::splice_cols(lnum - 1, startcol, skipped, offset - startcol);
@@ -1878,16 +1953,13 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
 
             let ins_len = ops_hf::line_len(ostart.line) - pre_textlen;
             if ins_len > 0 {
-                // Subsequent calls to ml_get() flush the firstline data - take a
-                // copy of the inserted text.
-                let ins_text =
-                    crate::foundations::memory_retired::xmalloc(ins_len as usize + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(
+                // Subsequent calls to ml_get() flush the firstline data - take an owned
+                // Safe Rust copy of the inserted text.
+                let ins_text = core::slice::from_raw_parts(
                     firstline.offset(bd.textcol as isize),
-                    ins_text,
                     ins_len as usize,
-                );
-                *ins_text.add(ins_len as usize) = 0;
+                )
+                .to_vec();
                 let mut linenr = ostart.line + 1;
                 while linenr <= oend.line {
                     ops_hf::block_prep(oap, &raw mut bd, linenr, true);
@@ -1912,27 +1984,17 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
                         } else {
                             vpos.extra = 0;
                         }
-                        let oldp = ops_hf::line(linenr);
-                        let newp = crate::foundations::memory_retired::xmalloc(
-                            ops_hf::line_len(linenr) as usize
-                                + vpos.extra as usize
-                                + ins_len as usize
-                                + 1,
-                        )
-                        .cast::<u8>();
-                        // copy up to block start
-                        ptr::copy(oldp, newp, bd.textcol as usize);
-                        let mut newlen = bd.textcol;
-                        ptr::write_bytes(newp.offset(newlen as isize), b' ', vpos.extra as usize);
-                        newlen += vpos.extra;
-                        ptr::copy(ins_text, newp.offset(newlen as isize), ins_len as usize);
-                        newlen += ins_len;
-                        let rest = oldp.offset(bd.textcol as isize);
-                        ptr::copy_nonoverlapping(
-                            rest,
-                            newp.offset(newlen as isize),
-                            strlen(rest) + 1,
+                        let old_slice = core::slice::from_raw_parts(
+                            ops_hf::line(linenr),
+                            ops_hf::line_len(linenr) as usize,
                         );
+                        let newp = build_block_change_line(
+                            old_slice,
+                            bd.textcol as usize,
+                            vpos.extra as usize,
+                            &ins_text,
+                        )
+                        .into_xmalloc_cstr();
                         let _ = crate::storage::memline::native::ml_replace(linenr, newp, false);
                         ops_hf::splice_cols(linenr - 1, bd.textcol, 0, vpos.extra + ins_len);
                     }
@@ -1953,7 +2015,6 @@ unsafe fn op_change(oap: *mut c_void) -> i32 {
                     0,
                     true,
                 );
-                ops_hf::xfree(ins_text.cast());
             }
         }
         ops_hf::auto_format();
@@ -3631,15 +3692,15 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
             len -= add;
             let ins_len = len - pre_textlen - offset;
             if pre_textlen >= 0 && ins_len > 0 {
-                let ins_text =
-                    crate::foundations::memory_retired::xmalloc(ins_len as usize + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(firstline, ins_text, ins_len as usize);
-                *ins_text.add(ins_len as usize) = 0;
+                let mut ins_text = Vec::with_capacity(ins_len as usize + 1);
+                ins_text
+                    .extend_from_slice(core::slice::from_raw_parts(firstline, ins_len as usize));
+                ins_text.push(0);
                 // block handled here
                 if ops_hf::u_save((*ostart).line, (*oend).line + 1) == 1 {
                     block_insert(
                         oap,
-                        ins_text,
+                        ins_text.as_ptr(),
                         ins_len as usize,
                         *o_type == OP_INSERT,
                         &raw mut bd,
@@ -3652,7 +3713,6 @@ unsafe fn op_insert(oap: *mut c_void, count1: i32) {
                         .get()
                         .cast::<*mut c_void>(),
                 );
-                ops_hf::xfree(ins_text.cast());
             }
         }
     }
@@ -3801,29 +3861,17 @@ unsafe fn op_delete(oap: *mut c_void) -> i32 {
                             (*cur).extra = 0;
                         }
 
-                        // "n" == number of chars deleted
-                        // If we delete a TAB, it may be replaced by several characters.
-                        let n = bd.textlen - bd.startspaces - bd.endspaces;
-                        let oldp = ops_hf::line(lnum);
-                        let newp = crate::foundations::memory_retired::xmalloc(
-                            (ops_hf::line_len(lnum) as usize).wrapping_sub(n as usize) + 1,
+                        let old_slice = core::slice::from_raw_parts(
+                            ops_hf::line(lnum),
+                            ops_hf::line_len(lnum) as usize,
+                        );
+                        let newp = build_block_delete_line(
+                            old_slice,
+                            bd.textcol as usize,
+                            bd.textlen as usize,
+                            (bd.startspaces + bd.endspaces) as usize,
                         )
-                        .cast::<u8>();
-                        // copy up to deleted part
-                        ptr::copy(oldp, newp, bd.textcol as usize);
-                        // insert spaces
-                        ptr::write_bytes(
-                            newp.offset(bd.textcol as isize),
-                            b' ',
-                            bd.startspaces as usize + bd.endspaces as usize,
-                        );
-                        // copy the part after the deleted part
-                        let rest = oldp.offset((bd.textcol + bd.textlen) as isize);
-                        ptr::copy_nonoverlapping(
-                            rest,
-                            newp.offset((bd.textcol + bd.startspaces + bd.endspaces) as isize),
-                            strlen(rest) + 1,
-                        );
+                        .into_xmalloc_cstr();
                         // replace the line
                         let _ = crate::storage::memline::native::ml_replace(lnum, newp, false);
 
@@ -5165,5 +5213,33 @@ mod tests {
         assert_eq!(restored.rv_count, initial.rv_count);
         assert_eq!(restored.rv_arg, initial.rv_arg);
         redo_visual_set(EMPTY_REDO_VISUAL);
+    }
+
+    #[test]
+    fn xmalloc_line_builders_handle_shift_insert_change_and_delete() {
+        let right = build_shift_right_line(b"  hello", 2, 1, 2, 2);
+        assert_eq!(right.as_slice(), b"  \t  hello");
+
+        let left = build_shift_left_line(b"  \thello", 2, 3, 3);
+        assert_eq!(left.as_slice(), b"     hello");
+
+        // Block insert without tab split.
+        let (ins, end_col, skipped) = build_block_insert_line(b"abcdef", 2, 1, b"XY", Some(4));
+        assert_eq!(ins.as_slice(), b"ab XYcdef");
+        assert_eq!(end_col, 5);
+        assert_eq!(skipped, 0);
+
+        // Block insert splitting a TAB (width 4, 1 space before -> 3 spaces after, TAB skipped).
+        let (ins_tab, end_col_tab, skipped_tab) =
+            build_block_insert_line(b"a\tz", 1, 1, b"XY", Some(4));
+        assert_eq!(ins_tab.as_slice(), b"a XY   z");
+        assert_eq!(end_col_tab, 7);
+        assert_eq!(skipped_tab, 1);
+
+        let changed = build_block_change_line(b"hello", 2, 3, b"ZZ");
+        assert_eq!(changed.as_slice(), b"he   ZZllo");
+
+        let deleted = build_block_delete_line(b"abcdef", 1, 3, 2);
+        assert_eq!(deleted.as_slice(), b"a  ef");
     }
 }
