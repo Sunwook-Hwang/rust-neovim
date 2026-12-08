@@ -3,7 +3,7 @@
 
 use super::{
     globals_retired, main_retired as host,
-    params::{StartupParams, global_alist_mut, with_global_alist},
+    params::{StartupParams, with_global_alist, with_global_alist_mut},
 };
 use crate::{
     allocation::xfree,
@@ -63,8 +63,10 @@ pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
         set_init_tablocal();
         win_alloc_first();
         host::startup_time_msg(c"init first window");
-        alist_init(globals_retired::global_alist.get().cast());
-        global_alist_mut().id = 0;
+        with_global_alist_mut(|alist| {
+            alist_init(core::ptr::from_mut(alist).cast());
+            alist.id = 0;
+        });
         init_homedir();
         set_init_1(clean);
         log_init();

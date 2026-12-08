@@ -114,12 +114,6 @@ fn callback_reader_init() -> CallbackReader {
     }
 }
 
-#[inline]
-pub(super) fn c_stdout() -> *mut c_void {
-    // SAFETY: Reading C `stdout` global pointer is valid on the main thread.
-    unsafe { stdout }
-}
-
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_isatty as os_isatty;
 pub(super) fn diffopt_horizontal() -> bool {
     // SAFETY: Reading `diffopt_horizontal` flag has no preconditions.
@@ -497,36 +491,24 @@ pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>
 }
 
 pub(super) fn scan_reserve_argument() {
-    // SAFETY: `global_alist` is a valid global `garray_T` on the main thread.
-    unsafe {
-        crate::garray::ga_grow(globals_retired::global_alist.get().cast(), 1);
-    }
+    super::params::with_global_alist_mut(|alist| alist.reserve(1));
 }
 
 pub(super) fn scan_first_argument() -> *const c_char {
-    // SAFETY: `global_alist` is a valid global `GArray` on the main thread; when `len > 0`, `data` holds entries.
-    unsafe {
-        let ga = &*globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<crate::garray::GArray>();
-        if ga.len > 0 && !ga.data.is_null() {
-            alist_name(ga.data.cast()).cast()
-        } else {
-            ptr::null()
-        }
-    }
+    super::params::with_global_alist(|alist| {
+        let Some(first) = alist.entries().first() else {
+            return ptr::null();
+        };
+        // SAFETY: `first` points to an initialized `ArgEntry` in `global_alist` on the main thread.
+        unsafe { alist_name(ptr::from_ref(first).cast_mut().cast()).cast() }
+    })
 }
 
 pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {
-    // SAFETY: `global_alist` is initialized and `name` is a valid NUL-terminated C string.
-    unsafe {
-        alist_add(
-            globals_retired::global_alist.get().cast(),
-            name.cast(),
-            flag,
-        );
-    }
+    super::params::with_global_alist_mut(|alist| {
+        // SAFETY: `alist` is `global_alist` and `name` is a valid NUL-terminated C string.
+        unsafe { alist_add(ptr::from_mut(alist).cast(), name.cast(), flag) }
+    });
 }
 
 pub(super) fn scan_swapcommand(command: &[u8]) {
@@ -556,14 +538,15 @@ pub(super) fn entry_has_files() -> bool {
 }
 
 pub(super) fn entry_has_terminal() -> bool {
-    // SAFETY: Reading TTY flags initialized during startup on the main thread.
+    if reovim_base::editor_globals::stdin_isatty() || reovim_base::editor_globals::stdout_isatty() {
+        return true;
+    }
+    // SAFETY: Reading `stderr_isatty` initialized during startup on the main thread.
     unsafe {
-        reovim_base::editor_globals::stdin_isatty()
-            || reovim_base::editor_globals::stdout_isatty()
-            || *globals_retired::stderr_isatty
-                .get()
-                .cast_const()
-                .cast::<bool>()
+        *globals_retired::stderr_isatty
+            .get()
+            .cast_const()
+            .cast::<bool>()
     }
 }
 
@@ -581,16 +564,17 @@ pub(super) fn entry_server_error() {
 pub(super) fn entry_unbuffer_stdout() {
     // SAFETY: Disabling buffering on `stdout` before output is valid on the main thread.
     unsafe {
-        setbuf(c_stdout(), ptr::null_mut());
+        setbuf(stdout, ptr::null_mut());
     }
 }
 
 pub(super) fn entry_set_message_row() {
-    // SAFETY: `Rows`, `p_ch`, `cmdline_row`, and `msg_row` are main-thread startup globals.
+    let row = compute_message_row(
+        crate::value::window::host::rows_val(),
+        crate::value::window::host::command_height_val(),
+    );
+    // SAFETY: `cmdline_row` and `msg_row` are main-thread startup globals.
     unsafe {
-        let rows = *globals_retired::Rows.get().cast_const().cast::<c_int>();
-        let p_ch = *globals_retired::p_ch.get().cast_const().cast::<i64>();
-        let row = compute_message_row(rows, p_ch);
         *globals_retired::cmdline_row.get().cast::<c_int>() = row;
         *globals_retired::msg_row.get().cast::<c_int>() = row;
     }
@@ -817,18 +801,19 @@ pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
 }
 
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {
-    // SAFETY: Runs main-thread `reovim_getout` sequence and terminates via `os_exit`.
-    unsafe {
-        debug_assert!(
+    #[cfg(debug_assertions)]
+    {
+        // SAFETY: Reading `ui_client_channel_id` on the main thread for debug invariant check.
+        let channel_id = unsafe {
             *globals_retired::ui_client_channel_id
                 .get()
                 .cast_const()
                 .cast::<u64>()
-                == 0
-        );
-        let code = reovim_getout(exitval);
-        os_exit(code)
+        };
+        debug_assert_eq!(channel_id, 0);
     }
+    let code = reovim_getout(exitval);
+    exit_process(code)
 }
 
 #[unsafe(no_mangle)]

@@ -46,6 +46,14 @@ impl ArgList {
     pub(super) fn is_empty(&self) -> bool {
         self.entries.len <= 0
     }
+    /// Reserves capacity for at least `needed` additional entries.
+    #[inline]
+    pub(super) fn reserve(&mut self, needed: i32) {
+        // SAFETY: `&mut self.entries` is a valid `GArray` with exclusive mutable access.
+        unsafe {
+            crate::garray::ga_grow(ptr::from_mut(&mut self.entries).cast(), needed);
+        }
+    }
 }
 
 /// Runs `f` with a shared reference to the editor's `global_alist`.
@@ -56,14 +64,12 @@ pub(super) fn with_global_alist<R>(f: impl FnOnce(&ArgList) -> R) -> R {
     f(list)
 }
 
-/// Returns a mutable reference to the editor's `global_alist`.
-///
-/// # Safety
-/// Must be called on the editor main thread with exclusive access to `global_alist`.
+/// Runs `f` with an exclusive mutable reference to the editor's `global_alist`.
 #[inline]
-pub(super) unsafe fn global_alist_mut() -> &'static mut ArgList {
-    // SAFETY: `global_alist` is a 32-byte 8-byte-aligned global storing an `alist_T`.
-    unsafe { &mut *super::globals_retired::global_alist.get().cast::<ArgList>() }
+pub(super) fn with_global_alist_mut<R>(f: impl FnOnce(&mut ArgList) -> R) -> R {
+    // SAFETY: `global_alist` is a 32-byte 8-byte-aligned global storing an `alist_T` on the main thread.
+    let list = unsafe { &mut *super::globals_retired::global_alist.get().cast::<ArgList>() };
+    f(list)
 }
 
 #[repr(C)]
