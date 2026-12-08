@@ -9,13 +9,28 @@ use crate::{
     filesystem::buffered::file_try_read_buffered,
     value::decode::{decode_string, msgpack::unpack_typval},
 };
-use core::mem;
+use core::mem::size_of;
 use reovim_ui::api::helpers::reovim_api_copy_string as copy_string;
 #[repr(C)]
 struct Vector<T> {
     pub size: usize,
     capacity: usize,
     pub items: *mut T,
+}
+impl<T> Default for Vector<T> {
+    fn default() -> Self {
+        Self {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        }
+    }
+}
+fn empty_api_string() -> ApiString {
+    ApiString {
+        data: ptr::null_mut(),
+        size: 0,
+    }
 }
 #[repr(C)]
 struct MarkDict {
@@ -25,7 +40,19 @@ struct MarkDict {
     col: i64,
     file: ApiString,
 }
+impl Default for MarkDict {
+    fn default() -> Self {
+        Self {
+            fields: 0,
+            name: 0,
+            line: 0,
+            col: 0,
+            file: empty_api_string(),
+        }
+    }
+}
 #[repr(C)]
+#[derive(Default)]
 struct RegDict {
     fields: u64,
     lines: Vector<ApiString>,
@@ -40,6 +67,16 @@ struct BufDict {
     line: i64,
     col: i64,
     file: ApiString,
+}
+impl Default for BufDict {
+    fn default() -> Self {
+        Self {
+            fields: 0,
+            line: 0,
+            col: 0,
+            file: empty_api_string(),
+        }
+    }
 }
 #[repr(i32)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -77,10 +114,8 @@ enum Error {
     BufferFile,
     ExtraBytes,
 }
-unsafe fn deallocate<T>(p: *mut T) {
-    unsafe { xfree(p.cast()) }
-}
 unsafe fn dupz(s: ApiString) -> *mut u8 {
+    // SAFETY: Caller passes a valid `ApiString` slice from MessagePack decoding.
     unsafe { xmemdupz(s.data.cast(), s.size).cast() }
 }
 fn has(fields: u64, index: u32) -> bool {
@@ -197,6 +232,31 @@ struct Reader {
     detail: *mut u8,
 }
 impl Reader {
+    fn new(pos: *const u8, len: usize) -> Self {
+        Self {
+            pos,
+            len,
+            extra: Vector::default(),
+            detail: ptr::null_mut(),
+        }
+    }
+
+    fn take_extra(&mut self) -> Native {
+        let items = self.extra.items.cast();
+        self.extra = Vector::default();
+        items
+    }
+}
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // SAFETY: `detail` and `extra.items` are either null, transferred via `take_extra`, or xmalloc-owned by this `Reader`.
+        unsafe {
+            xfree(self.detail.cast());
+            xfree(self.extra.items.cast());
+        }
+    }
+}
+impl Reader {
     unsafe fn dict<T>(&mut self, value: *mut T, kind: usize, extra: *mut Vector<u8>) -> bool {
         unsafe {
             unpack_keydict(
@@ -233,7 +293,7 @@ impl Reader {
                 EntryData::Header(_) => {}
                 EntryData::Search(s) => {
                     if !self.dict(s, 0, ad) {
-                        s.pattern = mem::zeroed();
+                        s.pattern = empty_api_string();
                         return Err(Error::SearchDict);
                     }
                     if !has(s.fields, 8) {
@@ -245,7 +305,7 @@ impl Reader {
                 | EntryData::Jump(m)
                 | EntryData::LocalMark(m)
                 | EntryData::Change(m) => {
-                    let mut dict: MarkDict = mem::zeroed();
+                    let mut dict = MarkDict::default();
                     if !self.dict(&raw mut dict, 1, ad) {
                         return Err(Error::MarkDict);
                     }
@@ -267,9 +327,9 @@ impl Reader {
                     validate_mark_fields(m.position[0], m.position[1], !m.filename.is_null())?;
                 }
                 EntryData::Register(r) => {
-                    let mut d: RegDict = mem::zeroed();
+                    let mut d = RegDict::default();
                     if !self.dict(&raw mut d, 2, ad) {
-                        deallocate(d.lines.items);
+                        xfree(d.lines.items.cast());
                         return Err(Error::RegDict);
                     }
                     if d.lines.size == 0 {
@@ -282,7 +342,7 @@ impl Reader {
                             .add(i)
                             .write(copy_string(*d.lines.items.add(i), ptr::null_mut()));
                     }
-                    deallocate(d.lines.items);
+                    xfree(d.lines.items.cast());
                     if has(d.fields, 4) {
                         r.unnamed = d.unnamed;
                     }
@@ -373,10 +433,10 @@ impl Reader {
                     }
                     items.reserve(n as usize);
                     for _ in 0..n as usize {
-                        let mut d: BufDict = mem::zeroed();
-                        let mut ext = mem::zeroed();
+                        let mut d = BufDict::default();
+                        let mut ext = Vector::<u8>::default();
                         if !self.dict(&raw mut d, 3, &raw mut ext) {
-                            deallocate(ext.items);
+                            xfree(ext.items.cast());
                             return Err(Error::BufferDict);
                         }
                         let filename = if has(d.fields, 2) {
@@ -495,12 +555,7 @@ pub(super) unsafe fn reovim_shada_read_next_item(
                 Some(v) => v.as_ptr(),
                 None => buffered,
             };
-            let mut reader = Reader {
-                pos: buf,
-                len,
-                extra: mem::zeroed(),
-                detail: ptr::null_mut(),
-            };
+            let mut reader = Reader::new(buf, len);
             if verify || unknown && pos == 0 {
                 let state = reader.skip();
                 let status = reovim_shada_check_status(parse_pos, state, reader.len);
@@ -523,12 +578,10 @@ pub(super) unsafe fn reovim_shada_read_next_item(
             let success = reader.body(out, pos);
             drop(owned_buf);
             if success {
-                out.extra = reader.extra.items.cast();
+                out.extra = reader.take_extra();
                 return Status::Success;
             }
             *out = Entry::empty();
-            deallocate(reader.detail);
-            deallocate(reader.extra.items);
             return Status::Malformed;
         }
     }

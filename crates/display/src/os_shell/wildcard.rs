@@ -248,18 +248,6 @@ enum ReadError {
     Read,
 }
 
-fn with_path_from_bytes<R>(bytes: &[u8], f: impl FnOnce(&Path) -> R) -> Option<R> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        Some(f(Path::new(std::ffi::OsStr::from_bytes(bytes))))
-    }
-    #[cfg(not(unix))]
-    {
-        std::str::from_utf8(bytes).ok().map(|s| f(Path::new(s)))
-    }
-}
-
 fn read_output_from_path(path: &Path) -> Result<Vec<u8>, ReadError> {
     let mut file = std::fs::File::open(path).map_err(|_| ReadError::NoFile)?;
     let mut buffer = Vec::new();

@@ -8,12 +8,12 @@ use super::{
 use crate::{
     allocation::{xfree, xmalloc},
     decoration::NativeVec,
-    filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message,
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
     upcalls_l4_eval::reovim_upcall_l4e_filter_command as reovim_filter_command,
 };
-use core::{ffi::CStr, mem, ptr, slice};
+use core::{ffi::CStr, ptr};
+use std::{io::Read as _, path::Path};
 
 pub(super) const SHELL_OPT_EXPAND: i32 = 2;
 const SHELL_OPT_DO_OUT: i32 = 4;
@@ -25,11 +25,35 @@ const MODE_EXTERNCMD: i32 = 0x5000;
 const PROF_YES: i32 = 1;
 const VV_SHELL_ERROR: i32 = 6;
 const UI_MESSAGES: i32 = 4;
-pub(super) const SEEK_SET: i32 = 0;
-pub(super) const SEEK_END: i32 = 2;
 pub(super) const MAXPATHL: usize = 4096;
-pub(super) const READBIN: &CStr = c"rb";
-pub(super) use crate::ffi::libc_ext::{fclose, fread, fseek, ftell};
+
+pub(super) fn with_path_from_bytes<R>(bytes: &[u8], f: impl FnOnce(&Path) -> R) -> Option<R> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(f(Path::new(std::ffi::OsStr::from_bytes(bytes))))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes).ok().map(|s| f(Path::new(s)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadTempError {
+    Open,
+    Read,
+}
+
+fn read_temp_from_path(path: &Path) -> Result<Vec<u8>, ReadTempError> {
+    let mut file = std::fs::File::open(path).map_err(|_| ReadTempError::Open)?;
+    let mut buf = Vec::new();
+    let res = file.read_to_end(&mut buf);
+    drop(file);
+    let _ = std::fs::remove_file(path);
+    res.map_err(|_| ReadTempError::Read)?;
+    Ok(buf)
+}
 
 pub(super) use crate::filesystem::tempdir::tempname as vim_tempname;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
@@ -89,7 +113,11 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
             .get()
             .cast_const()
             .cast::<i32>();
-        let mut input: NativeVec<u8> = mem::zeroed();
+        let mut input = NativeVec::<u8> {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
         let mut output = ptr::null_mut();
         let mut dest = ptr::null_mut();
         let plan = plan_shell_io(flags);
@@ -188,44 +216,38 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
 unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated temp file path and optional writable `ret_len`.
     unsafe {
-        let f = reovim_os_fopen(path, READBIN.as_ptr().cast());
-        let len = if f.is_null() || fseek(f, 0, SEEK_END) == -1 {
-            -1
-        } else {
-            ftell(f)
-        };
-        if len == -1 || fseek(f, 0, SEEK_SET) == -1 {
-            message::semsg_fmt(
-                reovim_text_gettext(
-                    (&raw const crate::startup::globals_retired::e_cannot_read_from_str_2).cast(),
-                ),
-                &[message::FormatArg::Str(path)],
-            );
-            if !f.is_null() {
-                fclose(f);
+        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
+        let mut data = match with_path_from_bytes(path_bytes, read_temp_from_path) {
+            Some(Ok(data)) => data,
+            Some(Err(ReadTempError::Read)) => {
+                message::semsg_fmt(
+                    reovim_text_gettext(
+                        (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
+                    ),
+                    &[message::FormatArg::Str(path)],
+                );
+                return ptr::null_mut();
             }
-            return ptr::null_mut();
-        }
-        let len = len as usize;
-        let out = xmalloc(len + 1).cast::<u8>();
-        let n = fread(out.cast(), 1, len, f);
-        fclose(f);
-        reovim_os_remove(path);
-        if n != len {
-            message::semsg_fmt(
-                reovim_text_gettext(
-                    (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
-                ),
-                &[message::FormatArg::Str(path)],
-            );
-            free(out);
-            return ptr::null_mut();
-        }
+            Some(Err(ReadTempError::Open)) | None => {
+                message::semsg_fmt(
+                    reovim_text_gettext(
+                        (&raw const crate::startup::globals_retired::e_cannot_read_from_str_2)
+                            .cast(),
+                    ),
+                    &[message::FormatArg::Str(path)],
+                );
+                return ptr::null_mut();
+            }
+        };
+        let len = data.len();
+        data.push(0);
         if ret_len.is_null() {
-            sanitize_cmd_output_nul(slice::from_raw_parts_mut(out, len + 1), len);
+            sanitize_cmd_output_nul(&mut data, len);
         } else {
             *ret_len = len;
         }
+        let out = xmalloc(len + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(data.as_ptr(), out, len + 1);
         out
     }
 }
@@ -354,5 +376,18 @@ mod tests {
                 forward_output: true,
             }
         );
+    }
+
+    #[test]
+    fn read_temp_from_path_reads_and_removes_file_or_reports_open_error() {
+        let missing = std::env::temp_dir().join("reovim_f64_missing_temp_file_xyz");
+        assert_eq!(read_temp_from_path(&missing), Err(ReadTempError::Open));
+
+        let path =
+            std::env::temp_dir().join(format!("reovim_f64_read_temp_{}.tmp", std::process::id()));
+        std::fs::write(&path, b"hello\0world").unwrap();
+        let bytes = read_temp_from_path(&path).unwrap();
+        assert_eq!(bytes, b"hello\0world");
+        assert!(!path.exists());
     }
 }
