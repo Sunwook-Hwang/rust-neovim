@@ -153,7 +153,8 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
         drop(owned_message);
     }
 }
-unsafe fn report_action(action: i32, pending: i32, value: *mut c_void) {
+fn report_action(action: i32, pending: i32, value: *mut c_void) {
+    // SAFETY: `value` and main-thread diagnostics/verbose globals are valid.
     unsafe {
         if *life::verbose() >= 14 || reovim_base::editor_globals::debug_break_level() > 0 {
             if reovim_base::editor_globals::debug_break_level() <= 0 {
@@ -171,9 +172,7 @@ macro_rules! report_export {
         /// # Safety
         /// Pending value and Native diagnostics services follow the original report contract.
         pub unsafe extern "C-unwind" fn $name(pending: i32, value: *mut c_void) {
-            unsafe {
-                report_action($action, pending, value);
-            }
+            report_action($action, pending, value);
         }
     };
 }

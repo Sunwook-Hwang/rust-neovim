@@ -13,7 +13,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-pub unsafe fn field<T>(command: *mut c_void, index: usize) -> *mut T {
+pub(super) fn field<T>(command: *mut c_void, index: usize) -> *mut T {
     // SAFETY: `index` is within `reovim_ex_command_offsets` and `command` is a valid `exarg_T*`.
     unsafe {
         command
@@ -26,19 +26,19 @@ pub unsafe fn field<T>(command: *mut c_void, index: usize) -> *mut T {
             .cast()
     }
 }
-pub(super) unsafe fn stack(command: *mut c_void) -> *mut ConditionalStack {
+pub(super) fn stack(command: *mut c_void) -> *mut ConditionalStack {
     // SAFETY: `command` is a valid `exarg_T*`.
     unsafe { *field(command, 4) }
 }
-unsafe fn arg(command: *mut c_void) -> *mut u8 {
+fn arg(command: *mut c_void) -> *mut u8 {
     // SAFETY: `command` is a valid `exarg_T*`.
     unsafe { *field(command, 0) }
 }
-unsafe fn id(command: *mut c_void) -> i32 {
+fn id(command: *mut c_void) -> i32 {
     // SAFETY: `command` is a valid `exarg_T*`.
     unsafe { *field(command, 1) }
 }
-pub(super) unsafe fn error(command: *mut c_void, kind: i32) {
+pub(super) fn error(command: *mut c_void, kind: i32) {
     // SAFETY: `command` is a valid `exarg_T*` and `kind` is a valid error index.
     unsafe {
         *field::<*const u8>(command, 3) = retired::reovim_ex_command_text(kind);
@@ -57,9 +57,8 @@ fn should_skip_cond(
 }
 macro_rules! command {
     ($name:ident,$e:ident,$body:block) => {
-        /// # Safety
-        /// Command fields, Native state and kernel services follow the original Ex command contract.
-        pub unsafe extern "C-unwind" fn $name($e: *mut c_void) {
+        pub(super) fn $name($e: *mut c_void) {
+            // SAFETY: Command fields, Native state, and kernel services follow the Ex command contract.
             unsafe { $body }
         }
     };

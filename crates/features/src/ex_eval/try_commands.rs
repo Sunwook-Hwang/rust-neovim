@@ -11,9 +11,7 @@ use super::{
 };
 use core::{ffi::c_void, ptr};
 
-/// # Safety
-/// Native Ex arguments, state and regex callbacks must obey ex_catch's contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void) {
+pub(super) fn reovim_ex_catch(e: *mut c_void) {
     // SAFETY: Caller obeys `ex_catch` Native Ex argument, state, and regex contracts.
     unsafe {
         let s = stack(e);
@@ -128,9 +126,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void) {
         }
     }
 }
-/// # Safety
-/// Command and exception state must obey ex_finally's Native ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void) {
+pub(super) fn reovim_ex_finally(e: *mut c_void) {
     // SAFETY: Caller obeys `ex_finally` command and exception state contracts.
     unsafe {
         let s = stack(e);
@@ -182,9 +178,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void) {
         }
     }
 }
-/// # Safety
-/// Native Ex arguments and pending values must obey ex_endtry's ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void) {
+pub(super) fn reovim_ex_endtry(e: *mut c_void) {
     // SAFETY: Caller obeys `ex_endtry` Native Ex argument and pending value contracts.
     unsafe {
         let s = stack(e);

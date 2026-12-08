@@ -76,7 +76,8 @@ export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),{
 export_safe!(reovim_exception_state_clear,()->(),{
     *exc::current()=ptr::null_mut();*exc::thrown()=false;reovim_base::editor_globals::set_need_rethrow(false);*exc::try_level()=0;*exc::errors()=0;
 });
-unsafe fn stack_field<T>(stack: *mut c_void, index: usize) -> *mut T {
+fn stack_field<T>(stack: *mut c_void, index: usize) -> *mut T {
+    // SAFETY: `index` is within `exc::stack_offsets()` and `stack` is a valid `cstack_T*`.
     unsafe {
         stack
             .cast::<u8>()

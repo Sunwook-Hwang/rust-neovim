@@ -37,11 +37,13 @@ use core::{ffi::c_void, mem::size_of};
 type EvaluatorHost = c_void;
 type IterationHost = c_void;
 #[inline]
-pub(super) unsafe fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
+pub(super) fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
+    // SAFETY: `expr` is a valid NUL-terminated Vim regex pattern on the editor main thread.
     unsafe { (crate::regex::entry_vim_regcomp(expr.cast_const().cast(), re_flags)).cast() }
 }
 #[inline]
-pub(super) unsafe fn vim_regfree(prog: *mut c_void) {
+pub(super) fn vim_regfree(prog: *mut c_void) {
+    // SAFETY: `prog` was allocated by `vim_regcomp` (or is null).
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
 
@@ -284,7 +286,8 @@ unsafe extern "C" fn reovim_pending_format(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_command_debug(eap: *mut c_void) -> bool {
+pub(super) fn reovim_ex_command_debug(eap: *mut c_void) -> bool {
+    // SAFETY: `eap` is a valid main-thread `exarg_T*`.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped(eap.cast()) }
 }
 
@@ -317,7 +320,8 @@ pub(super) fn reovim_ex_command_text(kind: i32) -> *const u8 {
     .cast()
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_command_expression_error(arg: *const u8) {
+pub(super) fn reovim_ex_command_expression_error(arg: *const u8) {
+    // SAFETY: `arg` is a valid NUL-terminated expression string on the editor main thread.
     unsafe {
         let _ = crate::message::semsg_fmt(
             c"E15: Invalid expression: \"%s\"".as_ptr().cast(),
@@ -333,20 +337,15 @@ pub(super) fn reovim_ex_command_endfunction() {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_try_skip_pattern(
-    startp: *mut u8,
-    delim: i32,
-    magic: i32,
-) -> *mut u8 {
+pub(super) fn reovim_ex_try_skip_pattern(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
+    // SAFETY: `startp` is a valid NUL-terminated `:catch` pattern string.
     unsafe { skip_regexp_err(startp, delim, magic) }
 }
 
 pub(super) use vim_regcomp as reovim_ex_try_compile;
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_try_matches(
-    program: *mut *mut c_void,
-    value: *mut u8,
-) -> bool {
+pub(super) fn reovim_ex_try_matches(program: *mut *mut c_void, value: *mut u8) -> bool {
+    // SAFETY: `program` holds a compiled `regprog_T*` and `value` is a NUL-terminated exception string.
     unsafe {
         let mut regmatch = RegMatch([0u8; REGMATCH_SIZE]);
         regmatch
@@ -366,7 +365,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_try_matches(
 
 pub(super) use vim_regfree as reovim_ex_try_free;
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
+pub(super) fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
+    // SAFETY: `arg` is a valid NUL-terminated string on the editor main thread.
     unsafe {
         let fmt = if kind == 0 {
             c"E488: Trailing characters: %s"
@@ -378,13 +378,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_try_diagnostic(kind: i32, arg: 
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_try_return(eap: *mut c_void, value: *mut c_void) {
+pub(super) fn reovim_ex_try_return(eap: *mut c_void, value: *mut c_void) {
+    // SAFETY: `eap` and `value` are valid main-thread Ex return pointers.
     unsafe {
         do_return(eap, false, false, value);
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_try_finish(eap: *mut c_void) {
+pub(super) fn reovim_ex_try_finish(eap: *mut c_void) {
+    // SAFETY: `eap` is a valid main-thread `exarg_T*`.
     unsafe { crate::runtime::retired::c_do_finish(eap.cast(), false) }
 }
 
@@ -620,133 +622,81 @@ pub mod clean {
 // Exported C entry points of the retired `ex_eval.c`.
 
 /// `void ex_eval(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_eval")]
-pub unsafe extern "C-unwind" fn c_ex_eval(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_eval(eap) }
+pub extern "C-unwind" fn c_ex_eval(eap: *mut c_void) {
+    reovim_ex_eval(eap);
 }
 
 /// `void ex_if(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_if")]
-pub unsafe extern "C-unwind" fn c_ex_if(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_if(eap) }
+pub extern "C-unwind" fn c_ex_if(eap: *mut c_void) {
+    reovim_ex_if(eap);
 }
 
 /// `void ex_endif(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endif")]
-pub unsafe extern "C-unwind" fn c_ex_endif(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_endif(eap) }
+pub extern "C-unwind" fn c_ex_endif(eap: *mut c_void) {
+    reovim_ex_endif(eap);
 }
 
 /// `void ex_else(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_else")]
-pub unsafe extern "C-unwind" fn c_ex_else(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_else(eap) }
+pub extern "C-unwind" fn c_ex_else(eap: *mut c_void) {
+    reovim_ex_else(eap);
 }
 
 /// `void ex_while(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_while")]
-pub unsafe extern "C-unwind" fn c_ex_while(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_while(eap) }
+pub extern "C-unwind" fn c_ex_while(eap: *mut c_void) {
+    reovim_ex_while(eap);
 }
 
 /// `void ex_continue(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_continue")]
-pub unsafe extern "C-unwind" fn c_ex_continue(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_continue(eap) }
+pub extern "C-unwind" fn c_ex_continue(eap: *mut c_void) {
+    reovim_ex_continue(eap);
 }
 
 /// `void ex_break(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_break")]
-pub unsafe extern "C-unwind" fn c_ex_break(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_break(eap) }
+pub extern "C-unwind" fn c_ex_break(eap: *mut c_void) {
+    reovim_ex_break(eap);
 }
 
 /// `void ex_endwhile(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endwhile")]
-pub unsafe extern "C-unwind" fn c_ex_endwhile(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_endwhile(eap) }
+pub extern "C-unwind" fn c_ex_endwhile(eap: *mut c_void) {
+    reovim_ex_endwhile(eap);
 }
 
 /// `void ex_throw(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_throw")]
-pub unsafe extern "C-unwind" fn c_ex_throw(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_throw(eap) }
+pub extern "C-unwind" fn c_ex_throw(eap: *mut c_void) {
+    reovim_ex_throw(eap);
 }
 
 /// `void ex_try(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_try")]
-pub unsafe extern "C-unwind" fn c_ex_try(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_try(eap) }
+pub extern "C-unwind" fn c_ex_try(eap: *mut c_void) {
+    reovim_ex_try(eap);
 }
 
 /// `void ex_catch(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_catch")]
-pub unsafe extern "C-unwind" fn c_ex_catch(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_catch(eap) }
+pub extern "C-unwind" fn c_ex_catch(eap: *mut c_void) {
+    reovim_ex_catch(eap);
 }
 
 /// `void ex_finally(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_finally")]
-pub unsafe extern "C-unwind" fn c_ex_finally(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_finally(eap) }
+pub extern "C-unwind" fn c_ex_finally(eap: *mut c_void) {
+    reovim_ex_finally(eap);
 }
 
 /// `void ex_endtry(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
 #[unsafe(export_name = "ex_endtry")]
-pub unsafe extern "C-unwind" fn c_ex_endtry(eap: *mut c_void) {
-    // SAFETY: Caller passes a valid `exarg_T` pointer.
-    unsafe { reovim_ex_endtry(eap) }
+pub extern "C-unwind" fn c_ex_endtry(eap: *mut c_void) {
+    reovim_ex_endtry(eap);
 }
 
 /// `void ex_endfunction(exarg_T *eap)`

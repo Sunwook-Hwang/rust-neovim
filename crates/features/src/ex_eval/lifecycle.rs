@@ -76,7 +76,8 @@ pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8
     out
 }
 
-unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
+fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
+    // SAFETY: `ex` is a live `except_T*` and main-thread verbose/IO globals are valid.
     unsafe {
         if *life::verbose() < 13 && reovim_base::editor_globals::debug_break_level() <= 0 {
             return;
@@ -227,7 +228,8 @@ pub extern "C-unwind" fn reovim_discard_current_exception() {
         reovim_base::editor_globals::set_need_rethrow(false);
     }
 }
-unsafe fn throwpoint(ex: *mut Exception) {
+fn throwpoint(ex: *mut Exception) {
+    // SAFETY: `ex` is a live `except_T*` with a NUL-terminated `throw_name`.
     unsafe {
         if *(*ex).throw_name != 0 {
             let n = (life::format_point())(
