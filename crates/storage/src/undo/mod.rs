@@ -113,20 +113,39 @@ const fn resolve_undo_level(local_level: i64, global_level: i64) -> i64 {
     }
 }
 
-/// Evaluates undo permission checks in Native precedence order, returning the error ID if blocked.
+/// Reasons an undo operation is blocked on a buffer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UndoBlockReason {
+    NotModifiable,
+    InSandbox,
+    TextLocked,
+}
+
+impl UndoBlockReason {
+    /// Maps the reason to its `retired::undo_error_msg` identifier.
+    const fn error_id(self) -> i32 {
+        match self {
+            Self::NotModifiable => 0,
+            Self::InSandbox => 1,
+            Self::TextLocked => 2,
+        }
+    }
+}
+
+/// Evaluates undo permission checks in Native precedence order, returning the block reason if denied.
 #[inline]
 const fn check_undo_allowed_reason(
     modifiable: i32,
     sandbox: i32,
     textlock: i32,
     expr_map_locked: bool,
-) -> Option<i32> {
+) -> Option<UndoBlockReason> {
     if modifiable == 0 {
-        Some(0)
+        Some(UndoBlockReason::NotModifiable)
     } else if sandbox != 0 {
-        Some(1)
+        Some(UndoBlockReason::InSandbox)
     } else if textlock != 0 || expr_map_locked {
-        Some(2)
+        Some(UndoBlockReason::TextLocked)
     } else {
         None
     }
@@ -144,13 +163,31 @@ const fn validate_save_bounds(top: i32, bottom: i32, buf_line_count: i32) -> boo
     top < bottom && bottom <= buf_line_count + 1
 }
 
+/// Mode for `reovim_undo_save_range`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SaveRangeKind {
+    ChangeLine,
+    InsertLine,
+    Lines,
+}
+
+impl SaveRangeKind {
+    const fn from_code(kind: i32) -> Self {
+        match kind {
+            0 => Self::ChangeLine,
+            1 => Self::InsertLine,
+            _ => Self::Lines,
+        }
+    }
+}
+
 /// Maps `(line, count, kind, total_lines)` to `(top, bottom, new_bottom)` for `reovim_undo_save_range`.
 #[inline]
 const fn compute_save_range(line: i32, count: i32, kind: i32, total_lines: i32) -> (i32, i32, i32) {
-    match kind {
-        0 => (line - 1, line + 1, line + 1),
-        1 => (line - 1, line, line + 1),
-        _ => (
+    match SaveRangeKind::from_code(kind) {
+        SaveRangeKind::ChangeLine => (line - 1, line + 1, line + 1),
+        SaveRangeKind::InsertLine => (line - 1, line, line + 1),
+        SaveRangeKind::Lines => (
             line - 1,
             line + count,
             if count == total_lines { 2 } else { line },
@@ -174,6 +211,22 @@ const fn compute_trim_sub_tail(
         Some(last_modified_line - top)
     } else {
         None
+    }
+}
+
+/// Computes the 1-based cursor line when `line_count` differs from `entry_size` after
+/// all overlapping prefix lines match, or `None` if counts match.
+#[inline]
+const fn compute_first_changed_fallback(line_count: i32, entry_size: i32) -> Option<i32> {
+    if line_count == entry_size {
+        None
+    } else {
+        let min_len = if line_count < entry_size + 1 {
+            line_count
+        } else {
+            entry_size + 1
+        };
+        Some(if min_len < 1 { 1 } else { min_len })
     }
 }
 
@@ -234,8 +287,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void) -> bool {
             *textlock(),
             crate::upcalls::reovim_upcall_l4e_expr_map_locked(),
         );
-        if let Some(id) = failure {
-            if let Some((msg, internal)) = retired::undo_error_msg(id) {
+        if let Some(reason) = failure {
+            if let Some((msg, internal)) = retired::undo_error_msg(reason.error_id()) {
                 if internal {
                     reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
                 } else {
@@ -585,7 +638,8 @@ pub unsafe fn reovim_undo_trim_sub_tail(last_modified_line: i32) {
             compute_trim_sub_tail((*e).top, (*e).bottom, (*e).size, last_modified_line)
         {
             if !(*e).lines.is_null() {
-                for &line in &(*e).lines_slice()[new_size as usize..] {
+                let tail = (*e).lines_slice().get(new_size as usize..).unwrap_or(&[]);
+                for &line in tail {
                     allocation::reovim_xfree(line.cast());
                 }
                 if new_size == 0 {
@@ -614,13 +668,13 @@ pub(crate) fn undo_head_entry(buf: LiveBuffer<'_>) -> *mut Entry {
 }
 
 pub(crate) fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
+    if undo_head_entry(buf.as_ref()).is_null() {
+        return;
+    }
     let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
     let line_count = buf.as_ref().line_count();
     // SAFETY: `buf` is live and owns `U_NEWHEAD` and its pending `bottom_entry`.
     unsafe {
-        if undo_head_entry(buf.as_ref()).is_null() {
-            return;
-        }
         let e = (*newest).bottom_entry;
         if !e.is_null() {
             match compute_undo_bottom((*e).top, (*e).size, (*e).line_count, line_count) {
@@ -778,14 +832,16 @@ pub unsafe extern "C-unwind" fn reovim_undo_first_changed() {
     // SAFETY: `header` points to a live newest whole-buffer undo `Header` with owned line strings.
     unsafe {
         let e = (*header).entry;
-        if (*e).top != 0 || (*e).bottom != 0 {
+        if e.is_null() || (*e).top != 0 || (*e).bottom != 0 {
             return;
         }
-        let saved_lines = (*e).lines_slice();
-        let mut line = 1;
-        while line < count && line <= (*e).size {
+        for (line, &saved_ptr) in (1..count).zip((*e).lines_slice()) {
             let current_line = memline::ml_get_line_bytes(&mut buf, line);
-            let saved_line = CStr::from_ptr(saved_lines[(line - 1) as usize].cast()).to_bytes();
+            let saved_line = if saved_ptr.is_null() {
+                &[]
+            } else {
+                CStr::from_ptr(saved_ptr.cast()).to_bytes()
+            };
             if current_line != saved_line {
                 (*header).cursor = Position {
                     line,
@@ -794,9 +850,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_first_changed() {
                 };
                 return;
             }
-            line += 1;
         }
-        if count != (*e).size {
+        if let Some(line) = compute_first_changed_fallback(count, (*e).size) {
             (*header).cursor = Position {
                 line,
                 col: 0,
@@ -905,10 +960,22 @@ mod tests {
     fn resolve_undo_level_and_permissions() {
         assert_eq!(resolve_undo_level(no_local(), 1000), 1000);
         assert_eq!(resolve_undo_level(50, 1000), 50);
-        assert_eq!(check_undo_allowed_reason(0, 1, 1, true), Some(0));
-        assert_eq!(check_undo_allowed_reason(1, 1, 1, true), Some(1));
-        assert_eq!(check_undo_allowed_reason(1, 0, 1, false), Some(2));
-        assert_eq!(check_undo_allowed_reason(1, 0, 0, true), Some(2));
+        assert_eq!(
+            check_undo_allowed_reason(0, 1, 1, true),
+            Some(UndoBlockReason::NotModifiable)
+        );
+        assert_eq!(
+            check_undo_allowed_reason(1, 1, 1, true),
+            Some(UndoBlockReason::InSandbox)
+        );
+        assert_eq!(
+            check_undo_allowed_reason(1, 0, 1, false),
+            Some(UndoBlockReason::TextLocked)
+        );
+        assert_eq!(
+            check_undo_allowed_reason(1, 0, 0, true),
+            Some(UndoBlockReason::TextLocked)
+        );
         assert_eq!(check_undo_allowed_reason(1, 0, 0, false), None);
     }
 
@@ -940,5 +1007,12 @@ mod tests {
         assert_eq!(compute_undo_bottom(2, 3, 10, 5), Ok(1));
         assert_eq!(compute_undo_bottom(2, 3, 10, 4), Err(3));
         assert_eq!(compute_undo_bottom(2, 3, 5, 5), Err(3));
+
+        assert_eq!(compute_first_changed_fallback(5, 5), None);
+        assert_eq!(compute_first_changed_fallback(5, 3), Some(4));
+        assert_eq!(compute_first_changed_fallback(3, 5), Some(3));
+        assert_eq!(compute_first_changed_fallback(1, 0), Some(1));
+        assert_eq!(compute_first_changed_fallback(0, 0), None);
+        assert_eq!(compute_first_changed_fallback(1, -1), Some(1));
     }
 }

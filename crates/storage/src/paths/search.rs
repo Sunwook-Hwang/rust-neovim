@@ -355,7 +355,9 @@ mod tests {
             cutoff_offset(b"/proj/src/lib.rs", &dirs, UNIX, false),
             Some(10)
         );
-        assert_eq!(cutoff_offset(b"/other/lib.rs", &dirs, UNIX, false), None);
+        // Like C `get_path_cutoff`, a shared leading "/" counts as a common prefix.
+        assert_eq!(cutoff_offset(b"/other/lib.rs", &dirs, UNIX, false), Some(1));
+        assert_eq!(cutoff_offset(b"other/lib.rs", &dirs, UNIX, false), None);
 
         let expanded = expand_option(
             b"/work",

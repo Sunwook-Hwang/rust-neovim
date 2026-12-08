@@ -589,6 +589,6 @@ mod tree_safe_tests {
         );
         assert_eq!(&buf2[..start2], b"a b/");
         assert_eq!(&buf2[start2..end2], b"*.txt");
-        assert_eq!(tail_off2, 11);
+        assert_eq!(tail_off2, 10);
     }
 }

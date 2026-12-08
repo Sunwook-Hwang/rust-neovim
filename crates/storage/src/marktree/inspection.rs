@@ -131,22 +131,28 @@ fn inspect_dotfile_node_into(
     }
 }
 
+/// Formats the marktree into a byte buffer as DOT graph source or compact bracket notation.
+pub(crate) fn inspect_tree(tree: &Tree, keys: bool, dot: bool) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(80);
+    if let Some(root) = NodeRef::root(tree) {
+        if dot {
+            buf.extend_from_slice(b"digraph D {\n\n");
+            inspect_dotfile_node_into(&mut buf, root, Pos::default(), None);
+            buf.extend_from_slice(b"\n}");
+        } else {
+            inspect_node_into(&mut buf, keys, root, Pos::default());
+        }
+    }
+    buf
+}
+
 /// # Safety
 /// Tree and allocation host are live; caller takes ownership of the returned Native string.
 pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool) -> ApiString {
     // SAFETY: Caller guarantees `tree` is live and its root subtree is valid; `ga` is initialized
     // with `reovim_ga_concat_len` before concatenating the formatted bytes.
     unsafe {
-        let mut buf = Vec::with_capacity(80);
-        if let Some(root) = NodeRef::root(&*tree) {
-            if dot {
-                buf.extend_from_slice(b"digraph D {\n\n");
-                inspect_dotfile_node_into(&mut buf, root, Pos::default(), None);
-                buf.extend_from_slice(b"\n}");
-            } else {
-                inspect_node_into(&mut buf, keys, root, Pos::default());
-            }
-        }
+        let buf = inspect_tree(&*tree, keys, dot);
         let mut ga = GArray {
             len: 0,
             maxlen: 0,

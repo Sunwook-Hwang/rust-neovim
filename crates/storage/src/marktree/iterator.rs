@@ -50,6 +50,11 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline]
+    pub(crate) fn from_node(node: &'a Node) -> Self {
+        Self(node)
+    }
+
+    #[inline]
     pub(crate) fn as_ptr(self) -> *mut Node {
         ptr::from_ref(self.0).cast_mut()
     }
@@ -528,11 +533,6 @@ pub(crate) fn pseudo_index_ref(mut node: NodeRef<'_>, mut index: i32) -> u64 {
     }
     result
 }
-/// Computes the order-preserving pseudo-index for `(node, index)`.
-pub(crate) fn pseudo_index(node: *mut Node, index: i32) -> u64 {
-    // SAFETY: Caller guarantees `node` and its parent chain are live marktree nodes.
-    pseudo_index_ref(NodeRef(unsafe { &*node }), index)
-}
 
 pub(crate) fn pseudo_index_for_id(tree: &mut Tree, id: u64, sloppy: bool) -> u64 {
     let Some(lookup) = lookup_node_slot(tree, id, sloppy) else {
@@ -647,6 +647,22 @@ pub fn marktree_get_alt(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) -> Ke
 pub fn marktree_get_altpos(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) -> Pos {
     marktree_get_alt(tree, key, itr).pos
 }
+/// Initializes `itr` for overlap traversal starting at `(row, col)`.
+pub(crate) fn itr_get_overlap(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
+    if tree.key_count == 0 {
+        itr.node = ptr::null_mut();
+        return false;
+    }
+    itr.node = tree.root;
+    itr.index = -1;
+    itr.level = 0;
+    itr.pos = Pos::default();
+    itr.intersect_pos = Pos { row, col };
+    itr.intersect_node_pos = Pos { row, col };
+    itr.intersect_index = 0;
+    true
+}
+
 /// # Safety
 /// Tree and writable iterator are live.
 pub unsafe fn marktree_itr_get_overlap(
@@ -656,20 +672,7 @@ pub unsafe fn marktree_itr_get_overlap(
     itr: *mut Iter,
 ) -> bool {
     // SAFETY: Caller guarantees `tree` and `itr` are valid pointers.
-    unsafe {
-        if (*tree).key_count == 0 {
-            (*itr).node = ptr::null_mut();
-            return false;
-        }
-        (*itr).node = (*tree).root;
-        (*itr).index = -1;
-        (*itr).level = 0;
-        (*itr).pos = Pos::default();
-        (*itr).intersect_pos = Pos { row, col };
-        (*itr).intersect_node_pos = Pos { row, col };
-        (*itr).intersect_index = 0;
-        true
-    }
+    unsafe { itr_get_overlap(&*tree, row, col, &mut *itr) }
 }
 fn pair_from(start: Key, end: Key) -> Pair {
     Pair {
@@ -678,85 +681,100 @@ fn pair_from(start: Key, end: Key) -> Pair {
         end_right: end.flags & RIGHT != 0,
     }
 }
+
+/// Advances an overlap iterator and writes the next overlapping pair into `pair`.
+pub(crate) fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
+    while itr.index == -1 {
+        let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
+        if let Some(&id) = node.intersect().get(itr.intersect_index) {
+            itr.intersect_index += 1;
+            *pair = pair_from(
+                marktree_lookup(tree, id, None),
+                marktree_lookup(tree, id | 1, None),
+            );
+            return true;
+        }
+        if node.level() == 0 {
+            itr.index = 0;
+            itr.steps[itr.level as usize].index = 0;
+            break;
+        }
+        let mut key = invalid_key();
+        key.pos = itr.intersect_node_pos;
+        key.flags = 0;
+        itr.index = node.search(&key) + 1;
+        let level = itr.level as usize;
+        let index = itr.index as usize;
+        itr.steps[level] = Step {
+            index: itr.index,
+            old_col: itr.pos.col,
+        };
+        if index > 0 {
+            let pivot = node.keys()[index - 1].pos;
+            compose(&mut itr.pos, pivot);
+            relative(pivot, &mut itr.intersect_node_pos);
+        }
+        itr.node = node.child(index).as_ptr();
+        itr.level += 1;
+        itr.index = -1;
+        itr.intersect_index = 0;
+    }
+    loop {
+        let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
+        if itr.index >= node.count() {
+            break;
+        }
+        let mut key = node.keys()[itr.index as usize];
+        if !pos_less(key.pos, itr.intersect_node_pos) {
+            break;
+        }
+        itr.index += 1;
+        itr.steps[itr.level as usize].index = itr.index;
+        if key.flags & (PAIRED | END) == PAIRED {
+            let end = marktree_lookup(tree, lookup_id(key.namespace, key.id, true), None);
+            if pos_less(end.pos, itr.intersect_pos) {
+                continue;
+            }
+            unrelative(itr.pos, &mut key.pos);
+            *pair = pair_from(key, end);
+            return true;
+        }
+    }
+    loop {
+        let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
+        if itr.index >= node.count() {
+            break;
+        }
+        let mut key = node.keys()[itr.index as usize];
+        itr.index += 1;
+        if key.flags & END != 0 {
+            let id = lookup_id(key.namespace, key.id, false);
+            if id2node(tree, id) == itr.node {
+                continue;
+            }
+            unrelative(itr.pos, &mut key.pos);
+            let start = marktree_lookup(tree, id, None);
+            if pos_leq(itr.intersect_pos, start.pos) {
+                continue;
+            }
+            *pair = pair_from(start, key);
+            return true;
+        }
+    }
+    itr.index = itr.steps[itr.level as usize].index;
+    debug_assert!(itr.index >= 0);
+    let node_count = NodeRef::from_iter(tree, itr)
+        .expect("overlap iterator must point to a node")
+        .count();
+    if itr.index >= node_count {
+        marktree_itr_next_skip(tree, itr, false, false, None, None);
+    }
+    false
+}
+
 /// # Safety
 /// Iterator was initialized by overlap lookup; pair is writable.
 pub unsafe fn marktree_itr_step_overlap(tree: *mut Tree, itr: *mut Iter, pair: *mut Pair) -> bool {
     // SAFETY: Caller guarantees `tree`, `itr`, and `pair` are live and `itr` was initialized by overlap lookup.
-    unsafe {
-        let tree_ref = &mut *tree;
-        let itr_ref = &mut *itr;
-        while itr_ref.index == -1 {
-            let node = itr_ref.node;
-            if let Some(&id) = (*node).intersect.as_slice().get(itr_ref.intersect_index) {
-                itr_ref.intersect_index += 1;
-                *pair = pair_from(
-                    marktree_lookup(tree_ref, id, None),
-                    marktree_lookup(tree_ref, id | 1, None),
-                );
-                return true;
-            }
-            if (*node).level == 0 {
-                itr_ref.index = 0;
-                itr_ref.steps[itr_ref.level as usize].index = 0;
-                break;
-            }
-            let mut key = invalid_key();
-            key.pos = itr_ref.intersect_node_pos;
-            key.flags = 0;
-            itr_ref.index = marktree_getp_aux_ref(&*node, &key) + 1;
-            let level = itr_ref.level as usize;
-            let index = itr_ref.index as usize;
-            itr_ref.steps[level] = Step {
-                index: itr_ref.index,
-                old_col: itr_ref.pos.col,
-            };
-            if index > 0 {
-                compose(&mut itr_ref.pos, (*node).keys[index - 1].pos);
-                relative((*node).keys[index - 1].pos, &mut itr_ref.intersect_node_pos);
-            }
-            itr_ref.node = (*inner(node)).children[index];
-            itr_ref.level += 1;
-            itr_ref.index = -1;
-            itr_ref.intersect_index = 0;
-        }
-        while itr_ref.index < (*itr_ref.node).count
-            && pos_less((*raw_key(itr_ref)).pos, itr_ref.intersect_node_pos)
-        {
-            let mut key = *raw_key(itr_ref);
-            itr_ref.index += 1;
-            itr_ref.steps[itr_ref.level as usize].index = itr_ref.index;
-            if key.flags & (PAIRED | END) == PAIRED {
-                let end = marktree_lookup(tree_ref, lookup_id(key.namespace, key.id, true), None);
-                if pos_less(end.pos, itr_ref.intersect_pos) {
-                    continue;
-                }
-                unrelative(itr_ref.pos, &mut key.pos);
-                *pair = pair_from(key, end);
-                return true;
-            }
-        }
-        while itr_ref.index < (*itr_ref.node).count {
-            let mut key = *raw_key(itr_ref);
-            itr_ref.index += 1;
-            if key.flags & END != 0 {
-                let id = lookup_id(key.namespace, key.id, false);
-                if id2node(tree_ref, id) == itr_ref.node {
-                    continue;
-                }
-                unrelative(itr_ref.pos, &mut key.pos);
-                let start = marktree_lookup(tree_ref, id, None);
-                if pos_leq(itr_ref.intersect_pos, start.pos) {
-                    continue;
-                }
-                *pair = pair_from(start, key);
-                return true;
-            }
-        }
-        itr_ref.index = itr_ref.steps[itr_ref.level as usize].index;
-        debug_assert!(itr_ref.index >= 0);
-        if itr_ref.index >= (*itr_ref.node).count {
-            marktree_itr_next_skip(tree_ref, itr_ref, false, false, None, None);
-        }
-        false
-    }
+    unsafe { itr_step_overlap(&mut *tree, &mut *itr, &mut *pair) }
 }

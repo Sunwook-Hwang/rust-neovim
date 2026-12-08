@@ -70,6 +70,89 @@ pub(crate) fn reorder_leaf_key(keys: &mut [Key], old_idx: usize, new_pos: Pos) {
     }
 }
 
+/// Mutable view of a live marktree [`Node`] tied to `&'a mut Tree`.
+struct NodeMut<'a>(&'a mut Node);
+
+impl<'a> NodeMut<'a> {
+    #[inline]
+    fn from_iter(tree: &'a mut Tree, itr: &Iter) -> Option<Self> {
+        let _ = tree;
+        if itr.node.is_null() {
+            None
+        } else {
+            // SAFETY: Caller guarantees `itr` belongs to `tree`; `'a` borrows `tree` mutably.
+            Some(Self(unsafe { &mut *itr.node }))
+        }
+    }
+
+    #[inline]
+    fn as_ptr(&self) -> *const Node {
+        ptr::from_ref(self.0)
+    }
+
+    #[inline]
+    fn count(&self) -> i32 {
+        self.0.count
+    }
+
+    #[inline]
+    fn level(&self) -> i16 {
+        self.0.level
+    }
+
+    #[inline]
+    fn keys_mut(&mut self) -> &mut [Key] {
+        &mut self.0.keys[..self.0.count as usize]
+    }
+
+    #[inline]
+    fn into_parent_update_meta(
+        self,
+        mut update: impl FnMut(&mut [u32; META_COUNT]),
+    ) -> Option<Self> {
+        let parent_ptr = self.0.parent;
+        if parent_ptr.is_null() {
+            return None;
+        }
+        let parent_index = self.0.parent_index as usize;
+        // SAFETY: Non-null `parent_ptr` is a live internal node owned by the same `Tree` as `self`,
+        // and its trailing `Inner` array is disjoint from `Node`.
+        unsafe {
+            update(&mut (*inner(parent_ptr)).meta[parent_index]);
+            Some(Self(&mut *parent_ptr))
+        }
+    }
+}
+
+fn find_lca(mut a: NodeRef<'_>, mut b: NodeRef<'_>) -> *const Node {
+    while a.as_ptr() != b.as_ptr() {
+        if a.level() <= b.level()
+            && let Some(p) = a.parent()
+        {
+            a = p;
+        }
+        if b.level() < a.level()
+            && let Some(p) = b.parent()
+        {
+            b = p;
+        }
+    }
+    a.as_ptr()
+}
+
+fn update_ancestor_meta(
+    mut node: NodeMut<'_>,
+    stop_at: Option<*const Node>,
+    mut update: impl FnMut(&mut [u32; META_COUNT]),
+) {
+    while stop_at != Some(node.as_ptr()) {
+        let Some(parent) = node.into_parent_update_meta(&mut update) else {
+            break;
+        };
+        node = parent;
+    }
+}
+
 /// Path from the tree root to a specific key slot for intersection updates.
 struct IntersectPath {
     node: *mut Node,
@@ -257,7 +340,7 @@ pub(crate) fn split_node(tree: &mut Tree, parent: *mut Node, index: i32, next: K
         };
         (*z).intersect = (*y).intersect.clone();
         if (*y).level == 0 {
-            let position = pseudo_index(y, 0);
+            let position = pseudo_index_ref(NodeRef::from_node(&*y), 0);
             for j in 0..BRANCH {
                 let key = (*y).keys[j];
                 if key.flags & (PAIRED | END) == PAIRED && lookup_key(key) != last_start {
@@ -427,25 +510,20 @@ pub fn marktree_put(tree: &mut Tree, mut key: Key, end_row: i32, end_col: i32, e
 }
 /// Updates ancestor metadata counts after modifying the key at `itr`.
 pub fn marktree_revise_meta(tree: &mut Tree, itr: &Iter, old: Key) {
-    // SAFETY: Caller guarantees `itr` is live in `tree` and references the same mark identity as `old`.
-    unsafe {
-        let previous = meta_for_key(&old);
-        let current = meta_for_key(&*raw_key(itr));
-        if previous == current {
-            return;
-        }
-        let mut node = itr.node;
-        while !(*node).parent.is_null() {
-            let parent = (*node).parent;
-            meta_apply_delta(
-                &mut (*inner(parent)).meta[(*node).parent_index as usize],
-                &previous,
-                &current,
-            );
-            node = parent;
-        }
-        meta_apply_delta(&mut tree.meta, &previous, &current);
+    let previous = meta_for_key(&old);
+    let current = {
+        let node = NodeRef::from_iter(tree, itr).expect("iterator must point to a node");
+        meta_for_key(&node.keys()[itr.index as usize])
+    };
+    if previous == current {
+        return;
     }
+    if let Some(node) = NodeMut::from_iter(tree, itr) {
+        update_ancestor_meta(node, None, |meta| {
+            meta_apply_delta(meta, &previous, &current)
+        });
+    }
+    meta_apply_delta(&mut tree.meta, &previous, &current);
 }
 /// Merges children `index` and `index + 1` of `parent` into the left child.
 pub(crate) fn merge_node(tree: &mut Tree, parent: *mut Node, index: i32) -> *mut Node {
@@ -570,7 +648,7 @@ pub(crate) fn pivot_right(tree: &mut Tree, parent: *mut Node, index: i32) {
         } else {
             let key = (*parent).keys[i];
             if key.flags & END != 0 {
-                let position = pseudo_index(x, 0);
+                let position = pseudo_index_ref(NodeRef::from_node(&*x), 0);
                 let id = lookup_id(key.namespace, key.id, false);
                 let start = pseudo_index_for_id(tree, id, true);
                 if start > 0 && start < position {
@@ -649,7 +727,7 @@ pub(crate) fn pivot_left(tree: &mut Tree, parent: *mut Node, index: i32) {
             let key = (*parent).keys[i];
             if key.flags & (PAIRED | END) == PAIRED {
                 let end = pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true);
-                if end > pseudo_index(y, 0) {
+                if end > pseudo_index_ref(NodeRef::from_node(&*y), 0) {
                     (*y).intersect.insert_sorted(lookup_key(key));
                 }
             }
@@ -773,7 +851,7 @@ pub fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter, reverse: bool) -> u64 {
             (*current).keys[current_index as usize] = internal_key;
             refkey(tree, (*current).keys[current_index as usize], current);
             if internal_key.flags & END != 0 && !bubbled {
-                let position = pseudo_index(node, 0);
+                let position = pseudo_index_ref(NodeRef::from_node(&*node), 0);
                 let start = pseudo_index_for_id(tree, start_id, true);
                 if start > 0 && start < position {
                     (*node).intersect.insert_sorted(start_id);
@@ -926,53 +1004,48 @@ pub(crate) fn swap_keys(
     b: &Iter,
     damage: &mut HashMap<u64, DamagePair>,
 ) {
-    // SAFETY: Caller guarantees `a` and `b` select distinct live keys in `tree`.
-    unsafe {
-        let left = *raw_key(a);
-        let right = *raw_key(b);
-        if (*a.node).level != 0 || a.node != b.node {
-            if left.flags & PAIRED != 0 {
-                check_damage(damage, left, a, b);
-            }
-            if right.flags & PAIRED != 0 {
-                check_damage(damage, right, b, a);
-            }
+    let (left, right, a_level, lca) = {
+        let node_a = NodeRef::from_iter(tree, a).expect("a iterator must point to a node");
+        let node_b = NodeRef::from_iter(tree, b).expect("b iterator must point to a node");
+        (
+            node_a.keys()[a.index as usize],
+            node_b.keys()[b.index as usize],
+            node_a.level(),
+            find_lca(node_a, node_b),
+        )
+    };
+    if a_level != 0 || a.node != b.node {
+        if left.flags & PAIRED != 0 {
+            check_damage(damage, left, a, b);
         }
-        if a.node != b.node {
-            let am = meta_for_key(&left);
-            let bm = meta_for_key(&right);
-            if am != bm {
-                let mut x = a.node;
-                let mut y = b.node;
-                while x != y {
-                    if (*x).level <= (*y).level {
-                        let parent = (*x).parent;
-                        meta_apply_delta(
-                            &mut (*inner(parent)).meta[(*x).parent_index as usize],
-                            &am,
-                            &bm,
-                        );
-                        x = parent;
-                    }
-                    if (*y).level < (*x).level {
-                        let parent = (*y).parent;
-                        meta_apply_delta(
-                            &mut (*inner(parent)).meta[(*y).parent_index as usize],
-                            &bm,
-                            &am,
-                        );
-                        y = parent;
-                    }
-                }
-            }
+        if right.flags & PAIRED != 0 {
+            check_damage(damage, right, b, a);
         }
-        *raw_key(a) = right;
-        (*raw_key(a)).pos = left.pos;
-        *raw_key(b) = left;
-        (*raw_key(b)).pos = right.pos;
-        refkey(tree, *raw_key(a), a.node);
-        refkey(tree, *raw_key(b), b.node);
     }
+    if a.node != b.node {
+        let am = meta_for_key(&left);
+        let bm = meta_for_key(&right);
+        if am != bm {
+            if let Some(node_a) = NodeMut::from_iter(tree, a) {
+                update_ancestor_meta(node_a, Some(lca), |meta| meta_apply_delta(meta, &am, &bm));
+            }
+            if let Some(node_b) = NodeMut::from_iter(tree, b) {
+                update_ancestor_meta(node_b, Some(lca), |meta| meta_apply_delta(meta, &bm, &am));
+            }
+        }
+    }
+    let mut new_a = right;
+    new_a.pos = left.pos;
+    let mut new_b = left;
+    new_b.pos = right.pos;
+    if let Some(mut node_a) = NodeMut::from_iter(tree, a) {
+        node_a.keys_mut()[a.index as usize] = new_a;
+    }
+    if let Some(mut node_b) = NodeMut::from_iter(tree, b) {
+        node_b.keys_mut()[b.index as usize] = new_b;
+    }
+    refkey(tree, new_a, a.node);
+    refkey(tree, new_b, b.node);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1036,117 +1109,134 @@ pub fn marktree_splice(
     let mut past_right = false;
     let mut moved = false;
     let mut damage: HashMap<u64, DamagePair> = HashMap::new();
-    // SAFETY: `itr` and `end_itr` are initialized by `marktree_itr_get_ext` on `tree` and only dereferenced while non-null.
-    unsafe {
-        if may_delete {
-            'deleted: while !itr.node.is_null() && !past_right {
-                let mut local_start = start;
-                let mut local_old = old_end;
-                relative(itr.pos, &mut local_start);
-                relative(old_base[itr.level as usize], &mut local_old);
-                loop {
-                    if !pos_leq((*raw_key(&itr)).pos, local_old) {
+    if may_delete {
+        'deleted: while !itr.node.is_null() && !past_right {
+            let mut local_start = start;
+            let mut local_old = old_end;
+            relative(itr.pos, &mut local_start);
+            relative(old_base[itr.level as usize], &mut local_old);
+            loop {
+                let key = NodeRef::from_iter(tree, &itr)
+                    .expect("itr must point to a node")
+                    .keys()[itr.index as usize];
+                if !pos_leq(key.pos, local_old) {
+                    break 'deleted;
+                }
+                if key.flags & RIGHT != 0 {
+                    while !itr_eq(&itr, &end_itr)
+                        && NodeRef::from_iter(tree, &end_itr)
+                            .expect("end_itr must point to a node")
+                            .keys()[end_itr.index as usize]
+                            .flags
+                            & RIGHT
+                            != 0
+                    {
+                        marktree_itr_prev(&mut end_itr);
+                    }
+                    let end_flags = NodeRef::from_iter(tree, &end_itr)
+                        .expect("end_itr must point to a node")
+                        .keys()[end_itr.index as usize]
+                        .flags;
+                    if end_flags & RIGHT == 0 {
+                        swap_keys(tree, &itr, &end_itr, &mut damage);
+                    } else {
                         break 'deleted;
                     }
-                    if (*raw_key(&itr)).flags & RIGHT != 0 {
-                        while !itr_eq(&itr, &end_itr) && (*raw_key(&end_itr)).flags & RIGHT != 0 {
-                            marktree_itr_prev(&mut end_itr);
-                        }
-                        if (*raw_key(&end_itr)).flags & RIGHT == 0 {
-                            swap_keys(tree, &itr, &end_itr, &mut damage);
-                        } else {
-                            break 'deleted;
-                        }
-                    }
-                    if itr_eq(&itr, &end_itr) {
-                        past_right = true;
-                    }
-                    moved = true;
-                    if (*itr.node).level != 0 {
-                        old_base[itr.level as usize + 1] = (*raw_key(&itr)).pos;
-                        let base = old_base[itr.level as usize];
-                        unrelative(base, &mut old_base[itr.level as usize + 1]);
-                        (*raw_key(&itr)).pos = local_start;
-                        marktree_itr_next_skip(
-                            tree,
-                            &mut itr,
-                            false,
-                            false,
-                            Some(&mut old_base),
-                            None,
-                        );
-                        break;
-                    }
-                    (*raw_key(&itr)).pos = local_start;
-                    if itr.index < (*itr.node).count - 1 {
-                        itr.index += 1;
-                        if !past_right {
-                            continue;
-                        }
-                    } else {
-                        marktree_itr_next_skip(tree, &mut itr, false, false, None, None);
-                    }
+                }
+                if itr_eq(&itr, &end_itr) {
+                    past_right = true;
+                }
+                moved = true;
+                let (is_internal, node_count, old_key_pos) = {
+                    let mut node =
+                        NodeMut::from_iter(tree, &itr).expect("itr must point to a node");
+                    let is_internal = node.level() != 0;
+                    let node_count = node.count();
+                    let slot = &mut node.keys_mut()[itr.index as usize];
+                    let old_key_pos = slot.pos;
+                    slot.pos = local_start;
+                    (is_internal, node_count, old_key_pos)
+                };
+                if is_internal {
+                    old_base[itr.level as usize + 1] = old_key_pos;
+                    let base = old_base[itr.level as usize];
+                    unrelative(base, &mut old_base[itr.level as usize + 1]);
+                    marktree_itr_next_skip(tree, &mut itr, false, false, Some(&mut old_base), None);
                     break;
                 }
-            }
-            'collapsed: while !itr.node.is_null() {
-                let mut local_new = new_end;
-                relative(itr.pos, &mut local_new);
-                let mut limit = old_end;
-                relative(old_base[itr.level as usize], &mut limit);
-                loop {
-                    if pos_leq(limit, (*raw_key(&itr)).pos) {
-                        break 'collapsed;
-                    }
-                    let old_pos = (*raw_key(&itr)).pos;
-                    (*raw_key(&itr)).pos = local_new;
-                    moved = true;
-                    if (*itr.node).level != 0 {
-                        old_base[itr.level as usize + 1] = old_pos;
-                        let base = old_base[itr.level as usize];
-                        unrelative(base, &mut old_base[itr.level as usize + 1]);
-                        marktree_itr_next_skip(
-                            tree,
-                            &mut itr,
-                            false,
-                            false,
-                            Some(&mut old_base),
-                            None,
-                        );
-                        break;
-                    }
-                    if itr.index < (*itr.node).count - 1 {
-                        itr.index += 1;
+                if itr.index < node_count - 1 {
+                    itr.index += 1;
+                    if !past_right {
                         continue;
                     }
+                } else {
                     marktree_itr_next_skip(tree, &mut itr, false, false, None, None);
-                    break;
                 }
+                break;
             }
         }
-        while !itr.node.is_null() {
-            let key = raw_key(&itr);
-            unrelative(old_base[itr.level as usize], &mut (*key).pos);
-            let row = (*key).pos.row;
+        'collapsed: while !itr.node.is_null() {
+            let mut local_new = new_end;
+            relative(itr.pos, &mut local_new);
+            let mut limit = old_end;
+            relative(old_base[itr.level as usize], &mut limit);
+            loop {
+                let (is_internal, node_count, old_pos) = {
+                    let mut node =
+                        NodeMut::from_iter(tree, &itr).expect("itr must point to a node");
+                    let is_internal = node.level() != 0;
+                    let node_count = node.count();
+                    let slot = &mut node.keys_mut()[itr.index as usize];
+                    if pos_leq(limit, slot.pos) {
+                        break 'collapsed;
+                    }
+                    let old_pos = slot.pos;
+                    slot.pos = local_new;
+                    (is_internal, node_count, old_pos)
+                };
+                moved = true;
+                if is_internal {
+                    old_base[itr.level as usize + 1] = old_pos;
+                    let base = old_base[itr.level as usize];
+                    unrelative(base, &mut old_base[itr.level as usize + 1]);
+                    marktree_itr_next_skip(tree, &mut itr, false, false, Some(&mut old_base), None);
+                    break;
+                }
+                if itr.index < node_count - 1 {
+                    itr.index += 1;
+                    continue;
+                }
+                marktree_itr_next_skip(tree, &mut itr, false, false, None, None);
+                break;
+            }
+        }
+    }
+    while !itr.node.is_null() {
+        let done = {
+            let mut node = NodeMut::from_iter(tree, &itr).expect("itr must point to a node");
+            let key_pos = &mut node.keys_mut()[itr.index as usize].pos;
+            unrelative(old_base[itr.level as usize], key_pos);
+            let row = key_pos.row;
             debug_assert!(row >= old_end.row);
             let mut done = false;
             if row == old_end.row {
                 if delta.col != 0 {
-                    (*key).pos.col += delta.col;
+                    key_pos.col += delta.col;
                 }
             } else if same_line {
                 done = true;
             }
             if delta.row != 0 {
-                (*key).pos.row += delta.row;
+                key_pos.row += delta.row;
                 moved = true;
             }
-            relative(itr.pos, &mut (*key).pos);
-            if done {
-                break;
-            }
-            marktree_itr_next_skip(tree, &mut itr, true, false, None, None);
+            relative(itr.pos, key_pos);
+            done
+        };
+        if done {
+            break;
         }
+        marktree_itr_next_skip(tree, &mut itr, true, false, None, None);
     }
     for (&id, &d) in &damage {
         if !d.start.old.is_null() && !d.end.old.is_null() {
@@ -1230,41 +1320,38 @@ pub fn marktree_restore_pair(tree: &mut Tree, key: Key) {
     if itr.node.is_null() || end.node.is_null() {
         return;
     }
-    // SAFETY: Both `itr` and `end` were populated by `marktree_lookup` on `tree` and are non-null.
-    unsafe {
-        (*raw_key(&itr)).flags &= !8;
-        (*raw_key(&end)).flags &= !8;
+    if let Some(mut node) = NodeMut::from_iter(tree, &itr) {
+        node.keys_mut()[itr.index as usize].flags &= !8;
+    }
+    if let Some(mut node) = NodeMut::from_iter(tree, &end) {
+        node.keys_mut()[end.index as usize].flags &= !8;
     }
     marktree_intersect_pair(id, &itr, &end, false);
 }
 /// Moves the key at `itr` to `(row, col)`, rebalancing or re-inserting as needed.
 pub fn marktree_move(tree: &mut Tree, itr: &mut Iter, row: i32, col: i32) {
-    // SAFETY: Caller guarantees `itr` selects a live key in `tree`.
-    let mut key = unsafe {
-        let key = *raw_key(itr);
-        let node = itr.node;
-        if (*node).level == 0 {
-            let mut internal = false;
-            let mut position = Pos { row, col };
-            if !(*node).parent.is_null() {
-                if pos_less(itr.pos, position) {
-                    relative(itr.pos, &mut position);
-                    if pos_less(position, (*node).keys[(*node).count as usize - 1].pos) {
-                        internal = true;
-                    }
+    let node_ref = NodeRef::from_iter(tree, itr).expect("iterator must point to a node");
+    let mut key = node_ref.keys()[itr.index as usize];
+    if node_ref.level() == 0 {
+        let mut internal = false;
+        let mut position = Pos { row, col };
+        if node_ref.parent().is_some() {
+            if pos_less(itr.pos, position) {
+                relative(itr.pos, &mut position);
+                if pos_less(position, node_ref.keys()[node_ref.count() as usize - 1].pos) {
+                    internal = true;
                 }
-            } else {
-                internal = true;
             }
-            if internal {
-                let n = &mut *node;
-                let count = n.count as usize;
-                reorder_leaf_key(&mut n.keys[..count], itr.index as usize, position);
-                return;
-            }
+        } else {
+            internal = true;
         }
-        key
-    };
+        if internal {
+            if let Some(mut node_mut) = NodeMut::from_iter(tree, itr) {
+                reorder_leaf_key(node_mut.keys_mut(), itr.index as usize, position);
+            }
+            return;
+        }
+    }
     let other = marktree_del_itr(tree, itr, false);
     key.pos = Pos { row, col };
     marktree_put_key(tree, key);
