@@ -3655,7 +3655,7 @@ evaluation!(f_rand, reovim_f_rand, (e, args: *mut Value, ret: *mut Value) -> (),
                 let mut seed = 0;
                 crate::value::expression::evaluator::retired::hosts::reovim_expression_seed(&mut seed);
                 for i in 0..4 {
-                    (*state).words[i] = splitmix32(&e.expression, &mut seed);
+                    (*state).words[i] = super::splitmix32_step(&mut seed);
                 }
                 (*state).initialized = true;
             }

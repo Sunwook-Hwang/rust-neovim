@@ -2,6 +2,7 @@
 use super::*;
 pub use crate::value::expr_types::{DictWatcher, Partial};
 pub mod evaluator;
+pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
 // Cache addresses only: callbacks may replace values, but the C variable slots
@@ -783,7 +784,7 @@ expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize,
         list
     }
 });
-use crate::ffi::libc_ext::{atan2, fmod, pow, strtod};
+use crate::ffi::libc_ext::strtod;
 /// Pure Safe Rust prefix parser for Vim special float literals (`inf`, `-inf`, `nan`, case-insensitive).
 #[inline]
 pub fn parse_special_float_prefix(bytes: &[u8]) -> Option<(f64, usize)> {
@@ -824,41 +825,62 @@ fn vim_abs_i64(n: i64, error: bool) -> i64 {
         n.wrapping_neg()
     }
 }
-expression!(f_abs, reovim_f_abs, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: only active union members are read; integer negation preserves native wrapping bits.
-    unsafe {
-        if (*args).kind == FLOAT { (*ret).kind = FLOAT; (*ret).data.float = (*args).data.float.abs(); }
-        else { let mut error = false; let n = value_number(args, &mut error); (*ret).data.number = vim_abs_i64(n, error); }
+pub fn reovim_f_abs(args: &mut [Value], ret: &mut Value) {
+    if let Some(f) = safe_tv::as_float(&args[0]) {
+        safe_tv::set_float(ret, f.abs());
+    } else {
+        let (n, error) = safe_tv::get_number_checked(&args[0]);
+        safe_tv::set_number(ret, vim_abs_i64(n, error));
     }
-});
-expression!(f_and, reovim_f_and, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: both conversions keep the original diagnostic order and NULL error behavior.
-    unsafe { (*ret).data.number = value_number(args, ptr::null_mut()) & value_number(args.add(1), ptr::null_mut()); }
-});
-expression!(f_or, reovim_f_or, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: original sequential conversions precede the bitwise operation.
-    unsafe { (*ret).data.number = value_number(args, ptr::null_mut()) | value_number(args.add(1), ptr::null_mut()); }
-});
-expression!(f_xor, reovim_f_xor, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: original sequential conversions precede the bitwise operation.
-    unsafe { (*ret).data.number = value_number(args, ptr::null_mut()) ^ value_number(args.add(1), ptr::null_mut()); }
-});
-expression!(f_invert, reovim_f_invert, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: number conversion shares the existing borrowed host diagnostics.
-    unsafe { (*ret).data.number = !value_number(args, ptr::null_mut()); }
-});
-expression!(f_atan2, reovim_f_atan2, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: preserve short-circuit argument conversion and the platform math library.
-    unsafe { let(mut a,mut b)=(0.0,0.0); (*ret).kind=FLOAT; (*ret).data.float=if crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args,&mut a) && crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args.add(1),&mut b) { atan2(a,b) } else { 0.0 }; }
-});
-expression!(f_fmod, reovim_f_fmod, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: both arguments are checked before the original platform remainder operation.
-    unsafe { let(mut a,mut b)=(0.0,0.0); (*ret).kind=FLOAT; (*ret).data.float=if crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args,&mut a) && crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args.add(1),&mut b) { fmod(a,b) } else { 0.0 }; }
-});
-expression!(f_pow, reovim_f_pow, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: both arguments are checked before the original platform exponent operation.
-    unsafe { let(mut a,mut b)=(0.0,0.0); (*ret).kind=FLOAT; (*ret).data.float=if crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args,&mut a) && crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args.add(1),&mut b) { pow(a,b) } else { 0.0 }; }
-});
+}
+pub fn reovim_f_and(args: &mut [Value], ret: &mut Value) {
+    let a = safe_tv::get_number(&args[0]);
+    let b = safe_tv::get_number(&args[1]);
+    safe_tv::set_number(ret, a & b);
+}
+pub fn reovim_f_or(args: &mut [Value], ret: &mut Value) {
+    let a = safe_tv::get_number(&args[0]);
+    let b = safe_tv::get_number(&args[1]);
+    safe_tv::set_number(ret, a | b);
+}
+pub fn reovim_f_xor(args: &mut [Value], ret: &mut Value) {
+    let a = safe_tv::get_number(&args[0]);
+    let b = safe_tv::get_number(&args[1]);
+    safe_tv::set_number(ret, a ^ b);
+}
+pub fn reovim_f_invert(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, !safe_tv::get_number(&args[0]));
+}
+pub fn reovim_f_atan2(args: &mut [Value], ret: &mut Value) {
+    let val = match (
+        safe_tv::get_float_checked(&args[0]),
+        safe_tv::get_float_checked(&args[1]),
+    ) {
+        (Some(a), Some(b)) => a.atan2(b),
+        _ => 0.0,
+    };
+    safe_tv::set_float(ret, val);
+}
+pub fn reovim_f_fmod(args: &mut [Value], ret: &mut Value) {
+    let val = match (
+        safe_tv::get_float_checked(&args[0]),
+        safe_tv::get_float_checked(&args[1]),
+    ) {
+        (Some(a), Some(b)) => a % b,
+        _ => 0.0,
+    };
+    safe_tv::set_float(ret, val);
+}
+pub fn reovim_f_pow(args: &mut [Value], ret: &mut Value) {
+    let val = match (
+        safe_tv::get_float_checked(&args[0]),
+        safe_tv::get_float_checked(&args[1]),
+    ) {
+        (Some(a), Some(b)) => a.powf(b),
+        _ => 0.0,
+    };
+    safe_tv::set_float(ret, val);
+}
 /// Pure Safe Rust saturating `float2nr` conversion matching Neovim's boundary rules.
 #[inline]
 pub fn vim_float2nr(f: f64) -> i64 {
@@ -870,51 +892,32 @@ pub fn vim_float2nr(f: f64) -> i64 {
         f as i64
     }
 }
-expression!(f_float2nr, reovim_f_float2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: original limit checks precede conversion; NaN has no defined C integer-cast result.
-    unsafe {
-        let mut f = 0.0;
-        if !crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args, &mut f) {
-            return;
-        }
-        (*ret).data.number = vim_float2nr(f);
+pub fn reovim_f_float2nr(args: &mut [Value], ret: &mut Value) {
+    let Some(f) = safe_tv::get_float_checked(&args[0]) else {
+        return;
+    };
+    safe_tv::set_number(ret, vim_float2nr(f));
+}
+pub fn reovim_f_isinf(args: &mut [Value], ret: &mut Value) {
+    if let Some(f) = safe_tv::as_float(&args[0])
+        && f.is_infinite()
+    {
+        safe_tv::set_number(ret, if f > 0.0 { 1 } else { -1 });
     }
-});
-expression!(f_isinf, reovim_f_isinf, (_e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: leave the preinitialized result untouched when the argument is not infinite.
-    unsafe { if (*args).kind == FLOAT && (*args).data.float.is_infinite() { (*ret).data.number=if (*args).data.float > 0.0 { 1 } else { -1 }; } }
-});
-expression!(f_isnan, reovim_f_isnan, (_e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: short-circuit tag check precedes the active float read.
-    unsafe { (*ret).data.number=i64::from((*args).kind == FLOAT && (*args).data.float.is_nan()); }
-});
-expression!(f_empty, reovim_f_empty, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: active nullable containers use the same empty/null and partial rules as C.
-    unsafe {
-        let empty = match (*args).kind {
-            STRING | FUNC => (*args).data.string.is_null() || *(*args).data.string == 0,
-            PARTIAL => false, NUMBER => (*args).data.number == 0, FLOAT => (*args).data.float == 0.0,
-            LIST => list_len((*args).data.list)==0,
-            DICT => (*args).data.dict.is_null() || (*(*args).data.dict).table.used==0,
-            BOOL => (*args).data.small != 1, SPECIAL => (*args).data.small == 0,
-            BLOB => blob_len((*args).data.blob)==0,
-            UNKNOWN => { crate::value::expression::evaluator::retired::hosts::internal_error(c"f_empty(UNKNOWN)".as_ptr().cast()); true },
-            _ => unreachable!(),
-        }; (*ret).data.number=i64::from(empty);
+}
+pub fn reovim_f_isnan(args: &mut [Value], ret: &mut Value) {
+    let is_nan = safe_tv::as_float(&args[0]).is_some_and(f64::is_nan);
+    safe_tv::set_number(ret, i64::from(is_nan));
+}
+pub fn reovim_f_empty(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, i64::from(safe_tv::is_empty(&args[0])));
+}
+pub fn reovim_f_len(args: &mut [Value], ret: &mut Value) {
+    match safe_tv::value_len(&args[0]) {
+        Some(n) => safe_tv::set_number(ret, n),
+        None => safe_tv::emit_error(c"E701: Invalid type for len()"),
     }
-});
-expression!(f_len, reovim_f_len, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: scalar stringify uses a local number buffer; container metadata is only borrowed.
-    unsafe {
-        (*ret).data.number = match (*args).kind {
-            NUMBER | STRING => { let mut buf=[0u8;65]; let s=value_string(args,buf.as_mut_ptr()); garray::string_len(if s.is_null() { crate::value::host::empty() } else { s }) as i64 },
-            LIST => i64::from(list_len((*args).data.list)),
-            BLOB => i64::from(blob_len((*args).data.blob)),
-            DICT => if (*args).data.dict.is_null() { 0 } else { (*(*args).data.dict).table.used as i64 },
-            _ => { (crate::value::typval_retired::reovim_value_message)(c"E701: Invalid type for len()".as_ptr().cast()); return; },
-        };
-    }
-});
+}
 /// Pure Safe Rust mapping from internal `VarType` tag to Vimscript `type()` return code.
 #[inline]
 pub fn vim_type_code(kind: i32) -> Option<i64> {
@@ -931,40 +934,52 @@ pub fn vim_type_code(kind: i32) -> Option<i64> {
         _ => None,
     }
 }
-expression!(f_type, reovim_f_type, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: values retain the pinned VAR_TYPE_* mapping, including BLOB's noncontiguous value.
-    unsafe {
-        (*ret).data.number = match vim_type_code((*args).kind) {
-            Some(code) => code,
-            None => {
-                crate::value::expression::evaluator::retired::hosts::internal_error(
-                    c"f_type(UNKNOWN)".as_ptr().cast(),
-                );
-                -1
-            }
-        };
+pub fn reovim_f_type(args: &mut [Value], ret: &mut Value) {
+    let code = match vim_type_code(args[0].kind) {
+        Some(code) => code,
+        None => {
+            safe_tv::emit_internal_error(c"f_type(UNKNOWN)");
+            -1
+        }
+    };
+    safe_tv::set_number(ret, code);
+}
+pub fn reovim_f_nr2char(args: &mut [Value], ret: &mut Value) {
+    if let Some(arg1) = args.get(1)
+        && arg1.kind != UNKNOWN
+        && !safe_tv::check_num(arg1)
+    {
+        return;
     }
-});
-expression!(f_nr2char, reovim_f_nr2char, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: validation precedes legacy UTF byte encoding into a sufficiently large stack buffer.
-    unsafe {
-        if (*args.add(1)).kind != UNKNOWN && !tv_check_num(e,args.add(1)) { return; }
-        let mut error=false; let n=value_number(args,&mut error); if error { return; }
-        if n<0 { (crate::value::typval_retired::reovim_value_message)(c"E5070: Character number must not be less than zero".as_ptr().cast()); return; }
-        if n>i64::from(i32::MAX) { crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(c"E5071: Character number must not be greater than INT_MAX (%i)".as_ptr().cast(),i32::MAX); return; }
-        let mut buf=[0u8;7]; let len=crate::unicode::reovim_utf_char2bytes(n as i32,buf.as_mut_ptr()) as usize;
-        (*ret).kind=STRING; (*ret).data.string=duplicate(buf.as_ptr(),len);
+    let (n, error) = safe_tv::get_number_checked(&args[0]);
+    if error {
+        return;
     }
-});
-expression!(f_deepcopy, reovim_f_deepcopy, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: optional boolean validation occurs before copy-ID generation and recursive copying.
-    unsafe {
-        if tv_check_for_opt_bool_arg(e,args,1)==0 { return; }
-        let n=if (*args.add(1)).kind==UNKNOWN { 0 } else { value_number(args.add(1),ptr::null_mut()) };
-        let id=if n==0 { crate::value::expression::evaluator::retired::get_copyID() } else { 0 };
-        crate::value::host::deep_copy(ptr::null(),args,ret,true,id);
+    if n < 0 {
+        safe_tv::emit_error(c"E5070: Character number must not be less than zero");
+        return;
     }
-});
+    if n > i64::from(i32::MAX) {
+        safe_tv::emit_arg_error(
+            c"E5071: Character number must not be greater than INT_MAX (%i)",
+            i32::MAX,
+        );
+        return;
+    }
+    let mut buf = [0u8; 7];
+    let encoded = safe_tv::encode_utf_char(n as i32, &mut buf);
+    safe_tv::set_string_bytes(ret, encoded);
+}
+pub fn reovim_f_deepcopy(args: &mut [Value], ret: &mut Value) {
+    if !safe_tv::check_opt_bool_arg(args, 1) {
+        return;
+    }
+    let noref = args
+        .get(1)
+        .filter(|v| v.kind != UNKNOWN)
+        .map_or(0, safe_tv::get_number);
+    safe_tv::deep_copy_into(&mut args[0], ret, true, noref == 0);
+}
 /// Domain error for Vimscript `range(expr[, max[, stride]])` argument validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeError {
@@ -1003,56 +1018,54 @@ pub fn plan_vim_range(start: i64, end: i64, stride: i64) -> Result<RangePlan, Ra
     })
 }
 
-expression!(f_range, reovim_f_range, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: produce host-owned nodes with the original argument/error order and wrapping native arithmetic.
-    unsafe {
-        let mut error = false;
-        let mut start = value_number(args, &mut error);
-        let end;
-        let mut stride = 1;
-        if (*args.add(1)).kind == UNKNOWN {
-            end = start.wrapping_sub(1);
-            start = 0;
-        } else {
-            end = value_number(args.add(1), &mut error);
-            if (*args.add(2)).kind != UNKNOWN {
-                stride = value_number(args.add(2), &mut error);
-            }
-        }
-        if error {
-            return;
-        }
-        let plan = match plan_vim_range(start, end, stride) {
-            Ok(plan) => plan,
-            Err(RangeError::ZeroStride) => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E726: Stride is zero".as_ptr().cast(),
-                );
-                return;
-            }
-            Err(RangeError::StartPastEnd) => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E727: Start past end".as_ptr().cast(),
-                );
-                return;
-            }
-        };
-        list_alloc_ret(ret, plan.capacity);
-        let mut i = plan.start;
-        while if plan.stride > 0 {
-            i <= plan.end
-        } else {
-            i >= plan.end
-        } {
-            list_append_number((*ret).data.list, i);
-            i = i.wrapping_add(plan.stride);
+pub fn reovim_f_range(args: &mut [Value], ret: &mut Value) {
+    let (mut start, mut error) = safe_tv::get_number_checked(&args[0]);
+    let end;
+    let mut stride = 1;
+    if args.get(1).is_none_or(|v| v.kind == UNKNOWN) {
+        end = start.wrapping_sub(1);
+        start = 0;
+    } else {
+        let (e_val, e_err) = safe_tv::get_number_checked(&args[1]);
+        end = e_val;
+        error |= e_err;
+        if let Some(arg2) = args.get(2)
+            && arg2.kind != UNKNOWN
+        {
+            let (s_val, s_err) = safe_tv::get_number_checked(arg2);
+            stride = s_val;
+            error |= s_err;
         }
     }
-});
-expression!(non_zero_arg, reovim_non_zero_arg, (_e, args: *mut Value) -> bool, {
-    // SAFETY: only the active scalar member is read; other types are deliberately false.
-    unsafe { match (*args).kind { NUMBER=>(*args).data.number!=0,BOOL=>(*args).data.small==1,STRING=>!(*args).data.string.is_null() && *(*args).data.string!=0,_=>false } }
-});
+    if error {
+        return;
+    }
+    let plan = match plan_vim_range(start, end, stride) {
+        Ok(plan) => plan,
+        Err(RangeError::ZeroStride) => {
+            safe_tv::emit_error(c"E726: Stride is zero");
+            return;
+        }
+        Err(RangeError::StartPastEnd) => {
+            safe_tv::emit_error(c"E727: Start past end");
+            return;
+        }
+    };
+    let mut list = safe_tv::ListOut::alloc_ret(ret, plan.capacity);
+    let mut i = plan.start;
+    while if plan.stride > 0 {
+        i <= plan.end
+    } else {
+        i >= plan.end
+    } {
+        list.push_number(i);
+        i = i.wrapping_add(plan.stride);
+    }
+}
+#[inline]
+pub(crate) fn reovim_non_zero_arg(arg: &Value) -> bool {
+    safe_tv::is_non_zero(arg)
+}
 /// Pure Safe Rust `splitmix32` PRNG step matching Vim's `srand()` seeding step.
 #[inline]
 pub fn splitmix32_step(state: &mut u32) -> u32 {
@@ -1062,10 +1075,6 @@ pub fn splitmix32_step(state: &mut u32) -> u32 {
     z = (z ^ (z >> 13)).wrapping_mul(0xc2b2_ae35);
     z ^ (z >> 16)
 }
-expression!(splitmix32, reovim_splitmix32, (_e, x: *mut u32) -> u32, {
-    // SAFETY: Caller supplies an exclusive, aligned, live `u32` seed pointer.
-    unsafe { splitmix32_step(&mut *x) }
-});
 /// Pure Safe Rust `xoshiro128**` PRNG step matching Vim's `rand()`.
 #[inline]
 pub fn xoshiro128starstar_step(s: &mut [u32; 4]) -> u32 {
@@ -1086,15 +1095,22 @@ expression!(shuffle_xoshiro128starstar, reovim_shuffle_xoshiro128starstar, (_e, 
         *z^=*x; *w^=*y; *y^=*z; *x^=*w; *z^=t; *w=(*w).rotate_left(11); result
     }
 });
-expression!(f_srand, reovim_f_srand, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: return list is allocated before seed conversion as in C, including error exits.
-    unsafe {
-        let l=list_alloc_ret(ret,4); let mut seed=0;
-        if (*args).kind==UNKNOWN { crate::value::expression::evaluator::retired::hosts::reovim_expression_seed(&mut seed); }
-        else { let mut error=false; seed=value_number(args,&mut error) as u32; if error { return; } }
-        for _ in 0..4 { let n=splitmix32(e,&mut seed); list_append_number(l,i64::from(n)); }
+pub fn reovim_f_srand(args: &mut [Value], ret: &mut Value) {
+    let mut list = safe_tv::ListOut::alloc_ret(ret, 4);
+    let mut seed = if args.first().is_none_or(|v| v.kind == UNKNOWN) {
+        safe_tv::random_seed_u32()
+    } else {
+        let (n, error) = safe_tv::get_number_checked(&args[0]);
+        if error {
+            return;
+        }
+        n as u32
+    };
+    for _ in 0..4 {
+        let n = splitmix32_step(&mut seed);
+        list.push_number(i64::from(n));
     }
-});
+}
 pub(crate) fn flatten_common(
     e: &ExpressionFrame,
     args: &mut [Value],
@@ -1349,52 +1365,38 @@ expression!(tv_string2items, reovim_tv_string2items, (e, args: *mut Value, ret: 
         while *p!=0 { let len=cluster(e,p); if len==0 { break; } let pair=list_alloc(2); list_append_list(l,pair); list_append_number(pair,index); list_append_string(pair,p,len as isize); index+=1; p=p.add(len); }
     }
 });
-expression!(f_has_key, reovim_f_has_key, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: type and NULL checks precede dictionary lookup; numeric keys share the original conversion.
-    unsafe {
-        if tv_check_for_dict_arg(e,args,0)==0 || (*args).data.dict.is_null() { return; }
-        let mut buf=[0u8;65]; let key=value_string(args.add(1),buf.as_mut_ptr());
-        (*ret).data.number=i64::from(!dict_find((*args).data.dict,if key.is_null() { crate::value::host::empty() } else { key },-1).is_null());
+pub fn reovim_f_has_key(args: &mut [Value], ret: &mut Value) {
+    if !safe_tv::check_dict_arg(args, 0) {
+        return;
     }
-});
+    let Some(key_val) = args.get(1) else {
+        return;
+    };
+    safe_tv::set_number(ret, i64::from(safe_tv::dict_has_key(&args[0], key_val)));
+}
 expression!(f_items, reovim_f_items, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: type dispatch borrows only the selected source and allocates the corresponding items list.
     unsafe { match (*args).kind { STRING=>tv_string2items(e,args,ret),LIST=>tv_list2items(e,args,ret),BLOB=>tv_blob2items(e,args,ret),DICT=>tv_dict2list(e,args,ret,2),
         _=>crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(c"E1225: List, Dictionary, Blob or String required for argument %d".as_ptr().cast(),1) } }
 });
-expression!(f_list2str, reovim_f_list2str, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: conversions retain non-NULL error semantics and legacy 1..6-byte encoding, including embedded NUL.
-    unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if (*args).kind != LIST {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E474: Invalid argument".as_ptr().cast(),
-            );
-            return;
+pub fn reovim_f_list2str(args: &mut [Value], ret: &mut Value) {
+    ret.kind = STRING;
+    ret.data.string = ptr::null_mut();
+    let Some(bytes) = safe_tv::list_codepoints_to_bytes(&args[0]) else {
+        safe_tv::emit_error(c"E474: Invalid argument");
+        return;
+    };
+    if !bytes.is_empty() || !safe_tv::is_empty(&args[0]) {
+        safe_tv::set_string_bytes(ret, &bytes);
+    } else {
+        // Preserve C behavior: empty non-null list returns allocated empty string, NULL list returns NULL.
+        // SAFETY: `args[0].kind == LIST` was already verified by `list_codepoints_to_bytes`.
+        let is_null_list = unsafe { args[0].data.list.is_null() };
+        if !is_null_list {
+            safe_tv::set_string_bytes(ret, &[]);
         }
-        let l = (*args).data.list;
-        if l.is_null() {
-            return;
-        }
-        let mut array = empty_byte_garray(80);
-        let mut item = first(l);
-        while !item.is_null() {
-            let mut error = false;
-            let n = value_number(ptr::addr_of!((*item).value), &mut error) as i32;
-            if (0..128).contains(&n) {
-                garray::reovim_ga_append(&mut array, n as u8);
-            } else {
-                let mut buf = [0u8; 7];
-                let len = crate::unicode::reovim_utf_char2bytes(n, buf.as_mut_ptr()) as usize;
-                garray::concat(&mut array, buf.as_ptr(), len);
-            }
-            item = (*item).next;
-        }
-        garray::reovim_ga_append(&mut array, 0);
-        (*ret).data.string = array.data;
     }
-});
+}
 expression!(f_index, reovim_f_index, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: normalize offsets before raw container access and preserve optional-argument diagnostic ordering.
     unsafe {
@@ -2861,28 +2863,10 @@ expression!(f_reduce, reovim_f_reduce, (e, args: *mut Value, ret: *mut Value) ->
     }
 });
 
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-expression!(f_extend, reovim_f_extend, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extend() argument".as_ptr().cast_mut().cast(),false);}});
-
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-expression!(f_extendnew, reovim_f_extendnew, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extendnew() argument".as_ptr().cast_mut().cast(),true);}});
-
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-expression!(f_filter, reovim_f_filter, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,0);}});
-
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-expression!(f_map, reovim_f_map, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,1);}});
-
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-expression!(f_mapnew, reovim_f_mapnew, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,2);}});
-
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-expression!(f_foreach, reovim_f_foreach, (e, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,3);}});
-
 pub use crate::value::abi_types::EvalFuncData;
 
 macro_rules! list_builtin_entry {
-    ($c_name:literal, $entry:ident, $reovim:ident) => {
+    ($c_name:literal, $entry:ident, $reovim:ident $(, $extra:expr)*) => {
         /// # Safety
         /// Retains Neovim's `eval/list.c` VimLFunc C entry point contract.
         #[unsafe(export_name = $c_name)]
@@ -2891,19 +2875,32 @@ macro_rules! list_builtin_entry {
             rettv: *mut Value,
             _fptr: EvalFuncData,
         ) {
-            unsafe { $reovim(argvars, rettv) }
+            // SAFETY: Caller upholds the VimLFunc C-ABI contract.
+            unsafe { $reovim(argvars, rettv $(, $extra)*) }
         }
     };
 }
 
-list_builtin_entry!("f_filter", entry_f_filter, reovim_f_filter);
-list_builtin_entry!("f_map", entry_f_map, reovim_f_map);
-list_builtin_entry!("f_mapnew", entry_f_mapnew, reovim_f_mapnew);
-list_builtin_entry!("f_foreach", entry_f_foreach, reovim_f_foreach);
+list_builtin_entry!("f_filter", entry_f_filter, reovim_filter_map, 0);
+list_builtin_entry!("f_map", entry_f_map, reovim_filter_map, 1);
+list_builtin_entry!("f_mapnew", entry_f_mapnew, reovim_filter_map, 2);
+list_builtin_entry!("f_foreach", entry_f_foreach, reovim_filter_map, 3);
 list_builtin_entry!("f_add", entry_f_add, reovim_f_add);
 list_builtin_entry!("f_count", entry_f_count, reovim_f_count);
-list_builtin_entry!("f_extend", entry_f_extend, reovim_f_extend);
-list_builtin_entry!("f_extendnew", entry_f_extendnew, reovim_f_extendnew);
+list_builtin_entry!(
+    "f_extend",
+    entry_f_extend,
+    reovim_extend,
+    c"extend() argument".as_ptr().cast_mut().cast(),
+    false
+);
+list_builtin_entry!(
+    "f_extendnew",
+    entry_f_extendnew,
+    reovim_extend,
+    c"extendnew() argument".as_ptr().cast_mut().cast(),
+    true
+);
 list_builtin_entry!("f_insert", entry_f_insert, reovim_f_insert);
 list_builtin_entry!("f_remove", entry_f_remove, reovim_f_remove);
 list_builtin_entry!("f_reverse", entry_f_reverse, reovim_f_reverse);

@@ -655,7 +655,7 @@ pub(crate) fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
         ret.kind = STRING;
         ret.data.string = crate::allocation::reovim_xmemdupz(buf.as_ptr().cast(), len).cast();
         if let Some(arg0) = args.first_mut()
-            && crate::value::expression::reovim_non_zero_arg(arg0)
+            && crate::value::expression::reovim_non_zero_arg(&*arg0)
         {
             *(*current_buffer())
                 .cast::<u8>()
