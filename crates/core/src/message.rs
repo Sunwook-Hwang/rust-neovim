@@ -24,14 +24,121 @@ pub struct History {
     pub temporary: bool,
     pub append: bool,
 }
-#[repr(C)]
-pub struct Scroll {
-    pub next: *mut Scroll,
-    pub previous: *mut Scroll,
-    pub eol: i8,
-    pub column: i32,
-    pub highlight: i32,
-    pub text: [u8; 0],
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScrollChunk {
+    eol: bool,
+    column: i32,
+    highlight: i32,
+    /// NUL-terminated byte payload for display handoff.
+    text: Vec<u8>,
+}
+
+/// Safe Rust scrollback buffer replacing the C-ported intrusive doubly-linked
+/// `msgchunk_T` list and flexible-array manual `malloc`/`free` management.
+#[derive(Debug, Default)]
+struct Scrollback {
+    chunks: Vec<ScrollChunk>,
+    clear_mode: i32,
+}
+
+impl Scrollback {
+    fn line_start(&self, mut idx: usize) -> usize {
+        while idx > 0 && !self.chunks[idx - 1].eol {
+            idx -= 1;
+        }
+        idx
+    }
+
+    fn last_line_start(&self) -> Option<usize> {
+        self.chunks.len().checked_sub(1).map(|i| self.line_start(i))
+    }
+
+    fn prev_line_start(&self, line_idx: usize) -> Option<usize> {
+        line_idx.checked_sub(1).map(|i| self.line_start(i))
+    }
+
+    fn end_line(&mut self) {
+        if let Some(last) = self.chunks.last_mut() {
+            last.eol = true;
+        }
+    }
+
+    fn clear(&mut self, all: bool) {
+        if all {
+            self.chunks.clear();
+        } else if let Some(start) = self.last_line_start() {
+            self.chunks.drain(..start);
+        }
+    }
+
+    fn restart_cmdline(&mut self) {
+        self.clear_mode = 2;
+        if self.chunks.last().is_some_and(|c| !c.eol) {
+            let start = self.line_start(self.chunks.len() - 1);
+            self.chunks.truncate(start);
+        }
+    }
+
+    fn start_cmdline(&mut self) {
+        if self.clear_mode == 2 {
+            self.restart_cmdline();
+        } else {
+            self.end_line();
+            self.clear_mode = 2;
+        }
+    }
+
+    fn set_clear_mode(&mut self, mode: i32) {
+        self.clear_mode = mode;
+    }
+
+    fn store_bytes(&mut self, mut bytes: &[u8], highlight: i32, column: i32, finish: bool) {
+        if self.clear_mode == 1 || self.clear_mode == 3 {
+            let mode = self.clear_mode;
+            self.clear(mode == 1);
+            self.end_line();
+            let skip = scroll_advance_leading_newline(mode, bytes);
+            bytes = &bytes[skip..];
+            self.clear_mode = 0;
+        }
+        if !bytes.is_empty() {
+            let mut text = Vec::with_capacity(bytes.len() + 1);
+            text.extend_from_slice(bytes);
+            text.push(0);
+            self.chunks.push(ScrollChunk {
+                eol: finish,
+                column,
+                highlight,
+                text,
+            });
+        } else if finish {
+            self.end_line();
+        }
+    }
+
+    /// Snapshot all chunks belonging to the line starting at `start_idx`, along
+    /// with the starting index of the following line (if any).
+    fn snapshot_line(&self, start_idx: usize) -> (Vec<ScrollChunk>, Option<usize>) {
+        if start_idx >= self.chunks.len() {
+            return (Vec::new(), None);
+        }
+        let mut out = Vec::new();
+        let mut idx = start_idx;
+        loop {
+            let chunk = &self.chunks[idx];
+            out.push(chunk.clone());
+            let next = idx + 1;
+            if chunk.eol || next >= self.chunks.len() {
+                return (out, (next < self.chunks.len()).then_some(next));
+            }
+            idx = next;
+        }
+    }
+}
+
+thread_local! {
+    static SCROLLBACK: core::cell::RefCell<Scrollback> =
+        core::cell::RefCell::new(Scrollback::default());
 }
 #[repr(C)]
 pub struct SourceFrame {
@@ -191,70 +298,17 @@ unsafe fn add_history(text: *const u8, len: i32, highlight: i32) {
         );
     }
 }
-unsafe fn line_start(mut chunk: *mut Scroll) -> *mut Scroll {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        while !chunk.is_null() && !(*chunk).previous.is_null() && (*(*chunk).previous).eol == 0 {
-            chunk = (*chunk).previous;
-        }
-        chunk
-    }
+fn end_line() {
+    SCROLLBACK.with(|sb| sb.borrow_mut().end_line());
 }
-unsafe fn end_line() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if !(*host::scroll_last()).is_null() {
-            (**host::scroll_last()).eol = 1;
-        }
-    }
+fn clear_scroll(all: bool) {
+    SCROLLBACK.with(|sb| sb.borrow_mut().clear(all));
 }
-unsafe fn clear_scroll(all: bool) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let last = if all {
-            host::scroll_last()
-        } else {
-            if (*host::scroll_last()).is_null() {
-                return;
-            }
-            ptr::addr_of_mut!((*line_start(*host::scroll_last())).previous)
-        };
-        while !(*last).is_null() {
-            let previous = (**last).previous;
-            reovim_base::allocation::ops::free((*last).cast());
-            *last = previous;
-        }
-    }
+fn restart_scroll() {
+    SCROLLBACK.with(|sb| sb.borrow_mut().restart_cmdline());
 }
-unsafe fn restart_scroll() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        *host::scroll_clear() = 2;
-        if (*host::scroll_last()).is_null() || (**host::scroll_last()).eol != 0 {
-            return;
-        }
-        let mut chunk = line_start(*host::scroll_last());
-        *host::scroll_last() = (*chunk).previous;
-        if !(*host::scroll_last()).is_null() {
-            (**host::scroll_last()).next = ptr::null_mut();
-        }
-        while !chunk.is_null() {
-            let next = (*chunk).next;
-            reovim_base::allocation::ops::free(chunk.cast());
-            chunk = next;
-        }
-    }
-}
-unsafe fn start_scroll() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if *host::scroll_clear() == 2 {
-            restart_scroll();
-        } else {
-            end_line();
-            *host::scroll_clear() = 2;
-        }
-    }
+fn start_scroll() {
+    SCROLLBACK.with(|sb| sb.borrow_mut().start_cmdline());
 }
 unsafe fn store_scroll(
     start: *mut *const u8,
@@ -263,42 +317,17 @@ unsafe fn store_scroll(
     column: *mut i32,
     finish: i32,
 ) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    // SAFETY: Caller passes valid `start`..=`end` byte pointers and writable `start`/`column` out-pointers.
     unsafe {
-        if *host::scroll_clear() == 1 || *host::scroll_clear() == 3 {
-            let clear_mode = *host::scroll_clear();
-            clear_scroll(clear_mode == 1);
-            end_line();
-            if end > *start {
-                let pending = core::slice::from_raw_parts(*start, end.offset_from(*start) as usize);
-                let skip = scroll_advance_leading_newline(clear_mode, pending);
-                if skip > 0 {
-                    *start = (*start).add(skip);
-                }
-            }
-            *host::scroll_clear() = 0;
-        }
-        if end > *start {
-            let size = end.offset_from(*start) as usize;
-            let chunk = reovim_base::allocation::ops::malloc(
-                core::mem::offset_of!(Scroll, text) + size + 1,
-            )
-            .cast::<Scroll>();
-            (*chunk).eol = finish as i8;
-            (*chunk).column = *column;
-            (*chunk).highlight = highlight;
-            let data = ptr::addr_of_mut!((*chunk).text).cast::<u8>();
-            ptr::copy_nonoverlapping(*start, data, size);
-            *data.add(size) = 0;
-            (*chunk).previous = *host::scroll_last();
-            if !(*host::scroll_last()).is_null() {
-                (**host::scroll_last()).next = chunk;
-            }
-            *host::scroll_last() = chunk;
-            (*chunk).next = ptr::null_mut();
-        } else if finish != 0 && !(*host::scroll_last()).is_null() {
-            (**host::scroll_last()).eol = 1;
-        }
+        let bytes = if end > *start {
+            core::slice::from_raw_parts(*start, end.offset_from(*start) as usize)
+        } else {
+            &[]
+        };
+        SCROLLBACK.with(|sb| {
+            sb.borrow_mut()
+                .store_bytes(bytes, highlight, *column, finish != 0);
+        });
         *start = end;
         *column = 0;
     }
@@ -318,13 +347,32 @@ export!(reovim_msg_hist_free_msg,(entry:*mut History)->(), {free_history(entry)}
 export!(reovim_msg_hist_clear,(keep:i32)->(), {clear_history(keep)});
 export!(reovim_msg_hist_clear_temp,()->(), {clear_temporary()});
 export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,column:*mut i32,finish:i32)->(), {store_scroll(start,end,highlight,column,finish)});
-export!(reovim_may_clear_sb_text,()->(), {flush_external();*host::scroll_clear()=1;*host::clear_temporary()=true;});
-export!(reovim_sb_text_start_cmdline,()->(), {start_scroll()});
-export!(reovim_sb_text_restart_cmdline,()->(), {restart_scroll()});
-export!(reovim_sb_text_end_cmdline,()->(), {*host::scroll_clear()=3;});
-export!(reovim_clear_sb_text,(all:bool)->(), {clear_scroll(all)});
-export!(reovim_msg_sb_start,(chunk:*mut Scroll)->*mut Scroll, {line_start(chunk)});
-export!(reovim_msg_sb_eol,()->(), {end_line()});
+export!(reovim_may_clear_sb_text,()->(), {flush_external();SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));*host::clear_temporary()=true;});
+/// # Safety
+/// Editor main-thread ABI entry point for starting command-line scrollback capture.
+pub unsafe extern "C-unwind" fn reovim_sb_text_start_cmdline() {
+    start_scroll();
+}
+/// # Safety
+/// Editor main-thread ABI entry point for restarting command-line scrollback capture.
+pub unsafe extern "C-unwind" fn reovim_sb_text_restart_cmdline() {
+    restart_scroll();
+}
+/// # Safety
+/// Editor main-thread ABI entry point for ending command-line scrollback capture.
+pub unsafe extern "C-unwind" fn reovim_sb_text_end_cmdline() {
+    SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(3));
+}
+/// # Safety
+/// Editor main-thread ABI entry point for clearing scrollback text.
+pub unsafe extern "C-unwind" fn reovim_clear_sb_text(all: bool) {
+    clear_scroll(all);
+}
+/// # Safety
+/// Editor main-thread ABI entry point for marking scrollback end-of-line.
+pub unsafe extern "C-unwind" fn reovim_msg_sb_eol() {
+    end_line();
+}
 
 /// Decodes a leading `K_SPECIAL` / `KS_MODIFIER` sequence from a NUL-free byte slice.
 /// Returns `(code, modifiers, offset, is_special)` where `offset` is the byte offset of
@@ -1913,25 +1961,17 @@ unsafe fn keep_message(text: *const u8, highlight: i32) {
         reovim_base::editor_globals::set_keep_msg_hl_id(highlight);
     }
 }
-unsafe fn display_scroll_line(row: i32, mut chunk: *mut Scroll) -> *mut Scroll {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+unsafe fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
+    let (chunks, next) = SCROLLBACK.with(|sb| sb.borrow().snapshot_line(start_idx));
+    // SAFETY: Main-thread message subsystem state and NUL-terminated `chunk.text` uphold display invariants.
     unsafe {
-        loop {
+        for chunk in &chunks {
             *host::message_row() = row;
-            reovim_base::editor_globals::set_msg_col((*chunk).column);
-            display(
-                ptr::addr_of!((*chunk).text).cast(),
-                -1,
-                (*chunk).highlight,
-                true,
-            );
-            if (*chunk).eol != 0 || (*chunk).next.is_null() {
-                break;
-            }
-            chunk = (*chunk).next;
+            reovim_base::editor_globals::set_msg_col(chunk.column);
+            display(chunk.text.as_ptr(), -1, chunk.highlight, true);
         }
-        (*chunk).next
     }
+    next
 }
 export!(reovim_msg_clr_eos_force,()->(), {clear_eos()});
 export!(reovim_msg_clr_eos,()->(), {if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}});
@@ -1940,7 +1980,6 @@ export!(reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_lef
 export!(reovim_msg_advance,(column:i32)->(), {if reovim_base::editor_globals::msg_silent()!=0 {reovim_base::editor_globals::set_msg_col(column);}else{let target=column.min(*host::columns()-1);loop {if reovim_base::editor_globals::msg_col()>=target {break;}put_character(32,0);}}});
 export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {keep_message(text,highlight)});
 export!(reovim_msg_id_exists,(id:i64)->bool, {id>0 && id<*host::next_id()});
-export!(reovim_disp_sb_line,(row:i32,chunk:*mut Scroll)->*mut Scroll, {display_scroll_line(row,chunk)});
 
 unsafe fn more_message(full: bool) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -1999,14 +2038,22 @@ unsafe fn more_prompt(typed: i32) -> bool {
         let mut used = typed;
         let mut result = false;
         let mut redraw = false;
-        let mut last = ptr::null_mut::<Scroll>();
+        let mut last: Option<usize> = None;
         if typed == i32::from(b'G') {
-            last = line_start(*host::scroll_last());
-            let mut i = 0;
-            while i < *host::rows() - 2 && !last.is_null() && !(*last).previous.is_null() {
-                last = line_start((*last).previous);
-                i += 1;
-            }
+            last = SCROLLBACK.with(|sb| {
+                let sb = sb.borrow();
+                let mut cur = sb.last_line_start();
+                let mut i = 0;
+                while i < *host::rows() - 2 {
+                    let Some(idx) = cur else { break };
+                    let Some(prev) = sb.prev_line_start(idx) else {
+                        break;
+                    };
+                    cur = Some(prev);
+                    i += 1;
+                }
+                cur
+            });
         }
         *host::state() = retired::MODE_ASKMORE;
         host::set_mouse();
@@ -2083,33 +2130,42 @@ unsafe fn more_prompt(typed: i32) -> bool {
             debug_assert!(scroll == 0 || !redraw);
             if scroll != 0 || redraw {
                 if scroll < 0 || redraw {
-                    let mut chunk = if last.is_null() {
-                        line_start(*host::scroll_last())
-                    } else if !(*last).previous.is_null() {
-                        line_start((*last).previous)
-                    } else {
-                        ptr::null_mut()
-                    };
-                    let mut i = 0;
-                    while i < *host::rows() - 2 && !chunk.is_null() && !(*chunk).previous.is_null()
-                    {
-                        chunk = line_start((*chunk).previous);
-                        i += 1;
-                    }
-                    if !chunk.is_null() && (!(*chunk).previous.is_null() || redraw) {
+                    let mut chunk = SCROLLBACK.with(|sb| {
+                        let sb = sb.borrow();
+                        let mut cur = match last {
+                            None => sb.last_line_start(),
+                            Some(l) => sb.prev_line_start(l),
+                        };
                         let mut i = 0;
-                        while i > scroll {
-                            if chunk.is_null() || (*chunk).previous.is_null() {
+                        while i < *host::rows() - 2 {
+                            let Some(idx) = cur else { break };
+                            let Some(prev) = sb.prev_line_start(idx) else {
                                 break;
-                            }
-                            chunk = line_start((*chunk).previous);
-                            last = if last.is_null() {
-                                line_start(*host::scroll_last())
-                            } else {
-                                line_start((*last).previous)
                             };
-                            i -= 1;
+                            cur = Some(prev);
+                            i += 1;
                         }
+                        cur
+                    });
+                    if let Some(mut chunk_idx) = chunk
+                        && (chunk_idx > 0 || redraw)
+                    {
+                        SCROLLBACK.with(|sb| {
+                            let sb = sb.borrow();
+                            let mut i = 0;
+                            while i > scroll {
+                                let Some(prev) = sb.prev_line_start(chunk_idx) else {
+                                    break;
+                                };
+                                chunk_idx = prev;
+                                last = match last {
+                                    None => sb.last_line_start(),
+                                    Some(l) => sb.prev_line_start(l),
+                                };
+                                i -= 1;
+                            }
+                        });
+                        chunk = Some(chunk_idx);
                         if scroll == -1 && !redraw {
                             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_ins_lines(
                                 host::message_grid(),
@@ -2120,12 +2176,14 @@ unsafe fn more_prompt(typed: i32) -> bool {
                                 *host::columns(),
                             );
                             pager_clear(0, 1);
-                            display_scroll_line(0, chunk);
+                            display_scroll_line(0, chunk_idx);
                         } else {
                             pager_clear(0, *host::rows());
                             let mut row = 0;
-                            while !chunk.is_null() && row < *host::rows() - 1 {
-                                chunk = display_scroll_line(row, chunk);
+                            while let Some(idx) = chunk
+                                && row < *host::rows() - 1
+                            {
+                                chunk = display_scroll_line(row, idx);
                                 *host::scrolled() += 1;
                                 row += 1;
                             }
@@ -2138,7 +2196,9 @@ unsafe fn more_prompt(typed: i32) -> bool {
                         scroll_up(true, false);
                         *host::scrolled() += 1;
                     }
-                    while scroll > 0 && !last.is_null() {
+                    while scroll > 0
+                        && let Some(last_idx) = last
+                    {
                         if throttle() && !(*host::message_grid()).throttled {
                             reovim_base::editor_globals::set_msg_scrolled_at_flush(
                                 reovim_base::editor_globals::msg_scrolled_at_flush() - 1,
@@ -2150,7 +2210,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
                         scroll_up(true, false);
                         increment_scrolled();
                         pager_clear(*host::rows() - 2, *host::rows() - 1);
-                        last = display_scroll_line(*host::rows() - 2, last);
+                        last = display_scroll_line(*host::rows() - 2, last_idx);
                         scroll -= 1;
                     }
                 }
@@ -3754,8 +3814,8 @@ unsafe fn show_scroll() {
             history_command(&mut command);
             return;
         }
-        let chunk = line_start(*host::scroll_last());
-        if chunk.is_null() || (*chunk).previous.is_null() {
+        let has_prev = SCROLLBACK.with(|sb| sb.borrow().last_line_start().is_some_and(|i| i > 0));
+        if !has_prev {
             crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(retired::K_OPT_BO_FLAG_MESS);
         } else {
             more_prompt(i32::from(b'G'));
@@ -5519,5 +5579,52 @@ mod tests {
         assert!(!super::should_wait_return_on_end(true, true, 0, 0x08));
         assert!(!super::should_wait_return_on_end(false, false, 0, 0x08));
         assert!(!super::should_wait_return_on_end(false, true, 0x08, 0x08));
+    }
+
+    #[test]
+    fn scrollback_line_navigation_clear_and_cmdline_restart_work() {
+        let mut sb = super::Scrollback::default();
+        assert_eq!(sb.last_line_start(), None);
+
+        // Two chunks on line 0, one chunk on line 1.
+        sb.store_bytes(b"hello ", 1, 0, false);
+        sb.store_bytes(b"world", 2, 6, true);
+        sb.store_bytes(b"line2", 3, 0, false);
+        assert_eq!(sb.last_line_start(), Some(2));
+        assert_eq!(sb.prev_line_start(2), Some(0));
+        assert_eq!(sb.prev_line_start(0), None);
+
+        let (line0, next) = sb.snapshot_line(0);
+        assert_eq!(line0.len(), 2);
+        assert_eq!(line0[0].text, b"hello \0");
+        assert_eq!(line0[1].text, b"world\0");
+        assert_eq!(next, Some(2));
+
+        // Partial clear keeps only the last line.
+        sb.clear(false);
+        assert_eq!(sb.last_line_start(), Some(0));
+        let (kept, next) = sb.snapshot_line(0);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, b"line2\0");
+        assert_eq!(next, None);
+
+        // Cmdline start finishes previous line; restart drops unfinished cmdline chunks.
+        sb.start_cmdline();
+        sb.store_bytes(b":echo ", 0, 0, false);
+        assert_eq!(sb.chunks.len(), 2);
+        sb.restart_cmdline();
+        assert_eq!(sb.chunks.len(), 1);
+        assert!(sb.chunks[0].eol);
+
+        // Clear mode 3 keeps last line and strips a leading newline.
+        sb.set_clear_mode(3);
+        sb.store_bytes(b"\nafter", 4, 0, true);
+        assert_eq!(sb.chunks.len(), 2);
+        assert_eq!(sb.chunks[1].text, b"after\0");
+
+        // Full clear empties everything.
+        sb.clear(true);
+        assert!(sb.chunks.is_empty());
+        assert_eq!(sb.last_line_start(), None);
     }
 }

@@ -1,7 +1,7 @@
 //! Retired `src/nvim/message.c` symbols, host table (`reovim_message_core_host`),
 //! and `msg_hist_last` global.
 
-use super::{Highlighted, History, MessageData, Scroll};
+use super::{Highlighted, History, MessageData};
 use crate::garray::GArray;
 use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
@@ -88,8 +88,6 @@ static MSG_HIST_TEMP: SyncCell<*mut History> = SyncCell::new(ptr::null_mut());
 static MSG_HIST_LEN: SyncCell<i32> = SyncCell::new(0);
 static MSG_HIST_MAX: SyncCell<i32> = SyncCell::new(500);
 static DO_CLEAR_HIST_TEMP: SyncCell<bool> = SyncCell::new(true);
-static LAST_MSGCHUNK: SyncCell<*mut Scroll> = SyncCell::new(ptr::null_mut());
-static DO_CLEAR_SB_TEXT: SyncCell<i32> = SyncCell::new(0);
 static MSG_FLAGS: SyncCell<i32> =
     SyncCell::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
 static MSG_WAIT: SyncCell<i32> = SyncCell::new(0);
@@ -339,14 +337,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn history_added() -> *mut bool {
         super::MSG_EXT_HISTORY.get()
-    }
-    #[inline(always)]
-    pub(crate) fn scroll_last() -> *mut *mut Scroll {
-        super::LAST_MSGCHUNK.get()
-    }
-    #[inline(always)]
-    pub(crate) fn scroll_clear() -> *mut i32 {
-        super::DO_CLEAR_SB_TEXT.get()
     }
     #[inline(always)]
     pub(crate) fn special_buffer() -> *mut u8 {
