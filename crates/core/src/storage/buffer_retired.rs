@@ -110,19 +110,17 @@ pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
 // The `static` callbacks of `reovim_storage_buffer_host`, ported; `buffer.rs` calls them directly.
 
 /// `ui_call_set_icon(cstr_as_string(text))`
-pub(super) unsafe extern "C" fn storage_icon(text: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL) on the main thread.
+pub(super) fn storage_icon(text: Option<&core::ffi::CStr>) {
+    // SAFETY: Main-thread UI title/icon update with validated optional CStr.
     unsafe {
-        let cstr = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()));
-        ui_call_set_icon(cstr_as_string(cstr));
+        ui_call_set_icon(cstr_as_string(text));
     }
 }
 /// `ui_call_set_title(cstr_as_string(text))`
-pub(super) unsafe extern "C" fn storage_title(text: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL) on the main thread.
+pub(super) fn storage_title(text: Option<&core::ffi::CStr>) {
+    // SAFETY: Main-thread UI title/icon update with validated optional CStr.
     unsafe {
-        let cstr = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()));
-        ui_call_set_title(cstr_as_string(cstr));
+        ui_call_set_title(cstr_as_string(text));
     }
 }
 /// `reovim_storage_no_write_error`: `emsg(_(e_...))` for the four `kind`s.

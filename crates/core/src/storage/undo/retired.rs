@@ -322,7 +322,7 @@ pub(super) unsafe extern "C" fn reovim_undo_native_leaf_saved(
         crate::message::append_bytes_to_buf(out, capacity, &buf[..n]);
     }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_undo_native_list_message(header: bool) {
+pub(super) extern "C-unwind" fn reovim_undo_native_list_message(header: bool) {
     // SAFETY: Emits static `:undolist` message on the main thread.
     unsafe {
         if header {
@@ -790,8 +790,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_list_message")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_list_message(header: bool) {
-        // SAFETY: Delegates to `reovim_undo_native_list_message`.
-        unsafe { reovim_undo_native_list_message(header) }
+        reovim_undo_native_list_message(header)
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_make_directory")]

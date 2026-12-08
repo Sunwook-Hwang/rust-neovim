@@ -271,11 +271,13 @@ pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8) -> bool {
 pub unsafe extern "C" fn reovim_buffer_reset_title() {
     // SAFETY: Main-thread access to retained title/icon C strings.
     unsafe {
+        let icon = *crate::storage::buffer_retired::reovim_buffer_last_title_value(true);
+        let title = *crate::storage::buffer_retired::reovim_buffer_last_title_value(false);
         super::buffer_retired::storage_icon(
-            *crate::storage::buffer_retired::reovim_buffer_last_title_value(true),
+            (!icon.is_null()).then(|| core::ffi::CStr::from_ptr(icon.cast())),
         );
         super::buffer_retired::storage_title(
-            *crate::storage::buffer_retired::reovim_buffer_last_title_value(false),
+            (!title.is_null()).then(|| core::ffi::CStr::from_ptr(title.cast())),
         );
     }
 }

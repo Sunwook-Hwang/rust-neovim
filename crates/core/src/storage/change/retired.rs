@@ -45,7 +45,7 @@ pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
         b.read(buf::MARKTREE_META_ROOT)[marktree_meta_slot(kind)]
     })
 }
-pub(super) unsafe extern "C-unwind" fn readonly_warning() {
+pub(super) fn readonly_warning() {
     // `_()` is the identity: the build has no working libintl.
     let warning = c"W10: Warning: Changing a readonly file"
         .as_ptr()
@@ -58,8 +58,8 @@ pub(super) unsafe extern "C-unwind" fn readonly_warning() {
         set_vim_var_string(VV_WARNINGMSG, warning, -1);
     }
 }
-pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
-    unsafe extern "C" fn lisp_indent_cb() -> i32 {
+pub(super) fn open_lisp_indent() {
+    extern "C" fn lisp_indent_cb() -> i32 {
         // SAFETY: Delegates to L5 get_lisp_indent link-time downcall.
         unsafe { get_lisp_indent() }
     }
@@ -161,14 +161,12 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_warning")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
-        // SAFETY: L2 upcall emitting W10 readonly warning on the main thread.
-        unsafe { readonly_warning() }
+        readonly_warning()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_open_lisp_indent")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_open_lisp_indent() {
-        // SAFETY: L2 upcall running lisp indentation on the main thread.
-        unsafe { open_lisp_indent() }
+        open_lisp_indent()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_mb_adjust_cursor")]

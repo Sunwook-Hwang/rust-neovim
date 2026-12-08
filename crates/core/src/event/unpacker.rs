@@ -695,7 +695,7 @@ unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
         }
     }
 }
-unsafe extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
+extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
 /// # Safety
 /// Caller passes writable `Unpacker` storage.
 pub unsafe extern "C" fn reovim_unpacker_init(p: *mut Unpacker) {
