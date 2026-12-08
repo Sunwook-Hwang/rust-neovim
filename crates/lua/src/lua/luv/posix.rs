@@ -387,22 +387,24 @@ pub(super) struct sockaddr {
 }
 
 #[cfg(target_os = "macos")]
-#[repr(C)]
+#[repr(C, align(8))]
 pub(super) struct sockaddr_storage {
     pub(super) ss_len: u8,
     pub(super) ss_family: u8,
-    pub(super) __ss_pad1: [u8; 6],
-    pub(super) __ss_align: i64,
-    pub(super) __ss_pad2: [u8; 112],
+    pub(super) data: [u8; 126],
 }
 
 #[cfg(target_os = "linux")]
-#[repr(C)]
+#[repr(C, align(8))]
 pub(super) struct sockaddr_storage {
     pub(super) ss_family: u16,
-    pub(super) __ss_padding: [u8; 118],
-    pub(super) __ss_align: usize,
+    pub(super) data: [u8; 126],
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<sockaddr_storage>() == 128);
+    assert!(core::mem::align_of::<sockaddr_storage>() == 8);
+};
 
 #[cfg(target_os = "macos")]
 impl Default for sockaddr_storage {
@@ -410,9 +412,7 @@ impl Default for sockaddr_storage {
         Self {
             ss_len: 0,
             ss_family: 0,
-            __ss_pad1: [0; 6],
-            __ss_align: 0,
-            __ss_pad2: [0; 112],
+            data: [0; 126],
         }
     }
 }
@@ -422,8 +422,62 @@ impl Default for sockaddr_storage {
     fn default() -> Self {
         Self {
             ss_family: 0,
-            __ss_padding: [0; 118],
-            __ss_align: 0,
+            data: [0; 126],
+        }
+    }
+}
+
+impl sockaddr_storage {
+    /// Construct a `sockaddr_storage` holding an `AF_INET` address in pure Safe Rust.
+    pub(super) fn from_ipv4(ip: std::net::Ipv4Addr, port: u16) -> Self {
+        let mut out = Self::default();
+        #[cfg(target_os = "macos")]
+        {
+            out.ss_len = core::mem::size_of::<sockaddr_in>() as u8;
+        }
+        out.ss_family = AF_INET as _;
+        out.data[0..2].copy_from_slice(&port.to_be_bytes());
+        out.data[2..6].copy_from_slice(&ip.octets());
+        out
+    }
+
+    /// Construct a `sockaddr_storage` holding an `AF_INET6` address in pure Safe Rust.
+    pub(super) fn from_ipv6(ip: std::net::Ipv6Addr, port: u16, scope_id: u32) -> Self {
+        let mut out = Self::default();
+        #[cfg(target_os = "macos")]
+        {
+            out.ss_len = core::mem::size_of::<sockaddr_in6>() as u8;
+        }
+        out.ss_family = AF_INET6 as _;
+        out.data[0..2].copy_from_slice(&port.to_be_bytes());
+        out.data[6..22].copy_from_slice(&ip.octets());
+        out.data[22..26].copy_from_slice(&scope_id.to_ne_bytes());
+        out
+    }
+
+    /// Decode an `AF_INET` or `AF_INET6` `sockaddr_storage` into a Safe Rust `SocketAddr`.
+    pub(super) fn to_socket_addr(&self) -> Option<std::net::SocketAddr> {
+        let family = i32::from(self.ss_family);
+        if family == AF_INET {
+            let port = u16::from_be_bytes([self.data[0], self.data[1]]);
+            let ip =
+                std::net::Ipv4Addr::new(self.data[2], self.data[3], self.data[4], self.data[5]);
+            Some(std::net::SocketAddr::V4(std::net::SocketAddrV4::new(
+                ip, port,
+            )))
+        } else if family == AF_INET6 {
+            let port = u16::from_be_bytes([self.data[0], self.data[1]]);
+            let octets: [u8; 16] = self.data[6..22].try_into().ok()?;
+            let scope_id =
+                u32::from_ne_bytes([self.data[22], self.data[23], self.data[24], self.data[25]]);
+            Some(std::net::SocketAddr::V6(std::net::SocketAddrV6::new(
+                std::net::Ipv6Addr::from(octets),
+                port,
+                0,
+                scope_id,
+            )))
+        } else {
+            None
         }
     }
 }

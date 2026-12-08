@@ -1056,15 +1056,23 @@ fn push_querymatch(lua: LuaStack, matched: QueryMatch, index: i32) {
     lua.copy_fenv(index, -2);
 }
 
+pub(super) const fn empty_query_match() -> QueryMatch {
+    QueryMatch {
+        id: 0,
+        pattern: 0,
+        count: 0,
+        captures: ptr::null(),
+    }
+}
+
 binding!(reovim_ts_querycursor_next_capture, (s), {
     let lua = LuaStack::from_raw(s);
     let c = reovim_ts_querycursor_check(lua, 1);
-    let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
+    let mut matched = empty_query_match();
     let mut index = 0;
-    if !ts_query_cursor_next_capture(c, matched.as_mut_ptr(), &mut index) {
+    if !ts_query_cursor_next_capture(c, &mut matched, &mut index) {
         return 0;
     }
-    let matched = matched.assume_init();
     let capture = *matched.captures.add(index as usize);
     lua.push_integer(capture.index.wrapping_add(1) as isize);
     push_node(lua, capture.node, 1);
@@ -1074,11 +1082,11 @@ binding!(reovim_ts_querycursor_next_capture, (s), {
 binding!(reovim_ts_querycursor_next_match, (s), {
     let lua = LuaStack::from_raw(s);
     let c = reovim_ts_querycursor_check(lua, 1);
-    let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
-    if !ts_query_cursor_next_match(c, matched.as_mut_ptr()) {
+    let mut matched = empty_query_match();
+    if !ts_query_cursor_next_match(c, &mut matched) {
         return 0;
     }
-    push_querymatch(lua, matched.assume_init(), 1);
+    push_querymatch(lua, matched, 1);
     1
 });
 binding!(reovim_ts_query_inspect, (s), {

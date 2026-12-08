@@ -4,7 +4,6 @@ use super::posix as libc;
 use core::ffi::{CStr, c_void};
 use core::mem::size_of;
 use std::io::Write;
-use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::ffi::libuv;
 
@@ -77,37 +76,19 @@ pub(super) fn format_sockaddr_storage(
     storage: &libc::sockaddr_storage,
     ip_buf: &mut [u8; 64],
 ) -> Result<(&'static CStr, usize, u16), i32> {
-    let family = i32::from(storage.ss_family);
-    let addr = (storage as *const libc::sockaddr_storage).cast::<c_void>();
-    enum ParsedAddr {
-        V4(Ipv4Addr, u16),
-        V6(Ipv6Addr, u16),
-    }
-    // SAFETY: `storage` is a valid `sockaddr_storage` whose `ss_family` selects `sockaddr_in` or `sockaddr_in6`.
-    let parsed = unsafe {
-        if family == libc::AF_INET {
-            let sin = &*addr.cast::<libc::sockaddr_in>();
-            ParsedAddr::V4(
-                Ipv4Addr::from(u32::from_be(sin.sin_addr)),
-                u16::from_be(sin.sin_port),
-            )
-        } else if family == libc::AF_INET6 {
-            let sin6 = &*addr.cast::<libc::sockaddr_in6>();
-            ParsedAddr::V6(Ipv6Addr::from(sin6.sin6_addr), u16::from_be(sin6.sin6_port))
-        } else {
-            return Err(-libc::EAFNOSUPPORT);
-        }
+    let Some(sock) = storage.to_socket_addr() else {
+        return Err(-libc::EAFNOSUPPORT);
     };
     let total = ip_buf.len();
     let mut cursor = ip_buf.as_mut_slice();
-    let (fam_name, port) = match parsed {
-        ParsedAddr::V4(ip, port) => {
-            let _ = write!(cursor, "{ip}");
-            (c"inet", port)
+    let (fam_name, port) = match sock {
+        std::net::SocketAddr::V4(v4) => {
+            let _ = write!(cursor, "{}", v4.ip());
+            (c"inet", v4.port())
         }
-        ParsedAddr::V6(ip, port) => {
-            let _ = write!(cursor, "{ip}");
-            (c"inet6", port)
+        std::net::SocketAddr::V6(v6) => {
+            let _ = write!(cursor, "{}", v6.ip());
+            (c"inet6", v6.port())
         }
     };
     let ip_len = total - cursor.len();
@@ -452,5 +433,23 @@ mod tcp_safe_tests {
             format_sockaddr_storage(&unspec, &mut buf),
             Err(-libc::EAFNOSUPPORT)
         );
+
+        let direct_v4 =
+            libc::sockaddr_storage::from_ipv4(std::net::Ipv4Addr::new(10, 0, 0, 1), 9000);
+        let (fam, len, port) = format_sockaddr_storage(&direct_v4, &mut buf).expect("direct v4");
+        assert_eq!(fam, c"inet");
+        assert_eq!(&buf[..len], b"10.0.0.1");
+        assert_eq!(port, 9000);
+
+        let direct_v6 = libc::sockaddr_storage::from_ipv6(std::net::Ipv6Addr::LOCALHOST, 8443, 3);
+        let (fam, len, port) = format_sockaddr_storage(&direct_v6, &mut buf).expect("direct v6");
+        assert_eq!(fam, c"inet6");
+        assert_eq!(&buf[..len], b"::1");
+        assert_eq!(port, 8443);
+        if let Some(std::net::SocketAddr::V6(v6)) = direct_v6.to_socket_addr() {
+            assert_eq!(v6.scope_id(), 3);
+        } else {
+            panic!("expected V6 SocketAddr");
+        }
     }
 }

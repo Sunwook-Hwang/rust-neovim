@@ -20,7 +20,6 @@ use crate::ffi::treesitter::{
 use crate::lua::stack::LuaStack;
 use core::{
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
 };
 use std::collections::HashMap;
@@ -1435,17 +1434,12 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
         let mut exhausted = false;
 
         while pos_lt(next_pos, range_end) {
-            let mut matched = MaybeUninit::<QueryMatch>::uninit();
+            let mut matched = super::empty_query_match();
             let mut cap_idx_in_match = 0u32;
-            if !ts_query_cursor_next_capture(
-                cursor_ptr,
-                matched.as_mut_ptr(),
-                &mut cap_idx_in_match,
-            ) {
+            if !ts_query_cursor_next_capture(cursor_ptr, &mut matched, &mut cap_idx_in_match) {
                 exhausted = true;
                 break;
             }
-            let matched = matched.assume_init();
             let captures = match_captures_slice(&matched);
             let Some(&capture) = captures.get(cap_idx_in_match as usize) else {
                 continue;
@@ -1946,9 +1940,8 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
         let mut rhs_scratch = Vec::new();
         let mut results: Vec<InjResult> = Vec::new();
 
-        let mut matched = MaybeUninit::<QueryMatch>::uninit();
-        while ts_query_cursor_next_match(cursor.0, matched.as_mut_ptr()) {
-            let matched = matched.assume_init();
+        let mut matched = super::empty_query_match();
+        while ts_query_cursor_next_match(cursor.0, &mut matched) {
             let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
                 continue;
             };

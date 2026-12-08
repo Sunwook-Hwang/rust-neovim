@@ -1035,7 +1035,15 @@ runtime!(reovim_lua_print_event,(_h,args:*mut *mut c_void)->(),{
         items,
     };
     let mut clear = false;
-    { let nil: ApiObject = core::mem::zeroed(); crate::message::reovim_msg_multihl(nil, ptr::read((&mut message as *mut PrintMessage).cast()), retired::s(c"lua_print"), true, false, ptr::null_mut(), &mut clear); }
+    crate::message::reovim_msg_multihl(
+        super::nil_object(),
+        ptr::read((&mut message as *mut PrintMessage).cast()),
+        retired::s(c"lua_print"),
+        true,
+        false,
+        ptr::null_mut(),
+        &mut clear,
+    );
 });
 runtime!(reovim_lua_print,(h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
@@ -1314,27 +1322,34 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::
         return;
     }
     let mut length = 0;
-    let mut code = retired::script_get(command.cast(), &mut length);
+    let code = retired::script_get(command.cast(), &mut length);
     if (*command).skip != 0 || code.is_null() {
         reovim_base::allocation::ops::free(code.cast());
         return;
     }
-    if (*command).index == crate::lua::converter::executor::retired::CMD_equal || *code == b'=' {
-        let off = usize::from((*command).index != crate::lua::converter::executor::retired::CMD_equal);
-        length += c"vim._print(true, )".to_bytes().len() - off;
-        let replacement = allocation::reovim_xmallocz(length).cast::<u8>();
-        crate::message::format_to_buf(replacement, length + 1, retired::s(c"vim._print(true, %s)"), &[crate::message::FormatArg::Str(code.add(off))]);
-        reovim_base::allocation::ops::free(code.cast());
-        code = replacement;
-    }
+    let wrapped = if (*command).index == crate::lua::converter::executor::retired::CMD_equal
+        || *code == b'='
+    {
+        let off =
+            usize::from((*command).index != crate::lua::converter::executor::retired::CMD_equal);
+        let code_slice = core::slice::from_raw_parts(code.add(off), length.saturating_sub(off));
+        Some(build_command(code_slice, b"vim._print(true, ", b")"))
+    } else {
+        None
+    };
+    let (exec_ptr, exec_len) = match wrapped.as_deref() {
+        Some(buf) => (buf.as_ptr(), buf.len()),
+        None => (code as *const u8, length),
+    };
     reovim_lua_typval_exec(
-        code,
-        length,
+        exec_ptr,
+        exec_len,
         c":lua".as_ptr().cast(),
         ptr::null_mut(),
         0,
         false,
-        ptr::null_mut());
+        ptr::null_mut(),
+    );
     reovim_base::allocation::ops::free(code.cast());
 });
 runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),{
@@ -2201,16 +2216,19 @@ runtime!(reovim_lua_run_script,(h,args:*mut *mut u8,count:i32,arg0:i32)->!,{
     retired::exit(if success { 0 } else { 1 })
 });
 runtime!(reovim_lua_func_exists,(h,name:*const u8)->bool,{
-    let length = crate::garray::string_len(name) + 8;
-    let source = allocation::reovim_xmalloc(length).cast::<u8>();
-    ptr::copy_nonoverlapping(b"return ".as_ptr(), source, 7);
-    ptr::copy_nonoverlapping(name, source.add(7), length - 7);
+    let name_len = crate::garray::string_len(name);
+    let name_bytes = if name_len == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(name, name_len)
+    };
+    let mut source = build_command(name_bytes, b"return ", b"");
     let mut value = ApiObject {
         kind: 4,
         data: ApiData {
             string: ApiString {
-                data: source,
-                size: length - 1,
+                data: source.as_mut_ptr(),
+                size: source.len(),
             },
         },
     };
@@ -2234,7 +2252,6 @@ runtime!(reovim_lua_func_exists,(h,name:*const u8)->bool,{
         1,
         ptr::null_mut(),
         &mut error);
-    reovim_base::allocation::ops::free(source.cast());
     reovim_api_direct_api_clear_error(&mut error);
     result.kind == 1 && result.data.boolean
 });
