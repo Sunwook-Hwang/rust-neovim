@@ -215,6 +215,12 @@ fn should_show_search_count(messaging: bool, msg_silent: i32, shm_bytes: &[u8]) 
     messaging && msg_silent == 0 && !option_contains_byte(shm_bytes, SHM_SEARCHCOUNT)
 }
 
+/// Pure Safe Rust `(top, bot)` undo-save bounds for a single cursor line.
+const fn cursor_save_bounds(line: i32) -> (i32, i32) {
+    let top = if line > 0 { line - 1 } else { 0 };
+    (top, line + 1)
+}
+
 /// Pure Safe Rust predicate for whether visual start/cursor line tracking needs invalidation.
 const fn should_invalidate_visual_lnums(redraw_type: i32) -> bool {
     redraw_type < UPD_INVERTED
@@ -508,9 +514,7 @@ fn lookup_hl_attr(table: &[i32], hlf: i32) -> i32 {
 
 // `win_hl_attr()` from highlight.h.
 fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
-    let ns = win
-        .read(reovim_state::typed_refs::win::NS_HL_ATTR)
-        .cast::<i32>();
+    let ns = win.read(reovim_state::typed_refs::win::NS_HL_ATTR);
     let use_ns = !ns.is_null() && read_global::<i32, _>(&globals::ns_hl_fast) < 0;
     // SAFETY: `ns` (when non-null) and `hl_attr_active` point to `HLF_COUNT`-element `i32` highlight tables.
     let table = unsafe {
@@ -570,7 +574,7 @@ pub(in crate::value::normal_mode) fn show_mode() -> i32 {
     unsafe { showmode() }
 }
 pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
-    // SAFETY: Single-threaded editor runtime; current buffer/window state is valid.
+    // SAFETY: Single-threaded editor runtime; current buffer is live.
     unsafe {
         crate::value::window::reovim_fileinfo(fullname, 0, true);
     }
@@ -578,7 +582,7 @@ pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
 pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     use reovim_state::typed_refs::{FieldOffset, SynBlockTag, win};
     const SYN_SLOW_FIELD: FieldOffset<SynBlockTag, bool> = FieldOffset::new(SYN_SLOW);
-    let cur_syn = with_curwin_mut(|w| w.read(win::SYNTAX));
+    let cur_syn = with_curwin(|w| w.read(win::SYNTAX));
     // SAFETY: `cur_syn` is `curwin`'s live syntax block.
     unsafe {
         syn_stack_free_all(cur_syn.cast());
@@ -594,7 +598,7 @@ pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     redraw_curwin(UPD_CLEAR);
 }
 pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
-    // SAFETY: Single-threaded editor runtime; buffer list state is initialized.
+    // SAFETY: Single-threaded editor runtime; `buflist_getfile` validates buffer number `n`.
     let _ = unsafe { crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0) };
 }
 pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
@@ -931,8 +935,8 @@ pub(in crate::value::normal_mode) fn vcols(
     (*left, *right) = compute_vcols_bounds(from1, to1, from2, to2, sel_exclusive);
 }
 pub(in crate::value::normal_mode) fn save_cursor() -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { u_save_cursor() != 0 }
+    let (top, bot) = cursor_save_bounds(cursor_pos().line);
+    save(top, bot)
 }
 pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -1014,7 +1018,7 @@ pub(in crate::value::normal_mode) fn end_visual_save() {
     write_global(&globals::mouse_dragging, 0i32);
     // Save the current VIsual area for '< and '> marks, and "gv".
     let visual = visual_pos();
-    let (cursor, curswant) = with_curwin_mut(|w| (w.read(win::CURSOR), w.read(win::CURSWANT)));
+    let (cursor, curswant) = with_curwin(|w| (w.read(win::CURSOR), w.read(win::CURSWANT)));
     let mode = reovim_base::editor_globals::visual_mode();
     with_curbuf_mut(|b| {
         b.write(BUF_VISUAL_MODE, mode);
@@ -1134,10 +1138,11 @@ mod callbacks_safe_tests {
         ApiData, ApiObject, MarkScope, OBJECT_ARRAY, OBJECT_INTEGER, OBJECT_STRING, Pos,
         SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, UPD_INVERTED, UPD_VALID,
         adjust_langmap_ascii, build_showcmd_content, can_insert_in_buffer,
-        changelist_error_message, classify_mark_scope, compute_vcols_bounds, exit_hint_message,
-        grapheme_cluster_len, hlsearch_active, langmap_should_adjust, lookup_hl_attr,
-        normalize_select_register, option_contains_byte, order_pos_pair, resolve_ve_flags,
-        should_invalidate_visual_lnums, should_show_search_count, vim_var_str_args,
+        changelist_error_message, classify_mark_scope, compute_vcols_bounds, cursor_save_bounds,
+        exit_hint_message, grapheme_cluster_len, hlsearch_active, langmap_should_adjust,
+        lookup_hl_attr, normalize_select_register, option_contains_byte, order_pos_pair,
+        resolve_ve_flags, should_invalidate_visual_lnums, should_show_search_count,
+        vim_var_str_args,
     };
 
     #[test]
@@ -1322,6 +1327,10 @@ mod callbacks_safe_tests {
 
         assert!(should_invalidate_visual_lnums(UPD_VALID));
         assert!(!should_invalidate_visual_lnums(UPD_INVERTED));
+
+        assert_eq!(cursor_save_bounds(0), (0, 1));
+        assert_eq!(cursor_save_bounds(1), (0, 2));
+        assert_eq!(cursor_save_bounds(10), (9, 11));
 
         let zero = ApiObject {
             kind: OBJECT_INTEGER,

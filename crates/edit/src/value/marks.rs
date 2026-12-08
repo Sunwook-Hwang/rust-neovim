@@ -183,7 +183,7 @@ fn got_int() -> bool {
 
 #[inline]
 fn buflist_nr2name(number: i32, full: bool) -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; `reovim_buflist_nr2name` returns an owned C string or null.
+    // SAFETY: Single-threaded editor runtime; buffer list is initialized.
     unsafe { crate::value::window::reovim_buflist_nr2name(number, i32::from(full), 1) }
 }
 
@@ -560,7 +560,7 @@ fn api_string(s: &[u8]) -> ApiString {
     }
 }
 fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
-    // SAFETY: Single-threaded editor runtime; autocmd event table is initialized.
+    // SAFETY: Single-threaded editor runtime; autocmd registry is initialized.
     if !unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(EVENT_MARKSET) } {
         return;
     }
@@ -607,7 +607,7 @@ fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
             },
         },
     };
-    // SAFETY: `name`, `b`, and `obj` are valid for the duration of the synchronous defer call.
+    // SAFETY: `name` and `obj` live for the synchronous `reovim_autocmd_defer` call and `b` is a live buffer.
     unsafe {
         crate::autocmd::context::reovim_autocmd_defer(
             EVENT_MARKSET,
@@ -706,14 +706,15 @@ pub unsafe fn reovim_setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut 
     if c < 0 {
         return 0;
     }
-    // SAFETY: Caller passes valid readable `Position` pointer `p` and null or valid `View` pointer `view`.
-    let (pos, view_val) = unsafe {
-        let view_val = if view.is_null() {
-            default_view()
-        } else {
-            *view
-        };
-        (*p, view_val)
+    // SAFETY: Caller passes null or readable `Position` pointer `p` and null or valid `View` pointer `view`.
+    let (pos_opt, view_val) = unsafe {
+        (
+            p.as_ref().copied(),
+            view.as_ref().copied().unwrap_or_else(default_view),
+        )
+    };
+    let Some(pos) = pos_opt else {
+        return 0;
     };
     let p_is_curwin_cursor =
         crate::value::window::host::curwin_live().is_some_and(|w| p == w.field_ptr(win::CURSOR));
@@ -1301,15 +1302,24 @@ pub unsafe fn reovim_mark_check_line_bounds(
     m: *mut Mark,
     error: *mut *const u8,
 ) -> bool {
-    // SAFETY: Caller passes null or live `buf_T*` `b`, readable `*const Mark` `m`, and writable `error`.
-    unsafe {
-        let buf_lines = LiveBuffer::from_raw(b).map(LiveBuffer::line_count);
-        if let Err(err) = validate_buf_line_bounds((*m).position.line, buf_lines) {
-            *error = err.as_ptr();
-            return false;
+    // SAFETY: Caller passes null or live `buf_T*` `b`, null or readable `*const Mark` `m`, and null or writable `error`.
+    let (buf_lines, mark_opt, error_out) = unsafe {
+        (
+            LiveBuffer::from_raw(b).map(LiveBuffer::line_count),
+            m.as_ref(),
+            error.as_mut(),
+        )
+    };
+    let Some(mark) = mark_opt else {
+        return false;
+    };
+    if let Err(err) = validate_buf_line_bounds(mark.position.line, buf_lines) {
+        if let Some(err_out) = error_out {
+            *err_out = err.as_ptr();
         }
-        true
+        return false;
     }
+    true
 }
 use reovim_mark_check_line_bounds as check_bounds;
 
@@ -1323,17 +1333,17 @@ fn mark_check_opt(mark: Option<(i32, i32)>) -> Result<(), Option<MarkCheckError>
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
-    // SAFETY: Caller passes null or readable `*const Mark` `m` and writable `error`.
-    unsafe {
-        let mark = m.as_ref().map(|r| (r.position.line, r.number));
-        match mark_check_opt(mark) {
-            Ok(()) => true,
-            Err(Some(code)) => {
-                *error = code.as_ptr();
-                false
+    // SAFETY: Caller passes null or readable `*const Mark` `m` and null or writable `error`.
+    let (mark, error_out) = unsafe { (m.as_ref().map(|r| (r.position.line, r.number)), error.as_mut()) };
+    match mark_check_opt(mark) {
+        Ok(()) => true,
+        Err(Some(code)) => {
+            if let Some(err_out) = error_out {
+                *err_out = code.as_ptr();
             }
-            Err(None) => false,
+            false
         }
+        Err(None) => false,
     }
 }
 use reovim_mark_check as mark_check;
@@ -1341,7 +1351,7 @@ use reovim_mark_check as mark_check;
 fn switch_to_mark_buf(m: &Mark, pcmark: bool) -> i32 {
     let cur_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     if m.number != cur_num {
-        // SAFETY: Single-threaded editor runtime; `m.number` and `m.position.line` are valid mark coordinates.
+        // SAFETY: Single-threaded editor runtime; `buflist_getfile` validates `m.number`.
         if unsafe {
             crate::value::window::reovim_buflist_getfile(
                 m.number,
@@ -1502,8 +1512,10 @@ fn find_next_mark(marks: &[Mark], start: Position, dir: i32, begin: bool) -> Opt
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_getnextmark(start: *mut Position, dir: i32, begin: i32) -> *mut Mark {
-    // SAFETY: Caller passes a valid readable `start` pointer.
-    let start_pos = unsafe { *start };
+    // SAFETY: Caller passes null or a valid readable `start` pointer.
+    let Some(&start_pos) = (unsafe { start.as_ref() }) else {
+        return ptr::null_mut();
+    };
     let Some(curbuf) = crate::value::window::host::curbuf_live() else {
         return ptr::null_mut();
     };
@@ -1651,8 +1663,14 @@ pub unsafe fn reovim_mark_jumplist_iter(
     w: *mut c_void,
     out: *mut ExtendedMark,
 ) -> *const c_void {
-    // SAFETY: Caller passes live `win_T*` `w` and writable `out`.
-    let (live_w, out_ref) = unsafe { (WindowRef::from_raw_unchecked(w).as_live(), &mut *out) };
+    let Some(w_ref) = WindowRef::from_raw(w) else {
+        return ptr::null();
+    };
+    // SAFETY: `w_ref` is a live `win_T` and `out` is null or writable on the main editor thread.
+    let (live_w, out_opt) = unsafe { (w_ref.as_live(), out.as_mut()) };
+    let Some(out_ref) = out_opt else {
+        return ptr::null();
+    };
     let (entry, next) = next_jumplist_entry(live_w, iter);
     *out_ref = entry;
     next
@@ -1688,8 +1706,11 @@ pub unsafe fn reovim_mark_global_iter(
     name: *mut c_char,
     out: *mut ExtendedMark,
 ) -> *const c_void {
-    // SAFETY: Caller passes writable `name` and `out` pointers.
-    let (name_ref, out_ref) = unsafe { (&mut *name, &mut *out) };
+    // SAFETY: Caller passes null or writable `name` and `out` pointers.
+    let (name_opt, out_opt) = unsafe { (name.as_mut(), out.as_mut()) };
+    let (Some(name_ref), Some(out_ref)) = (name_opt, out_opt) else {
+        return ptr::null();
+    };
     *name_ref = 0;
     let Some((ch, mark, next)) = next_global_mark_entry(iter) else {
         return ptr::null();
@@ -1793,13 +1814,13 @@ pub unsafe fn reovim_mark_buffer_iter(
     name: *mut c_char,
     out: *mut Mark,
 ) -> *const c_void {
-    // SAFETY: Caller passes valid `buf_T*` `b`, and writable `name` and `out`.
-    let (live_b, name_ref, out_ref) = unsafe {
-        (
-            BufferRef::from_raw_unchecked(b).as_live(),
-            &mut *name,
-            &mut *out,
-        )
+    let Some(b_ref) = BufferRef::from_raw(b) else {
+        return ptr::null();
+    };
+    // SAFETY: `b_ref` is a live `buf_T` and `name`/`out` are null or writable on the main editor thread.
+    let (live_b, name_opt, out_opt) = unsafe { (b_ref.as_live(), name.as_mut(), out.as_mut()) };
+    let (Some(name_ref), Some(out_ref)) = (name_opt, out_opt) else {
+        return ptr::null();
     };
     *name_ref = 0;
     let Some((ch, mark, next_iter)) = next_buffer_mark_slot(live_b, iter) else {
@@ -1915,8 +1936,13 @@ pub(crate) fn adjust_mb_pos(b: BufferRef, p: &mut Position) {
 }
 
 pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
-    // SAFETY: Caller passes live `buf_T*` `b` and valid writable `Position` pointer `p`.
-    let (buf, pos) = unsafe { (BufferRef::from_raw_unchecked(b), &mut *p) };
+    let Some(buf) = BufferRef::from_raw(b) else {
+        return;
+    };
+    // SAFETY: `buf` is a live `buf_T` and `p` is null or a writable `Position` pointer.
+    let Some(pos) = (unsafe { p.as_mut() }) else {
+        return;
+    };
     adjust_mb_pos(buf, pos);
 }
 /// # Safety
@@ -2738,6 +2764,23 @@ fn qf_mark_adjust(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkAdjustMode {
+    Normal,
+    Api,
+    Terminal,
+}
+
+impl MarkAdjustMode {
+    const fn from_raw(mode: i32) -> Self {
+        match mode {
+            1 => Self::Api,
+            2 => Self::Terminal,
+            _ => Self::Normal,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct MarkAdjustParams {
     first: i32,
@@ -2745,7 +2788,7 @@ struct MarkAdjustParams {
     amount: i32,
     after: i32,
     adjust_folds: bool,
-    mode: i32,
+    mode: MarkAdjustMode,
     op: i32,
 }
 
@@ -2785,8 +2828,8 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         amount,
         after,
     };
-    let api = mode == 1;
-    let term = mode == 2;
+    let api = mode == MarkAdjustMode::Api;
+    let term = mode == MarkAdjustMode::Terminal;
     let lockmarks = command_flags() & CMDMOD_LOCKMARKS != 0;
     if !lockmarks {
         for i in 0..26 {
@@ -2949,7 +2992,7 @@ pub unsafe fn reovim_mark_adjust_buf(
             amount,
             after,
             adjust_folds,
-            mode,
+            mode: MarkAdjustMode::from_raw(mode),
             op,
         },
     );
@@ -3162,7 +3205,6 @@ pub fn reovim_ex_clearjumps() {
         return;
     };
     free_jumplist_live(&mut w);
-    w.write(win::JUMPLIST_LEN, 0);
     w.write(win::JUMPLIST_IDX, 0);
 }
 use reovim_ex_clearjumps as ex_clearjumps;
@@ -3179,7 +3221,7 @@ pub fn reovim_mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i3
             amount,
             after,
             adjust_folds: true,
-            mode: 0,
+            mode: MarkAdjustMode::Normal,
             op,
         },
     );
@@ -3198,7 +3240,7 @@ pub fn reovim_mark_adjust_nofold(first: i32, last: i32, amount: i32, after: i32,
             amount,
             after,
             adjust_folds: false,
-            mode: 0,
+            mode: MarkAdjustMode::Normal,
             op,
         },
     );
@@ -3749,5 +3791,10 @@ mod tests {
             OwnedMarkName::OwnedBytes(b"hi\0tail\0".to_vec()).as_cstr(),
             Some(c"hi")
         );
+
+        assert_eq!(MarkAdjustMode::from_raw(0), MarkAdjustMode::Normal);
+        assert_eq!(MarkAdjustMode::from_raw(1), MarkAdjustMode::Api);
+        assert_eq!(MarkAdjustMode::from_raw(2), MarkAdjustMode::Terminal);
+        assert_eq!(MarkAdjustMode::from_raw(99), MarkAdjustMode::Normal);
     }
 }
