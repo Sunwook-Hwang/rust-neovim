@@ -14,10 +14,17 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+const fn empty_buffer_ref() -> BufferRef {
+    BufferRef {
+        buffer: ptr::null_mut(),
+        number: 0,
+        free_count: 0,
+    }
+}
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ALREADY_WARNED: AtomicBool = AtomicBool::new(false);
@@ -102,11 +109,11 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         let mut b = *crate::value::window::host::first_buffer();
         while let Some(live_b) = LiveBuffer::from_raw(b) {
             if live_b.read(buf::WINDOWS) > 0 {
-                let mut saved = MaybeUninit::<BufferRef>::uninit();
-                buffer::reovim_buffer_reference(saved.as_mut_ptr().cast(), b);
+                let mut saved = empty_buffer_ref();
+                buffer::reovim_buffer_reference((&raw mut saved).cast(), b);
                 let result = buffer(b);
                 did = did.max(result);
-                if result > 0 && !window::reovim_bufref_valid(saved.as_mut_ptr()) {
+                if result > 0 && !window::reovim_bufref_valid(&raw mut saved) {
                     b = *crate::value::window::host::first_buffer();
                 }
             }
@@ -212,8 +219,8 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         };
         let old_size = live_b.read(buf::ORIG_SIZE);
         let old_mode = live_b.read(buf::ORIG_MODE);
-        let mut saved = MaybeUninit::<BufferRef>::uninit();
-        buffer::reovim_buffer_reference(saved.as_mut_ptr().cast(), b);
+        let mut saved = empty_buffer_ref();
+        buffer::reovim_buffer_reference((&raw mut saved).cast(), b);
         let full = live_b.read(buf::FULL_NAME);
         if !live_b.read(buf::TERMINAL).is_null()
             || full.is_null()
@@ -306,7 +313,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     );
                     BUSY.store(false, Ordering::Relaxed);
                     if handled {
-                        if !window::reovim_bufref_valid(saved.as_mut_ptr()) {
+                        if !window::reovim_bufref_valid(&raw mut saved) {
                             message::reovim_emsg(
                                 retired::TimestampMsg::BufferDeleted
                                     .as_cstr()
@@ -366,7 +373,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         }
         if reload_kind != Reload::None {
             reload::reload(b, old_mode, reload_kind == Reload::Detect);
-            if window::reovim_bufref_valid(saved.as_mut_ptr())
+            if window::reovim_bufref_valid(&raw mut saved)
                 && live_b.read(buf::UNDOFILE) != 0
                 && !live_b.read(buf::FULL_NAME).is_null()
             {
@@ -375,7 +382,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 reovim_undo_write_file(ptr::null(), false, b, hash.as_mut_ptr());
             }
         }
-        if window::reovim_bufref_valid(saved.as_mut_ptr()) && result != 0 {
+        if window::reovim_bufref_valid(&raw mut saved) && result != 0 {
             let name = live_b.read(buf::FNAME);
             reovim_autocmd_apply(retired::EVENT_FILECHANGEDSHELLPOST, name, name, false, b);
         }

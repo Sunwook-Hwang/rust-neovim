@@ -17,7 +17,72 @@ use crate::{
         window::{self, BufferRef},
     },
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
+
+const fn empty_buffer_ref() -> BufferRef {
+    BufferRef {
+        buffer: ptr::null_mut(),
+        number: 0,
+        free_count: 0,
+    }
+}
+
+const fn empty_autocmd_save() -> AutoCommandSave {
+    AutoCommandSave {
+        window_index: 0,
+        window_handle: 0,
+        new_window: 0,
+        previous_window: 0,
+        buffer: crate::value::abi_types::BufferReference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        },
+        tab_dir: ptr::null_mut(),
+        global_dir: ptr::null_mut(),
+        visual: false,
+        prompt: 0,
+    }
+}
+
+const fn empty_exarg() -> Exarg {
+    Exarg {
+        arg: ptr::null_mut(),
+        args: ptr::null_mut(),
+        arglens: ptr::null_mut(),
+        argc: 0,
+        nextcmd: ptr::null_mut(),
+        cmd: ptr::null_mut(),
+        cmdlinep: ptr::null_mut(),
+        cmdline_tofree: ptr::null_mut(),
+        cmdidx: 0,
+        argt: 0,
+        skip: 0,
+        forceit: 0,
+        addr_count: 0,
+        line1: 0,
+        line2: 0,
+        addr_type: 0,
+        flags: 0,
+        do_ecmd_cmd: ptr::null_mut(),
+        do_ecmd_lnum: 0,
+        append: 0,
+        usefilter: 0,
+        amount: 0,
+        regname: 0,
+        force_bin: 0,
+        read_edit: 0,
+        mkdir_p: 0,
+        force_ff: 0,
+        force_enc: 0,
+        bad_char: 0,
+        useridx: 0,
+        errmsg: ptr::null_mut(),
+        ea_getline: ptr::null(),
+        cookie: ptr::null_mut(),
+        cstack: ptr::null_mut(),
+    }
+}
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
     use reovim_base::typed_refs::{
         LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, tab as tb,
@@ -31,9 +96,9 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         let current = crate::value::window::host::current_buf();
         let win = crate::value::window::host::current_win();
         let old_ro = live_buf.read(bf::READONLY);
-        let mut context = MaybeUninit::<AutoCommandSave>::uninit();
-        context::reovim_autocmd_prepare(context.as_mut_ptr(), buf);
-        let mut ea: Exarg = core::mem::zeroed();
+        let mut context = empty_autocmd_save();
+        context::reovim_autocmd_prepare(&mut context, buf);
+        let mut ea = empty_exarg();
         if !options {
             super::encoding::reovim_fileio_prep_exarg(
                 &mut ea,
@@ -64,11 +129,11 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             flags |= 0x20; // READ_KEEP_UNDO
         }
         let empty = |b| buffer::reovim_buffer_empty(b);
-        let mut saved_ref = MaybeUninit::<BufferRef>::uninit();
+        let mut saved_ref = empty_buffer_ref();
         let mut backup = ptr::null_mut();
         if !empty(*current) && saved != 0 {
             backup = window::reovim_buflist_new(ptr::null_mut(), ptr::null_mut(), 1, 4); // BLN_DUMMY
-            buffer::reovim_buffer_reference(saved_ref.as_mut_ptr().cast(), backup);
+            buffer::reovim_buffer_reference((&raw mut saved_ref).cast(), backup);
             if !backup.is_null() && buf == *current {
                 *current = backup;
                 if let Some(mut cur_w) = LiveWindowMut::from_raw(*win) {
@@ -93,7 +158,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             }
         }
         let mut backup_valid =
-            || !backup.is_null() && window::reovim_bufref_valid(saved_ref.as_mut_ptr());
+            || !backup.is_null() && window::reovim_bufref_valid(&raw mut saved_ref);
         if saved != 0 {
             if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
                 let bf_flags = cur_b.read(bf::FLAGS);
@@ -178,6 +243,6 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             cur_b.write(bf::READONLY, ro | old_ro);
         }
         window::reovim_do_modelines(0);
-        context::reovim_autocmd_restore(context.as_mut_ptr());
+        context::reovim_autocmd_restore(&mut context);
     }
 }

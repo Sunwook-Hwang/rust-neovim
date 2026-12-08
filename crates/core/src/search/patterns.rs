@@ -9,7 +9,7 @@ pub mod state;
 pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern as Pattern};
 pub use path::reovim_find_pattern_in_path;
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SearchStat {
     pub current: i32,
     pub count: i32,
@@ -1296,17 +1296,8 @@ unsafe fn cmdline_search_stat(
 ) {
     // SAFETY: Called on the main thread with valid cmdline/search state and `stat` out-buffer.
     unsafe {
-        let mut stat = core::mem::MaybeUninit::<SearchStat>::uninit();
-        update_search_stat(
-            dir,
-            pos,
-            cursor,
-            stat.as_mut_ptr(),
-            recompute,
-            maxcount,
-            timeout,
-        );
-        let stat = stat.assume_init();
+        let mut stat = SearchStat::default();
+        update_search_stat(dir, pos, cursor, &mut stat, recompute, maxcount, timeout);
         if stat.current <= 0 {
             return;
         }
@@ -1407,18 +1398,9 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
                 (*slot).pattern = duplicate(pattern, (*slot).len);
             }
             if !(*slot).pattern.is_null() && *(*slot).pattern != 0 {
-                let mut stat = core::mem::MaybeUninit::<SearchStat>::uninit();
+                let mut stat = SearchStat::default();
                 let pos_ptr = &mut pos as *mut Position;
-                update_search_stat(
-                    0,
-                    pos_ptr,
-                    pos_ptr,
-                    stat.as_mut_ptr(),
-                    recompute,
-                    maxcount,
-                    timeout,
-                );
-                let stat = stat.assume_init();
+                update_search_stat(0, pos_ptr, pos_ptr, &mut stat, recompute, maxcount, timeout);
                 for (key, number) in [
                     (c"current", stat.current),
                     (c"total", stat.count),

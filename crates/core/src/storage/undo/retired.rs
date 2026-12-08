@@ -60,6 +60,7 @@ use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.
 #[cfg(unix)]
 #[repr(C)]
+#[derive(Default)]
 struct FileInfo {
     _device: u64,
     _mode: u64,
@@ -138,9 +139,9 @@ unsafe fn stat_file_info(path: *const u8) -> Option<FileInfo> {
     if path.is_null() {
         return None;
     }
-    let mut info = core::mem::MaybeUninit::<FileInfo>::uninit();
-    // SAFETY: Caller passes a valid NUL-terminated path; `os_fileinfo` initializes `info` when returning true.
-    unsafe { os_fileinfo(path, info.as_mut_ptr().cast()).then(|| info.assume_init()) }
+    let mut info = FileInfo::default();
+    // SAFETY: Caller passes a valid NUL-terminated path; `os_fileinfo` populates `info` when returning true.
+    unsafe { os_fileinfo(path, (&raw mut info).cast()).then_some(info) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

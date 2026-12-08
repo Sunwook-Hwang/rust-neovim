@@ -486,7 +486,7 @@ pub mod host_fns {
         &super::KEEP_MSG_MORE
     }
     #[inline(always)]
-    pub(crate) unsafe fn set_mouse() {
+    pub(crate) fn set_mouse() {
         // SAFETY: L6 UI cursor shape and mouse state update via link-time upcalls.
         unsafe {
             crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();

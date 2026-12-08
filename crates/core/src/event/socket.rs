@@ -131,8 +131,8 @@ unsafe fn host_end(address: *mut u8) -> *mut u8 {
 }
 fn until(ms: i64, mut done: impl FnMut() -> bool) {
     let mut remaining = ms;
-    // SAFETY: Monotonic clock read has no preconditions.
     let mut before = if ms > 0 {
+        // SAFETY: Monotonic clock read has no preconditions.
         unsafe { reovim_os_hrtime() }
     } else {
         0
