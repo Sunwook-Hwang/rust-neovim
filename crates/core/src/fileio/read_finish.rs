@@ -145,7 +145,7 @@ impl Reader {
                 }
                 if *crate::message::host::interrupt() {
                     if i.flags & 0x10 == 0 {
-                        self.message(self.short, 23);
+                        self.message(self.short, super::retired::FileInputMsg::Interrupted);
                         if i.newfile()
                             && let Some(mut cur) =
                                 LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
@@ -158,15 +158,7 @@ impl Reader {
                     return self.end(1);
                 }
                 if !i.filter() && i.flags & 0x10 == 0 && !self.silent {
-                    super::read_report::report(
-                        &s,
-                        i,
-                        self.short,
-                        lines,
-                        no_eol,
-                        self.kind,
-                        super::retired::file_input_translation,
-                    );
+                    super::read_report::report(&s, i, self.short, lines, no_eol, self.kind);
                 }
                 if i.newfile()
                     && (s.error || s.conv_error != 0 || (s.illegal > 0 && s.bad != -1))
@@ -230,13 +222,13 @@ impl Reader {
                 reovim_base::editor_globals::set_msg_scroll(1);
                 if i.filter() {
                     self.event(
-                        7,
+                        super::retired::FileReadEvent::FilterReadPost,
                         ptr::null_mut(),
                         *crate::value::window::host::current_buf(),
                     );
                 } else if i.newfile() || (i.buffer() && !self.short.is_null()) {
                     self.event(
-                        8,
+                        super::retired::FileReadEvent::BufReadPost,
                         ptr::null_mut(),
                         *crate::value::window::host::current_buf(),
                     );
@@ -245,7 +237,7 @@ impl Reader {
                         let ft = lb.read(buf::FILETYPE);
                         if !*read_support::autocmd_did_filetype(b) && *ft != 0 {
                             reovim_autocmd_apply(
-                                super::retired::INPUT_EVENTS[10],
+                                super::retired::FileReadEvent::FileType.event_id(),
                                 ft,
                                 lb.read(buf::FNAME),
                                 true,
@@ -254,7 +246,11 @@ impl Reader {
                         }
                     }
                 } else {
-                    self.event(9, self.short, ptr::null_mut());
+                    self.event(
+                        super::retired::FileReadEvent::FileReadPost,
+                        self.short,
+                        ptr::null_mut(),
+                    );
                 }
                 if *crate::message::host::scrolled() == n {
                     reovim_base::editor_globals::set_msg_scroll(saved);

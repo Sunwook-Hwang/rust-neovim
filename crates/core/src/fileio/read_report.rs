@@ -3,6 +3,7 @@ use super::{
     messages as file_messages,
     read_lines::DOS,
     read_stream::{Input, Output},
+    retired::{FileInputKind, FileInputMsg},
 };
 use crate::{
     message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
@@ -31,51 +32,51 @@ pub(super) unsafe fn report(
     short: *mut u8,
     line_count: i32,
     no_eol: i32,
-    kind: i32,
-    translate: unsafe extern "C" fn(i32) -> *const u8,
+    kind: FileInputKind,
 ) {
+    // SAFETY: Caller passes valid `out`, `source`, and `short` on the editor main thread.
     unsafe {
         let current = *crate::value::window::host::current_buf();
         let buffer = crate::message::host::io_buffer();
         let capacity = crate::message::host::io_capacity();
         file_messages::quoted(buffer, capacity, current, short);
         let mut tagged = false;
-        let mut append = |tag| {
-            reovim_text_strlcat(buffer, translate(tag), capacity);
+        let mut append = |msg: FileInputMsg| {
+            reovim_text_strlcat(buffer, msg.as_cstr().as_ptr().cast(), capacity);
             tagged = true;
         };
-        if (1..=3).contains(&kind) {
-            append(kind + 9);
+        if let Some(tag) = kind.special_tag() {
+            append(tag);
         }
         if reovim_base::typed_refs::LiveBuffer::from_raw(current)
             .is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0)
         {
             append(if reovim_shortmess(i32::from(b'r')) {
-                13
+                FileInputMsg::Ro
             } else {
-                14
+                FileInputMsg::ReadOnly
             });
         }
         if no_eol != 0 {
-            append(15);
+            append(FileInputMsg::NoEol);
         }
         if out.format_error == DOS {
-            append(16);
+            append(FileInputMsg::CrMissing);
         }
         if out.splits != 0 {
-            append(17);
+            append(FileInputMsg::LongLinesSplit);
         }
         if out.not_converted {
-            append(18);
+            append(FileInputMsg::NotConverted);
         } else if out.converted {
-            append(19);
+            append(FileInputMsg::Converted);
         }
         if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
             let io_buf = core::slice::from_raw_parts_mut(buffer, capacity);
             file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
             tagged = true;
         } else if out.error {
-            append(22);
+            append(FileInputMsg::ReadErrors);
         }
         tagged |= file_messages::format(out.format);
         file_messages::count(i32::from(tagged), line_count, out.bytes);

@@ -186,20 +186,46 @@ pub(super) fn read_conversion_error(code: i32) -> &'static CStr {
     ConversionError::from_code(code).as_cstr()
 }
 
-pub(super) unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
-    let mode = (perm as u64) & S_IFMT;
-    if mode == S_IFREG {
-        0
-    } else if mode == S_IFIFO {
-        1
-    } else if mode == S_IFSOCK {
-        2
-    } else if cfg!(unix) && mode == S_IFCHR {
-        3
-    } else if mode == S_IFDIR {
-        4
-    } else {
-        5
+/// Typed classification of the file mode passed to `readfile`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileInputKind {
+    Regular,
+    Fifo,
+    Socket,
+    CharSpecial,
+    Directory,
+    Other,
+}
+
+impl FileInputKind {
+    pub(super) const fn from_perm(perm: i32) -> Self {
+        let mode = (perm as u64) & S_IFMT;
+        if mode == S_IFREG {
+            Self::Regular
+        } else if mode == S_IFIFO {
+            Self::Fifo
+        } else if mode == S_IFSOCK {
+            Self::Socket
+        } else if cfg!(unix) && mode == S_IFCHR {
+            Self::CharSpecial
+        } else if mode == S_IFDIR {
+            Self::Directory
+        } else {
+            Self::Other
+        }
+    }
+
+    pub(super) const fn is_readable_directly(self) -> bool {
+        matches!(self, Self::Regular | Self::Fifo | Self::Socket)
+    }
+
+    pub(super) const fn special_tag(self) -> Option<FileInputMsg> {
+        match self {
+            Self::Fifo => Some(FileInputMsg::Fifo),
+            Self::Socket => Some(FileInputMsg::Socket),
+            Self::CharSpecial => Some(FileInputMsg::CharSpecial),
+            Self::Regular | Self::Directory | Self::Other => None,
+        }
     }
 }
 
@@ -211,38 +237,62 @@ pub(super) unsafe extern "C" fn file_restore_stdin() {
     }
 }
 
-pub(super) unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
-    const MESSAGES: &[&CStr] = &[
-        c"",
-        c"Illegal file name",
-        c"is a directory",
-        c"is not a file",
-        c"[New]",
-        c"[New DIRECTORY]",
-        c"[File too big]",
-        c"[Permission Denied]",
-        c"E200: *ReadPre autocommands made the file unreadable",
-        c"E201: *ReadPre autocommands must not change current buffer",
-        c"[fifo]",
-        c"[socket]",
-        c"[character special]",
-        c"[RO]",
-        c"[readonly]",
-        c"[noeol]",
-        c"[CR missing]",
-        c"[long lines split]",
-        c"[NOT converted]",
-        c"[converted]",
-        c"[CONVERSION ERROR in line %lld]",
-        c"[ILLEGAL BYTE in line %lld]",
-        c"[READ ERRORS]",
-    ];
-    usize::try_from(id)
-        .ok()
-        .and_then(|idx| MESSAGES.get(idx).copied())
-        .unwrap_or(c"Interrupted")
-        .as_ptr()
-        .cast()
+/// Typed status/error messages emitted during `readfile` (replacing magic integer IDs `0..=23`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileInputMsg {
+    Empty,
+    IllegalFileName,
+    IsDirectory,
+    IsNotFile,
+    New,
+    NewDirectory,
+    FileTooBig,
+    PermissionDenied,
+    ReadPreUnreadable,
+    ReadPreChangedBuf,
+    Fifo,
+    Socket,
+    CharSpecial,
+    Ro,
+    ReadOnly,
+    NoEol,
+    CrMissing,
+    LongLinesSplit,
+    NotConverted,
+    Converted,
+    ReadErrors,
+    Interrupted,
+}
+
+impl FileInputMsg {
+    pub(super) const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Empty => c"",
+            Self::IllegalFileName => c"Illegal file name",
+            Self::IsDirectory => c"is a directory",
+            Self::IsNotFile => c"is not a file",
+            Self::New => c"[New]",
+            Self::NewDirectory => c"[New DIRECTORY]",
+            Self::FileTooBig => c"[File too big]",
+            Self::PermissionDenied => c"[Permission Denied]",
+            Self::ReadPreUnreadable => c"E200: *ReadPre autocommands made the file unreadable",
+            Self::ReadPreChangedBuf => {
+                c"E201: *ReadPre autocommands must not change current buffer"
+            }
+            Self::Fifo => c"[fifo]",
+            Self::Socket => c"[socket]",
+            Self::CharSpecial => c"[character special]",
+            Self::Ro => c"[RO]",
+            Self::ReadOnly => c"[readonly]",
+            Self::NoEol => c"[noeol]",
+            Self::CrMissing => c"[CR missing]",
+            Self::LongLinesSplit => c"[long lines split]",
+            Self::NotConverted => c"[NOT converted]",
+            Self::Converted => c"[converted]",
+            Self::ReadErrors => c"[READ ERRORS]",
+            Self::Interrupted => c"Interrupted",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,7 +367,7 @@ pub unsafe extern "C-unwind" fn directory_error(path: *const u8) {
     }
 }
 
-pub(crate) unsafe fn temp_mask(mask: u32) -> u32 {
+pub(crate) fn temp_mask(mask: u32) -> u32 {
     #[cfg(unix)]
     // SAFETY: `umask` is always safe to call and returns the previous process creation mask.
     unsafe {
@@ -467,19 +517,39 @@ pub(super) fn autoread_ptr() -> *const i32 {
     globals_retired::p_ar.get().cast_const().cast()
 }
 
-pub(super) const INPUT_EVENTS: [i32; 11] = [
-    EVENT_BUFREADCMD,
-    EVENT_FILEREADCMD,
-    EVENT_BUFNEWFILE,
-    EVENT_FILTERREADPRE,
-    EVENT_STDINREADPRE,
-    EVENT_BUFREADPRE,
-    EVENT_FILEREADPRE,
-    EVENT_FILTERREADPOST,
-    EVENT_BUFREADPOST,
-    EVENT_FILEREADPOST,
-    EVENT_FILETYPE,
-];
+/// Typed autocmd events fired across `readfile` (replacing magic `INPUT_EVENTS[0..=10]` indices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileReadEvent {
+    BufReadCmd,
+    FileReadCmd,
+    BufNewFile,
+    FilterReadPre,
+    StdinReadPre,
+    BufReadPre,
+    FileReadPre,
+    FilterReadPost,
+    BufReadPost,
+    FileReadPost,
+    FileType,
+}
+
+impl FileReadEvent {
+    pub(super) const fn event_id(self) -> i32 {
+        match self {
+            Self::BufReadCmd => EVENT_BUFREADCMD,
+            Self::FileReadCmd => EVENT_FILEREADCMD,
+            Self::BufNewFile => EVENT_BUFNEWFILE,
+            Self::FilterReadPre => EVENT_FILTERREADPRE,
+            Self::StdinReadPre => EVENT_STDINREADPRE,
+            Self::BufReadPre => EVENT_BUFREADPRE,
+            Self::FileReadPre => EVENT_FILEREADPRE,
+            Self::FilterReadPost => EVENT_FILTERREADPOST,
+            Self::BufReadPost => EVENT_BUFREADPOST,
+            Self::FileReadPost => EVENT_FILEREADPOST,
+            Self::FileType => EVENT_FILETYPE,
+        }
+    }
+}
 
 fn is_mode_dir(mode: u64) -> bool {
     mode & S_IFMT == S_IFDIR
@@ -905,5 +975,68 @@ mod tests {
             ReloadError::ReloadFailed.format_cstr(),
             c"E321: Could not reload \"%s\""
         );
+    }
+
+    #[test]
+    fn file_input_kind_msg_and_read_events_preserve_exact_contracts() {
+        assert_eq!(
+            FileInputKind::from_perm(S_IFREG as i32 | 0o644),
+            FileInputKind::Regular
+        );
+        assert!(FileInputKind::Regular.is_readable_directly());
+        assert_eq!(FileInputKind::Regular.special_tag(), None);
+
+        assert_eq!(
+            FileInputKind::from_perm(S_IFIFO as i32),
+            FileInputKind::Fifo
+        );
+        assert!(FileInputKind::Fifo.is_readable_directly());
+        assert_eq!(FileInputKind::Fifo.special_tag(), Some(FileInputMsg::Fifo));
+
+        assert_eq!(
+            FileInputKind::from_perm(S_IFSOCK as i32),
+            FileInputKind::Socket
+        );
+        assert_eq!(
+            FileInputKind::Socket.special_tag(),
+            Some(FileInputMsg::Socket)
+        );
+
+        assert_eq!(
+            FileInputKind::from_perm(S_IFDIR as i32),
+            FileInputKind::Directory
+        );
+        assert!(!FileInputKind::Directory.is_readable_directly());
+        assert_eq!(FileInputKind::Directory.special_tag(), None);
+
+        assert_eq!(FileInputMsg::Empty.as_cstr(), c"");
+        assert_eq!(FileInputMsg::IsDirectory.as_cstr(), c"is a directory");
+        assert_eq!(FileInputMsg::New.as_cstr(), c"[New]");
+        assert_eq!(FileInputMsg::NewDirectory.as_cstr(), c"[New DIRECTORY]");
+        assert_eq!(FileInputMsg::FileTooBig.as_cstr(), c"[File too big]");
+        assert_eq!(
+            FileInputMsg::ReadPreUnreadable.as_cstr(),
+            c"E200: *ReadPre autocommands made the file unreadable"
+        );
+        assert_eq!(FileInputMsg::Ro.as_cstr(), c"[RO]");
+        assert_eq!(FileInputMsg::ReadOnly.as_cstr(), c"[readonly]");
+        assert_eq!(FileInputMsg::NoEol.as_cstr(), c"[noeol]");
+        assert_eq!(FileInputMsg::ReadErrors.as_cstr(), c"[READ ERRORS]");
+        assert_eq!(FileInputMsg::Interrupted.as_cstr(), c"Interrupted");
+
+        assert_eq!(FileReadEvent::BufReadCmd.event_id(), EVENT_BUFREADCMD);
+        assert_eq!(FileReadEvent::FileReadCmd.event_id(), EVENT_FILEREADCMD);
+        assert_eq!(FileReadEvent::BufNewFile.event_id(), EVENT_BUFNEWFILE);
+        assert_eq!(FileReadEvent::FilterReadPre.event_id(), EVENT_FILTERREADPRE);
+        assert_eq!(FileReadEvent::StdinReadPre.event_id(), EVENT_STDINREADPRE);
+        assert_eq!(FileReadEvent::BufReadPre.event_id(), EVENT_BUFREADPRE);
+        assert_eq!(FileReadEvent::FileReadPre.event_id(), EVENT_FILEREADPRE);
+        assert_eq!(
+            FileReadEvent::FilterReadPost.event_id(),
+            EVENT_FILTERREADPOST
+        );
+        assert_eq!(FileReadEvent::BufReadPost.event_id(), EVENT_BUFREADPOST);
+        assert_eq!(FileReadEvent::FileReadPost.event_id(), EVENT_FILEREADPOST);
+        assert_eq!(FileReadEvent::FileType.event_id(), EVENT_FILETYPE);
     }
 }
