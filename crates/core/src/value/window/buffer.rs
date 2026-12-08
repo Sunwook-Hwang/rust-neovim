@@ -556,11 +556,11 @@ fn bt_dontwrite_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool 
     buftype_is_dontwrite(bt, has_terminal)
 }
 
-pub unsafe fn bt_nofilename(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `buffer` is null or a live `buf_T` on the main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }.is_some_and(bt_nofilename_live)
+fn bt_nofilename_opt(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
+    live_buf.is_some_and(bt_nofilename_live)
 }
-export!(reovim_bt_nofilename,bt_nofilename,(buffer:*mut c_void)->bool);
+export!(live_buf reovim_bt_nofilename, bt_nofilename_opt, () -> bool);
+pub use reovim_bt_nofilename as bt_nofilename;
 fn bt_dontwrite(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
     live_buf.is_some_and(bt_dontwrite_live)
 }
@@ -1903,7 +1903,7 @@ unsafe fn buflist_findpat(
     }
 }
 export!(reovim_buflist_findpat,buflist_findpat,(pattern:*const u8,pattern_end:*const u8,unlisted:bool,diffmode:bool,current_tab_only:bool)->i32);
-fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 {
+pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, win};
     // SAFETY: Called on the editor main thread with valid buffer list and current window.
     unsafe {
@@ -4308,7 +4308,13 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
 }
 export!(live_exarg reovim_buflist_list,buflist_list,()->());
 
-fn do_buffer_ext(action: i32, start: i32, direction: i32, mut count: i32, flags: i32) -> i32 {
+pub(super) fn do_buffer_ext(
+    action: i32,
+    start: i32,
+    direction: i32,
+    mut count: i32,
+    flags: i32,
+) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveXfMark, buf, win, xfmark};
     // SAFETY: Executes buffer navigation/unload/delete/wipe on the editor main thread.
     unsafe {

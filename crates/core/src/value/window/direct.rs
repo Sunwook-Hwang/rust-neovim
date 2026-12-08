@@ -181,24 +181,18 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn goto_buffer(number: i32) {
-        // SAFETY: Called on the main thread to switch to buffer `number`.
-        unsafe {
-            super::frame::reovim_do_buffer_ext(
-                super::GOTO_BUFFER_ACTION,
-                super::BUFFER_FIRST_START,
-                super::BUFFER_FORWARD,
-                number,
-                0,
-            );
-        }
+        super::frame::do_buffer_ext(
+            super::GOTO_BUFFER_ACTION,
+            super::BUFFER_FIRST_START,
+            super::BUFFER_FORWARD,
+            number,
+            0,
+        );
     }
     pub(crate) use super::frame::reovim_buflist_findnr as find_buffer;
     #[inline]
     pub(crate) fn edit_alternate(number: i32) {
-        // SAFETY: Called on the main thread to edit alternate buffer `number`.
-        unsafe {
-            super::frame::reovim_buflist_getfile(number, 0, super::GETFILE_ALT, 0);
-        }
+        super::frame::buflist_getfile(number, 0, super::GETFILE_ALT, 0);
     }
     #[inline]
     pub(crate) fn find_filename_buffer(name: &CStr) -> *mut c_void {

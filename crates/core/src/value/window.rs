@@ -82,6 +82,61 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }, $($arg),*)
         }
     };
+    (live_frame $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(fr: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `fr` is null or a live `frame_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }, $($arg),*)
+        }
+    };
+    (live_frame_mut_bool $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `fr` must be null or a live writable `frame_T*` on the editor main thread.
+        pub unsafe extern "C" fn $symbol(fr: *mut c_void) -> bool {
+            // SAFETY: Caller passes null or a live writable `frame_T*` on the editor main thread.
+            let Some(mut live_fr) = (unsafe { reovim_base::typed_refs::LiveFrameMut::from_raw(fr) }) else {
+                return false;
+            };
+            $kernel(&mut live_fr)
+        }
+    };
+    (live_win_tab $symbol:ident, $kernel:ident, ($a1:ident: $t1:ty $(, $arg:ident: $ty:ty)*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(window: *mut c_void, $a1: $t1, tab: *mut c_void $(, $arg: $ty)*) -> $ret {
+            // SAFETY: Caller guarantees `window` and `tab` are null or live pointers on the editor main thread.
+            let (live_win, live_tab) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(window),
+                    reovim_base::typed_refs::LiveTabpage::from_raw(tab),
+                )
+            };
+            $kernel(live_win, $a1, live_tab $(, $arg)*)
+        }
+    };
+    (i32_live_win_mut $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(value: i32, window: *mut c_void) {
+            // SAFETY: Caller guarantees `window` is null or a live writable `win_T*` on the editor main thread.
+            $kernel(value, unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) })
+        }
+    };
+    (live_win_mut_win $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(new: *mut c_void, old: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `new` and `old` are null or live `win_T*` pointers on the editor main thread.
+            let (live_new, live_old) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindowMut::from_raw(new),
+                    reovim_base::typed_refs::LiveWindow::from_raw(old),
+                )
+            };
+            $kernel(live_new, live_old, $($arg),*)
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -814,13 +869,13 @@ fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         return;
     }
     if let Some((wp, tp)) = win_id_to_live(id) {
-        // SAFETY: `tp` and `wp` are live editor structs returned by `win_id_to_live`.
-        unsafe {
-            if *host::visual_active() && wp.buffer() != host::curbuf_live() {
+        if host::visual_active_val() && wp.buffer() != host::curbuf_live() {
+            // SAFETY: Ends visual mode on the editor main thread before switching buffers.
+            unsafe {
                 crate::value::window::eval_retired::end_visual_mode();
             }
-            crate::value::window::frame::reovim_goto_tabpage_win(tp.as_ptr(), wp.as_ptr());
         }
+        crate::value::window::frame::goto_tabpage_win_live(tp, wp);
         ret.set_number(1);
     }
 }
@@ -2963,18 +3018,12 @@ pub mod host {
 
     #[inline]
     pub(crate) fn win_set_inner_size_live(win: &mut LiveWindowMut<'_>, valid_cursor: bool) {
-        // SAFETY: `win` is a live writable `win_T` on the editor main thread.
-        unsafe {
-            crate::value::window::frame::reovim_win_set_inner_size(win.as_ptr(), valid_cursor);
-        }
+        crate::value::window::frame::win_set_inner_size_ref(win, valid_cursor);
     }
 
     #[inline]
     pub(crate) fn goto_tabpage_live(tab: LiveTabpage<'_>, enter: bool, leave: bool) {
-        // SAFETY: `tab` is a live `tabpage_T` on the editor main thread.
-        unsafe {
-            crate::value::window::frame::reovim_goto_tabpage_tp(tab.as_ptr(), enter, leave);
-        }
+        crate::value::window::frame::goto_tabpage_tp(Some(tab), enter, leave);
     }
 
     #[inline]

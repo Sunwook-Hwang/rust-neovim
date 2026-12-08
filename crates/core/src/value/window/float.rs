@@ -262,7 +262,7 @@ fn win_config_float_live(
         let external_changed = cfg.external != dest_before.external;
         let mut border_changed =
             cfg.border != dest_before.border || dest_before.border_hl_ids != cfg.border_hl_ids;
-        merge_win_config(dest_ptr, (cfg as *mut Config).cast());
+        merge_win_config(&mut *dest_ptr.cast::<Config>(), cfg);
         let dest = &*dest_ptr.cast::<Config>();
         let has_border = w.read(win::FLOATING) && dest.border;
         let (adjust, adj_changed) =
@@ -319,7 +319,7 @@ fn win_config_float_live(
                     extra: 0,
                 };
                 let (mut text_row, mut text_col) = (0, 0);
-                text_screenpos(parent.as_ptr(), &mut position, &mut text_row, &mut text_col);
+                text_screenpos(parent, &mut position, &mut text_row, &mut text_col);
                 row += text_row - 1;
                 col += text_col - 1;
             }
@@ -584,16 +584,16 @@ export!(
 );
 pub use entry_win_float_find_altwin as reovim_win_float_find_altwin;
 
-fn handle_error_and_cleanup(window: Option<WindowRef>, error: &mut ApiError) -> *mut c_void {
+fn handle_error_and_cleanup(
+    window: Option<LiveWindowMut<'_>>,
+    error: &mut ApiError,
+) -> *mut c_void {
     if error.kind != super::ERROR_NONE {
         super::host::show_api_error_ref(error);
     }
-    // SAFETY: Main-thread cleanup for a failed floating preview window creation.
-    unsafe {
-        if let Some(wref) = window {
-            win_remove(wref.as_ptr(), ptr::null_mut());
-            win_free(wref.as_ptr(), ptr::null_mut());
-        }
+    if let Some(mut live_win) = window {
+        win_remove(Some(&mut live_win), None);
+        win_free(Some(live_win), None);
     }
     crate::value::window::eval_retired::reovim_window_block(false);
     ptr::null_mut()
@@ -625,27 +625,27 @@ fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
         crate::value::window::eval_retired::reovim_window_block(true);
         let window = win_new_float(ptr::null_mut(), false, (&raw mut cfg).cast(), &mut error);
         let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
-            return handle_error_and_cleanup(WindowRef::from_raw(window), &mut error);
+            return handle_error_and_cleanup(None, &mut error);
         };
         if new_buffer {
             let number = eval_retired::reovim_api_indirect_reovim_window_create_preview_buffer(
                 (&raw mut error).cast(),
             );
             if number == 0 {
-                return handle_error_and_cleanup(Some(live_win.raw()), &mut error);
+                return handle_error_and_cleanup(Some(live_win), &mut error);
             }
             let buffer = eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(
                 number,
                 (&raw mut error).cast(),
             );
             let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
-                return handle_error_and_cleanup(Some(live_win.raw()), &mut error);
+                return handle_error_and_cleanup(Some(live_win), &mut error);
             };
             live_buf.write(buf::LISTED, 0);
             super::host::preview_buffer_wipe(live_buf.as_ref());
             win_set_buf(live_win.as_ptr(), live_buf.as_ptr(), &mut error);
             if error.kind != super::ERROR_NONE {
-                return handle_error_and_cleanup(Some(live_win.raw()), &mut error);
+                return handle_error_and_cleanup(Some(live_win), &mut error);
             }
         }
         crate::value::window::eval_retired::reovim_window_block(false);
