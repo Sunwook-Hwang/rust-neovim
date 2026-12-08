@@ -1263,7 +1263,7 @@ pub fn reovim_mark_view_restore(m: Option<&Mark>) {
 }
 use reovim_mark_view_restore as mark_view_restore;
 
-fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
+pub(crate) fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
     if let Err(maybe_err) = mark_check_opt(mark.map(|m| (m.position.line, m.number))) {
         if let Some(err) = maybe_err {
             emit_mark_check_error(err);

@@ -502,8 +502,7 @@ pub(in crate::value::normal_mode) fn mark_move(
     fm: &mut crate::value::marks::Mark,
     flags: i32,
 ) -> i32 {
-    // SAFETY: `fm` is a valid mutable `Mark` reference; mark navigation globals are live.
-    unsafe { mark_move_to(fm, flags) }
+    crate::value::marks::mark_move_to_opt(Some(*fm), flags)
 }
 pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
     (read_global::<u32, _>(&globals::fdo_flags) & flag as u32) != 0

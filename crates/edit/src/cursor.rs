@@ -254,7 +254,7 @@ fn with_buf_line_cstr_raw<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8], *mut
 }
 
 #[inline]
-fn with_buf_line<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+pub(crate) fn with_buf_line<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
     with_buf_line_cstr_raw(b, line, |cstr, _| f(&cstr[..cstr.len().saturating_sub(1)]))
 }
 

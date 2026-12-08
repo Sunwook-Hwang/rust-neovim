@@ -1256,7 +1256,7 @@ fn swapchars(op_type: i32, pos: &mut Position, length: i32) -> i32 {
 ///                 else swap case of character at 'pos'
 ///
 /// @return  true when something actually changed.
-fn swapchar(op_type: i32, pos: &Position) -> bool {
+pub(crate) fn swapchar(op_type: i32, pos: &Position) -> bool {
     let mut pos_copy = *pos;
     // SAFETY: `pos_copy` is a local `Position` on the editor main thread.
     unsafe {

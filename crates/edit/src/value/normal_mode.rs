@@ -319,8 +319,7 @@ pub fn reovim_unadjust_for_sel_inner(pp: &mut Pos) -> bool {
         }
     } else if pp.line > 1 {
         pp.line -= 1;
-        // SAFETY: Single-threaded editor runtime; `pp.line` is a valid 1-based line number.
-        pp.col = unsafe { retired::callbacks::line_len(pp.line) };
+        pp.col = crate::cursor::buf_line_len(crate::cursor::curbuf(), pp.line);
         return true;
     }
     false
@@ -941,13 +940,7 @@ fn nv_mark_move_to_opt(
     flags: i32,
     fm: Option<&mut crate::value::marks::Mark>,
 ) -> i32 {
-    let res = match fm {
-        Some(mark) => retired::callbacks::mark_move(mark, flags),
-        None => {
-            // SAFETY: Null mark pointer explicitly handled by `reovim_mark_move_to`.
-            unsafe { crate::value::marks::reovim_mark_move_to(ptr::null_mut(), flags) }
-        }
-    };
+    let res = crate::value::marks::mark_move_to_opt(fm.map(|m| *m), flags);
     if res & MARK_MOVE_FAILED != 0 {
         clear_cap_op(cap);
     }
@@ -2449,16 +2442,10 @@ pub fn reovim_nv_g_underscore_cmd(cap: &mut Command) {
         return;
     }
 
-    let line_ptr = crate::cursor::reovim_get_cursor_line_ptr();
-    // SAFETY: `reovim_get_cursor_line_ptr` returns null or a valid NUL-terminated buffer line.
-    let line = unsafe {
-        if line_ptr.is_null() {
-            &[]
-        } else {
-            core::ffi::CStr::from_ptr(line_ptr.cast()).to_bytes()
-        }
-    };
-    let new_col = trim_trailing_blank_col(line, cursor_pos().col);
+    let pos = cursor_pos();
+    let new_col = crate::cursor::with_buf_line(crate::cursor::curbuf(), pos.line, |line| {
+        trim_trailing_blank_col(line, pos.col)
+    });
     with_cursor_mut(|cur| cur.col = new_col);
     set_curswant_later(true);
     adjust_for_sel(cap);
@@ -2602,9 +2589,8 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
     let mut n = cap.count_one;
     let op = op_type(cap);
     while n > 0 {
-        let mut cur = cursor_pos();
-        // SAFETY: Single-threaded editor runtime; `cur` is a live copy of the cursor position.
-        did_change |= unsafe { retired::swapchar(op, &raw mut cur) };
+        let cur = cursor_pos();
+        did_change |= crate::value::operators::swapchar(op, &cur);
         crate::cursor::reovim_inc_cursor();
         if crate::cursor::reovim_gchar_cursor() == 0 {
             if retired::callbacks::whichwrap_has(i32::from(b'~'))
