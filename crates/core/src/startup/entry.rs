@@ -439,10 +439,8 @@ fn open_buffers(params: &mut Params) {
         }
         windows::edit_buffers(params);
         if params.diff_mode != 0 {
-            let mut win_ptr = *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<Window>();
+            let mut win_ptr =
+                crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
             while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
                 if win_ref.read(win::ARG_IDX_INVALID) == 0 {
                     diff_win_options(win_ref.as_ptr(), true);
@@ -475,7 +473,9 @@ fn enter(params: &Params, remote: bool) {
         }
         set_reg_var(get_default_register_name());
         if host::entry_scrollbound_diff() {
-            update_topline(*globals_retired::curwin.get().cast_const().cast::<Window>());
+            let curwin =
+                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+            update_topline(curwin);
             check_scrollbind(0, 0);
             host::startup_time_msg(c"diff scrollbinding");
         }

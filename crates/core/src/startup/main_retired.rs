@@ -21,7 +21,7 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
 // Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
-const LOOP_EVENTS_OFFSET: usize = 1072;
+const LOOP_EVENTS_OFFSET: usize = crate::event::runtime::LOOP_EVENTS;
 
 const MEMFILE_MF_FNAME: usize = 0;
 

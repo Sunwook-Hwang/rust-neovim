@@ -65,9 +65,8 @@ fn leave_buffers() {
     // SAFETY: Walks live tabpage/window/buffer lists on the main thread during editor exit,
     // re-sampling `first_tabpage` whenever a `BufWinLeave` autocmd may have mutated layout.
     unsafe {
-        let mut tab_ptr = *crate::startup::globals_retired::first_tabpage
-            .get()
-            .cast::<Handle>();
+        let mut tab_ptr =
+            crate::value::window::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
         while let Some(tp) = LiveTabpage::from_raw(tab_ptr) {
             let mut next = tp.read(tab::NEXT);
             let mut win_ptr = tab_first_window(tp);
@@ -80,18 +79,16 @@ fn leave_buffers() {
                         buf_set_changedtick(buf_ref.as_ptr(), -1);
                     }
                     // Any window or tab can disappear inside BufWinLeave.
-                    next = *crate::startup::globals_retired::first_tabpage
-                        .get()
-                        .cast::<Handle>();
+                    next = crate::value::window::host::firsttab_live()
+                        .map_or(ptr::null_mut(), |t| t.as_ptr());
                     break;
                 }
                 win_ptr = win_ref.read(win::NEXT);
             }
             tab_ptr = next;
         }
-        let mut buf_ptr = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast::<Handle>();
+        let mut buf_ptr =
+            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
         while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
             if buf_ref.is_loaded() && !exit_buffer_event(buf_ref, true) {
                 break;
@@ -202,9 +199,8 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
             os_exit(1);
         }
         reovim_upcall_l2s_ml_close_notmod();
-        let mut buf_ptr = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast::<Handle>();
+        let mut buf_ptr =
+            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
         while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
             if exit_buffer_has_swap(buf_ref) {
                 if !message.is_null() {

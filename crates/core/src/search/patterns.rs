@@ -832,10 +832,9 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
         }
         let op = ptr::read(cap.add(SEARCHHOST_CAP_OPERATOR).cast::<*mut u8>());
         *op.add(SEARCHHOST_OP_INCLUSIVE).cast::<bool>() = dir != -1;
-        let pos = (*retired::current_win())
-            .cast::<u8>()
-            .add(crate::regex::WINDOW_CURSOR)
-            .cast::<crate::value::mbyte::Position>();
+        let pos = reovim_base::typed_refs::LiveWindowMut::from_raw(*retired::current_win())
+            .expect("live curwin")
+            .field_ptr(reovim_base::typed_refs::win::CURSOR);
         let p = crate::storage::memline::native::ml_get_buf(*retired::current_buf(), (*pos).line);
         let mut col = (*pos).col;
         let len = crate::regex::reovim_regex_line_len(*retired::current_buf(), (*pos).line);
@@ -1037,11 +1036,9 @@ fn showmatch(c: i32) {
             }
         }
         let matched = *matched;
-        let position = (*retired::current_win())
-            .cast::<u8>()
-            .add(crate::regex::WINDOW_CURSOR)
-            .cast::<crate::value::mbyte::Position>();
-        let saved = *position;
+        let saved = LiveWindow::from_raw(*retired::current_win())
+            .expect("live curwin in showmatch")
+            .read(win::CURSOR);
         let saved_so = *so;
         let saved_siso = *siso;
         let mut w_mut =
@@ -1106,10 +1103,9 @@ fn current_search(count: i32, forward: bool) -> i32 {
         let saved_wrap = *wrapscan != 0;
         let saved_visual = *visual;
         let cursor = || {
-            (*retired::current_win())
-                .cast::<u8>()
-                .add(crate::regex::WINDOW_CURSOR)
-                .cast::<Position>()
+            reovim_base::typed_refs::LiveWindowMut::from_raw(*retired::current_win())
+                .expect("live curwin")
+                .field_ptr(reovim_base::typed_refs::win::CURSOR)
         };
         let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
         if *active
@@ -1308,12 +1304,9 @@ unsafe fn f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::
     };
     // SAFETY: Caller passes valid `typval_T` `argvars` and `rettv` pointers on the main thread.
     unsafe {
-        let mut pos = ptr::read(
-            (*retired::current_win())
-                .cast::<u8>()
-                .add(crate::regex::WINDOW_CURSOR)
-                .cast::<Position>(),
-        );
+        let mut pos = reovim_base::typed_refs::LiveWindow::from_raw(*retired::current_win())
+            .expect("live curwin")
+            .read(reovim_base::typed_refs::win::CURSOR);
         let mut pattern = ptr::null();
         let mut maxcount = *retired::max_search_count() as i32;
         let mut timeout = 40;
@@ -2748,7 +2741,6 @@ unsafe fn do_search(
     options: i32,
     extra: *mut SearchArgs,
 ) -> i32 {
-    use crate::value::mbyte::Position;
     // SAFETY: Called on the main thread with valid `oap`, `pat[..patlen]`, and optional `SearchArgs`.
     unsafe {
         reovim_base::editor_globals::set_searchcmdlen(0);
@@ -2763,10 +2755,9 @@ unsafe fn do_search(
         }
         let old_offset = (*slot).offset;
         let cursor = || {
-            (*retired::current_win())
-                .cast::<u8>()
-                .add(crate::regex::WINDOW_CURSOR)
-                .cast::<Position>()
+            reovim_base::typed_refs::LiveWindowMut::from_raw(*retired::current_win())
+                .expect("live curwin")
+                .field_ptr(reovim_base::typed_refs::win::CURSOR)
         };
         let lines = || {
             reovim_base::typed_refs::LiveBuffer::from_raw(*retired::current_buf())
@@ -3050,10 +3041,9 @@ unsafe fn do_search(
                     previous_mark();
                 }
                 *cursor() = pos;
-                *(*retired::current_win())
-                    .cast::<u8>()
-                    .add(crate::value::window::WIN_SET_CURSWANT)
-                    .cast::<i32>() = 1;
+                reovim_base::typed_refs::LiveWindowMut::from_raw(*retired::current_win())
+                    .expect("live curwin")
+                    .write(reovim_base::typed_refs::win::SET_CURSWANT, 1);
                 break 'command result;
             }
             pat = pat.add(1);
@@ -3096,10 +3086,9 @@ unsafe fn findmatchlimit(
     // SAFETY: Called on the main thread with valid current buffer, window, and optional `oap`.
     unsafe {
         let cursor = || {
-            (*retired::current_win())
-                .cast::<u8>()
-                .add(crate::regex::WINDOW_CURSOR)
-                .cast::<Position>()
+            reovim_base::typed_refs::LiveWindowMut::from_raw(*retired::current_win())
+                .expect("live curwin")
+                .field_ptr(reovim_base::typed_refs::win::CURSOR)
         };
         let lines = || {
             reovim_base::typed_refs::LiveBuffer::from_raw(*retired::current_buf())

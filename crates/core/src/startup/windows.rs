@@ -88,11 +88,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                 host::startup_time_msg(c"making tab pages");
             } else {
                 use reovim_base::typed_refs::{LiveWindow, win as wf};
-                let firstwin = *globals_retired::firstwin
-                    .get()
-                    .cast_const()
-                    .cast::<*mut core::ffi::c_void>();
-                let next = LiveWindow::from_raw(firstwin).and_then(LiveWindow::next);
+                let next = crate::value::window::host::firstwin_live().and_then(LiveWindow::next);
                 if next.is_none_or(|w| w.read(wf::FLOATING_WIN)) {
                     p.window_count = make_windows(p.window_count, p.window_layout == 2);
                     host::startup_time_msg(c"making windows");
@@ -108,22 +104,19 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             .cast_const()
             .cast::<bool>()
         {
-            use reovim_base::typed_refs::{LiveBuffer, buf as bf};
+            use reovim_base::typed_refs::buf as bf;
             reovim_base::editor_globals::set_msg_scroll(1);
             ml_recover(true);
-            let curbuf = *globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>();
-            if LiveBuffer::from_raw(curbuf).is_none_or(|b| b.read(bf::MEMFILE).is_null()) {
+            if crate::value::window::host::curbuf_live()
+                .is_none_or(|b| b.read(bf::MEMFILE).is_null())
+            {
                 super::getout(1);
             }
             do_modelines(0);
             return;
         }
-        use reovim_base::typed_refs::{
-            LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, tab as tb, win as wf,
-        };
+        use crate::value::window::host as win_host;
+        use reovim_base::typed_refs::{LiveBuffer, buf as bf, tab as tb, win as wf};
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         reovim_base::editor_globals::add_autocmd_no_leave(1);
         let tabs = p.window_layout == 3;
@@ -132,21 +125,12 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             if from_start {
                 rewind(tabs);
             } else if tabs {
-                let curtab = *globals_retired::curtab
-                    .get()
-                    .cast_const()
-                    .cast::<*mut core::ffi::c_void>();
-                if LiveTabpage::from_raw(curtab).is_none_or(|t| t.read(tb::NEXT).is_null()) {
+                if win_host::curtab_live().is_none_or(|t| t.read(tb::NEXT).is_null()) {
                     break;
                 }
                 goto_tabpage(0);
             } else {
-                let curwin = *globals_retired::curwin
-                    .get()
-                    .cast_const()
-                    .cast::<*mut core::ffi::c_void>();
-                let next =
-                    LiveWindow::from_raw(curwin).map_or(ptr::null_mut(), |w| w.read(wf::NEXT));
+                let next = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::NEXT));
                 if next.is_null() {
                     break;
                 }
@@ -154,12 +138,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                     .get()
                     .cast::<*mut core::ffi::c_void>() = next;
             }
-            let curwin = *globals_retired::curwin
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>();
-            let curbuf =
-                LiveWindow::from_raw(curwin).map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
+            let curbuf = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
             *globals_retired::curbuf
                 .get()
                 .cast::<*mut core::ffi::c_void>() = curbuf;
@@ -167,7 +146,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             if from_start {
                 let p_fdls = *globals_retired::p_fdls.get().cast_const().cast::<i64>();
                 if p_fdls >= 0
-                    && let Some(mut live_w) = LiveWindowMut::from_raw(curwin)
+                    && let Some(mut live_w) = win_host::curwin_live_mut()
                 {
                     live_w.write(wf::FOLDLEVEL, p_fdls);
                 }
@@ -176,16 +155,9 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                 open_buffer(false, ptr::null_mut(), 0);
                 if reovim_base::editor_globals::swap_exists_action() == 2 {
                     quit_if_last();
-                    let curbuf = *globals_retired::curbuf
-                        .get()
-                        .cast_const()
-                        .cast::<*mut core::ffi::c_void>();
-                    let curwin = *globals_retired::curwin
-                        .get()
-                        .cast_const()
-                        .cast::<*mut core::ffi::c_void>();
+                    let curbuf = win_host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
                     setfname(curbuf, ptr::null_mut(), ptr::null_mut(), false);
-                    if let Some(mut live_w) = LiveWindowMut::from_raw(curwin) {
+                    if let Some(mut live_w) = win_host::curwin_live_mut() {
                         live_w.write(wf::ARG_INDEX, -1);
                     }
                     reovim_base::editor_globals::set_swap_exists_action(0);
@@ -198,11 +170,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             }
         }
         rewind(tabs);
-        let curwin = *globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast::<*mut core::ffi::c_void>();
-        if let Some(live_w) = LiveWindow::from_raw(curwin) {
+        if let Some(live_w) = win_host::curwin_live() {
             *globals_retired::curbuf
                 .get()
                 .cast::<*mut core::ffi::c_void>() = live_w.read(wf::BUFFER);
@@ -213,9 +181,8 @@ pub(super) fn create_windows(p: &mut StartupParams) {
 }
 
 pub(super) fn edit_buffers(p: &StartupParams) {
-    use reovim_base::typed_refs::{
-        LiveBuffer, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, tab as tb, win as wf,
-    };
+    use crate::value::window::host as win_host;
+    use reovim_base::typed_refs::{LiveWindow, buf as bf, tab as tb, win as wf};
     // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
     unsafe {
         let tabs = p.window_layout == 3;
@@ -223,33 +190,25 @@ pub(super) fn edit_buffers(p: &StartupParams) {
         let mut saved_shortmess: Option<Vec<u8>> = None;
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         reovim_base::editor_globals::add_autocmd_no_leave(1);
-        let curwin = *globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast::<*mut core::ffi::c_void>();
-        if LiveWindow::from_raw(curwin).is_some_and(|w| w.read(wf::ARG_INDEX) == -1) {
-            win_close(curwin, true, false);
+        if let Some(w) = win_host::curwin_live()
+            && w.read(wf::ARG_INDEX) == -1
+        {
+            win_close(w.as_ptr(), true, false);
             advance = false;
         }
         let mut arg = 1;
         for i in 1..p.window_count {
-            let curwin = *globals_retired::curwin
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>();
-            if LiveWindow::from_raw(curwin).is_some_and(|w| w.read(wf::ARG_INDEX) == -1) {
+            if let Some(w) = win_host::curwin_live()
+                && w.read(wf::ARG_INDEX) == -1
+            {
                 arg += 1;
-                win_close(curwin, true, false);
+                win_close(w.as_ptr(), true, false);
                 advance = false;
                 continue;
             }
             if advance {
                 if tabs {
-                    let curtab = *globals_retired::curtab
-                        .get()
-                        .cast_const()
-                        .cast::<*mut core::ffi::c_void>();
-                    if LiveTabpage::from_raw(curtab).is_none_or(|t| t.read(tb::NEXT).is_null()) {
+                    if win_host::curtab_live().is_none_or(|t| t.read(tb::NEXT).is_null()) {
                         break;
                     }
                     goto_tabpage(0);
@@ -274,7 +233,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                     }
                 } else {
                     let next =
-                        LiveWindow::from_raw(curwin).map_or(ptr::null_mut(), |w| w.read(wf::NEXT));
+                        win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::NEXT));
                     if next.is_null() {
                         break;
                     }
@@ -282,26 +241,19 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                 }
             }
             advance = true;
-            let curbuf = *globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>();
-            let firstwin = *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>();
+            let curbuf_live = win_host::curbuf_live();
+            let curbuf_ptr = curbuf_live.map_or(ptr::null_mut(), |b| b.as_ptr());
             let first_buf =
-                LiveWindow::from_raw(firstwin).map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
-            if curbuf == first_buf
-                || LiveBuffer::from_raw(curbuf).is_none_or(|b| b.read(bf::FULL_NAME).is_null())
+                win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
+            if curbuf_ptr == first_buf
+                || curbuf_live.is_none_or(|b| b.read(bf::FULL_NAME).is_null())
             {
-                let curwin = *globals_retired::curwin
-                    .get()
-                    .cast_const()
-                    .cast::<*mut core::ffi::c_void>();
-                if let Some(mut live_w) = LiveWindowMut::from_raw(curwin) {
+                let curwin = if let Some(mut live_w) = win_host::curwin_live_mut() {
                     live_w.write(wf::ARG_INDEX, arg);
-                }
+                    live_w.as_ptr()
+                } else {
+                    ptr::null_mut()
+                };
                 reovim_base::editor_globals::set_swap_exists_did_quit(false);
                 let entries = global_alist().entries();
                 let name = usize::try_from(arg)
@@ -321,11 +273,9 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                 );
                 if reovim_base::editor_globals::swap_exists_did_quit() {
                     quit_if_last();
-                    let curwin = *globals_retired::curwin
-                        .get()
-                        .cast_const()
-                        .cast::<*mut core::ffi::c_void>();
-                    win_close(curwin, true, false);
+                    if let Some(w) = win_host::curwin_live() {
+                        win_close(w.as_ptr(), true, false);
+                    }
                     advance = false;
                 }
                 if arg == global_alist().entries.len - 1 {
@@ -344,10 +294,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             goto_tabpage(1);
         }
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
-        let firstwin = *globals_retired::firstwin
-            .get()
-            .cast_const()
-            .cast::<*mut core::ffi::c_void>();
+        let firstwin = win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         let mut win = firstwin;
         while let Some(live_w) = LiveWindow::from_raw(win) {
             if live_w.read(wf::PREVIEW) == 0 {
@@ -363,8 +310,8 @@ pub(super) fn edit_buffers(p: &StartupParams) {
         reovim_base::editor_globals::add_autocmd_no_leave(-1);
         host::startup_time_msg(c"editing files in windows");
         if p.window_count > 1 && !tabs {
-            let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
-            win_equal(curwin.cast(), false, i32::from(b'b'));
+            let curwin = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+            win_equal(curwin, false, i32::from(b'b'));
         }
     }
 }
