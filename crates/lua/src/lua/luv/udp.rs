@@ -423,9 +423,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
             Some(stream::complete_cb),
         );
         if status < 0 {
-            req::cleanup(s, req::detach(native));
-            s.set_top(-2);
-            return s.push_error(status);
+            return req::finish_submit(s, native, status);
         }
         status
     };

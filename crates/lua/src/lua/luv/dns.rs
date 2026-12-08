@@ -78,28 +78,19 @@ unsafe fn push_addrinfo_list(s: LuvStack, mut res: *mut libc::addrinfo) {
             if !ai.ai_addr.is_null()
                 && (ai.ai_family == libc::AF_INET || ai.ai_family == libc::AF_INET6)
             {
+                let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
+                let copy_len = super::udp::sockaddr_copy_len(ai.ai_family);
+                ptr::copy_nonoverlapping(
+                    ai.ai_addr.cast::<u8>(),
+                    storage.as_mut_ptr().cast(),
+                    copy_len,
+                );
                 let mut ip_buf = [0u8; 64];
-                let (fam, port, st): (&CStr, u16, i32) = if ai.ai_family == libc::AF_INET {
-                    let sin = &*ai.ai_addr.cast::<libc::sockaddr_in>();
-                    let rc = libuv::uv_ip4_name(
-                        ai.ai_addr.cast(),
-                        ip_buf.as_mut_ptr().cast(),
-                        ip_buf.len(),
-                    );
-                    (c"inet", u16::from_be(sin.sin_port), rc)
-                } else {
-                    let sin6 = &*ai.ai_addr.cast::<libc::sockaddr_in6>();
-                    let rc = libuv::uv_ip6_name(
-                        ai.ai_addr.cast(),
-                        ip_buf.as_mut_ptr().cast(),
-                        ip_buf.len(),
-                    );
-                    (c"inet6", u16::from_be(sin6.sin6_port), rc)
-                };
-                if st == 0 {
+                if let Ok((fam, ip_len, port)) =
+                    super::tcp::format_sockaddr_storage(storage.assume_init_ref(), &mut ip_buf)
+                {
                     s.create_table(0, 6);
                     s.set_str_field(c"family", fam.to_bytes());
-                    let ip_len = ip_buf.iter().position(|&b| b == 0).unwrap_or(ip_buf.len());
                     s.set_str_field(c"addr", &ip_buf[..ip_len]);
                     if port != 0 {
                         s.set_int_field(c"port", port as isize);

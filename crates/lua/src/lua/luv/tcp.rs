@@ -61,37 +61,43 @@ pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sock
     }
 }
 
+/// Format an `AF_INET` or `AF_INET6` `sockaddr_storage` into `(family_name, ip_len, port)`,
+/// writing the NUL-terminated IP string into `ip_buf`.
+pub(super) fn format_sockaddr_storage(
+    storage: &libc::sockaddr_storage,
+    ip_buf: &mut [u8; 64],
+) -> Result<(&'static CStr, usize, u16), i32> {
+    let family = i32::from(storage.ss_family);
+    let addr = (storage as *const libc::sockaddr_storage).cast::<c_void>();
+    // SAFETY: `storage` is a valid `sockaddr_storage` whose `ss_family` selects `sockaddr_in` or `sockaddr_in6`.
+    let (fam_name, port, status) = unsafe {
+        if family == libc::AF_INET {
+            let sin = &*addr.cast::<libc::sockaddr_in>();
+            let st = libuv::uv_ip4_name(addr, ip_buf.as_mut_ptr().cast(), ip_buf.len());
+            (c"inet", u16::from_be(sin.sin_port), st)
+        } else if family == libc::AF_INET6 {
+            let sin6 = &*addr.cast::<libc::sockaddr_in6>();
+            let st = libuv::uv_ip6_name(addr, ip_buf.as_mut_ptr().cast(), ip_buf.len());
+            (c"inet6", u16::from_be(sin6.sin6_port), st)
+        } else {
+            return Err(-libc::EAFNOSUPPORT);
+        }
+    };
+    if status < 0 {
+        return Err(status);
+    }
+    let ip_len = ip_buf.iter().position(|&b| b == 0).unwrap_or(ip_buf.len());
+    Ok((fam_name, ip_len, port))
+}
+
 /// Push a Lua `{ ip = ..., family = "inet"|"inet6", port = ... }` table from `sockaddr_storage`.
 #[inline(never)]
 pub(super) fn push_sockaddr(s: LuvStack, storage: &libc::sockaddr_storage) -> i32 {
     let mut ip_buf = [0u8; 64];
-    let family = i32::from(storage.ss_family);
-    // SAFETY: `storage` was populated by `uv_*_getsockname`/`getpeername` or `uv_udp_recv_cb`.
-    let (fam_name, port, status): (&CStr, u16, i32) = unsafe {
-        if family == libc::AF_INET {
-            let sin = &*(storage as *const libc::sockaddr_storage).cast::<libc::sockaddr_in>();
-            let st = libuv::uv_ip4_name(
-                (sin as *const libc::sockaddr_in).cast(),
-                ip_buf.as_mut_ptr().cast(),
-                ip_buf.len(),
-            );
-            (c"inet", u16::from_be(sin.sin_port), st)
-        } else if family == libc::AF_INET6 {
-            let sin6 = &*(storage as *const libc::sockaddr_storage).cast::<libc::sockaddr_in6>();
-            let st = libuv::uv_ip6_name(
-                (sin6 as *const libc::sockaddr_in6).cast(),
-                ip_buf.as_mut_ptr().cast(),
-                ip_buf.len(),
-            );
-            (c"inet6", u16::from_be(sin6.sin6_port), st)
-        } else {
-            return s.push_error(-libc::EAFNOSUPPORT);
-        }
+    let (fam_name, ip_len, port) = match format_sockaddr_storage(storage, &mut ip_buf) {
+        Ok(parsed) => parsed,
+        Err(status) => return s.push_error(status),
     };
-    if status < 0 {
-        return s.push_error(status);
-    }
-    let ip_len = ip_buf.iter().position(|&b| b == 0).unwrap_or(ip_buf.len());
     s.create_table(0, 3);
     s.set_str_field(c"ip", &ip_buf[..ip_len]);
     s.set_str_field(c"family", fam_name.to_bytes());

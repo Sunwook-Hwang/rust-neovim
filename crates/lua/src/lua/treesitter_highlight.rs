@@ -155,6 +155,25 @@ std::thread_local! {
     static TS_HL_CACHE: std::cell::RefCell<HashMap<TsHlCacheKey, TsHlBufCache>> = std::cell::RefCell::new(HashMap::new());
 }
 
+/// RAII guard for a pooled `TSQueryCursor*` that returns to `TS_CURSOR_POOL` on drop.
+struct PooledTsCursor(*mut c_void);
+
+impl PooledTsCursor {
+    fn acquire() -> Self {
+        Self(acquire_ts_cursor())
+    }
+
+    fn as_ptr(&self) -> *mut c_void {
+        self.0
+    }
+}
+
+impl Drop for PooledTsCursor {
+    fn drop(&mut self) {
+        release_ts_cursor(self.0);
+    }
+}
+
 fn acquire_ts_cursor() -> *mut c_void {
     TS_CURSOR_POOL.with(|pool| {
         if let Some(c) = pool.borrow_mut().pop() {
@@ -1867,14 +1886,7 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
         combined: bool,
         ranges: Vec<[u32; 6]>,
     }
-    struct PooledCursor(*mut c_void);
-    impl Drop for PooledCursor {
-        fn drop(&mut self) {
-            release_ts_cursor(self.0);
-        }
-    }
-
-    // SAFETY: Arguments are validated via `check_udata`; `PooledCursor` deterministically
+    // SAFETY: Arguments are validated via `check_udata`; `PooledTsCursor` deterministically
     // returns the temporary `TSQueryCursor` to the pool on every exit path.
     let results: Option<Option<Vec<InjResult>>> = unsafe {
         let buf_ptr = crate::api::helpers::find_buffer(buf);
@@ -1910,9 +1922,9 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
         }
         let plan = &*plan_ptr;
 
-        let cursor = PooledCursor(acquire_ts_cursor());
+        let cursor = PooledTsCursor::acquire();
         ts_query_cursor_set_point_range(
-            cursor.0,
+            cursor.as_ptr(),
             Point {
                 row: start_line,
                 column: 0,

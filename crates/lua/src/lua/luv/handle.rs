@@ -78,7 +78,7 @@ pub(super) unsafe fn alloc(s: LuvStack, kind: HandleKind) -> RawHandle {
     h
 }
 
-pub(super) unsafe fn discard_uninitialized(s: LuvStack, h: RawHandle) {
+fn discard_uninitialized(s: LuvStack, h: RawHandle) {
     // SAFETY: alloc left the matching unregistered userdata on top, with no libuv ownership.
     unsafe { mem::free(h) };
     s.pop(1);
