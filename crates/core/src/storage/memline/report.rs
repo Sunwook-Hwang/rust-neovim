@@ -198,7 +198,7 @@ pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
                 } else {
                     let pid = reovim_ml_bytes_to_long(z.pid.as_ptr());
                     let running = if pid != 0 {
-                        let r = lifecycle::reovim_storage_process_running(z_ptr, name_ptr);
+                        let r = lifecycle::reovim_storage_process_running(z, Some(name));
                         native::set_proc_running(r);
                         r != 0
                     } else {

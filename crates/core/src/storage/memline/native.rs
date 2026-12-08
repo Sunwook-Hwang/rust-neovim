@@ -335,24 +335,18 @@ fn stat_file_info(name: &core::ffi::CStr) -> Option<FileInfo> {
     unsafe { os_fileinfo(name.as_ptr().cast(), (&raw mut info).cast()).then_some(info) }
 }
 
-pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
-    if name.is_null() {
-        return false;
-    }
-    // SAFETY: Caller passes a valid NUL-terminated path and writable `FileStat` pointer.
+pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
+    let info = stat_file_info(name)?;
+    let info_ptr = core::ptr::from_ref(&info);
+    // SAFETY: `info_ptr` points to a valid initialized `FileInfo` for the duration of these queries.
     unsafe {
-        let Some(info) = stat_file_info(core::ffi::CStr::from_ptr(name.cast())) else {
-            return false;
-        };
-        let info_ptr = core::ptr::from_ref(&info);
-        *out = FileStat {
+        Some(FileStat {
             seconds: info.mtime_seconds,
             nanos: info.mtime_nanos,
             size: os_fileinfo_size(info_ptr.cast()),
             inode: os_fileinfo_inode(info_ptr.cast()),
             mode: info.mode as i32,
-        };
-        true
+        })
     }
 }
 pub(super) fn storage_error(error: StorageError<'_>) {
@@ -385,35 +379,37 @@ pub(super) fn storage_error(error: StorageError<'_>) {
     }
 }
 
-pub(super) unsafe extern "C" fn read_link(
-    name: *const u8,
-    out: *mut u8,
-    capacity: usize,
-    stop: *mut bool,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn read_link(name: &core::ffi::CStr, out: &mut [u8]) -> (i32, bool) {
+    // SAFETY: `name` is NUL-terminated and `out` provides `out.len()` writable bytes.
     unsafe {
-        let ret = readlink(name, out, capacity) as i32;
+        let ret = readlink(name.as_ptr().cast(), out.as_mut_ptr(), out.len()) as i32;
         let errno = std::io::Error::last_os_error().raw_os_error();
         // EINVAL, ENOENT
-        *stop = matches!(errno, Some(22) | Some(2));
-        ret
+        let stop = matches!(errno, Some(22) | Some(2));
+        (ret, stop)
     }
 }
-pub(super) unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn symlink_error(name: &core::ffi::CStr) {
+    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
     unsafe {
         crate::message::semsg_fmt(
             c"E773: Symlink loop for \"%s\"".as_ptr().cast(),
-            &[crate::message::FormatArg::Str(name)],
+            &[crate::message::FormatArg::Str(name.as_ptr().cast())],
         );
     }
 }
 pub(super) use crate::paths::native::after_separator;
-pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn swap_event(name: Option<&core::ffi::CStr>) {
+    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `name_ptr` is null or a valid NUL-terminated CStr on the editor main thread.
     unsafe {
-        apply_autocmds(EVENT_SWAPEXISTS, name, ptr::null(), false, ptr::null_mut());
+        apply_autocmds(
+            EVENT_SWAPEXISTS,
+            name_ptr,
+            ptr::null(),
+            false,
+            ptr::null_mut(),
+        );
     }
 }
 pub(super) fn recovery_start() {
@@ -424,10 +420,10 @@ pub(super) fn recovery_start() {
         msg_putchar(i32::from(b'\n'));
     }
 }
-pub(super) unsafe extern "C-unwind" fn recovery_directory(name: *const u8, unnamed: bool) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn recovery_directory(name: &core::ffi::CStr, unnamed: bool) {
+    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
     unsafe {
-        if *name == b'.' && *name.add(1) == 0 {
+        if name.to_bytes() == b"." {
             msg_puts(
                 if unnamed {
                     c"   In current directory:\n"
@@ -439,20 +435,20 @@ pub(super) unsafe extern "C-unwind" fn recovery_directory(name: *const u8, unnam
             );
         } else {
             msg_puts(c"   In directory ".as_ptr().cast());
-            msg_home_replace(name);
+            msg_home_replace(name.as_ptr().cast());
             msg_puts(c":\n".as_ptr().cast());
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn recovery_file(count: i32, name: &core::ffi::CStr) {
+    let mut message = Vec::with_capacity(IOSIZE);
+    report::swap_info(name, &mut message);
+    // SAFETY: `name` is a valid NUL-terminated CStr and `message` is owned on the editor main thread.
     unsafe {
         msg_outnum(count);
         msg_puts(c".    ".as_ptr().cast());
-        msg_puts(path_tail(name).cast());
+        msg_puts(path_tail(name.as_ptr().cast()).cast());
         msg_putchar(i32::from(b'\n'));
-        let mut message = Vec::with_capacity(IOSIZE);
-        report::swap_info(core::ffi::CStr::from_ptr(name.cast()), &mut message);
         let mut need_clear = false;
         msg_multiline(
             ApiString {
@@ -470,10 +466,10 @@ pub(super) fn recovery_none() {
     // SAFETY: Runs on the editor main thread with initialized message state.
     unsafe { msg_puts(c"      -- none --\n".as_ptr().cast()) }
 }
-pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn expand(source: &core::ffi::CStr, dest: &mut [u8]) {
+    // SAFETY: `source` is NUL-terminated and `dest` provides `dest.len()` writable bytes.
     unsafe {
-        expand_env(source, dest, size as i32);
+        expand_env(source.as_ptr().cast(), dest.as_mut_ptr(), dest.len() as i32);
     }
 }
 
@@ -492,28 +488,34 @@ pub(super) fn attention_error() {
     }
 }
 
-pub(super) unsafe extern "C" fn link_exists(name: *const u8) -> bool {
+pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
     let mut info = FileInfo::default();
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { os_fileinfo_link(name, (&raw mut info).cast()) }
+    // SAFETY: `name` is a valid NUL-terminated CStr and `info` is a writable `FileInfo`.
+    unsafe { os_fileinfo_link(name.as_ptr().cast(), (&raw mut info).cast()) }
 }
-pub(super) unsafe extern "C" fn has_swap_event(name: *mut u8, buffer: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { has_autocmd(EVENT_SWAPEXISTS, name, buffer) }
+pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> bool {
+    // SAFETY: `name` is NUL-terminated and `buffer` is a live `buf_T` on the main thread.
+    unsafe {
+        has_autocmd(
+            EVENT_SWAPEXISTS,
+            name.as_ptr().cast_mut().cast(),
+            buffer.as_ptr(),
+        )
+    }
 }
-pub(super) unsafe extern "C" fn home_name(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { home_replace_save(ptr::null_mut(), name) }
+pub(super) fn home_name(name: &core::ffi::CStr) -> *mut u8 {
+    // SAFETY: `name` is a valid NUL-terminated CStr on the main thread.
+    unsafe { home_replace_save(ptr::null_mut(), name.as_ptr().cast()) }
 }
 pub(super) fn flush_input() {
     // SAFETY: Runs on the editor main thread with initialized input buffers.
     unsafe { flush_buffers(FLUSH_TYPEAHEAD) }
 }
-pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) fn make_directory(name: &core::ffi::CStr) {
+    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
     unsafe {
         let mut failed: *mut u8 = ptr::null_mut();
-        let ret = os_mkdir_recurse(name, 0o755, &mut failed, ptr::null_mut());
+        let ret = os_mkdir_recurse(name.as_ptr().cast(), 0o755, &mut failed, ptr::null_mut());
         if ret != 0 {
             crate::message::semsg_fmt(
                 c"E303: Unable to create directory \"%s\" for swap file, recovery impossible: %s"
@@ -546,18 +548,18 @@ pub(super) fn selection_message(notice: SelectionNotice) {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i32 {
+pub(super) fn swap_dialog(message: &core::ffi::CStr, running: bool) -> i32 {
     let buttons = if running {
         c"&Open Read-Only\n&Edit anyway\n&Recover\n&Quit\n&Abort"
     } else {
         c"&Open Read-Only\n&Edit anyway\n&Recover\n&Delete it\n&Quit\n&Abort"
     };
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: `message` and `buttons` are valid NUL-terminated C strings on the main thread.
     unsafe {
         do_dialog(
             VIM_WARNING,
             c"VIM - ATTENTION".as_ptr().cast(),
-            message,
+            message.as_ptr().cast(),
             buttons.as_ptr().cast(),
             1,
             ptr::null(),
@@ -679,21 +681,29 @@ pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
     unsafe { msg_ext_set_kind(label.as_ptr().cast()) }
 }
 pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
-pub(super) unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { setfname(buffer, name.cast_mut(), ptr::null_mut(), true) }
+pub(super) fn recovery_name(buffer: LiveBuffer<'_>, name: &core::ffi::CStr) -> i32 {
+    // SAFETY: `buffer` is a live `buf_T` and `name` is a valid NUL-terminated CStr on the main thread.
+    unsafe {
+        setfname(
+            buffer.as_ptr(),
+            name.as_ptr().cast_mut().cast(),
+            ptr::null_mut(),
+            true,
+        )
+    }
 }
-pub(super) unsafe extern "C-unwind" fn recovery_read(
-    name: *const u8,
+pub(super) fn recovery_read(
+    name: Option<&core::ffi::CStr>,
     line: i32,
     skip: i32,
     count: i32,
     flags: i32,
 ) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    // SAFETY: `name_ptr` is null or a valid NUL-terminated CStr on the main thread.
     unsafe {
         readfile(
-            name.cast_mut(),
+            name_ptr,
             ptr::null_mut(),
             line,
             skip,
@@ -707,15 +717,13 @@ pub(super) unsafe extern "C-unwind" fn recovery_read(
 pub(super) fn recovery_format(format: i32) {
     set_fileformat(format, OPT_LOCAL);
 }
-pub(super) unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated encoding C string on the main thread.
-    let size = unsafe { core::ffi::CStr::from_ptr(encoding.cast()).count_bytes() };
+pub(super) fn recovery_encoding(encoding: &core::ffi::CStr) {
     let value = OptionValue {
         kind: OPT_VAL_STRING,
         data: OptionData {
             string: OptionString {
-                data: encoding.cast_mut(),
-                size,
+                data: encoding.as_ptr().cast_mut().cast(),
+                size: encoding.count_bytes(),
             },
         },
     };

@@ -179,13 +179,16 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 zero = data.cast();
             }
             if direct {
-                native::expand(
-                    (*zero).filename.as_ptr(),
+                let name_buf = core::slice::from_raw_parts_mut(
                     native::NameBuff.get().cast::<u8>(),
                     lifecycle::PATH_CAPACITY,
                 );
-                if native::recovery_name(*super::current(), native::NameBuff.get().cast::<u8>())
-                    == 0
+                native::expand(CStr::from_ptr((*zero).filename.as_ptr().cast()), name_buf);
+                let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+                if native::recovery_name(
+                    cur_buf,
+                    CStr::from_ptr(native::NameBuff.get().cast_const().cast()),
+                ) == 0
                 {
                     break 'recover;
                 }
@@ -223,16 +226,15 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 native::NameBuff.get().cast::<u8>(),
             ));
             reovim_base::editor_globals::set_msg_ext_skip_flush(false);
-            let mut original = lifecycle::FileStat::default();
-            let mut swap = lifecycle::FileStat::default();
             let full = LiveBuffer::from_raw(*super::current())
                 .expect("live curbuf")
                 .read(buf::FULL_NAME);
             let mtime = reovim_ml_bytes_to_long((*zero).mtime.as_ptr()) as i32;
-            if !full.is_null()
-                && super::native::storage_stat(full, &mut original)
-                && ((super::native::storage_stat((*file).name, &mut swap)
-                    && original.seconds > swap.seconds)
+            if let Some(original) = (!full.is_null())
+                .then(|| CStr::from_ptr(full.cast()))
+                .and_then(super::native::storage_stat)
+                && ((super::native::storage_stat(CStr::from_ptr((*file).name.cast()))
+                    .is_some_and(|swap| original.seconds > swap.seconds))
                     || original.seconds != i64::from(mtime))
             {
                 native::recovery_message(RecoveryMessage::OriginalFileChanged);
@@ -256,13 +258,13 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             let original_status = if full.is_null() {
                 2i32
             } else {
-                native::recovery_read(full, 0, 0, i32::MAX, 1i32)
+                native::recovery_read(Some(CStr::from_ptr(full.cast())), 0, 0, i32::MAX, 1i32)
             };
             if format != 0 {
                 native::recovery_format(i32::from(format) - 1);
             }
             if let Some(enc) = encoding {
-                native::recovery_encoding(enc.as_ptr());
+                native::recovery_encoding(CStr::from_ptr(enc.as_ptr().cast()));
             }
             change::reovim_change_unchanged(*super::current(), true, true);
             let mut number = 1i64;
@@ -335,13 +337,14 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                                 if !cannot_open {
                                     line_count = (*entry).count;
                                     let old = (*entry).old_line;
+                                    let full = LiveBuffer::from_raw(*super::current())
+                                        .expect("live curbuf")
+                                        .read(buf::FULL_NAME)
+                                        .cast_const();
                                     if line_count <= 0
                                         || old < 1
                                         || native::recovery_read(
-                                            LiveBuffer::from_raw(*super::current())
-                                                .expect("live curbuf")
-                                                .read(buf::FULL_NAME)
-                                                .cast_const(),
+                                            (!full.is_null()).then(|| CStr::from_ptr(full.cast())),
                                             line,
                                             old - 1,
                                             line_count,
@@ -519,7 +522,11 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                     },
                 );
                 native::recovery_message(RecoveryMessage::DeleteSwapHint);
-                if lifecycle::reovim_storage_process_running(zero, used) != 0 {
+                if lifecycle::reovim_storage_process_running(
+                    &*zero,
+                    (!used.is_null()).then(|| CStr::from_ptr(used.cast())),
+                ) != 0
+                {
                     native::recovery_message(RecoveryMessage::ProcessStillRunning(zero));
                 }
                 if !native::recovery_external() {

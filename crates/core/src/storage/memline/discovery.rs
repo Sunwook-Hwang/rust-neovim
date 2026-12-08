@@ -67,11 +67,11 @@ pub unsafe extern "C" fn reovim_storage_resolve_symlink(name: *const u8, out: *m
         'resolve: {
             for depth in 1..=100 {
                 if depth == 100 {
-                    native::symlink_error(name);
+                    native::symlink_error(CStr::from_ptr(name.cast()));
                     break 'resolve;
                 }
-                let mut stop = false;
-                let size = native::read_link(tmp, out, cap - 1, &mut stop);
+                let out_slice = core::slice::from_raw_parts_mut(out, cap - 1);
+                let (size, stop) = native::read_link(CStr::from_ptr(tmp.cast()), out_slice);
                 if size <= 0 {
                     if !stop || depth == 1 {
                         break 'resolve;
@@ -182,11 +182,10 @@ pub(super) fn reovim_storage_swap_exists(
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() + 1,
         );
-        native::swap_event(
-            buffer
-                .read(reovim_base::typed_refs::buf::FNAME)
-                .cast_const(),
-        );
+        let fname = buffer
+            .read(reovim_base::typed_refs::buf::FNAME)
+            .cast_const();
+        native::swap_event((!fname.is_null()).then(|| CStr::from_ptr(fname.cast())));
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() - 1,
         );
@@ -233,7 +232,10 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
                         for (key, n) in [
                             (
                                 b"pid".as_slice(),
-                                i64::from(lifecycle::reovim_storage_process_running(z, name)),
+                                i64::from(lifecycle::reovim_storage_process_running(
+                                    &block,
+                                    (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+                                )),
                             ),
                             (
                                 b"mtime".as_slice(),
@@ -387,11 +389,14 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     parts = c"".as_ptr().cast_mut().cast();
                 }
             } else if listing {
-                native::recovery_directory(directory, filename.is_null());
+                native::recovery_directory(CStr::from_ptr(directory.cast()), filename.is_null());
                 if found != 0 {
                     for i in 0..found {
                         total += 1;
-                        native::recovery_file(total, *files.add(i as usize));
+                        native::recovery_file(
+                            total,
+                            CStr::from_ptr((*files.add(i as usize)).cast()),
+                        );
                     }
                 } else {
                     native::recovery_none();

@@ -1,6 +1,7 @@
 //! Swap-file lifecycle and portable header fields compose the Rust block tree.
 use super::*;
 use crate::{allocation::reovim_xstrdup, text::reovim_text_strlcpy};
+use core::ffi::CStr;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win};
 #[repr(C)]
 #[derive(Default)]
@@ -182,8 +183,11 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
                     reovim_text_strlcpy(name, full, 890);
                 }
             }
-            let mut st = FileStat::default();
-            let found = super::native::storage_stat(full, &mut st);
+            let st_opt = (!full.is_null())
+                .then(|| CStr::from_ptr(full.cast()))
+                .and_then(super::native::storage_stat);
+            let found = st_opt.is_some();
+            let st = st_opt.unwrap_or_default();
             if found {
                 reovim_ml_long_to_bytes(st.seconds, zero.mtime.as_mut_ptr());
                 reovim_ml_long_to_bytes(st.inode as i64, zero.inode.as_mut_ptr());
@@ -677,20 +681,20 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     && check_file != 0
                     && memfile::reovim_mf_need_translation((*line_state(b)).file)
                     && !full_name.is_null()
+                    && super::native::storage_stat(CStr::from_ptr(full_name.cast())).is_none_or(
+                        |st| {
+                            !stat_matches_recorded(
+                                &st,
+                                buf_ref.read(buf::MTIME_READ),
+                                buf_ref.read(buf::MTIME_READ_NS),
+                                buf_ref.read(buf::ORIG_SIZE),
+                            )
+                        },
+                    )
                 {
-                    let mut st = FileStat::default();
-                    if !super::native::storage_stat(full_name, &mut st)
-                        || !stat_matches_recorded(
-                            &st,
-                            buf_ref.read(buf::MTIME_READ),
-                            buf_ref.read(buf::MTIME_READ_NS),
-                            buf_ref.read(buf::ORIG_SIZE),
-                        )
-                    {
-                        reovim_storage_preserve(b, false, fsync);
-                        *did_check() = false;
-                        reovim_base::editor_globals::set_need_check_timestamps(true);
-                    }
+                    reovim_storage_preserve(b, false, fsync);
+                    *did_check() = false;
+                    reovim_base::editor_globals::set_need_check_timestamps(true);
                 }
                 if (*(*line_state(b)).file).dirty == 1 {
                     let flags = sync_all_flags(
@@ -828,58 +832,49 @@ pub unsafe extern "C" fn reovim_storage_file_in_directory(
         }
     }
 }
-/// # Safety
-/// Names are terminated; full-path callback writes at most the Native MAXPATHL buffer capacity.
-pub unsafe extern "C" fn reovim_storage_compare_inode(
-    current: *mut u8,
-    swap: *mut u8,
+/// Compares two paths by inode when available, falling back to canonical path comparison.
+pub(super) fn reovim_storage_compare_inode(
+    current: Option<&CStr>,
+    swap: Option<&CStr>,
     inode: i64,
 ) -> bool {
+    let ic = current
+        .and_then(super::native::storage_stat)
+        .map_or(0, |st| st.inode);
+    let is = swap
+        .and_then(super::native::storage_stat)
+        .map_or(inode as u64, |st| st.inode);
+    if ic != 0 && is != 0 {
+        return ic != is;
+    }
+    let current_ptr = current.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let swap_ptr = swap.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let mut c = [0u8; PATH_CAPACITY];
+    let mut s = [0u8; PATH_CAPACITY];
+    // SAFETY: `current_ptr`/`swap_ptr` are null or NUL-terminated; `c`/`s` hold `PATH_CAPACITY` writable bytes.
     unsafe {
-        let mut st = FileStat::default();
-        let ic = if super::native::storage_stat(current, &mut st) {
-            st.inode
-        } else {
-            0
-        };
-        let is = if super::native::storage_stat(swap, &mut st) {
-            st.inode
-        } else {
-            inode as u64
-        };
-        if ic != 0 && is != 0 {
-            return ic != is;
-        }
-        let mut c = [0u8; PATH_CAPACITY];
-        let mut s = [0u8; PATH_CAPACITY];
-        let cp = c.as_mut_ptr();
-        let sp = s.as_mut_ptr();
-        let rc = super::native::vim_FullName(current, cp, PATH_CAPACITY, true);
-        let rs = super::native::vim_FullName(swap, sp, PATH_CAPACITY, true);
+        let rc = super::native::vim_FullName(current_ptr, c.as_mut_ptr(), PATH_CAPACITY, true);
+        let rs = super::native::vim_FullName(swap_ptr, s.as_mut_ptr(), PATH_CAPACITY, true);
         if rc == 1 && rs == 1 {
-            core::ffi::CStr::from_ptr(cp.cast()) != core::ffi::CStr::from_ptr(sp.cast())
+            CStr::from_ptr(c.as_ptr().cast()) != CStr::from_ptr(s.as_ptr().cast())
         } else if is == 0 && ic == 0 && rc == 0 && rs == 0 {
-            core::ffi::CStr::from_ptr(current.cast()) != core::ffi::CStr::from_ptr(swap.cast())
+            current != swap
         } else {
             true
         }
     }
 }
-/// # Safety
-/// Header PID bytes and swap filename are readable; the stat/time callbacks preserve Native timestamp units.
-pub unsafe extern "C" fn reovim_storage_process_running(
-    z: *const ZeroBlock,
-    name: *const u8,
-) -> i32 {
+/// Checks whether the swap file's owning process is still running.
+pub(super) fn reovim_storage_process_running(z: &ZeroBlock, name: Option<&CStr>) -> i32 {
+    // SAFETY: Queries file stat, system uptime, and process liveness on the main thread.
     unsafe {
-        let mut st = FileStat::default();
-        if super::native::storage_stat(name, &mut st)
+        if let Some(st) = name.and_then(super::native::storage_stat)
             && let Ok(uptime) = crate::runtime_rs::uv::os::uptime_seconds()
             && (st.seconds as u64) < super::native::os_time().wrapping_sub(uptime as u64)
         {
             return 0;
         }
-        let pid = reovim_ml_bytes_to_long((*z).pid.as_ptr()) as i32;
+        let pid = reovim_ml_bytes_to_long(z.pid.as_ptr()) as i32;
         if super::native::os_proc_running(pid) {
             pid
         } else {
@@ -887,15 +882,15 @@ pub unsafe extern "C" fn reovim_storage_process_running(
         }
     }
 }
-/// # Safety
-/// Path is terminated; file callbacks read exactly the fixed header and close every successful open.
-pub unsafe extern "C" fn reovim_storage_swap_unchanged(name: *mut u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated swapfile path on the main thread.
+/// Returns whether the swap file at `name` is valid, clean, from this host, and not owned by a running process.
+pub(super) fn reovim_storage_swap_unchanged(name: &CStr) -> bool {
+    let name_ptr = name.as_ptr().cast::<u8>();
+    // SAFETY: `name_ptr` is a valid NUL-terminated swapfile path on the main thread.
     unsafe {
-        if !crate::filesystem::reovim_os_path_exists(name) {
+        if !crate::filesystem::reovim_os_path_exists(name_ptr) {
             return false;
         }
-        let fd = crate::filesystem::descriptors::reovim_os_open(name, READONLY_FLAG, 0);
+        let fd = crate::filesystem::descriptors::reovim_os_open(name_ptr, READONLY_FLAG, 0);
         if fd < 0 {
             return false;
         }
@@ -925,7 +920,7 @@ pub unsafe extern "C" fn reovim_storage_swap_unchanged(name: *mut u8) -> bool {
             }
         }
         if reovim_ml_bytes_to_long(z.pid.as_ptr()) == 0
-            || reovim_storage_process_running(&z, name) != 0
+            || reovim_storage_process_running(&z, Some(name)) != 0
         {
             result = false;
         }
