@@ -30,36 +30,32 @@ const MODE_NORMAL: i32 = 1;
 const UPD_NOT_VALID: i32 = 40;
 const DOCMD_FLAGS: i32 = 17;
 
-unsafe fn separator(mut text: *mut u8) -> *mut u8 {
-    unsafe {
-        while *text != 0 {
-            if *text == b'.' && *text.add(1) == b'.' {
-                return text;
-            }
-            text = text.add(1);
-        }
-        ptr::null_mut()
+/// Pure Safe Rust lookup for the `".."` backtrace frame separator.
+#[inline]
+pub fn find_backtrace_separator(bytes: &[u8]) -> Option<usize> {
+    bytes.windows(2).position(|w| w == b"..")
+}
+
+/// Pure Safe Rust count of non-overlapping `".."` separators in a debugger stack name.
+#[inline]
+pub fn count_backtrace_frames(mut bytes: &[u8]) -> i32 {
+    let mut count: i32 = 0;
+    while let Some(pos) = find_backtrace_separator(bytes) {
+        count = count.wrapping_add(1);
+        bytes = &bytes[pos + 2..];
     }
+    count
 }
 
 /// # Safety
 /// Text is NULL or NUL-terminated.
 pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
-    unsafe {
-        if text.is_null() {
-            return 0;
-        }
-        let mut count: i32 = 0;
-        let mut tail = text;
-        loop {
-            let next = separator(tail);
-            if next.is_null() {
-                return count;
-            }
-            count = count.wrapping_add(1);
-            tail = next.add(2);
-        }
+    if text.is_null() {
+        return 0;
     }
+    // SAFETY: `text` is non-null and NUL-terminated per the ABI contract.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() };
+    count_backtrace_frames(bytes)
 }
 
 /// # Safety
@@ -119,7 +115,9 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
                 if *retired::got_int() {
                     break;
                 }
-                let next = separator(current);
+                let tail_bytes = core::ffi::CStr::from_ptr(current.cast()).to_bytes();
+                let next = find_backtrace_separator(tail_bytes)
+                    .map_or(ptr::null_mut(), |off| current.add(off));
                 if !next.is_null() {
                     *next = 0;
                 }
@@ -271,6 +269,20 @@ unsafe fn replace_value_text(slot: *mut *mut u8, value: *mut Value) {
     }
 }
 
+/// Pure Safe Rust expansion of a leading Vim `<SNR>` byte prefix (`[128, 253, 82]`)
+/// into the printable ASCII `"<SNR>"` prefix for breakpoint pattern matching.
+#[inline]
+pub fn expand_snr_prefix_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.first() != Some(&SNR[0]) {
+        return None;
+    }
+    let tail = bytes.get(3..).unwrap_or(&[]);
+    let mut out = Vec::with_capacity(5 + tail.len());
+    out.extend_from_slice(b"<SNR>");
+    out.extend_from_slice(tail);
+    Some(out)
+}
+
 /// # Safety
 /// Native breakpoint records, pattern engines and expression values retain original ownership.
 pub(crate) unsafe fn reovim_debug_find(
@@ -280,17 +292,20 @@ pub(crate) unsafe fn reovim_debug_find(
     array: *mut GArray,
     force: *mut bool,
 ) -> i32 {
+    // SAFETY: `filename`, `array`, and optional `force` obey Native debugger ABI contracts.
     unsafe {
         if (*array).len == 0 {
             return 0;
         }
         let mut line = 0;
         let mut name = filename;
-        if !file && *filename == SNR[0] {
-            let len = crate::garray::string_len(filename);
-            name = crate::allocation::xmalloc(len + 3).cast();
-            ptr::copy_nonoverlapping(c"<SNR>".as_ptr().cast::<u8>(), name, 5);
-            ptr::copy_nonoverlapping(filename.add(3), name.add(5), len - 2);
+        if !file
+            && let Some(expanded) =
+                expand_snr_prefix_bytes(core::ffi::CStr::from_ptr(filename.cast()).to_bytes())
+        {
+            name = crate::allocation::xmalloc(expanded.len() + 1).cast();
+            ptr::copy_nonoverlapping(expanded.as_ptr(), name, expanded.len());
+            *name.add(expanded.len()) = 0;
         }
         let mut index: i32 = 0;
         while index < (*array).len {
@@ -395,96 +410,137 @@ unsafe fn duplicate(text: *const u8) -> *mut u8 {
     }
 }
 
-unsafe fn contains_call(mut text: *const u8) -> bool {
-    unsafe {
-        while *text != 0 {
-            if *text == b'(' && *text.add(1) == b')' {
-                return true;
-            }
-            text = text.add(1);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugBreakpointKind {
+    Func,
+    File,
+    Here,
+    Expr,
+}
+
+impl DebugBreakpointKind {
+    #[inline]
+    const fn raw_kind(self) -> i32 {
+        match self {
+            Self::Func => 1,
+            Self::File | Self::Here => 2,
+            Self::Expr => 3,
         }
-        false
     }
 }
 
-unsafe fn begins(text: *const u8, prefix: &[u8]) -> bool {
-    unsafe {
-        for (index, byte) in prefix.iter().enumerate() {
-            if *text.add(index) != *byte {
-                return false;
-            }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedDebugSpec<'a> {
+    pub kind: DebugBreakpointKind,
+    pub line: i32,
+    pub target: &'a [u8],
+}
+
+#[inline]
+fn skip_ascii_spaces_tabs(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    &bytes[start..]
+}
+
+/// Pure Safe Rust parser for `:breakadd` / `:breakdel` / `:profile` argument specs.
+pub fn parse_debug_spec_bytes(arg: &[u8], is_profile: bool) -> Option<ParsedDebugSpec<'_>> {
+    let kind = if arg.starts_with(b"func") {
+        DebugBreakpointKind::Func
+    } else if arg.starts_with(b"file") {
+        DebugBreakpointKind::File
+    } else if !is_profile && arg.starts_with(b"here") {
+        DebugBreakpointKind::Here
+    } else if !is_profile && arg.starts_with(b"expr") {
+        DebugBreakpointKind::Expr
+    } else {
+        return None;
+    };
+    let mut rest = skip_ascii_spaces_tabs(&arg[4..]);
+    let line = if kind == DebugBreakpointKind::Here {
+        0
+    } else if !is_profile && rest.first().is_some_and(u8::is_ascii_digit) {
+        let (val, consumed, overflow) = reovim_base::text::parse_decimal_i64(rest)?;
+        if overflow {
+            return None;
         }
-        true
+        let line = i32::try_from(val).ok()?;
+        rest = skip_ascii_spaces_tabs(&rest[consumed..]);
+        line
+    } else {
+        0
+    };
+    let is_here = kind == DebugBreakpointKind::Here;
+    if (!is_here && rest.is_empty())
+        || (is_here && !rest.is_empty())
+        || (kind == DebugBreakpointKind::Func && rest.windows(2).any(|w| w == b"()"))
+    {
+        return None;
     }
+    let target = if kind == DebugBreakpointKind::Func {
+        rest.strip_prefix(b"g:").unwrap_or(rest)
+    } else {
+        rest
+    };
+    Some(ParsedDebugSpec { kind, line, target })
 }
 
 /// # Safety
 /// Grow-array storage and filename services preserve Native scratch and allocation ownership.
 pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32 {
+    // SAFETY: `arg` is NUL-terminated and `array` is a valid Native `GArray` of `Entry`.
     unsafe {
-        let mut text = arg;
-        let mut here = false;
+        let is_profile = array == retired::prof_ga_ptr();
         crate::garray::reovim_ga_grow(array, 1);
         let entry = (*array).data.cast::<Entry>().add((*array).len as usize);
-        if begins(text, b"func") {
-            (*entry).kind = 1;
-        } else if begins(text, b"file") {
-            (*entry).kind = 2;
-        } else if array != retired::prof_ga_ptr() && begins(text, b"here") {
-            if retired::reovim_debugger_native_file_name().is_null() {
-                retired::reovim_debugger_native_message(8, 0, ptr::null(), ptr::null());
-                return 0;
-            }
-            (*entry).kind = 2;
-            here = true;
-        } else if array != retired::prof_ga_ptr() && begins(text, b"expr") {
-            (*entry).kind = 3;
-        } else {
-            retired::reovim_debugger_native_message(7, 0, text, ptr::null());
+        let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        if !is_profile
+            && arg_bytes.starts_with(b"here")
+            && retired::reovim_debugger_native_file_name().is_null()
+        {
+            retired::reovim_debugger_native_message(8, 0, ptr::null(), ptr::null());
             return 0;
         }
-        text = crate::text::reovim_text_skipwhite(text.add(4));
-        if here {
-            (*entry).line = retired::reovim_debugger_native_cursor_line();
-        } else if array != retired::prof_ga_ptr() && (*text).is_ascii_digit() {
-            (*entry).line = super::super::text::reovim_getdigits_int32(&mut text, true, 0);
-            text = crate::text::reovim_text_skipwhite(text);
-        } else {
-            (*entry).line = 0;
-        }
-        if (!here && *text == 0)
-            || (here && *text != 0)
-            || ((*entry).kind == 1 && contains_call(text))
-        {
+        let Some(spec) = parse_debug_spec_bytes(arg_bytes, is_profile) else {
             retired::reovim_debugger_native_message(7, 0, arg, ptr::null());
             return 0;
-        }
-        if (*entry).kind == 1 {
-            (*entry).name = duplicate(if begins(text, b"g:") {
-                text.add(2)
-            } else {
-                text
-            });
-        } else if here {
-            (*entry).name = duplicate(retired::reovim_debugger_native_file_name());
-        } else if (*entry).kind == 3 {
-            (*entry).name = duplicate(text);
-            (*entry).value = reovim_debug_eval(entry);
+        };
+        (*entry).kind = spec.kind.raw_kind();
+        (*entry).line = if spec.kind == DebugBreakpointKind::Here {
+            retired::reovim_debugger_native_cursor_line()
         } else {
-            let first = retired::expand_env_save(text);
-            if first.is_null() {
-                return 0;
+            spec.line
+        };
+        let target_ptr = arg.add(spec.target.as_ptr().offset_from(arg_bytes.as_ptr()) as usize);
+        match spec.kind {
+            DebugBreakpointKind::Func => {
+                (*entry).name = duplicate(target_ptr);
             }
-            text = retired::expand_env_save(first);
-            crate::allocation::xfree(first.cast());
-            if text.is_null() {
-                return 0;
+            DebugBreakpointKind::Here => {
+                (*entry).name = duplicate(retired::reovim_debugger_native_file_name());
             }
-            if *text != b'*' {
-                (*entry).name = retired::fix_fname(text);
-                crate::allocation::xfree(text.cast());
-            } else {
-                (*entry).name = text;
+            DebugBreakpointKind::Expr => {
+                (*entry).name = duplicate(target_ptr);
+                (*entry).value = reovim_debug_eval(entry);
+            }
+            DebugBreakpointKind::File => {
+                let first = retired::expand_env_save(target_ptr);
+                if first.is_null() {
+                    return 0;
+                }
+                let expanded = retired::expand_env_save(first);
+                crate::allocation::xfree(first.cast());
+                if expanded.is_null() {
+                    return 0;
+                }
+                if *expanded != b'*' {
+                    (*entry).name = retired::fix_fname(expanded);
+                    crate::allocation::xfree(expanded.cast());
+                } else {
+                    (*entry).name = expanded;
+                }
             }
         }
         i32::from(!(*entry).name.is_null())
@@ -658,6 +714,49 @@ unsafe fn source_message(command: *const u8) {
     }
 }
 
+/// Pure Safe Rust debugger prompt command parser (`reovim_debug_loop`).
+/// Returns `None` for empty/whitespace-only input (preserving `debug_last_command`),
+/// or `Some((cmd_code, rest_offset))` where `cmd_code == 0` means execute as Ex command.
+pub fn parse_debug_prompt_bytes(line: &[u8]) -> Option<(i32, usize)> {
+    let start = line
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    if start >= line.len() {
+        return None;
+    }
+    let first = line[start];
+    let second = line.get(start + 1).copied().unwrap_or(0);
+    let (mut cmd, tail): (i32, &[u8]) = match first {
+        b'c' => (1, b"ont"),
+        b'n' => (2, b"ext"),
+        b's' => (3, b"tep"),
+        b'f' if second == b'r' => (8, b"rame"),
+        b'f' => (4, b"inish"),
+        b'q' => (5, b"uit"),
+        b'i' => (6, b"nterrupt"),
+        b'b' if second == b't' => (7, b"t"),
+        b'b' => (7, b"acktrace"),
+        b'w' => (7, b"here"),
+        b'u' => (9, b"p"),
+        b'd' => (10, b"own"),
+        _ => (0, b""),
+    };
+    let mut pos = start;
+    if cmd != 0 {
+        pos += 1;
+        let mut index = 0;
+        while pos < line.len() && index < tail.len() && line[pos] == tail[index] {
+            pos += 1;
+            index += 1;
+        }
+        if line.get(pos).is_some_and(u8::is_ascii_alphabetic) && cmd != 8 {
+            cmd = 0;
+        }
+    }
+    Some((cmd, pos))
+}
+
 /// # Safety
 /// State pointers, prompt ownership and typeahead storage obey the Native debugger loop.
 pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
@@ -732,35 +831,11 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             (*retired::cmdline_row()) = *retired::msg_row();
             retired::msg_starthere();
             if !line.is_null() {
+                let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
                 let mut p = crate::text::reovim_text_skipwhite(line);
-                if *p != 0 {
-                    let (cmd, tail): (i32, &[u8]) = match *p {
-                        b'c' => (1, b"ont"),
-                        b'n' => (2, b"ext"),
-                        b's' => (3, b"tep"),
-                        b'f' if *p.add(1) == b'r' => (8, b"rame"),
-                        b'f' => (4, b"inish"),
-                        b'q' => (5, b"uit"),
-                        b'i' => (6, b"nterrupt"),
-                        b'b' if *p.add(1) == b't' => (7, b"t"),
-                        b'b' => (7, b"acktrace"),
-                        b'w' => (7, b"here"),
-                        b'u' => (9, b"p"),
-                        b'd' => (10, b"own"),
-                        _ => (0, b""),
-                    };
+                if let Some((cmd, rest_off)) = parse_debug_prompt_bytes(line_bytes) {
                     retired::debug_last_command_set(cmd);
-                    if cmd != 0 {
-                        p = p.add(1);
-                        let mut index = 0;
-                        while *p != 0 && index < tail.len() && *p == tail[index] {
-                            p = p.add(1);
-                            index += 1;
-                        }
-                        if (*p).is_ascii_alphabetic() && cmd != 8 {
-                            retired::debug_last_command_set(0);
-                        }
-                    }
+                    p = line.add(rest_off);
                 }
                 let last_cmd = retired::debug_last_command_get();
                 if last_cmd != 0 {
@@ -854,3 +929,92 @@ crate::foundations::layout!(
         level
     }
 );
+
+#[cfg(test)]
+mod debugger_safe_tests {
+    use super::{
+        DebugBreakpointKind, ParsedDebugSpec, count_backtrace_frames, expand_snr_prefix_bytes,
+        find_backtrace_separator, parse_debug_prompt_bytes, parse_debug_spec_bytes,
+    };
+
+    #[test]
+    fn backtrace_separator_and_frame_count_handle_nested_stacks() {
+        assert_eq!(find_backtrace_separator(b"foo..bar..baz"), Some(3));
+        assert_eq!(find_backtrace_separator(b"single.frame"), None);
+        assert_eq!(count_backtrace_frames(b""), 0);
+        assert_eq!(count_backtrace_frames(b"f1..f2..f3"), 2);
+        assert_eq!(count_backtrace_frames(b"a....b"), 2);
+    }
+
+    #[test]
+    fn expand_snr_prefix_expands_only_leading_snr_marker() {
+        assert_eq!(expand_snr_prefix_bytes(b"MyFunc"), None);
+        assert_eq!(
+            expand_snr_prefix_bytes(&[128, 253, 82, b'4', b'2', b'_', b'f']),
+            Some(b"<SNR>42_f".to_vec())
+        );
+    }
+
+    #[test]
+    fn parse_debug_spec_handles_func_file_here_expr_and_profile() {
+        assert_eq!(
+            parse_debug_spec_bytes(b"func 12 g:Foo", false),
+            Some(ParsedDebugSpec {
+                kind: DebugBreakpointKind::Func,
+                line: 12,
+                target: b"Foo",
+            })
+        );
+        assert_eq!(parse_debug_spec_bytes(b"func Foo()", false), None);
+        assert_eq!(
+            parse_debug_spec_bytes(b"here", false),
+            Some(ParsedDebugSpec {
+                kind: DebugBreakpointKind::Here,
+                line: 0,
+                target: b"",
+            })
+        );
+        assert_eq!(parse_debug_spec_bytes(b"here extra", false), None);
+        assert_eq!(parse_debug_spec_bytes(b"here", true), None);
+        assert_eq!(
+            parse_debug_spec_bytes(b"expr g:flag", false),
+            Some(ParsedDebugSpec {
+                kind: DebugBreakpointKind::Expr,
+                line: 0,
+                target: b"g:flag",
+            })
+        );
+        assert_eq!(
+            parse_debug_spec_bytes(b"file 7 foo.vim", false),
+            Some(ParsedDebugSpec {
+                kind: DebugBreakpointKind::File,
+                line: 7,
+                target: b"foo.vim",
+            })
+        );
+        assert_eq!(
+            parse_debug_spec_bytes(b"file 7foo.vim", true),
+            Some(ParsedDebugSpec {
+                kind: DebugBreakpointKind::File,
+                line: 0,
+                target: b"7foo.vim",
+            })
+        );
+    }
+
+    #[test]
+    fn parse_debug_prompt_parses_abbreviations_and_rejects_ex_commands() {
+        assert_eq!(parse_debug_prompt_bytes(b"   "), None);
+        assert_eq!(parse_debug_prompt_bytes(b"c"), Some((1, 1)));
+        assert_eq!(parse_debug_prompt_bytes(b"cont"), Some((1, 4)));
+        assert_eq!(parse_debug_prompt_bytes(b"call Foo()"), Some((0, 1)));
+        assert_eq!(parse_debug_prompt_bytes(b"fr +2"), Some((8, 2)));
+        assert_eq!(parse_debug_prompt_bytes(b"frame 1"), Some((8, 5)));
+        assert_eq!(parse_debug_prompt_bytes(b"fi"), Some((4, 2)));
+        assert_eq!(parse_debug_prompt_bytes(b"bt"), Some((7, 2)));
+        assert_eq!(parse_debug_prompt_bytes(b"where"), Some((7, 5)));
+        assert_eq!(parse_debug_prompt_bytes(b"  up"), Some((9, 4)));
+        assert_eq!(parse_debug_prompt_bytes(b"down"), Some((10, 4)));
+        assert_eq!(parse_debug_prompt_bytes(b"echo 1"), Some((0, 0)));
+    }
+}
