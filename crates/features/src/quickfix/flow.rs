@@ -1,7 +1,7 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
     Directory, Entry, List,
-    input::{self, State},
+    input::State,
     parser::{self, Fields, Format},
     retired,
 };
@@ -11,8 +11,67 @@ use crate::{
     value::{self, Value, window},
 };
 use core::{ffi::CStr, ptr};
+
 const BUFFER_ENTRY: usize = 10168;
 const PATH_FLAGS: u32 = 1;
+
+/// Semantic classification of a Vim `errorformat` prefix code byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormatPrefix {
+    DirectoryEnter,
+    DirectoryLeave,
+    MultilineStart,
+    MultilineCont,
+    MultilineEnd,
+    FilePush,
+    FilePop,
+    FileOpen,
+    Standard,
+}
+
+impl FormatPrefix {
+    #[inline]
+    const fn from_byte(code: u8) -> Self {
+        match code {
+            b'D' => Self::DirectoryEnter,
+            b'X' => Self::DirectoryLeave,
+            b'A' | b'E' | b'W' | b'I' | b'N' => Self::MultilineStart,
+            b'C' => Self::MultilineCont,
+            b'Z' => Self::MultilineEnd,
+            b'P' => Self::FilePush,
+            b'Q' => Self::FilePop,
+            b'O' => Self::FileOpen,
+            _ => Self::Standard,
+        }
+    }
+}
+
+/// Merges unset scalar metadata fields from a multiline continuation line into `entry`.
+fn merge_multiline_metadata(
+    entry: &mut Entry,
+    fields: &Fields,
+    is_printable: impl Fn(i32) -> bool,
+) {
+    if entry.number == -1 {
+        entry.number = fields.number;
+    }
+    if is_printable(fields.kind as i32) && entry.kind == 0 {
+        entry.kind = fields.kind;
+    }
+    if entry.line == 0 {
+        entry.line = fields.line;
+    }
+    if entry.end_line == 0 {
+        entry.end_line = fields.end_line;
+    }
+    if entry.column == 0 {
+        entry.column = fields.column;
+        entry.visual = fields.visual as i8;
+    }
+    if entry.end_column == 0 {
+        entry.end_column = fields.end_column;
+    }
+}
 unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 {
     unsafe {
         let mut node =
@@ -206,29 +265,12 @@ unsafe fn multiline(code: i32, list: *mut List, f: *mut Fields) -> i32 {
                 *(*e).text.add(n) = b'\n';
                 ptr::copy_nonoverlapping((*f).message, (*e).text.add(n + 1), m + 1);
             }
-            if (*e).number == -1 {
-                (*e).number = (*f).number;
-            }
-            if crate::unicode::reovim_isprint(
-                (*f).kind as i32,
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            ) && (*e).kind == 0
-            {
-                (*e).kind = (*f).kind;
-            }
-            if (*e).line == 0 {
-                (*e).line = (*f).line;
-            }
-            if (*e).end_line == 0 {
-                (*e).end_line = (*f).end_line;
-            }
-            if (*e).column == 0 {
-                (*e).column = (*f).column;
-                (*e).visual = (*f).visual as i8;
-            }
-            if (*e).end_column == 0 {
-                (*e).end_column = (*f).end_column;
-            }
+            merge_multiline_metadata(&mut *e, &*f, |ch| {
+                crate::unicode::reovim_isprint(
+                    ch,
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+                )
+            });
             if (*e).buffer == 0 {
                 (*e).buffer = fnum(list, (*list).directory, filename(list, f));
             }
@@ -281,7 +323,13 @@ unsafe fn line(
                 format = (*format).next;
             }
             (*list).scan = false;
-            if format.is_null() || code == b'D' as i32 || code == b'X' as i32 {
+            let prefix = FormatPrefix::from_byte(code as u8);
+            if format.is_null()
+                || matches!(
+                    prefix,
+                    FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
+                )
+            {
                 if !format.is_null() {
                     let result = directory_prefix(code, f, list);
                     if result != 1 {
@@ -300,23 +348,30 @@ unsafe fn line(
                 if (*format).continue_here != 0 {
                     *start = format;
                 }
-                if b"AEWIN".contains(&(code as u8)) {
-                    (*list).multiline = true;
-                    (*list).ignore = false;
-                } else if b"CZ".contains(&(code as u8)) {
-                    let result = multiline(code, list, f);
-                    if result != 1 {
-                        return result;
+                match prefix {
+                    FormatPrefix::MultilineStart => {
+                        (*list).multiline = true;
+                        (*list).ignore = false;
                     }
-                } else if b"OPQ".contains(&(code as u8)) && file_prefix(code, f, list, tail) == 5 {
-                    let p = crate::text::reovim_text_skipwhite(tail);
-                    let n = crate::text::length(p);
-                    if n >= len {
-                        return 4;
+                    FormatPrefix::MultilineCont | FormatPrefix::MultilineEnd => {
+                        let result = multiline(code, list, f);
+                        if result != 1 {
+                            return result;
+                        }
                     }
-                    text = p;
-                    len = n;
-                    continue;
+                    FormatPrefix::FileOpen | FormatPrefix::FilePush | FormatPrefix::FilePop
+                        if file_prefix(code, f, list, tail) == 5 =>
+                    {
+                        let p = crate::text::reovim_text_skipwhite(tail);
+                        let n = crate::text::length(p);
+                        if n >= len {
+                            return 4;
+                        }
+                        text = p;
+                        len = n;
+                        continue;
+                    }
+                    _ => {}
                 }
                 if (*format).flags == b'-' as i8 {
                     if (*list).multiline {
@@ -329,8 +384,10 @@ unsafe fn line(
         }
     }
 }
+/// # Safety
+/// Arguments retain the corresponding Native Quickfix entry-addition contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn add(
+pub(super) unsafe fn reovim_qf_add_entry(
     list: *mut List,
     dir: *mut u8,
     name: *mut u8,
@@ -348,6 +405,7 @@ unsafe fn add(
     user: *mut Value,
     valid: i8,
 ) -> i32 {
+    // SAFETY: Caller passes a live quickfix `List` and valid optional C string / `Value` pointers.
     unsafe {
         let e = crate::allocation::xmalloc(core::mem::size_of::<Entry>()).cast::<Entry>();
         let b;
@@ -437,9 +495,17 @@ unsafe fn add(
         1
     }
 }
-unsafe fn process(list: *mut List, first: *mut Format, s: *mut State, f: *mut Fields) -> i32 {
+/// # Safety
+/// Arguments retain the corresponding Native Quickfix line-processing contract.
+pub(super) unsafe fn reovim_qf_process_line(
+    list: *mut List,
+    first: *mut Format,
+    s: *mut State,
+    f: *mut Fields,
+) -> i32 {
+    // SAFETY: Caller passes valid `List`, `Format`, `State`, and `Fields` pointers on the editor thread.
     unsafe {
-        let result = input::reovim_qf_input_next(s);
+        let result = (*s).next_line();
         if result != 1 {
             return result;
         }
@@ -447,7 +513,7 @@ unsafe fn process(list: *mut List, first: *mut Format, s: *mut State, f: *mut Fi
         if result != 1 {
             return result;
         }
-        add(
+        reovim_qf_add_entry(
             list,
             (*list).directory,
             filename(list, f),
@@ -467,19 +533,77 @@ unsafe fn process(list: *mut List, first: *mut Format, s: *mut State, f: *mut Fi
         )
     }
 }
-macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Arguments retain the corresponding Native Quickfix contracts.
- #[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-};}
-export!(reovim_qf_push_directory,push,(name:*mut u8,slot:*mut *mut Directory,file:bool)->*mut u8);
-export!(reovim_qf_pop_directory,pop,(slot:*mut *mut Directory)->*mut u8);
-export!(reovim_qf_guess_filepath,guess,(list:*mut List,name:*mut u8)->*mut u8);
-export!(reovim_qf_file_number,fnum,(list:*mut List,directory:*mut u8,name:*mut u8)->i32);
-export!(reovim_qf_directory_prefix,directory_prefix,(code:i32,f:*mut Fields,list:*mut List)->i32);
-export!(reovim_qf_file_prefix,file_prefix,(code:i32,f:*mut Fields,list:*mut List,tail:*const u8)->i32);
-export!(reovim_qf_multiline,multiline,(code:i32,list:*mut List,f:*mut Fields)->i32);
-export!(reovim_qf_parse_line,line,(list:*mut List,text:*mut u8,len:usize,first:*mut Format,f:*mut Fields)->i32);
-export!(reovim_qf_add_entry,add,(list:*mut List,dir:*mut u8,name:*mut u8,module:*mut u8,number:i32,message:*mut u8,lnum:i32,end:i32,col:i32,end_col:i32,visual:i8,pattern:*mut u8,nr:i32,kind:i8,user:*mut Value,valid:i8)->i32);
-export!(reovim_qf_process_line,process,(list:*mut List,first:*mut Format,s:*mut State,f:*mut Fields)->i32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::Payload;
+
+    #[test]
+    fn format_prefix_classifies_all_errorformat_codes() {
+        assert_eq!(FormatPrefix::from_byte(b'D'), FormatPrefix::DirectoryEnter);
+        assert_eq!(FormatPrefix::from_byte(b'X'), FormatPrefix::DirectoryLeave);
+        for b in *b"AEWIN" {
+            assert_eq!(FormatPrefix::from_byte(b), FormatPrefix::MultilineStart);
+        }
+        assert_eq!(FormatPrefix::from_byte(b'C'), FormatPrefix::MultilineCont);
+        assert_eq!(FormatPrefix::from_byte(b'Z'), FormatPrefix::MultilineEnd);
+        assert_eq!(FormatPrefix::from_byte(b'P'), FormatPrefix::FilePush);
+        assert_eq!(FormatPrefix::from_byte(b'Q'), FormatPrefix::FilePop);
+        assert_eq!(FormatPrefix::from_byte(b'O'), FormatPrefix::FileOpen);
+        assert_eq!(FormatPrefix::from_byte(0), FormatPrefix::Standard);
+        assert_eq!(FormatPrefix::from_byte(b'S'), FormatPrefix::Standard);
+    }
+
+    #[test]
+    fn merge_multiline_metadata_fills_only_unset_fields() {
+        let mut entry = Entry {
+            next: ptr::null_mut(),
+            previous: ptr::null_mut(),
+            line: 0,
+            end_line: 9,
+            buffer: 0,
+            column: 0,
+            end_column: 0,
+            number: -1,
+            module: ptr::null_mut(),
+            filename: ptr::null_mut(),
+            pattern: ptr::null_mut(),
+            text: ptr::null_mut(),
+            visual: 0,
+            cleared: 0,
+            kind: 0,
+            user: Value {
+                kind: 0,
+                lock: 0,
+                data: Payload { number: 0 },
+            },
+            valid: 1,
+        };
+        let fields = Fields {
+            filename: ptr::null_mut(),
+            module: ptr::null_mut(),
+            message: ptr::null_mut(),
+            message_capacity: 0,
+            pattern: ptr::null_mut(),
+            number: 42,
+            kind: b'W' as i8,
+            valid: true,
+            line: 12,
+            end_line: 99,
+            column: 7,
+            end_column: 15,
+            visual: true,
+            buffer: 0,
+            user: ptr::null_mut(),
+        };
+        merge_multiline_metadata(&mut entry, &fields, |ch| (0x20..=0x7e).contains(&ch));
+        assert_eq!(entry.number, 42);
+        assert_eq!(entry.kind, b'W' as i8);
+        assert_eq!(entry.line, 12);
+        assert_eq!(entry.end_line, 9); // already set, must not be overwritten
+        assert_eq!(entry.column, 7);
+        assert_eq!(entry.visual, 1);
+        assert_eq!(entry.end_column, 15);
+    }
+}

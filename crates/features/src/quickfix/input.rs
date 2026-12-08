@@ -1,326 +1,394 @@
-//! Input state owns only its growing line buffer and conversion descriptor.
+//! Quickfix line input state owns its growing Rust `Vec<u8>` buffer and conversion descriptor.
 use super::retired;
 use crate::{
     storage::memline,
-    value::{List, ListItem, Value, mbyte::Conversion},
+    value::{ListItem, Value, mbyte::Conversion},
 };
 use core::{ffi::c_void, ptr};
+
 const MAX_LINE: usize = 4096;
 const EINTR: i32 = 4;
-#[repr(C)]
-pub struct State {
+
+/// Bounds a quickfix input line length to `MAX_LINE - 1` when exceeding `MAX_LINE`.
+#[inline]
+const fn cap_line_len(n: usize) -> usize {
+    if n > MAX_LINE { MAX_LINE - 1 } else { n }
+}
+
+/// Splits the next `\n`-terminated (or trailing) line from a byte slice.
+/// Returns `(line_bytes, bytes_to_advance)`, or `None` when empty.
+#[inline]
+fn split_next_line(bytes: &[u8]) -> Option<(&[u8], usize)> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let n = bytes
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(bytes.len(), |pos| pos + 1);
+    Some((&bytes[..n], n))
+}
+
+/// Copies `capped_len` bytes from `src` into `dst` and writes a trailing NUL byte.
+#[inline]
+fn copy_bounded_into(dst: &mut [u8], src: &[u8], capped_len: usize) {
+    dst[..capped_len].copy_from_slice(&src[..capped_len]);
+    dst[capped_len] = 0;
+}
+
+pub(super) struct State {
     pub line: *mut u8,
     pub length: usize,
-    pub growing: *mut u8,
-    pub capacity: usize,
+    growing: Vec<u8>,
     pub file: *mut c_void,
-    pub value: *mut Value,
-    pub string: *mut u8,
-    pub list: *mut List,
-    pub item: *mut ListItem,
-    pub buffer: *mut c_void,
-    pub number: i32,
-    pub last: i32,
-    pub conversion: Conversion,
+    value: *mut Value,
+    string: *mut u8,
+    item: *mut ListItem,
+    buffer: *mut c_void,
+    number: i32,
+    last: i32,
+    conversion: Conversion,
 }
-unsafe fn grow(s: *mut State, n: usize) -> *mut u8 {
-    unsafe {
-        (*s).length = if n > MAX_LINE { MAX_LINE - 1 } else { n };
-        if (*s).growing.is_null() {
-            (*s).growing = crate::allocation::xmalloc((*s).length + 1).cast();
-            (*s).capacity = (*s).length;
-        } else if (*s).length > (*s).capacity {
-            (*s).growing = crate::allocation::xrealloc((*s).growing.cast(), (*s).length + 1).cast();
-            (*s).capacity = (*s).length;
+
+impl State {
+    pub(super) fn new() -> Self {
+        // SAFETY: `Conversion` is a `#[repr(C)]` POD struct whose all-zero state represents no conversion.
+        let conversion = unsafe { core::mem::zeroed() };
+        Self {
+            line: ptr::null_mut(),
+            length: 0,
+            growing: Vec::new(),
+            file: ptr::null_mut(),
+            value: ptr::null_mut(),
+            string: ptr::null_mut(),
+            item: ptr::null_mut(),
+            buffer: ptr::null_mut(),
+            number: 0,
+            last: 0,
+            conversion,
         }
-        (*s).growing
     }
-}
-unsafe fn select(s: *mut State, n: usize) {
-    unsafe {
-        if n > retired::IOSIZE - 2 {
-            (*s).line = grow(s, n);
+
+    fn prepare_growing(&mut self, n: usize) -> &mut [u8] {
+        let len = cap_line_len(n);
+        self.length = len;
+        if self.growing.len() < len + 1 {
+            self.growing.resize(len + 1, 0);
+        }
+        self.line = self.growing.as_mut_ptr();
+        &mut self.growing[..=len]
+    }
+
+    unsafe fn copy_source_bytes(&mut self, src: &[u8]) {
+        if src.len() > retired::IOSIZE - 2 {
+            let len = cap_line_len(src.len());
+            let dst = self.prepare_growing(src.len());
+            copy_bounded_into(dst, src, len);
         } else {
-            (*s).line = retired::iobuff_ptr();
-            (*s).length = n;
+            // SAFETY: `iobuff_ptr()` provides at least `IOSIZE` writable bytes on the editor thread.
+            unsafe {
+                let io = retired::iobuff_ptr();
+                self.line = io;
+                self.length = src.len();
+                let dst = core::slice::from_raw_parts_mut(io, src.len() + 1);
+                copy_bounded_into(dst, src, src.len());
+            }
         }
     }
-}
-unsafe fn string(s: *mut State) -> i32 {
-    unsafe {
-        let p = (*s).string;
-        if *p == 0 {
-            return 2;
-        }
-        let end = crate::text::reovim_text_find_nul(p, b'\n' as _);
-        let n = end.offset_from(p) as usize + usize::from(*end != 0);
-        select(s, n);
-        ptr::copy_nonoverlapping(p, (*s).line, (*s).length);
-        *(*s).line.add((*s).length) = 0;
-        (*s).string = p.add(n);
-        1
-    }
-}
-unsafe fn list(s: *mut State) -> i32 {
-    unsafe {
-        let mut p = (*s).item;
-        while !p.is_null() && ((*p).value.kind != 2 || (*p).value.data.string.is_null()) {
-            p = (*p).next;
-        }
-        if p.is_null() {
-            (*s).item = ptr::null_mut();
-            return 2;
-        }
-        let text = (*p).value.data.string;
-        use crate::ffi::libc_ext::strnlen;
-        select(
-            s,
-            strnlen(
-                text.cast(),
-                MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1),
-            ),
-        );
-        ptr::copy_nonoverlapping(text, (*s).line, (*s).length);
-        *(*s).line.add((*s).length) = 0;
-        (*s).item = (*p).next;
-        1
-    }
-}
-unsafe fn buffer(s: *mut State) -> i32 {
-    unsafe {
-        if (*s).number > (*s).last {
-            return 2;
-        }
-        let p = memline::reovim_ml_get_buf((*s).buffer, (*s).number);
-        let n = memline::reovim_ml_get_length((*s).buffer, (*s).number) as usize;
-        (*s).number = (*s).number.wrapping_add(1);
-        select(s, n);
-        let length = (*s).length;
-        let destination = (*s).line;
-        // Both ends stay within the known source length; no padding is read.
-        match length {
-            0 => {}
-            1 => *destination = *p,
-            2..=3 => {
-                let first = ptr::read_unaligned(p.cast::<u16>());
-                let last = ptr::read_unaligned(p.add(length - 2).cast::<u16>());
-                ptr::write_unaligned(destination.cast::<u16>(), first);
-                ptr::write_unaligned(destination.add(length - 2).cast::<u16>(), last);
-            }
-            4..=7 => {
-                let first = ptr::read_unaligned(p.cast::<u32>());
-                let last = ptr::read_unaligned(p.add(length - 4).cast::<u32>());
-                ptr::write_unaligned(destination.cast::<u32>(), first);
-                ptr::write_unaligned(destination.add(length - 4).cast::<u32>(), last);
-            }
-            8 => {
-                let word = ptr::read_unaligned(p.cast::<u64>());
-                ptr::write_unaligned(destination.cast::<u64>(), word);
-            }
-            _ => ptr::copy_nonoverlapping(p, destination, length),
-        }
-        *(*s).line.add((*s).length) = 0;
-        1
-    }
-}
-unsafe fn file(s: *mut State) -> i32 {
-    unsafe {
-        let io = retired::iobuff_ptr();
-        loop {
-            *retired::reovim_qf_input_errno() = 0;
-            if !retired::fgets(io, retired::IOSIZE as i32, (*s).file).is_null() {
-                break;
-            }
-            if *retired::reovim_qf_input_errno() != EINTR {
+
+    unsafe fn read_string(&mut self) -> i32 {
+        // SAFETY: `self.string` is either null or a valid NUL-terminated Vim string owned by `self.value`.
+        unsafe {
+            let p = self.string;
+            if p.is_null() || *p == 0 {
                 return 2;
             }
+            let raw = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let Some((line_bytes, advance)) = split_next_line(raw) else {
+                return 2;
+            };
+            self.copy_source_bytes(line_bytes);
+            self.string = p.add(advance);
+            1
         }
-        let mut discard = false;
-        (*s).length = crate::text::length(io);
-        if (*s).length == retired::IOSIZE - 1 && *io.add((*s).length - 1) != b'\n' {
-            if (*s).growing.is_null() {
-                (*s).capacity = 2 * (retired::IOSIZE - 1);
-                (*s).growing = crate::allocation::xmalloc((*s).capacity).cast();
+    }
+
+    unsafe fn read_list(&mut self) -> i32 {
+        // SAFETY: `self.item` walks a live `List` owned by `self.value` on the editor thread.
+        unsafe {
+            let mut p = self.item;
+            while !p.is_null() && ((*p).value.kind != 2 || (*p).value.data.string.is_null()) {
+                p = (*p).next;
             }
-            ptr::copy_nonoverlapping(io, (*s).growing, retired::IOSIZE - 1);
-            let mut n = (*s).length;
-            *(*s).growing.add(n) = 0;
+            if p.is_null() {
+                self.item = ptr::null_mut();
+                return 2;
+            }
+            let text = (*p).value.data.string;
+            let limit = MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1);
+            let len = crate::ffi::libc_ext::strnlen(text.cast(), limit);
+            let src = core::slice::from_raw_parts(text, len);
+            self.copy_source_bytes(src);
+            self.item = (*p).next;
+            1
+        }
+    }
+
+    unsafe fn read_buffer(&mut self) -> i32 {
+        // SAFETY: `self.buffer` is a valid `buf_T*` and `self.number..=self.last` are valid line numbers.
+        unsafe {
+            if self.number > self.last {
+                return 2;
+            }
+            let p = memline::reovim_ml_get_buf(self.buffer, self.number);
+            let n = memline::reovim_ml_get_length(self.buffer, self.number) as usize;
+            self.number = self.number.wrapping_add(1);
+            let src = if n == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(p, n)
+            };
+            self.copy_source_bytes(src);
+            1
+        }
+    }
+
+    unsafe fn read_file(&mut self) -> i32 {
+        // SAFETY: `self.file` is an open C `FILE*` and `iobuff_ptr()` has `IOSIZE` writable bytes.
+        unsafe {
+            let io = retired::iobuff_ptr();
             loop {
                 *retired::reovim_qf_input_errno() = 0;
-                if retired::fgets((*s).growing.add(n), ((*s).capacity - n) as i32, (*s).file)
-                    .is_null()
-                {
-                    if *retired::reovim_qf_input_errno() == EINTR {
-                        continue;
-                    }
+                if !retired::fgets(io, retired::IOSIZE as i32, self.file).is_null() {
                     break;
                 }
-                (*s).length = crate::text::length((*s).growing.add(n));
-                n += (*s).length;
-                if *(*s).growing.add(n - 1) == b'\n' {
-                    break;
+                if *retired::reovim_qf_input_errno() != EINTR {
+                    return 2;
                 }
-                if (*s).capacity == MAX_LINE {
-                    discard = true;
-                    break;
-                }
-                (*s).capacity = (2 * (*s).capacity).min(MAX_LINE);
-                (*s).growing =
-                    crate::allocation::xrealloc((*s).growing.cast(), (*s).capacity).cast();
             }
-            if discard {
+            let mut discard = false;
+            self.length = crate::text::length(io);
+            if self.length == retired::IOSIZE - 1 && *io.add(self.length - 1) != b'\n' {
+                let min_cap = 2 * (retired::IOSIZE - 1);
+                if self.growing.len() < min_cap {
+                    self.growing.resize(min_cap, 0);
+                }
+                let io_slice = core::slice::from_raw_parts(io, retired::IOSIZE - 1);
+                self.growing[..retired::IOSIZE - 1].copy_from_slice(io_slice);
+                let mut n = self.length;
+                self.growing[n] = 0;
                 loop {
                     *retired::reovim_qf_input_errno() = 0;
-                    if retired::fgets(io, retired::IOSIZE as i32, (*s).file).is_null() {
+                    let cap = self.growing.len();
+                    if retired::fgets(
+                        self.growing.as_mut_ptr().add(n),
+                        (cap - n) as i32,
+                        self.file,
+                    )
+                    .is_null()
+                    {
                         if *retired::reovim_qf_input_errno() == EINTR {
                             continue;
                         }
                         break;
                     }
-                    if crate::text::length(io) < retired::IOSIZE - 1
-                        || *io.add(retired::IOSIZE - 2) == b'\n'
-                    {
+                    self.length = crate::text::length(self.growing.as_ptr().add(n));
+                    n += self.length;
+                    if n > 0 && self.growing[n - 1] == b'\n' {
                         break;
                     }
+                    if cap >= MAX_LINE {
+                        discard = true;
+                        break;
+                    }
+                    let next_cap = (2 * cap).min(MAX_LINE);
+                    self.growing.resize(next_cap, 0);
                 }
-            }
-            (*s).line = (*s).growing;
-            (*s).length = n;
-        } else {
-            (*s).line = io;
-        }
-        if (*s).conversion.kind != 0
-            && crate::text::reovim_text_nonascii((*s).line, usize::MAX, true)
-        {
-            let p = crate::value::mbyte::reovim_string_convert_ext(
-                &raw const (*s).conversion,
-                (*s).line,
-                &raw mut (*s).length,
-                ptr::null_mut(),
-            );
-            if !p.is_null() {
-                if (*s).length < retired::IOSIZE {
-                    crate::text::reovim_text_strlcpy((*s).line, p, (*s).length + 1);
-                    crate::allocation::xfree(p.cast());
-                } else {
-                    crate::allocation::xfree((*s).growing.cast());
-                    (*s).line = p;
-                    (*s).growing = p;
-                    (*s).capacity = (*s).length.min(MAX_LINE);
+                if discard {
+                    loop {
+                        *retired::reovim_qf_input_errno() = 0;
+                        if retired::fgets(io, retired::IOSIZE as i32, self.file).is_null() {
+                            if *retired::reovim_qf_input_errno() == EINTR {
+                                continue;
+                            }
+                            break;
+                        }
+                        if crate::text::length(io) < retired::IOSIZE - 1
+                            || *io.add(retired::IOSIZE - 2) == b'\n'
+                        {
+                            break;
+                        }
+                    }
                 }
-            }
-        }
-        1
-    }
-}
-unsafe fn next(s: *mut State) -> i32 {
-    unsafe {
-        let status = if !(*s).file.is_null() {
-            file(s)
-        } else if !(*s).value.is_null() {
-            match (*(*s).value).kind {
-                2 => string(s),
-                4 => list(s),
-                _ => 0,
-            }
-        } else {
-            buffer(s)
-        };
-        if status != 1 {
-            return status;
-        }
-        if (*s).length > 0 && *(*s).line.add((*s).length - 1) == b'\n' {
-            *(*s).line.add((*s).length - 1) = 0;
-        }
-        crate::text_unicode::reovim_text_remove_bom((*s).line);
-        1
-    }
-}
-#[allow(clippy::too_many_arguments)]
-unsafe fn setup(
-    s: *mut State,
-    enc: *mut u8,
-    path: *const u8,
-    v: *mut Value,
-    b: *mut c_void,
-    first: i32,
-    last: i32,
-) -> i32 {
-    unsafe {
-        (*s).conversion.kind = 0;
-        if !enc.is_null() && *enc != 0 {
-            crate::value::mbyte::reovim_convert_setup_ext(
-                &raw mut (*s).conversion,
-                enc,
-                true,
-                *crate::startup::globals_retired::p_enc
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
-                true,
-            );
-        }
-        if !path.is_null() {
-            (*s).file = if *path == b'-' && *path.add(1) == 0 {
-                retired::fdopen(retired::os_open_stdin_fd(), c"r".as_ptr().cast())
+                self.line = self.growing.as_mut_ptr();
+                self.length = n;
             } else {
-                crate::filesystem::reovim_os_fopen(path, c"r".as_ptr().cast())
-            };
-            if (*s).file.is_null() {
-                crate::message::semsg_fmt(
-                    c"E40: Can't open errorfile %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(path)],
+                self.line = io;
+            }
+            if self.conversion.kind != 0
+                && crate::text::reovim_text_nonascii(self.line, usize::MAX, true)
+            {
+                let p = crate::value::mbyte::reovim_string_convert_ext(
+                    &raw const self.conversion,
+                    self.line,
+                    &raw mut self.length,
+                    ptr::null_mut(),
                 );
-                return 0;
+                if !p.is_null() {
+                    if self.length < retired::IOSIZE {
+                        crate::text::reovim_text_strlcpy(self.line, p, self.length + 1);
+                    } else {
+                        let converted = core::slice::from_raw_parts(p, self.length + 1);
+                        self.growing.clear();
+                        self.growing.extend_from_slice(converted);
+                        self.line = self.growing.as_mut_ptr();
+                    }
+                    crate::allocation::xfree(p.cast());
+                }
             }
+            1
         }
-        if !v.is_null() {
-            if (*v).kind == 2 {
-                (*s).string = (*v).data.string;
-            } else if (*v).kind == 4 {
-                let l = (*v).data.list;
-                (*s).item = if l.is_null() {
-                    ptr::null_mut()
+    }
+
+    pub(super) unsafe fn next_line(&mut self) -> i32 {
+        // SAFETY: `self` was initialized by `setup` and remains live on the editor thread.
+        unsafe {
+            let status = if !self.file.is_null() {
+                self.read_file()
+            } else if !self.value.is_null() {
+                match (*self.value).kind {
+                    2 => self.read_string(),
+                    4 => self.read_list(),
+                    _ => 0,
+                }
+            } else {
+                self.read_buffer()
+            };
+            if status != 1 {
+                return status;
+            }
+            if self.length > 0 && *self.line.add(self.length - 1) == b'\n' {
+                *self.line.add(self.length - 1) = 0;
+            }
+            crate::text_unicode::reovim_text_remove_bom(self.line);
+            1
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) unsafe fn setup(
+        &mut self,
+        enc: *mut u8,
+        path: *const u8,
+        v: *mut Value,
+        b: *mut c_void,
+        first: i32,
+        last: i32,
+    ) -> i32 {
+        // SAFETY: Caller passes valid optional C strings, `Value*`, and `buf_T*` on the editor thread.
+        unsafe {
+            self.conversion.kind = 0;
+            if !enc.is_null() && *enc != 0 {
+                crate::value::mbyte::reovim_convert_setup_ext(
+                    &raw mut self.conversion,
+                    enc,
+                    true,
+                    *crate::startup::globals_retired::p_enc
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>(),
+                    true,
+                );
+            }
+            if !path.is_null() {
+                self.file = if *path == b'-' && *path.add(1) == 0 {
+                    retired::fdopen(retired::os_open_stdin_fd(), c"r".as_ptr().cast())
                 } else {
-                    (*l).first
+                    crate::filesystem::reovim_os_fopen(path, c"r".as_ptr().cast())
                 };
+                if self.file.is_null() {
+                    crate::message::semsg_fmt(
+                        c"E40: Can't open errorfile %s".as_ptr().cast(),
+                        &[crate::message::FormatArg::Str(path)],
+                    );
+                    return 0;
+                }
             }
-            (*s).value = v;
-        }
-        (*s).buffer = b;
-        (*s).number = first;
-        (*s).last = last;
-        1
-    }
-}
-unsafe fn cleanup(s: *mut State) {
-    unsafe {
-        if !(*s).file.is_null() {
-            retired::fclose((*s).file);
-        }
-        crate::allocation::xfree((*s).growing.cast());
-        if (*s).conversion.kind != 0 {
-            crate::value::mbyte::reovim_convert_setup_ext(
-                &raw mut (*s).conversion,
-                ptr::null_mut(),
-                true,
-                ptr::null_mut(),
-                true,
-            );
+            if !v.is_null() {
+                if (*v).kind == 2 {
+                    self.string = (*v).data.string;
+                } else if (*v).kind == 4 {
+                    let l = (*v).data.list;
+                    self.item = if l.is_null() {
+                        ptr::null_mut()
+                    } else {
+                        (*l).first
+                    };
+                }
+                self.value = v;
+            }
+            self.buffer = b;
+            self.number = first;
+            self.last = last;
+            1
         }
     }
+
+    pub(super) unsafe fn cleanup(&mut self) {
+        // SAFETY: Closes owned `FILE*` and tears down owned `Conversion` at most once.
+        unsafe {
+            if !self.file.is_null() {
+                retired::fclose(self.file);
+                self.file = ptr::null_mut();
+            }
+            self.growing.clear();
+            if self.conversion.kind != 0 {
+                crate::value::mbyte::reovim_convert_setup_ext(
+                    &raw mut self.conversion,
+                    ptr::null_mut(),
+                    true,
+                    ptr::null_mut(),
+                    true,
+                );
+                self.conversion.kind = 0;
+            }
+        }
+    }
 }
-macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Arguments obey the corresponding Native input-state contract.
- #[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-};}
-export!(reovim_qf_input_grow,grow,(s:*mut State,n:usize)->*mut u8);
-export!(reovim_qf_input_string,string,(s:*mut State)->i32);
-export!(reovim_qf_input_list,list,(s:*mut State)->i32);
-export!(reovim_qf_input_buffer,buffer,(s:*mut State)->i32);
-export!(reovim_qf_input_file,file,(s:*mut State)->i32);
-export!(reovim_qf_input_next,next,(s:*mut State)->i32);
-export!(reovim_qf_input_setup,setup,(s:*mut State,enc:*mut u8,path:*const u8,v:*mut Value,b:*mut c_void,first:i32,last:i32)->i32);
-export!(reovim_qf_input_cleanup,cleanup,(s:*mut State)->());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_line_len_matches_neovim_max_line_boundary() {
+        assert_eq!(cap_line_len(0), 0);
+        assert_eq!(cap_line_len(MAX_LINE - 1), MAX_LINE - 1);
+        assert_eq!(cap_line_len(MAX_LINE), MAX_LINE);
+        assert_eq!(cap_line_len(MAX_LINE + 1), MAX_LINE - 1);
+        assert_eq!(cap_line_len(100_000), MAX_LINE - 1);
+    }
+
+    #[test]
+    fn split_next_line_handles_empty_trailing_and_embedded_newlines() {
+        assert_eq!(split_next_line(b""), None);
+        assert_eq!(split_next_line(b"\n"), Some((b"\n".as_slice(), 1)));
+        assert_eq!(
+            split_next_line(b"err1\nerr2"),
+            Some((b"err1\n".as_slice(), 5))
+        );
+        assert_eq!(split_next_line(b"err2"), Some((b"err2".as_slice(), 4)));
+    }
+
+    #[test]
+    fn prepare_growing_and_copy_bounded_terminate_and_truncate() {
+        let mut state = State::new();
+        let src = vec![b'x'; MAX_LINE + 50];
+        let len = cap_line_len(src.len());
+        let dst = state.prepare_growing(src.len());
+        copy_bounded_into(dst, &src, len);
+        assert_eq!(state.length, MAX_LINE - 1);
+        assert_eq!(state.growing[MAX_LINE - 1], 0);
+        assert!(state.growing[..MAX_LINE - 1].iter().all(|&b| b == b'x'));
+    }
+}

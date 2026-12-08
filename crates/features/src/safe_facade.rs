@@ -186,13 +186,24 @@ impl<'a> TypvalRef<'a> {
         None
     }
 
-    /// Coerces the value to a number using `tv_get_number_chk`, returning `None` on error.
+    /// Coerces the value to a number using `tv_get_number_chk(tv, &error)`, returning `None` on error.
+    ///
+    /// Note: C `tv_get_number_chk(tv, NULL)` returns `-1` (NOT `0`) on conversion error.
+    /// Callers replacing `tv_get_number_chk(tv, NULL)` should use [`Self::get_number_or_minus_one`]
+    /// rather than `.unwrap_or(0)`.
     #[inline]
     pub fn get_number_checked(&self) -> Option<i64> {
         let mut error = false;
         // SAFETY: `self.0` is a valid `Value` reference and `error` is a valid stack bool.
         let n = unsafe { value::reovim_tv_get_number_chk(self.0, &mut error) };
         if error { None } else { Some(n) }
+    }
+
+    /// Coerces the value to a number using `tv_get_number_chk(tv, NULL)` semantics:
+    /// emits any type conversion error and returns `-1` on failure.
+    #[inline]
+    pub fn get_number_or_minus_one(&self) -> i64 {
+        self.get_number_checked().unwrap_or(-1)
     }
 
     /// Coerces the value to a NUL-terminated C string pointer using `buf` as scratch space,

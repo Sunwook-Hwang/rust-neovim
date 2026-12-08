@@ -107,7 +107,7 @@ pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h
         };
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
-        let index = arg0.get_number_checked().unwrap_or(0) as i32;
+        let index = arg0.get_number_or_minus_one() as i32;
         if index >= 0
             && let Some(item) = entries.get(index as usize)
         {

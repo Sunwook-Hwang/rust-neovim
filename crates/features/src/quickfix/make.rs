@@ -1,8 +1,7 @@
 //! Make/external grep command construction and cleanup retain Native ownership.
 use super::{command, intake, jump, properties, render, retired, window_state};
-use crate::ffi::libc_ext::snprintf;
 use crate::{autocmd::dispatch, garray::string_len, message, value::abi_types::Exarg};
-use core::{ffi::c_void, ptr};
+use core::{ffi::CStr, ptr};
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;
@@ -72,19 +71,13 @@ unsafe fn errorfile() -> *mut u8 {
             }
             return p;
         }
-        let mut marker = *retired::p_mef_ptr();
-        while *marker != 0 {
-            if *marker == b'#' && *marker.add(1) == b'#' {
-                break;
-            }
-            marker = marker.add(1);
-        }
-        if *marker == 0 {
-            let len = string_len(*retired::p_mef_ptr()) + 1;
-            let p = crate::allocation::xmalloc(len).cast();
+        let template = CStr::from_ptr((*retired::p_mef_ptr()).cast()).to_bytes();
+        let Some(index) = template.windows(2).position(|w| w == b"##") else {
+            let len = template.len() + 1;
+            let p = crate::allocation::xmalloc(len).cast::<u8>();
             ptr::copy_nonoverlapping(*retired::p_mef_ptr(), p, len);
             return p;
-        }
+        };
         loop {
             if *retired::reovim_qf_make_start.get() == -1 {
                 *retired::reovim_qf_make_start.get() =
@@ -93,8 +86,6 @@ unsafe fn errorfile() -> *mut u8 {
                 *retired::reovim_qf_make_offset.get() =
                     (*retired::reovim_qf_make_offset.get()).wrapping_add(19);
             }
-            let template = core::ffi::CStr::from_ptr((*retired::p_mef_ptr()).cast()).to_bytes();
-            let index = marker.offset_from(*retired::p_mef_ptr()) as usize;
             let cap = template.len() + 30;
             let p = crate::allocation::xmalloc(cap).cast::<u8>();
             let out_buf = core::slice::from_raw_parts_mut(p, cap);
@@ -112,7 +103,10 @@ unsafe fn errorfile() -> *mut u8 {
         }
     }
 }
-unsafe fn internal(cmd: i32) -> i32 {
+/// # Safety
+/// Current buffer and global `'grepprg'` option pointers are valid on the editor main thread.
+pub unsafe extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
+    // SAFETY: Caller invokes on the editor main thread with initialized buffer and option globals.
     unsafe {
         if !IDS[2..].contains(&cmd) {
             return 0;
@@ -123,16 +117,13 @@ unsafe fn internal(cmd: i32) -> i32 {
         } else {
             local
         };
-        let expected = b"internal\0";
-        for (i, &b) in expected.iter().enumerate() {
-            if *p.add(i) != b {
-                return 0;
-            }
-        }
-        1
+        i32::from(CStr::from_ptr(p.cast()).to_bytes() == b"internal")
     }
 }
-unsafe fn run(e: *mut Exarg) {
+/// # Safety
+/// Native options, Ex arguments, buffers and allocator/services follow the original live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
+    // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a valid `Exarg`.
     unsafe {
         let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
@@ -143,7 +134,7 @@ unsafe fn run(e: *mut Exarg) {
         } else {
             *retired::p_menc_ptr()
         };
-        if internal((*e).cmdidx) != 0 {
+        if reovim_qf_make_internal((*e).cmdidx) != 0 {
             super::vimgrep::reovim_qf_vimgrep_native(e);
             return;
         }
@@ -228,15 +219,6 @@ unsafe fn run(e: *mut Exarg) {
         crate::allocation::xfree(cmd.cast());
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native options, Ex arguments, buffers and allocator/services follow the original live-state contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_qf_make_command,full_command,(command:*const u8,file:*const u8)->*mut u8);
-export!(reovim_qf_make_errorfile,errorfile,()->*mut u8);
-export!(reovim_qf_make_internal,internal,(cmd:i32)->i32);
-export!(reovim_qf_make,run,(e:*mut Exarg)->());
 /// # Safety
 /// Returns a static NUL-terminated command name or null.
 fn push_i32(dst: &mut [u8], pos: &mut usize, value: i32) {

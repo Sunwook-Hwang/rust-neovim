@@ -3,7 +3,7 @@ use super::{
     Entry, List, Stack,
     adjacent::EntryNode,
     flow,
-    input::{self, State},
+    input::State,
     parser::{self, Fields},
     retired,
 };
@@ -30,15 +30,14 @@ unsafe fn initialize(
     encoding: *mut u8,
 ) -> i32 {
     unsafe {
-        let mut state: State = core::mem::zeroed();
+        let mut state = State::new();
         let mut fields: Fields = core::mem::zeroed();
         let mut old = ptr::null_mut();
         let mut result = -1;
         crate::allocation::xfree((*retired::qf_last_bufname.get()).cast());
         *retired::qf_last_bufname.get() = ptr::null_mut();
         parser::reovim_qf_fields_alloc(&mut fields);
-        if input::reovim_qf_input_setup(&mut state, encoding, file, value, buffer, first, last) != 0
-        {
+        if state.setup(encoding, file, value, buffer, first, last) != 0 {
             let list;
             let adding;
             if new || index == (*stack).count {
@@ -121,7 +120,7 @@ unsafe fn initialize(
         if index == (*stack).current {
             super::buffer::reovim_qf_buffer_update_native(stack, old);
         }
-        input::reovim_qf_input_cleanup(&mut state);
+        state.cleanup();
         parser::reovim_qf_fields_free(&mut fields);
         result
     }
