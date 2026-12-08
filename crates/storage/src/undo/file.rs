@@ -100,7 +100,6 @@ fn resolve_header_links(
         }
         for (slot, root_seq) in root_indices.iter_mut().zip(roots) {
             if root_seq > 0 && slot.is_none() && entry.seq == root_seq {
-                assert!(i <= i16::MAX as usize);
                 *slot = Some(i);
             }
         }
@@ -362,8 +361,8 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             let [old, new, cur, heads, last, current_sequence] = sequence;
             let time = info.read_number(io::NumberWidth::I64Time);
             let saved = read_buffer_extra_fields(&mut info);
-            if heads > 0 && (heads as usize) < usize::MAX / core::mem::size_of::<*mut Header>() {
-                table.reserve_exact(heads as usize);
+            if heads > 0 {
+                table.reserve((heads as usize).min(65_536));
             }
             let mut marker = info.read_i32(io::NumberWidth::U16);
             while marker == io::HEADER_MAGIC {
@@ -518,5 +517,22 @@ mod tests {
         assert_eq!(links[0], [None, Some(1), None, None]);
         assert_eq!(links[39], [Some(38), None, None, None]);
         assert_eq!(roots, [Some(0), Some(39), Some(19)]);
+    }
+
+    #[test]
+    fn resolve_header_links_exceeds_i16_max_without_panicking() {
+        let count = i16::MAX as usize + 100;
+        let entries: Vec<Option<HeaderSeqEntry>> = (1..=count as i32)
+            .map(|seq| {
+                Some(HeaderSeqEntry {
+                    seq,
+                    links: [if seq > 1 { seq - 1 } else { 0 }, 0, 0, 0],
+                })
+            })
+            .collect();
+        let last_seq = count as i32;
+        let (links, roots) = resolve_header_links(&entries, [1, last_seq, last_seq]).unwrap();
+        assert_eq!(roots, [Some(0), Some(count - 1), Some(count - 1)]);
+        assert_eq!(links[count - 1], [Some(count - 2), None, None, None]);
     }
 }
