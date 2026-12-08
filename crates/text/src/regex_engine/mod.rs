@@ -242,6 +242,18 @@ impl Saved {
 pub struct SaveExpr {
     pub location: Location,
 }
+impl SaveExpr {
+    pub const fn zeroed() -> Self {
+        Self {
+            location: Location::zeroed(),
+        }
+    }
+}
+impl Default for SaveExpr {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RegItem {
@@ -325,6 +337,7 @@ pub struct ExtMatch {
     pub matches: [*mut u8; 10],
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Rex {
     pub single: *mut Match,
     pub multi: *mut MultiMatch,
@@ -385,7 +398,13 @@ impl Rex {
         }
     }
 }
+impl Default for Rex {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SubMatch {
     pub single: *mut Match,
     pub multi: *mut MultiMatch,
@@ -402,6 +421,11 @@ impl SubMatch {
             maxline: 0,
             linebreak: 0,
         }
+    }
+}
+impl Default for SubMatch {
+    fn default() -> Self {
+        Self::zeroed()
     }
 }
 #[repr(C)]
@@ -451,6 +475,11 @@ impl MultiPos {
         }
     }
 }
+impl Default for MultiPos {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct LinePos {
@@ -470,6 +499,11 @@ impl Positions {
         }
     }
 }
+impl Default for Positions {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 #[repr(C)]
 pub struct Sub {
     pub used: i32,
@@ -485,6 +519,11 @@ impl Sub {
         }
     }
 }
+impl Default for Sub {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 #[repr(C)]
 pub struct Subs {
     pub normal: Sub,
@@ -498,12 +537,32 @@ impl Subs {
         }
     }
 }
+impl Default for Subs {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
 #[repr(C)]
 pub struct Pim {
     pub result: i32,
     pub state: *mut State,
     pub subs: Subs,
     pub end: Location,
+}
+impl Pim {
+    pub const fn zeroed() -> Self {
+        Self {
+            result: 0,
+            state: ptr::null_mut(),
+            subs: Subs::zeroed(),
+            end: Location::zeroed(),
+        }
+    }
+}
+impl Default for Pim {
+    fn default() -> Self {
+        Self::zeroed()
+    }
 }
 #[repr(C)]
 pub struct Thread {
@@ -513,12 +572,29 @@ pub struct Thread {
     pub subs: Subs,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct StateList {
     pub threads: *mut Thread,
     pub n: i32,
     pub len: i32,
     pub id: i32,
     pub has_pim: i32,
+}
+impl StateList {
+    pub const fn zeroed() -> Self {
+        Self {
+            threads: ptr::null_mut(),
+            n: 0,
+            len: 0,
+            id: 0,
+            has_pim: 0,
+        }
+    }
+}
+impl Default for StateList {
+    fn default() -> Self {
+        Self::zeroed()
+    }
 }
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
@@ -1604,6 +1680,66 @@ impl Drop for SubNestingGuard {
         REOVIM_SUB_NESTING.fetch_sub(1, Ordering::Relaxed);
     }
 }
+/// RAII guard that snapshots the active `Rex` state on nested regex entry and
+/// restores both `REX_IN_USE` and `REX` on drop.
+pub(crate) struct RexGuard {
+    saved: Option<Rex>,
+}
+impl RexGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        let saved = if rex_in_use_get() {
+            // SAFETY: `REX` is valid on the main editor thread during nested regex entry.
+            Some(unsafe { *rex() })
+        } else {
+            None
+        };
+        rex_in_use_set(true);
+        Self { saved }
+    }
+}
+impl Drop for RexGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(prev) = self.saved {
+            // SAFETY: `REX` is valid on the main editor thread while restoring outer regex state.
+            unsafe { *rex() = prev };
+            rex_in_use_set(true);
+        } else {
+            rex_in_use_set(false);
+        }
+    }
+}
+/// RAII guard that snapshots the active `SubMatch` state on nested substitute
+/// evaluation entry and restores both `CAN_F_SUBMATCH` and `RSM` on drop.
+pub(crate) struct SubMatchGuard {
+    saved: Option<SubMatch>,
+}
+impl SubMatchGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        let saved = if can_submatch_get() {
+            // SAFETY: `RSM` is valid on the main editor thread during nested substitute entry.
+            Some(unsafe { *rsm() })
+        } else {
+            None
+        };
+        can_submatch_set(true);
+        Self { saved }
+    }
+}
+impl Drop for SubMatchGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(prev) = self.saved {
+            // SAFETY: `RSM` is valid on the main editor thread while restoring outer substitute state.
+            unsafe { *rsm() = prev };
+            can_submatch_set(true);
+        } else {
+            can_submatch_set(false);
+        }
+    }
+}
 #[derive(Clone, Copy)]
 pub(crate) struct BackPosition {
     pub scan: *mut u8,
@@ -2149,14 +2285,16 @@ kernel!(initchr,(s:*mut u8)->(), {
     regparse_set(s);
     PARSER_CURSOR.reset();
 });
-kernel!(save_parse_state,(p:*mut ParseState)->(), {
-    *p = PARSER_CURSOR.snapshot(regparse_get(), regnpar_get());
-});
-kernel!(restore_parse_state,(p:*mut ParseState)->(), {
-    regparse_set((*p).parse);
-    PARSER_CURSOR.restore(&*p);
-    regnpar_set((*p).groups);
-});
+#[inline]
+pub(crate) fn save_parse_state() -> ParseState {
+    PARSER_CURSOR.snapshot(regparse_get(), regnpar_get())
+}
+#[inline]
+pub(crate) fn restore_parse_state(state: &ParseState) {
+    regparse_set(state.parse);
+    PARSER_CURSOR.restore(state);
+    regnpar_set(state.groups);
+}
 kernel!(skipchr,()->(), {
     let p = regparse_get();
     let mut n = usize::from(*p == b'\\');
@@ -5136,12 +5274,7 @@ unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool)
             return false;
         }
         (*(*m).prog).in_use = true;
-        let busy = rex_in_use_get();
-        let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
-        if busy {
-            ptr::copy_nonoverlapping(rex(), saved.as_mut_ptr(), 1);
-        }
-        rex_in_use_set(true);
+        let _rex_guard = RexGuard::enter();
         (*rex()).startp = ptr::null_mut();
         (*rex()).endp = ptr::null_mut();
         (*rex()).startpos = ptr::null_mut();
@@ -5165,10 +5298,6 @@ unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool)
             }
             free(pattern.cast());
             *opt_engine = i64::from(option);
-        }
-        rex_in_use_set(busy);
-        if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), rex(), 1);
         }
         result > 0
     }
@@ -5215,12 +5344,7 @@ unsafe fn vim_regexec_multi(
             return 0;
         }
         (*(*m).prog).in_use = true;
-        let busy = rex_in_use_get();
-        let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
-        if busy {
-            ptr::copy_nonoverlapping(rex(), saved.as_mut_ptr(), 1);
-        }
-        rex_in_use_set(true);
+        let _rex_guard = RexGuard::enter();
         let mut result = execute_multi(m, win, buf, line, col, time, timeout);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
@@ -5245,10 +5369,6 @@ unsafe fn vim_regexec_multi(
             }
             free(pattern.cast());
             *opt_engine = i64::from(option);
-        }
-        rex_in_use_set(busy);
-        if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), rex(), 1);
         }
         result.max(0)
     }
@@ -6769,5 +6889,76 @@ mod posix_char_class_tests {
         rstack.reset();
         rstack.clear();
         assert_eq!(rstack.frames.capacity(), 0);
+    }
+
+    #[test]
+    fn guards_parse_state_and_nfa_defaults_safe() {
+        let mp = super::MultiPos::default();
+        assert_eq!(
+            (mp.start_line, mp.end_line, mp.start_col, mp.end_col),
+            (0, 0, 0, 0)
+        );
+
+        let subs = super::Subs::default();
+        assert_eq!((subs.normal.used, subs.normal.original_col), (0, 0));
+        assert_eq!((subs.syntax.used, subs.syntax.original_col), (0, 0));
+
+        let pim = super::Pim::default();
+        assert_eq!(pim.result, 0);
+        assert!(pim.state.is_null());
+
+        let sl = super::StateList::default();
+        assert!(sl.threads.is_null());
+        assert_eq!((sl.n, sl.len, sl.id, sl.has_pim), (0, 0, 0, 0));
+
+        let se = super::SaveExpr::default();
+        let _ = se;
+
+        let rex_def = super::Rex::default();
+        assert!(rex_def.single.is_null());
+        assert!(rex_def.multi.is_null());
+        assert!(!rex_def.linebreak);
+
+        let sm_def = super::SubMatch::default();
+        assert!(sm_def.single.is_null());
+        assert_eq!((sm_def.first, sm_def.maxline, sm_def.linebreak), (0, 0, 0));
+
+        // Nested RexGuard / SubMatchGuard restore in-use flags on drop.
+        assert!(!super::rex_in_use_get());
+        {
+            let _outer = super::RexGuard::enter();
+            assert!(super::rex_in_use_get());
+            {
+                let _inner = super::RexGuard::enter();
+                assert!(super::rex_in_use_get());
+            }
+            assert!(super::rex_in_use_get());
+        }
+        assert!(!super::rex_in_use_get());
+
+        assert!(!super::can_submatch_get());
+        {
+            let _outer = super::SubMatchGuard::enter();
+            assert!(super::can_submatch_get());
+            {
+                let _inner = super::SubMatchGuard::enter();
+                assert!(super::can_submatch_get());
+            }
+            assert!(super::can_submatch_get());
+        }
+        assert!(!super::can_submatch_get());
+
+        // Safe Rust save_parse_state / restore_parse_state round-trip.
+        let mut pat = *b"abc\0";
+        super::regparse_set(pat.as_mut_ptr());
+        super::regnpar_set(3);
+        let saved = super::save_parse_state();
+        super::regparse_set(core::ptr::null_mut());
+        super::regnpar_set(9);
+        super::restore_parse_state(&saved);
+        assert_eq!(super::regparse_get(), pat.as_mut_ptr());
+        assert_eq!(super::regnpar_get(), 3);
+        super::regparse_set(core::ptr::null_mut());
+        super::regnpar_set(0);
     }
 }

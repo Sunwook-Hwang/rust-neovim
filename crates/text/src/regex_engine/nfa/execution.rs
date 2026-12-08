@@ -226,7 +226,7 @@ pub(super) unsafe fn nfa_regmatch(
         }
         matched_set(0);
         let len = (*prog).states + 1;
-        let mut lists: [StateList; 2] = core::mem::zeroed();
+        let mut lists = [StateList::zeroed(); 2];
         let mut caps = [0i32; 2];
         let (mut ids, mut ids_len) = NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
@@ -407,20 +407,23 @@ pub(super) unsafe fn nfa_regmatch(
                                 }
                                 (*m).normal.used = used;
                             } else {
-                                let mut pim: Pim = core::mem::zeroed();
-                                pim.state = state;
-                                pim.result = 1;
-                                pim.end = if (*rex()).single.is_null() {
-                                    Location {
-                                        pos: Pos {
-                                            line: (*rex()).line_number,
-                                            col: (*rex()).input.offset_from((*rex()).line) as i32,
-                                        },
-                                    }
-                                } else {
-                                    Location {
-                                        ptr: (*rex()).input,
-                                    }
+                                let mut pim = Pim {
+                                    state,
+                                    result: 1,
+                                    end: if (*rex()).single.is_null() {
+                                        Location {
+                                            pos: Pos {
+                                                line: (*rex()).line_number,
+                                                col: (*rex()).input.offset_from((*rex()).line)
+                                                    as i32,
+                                            },
+                                        }
+                                    } else {
+                                        Location {
+                                            ptr: (*rex()).input,
+                                        }
+                                    },
+                                    ..Pim::default()
                                 };
                                 if addstate_here(
                                     this,
@@ -841,7 +844,7 @@ pub(super) unsafe fn nfa_regmatch(
                         }
                         let mut saved_pim: Pim;
                         if pim == &raw mut (*thread).pim {
-                            saved_pim = core::mem::zeroed();
+                            saved_pim = Pim::default();
                             copy_pim(&mut saved_pim, pim);
                             pim = &mut saved_pim;
                         }

@@ -107,13 +107,8 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     out += bytes.len();
                 }
             } else {
-                let previous = super::can_submatch_get();
-                let mut saved = core::mem::MaybeUninit::<SubMatch>::uninit();
                 super::clear_eval_sub(nested);
-                if previous {
-                    ptr::copy_nonoverlapping(super::rsm(), saved.as_mut_ptr(), 1);
-                }
-                super::can_submatch_set(true);
+                let _submatch_guard = super::SubMatchGuard::enter();
                 (*super::rsm()).single = (*super::rex()).single;
                 (*super::rsm()).multi = (*super::rex()).multi;
                 (*super::rsm()).first = (*super::rex()).first;
@@ -144,10 +139,6 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     super::free(raw.cast());
                     out += owned.len();
                     super::store_eval_sub(nested, owned);
-                }
-                super::can_submatch_set(previous);
-                if previous {
-                    ptr::copy_nonoverlapping(saved.as_ptr(), super::rsm(), 1);
                 }
             }
         } else {
@@ -445,24 +436,14 @@ unsafe fn vim_regsub(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let busy = super::rex_in_use_get();
-        let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
-        if busy {
-            ptr::copy_nonoverlapping(super::rex(), saved.as_mut_ptr(), 1);
-        }
-        super::rex_in_use_set(true);
+        let _rex_guard = super::RexGuard::enter();
         (*super::rex()).single = m;
         (*super::rex()).multi = ptr::null_mut();
         (*super::rex()).maxline = 0;
         (*super::rex()).buf =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>();
         (*super::rex()).linebreak = true;
-        let result = vim_regsub_both(source, expr, dest, len, flags);
-        super::rex_in_use_set(busy);
-        if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), super::rex(), 1);
-        }
-        result
+        vim_regsub_both(source, expr, dest, len, flags)
     }
 }
 unsafe fn vim_regsub_multi(
@@ -474,12 +455,7 @@ unsafe fn vim_regsub_multi(
     flags: i32,
 ) -> i32 {
     unsafe {
-        let busy = super::rex_in_use_get();
-        let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
-        if busy {
-            ptr::copy_nonoverlapping(super::rex(), saved.as_mut_ptr(), 1);
-        }
-        super::rex_in_use_set(true);
+        let _rex_guard = super::RexGuard::enter();
         (*super::rex()).single = ptr::null_mut();
         (*super::rex()).multi = m;
         (*super::rex()).buf =
@@ -493,12 +469,7 @@ unsafe fn vim_regsub_multi(
             .cast::<i32>(),
         ) - line;
         (*super::rex()).linebreak = false;
-        let result = vim_regsub_both(source, ptr::null_mut(), dest, len, flags);
-        super::rex_in_use_set(busy);
-        if busy {
-            ptr::copy_nonoverlapping(saved.as_ptr(), super::rex(), 1);
-        }
-        result
+        vim_regsub_both(source, ptr::null_mut(), dest, len, flags)
     }
 }
 macro_rules! export {

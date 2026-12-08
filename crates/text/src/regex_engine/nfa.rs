@@ -348,7 +348,7 @@ unsafe fn addstate(
                 } else {
                     &raw mut (*subs).normal
                 };
-                let mut save_multi: MultiPos = core::mem::zeroed();
+                let mut save_multi = MultiPos::default();
                 let mut save_ptr = ptr::null_mut();
                 let saved_used = if idx < (*sub).used as usize {
                     -1
@@ -432,7 +432,7 @@ unsafe fn addstate(
                 };
                 let saved_used = (*sub).used;
                 (*sub).used = (*sub).used.max(idx as i32 + 1);
-                let mut save_multi: MultiPos = core::mem::zeroed();
+                let mut save_multi = MultiPos::default();
                 let mut save_ptr = ptr::null_mut();
                 if (*rex()).single.is_null() {
                     save_multi = (*sub).positions.multi[idx];
@@ -611,8 +611,8 @@ pub(super) unsafe fn nfa_regtry(
         time_limit_set(time);
         super::timed_out_set(timed_out);
         time_count_reset();
-        let mut subs: Subs = core::mem::zeroed();
-        let mut m: Subs = core::mem::zeroed();
+        let mut subs = Subs::default();
+        let mut m = Subs::default();
         // Single-line positions and used counts are already zeroed above.
         // Multi-line positions require the distinct -1 sentinel.
         if (*rex()).single.is_null() {
@@ -719,7 +719,7 @@ unsafe fn recursive_regmatch(
                 (*pim).end.ptr
             };
         }
-        let mut end: SaveExpr = core::mem::zeroed();
+        let mut end = SaveExpr::default();
         let mut endp = ptr::null_mut();
         if matches!(
             (*state).c,
@@ -1264,9 +1264,7 @@ pub fn recognize_nfa_char_class_bytes(body: &[u8], extra: i32) -> i32 {
 }
 unsafe fn nfa_regpiece() -> i32 {
     unsafe {
-        let mut old = core::mem::MaybeUninit::<ParseState>::uninit();
-        save_parse_state(old.as_mut_ptr());
-        let old = old.assume_init();
+        let old = save_parse_state();
         let start = postfix_len();
         if nfa_regatom() == 0 {
             return 0;
@@ -1279,7 +1277,7 @@ unsafe fn nfa_regpiece() -> i32 {
         match op + 256 {
             42 => emit(NFA_STAR),
             43 => {
-                restore_parse_state(&old as *const ParseState as *mut ParseState);
+                restore_parse_state(&old);
                 PARSER_CURSOR.set_curchr(-1);
                 if nfa_regatom() == 0 {
                     return 0;
@@ -1353,16 +1351,14 @@ unsafe fn nfa_regpiece() -> i32 {
                         return 0;
                     }
                     postfix_truncate(start);
-                    let mut new = core::mem::MaybeUninit::<ParseState>::uninit();
-                    save_parse_state(new.as_mut_ptr());
-                    let new = new.assume_init();
+                    let new = save_parse_state();
                     let quest = if greedy {
                         NFA_QUEST
                     } else {
                         NFA_QUEST_NONGREEDY
                     };
                     for i in 0..max {
-                        restore_parse_state(&old as *const ParseState as *mut ParseState);
+                        restore_parse_state(&old);
                         let previous = postfix_len();
                         if nfa_regatom() == 0 {
                             return 0;
@@ -1377,7 +1373,7 @@ unsafe fn nfa_regpiece() -> i32 {
                             break;
                         }
                     }
-                    restore_parse_state(&new as *const ParseState as *mut ParseState);
+                    restore_parse_state(&new);
                     PARSER_CURSOR.set_curchr(-1);
                 }
             }
