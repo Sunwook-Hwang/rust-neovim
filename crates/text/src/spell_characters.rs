@@ -952,7 +952,8 @@ mod spell_characters_safe_tests {
         assert!(reovim_spell_valid_case(0x01, 0x01));
         assert!(!reovim_spell_valid_case(0, 0x04));
         assert!(reovim_spell_valid_case(4, 0));
-        assert!(!reovim_spell_valid_case(4, 0x40));
+        assert!(reovim_spell_valid_case(4, 0x80));
+        assert!(!reovim_spell_valid_case(4, 0x40 | 0x80));
     }
 
     #[test]
