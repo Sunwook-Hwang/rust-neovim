@@ -51,7 +51,6 @@ pub(super) use crate::options::ids::{
 use crate::options::ids::{K_OPT_ERRORFILE, K_OPT_SHORTMESS, K_OPT_WINDOW};
 
 const K_XDG_CONFIG_DIRS: c_int = 5;
-const K_EQUAL_FILES: c_int = 1;
 const SID_CARG: c_int = -3;
 pub(super) const PATHSEP: u8 = b'/';
 pub(super) const MAXPATHL: usize = 4096;
@@ -76,8 +75,6 @@ const ERR_TOO_MANY_ARGS: &core::ffi::CStr = c"Too many edit arguments";
 const ERR_EXTRA_CMD: &core::ffi::CStr =
     c"Too many \"+command\", \"-c command\" or \"--cmd command\" arguments";
 const ERR_EMBED_CONFLICT: &core::ffi::CStr = c"--embed conflicts with -es/-Es/-l";
-const ERR_CONFLICTING_CONFIGS: &core::ffi::CStr = c"E5422: Conflicting configs: \"%s\" \"%s\"";
-const ERR_CANNOT_READ: &core::ffi::CStr = c"E282: Cannot read from \"%s\"";
 
 static argv0_storage: AtomicPtr<c_char> = AtomicPtr::new(ptr::null_mut());
 
@@ -140,23 +137,6 @@ pub(super) unsafe fn time_init(fname: *const c_char, proc_name: *const c_char) {
 pub(super) fn time_start(mesg: &CStr) {
     // SAFETY: `mesg` is a valid NUL-terminated C string for `time_start`.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.as_ptr().cast()) }
-}
-
-pub(super) fn path_tail(fname: &CStr) -> *mut c_char {
-    // SAFETY: `fname` is a valid NUL-terminated path CStr.
-    unsafe { crate::paths::retired::entry_path_tail(fname.as_ptr().cast()).cast() }
-}
-
-pub(super) fn concat_fnames(fname1: &CStr, fname2: &CStr, sep: bool) -> *mut c_char {
-    // SAFETY: `fname1` and `fname2` are valid NUL-terminated path CStrs.
-    unsafe {
-        crate::paths::retired::entry_concat_fnames(
-            fname1.as_ptr().cast(),
-            fname2.as_ptr().cast(),
-            sep,
-        )
-        .cast()
-    }
 }
 
 pub(super) unsafe fn path_fix_case(name: *mut c_char) {
@@ -312,18 +292,37 @@ pub(super) fn startup_config_dirs() -> *mut c_char {
 }
 
 pub(super) fn startup_conflict(lua: &CStr, vim: &CStr) {
-    // SAFETY: Format string has two `%s` specifiers matching the two valid CStr references.
-    unsafe {
-        crate::message::semsg_fmt(
-            ERR_CONFLICTING_CONFIGS.as_ptr().cast(),
-            &[
-                crate::message::FormatArg::Str(lua.as_ptr().cast()),
-                crate::message::FormatArg::Str(vim.as_ptr().cast()),
-            ],
-        );
+    let mut msg = Vec::with_capacity(
+        b"E5422: Conflicting configs: \"\" \"\"".len()
+            + lua.to_bytes().len()
+            + vim.to_bytes().len()
+            + 1,
+    );
+    msg.extend_from_slice(b"E5422: Conflicting configs: \"");
+    msg.extend_from_slice(lua.to_bytes());
+    msg.extend_from_slice(b"\" \"");
+    msg.extend_from_slice(vim.to_bytes());
+    msg.extend_from_slice(b"\"\0");
+    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
+        crate::message::emsg_cstr(cstr);
     }
 }
 
+#[cfg(unix)]
+pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let Ok(a) = std::fs::metadata(".nvimrc") else {
+        return false;
+    };
+    let Ok(b) = std::fs::metadata(OsStr::from_bytes(path.to_bytes())) else {
+        return false;
+    };
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
 pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
     // SAFETY: Both paths are valid NUL-terminated CStr references.
     unsafe {
@@ -332,17 +331,18 @@ pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
             path.as_ptr().cast_mut().cast(),
             false,
             true,
-        ) == K_EQUAL_FILES
+        ) == 1
     }
 }
 
 pub(super) fn startup_unreadable(vimrc: &CStr) {
-    // SAFETY: Format string has one `%s` specifier matching the valid CStr reference.
-    unsafe {
-        crate::message::semsg_fmt(
-            ERR_CANNOT_READ.as_ptr().cast(),
-            &[crate::message::FormatArg::Str(vimrc.as_ptr().cast())],
-        );
+    let mut msg =
+        Vec::with_capacity(b"E282: Cannot read from \"\"".len() + vimrc.to_bytes().len() + 1);
+    msg.extend_from_slice(b"E282: Cannot read from \"");
+    msg.extend_from_slice(vimrc.to_bytes());
+    msg.extend_from_slice(b"\"\0");
+    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
+        crate::message::emsg_cstr(cstr);
     }
 }
 
@@ -494,8 +494,7 @@ pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>
             let _ = out.write_all(arg.to_bytes());
         }
         let _ = out.write_all(b"\"\n");
-        // SAFETY: Exits with status 2 after reporting duplicate script error.
-        unsafe { os_exit(2) }
+        exit_process(2)
     }
     let msg = scan_error_message(kind).unwrap_or(ERR_OPT_UNKNOWN);
     diagnostics::mainerr(msg, opt, None)
@@ -819,10 +818,14 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     }
 }
 
-pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
+pub(super) fn exit_process(r: c_int) -> ! {
     crate::key_trace::flush();
     let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
     std::process::exit(code)
+}
+
+pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
+    exit_process(r)
 }
 
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {

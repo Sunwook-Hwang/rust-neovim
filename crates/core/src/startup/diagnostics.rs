@@ -38,8 +38,7 @@ pub(super) fn print_mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr
 
 pub(super) fn mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) -> ! {
     print_mainerr(msg, arg, detail);
-    // SAFETY: Terminates the process with exit code 1 after reporting a fatal startup error.
-    unsafe { host::os_exit(1) }
+    host::exit_process(1)
 }
 
 pub(super) fn version() {

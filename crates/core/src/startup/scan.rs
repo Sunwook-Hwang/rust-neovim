@@ -124,8 +124,15 @@ fn file(params: &mut StartupParams, arg: &CStr) {
         if params.diff_mode != 0 && os_isdir(name.cast()) {
             let first = host::scan_first_argument();
             if !first.is_null() && !os_isdir(first.cast()) {
-                let tail = host::path_tail(CStr::from_ptr(first));
-                let joined = host::concat_fnames(CStr::from_ptr(name), CStr::from_ptr(tail), true);
+                let tail = crate::paths::native::path_tail_slice(CStr::from_ptr(first).to_bytes());
+                let base = CStr::from_ptr(name).to_bytes();
+                let mut buf = Vec::with_capacity(base.len() + 1 + tail.len());
+                buf.extend_from_slice(base);
+                if !base.is_empty() && !base.ends_with(b"/") && !tail.starts_with(b"/") {
+                    buf.push(b'/');
+                }
+                buf.extend_from_slice(tail);
+                let joined = owned(&buf, &[]);
                 xfree(name.cast());
                 name = joined;
             }
