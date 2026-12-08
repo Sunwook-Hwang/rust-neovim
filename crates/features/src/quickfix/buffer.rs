@@ -10,9 +10,8 @@ fn lines(b: *mut c_void) -> *mut Lines {
     // SAFETY: `b` is a live `buf_T*` on the editor main thread.
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
-/// # Safety
-/// `l` is null or a live quickfix `List` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_buffer_title(l: *const List) {
+/// Updates `w:quickfix_title` from the active quickfix list title, if present.
+pub(crate) fn reovim_qf_buffer_title(l: *const List) {
     // SAFETY: Caller passes null or a valid `List` on the editor main thread.
     unsafe {
         if !l.is_null() && !(*l).title.is_null() {
@@ -20,9 +19,8 @@ pub unsafe extern "C" fn reovim_qf_buffer_title(l: *const List) {
         }
     }
 }
-/// # Safety
-/// `w` is a live quickfix `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
+/// Moves the cursor in quickfix window `w` to line `n` and schedules a redraw.
+pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
     // SAFETY: Caller passes a valid `win_T*` and restores `curwin`/`curbuf` before returning.
     unsafe {
         let old = *crate::value::window::host::current_win();
@@ -62,22 +60,15 @@ pub unsafe extern "C" fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
             .cast();
     }
 }
-/// # Safety
-/// `s` is a live quickfix/loclist `Stack` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
+/// Updates the quickfix window cursor position when the active list entry changed.
+pub(crate) fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
     // SAFETY: `s` is a valid `Stack` and `curwin`/`firstwin` are live on the editor thread.
     unsafe {
-        let n = (*s).current_slot().map_or(0, |l| l.index);
+        let n = retired::stack_ref(s)
+            .and_then(Stack::current_slot)
+            .map_or(0, |l| l.index);
         let w = properties::reovim_qf_find_window(s);
-        if !w.is_null()
-            && n <= (*lines(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
-            ))
-            .count
-            && old != n
-        {
+        if !w.is_null() && n <= (*lines(retired::win_buffer(w))).count && old != n {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::REDRAW_TOP) = old.min(n);
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -87,9 +78,8 @@ pub unsafe extern "C" fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> b
         !w.is_null()
     }
 }
-/// # Safety
-/// `s` is a live quickfix/loclist `Stack` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_buffer_titles(s: *mut Stack) {
+/// Refreshes `w:quickfix_title` across all windows showing `s`.
+pub(crate) fn reovim_qf_buffer_titles(s: *mut Stack) {
     // SAFETY: `s` is a valid `Stack` and tabpage/window chains are live on the editor thread.
     unsafe {
         let l = (*s).current_list_ptr();
@@ -119,14 +109,8 @@ pub unsafe extern "C" fn reovim_qf_buffer_titles(s: *mut Stack) {
         *crate::value::window::host::current_win() = saved;
     }
 }
-/// # Safety
-/// `l` is null or a live `List`, `b` is a live `buf_T*`, and `old` is null or an `Entry` in `l`.
-pub unsafe extern "C" fn reovim_qf_buffer_fill(
-    l: *mut List,
-    b: *mut c_void,
-    old: *mut Entry,
-    win: i32,
-) {
+/// Populates or appends rendered quickfix entries into buffer `b`.
+pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
     // SAFETY: Caller passes valid quickfix list and buffer pointers on the editor thread.
     unsafe {
         let key = *retired::key_typed_ptr();
@@ -262,9 +246,8 @@ pub unsafe extern "C" fn reovim_qf_buffer_fill(
         *retired::key_typed_ptr() = key;
     }
 }
-/// # Safety
-/// `s` is a live quickfix/loclist `Stack` and `old` is null or an `Entry` in the current list.
-pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
+/// Re-renders or incrementally updates the quickfix buffer associated with `s`.
+pub(crate) fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
     // SAFETY: Caller passes a valid `Stack` and optional previous tail `Entry` on the editor thread.
     unsafe {
         let b = window_state::reovim_qf_find_buffer(s);
@@ -276,12 +259,9 @@ pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry)
         let old_bytes = retired::get_region_bytecount(b, 1, old_count, 0, old_end);
         let mut winid = 0;
         if (*s).kind == 1 {
-            let w = if *field::<*mut Stack>(
-                *crate::value::window::host::current_win(),
-                crate::quickfix::OFF_WIN_LL,
-            ) == s
-            {
-                *crate::value::window::host::current_win()
+            let cur = retired::current_win();
+            let w = if retired::win_ll(cur) == s {
+                cur
             } else {
                 let mut w = properties::reovim_qf_find_file_window(s);
                 if w.is_null() {
@@ -292,8 +272,7 @@ pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry)
                 }
                 w
             };
-            winid = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::HANDLE);
+            winid = retired::win_handle(w);
         }
         super::reovim_qf_increment_busy();
         let mut save = retired::empty_autocmd_save();
@@ -359,6 +338,6 @@ pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry)
         super::reovim_qf_decrement_busy();
     }
 }
-pub use self::reovim_qf_buffer_position as reovim_qf_buffer_position_native;
-pub use self::reovim_qf_buffer_titles as reovim_qf_buffer_titles_native;
-pub use self::reovim_qf_buffer_update as reovim_qf_buffer_update_native;
+pub(crate) use self::reovim_qf_buffer_position as reovim_qf_buffer_position_native;
+pub(crate) use self::reovim_qf_buffer_titles as reovim_qf_buffer_titles_native;
+pub(crate) use self::reovim_qf_buffer_update as reovim_qf_buffer_update_native;

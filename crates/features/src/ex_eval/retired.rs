@@ -322,21 +322,22 @@ pub(super) fn reovim_ex_command_text(kind: i32) -> *const u8 {
     .cast()
 }
 
-pub(super) fn reovim_ex_command_expression_error(arg: *const u8) {
-    // SAFETY: `arg` is a valid NUL-terminated expression string on the editor main thread.
+fn emit_semsg(format: &core::ffi::CStr, args: &[crate::message::FormatArg]) {
+    // SAFETY: `format` is a static NUL-terminated format string and `args` are valid on the editor main thread.
     unsafe {
-        let _ = crate::message::semsg_fmt(
-            c"E15: Invalid expression: \"%s\"".as_ptr().cast(),
-            &[crate::message::FormatArg::Str(arg)],
-        );
+        let _ = crate::message::semsg_fmt(format.as_ptr().cast(), args);
     }
 }
 
+pub(super) fn reovim_ex_command_expression_error(arg: *const u8) {
+    emit_semsg(
+        c"E15: Invalid expression: \"%s\"",
+        &[crate::message::FormatArg::Str(arg)],
+    );
+}
+
 pub(super) fn reovim_ex_command_endfunction() {
-    // SAFETY: Static error message emitted on the editor main thread.
-    unsafe {
-        let _ = crate::message::semsg_bytes(b"E193: :endfunction not inside a function");
-    }
+    emit_semsg(c"E193: :endfunction not inside a function", &[]);
 }
 
 pub(super) fn reovim_ex_try_skip_pattern(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
@@ -368,16 +369,12 @@ pub(super) fn reovim_ex_try_matches(program: *mut *mut c_void, value: *mut u8) -
 pub(super) use vim_regfree as reovim_ex_try_free;
 
 pub(super) fn reovim_ex_try_diagnostic(kind: i32, arg: *mut u8) {
-    // SAFETY: `arg` is a valid NUL-terminated string on the editor main thread.
-    unsafe {
-        let fmt = if kind == 0 {
-            c"E488: Trailing characters: %s"
-        } else {
-            c"E475: Invalid argument: %s"
-        };
-        let _ =
-            crate::message::semsg_fmt(fmt.as_ptr().cast(), &[crate::message::FormatArg::Str(arg)]);
-    }
+    let fmt = if kind == 0 {
+        c"E488: Trailing characters: %s"
+    } else {
+        c"E475: Invalid argument: %s"
+    };
+    emit_semsg(fmt, &[crate::message::FormatArg::Str(arg)]);
 }
 
 pub(super) fn reovim_ex_try_return(eap: *mut c_void, value: *mut c_void) {

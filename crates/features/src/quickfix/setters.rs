@@ -202,9 +202,8 @@ fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mut bool)
     }
 }
 
-/// # Safety
-/// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
-pub unsafe extern "C" fn reovim_qf_add_entries(
+/// Adds or replaces quickfix entries from a Vimscript `List` of entry dicts.
+pub(crate) fn reovim_qf_add_entries(
     s: *mut Stack,
     mut index: i32,
     items: *mut Values,
@@ -315,7 +314,7 @@ fn set_items(s: &mut Stack, index: i32, di: &DictItem, action: i32) -> i32 {
         reovim_qf_add_entries(
             s,
             index,
-            di.value.data.list,
+            tv.as_list_ptr().unwrap_or(ptr::null_mut()),
             saved_ptr,
             if action == 32 { 97 } else { action },
         )
@@ -382,26 +381,26 @@ fn set_current(s: &mut Stack, index_slot: i32, di: &DictItem) -> i32 {
         return 0;
     }
     index = index.min(list_count);
-    // SAFETY: `s` has a valid list at `index_slot` on the editor main thread.
-    unsafe {
-        let l = s.list_ptr_mut(index_slot);
-        let old = (*l).index;
-        let p = control::reovim_qf_nth_entry(l, index, &mut index);
-        if p.is_null() {
-            return 0;
-        }
-        (*l).current = p;
-        (*l).index = index;
-        if s.lists[s.current as usize].id == (*l).id {
-            super::buffer::reovim_qf_buffer_position_native(s, old);
-        }
-        1
+    let cur_id = s.lists[s.current as usize].id;
+    let Some(l) = usize::try_from(index_slot).ok().and_then(|i| s.slot_mut(i)) else {
+        return 0;
+    };
+    let old = l.index;
+    let l_id = l.id;
+    let p = control::reovim_qf_nth_entry(l, index, &mut index);
+    if p.is_null() {
+        return 0;
     }
+    l.current = p;
+    l.index = index;
+    if cur_id == l_id {
+        super::buffer::reovim_qf_buffer_position_native(s, old);
+    }
+    1
 }
 
-/// # Safety
-/// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
-pub unsafe extern "C" fn reovim_qf_set_properties(
+/// Applies `what` dictionary properties to the quickfix/location list stack `s`.
+pub(crate) fn reovim_qf_set_properties(
     s: *mut Stack,
     what_ptr: *const Dict,
     action: i32,

@@ -505,47 +505,46 @@ pub(super) fn reovim_qf_add_entry(
     }
 }
 pub(super) fn reovim_qf_process_line(
-    list: *mut List,
+    list: &mut List,
     formats: &mut [Format],
     s: &mut State,
     f: &mut Fields,
 ) -> LineStatus {
-    // SAFETY: Caller passes valid `List` pointer and initialized `State` on the editor thread.
-    unsafe {
-        let result = s.next_line();
-        if result != LineStatus::Line {
-            return result;
-        }
-        let result = line(list, s.line_ptr(), s.line_len(), formats, f);
-        if result == 2 {
-            return LineStatus::Eof;
-        }
-        if result != 1 {
-            return LineStatus::Error;
-        }
-        let added = reovim_qf_add_entry(
-            list,
-            (*list).current_directory_ptr(),
-            filename(&*list, f),
-            f.module_ptr(),
-            f.buffer,
-            f.message_ptr(),
-            f.line,
-            f.end_line,
-            f.column,
-            f.end_column,
-            f.visual as i8,
-            f.pattern_ptr(),
-            f.number,
-            f.kind,
-            f.user,
-            f.valid as i8,
-        );
-        match added {
-            1 => LineStatus::Line,
-            2 => LineStatus::Eof,
-            _ => LineStatus::Error,
-        }
+    let result = s.next_line();
+    if result != LineStatus::Line {
+        return result;
+    }
+    let result = line(list, s.line_ptr(), s.line_len(), formats, f);
+    if result == 2 {
+        return LineStatus::Eof;
+    }
+    if result != 1 {
+        return LineStatus::Error;
+    }
+    let dir = list.current_directory_ptr();
+    let fname = filename(list, f);
+    let added = reovim_qf_add_entry(
+        list,
+        dir,
+        fname,
+        f.module_ptr(),
+        f.buffer,
+        f.message_ptr(),
+        f.line,
+        f.end_line,
+        f.column,
+        f.end_column,
+        f.visual as i8,
+        f.pattern_ptr(),
+        f.number,
+        f.kind,
+        f.user,
+        f.valid as i8,
+    );
+    match added {
+        1 => LineStatus::Line,
+        2 => LineStatus::Eof,
+        _ => LineStatus::Error,
     }
 }
 

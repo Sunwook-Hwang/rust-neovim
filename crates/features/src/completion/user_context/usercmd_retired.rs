@@ -365,55 +365,36 @@ pub(in crate::completion) static addr_type_complete: Addresses = Addresses([
 // `strncasecmp`, `reovim_user_context_menu` -> `set_context_in_menu_cmd`,
 // `reovim_execution_lua` -> `nlua_do_ucmd`) are replaced by that function.
 
+fn emit_emsg(message: &CStr) {
+    // SAFETY: `message` is a static NUL-terminated error string on the editor main thread.
+    unsafe {
+        emsg(s(message));
+    }
+}
+
+fn emit_semsg_str(format: &CStr, arg: *const u8) {
+    use crate::message::{FormatArg, semsg_fmt};
+    // SAFETY: `format` is a static NUL-terminated format string and `arg` is a NUL-terminated
+    // string on the editor main thread.
+    unsafe {
+        semsg_fmt(s(format), &[FormatArg::Str(arg)]);
+    }
+}
+
 /// `static void reovim_attribute_error(int kind, const char *text)`
 pub(in crate::completion) fn reovim_usercmd_native_attribute_error(kind: i32, text: *const u8) {
-    use crate::message::{FormatArg, semsg_fmt};
-    // SAFETY: Static format strings and caller-provided error text on the editor main thread.
-    unsafe {
-        match kind {
-            0 => {
-                semsg_fmt(
-                    s(c"E180: Invalid address type value: %s"),
-                    &[FormatArg::Str(text)],
-                );
-            }
-            1 => {
-                semsg_fmt(
-                    s(c"E180: Invalid complete value: %s"),
-                    &[FormatArg::Str(text)],
-                );
-            }
-            2 => {
-                emsg(s(
-                    c"E468: Completion argument only allowed for custom completion",
-                ));
-            }
-            3 => {
-                emsg(s(c"E467: Custom completion requires a function argument"));
-            }
-            4 => {
-                emsg(s(c"E175: No attribute specified"));
-            }
-            5 => {
-                emsg(s(c"E176: Invalid number of arguments"));
-            }
-            6 => {
-                emsg(s(c"E177: Count cannot be specified twice"));
-            }
-            7 => {
-                emsg(s(c"E178: Invalid default value for count"));
-            }
-            8 => {
-                semsg_fmt(
-                    s(c"E179: Argument required for %s"),
-                    &[FormatArg::Str(text)],
-                );
-            }
-            9 => {
-                semsg_fmt(s(c"E181: Invalid attribute: %s"), &[FormatArg::Str(text)]);
-            }
-            _ => {}
-        }
+    match kind {
+        0 => emit_semsg_str(c"E180: Invalid address type value: %s", text),
+        1 => emit_semsg_str(c"E180: Invalid complete value: %s", text),
+        2 => emit_emsg(c"E468: Completion argument only allowed for custom completion"),
+        3 => emit_emsg(c"E467: Custom completion requires a function argument"),
+        4 => emit_emsg(c"E175: No attribute specified"),
+        5 => emit_emsg(c"E176: Invalid number of arguments"),
+        6 => emit_emsg(c"E177: Count cannot be specified twice"),
+        7 => emit_emsg(c"E178: Invalid default value for count"),
+        8 => emit_semsg_str(c"E179: Argument required for %s", text),
+        9 => emit_semsg_str(c"E181: Invalid attribute: %s", text),
+        _ => {}
     }
 }
 
@@ -439,26 +420,14 @@ pub(in crate::completion) fn reovim_usercmd_native_registry_sourcing() -> i32 {
 
 /// `static void reovim_registry_error(int kind, const char *name)`
 pub(in crate::completion) fn reovim_usercmd_native_registry_error(kind: i32, name: *const u8) {
-    use crate::message::{FormatArg, semsg_fmt};
-    // SAFETY: Static format strings and caller-provided command name on the editor main thread.
-    unsafe {
-        if kind == 0 {
-            semsg_fmt(
-                s(c"E174: Command already exists: add ! to replace it: %s"),
-                &[FormatArg::Str(name)],
-            );
-        } else if kind == 2 {
-            semsg_fmt(
-                s(c"E1237: No such user-defined command in current buffer: %s"),
-                &[FormatArg::Str(name)],
-            );
-        } else {
-            semsg_fmt(
-                s(c"E184: No such user-defined command: %s"),
-                &[FormatArg::Str(name)],
-            );
-        }
-    }
+    let format = if kind == 0 {
+        c"E174: Command already exists: add ! to replace it: %s"
+    } else if kind == 2 {
+        c"E1237: No such user-defined command in current buffer: %s"
+    } else {
+        c"E184: No such user-defined command: %s"
+    };
+    emit_semsg_str(format, name);
 }
 
 /// `set_context_in_map_cmd(xp,"map",(char *)arg,force,false,false,CMD_map)`
@@ -484,27 +453,12 @@ pub(super) fn reovim_usercmd_native_context_mapping(
 
 /// `static void reovim_definition_error(int kind)`
 pub(in crate::completion) fn reovim_usercmd_native_definition_error(kind: i32) {
-    // SAFETY: All error literals are valid NUL-terminated static strings.
-    unsafe {
-        match kind {
-            0 => {
-                emsg(s(c"E182: Invalid command name"));
-            }
-            1 => {
-                emsg(s(
-                    c"E183: User defined commands must start with an uppercase letter",
-                ));
-            }
-            2 => {
-                emsg(s(
-                    c"E841: Reserved name, cannot be used for user defined command",
-                ));
-            }
-            3 => {
-                emsg(s(c"E1208: -complete used without allowing arguments"));
-            }
-            _ => {}
-        }
+    match kind {
+        0 => emit_emsg(c"E182: Invalid command name"),
+        1 => emit_emsg(c"E183: User defined commands must start with an uppercase letter"),
+        2 => emit_emsg(c"E841: Reserved name, cannot be used for user defined command"),
+        3 => emit_emsg(c"E1208: -complete used without allowing arguments"),
+        _ => {}
     }
 }
 

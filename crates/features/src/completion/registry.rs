@@ -74,9 +74,19 @@ fn parse_delcommand_arg(arg: &[u8]) -> DelCommandArg<'_> {
         }
     }
 }
-fn entry(array: *mut GArray, index: i32) -> *mut Command {
-    // SAFETY: `array` is a valid `garray_T*` and `index` is within `0..array.len`.
-    unsafe { (*array).data.cast::<Command>().offset(index as isize) }
+fn commands_slice<'a>(array: *const GArray) -> &'a [Command] {
+    // SAFETY: `array` is a valid `garray_T*` of initialized `Command` entries on the editor thread.
+    unsafe {
+        if (*array).len <= 0 || (*array).data.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize)
+        }
+    }
+}
+fn cmd_name_bytes(command: &Command) -> &[u8] {
+    // SAFETY: Every registered `Command` owns a valid NUL-terminated `name` C string.
+    unsafe { bytes(command.name) }
 }
 #[inline]
 pub(crate) fn local_commands() -> *mut GArray {
@@ -90,14 +100,19 @@ pub(crate) fn local_commands() -> *mut GArray {
         buffer.add(retired::BUF_UCMDS).cast()
     }
 }
-fn current() -> *mut GArray {
-    // SAFETY: Main-thread `curbuf` is initialized.
+fn current() -> Option<*mut GArray> {
+    // SAFETY: Main-thread `curbuf` is valid (or null before startup / after exit).
     unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *globals_retired::curbuf.get().cast(),
-        )
-        .field(reovim_state::typed_refs::buf::USER_COMMANDS)
-        .cast()
+        let buf = *globals_retired::curbuf.get().cast::<*mut c_void>();
+        if buf.is_null() {
+            None
+        } else {
+            Some(
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                    .field(reovim_state::typed_refs::buf::USER_COMMANDS)
+                    .cast(),
+            )
+        }
     }
 }
 fn release_reference(reference: &mut i32) {
@@ -134,7 +149,7 @@ pub(crate) extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
         if !(*array).data.is_null() {
             let mut index = 0;
             while index < (*array).len {
-                reovim_free_ucmd(entry(array, index));
+                reovim_free_ucmd((*array).data.cast::<Command>().add(index as usize));
                 index += 1;
             }
         }
@@ -142,67 +157,51 @@ pub(crate) extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
     }
 }
 pub extern "C-unwind" fn reovim_ex_comclear() {
-    // SAFETY: Runs on the editor thread with valid global/current-buffer user-command arrays.
-    unsafe {
-        reovim_uc_clear(retired::ucmds_ptr());
-        if !(*globals_retired::curbuf.get().cast::<*mut c_void>()).is_null() {
-            reovim_uc_clear(current());
-        }
+    reovim_uc_clear(retired::ucmds_ptr());
+    if let Some(array) = current() {
+        reovim_uc_clear(array);
     }
 }
-pub extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
-    if index < 0 {
+pub extern "C" fn reovim_get_user_commands(index: i32) -> *mut u8 {
+    let Ok(idx) = usize::try_from(index) else {
         return ptr::null_mut();
+    };
+    let local = commands_slice(local_commands());
+    if let Some(command) = local.get(idx) {
+        return command.name;
     }
-    // SAFETY: Runs on the editor thread with valid command arrays and NUL-terminated names.
-    unsafe {
-        let local = local_commands();
-        if index < (*local).len {
-            return (*entry(local, index)).name;
-        }
-        index -= (*local).len;
-        let global = retired::ucmds_ptr();
-        if index < (*global).len {
-            let name = (*entry(global, index)).name;
-            if (*local).len > 0 {
-                let commands = core::slice::from_raw_parts(
-                    (*local).data.cast::<Command>(),
-                    (*local).len as usize,
-                );
-                let target = bytes(name);
-                if commands
-                    .binary_search_by(|command| bytes(command.name).cmp(target))
-                    .is_ok()
-                {
-                    return c"".as_ptr().cast_mut().cast();
-                }
+    let global = commands_slice(retired::ucmds_ptr());
+    if let Some(command) = global.get(idx - local.len()) {
+        if !local.is_empty() {
+            let target = cmd_name_bytes(command);
+            if local
+                .binary_search_by(|entry| cmd_name_bytes(entry).cmp(target))
+                .is_ok()
+            {
+                return c"".as_ptr().cast_mut().cast();
             }
-            return name;
         }
-        ptr::null_mut()
+        return command.name;
     }
+    ptr::null_mut()
 }
 pub extern "C" fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
     reovim_get_user_commands(index - retired::CMD_SIZE)
 }
 pub extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> *mut u8 {
-    if index < 0 {
+    let Ok(idx) = usize::try_from(index) else {
         return ptr::null_mut();
-    }
-    // SAFETY: Runs on the editor thread with valid global/buffer user-command `GArray`s.
-    unsafe {
-        let global = retired::ucmds_ptr();
-        if kind == retired::CMD_USER && index < (*global).len {
-            return (*entry(global, index)).name;
-        }
-        if kind == retired::CMD_USER_BUF {
-            let local = local_commands();
-            if index < (*local).len {
-                return (*entry(local, index)).name;
-            }
-        }
-        ptr::null_mut()
-    }
+    };
+    let array = if kind == retired::CMD_USER {
+        retired::ucmds_ptr()
+    } else if kind == retired::CMD_USER_BUF {
+        local_commands()
+    } else {
+        return ptr::null_mut();
+    };
+    commands_slice(array)
+        .get(idx)
+        .map_or(ptr::null_mut(), |command| command.name)
 }
 pub extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
     usize::try_from(index)
@@ -216,19 +215,22 @@ pub(crate) extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
         let parsed = parse_delcommand_arg(bytes(argument));
         let arg = argument.add(parsed.name_offset);
         let global = retired::ucmds_ptr();
-        let mut array = current();
+        let mut array = current().unwrap_or(global);
         let mut command = ptr::null_mut();
         let mut ordering = core::cmp::Ordering::Less;
         let mut index;
         loop {
+            let commands = commands_slice(array);
             index = 0;
-            while index < (*array).len {
-                command = entry(array, index);
-                ordering = parsed.name.cmp(bytes((*command).name));
+            while index < commands.len() as i32 {
+                ordering = parsed.name.cmp(cmd_name_bytes(&commands[index as usize]));
                 if !ordering.is_gt() {
                     break;
                 }
                 index += 1;
+            }
+            if ordering.is_eq() {
+                command = (*array).data.cast::<Command>().add(index as usize);
             }
             if array == global || ordering.is_eq() || parsed.buffer_only {
                 break;
@@ -288,7 +290,7 @@ pub(crate) extern "C-unwind" fn reovim_uc_add_command(
             converted = crate::allocation::reovim_xstrdup(replacement);
         }
         let array = if local_flags & retired::UC_BUFFER != 0 {
-            let array = current();
+            let array = current().expect("curbuf initialized");
             if (*array).itemsize == 0 {
                 crate::garray::reovim_ga_init(array, core::mem::size_of::<Command>() as i32, 4);
             }
@@ -299,19 +301,21 @@ pub(crate) extern "C-unwind" fn reovim_uc_add_command(
         let mut command = ptr::null_mut();
         let mut comparison = core::cmp::Ordering::Greater;
         let mut index = 0;
-        if (*array).len > 0 {
-            command = entry(array, 0);
-            comparison = compare_bounded_c_name(name_slice, bytes((*command).name));
+        let commands = commands_slice(array);
+        if !commands.is_empty() {
+            comparison = compare_bounded_c_name(name_slice, cmd_name_bytes(&commands[0]));
             if comparison.is_gt() {
-                index = find_insertion_index((*array).len as usize, name_slice, |i| {
-                    bytes((*entry(array, i as i32)).name)
+                index = find_insertion_index(commands.len(), name_slice, |i| {
+                    cmd_name_bytes(&commands[i])
                 }) as i32;
-                if index < (*array).len {
-                    command = entry(array, index);
-                    comparison = compare_bounded_c_name(name_slice, bytes((*command).name));
+                if let Some(found) = commands.get(index as usize) {
+                    comparison = compare_bounded_c_name(name_slice, cmd_name_bytes(found));
                 } else {
                     comparison = core::cmp::Ordering::Greater;
                 }
+            }
+            if comparison.is_eq() {
+                command = (*array).data.cast::<Command>().add(index as usize);
             }
         }
         if comparison.is_eq() {
@@ -343,7 +347,7 @@ pub(crate) extern "C-unwind" fn reovim_uc_add_command(
         if !comparison.is_eq() {
             crate::garray::grow(array, 1);
             let stored = crate::allocation::reovim_xstrnsave(name, name_length);
-            command = entry(array, index);
+            command = (*array).data.cast::<Command>().add(index as usize);
             ptr::copy(command, command.add(1), ((*array).len - index) as usize);
             (*array).len += 1;
             (*command).name = stored;
@@ -426,5 +430,65 @@ mod tests {
                 name_offset: 0,
             }
         );
+    }
+
+    #[test]
+    fn commands_slice_and_cmd_name_bytes_handle_empty_and_populated_arrays() {
+        let empty = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: core::mem::size_of::<Command>() as i32,
+            growsize: 4,
+            data: ptr::null_mut(),
+        };
+        assert!(commands_slice(&empty).is_empty());
+
+        let dummy_ctx = ScriptContext {
+            id: 0,
+            sequence: 0,
+            line: 0,
+            channel: 0,
+        };
+        let mut cmds = [
+            Command {
+                name: c"Alpha".as_ptr().cast_mut().cast(),
+                flags: 0,
+                replacement: ptr::null_mut(),
+                default: 0,
+                completion: 0,
+                address: 0,
+                context: dummy_ctx,
+                completion_argument: ptr::null_mut(),
+                completion_reference: 0,
+                preview_reference: 0,
+                lua_reference: 0,
+                native_reference: 0,
+            },
+            Command {
+                name: c"Beta".as_ptr().cast_mut().cast(),
+                flags: 0,
+                replacement: ptr::null_mut(),
+                default: 0,
+                completion: 0,
+                address: 0,
+                context: dummy_ctx,
+                completion_argument: ptr::null_mut(),
+                completion_reference: 0,
+                preview_reference: 0,
+                lua_reference: 0,
+                native_reference: 0,
+            },
+        ];
+        let populated = GArray {
+            len: 2,
+            maxlen: 2,
+            itemsize: core::mem::size_of::<Command>() as i32,
+            growsize: 4,
+            data: cmds.as_mut_ptr().cast(),
+        };
+        let slice = commands_slice(&populated);
+        assert_eq!(slice.len(), 2);
+        assert_eq!(cmd_name_bytes(&slice[0]), b"Alpha");
+        assert_eq!(cmd_name_bytes(&slice[1]), b"Beta");
     }
 }

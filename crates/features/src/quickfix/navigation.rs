@@ -340,14 +340,12 @@ pub(crate) fn reovim_qf_nearby(e: *mut Exarg) {
 pub extern "C-unwind" fn reovim_qf_view(split: bool) {
     // SAFETY: Global quickfix stack and `curwin` are live on the editor main thread.
     unsafe {
-        let mut s = *super::global();
+        let mut s = super::retired::global_stack_ptr();
         assert!(!s.is_null());
-        let is_ll = properties::ll_window(*crate::value::window::host::current_win());
+        let curwin = super::retired::current_win();
+        let is_ll = properties::ll_window(curwin);
         if is_ll {
-            s = *field(
-                *crate::value::window::host::current_win(),
-                crate::quickfix::OFF_WIN_LL_REF,
-            );
+            s = super::retired::win_ll_ref(curwin);
         }
         if s.is_null() || (*s).current_list().is_none_or(super::List::is_empty) {
             NavigationError::NoErrors.emit();

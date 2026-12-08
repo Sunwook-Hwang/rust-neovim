@@ -7,9 +7,8 @@ use core::{ffi::c_void, ptr};
 
 const ACTION_FREE: i32 = b'f' as i32;
 
-/// # Safety
-/// `w` is a live `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_location(w: *mut c_void) -> *mut Stack {
+/// Returns (or allocates) the location-list stack associated with window `w`.
+pub(crate) fn reovim_qf_location(w: *mut c_void) -> *mut Stack {
     // SAFETY: `w` is a live `win_T*` with valid location-list fields on the editor thread.
     unsafe {
         if properties::ll_window(w) {
@@ -28,9 +27,8 @@ pub unsafe extern "C" fn reovim_qf_location(w: *mut c_void) -> *mut Stack {
     }
 }
 
-/// # Safety
-/// `w` is a live `win_T*` and `s` is a valid location-list `Stack*`.
-pub unsafe extern "C" fn reovim_qf_set_location(w: *mut c_void, s: *mut Stack) {
+/// Assigns location-list stack `s` to window `w` and increments its refcount.
+pub(crate) fn reovim_qf_set_location(w: *mut c_void, s: *mut Stack) {
     // SAFETY: `w` and `s` are live main-thread pointers.
     unsafe {
         *field(w, crate::quickfix::OFF_WIN_LL) = s;
@@ -78,9 +76,8 @@ fn clear_stack(mut w: *mut c_void, s: *mut Stack) {
     }
 }
 
-/// # Safety
-/// Quickfix, window, value and GC state follow the original main-thread ownership contract.
-pub unsafe extern "C" fn reovim_qf_set_errors(
+/// Updates, replaces, or frees quickfix or location-list entries.
+pub(crate) fn reovim_qf_set_errors(
     w: *mut c_void,
     items: *mut Values,
     action: i32,
@@ -148,11 +145,11 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
                 return true;
             }
         }
-        for l in (*s).slots_mut() {
+        for l in s.slots_mut() {
             if l.has_user {
                 let mut e = l.first;
                 let mut n = 1;
-                while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
+                while !retired::got_int() && n <= l.count && !e.is_null() {
                     if TypvalRef::from_ref(&(*e).user).is_complex()
                         && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
                             &raw mut (*e).user,
@@ -176,7 +173,7 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
 pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
     // SAFETY: Global quickfix stack and tabpage/window lists are live on the editor main thread.
     unsafe {
-        let s = *super::global();
+        let s = retired::global_stack_ptr();
         assert!(!s.is_null());
         if mark_stack_roots(&mut *s, id)
             || crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
@@ -191,26 +188,24 @@ pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
         let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
             let mut w = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
+                retired::first_win()
             } else {
                 *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
                     .field(reovim_state::typed_refs::tab::FIRST)
                     .cast()
             };
             while !w.is_null() {
-                let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
+                let s = retired::win_ll(w);
                 if !s.is_null() && mark_stack_roots(&mut *s, id) {
                     return true;
                 }
                 if properties::ll_window(w) {
-                    let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF);
+                    let s = retired::win_ll_ref(w);
                     if !s.is_null() && (*s).refs == 1 && mark_stack_roots(&mut *s, id) {
                         return true;
                     }
                 }
-                w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::NEXT)
-                    .cast();
+                w = retired::win_next(w);
             }
             tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
                 .field(reovim_state::typed_refs::tab::NEXT)

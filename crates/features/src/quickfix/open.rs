@@ -165,13 +165,8 @@ pub fn reovim_qf_open_tab_file(number: i32) -> bool {
         false
     }
 }
-/// # Safety
-/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_open_location_file(
-    mut p: *mut c_void,
-    number: i32,
-    reference: *mut Stack,
-) {
+/// Jumps to a window suitable for opening a location-list target buffer.
+pub(crate) fn reovim_qf_open_location_file(mut p: *mut c_void, number: i32, reference: *mut Stack) {
     // SAFETY: Window and stack pointers obey Neovim main-thread contracts.
     unsafe {
         if p.is_null() {
@@ -272,9 +267,8 @@ pub fn reovim_qf_open_quick_file(number: i32) {
         window::reovim_win_goto(p);
     }
 }
-/// # Safety
-/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn reovim_qf_open_file(reference: *mut Stack) -> i32 {
+/// Opens a split window for jumping to a quickfix/location-list entry.
+pub(crate) fn reovim_qf_open_file(reference: *mut Stack) -> i32 {
     // SAFETY: `reference` is null or a live `Stack*` on the editor main thread.
     unsafe {
         let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };

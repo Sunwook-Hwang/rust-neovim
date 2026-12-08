@@ -297,7 +297,8 @@ fn edit_buffer(s: *mut Stack, e: *mut Entry, force: i32, previous: i32, opened: 
             jump_error(JumpError::changed(0));
             return 6;
         }
-        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
+        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(&*l, e)
+        {
             jump_error(JumpError::changed(kind));
             return 6;
         }
@@ -359,7 +360,8 @@ fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: &mut bool) -> i3
         {
             return 0;
         }
-        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
+        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(&*l, e)
+        {
             jump_error(JumpError::changed(kind));
             return 6;
         }
@@ -374,7 +376,8 @@ fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: &mut bool) -> i3
                 return 0;
             }
         }
-        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
+        if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(&*l, e)
+        {
             jump_error(JumpError::changed(kind));
             return 6;
         }
@@ -382,9 +385,8 @@ fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: &mut bool) -> i3
     }
 }
 
-/// # Safety
-/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
-pub unsafe extern "C-unwind" fn reovim_qf_jump_new(
+/// Jumps to the entry resolved by `direction` and `number` in `s`, optionally opening a new window.
+pub(crate) fn reovim_qf_jump_new(
     mut s: *mut Stack,
     direction: i32,
     number: i32,
@@ -411,7 +413,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_jump_new(
         let old_e = (*l).current;
         let old_index = (*l).index;
         let mut index = old_index;
-        let mut e = control::reovim_qf_get_entry(l, number, direction, &mut index);
+        let mut e = control::reovim_qf_get_entry(&*l, number, direction, &mut index);
         if e.is_null() {
             e = old_e;
             index = old_index;
@@ -474,16 +476,13 @@ pub unsafe extern "C-unwind" fn reovim_qf_jump_new(
         super::reovim_qf_decrement_busy();
     }
 }
-/// # Safety
-/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
+/// Jumps to an entry in quickfix/location-list stack `s`.
 pub(crate) fn reovim_qf_jump(s: *mut Stack, direction: i32, number: i32, force: i32) {
-    // SAFETY: Caller supplies optional valid `Stack*` on the editor main thread.
-    unsafe { reovim_qf_jump_new(s, direction, number, force, false) }
+    reovim_qf_jump_new(s, direction, number, force, false)
 }
 
-/// # Safety
-/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
-pub unsafe extern "C-unwind" fn reovim_qf_jump_first(s: *mut Stack, id: u32, force: i32) {
+/// Restores the list with `id` and jumps to its first entry if non-empty.
+pub(crate) fn reovim_qf_jump_first(s: *mut Stack, id: u32, force: i32) {
     // SAFETY: `s` is a valid `Stack*` on the editor main thread.
     unsafe {
         if !(*s).restore(id) || !window::reovim_check_can_set_curbuf_forceit(force) {

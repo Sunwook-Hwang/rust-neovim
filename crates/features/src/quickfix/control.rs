@@ -15,10 +15,9 @@ use core::{
 };
 const BUFFER_FORMAT: usize = 10824;
 const WINDOW_HISTORY: usize = 1000;
-/// # Safety
-/// Arguments satisfy the original Quickfix controller contract.
+/// Initializes or appends quickfix/location-list entries from an input source.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_qf_initialize(
+pub(crate) fn reovim_qf_initialize(
     stack: *mut Stack,
     mut index: i32,
     file: *const u8,
@@ -31,6 +30,7 @@ pub unsafe extern "C" fn reovim_qf_initialize(
     title: *const u8,
     encoding: *mut u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid `Stack*`, optional source pointers, and main-thread editor state.
     unsafe {
         let mut state = State::new();
         let mut fields = Fields::new();
@@ -74,8 +74,9 @@ pub unsafe extern "C" fn reovim_qf_initialize(
             let mut failed = cached.is_none();
             if let Some((_, formats)) = cached.as_mut() {
                 ptr::write_volatile(retired::got_int_ptr(), false);
-                while !ptr::read_volatile(retired::got_int_ptr()) {
-                    match flow::reovim_qf_process_line(list, formats, &mut state, &mut fields) {
+                while !retired::got_int() {
+                    match flow::reovim_qf_process_line(&mut *list, formats, &mut state, &mut fields)
+                    {
                         LineStatus::Eof => break,
                         LineStatus::Error => {
                             failed = true;
@@ -120,14 +121,13 @@ pub unsafe extern "C" fn reovim_qf_initialize(
         result
     }
 }
-/// # Safety
-/// Arguments satisfy the original Quickfix controller contract.
-pub unsafe extern "C" fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
+/// Copies all quickfix entries from `from` into `to`.
+pub(crate) fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
+    // SAFETY: Caller passes valid `from` and `to` `List` pointers on the editor main thread.
     unsafe {
         let mut i = 1;
         let mut entry = (*from).first;
-        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*from).count && !entry.is_null()
-        {
+        while !retired::got_int() && i <= (*from).count && !entry.is_null() {
             if flow::reovim_qf_add_entry(
                 to,
                 ptr::null_mut(),
@@ -161,9 +161,8 @@ pub unsafe extern "C" fn reovim_qf_copy_entries(from: *const List, to: *mut List
         1
     }
 }
-/// # Safety
-/// Arguments satisfy the original Quickfix controller contract.
-pub unsafe extern "C" fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> i32 {
+/// Deep-copies a quickfix list (metadata, callback, context, and entries) into `to`.
+pub(crate) fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> i32 {
     // SAFETY: `from` and `to` are live quickfix `List*` on the editor main thread.
     unsafe {
         (*to).kind = (*from).kind;
@@ -203,17 +202,12 @@ pub unsafe extern "C" fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> 
     }
 }
 fn window_stack(w: *mut c_void) -> *mut Stack {
-    // SAFETY: `w` is a live `win_T*` on the editor main thread.
-    unsafe {
-        let buffer = *w
-            .add(crate::value::window::WIN_BUFFER)
-            .cast::<*mut c_void>();
-        let reference = *w.add(crate::quickfix::OFF_WIN_LL_REF).cast::<*mut Stack>();
-        if crate::storage::buffer::reovim_buffer_type(buffer, 2) && !reference.is_null() {
-            reference
-        } else {
-            *w.add(crate::quickfix::OFF_WIN_LL).cast::<*mut Stack>()
-        }
+    let buffer = retired::win_buffer(w);
+    let reference = retired::win_ll_ref(w);
+    if retired::is_qf_buf(buffer) && !reference.is_null() {
+        reference
+    } else {
+        retired::win_ll(w)
     }
 }
 /// # Safety
@@ -386,48 +380,26 @@ fn get_safe<'a>(
     Ok(e)
 }
 
-/// # Safety
-/// `list` is a live quickfix `List` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_entry_present(list: *mut List, wanted: *mut Entry) -> bool {
-    // SAFETY: Caller passes a valid `List` pointer; `got_int_ptr` is a live volatile flag.
-    unsafe {
-        present_safe(
-            &*list,
-            wanted,
-            || ptr::read_volatile(retired::got_int_ptr()),
-        )
-    }
+/// Returns `true` if `wanted` is still present in `list`.
+pub(crate) fn reovim_qf_entry_present(list: &List, wanted: *const Entry) -> bool {
+    present_safe(list, wanted, retired::got_int)
 }
 
-/// # Safety
-/// `list` and `index` are valid non-null pointers for the quickfix list.
-pub unsafe extern "C" fn reovim_qf_nth_entry(
-    list: *mut List,
-    n: i32,
-    index: *mut i32,
-) -> *mut Entry {
-    // SAFETY: Caller passes valid `list` and writable `index`.
-    unsafe {
-        nth_safe(&*list, n, &mut *index).map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut())
-    }
+/// Returns the `n`-th entry in `list` and writes the resolved 1-based index into `index`.
+pub(crate) fn reovim_qf_nth_entry(list: &List, n: i32, index: &mut i32) -> *mut Entry {
+    nth_safe(list, n, index).map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut())
 }
 
-/// # Safety
-/// `list` and `index` are valid non-null pointers for the quickfix list.
-pub unsafe extern "C" fn reovim_qf_get_entry(
-    list: *mut List,
-    n: i32,
-    dir: i32,
-    index: *mut i32,
-) -> *mut Entry {
-    // SAFETY: Caller passes valid `list` and writable `index`.
-    unsafe {
-        match get_safe(&*list, n, dir, &mut *index) {
-            Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
-            Err(()) => {
+/// Resolves an entry in `list` relative to `dir`/`n` and writes the 1-based index into `index`.
+pub(crate) fn reovim_qf_get_entry(list: &List, n: i32, dir: i32, index: &mut i32) -> *mut Entry {
+    match get_safe(list, n, dir, index) {
+        Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
+        Err(()) => {
+            // SAFETY: Static NUL-terminated error message on the editor main thread.
+            unsafe {
                 crate::message::emsg(c"E553: No more items".as_ptr().cast());
-                ptr::null_mut()
             }
+            ptr::null_mut()
         }
     }
 }

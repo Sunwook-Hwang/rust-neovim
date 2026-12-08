@@ -85,6 +85,7 @@ unsafe extern "C" fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8 {
 }
 /// `get_user_var_name` takes `*const c_void`; the table slot spells `*mut c_void`. Both are
 /// the same C ABI, so the address is unchanged.
+// SAFETY: Both function pointer types share the identical C ABI calling convention and layout.
 const get_user_var_name: OptionGetter = unsafe {
     core::mem::transmute::<unsafe extern "C-unwind" fn(*const c_void, i32) -> *mut u8, OptionGetter>(
         crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_user_var_name,
