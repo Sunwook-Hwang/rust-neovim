@@ -2408,49 +2408,60 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
             return;
         }
         let list = data.cast::<List>();
-        let bytes = core::slice::from_raw_parts(source, len);
+        let scan_for = |byte: u8, from: usize| {
+            let at = source.add(from);
+            crate::text::reovim_text_memscan(at, byte as _, len - from).offset_from(at) as usize
+        };
+        let scan = |from: usize| scan_for(b'\n', from);
         // Command output rarely holds NUL: scan once instead of once per line.
-        let has_nul = bytes.contains(&0);
-        let mut lines = bytes.split(|&b| b == b'\n');
+        let has_nul = scan_for(0, 0) < len;
+        let mut offset = 0usize;
         let last = (*list).last;
-        if !last.is_null()
-            && let Some(first_line) = lines.next()
-            && !first_line.is_empty()
-        {
-            let old = (*last).value.data.string;
-            let old_len = if old.is_null() {
-                0
-            } else {
-                garray::string_len(old)
-            };
-            let out = crate::value::expression::evaluator::retired::hosts::xrealloc(
-                old.cast(),
-                old_len + first_line.len() + 1,
-            )
-            .cast::<u8>();
-            (*last).value.data.string = out;
-            let tail = core::slice::from_raw_parts_mut(out.add(old_len), first_line.len() + 1);
-            if has_nul {
-                copy_replacing_nul_with_nl(first_line, &mut tail[..first_line.len()]);
-            } else {
-                tail[..first_line.len()].copy_from_slice(first_line);
+        if !last.is_null() {
+            let n = scan(0);
+            if n > 0 {
+                let old = (*last).value.data.string;
+                let old_len = if old.is_null() {
+                    0
+                } else {
+                    garray::string_len(old)
+                };
+                let out = crate::value::expression::evaluator::retired::hosts::xrealloc(
+                    old.cast(),
+                    old_len + n + 1,
+                )
+                .cast::<u8>();
+                (*last).value.data.string = out;
+                let tail = out.add(old_len);
+                ptr::copy_nonoverlapping(source, tail, n);
+                *tail.add(n) = 0;
+                if has_nul {
+                    crate::text::reovim_text_memsub(tail, 0, b'\n' as _, n);
+                }
             }
-            tail[first_line.len()] = 0;
+            offset = n + 1;
         }
-        for line in lines {
-            let out = if line.is_empty() {
+        while offset < len {
+            let start = offset;
+            let n = scan(start);
+            offset = start + n;
+            let out = if n == 0 {
                 ptr::null_mut()
             } else {
-                let buf = crate::value::duplicate_bytes(line);
+                let out = crate::value::duplicate_bytes(core::slice::from_raw_parts(
+                    source.add(start),
+                    n,
+                ));
                 if has_nul {
-                    copy_replacing_nul_with_nl(
-                        line,
-                        core::slice::from_raw_parts_mut(buf, line.len()),
-                    );
+                    crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
                 }
-                buf
+                out
             };
             list_append_allocated(list, out);
+            offset += 1;
+        }
+        if offset == len {
+            list_append_allocated(list, ptr::null_mut());
         }
     }
 });
