@@ -328,6 +328,8 @@ pub mod screen_grid {
 pub struct WinConfigTag;
 /// Borrowed live read-only view of a `WinConfig`.
 pub type LiveWinConfig<'a> = LiveRef<'a, WinConfigTag>;
+/// Borrowed live mutable view of a `WinConfig`.
+pub type LiveWinConfigMut<'a> = LiveRefMut<'a, WinConfigTag>;
 
 /// Typed `WinConfig` field offsets.
 pub mod win_config {
@@ -337,6 +339,7 @@ pub mod win_config {
     pub const WINDOW: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_WINDOW);
     pub const ROW: FieldOffset<WinConfigTag, f64> = FieldOffset::new(window::CONFIG_ROW);
     pub const COL: FieldOffset<WinConfigTag, f64> = FieldOffset::new(window::CONFIG_COL);
+    pub const WIDTH: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_WIDTH);
     pub const HEIGHT: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_HEIGHT);
     pub const RELATIVE: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_RELATIVE);
     pub const BUFPOS: FieldOffset<WinConfigTag, [i32; 2]> = FieldOffset::new(window::CONFIG_BUFPOS);
@@ -3417,9 +3420,14 @@ mod tests {
     #[test]
     fn win_config_window_offset_and_alignment() {
         assert_aligned(win::CONFIG_WINDOW);
+        assert_aligned(win_config::WIDTH);
         assert_eq!(
             win::CONFIG_WINDOW.offset(),
             crate::window_consts::WIN_CONFIG
+        );
+        assert_eq!(
+            win_config::WIDTH.offset(),
+            crate::window_consts::CONFIG_WIDTH
         );
     }
 }
