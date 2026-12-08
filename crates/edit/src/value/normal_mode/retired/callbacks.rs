@@ -107,6 +107,55 @@ const fn langmap_should_adjust(
         && reg >= 0
 }
 
+/// Pure Safe Rust grapheme cluster byte length for `utfc_ptr2len` over a non-NUL byte slice.
+fn grapheme_cluster_len(bytes: &[u8], arabic: bool) -> i32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    if bytes[0] < 0x80 && bytes.get(1).copied().unwrap_or(0) < 0x80 {
+        return 1;
+    }
+    crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |c1, c2, state| {
+        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
+    }) as i32
+}
+
+/// Pure Safe Rust ordering of two cursor positions for `getvcols` bounds calculation.
+fn order_pos_pair<'a>(pos1: &'a mut Pos, pos2: &'a mut Pos) -> (&'a mut Pos, &'a mut Pos) {
+    let before = (pos1.line, pos1.col, pos1.extra) < (pos2.line, pos2.col, pos2.extra);
+    if before { (pos1, pos2) } else { (pos2, pos1) }
+}
+
+/// Pure Safe Rust left/right virtual-column range computation for `vcols`.
+const fn compute_vcols_bounds(
+    from1: i32,
+    to1: i32,
+    from2: i32,
+    to2: i32,
+    sel_exclusive: bool,
+) -> (i32, i32) {
+    let left = if from1 < from2 { from1 } else { from2 };
+    let right = if to2 > to1 {
+        if sel_exclusive && from2 > to1 {
+            from2 - 1
+        } else {
+            to2
+        }
+    } else {
+        to1
+    };
+    (left, right)
+}
+
+/// Pure Safe Rust pointer/length selector for `set_vim_var_string` (never passes `(&[]).as_ptr()`).
+const fn vim_var_str_args(s: Option<&[u8]>) -> (*const u8, isize) {
+    match s {
+        Some([]) => (c"".as_ptr().cast(), 0),
+        Some(bytes) => (bytes.as_ptr(), bytes.len() as isize),
+        None => (ptr::null(), 0),
+    }
+}
+
 /// Pure Safe Rust message selector for the Ctrl-C exit hint.
 const fn exit_hint_message(any_changed: bool) -> &'static CStr {
     if any_changed {
@@ -145,14 +194,12 @@ pub(in crate::value::normal_mode) fn with_option_bytes<R, const N: usize>(
     f: impl FnOnce(&[u8]) -> R,
 ) -> R {
     assert!(N >= size_of::<*const c_char>() && align_of::<*const c_char>() <= 8);
-    // SAFETY: `slot` stores a NUL-terminated option `*const c_char` (or null before init).
-    let bytes = unsafe {
-        let p = *slot.get().cast_const().cast::<*const c_char>();
-        if p.is_null() {
-            &[]
-        } else {
-            CStr::from_ptr(p).to_bytes()
-        }
+    let p = read_global::<*const c_char, N>(slot);
+    let bytes = if p.is_null() {
+        &[]
+    } else {
+        // SAFETY: Non-null `p` from option slot `slot` points to a valid NUL-terminated C string.
+        unsafe { CStr::from_ptr(p).to_bytes() }
     };
     f(bytes)
 }
@@ -173,29 +220,23 @@ fn emsg_cstr(msg: &CStr) {
 
 /// `curwin` and `curbuf` (globals.h), read at every use like the C globals.
 fn curwin() -> *mut c_void {
-    read_global::<*mut c_void, _>(&globals::curwin)
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 fn curbuf() -> *mut c_void {
-    read_global::<*mut c_void, _>(&globals::curbuf)
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
 }
 
 pub(in crate::value::normal_mode) fn with_curwin_mut<R>(
     f: impl FnOnce(&mut reovim_state::typed_refs::LiveWindowMut<'_>) -> R,
 ) -> R {
-    let raw = curwin();
-    // SAFETY: Single-threaded editor runtime; `curwin` points to a live mutable `win_T`.
-    let mut live =
-        unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(raw).as_live_mut() };
+    let mut live = crate::value::window::host::curwin_live_mut().expect("curwin is live");
     f(&mut live)
 }
 
 pub(in crate::value::normal_mode) fn with_curbuf_mut<R>(
     f: impl FnOnce(&mut reovim_state::typed_refs::LiveBufferMut<'_>) -> R,
 ) -> R {
-    let raw = curbuf();
-    // SAFETY: Single-threaded editor runtime; `curbuf` points to a live mutable `buf_T`.
-    let mut live =
-        unsafe { reovim_state::typed_refs::BufferRef::from_raw_unchecked(raw).as_live_mut() };
+    let mut live = crate::value::window::host::curbuf_live_mut().expect("curbuf is live");
     f(&mut live)
 }
 
@@ -370,8 +411,27 @@ fn curwin_ve_flags() -> u32 {
 }
 
 fn curbuf_is_prompt() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is a live buffer pointer.
-    unsafe { bt_prompt(curbuf()) }
+    with_curbuf_mut(|b| {
+        crate::storage::buffer::buffer_type_live(
+            b.as_ref(),
+            crate::storage::buffer::BufferTypeKind::Prompt,
+        )
+    })
+}
+
+fn scroll_pages(dir: i32, count: i32, half: bool) {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
+    unsafe {
+        pagescroll(dir, count, half);
+    }
+}
+
+fn redraw_curwin(kind: i32) {
+    let win = curwin();
+    // SAFETY: Single-threaded editor runtime; `curwin` is a live window pointer.
+    unsafe {
+        redraw_later(win, kind);
+    }
 }
 
 pub(in crate::value::normal_mode) use crate::keycodes::retired::entry_simplify_key as simplify;
@@ -383,10 +443,7 @@ pub(in crate::value::normal_mode) fn prompt_not_editable() -> bool {
     curbuf_is_prompt() && !crate::input::edit::reovim_prompt_curpos_editable()
 }
 pub(in crate::value::normal_mode) fn page_scroll(dir: i32, count: i32) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe {
-        pagescroll(dir, count, false);
-    }
+    scroll_pages(dir, count, false);
 }
 pub(in crate::value::normal_mode) fn exec_recorded() -> bool {
     do_execreg(read_global::<i32, _>(&globals::reg_recorded), 0, 0, 0) != 0
@@ -397,26 +454,23 @@ pub(in crate::value::normal_mode) fn show_mode() -> i32 {
 }
 pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
     // SAFETY: Single-threaded editor runtime; `curbuf` and message state are initialized.
-    unsafe {
-        crate::value::window::reovim_fileinfo(fullname, 0, true);
-    }
+    unsafe { crate::value::window::reovim_fileinfo(fullname, 0, true) }
 }
 pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     let cur_syn = with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::SYNTAX));
-    let first = read_global::<*mut c_void, _>(&globals::firstwin);
-    // SAFETY: `cur_syn` is `curwin`'s live syntax block; `first` starts a valid window list.
+    // SAFETY: `cur_syn` is `curwin`'s live syntax block.
     unsafe {
         syn_stack_free_all(cur_syn.cast());
-        // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
-        let mut wp = first;
-        while let Some(win_ref) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
-            let w = win_ref.as_live();
-            let syn = w.read(reovim_state::typed_refs::win::SYNTAX);
-            *crate::cursor::field::<bool>(syn, SYN_SLOW) = false;
-            wp = w.read(reovim_state::typed_refs::win::NEXT);
-        }
-        redraw_later(curwin(), UPD_CLEAR);
     }
+    // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
+    for w in crate::value::window::host::windows_live_iter() {
+        let syn = w.read(reovim_state::typed_refs::win::SYNTAX);
+        // SAFETY: `syn` is the window's live `synblock_T` with `b_syn_slow` at `SYN_SLOW`.
+        unsafe {
+            *crate::cursor::field::<bool>(syn, SYN_SLOW) = false;
+        }
+    }
+    redraw_curwin(UPD_CLEAR);
 }
 pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -429,12 +483,10 @@ pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
     unsafe { do_tag(c"".as_ptr().cast_mut().cast(), DT_POP, count, 0, true) }
 }
 pub(crate) fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { cursor_up(n, upd_topline) != 0 }
+    crate::input::edit::motion::reovim_cursor_up(n, upd_topline) != 0
 }
 pub(in crate::value::normal_mode) fn beginline_white_fix() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { beginline(BL_WHITE_FIX) }
+    crate::input::edit::motion::reovim_beginline(BL_WHITE_FIX);
 }
 pub(in crate::value::normal_mode) fn set_mark(c: i32) -> bool {
     setmark(c) != 0
@@ -460,8 +512,12 @@ pub(in crate::value::normal_mode) fn key_typed() -> bool {
     read_global::<bool, _>(&globals::KeyTyped)
 }
 pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { bt_quickfix(curbuf()) }
+    with_curbuf_mut(|b| {
+        crate::storage::buffer::buffer_type_live(
+            b.as_ref(),
+            crate::storage::buffer::BufferTypeKind::Quickfix,
+        )
+    })
 }
 pub(in crate::value::normal_mode) fn view_result() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -472,8 +528,7 @@ pub(in crate::value::normal_mode) fn buf_prompt() -> bool {
 }
 pub(in crate::value::normal_mode) use crate::input::edit::retired::entry_prompt_curpos_editable as curpos_editable;
 pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { cursor_down(n, upd_topline) != 0 }
+    crate::input::edit::motion::reovim_cursor_down(n, upd_topline) != 0
 }
 pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -488,19 +543,19 @@ pub(in crate::value::normal_mode) fn search(
     wrapped: Option<&mut i32>,
 ) -> i32 {
     let mut sia = SearchitArgBuf::zeroed();
-    // SAFETY: `oap`, `pat`, and `wrapped` are valid Rust refs; `sia` matches `searchit_arg_T` layout.
+    let oap_ptr = oap.map_or(ptr::null_mut(), |o| ptr::from_mut(o).cast());
+    let pat_ptr = if pat.is_empty() {
+        ptr::null_mut()
+    } else {
+        pat.as_ptr().cast_mut()
+    };
+    // SAFETY: `oap_ptr`, `pat_ptr`, and `wrapped` are valid; `sia` matches `searchit_arg_T` layout.
     let i = unsafe {
         do_search(
-            oap.map_or(ptr::null_mut(), |o| {
-                (o as *mut crate::input::buffer::OperatorArguments).cast()
-            }),
+            oap_ptr,
             dir,
             dir,
-            if pat.is_empty() {
-                ptr::null_mut()
-            } else {
-                pat.as_ptr().cast_mut()
-            },
+            pat_ptr,
             pat.len(),
             count,
             opt | SEARCH_OPT_ECHO_MSG,
@@ -523,15 +578,11 @@ pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
         )
     });
     if hl_lc != hl_l {
-        // SAFETY: Single-threaded editor runtime; `curwin` is a live window pointer.
-        unsafe {
-            redraw_later(curwin(), UPD_SOME_VALID);
-        }
+        redraw_curwin(UPD_SOME_VALID);
     }
 }
 pub(in crate::value::normal_mode) fn check_cursor_cb() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { check_cursor(curwin()) }
+    with_curwin_mut(|w| crate::cursor::check_cursor(w.raw()));
 }
 pub(in crate::value::normal_mode) fn search_char(
     cap: &mut crate::cursor::mouse::control::Command,
@@ -625,10 +676,7 @@ pub(in crate::value::normal_mode) fn is_change(op: i32) -> bool {
     op_is_change(op) != 0
 }
 pub(in crate::value::normal_mode) fn set_op_string(s: Option<&[u8]>) {
-    let (ptr, len) = match s {
-        Some(bytes) => (bytes.as_ptr().cast(), bytes.len() as isize),
-        None => (ptr::null(), 0),
-    };
+    let (ptr, len) = vim_var_str_args(s);
     // SAFETY: Single-threaded editor runtime; `ptr`/`len` is either null/0 or a valid byte slice.
     unsafe { set_vim_var_string(VV_OP, ptr, len) }
 }
@@ -657,14 +705,10 @@ pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
     unsafe { *ml_get(lnum) == 0 }
 }
 pub(in crate::value::normal_mode) fn char_len(p: &core::ffi::CStr) -> i32 {
-    // SAFETY: `p` is a valid NUL-terminated UTF-8 string.
-    unsafe { utfc_ptr2len(p.as_ptr().cast()) }
+    grapheme_cluster_len(p.to_bytes(), crate::value::mbyte::arabic_shaping())
 }
 pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe {
-        pagescroll(dir, count, true);
-    }
+    scroll_pages(dir, count, true);
 }
 pub(in crate::value::normal_mode) fn join(count: usize, insert_space: bool) {
     do_join(count, insert_space, true, true, true);
@@ -674,13 +718,7 @@ pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
         return false;
     }
     let cursor_line = cursor_pos().line;
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `PROMPT_MARK` holds an inline `Pos`.
-    let prompt_line = unsafe {
-        (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
-            .field(reovim_state::typed_refs::buf::PROMPT_MARK)
-            .cast::<Pos>())
-        .line
-    };
+    let prompt_line = with_curbuf_mut(|b| b.read(reovim_state::typed_refs::buf::PROMPT_START_LINE));
     cursor_line < prompt_line
 }
 pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {
@@ -740,8 +778,7 @@ pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
     }
 }
 pub(in crate::value::normal_mode) fn check_lnum() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { check_cursor_lnum(curwin()) }
+    with_curwin_mut(|w| crate::cursor::check_cursor_lnum(w.raw()));
 }
 pub(in crate::value::normal_mode) fn cpo_changew() -> bool {
     option_has_byte(&globals::p_cpo, CPO_CHANGEW)
@@ -758,8 +795,14 @@ pub(in crate::value::normal_mode) fn vcols(
     left: &mut i32,
     right: &mut i32,
 ) {
-    // SAFETY: Single-threaded editor runtime; `curwin` and position/output refs are valid.
-    unsafe { getvcols(curwin(), pos1, pos2, left, right) }
+    let (first, second) = order_pos_pair(pos1, pos2);
+    let (mut from1, mut from2, mut to1, mut to2) = (0, 0, 0, 0);
+    with_curwin_mut(|w| {
+        crate::cursor::plines::vvcol(w.raw(), first, Some(&mut from1), None, Some(&mut to1));
+        crate::cursor::plines::vvcol(w.raw(), second, Some(&mut from2), None, Some(&mut to2));
+    });
+    let sel_exclusive = with_option_bytes(&globals::p_sel, |b| b.first() == Some(&b'e'));
+    (*left, *right) = compute_vcols_bounds(from1, to1, from2, to2, sel_exclusive);
 }
 pub(in crate::value::normal_mode) fn save_cursor() -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -787,8 +830,7 @@ pub(in crate::value::normal_mode) fn ex_normal_typebuf_empty() -> bool {
         && reovim_base::editor_globals::typebuf_was_empty() != 0
 }
 pub(in crate::value::normal_mode) fn check_col() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { check_cursor_col(curwin()) }
+    with_curwin_mut(|w| crate::cursor::check_cursor_col(w.raw()));
 }
 pub(in crate::value::normal_mode) fn beep_esc() {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -803,11 +845,10 @@ pub(in crate::value::normal_mode) fn ve_block() -> bool {
     (curwin_ve_flags() & VE_FLAG_BLOCK) != 0
 }
 pub(in crate::value::normal_mode) fn coladvance_virtcol() {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live window pointer.
-    unsafe {
-        validate_virtcol(curwin());
-    }
-    let virtcol = with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN));
+    let virtcol = with_curwin_mut(|w| {
+        crate::cursor::viewport::validate_vcol(w.raw());
+        w.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
+    });
     col_advance(virtcol);
 }
 pub(in crate::value::normal_mode) fn visual_start_redraw() {
@@ -863,16 +904,14 @@ pub(in crate::value::normal_mode) fn adjust_pos(pos: &mut Pos) {
     unsafe { crate::value::marks::retired::entry_mark_mb_adjustpos(curbuf(), pos) }
 }
 pub(in crate::value::normal_mode) fn virtual_is_active() -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { crate::foundations::state_retired::entry_virtual_active(curwin()) }
+    with_curwin_mut(|w| crate::input::state::reovim_virtual_active(w.raw()))
 }
 pub(in crate::value::normal_mode) fn char_cells_minus_one(pos: &mut Pos) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curwin` and `pos` are valid.
-    unsafe {
-        let (mut cs, mut ce) = (0, 0);
-        getvcol(curwin(), pos, &raw mut cs, ptr::null_mut(), &raw mut ce);
-        ce - cs
-    }
+    let (mut cs, mut ce) = (0, 0);
+    with_curwin_mut(|w| {
+        crate::cursor::plines::vcol(w.raw(), pos, Some(&mut cs), None, Some(&mut ce));
+    });
+    ce - cs
 }
 pub(in crate::value::normal_mode) use crate::input::buffer::retired::AppendNumberToRedobuff as redo_number;
 pub(in crate::value::normal_mode) use crate::storage::memline::native::ml_get_len as line_len;
@@ -987,9 +1026,10 @@ pub(in crate::value::normal_mode) fn fold_erase_error() {
 #[cfg(test)]
 mod callbacks_safe_tests {
     use super::{
-        SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, adjust_langmap_ascii,
-        changelist_error_message, exit_hint_message, langmap_should_adjust,
-        normalize_select_register, option_contains_byte,
+        Pos, SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, adjust_langmap_ascii,
+        changelist_error_message, compute_vcols_bounds, exit_hint_message, grapheme_cluster_len,
+        langmap_should_adjust, normalize_select_register, option_contains_byte, order_pos_pair,
+        vim_var_str_args,
     };
 
     #[test]
@@ -1097,5 +1137,43 @@ mod callbacks_safe_tests {
             exit_hint_message(false),
             c"Type  :qa  and press <Enter> to exit Nvim"
         );
+
+        assert_eq!(grapheme_cluster_len(b"", false), 0);
+        assert_eq!(grapheme_cluster_len(b"a", false), 1);
+        assert_eq!(grapheme_cluster_len(b"ab", false), 1);
+        assert_eq!(grapheme_cluster_len("\u{00e9}x".as_bytes(), false), 2);
+        assert_eq!(grapheme_cluster_len("a\u{0301}b".as_bytes(), false), 3);
+        assert_eq!(grapheme_cluster_len("\u{0644}\u{0627}".as_bytes(), true), 4);
+        assert_eq!(
+            grapheme_cluster_len("\u{0644}\u{0627}".as_bytes(), false),
+            2
+        );
+
+        let mut p1 = Pos {
+            line: 5,
+            col: 3,
+            extra: 0,
+        };
+        let mut p2 = Pos {
+            line: 5,
+            col: 1,
+            extra: 2,
+        };
+        let (first, second) = order_pos_pair(&mut p1, &mut p2);
+        assert_eq!((first.line, first.col), (5, 1));
+        assert_eq!((second.line, second.col), (5, 3));
+        assert_eq!(compute_vcols_bounds(4, 5, 10, 11, false), (4, 11));
+        assert_eq!(compute_vcols_bounds(4, 5, 10, 11, true), (4, 9));
+        assert_eq!(compute_vcols_bounds(4, 8, 6, 7, true), (4, 8));
+
+        let (empty_ptr, empty_len) = vim_var_str_args(Some(b""));
+        assert!(!empty_ptr.is_null());
+        assert_eq!(empty_len, 0);
+        let (none_ptr, none_len) = vim_var_str_args(None);
+        assert!(none_ptr.is_null());
+        assert_eq!(none_len, 0);
+        let (op_ptr, op_len) = vim_var_str_args(Some(b"d"));
+        assert!(!op_ptr.is_null());
+        assert_eq!(op_len, 1);
     }
 }

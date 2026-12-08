@@ -10,7 +10,9 @@ use crate::input::edit::text::CharacterSizeContext;
 use crate::value::mbyte::Position;
 use crate::value::operators::XmallocLineBuf;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{BufferRef, FieldOffset, WindowRef, WindowTag, buf, win};
+use reovim_state::typed_refs::{
+    BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, win,
+};
 
 /// Pure Safe Rust builder for padding a line with spaces at EOL during virtualedit `coladvance2`.
 fn build_virtualedit_eol_pad(line: &[u8], idx: usize, pad_spaces: usize) -> XmallocLineBuf {
@@ -31,6 +33,56 @@ fn build_virtualedit_tab_expand(line: &[u8], idx: usize, tab_cells: usize) -> Xm
     out.push_repeat(b' ', tab_cells);
     out.push_slice(tail);
     out
+}
+
+/// Action planned for virtualedit line expansion during `coladvance2`.
+enum VirtualEditOutcome {
+    None,
+    Abort,
+    Replace {
+        newline: XmallocLineBuf,
+        insert_col: i32,
+        old_len: i32,
+        new_len: i32,
+        new_idx: i32,
+        new_col: i32,
+    },
+}
+
+/// Pure Safe Rust planner for virtualedit EOL padding or tab expansion in `coladvance2`.
+fn plan_virtualedit_adjustment(
+    bytes_with_nul: &[u8],
+    idx: i32,
+    col: i32,
+    wcol: i32,
+    csize: i32,
+) -> VirtualEditOutcome {
+    let idx_usize = idx.max(0) as usize;
+    let line_slice = &bytes_with_nul[..bytes_with_nul.len().saturating_sub(1)];
+    if bytes_with_nul.get(idx_usize).copied().unwrap_or(0) == 0 {
+        let correct = wcol - col;
+        VirtualEditOutcome::Replace {
+            newline: build_virtualedit_eol_pad(line_slice, idx_usize, correct.max(0) as usize),
+            insert_col: idx,
+            old_len: 0,
+            new_len: correct,
+            new_idx: idx + correct,
+            new_col: wcol,
+        }
+    } else {
+        let correct = wcol - col - csize + 1;
+        if -correct > csize {
+            return VirtualEditOutcome::Abort;
+        }
+        VirtualEditOutcome::Replace {
+            newline: build_virtualedit_tab_expand(line_slice, idx_usize, csize.max(0) as usize),
+            insert_col: idx,
+            old_len: 1,
+            new_len: csize,
+            new_idx: idx + csize - 1 + correct,
+            new_col: col + correct,
+        }
+    }
 }
 
 /// Pure Safe Rust wrap-clamped target column calculation for `coladvance2` when `finetune` is set.
@@ -71,6 +123,34 @@ fn clamp_cursor_col_bounds(col: i32, len: i32, allow_past_eol: bool) -> (i32, bo
     }
 }
 
+/// Pure Safe Rust `coladd` (`extra`) recalculation after `check_cursor_col` clamps `col`.
+fn clamp_cursor_coladd(
+    oldcol: i32,
+    oldadd: i32,
+    new_col: i32,
+    cur_extra: i32,
+    ve_flags: u32,
+    line_len: i32,
+    char_cell_span: impl FnOnce() -> i32,
+) -> i32 {
+    if oldcol == MAXCOL {
+        0
+    } else if ve_flags == 4 {
+        if oldadd > new_col {
+            let extra = oldadd - new_col;
+            if new_col + 1 < line_len {
+                extra.min(char_cell_span())
+            } else {
+                extra
+            }
+        } else {
+            0
+        }
+    } else {
+        cur_extra
+    }
+}
+
 /// Pure Safe Rust visual-start bounds clamp for `check_visual_pos`.
 fn clamp_visual_pos(pos: &mut Position, line_count: i32, line_len: impl FnOnce(i32) -> i32) {
     if pos.line > line_count {
@@ -85,6 +165,29 @@ fn clamp_visual_pos(pos: &mut Position, line_count: i32, line_len: impl FnOnce(i
         }
     }
 }
+
+/// Pure Safe Rust UTF-8 character decode at byte column `col` of `line` (returns `0` at EOL).
+fn gchar_at_col(line: &[u8], col: i32) -> i32 {
+    let Ok(col_idx) = usize::try_from(col) else {
+        return 0;
+    };
+    crate::utf8::decode_with_length_slice(line.get(col_idx..).unwrap_or(&[])).1
+}
+
+/// Pure Safe Rust decode of the character immediately before byte column `col` in a NUL-terminated line slice.
+fn char_before_col_in_cstr(line_cstr: &[u8], col: i32) -> i32 {
+    let Ok(col_idx) = usize::try_from(col) else {
+        return -1;
+    };
+    if col_idx == 0 || col_idx >= line_cstr.len() {
+        return -1;
+    }
+    let prev_idx = col_idx - 1;
+    let off = crate::value::mbyte::utf_head_off_slice(line_cstr, prev_idx);
+    let start = prev_idx - off;
+    crate::utf8::decode_with_length_slice(&line_cstr[start..]).1
+}
+
 #[repr(C)]
 pub struct CharSize {
     pub width: i32,
@@ -94,21 +197,37 @@ pub struct CharSize {
 pub const BUF_LINES: usize = 8;
 /// `offsetof(win_T, w_set_curswant)`
 pub(crate) const WIN_SET_CURSWANT: usize = 152;
+
 #[inline]
 pub(crate) fn curwin() -> WindowRef {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live `win_T *` global slot.
-    unsafe {
-        let p: *mut c_void = *crate::startup::globals_retired::curwin.get().cast();
-        WindowRef::from_raw_unchecked(p)
-    }
+    crate::value::window::host::curwin_live()
+        .expect("live curwin")
+        .raw()
 }
 #[inline]
 pub(crate) fn curbuf() -> BufferRef {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is a live `buf_T *` global slot.
-    unsafe {
-        let p: *mut c_void = *crate::startup::globals_retired::curbuf.get().cast();
-        BufferRef::from_raw_unchecked(p)
-    }
+    crate::value::window::host::curbuf_live()
+        .expect("live curbuf")
+        .raw()
+}
+#[inline]
+fn live_win<'a>(w: WindowRef) -> LiveWindow<'a> {
+    // SAFETY: `WindowRef` carries a live `win_T` pointer on the main editor thread.
+    unsafe { w.as_live() }
+}
+#[inline]
+fn live_win_mut<'a>(w: WindowRef) -> LiveWindowMut<'a> {
+    // SAFETY: `WindowRef` carries a live writable `win_T` pointer on the main editor thread.
+    unsafe { w.as_live_mut() }
+}
+#[inline]
+fn live_buf<'a>(b: BufferRef) -> LiveBuffer<'a> {
+    // SAFETY: `BufferRef` carries a live `buf_T` pointer on the main editor thread.
+    unsafe { b.as_live() }
+}
+#[inline]
+fn win_buffer(w: WindowRef) -> BufferRef {
+    live_win(w).buffer().expect("live w_buffer").raw()
 }
 #[inline]
 pub(crate) fn buf_line_len(b: BufferRef, line: i32) -> i32 {
@@ -117,9 +236,174 @@ pub(crate) fn buf_line_len(b: BufferRef, line: i32) -> i32 {
 }
 #[inline]
 pub(crate) fn buf_line_count(b: BufferRef) -> i32 {
-    // SAFETY: `BufferRef` carries a live `buf_T` pointer.
-    unsafe { b.read(buf::LINES) }
+    live_buf(b).line_count()
 }
+
+#[inline]
+fn with_buf_line_cstr_raw<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8], *mut u8) -> R) -> R {
+    // SAFETY: `BufferRef` carries a live `buf_T` pointer; the line slice does not outlive `f`.
+    let (ptr, len) = unsafe { crate::storage::memline::ml_get_with_length(b.as_ptr(), line) };
+    if ptr.is_null() {
+        let mut empty = [0u8; 1];
+        let empty_ptr = empty.as_mut_ptr();
+        return f(&empty, empty_ptr);
+    }
+    // SAFETY: `ml_get_with_length` returns a NUL-terminated line of `len` bytes (`len + 1` readable).
+    let bytes_with_nul = unsafe { core::slice::from_raw_parts(ptr, len.max(0) as usize + 1) };
+    f(bytes_with_nul, ptr)
+}
+
+#[inline]
+fn with_buf_line<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    with_buf_line_cstr_raw(b, line, |cstr, _| f(&cstr[..cstr.len().saturating_sub(1)]))
+}
+
+#[inline]
+fn with_buf_line_cstr<R>(b: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    with_buf_line_cstr_raw(b, line, |cstr, _| f(cstr))
+}
+
+#[inline]
+fn with_buf_line_cstr_mut(b: BufferRef, line: i32, f: impl FnOnce(&mut [u8])) {
+    // SAFETY: `BufferRef` carries a live `buf_T` pointer; `reovim_ml_get_mut` caches `line` as writable.
+    let ptr = unsafe { crate::storage::memline::reovim_ml_get_mut(b.as_ptr(), line) };
+    if ptr.is_null() {
+        return;
+    }
+    let len = buf_line_len(b, line);
+    // SAFETY: `reovim_ml_get_mut` and `buf_line_len` yield `len + 1` writable bytes for `line`.
+    let bytes_with_nul = unsafe { core::slice::from_raw_parts_mut(ptr, len.max(0) as usize + 1) };
+    f(bytes_with_nul);
+}
+
+#[inline]
+fn buf_line_byte_at(b: BufferRef, line: i32, col: i32) -> Option<u8> {
+    let col_idx = usize::try_from(col).ok()?;
+    with_buf_line(b, line, |bytes| bytes.get(col_idx).copied())
+}
+
+#[inline]
+fn buf_line_ptr(b: BufferRef, line: i32) -> *mut u8 {
+    // SAFETY: `BufferRef` carries a live `buf_T` pointer.
+    unsafe { crate::storage::memline::reovim_ml_get_buf(b.as_ptr(), line) }
+}
+
+/// Safe grapheme-cluster cursor over a borrowed NUL-terminated memline buffer.
+struct LineWalker<'a> {
+    bytes_with_nul: &'a [u8],
+    base: *mut u8,
+    ci: crate::render::StrCharInfo,
+}
+
+impl LineWalker<'_> {
+    #[inline]
+    fn as_mut_ptr(&self) -> *mut u8 {
+        self.base
+    }
+
+    #[inline]
+    fn bytes_with_nul(&self) -> &[u8] {
+        self.bytes_with_nul
+    }
+
+    #[inline]
+    fn offset(&self) -> usize {
+        (self.ci.ptr as usize)
+            .saturating_sub(self.base as usize)
+            .min(self.bytes_with_nul.len().saturating_sub(1))
+    }
+
+    #[inline]
+    fn is_nul(&self) -> bool {
+        self.bytes_with_nul[self.offset()] == 0
+    }
+
+    #[inline]
+    fn char_size(&self, ctx: &mut CharacterSizeContext, fast: bool, col: i32) -> CharSize {
+        plines::size_decoded(ctx, fast, self.ci, col)
+    }
+
+    #[inline]
+    fn advance(&mut self) {
+        self.ci = plines::next(self.ci);
+    }
+}
+
+#[inline]
+fn with_line_walker<R>(b: BufferRef, line: i32, f: impl FnOnce(LineWalker<'_>) -> R) -> R {
+    with_buf_line_cstr_raw(b, line, |bytes_with_nul, base| {
+        // SAFETY: `base` points to the NUL-terminated line slice `bytes_with_nul`.
+        let ci = unsafe { crate::render::char_info(base) };
+        f(LineWalker {
+            bytes_with_nul,
+            base,
+            ci,
+        })
+    })
+}
+
+#[inline]
+fn replace_curbuf_line(line: i32, newline: XmallocLineBuf) {
+    // SAFETY: Transfers ownership of `xmalloc`-allocated NUL-terminated `newline` to `ml_replace`.
+    unsafe {
+        crate::storage::memline::native::ml_replace(line, newline.into_xmalloc_cstr(), false);
+    }
+}
+
+#[inline]
+fn notify_inserted_bytes(line: i32, col: i32, old_len: i32, new_len: i32) {
+    // SAFETY: Current buffer change tracking is live on the main editor thread.
+    unsafe {
+        crate::storage::change::retired::inserted_bytes(line, col, old_len, new_len);
+    }
+}
+
+#[inline]
+fn mark_mb_adjustpos(b: BufferRef, pos: &mut Position) {
+    // SAFETY: `BufferRef` carries a live `buf_T` pointer and `pos` is a valid `&mut Position`.
+    unsafe {
+        crate::value::marks::retired::entry_mark_mb_adjustpos(b.as_ptr(), pos);
+    }
+}
+
+#[inline]
+fn win_ve_flags(w: WindowRef) -> u32 {
+    // SAFETY: `WindowRef` carries a live `win_T` pointer.
+    unsafe { crate::cursor::retired::get_ve_flags(w.as_ptr()) }
+}
+
+#[inline]
+fn win_linetabsize(w: WindowRef, line: i32) -> i32 {
+    // SAFETY: `WindowRef` carries a live `win_T` pointer.
+    unsafe { plines::reovim_linetabsize(w.as_ptr(), line) }
+}
+
+#[inline]
+fn win_linetabsize_eol(w: WindowRef, line: i32) -> i32 {
+    // SAFETY: `WindowRef` carries a live `win_T` pointer.
+    unsafe { plines::reovim_linetabsize_eol(w.as_ptr(), line) }
+}
+
+#[inline]
+fn set_valid_virtcol(w: WindowRef, wcol: i32) {
+    // SAFETY: `WindowRef` carries a live `win_T` pointer.
+    unsafe { viewport::reovim_set_valid_virtcol(w.as_ptr(), wcol) }
+}
+
+#[inline]
+fn win_sidescrolloff_value(w: WindowRef) -> i64 {
+    // SAFETY: `WindowRef` carries a live `win_T` pointer.
+    unsafe { self::retired::get_sidescrolloff_value(w.as_ptr()) }
+}
+
+#[inline]
+fn has_folding(w: WindowRef, line: i32, first: Option<&mut i32>, last: Option<&mut i32>) -> bool {
+    let first_ptr = first.map_or(ptr::null_mut(), |r| r);
+    let last_ptr = last.map_or(ptr::null_mut(), |r| r);
+    // SAFETY: `WindowRef` carries a live `win_T` pointer; optional out-params are valid `&mut i32` or null.
+    unsafe { crate::fold::retired::entry_hasFolding(w.as_ptr(), line, first_ptr, last_ptr) }
+}
+
 #[inline]
 fn editor_state() -> i32 {
     // SAFETY: Single-threaded editor runtime; `State` is a live `i32` global.
@@ -171,33 +455,24 @@ pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
 #[inline]
-fn cursor(w: WindowRef) -> *mut Position {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { w.field(reovim_state::typed_refs::win::CURSOR).cast() }
-}
-#[inline]
 pub(crate) fn win_read<T: Copy>(w: WindowRef, field: FieldOffset<WindowTag, T>) -> T {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe { w.read(field) }
+    live_win(w).read(field)
 }
 #[inline]
 pub(crate) fn win_write<T>(w: WindowRef, field: FieldOffset<WindowTag, T>, value: T) {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe {
-        *w.field(field) = value;
-    }
+    live_win_mut(w).write(field, value);
 }
 #[inline]
 pub(crate) fn win_flags_get(w: WindowRef) -> i32 {
-    win_read(w, win::VALID)
+    live_win(w).valid()
 }
 #[inline]
 pub(crate) fn win_flags_or(w: WindowRef, mask: i32) {
-    win_write(w, win::VALID, win_read(w, win::VALID) | mask);
+    win_write(w, win::VALID, win_flags_get(w) | mask);
 }
 #[inline]
 pub(crate) fn win_flags_and_not(w: WindowRef, mask: i32) {
-    win_write(w, win::VALID, win_read(w, win::VALID) & !mask);
+    win_write(w, win::VALID, win_flags_get(w) & !mask);
 }
 #[inline]
 pub(crate) fn win_redraw(w: WindowRef, level: i32) {
@@ -208,13 +483,12 @@ pub(crate) fn win_redraw(w: WindowRef, level: i32) {
 }
 #[inline]
 pub(crate) fn cursor_pos(w: WindowRef) -> Position {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer with an initialized `w_cursor`.
-    unsafe { *cursor(w) }
+    live_win(w).read(win::CURSOR)
 }
 #[inline]
 pub(crate) fn with_cursor_mut<R>(w: WindowRef, f: impl FnOnce(&mut Position) -> R) -> R {
     // SAFETY: `WindowRef` carries a live `win_T` pointer with an initialized `w_cursor`.
-    let pos = unsafe { &mut *cursor(w) };
+    let pos = unsafe { &mut *live_win_mut(w).field_ptr(win::CURSOR) };
     f(pos)
 }
 fn one_more(wcol: i32, flags: u32) -> bool {
@@ -231,120 +505,89 @@ fn coladvance2(
     wcol_arg: i32,
     context: &mut CharacterSizeContext,
 ) -> i32 {
-    let w_ptr = w.as_ptr();
-    let ctx_ptr = (&raw mut *context).cast();
-    let pos_ptr = &raw mut *pos;
-    // SAFETY: `WindowRef` carries a live `win_T` pointer; `pos` and `context` are valid `&mut` refs.
-    unsafe {
-        let mut wcol = wcol_arg;
-        let mut col = 0i32;
-        let mut head = 0;
-        let more = one_more(wcol, crate::cursor::retired::get_ve_flags(w_ptr));
-        let b: *mut c_void = w.read(win::BUFFER).cast();
-        let line = crate::storage::memline::reovim_ml_get_buf(b, pos.line);
-        let linelen = crate::storage::memline::reovim_ml_get_length(b, pos.line);
-        let mut idx;
-        if wcol == MAXCOL {
-            idx = linelen - 1 + i32::from(more);
-            col = wcol;
-            if (addspaces || finetune) && !visual_active() {
-                let want = plines::reovim_linetabsize(w_ptr, pos.line) + i32::from(more);
-                *w.field(win::CURSWANT) = if want > 0 { want - 1 } else { want };
+    let mut wcol = wcol_arg;
+    let mut col = 0i32;
+    let mut head = 0;
+    let more = one_more(wcol, win_ve_flags(w));
+    let b = win_buffer(w);
+    let mut idx = 0;
+    if wcol == MAXCOL {
+        let linelen = buf_line_len(b, pos.line);
+        idx = linelen - 1 + i32::from(more);
+        col = wcol;
+        if (addspaces || finetune) && !visual_active() {
+            let want = win_linetabsize(w, pos.line) + i32::from(more);
+            win_write(w, win::CURSWANT, if want > 0 { want - 1 } else { want });
+        }
+    } else {
+        let view_width = live_win(w).view_width();
+        let width = view_width - viewport::col_off(w);
+        let mut csize = 0;
+        if finetune && win_read(w, win::WRAP) != 0 && view_width != 0 && wcol >= width && width > 0
+        {
+            csize = win_linetabsize_eol(w, pos.line);
+            if csize > 0 {
+                csize -= 1;
             }
-        } else {
-            let width = w.read(win::VIEW_WIDTH) - viewport::reovim_win_col_off(w_ptr);
-            let mut csize = 0;
-            if finetune
-                && w.read(win::WRAP) != 0
-                && w.read(win::VIEW_WIDTH) != 0
-                && wcol >= width
-                && width > 0
-            {
-                csize = plines::reovim_linetabsize_eol(w_ptr, pos.line);
-                if csize > 0 {
-                    csize -= 1;
-                }
-                wcol = clamp_wrap_wcol(wcol, width, csize, editor_state() & 0x10 != 0);
-            }
-            let typ = plines::init(
-                &mut *ctx_ptr,
-                WindowRef::from_raw_unchecked(w_ptr),
-                pos.line,
-                line,
-            );
-            let mut ci = crate::render::char_info(line);
-            while col <= wcol && *ci.ptr != 0 {
-                let size = plines::size_decoded(&mut *ctx_ptr, typ, ci, col);
+            wcol = clamp_wrap_wcol(wcol, width, csize, editor_state() & 0x10 != 0);
+        }
+        let virt = crate::input::state::reovim_virtual_active(w);
+        let ve_outcome = with_line_walker(b, pos.line, |mut walker| {
+            let typ = plines::init(context, w, pos.line, walker.as_mut_ptr());
+            while col <= wcol && !walker.is_nul() {
+                let size = walker.char_size(context, typ, col);
                 csize = size.width;
                 head = size.head;
                 col += size.width;
-                let next = ci.ptr.add(ci.chr.len as usize);
-                ci = if *next < 0x80 {
-                    crate::render::char_info(next)
-                } else {
-                    crate::render::reovim_utfc_next_direct(
-                        ci,
-                        crate::grapheme::utf8proc_grapheme_break_stateful,
-                        crate::value::mbyte::arabic_shaping(),
-                    )
-                };
+                walker.advance();
             }
-            idx = ci.ptr.offset_from(line) as i32;
-            if col > wcol
-                || (!crate::foundations::state_retired::entry_virtual_active(w_ptr) && !more)
-            {
+            idx = walker.offset() as i32;
+            if col > wcol || (!virt && !more) {
                 idx -= 1;
                 csize -= head;
                 col -= csize;
             }
-            if crate::foundations::state_retired::entry_virtual_active(w_ptr)
-                && addspaces
-                && wcol >= 0
-                && ((col != wcol && col != wcol + 1) || csize > 1)
-            {
-                let line_slice = core::slice::from_raw_parts(line, linelen.max(0) as usize);
-                if *line.add(idx as usize) == 0 {
-                    let correct = wcol - col;
-                    let newline =
-                        build_virtualedit_eol_pad(line_slice, idx as usize, correct as usize)
-                            .into_xmalloc_cstr();
-                    crate::storage::memline::native::ml_replace(pos.line, newline, false);
-                    crate::storage::change::retired::inserted_bytes(pos.line, idx, 0, correct);
-                    idx += correct;
-                    col = wcol;
-                } else {
-                    let correct = wcol - col - csize + 1;
-                    if -correct > csize {
-                        return 0;
-                    }
-                    let newline =
-                        build_virtualedit_tab_expand(line_slice, idx as usize, csize as usize)
-                            .into_xmalloc_cstr();
-                    crate::storage::memline::native::ml_replace(pos.line, newline, false);
-                    crate::storage::change::retired::inserted_bytes(pos.line, idx, 1, csize);
-                    idx += csize - 1 + correct;
-                    col += correct;
-                }
-            }
-        }
-        pos.col = idx.max(0);
-        pos.extra = 0;
-        if finetune {
-            if wcol == MAXCOL {
-                if !more {
-                    let (mut s, mut e) = (0, 0);
-                    plines::vcol(w, pos, Some(&mut s), None, Some(&mut e));
-                    pos.extra = e - s;
-                }
+            if virt && addspaces && wcol >= 0 && ((col != wcol && col != wcol + 1) || csize > 1) {
+                plan_virtualedit_adjustment(walker.bytes_with_nul(), idx, col, wcol, csize)
             } else {
-                let view_width = w.read(win::VIEW_WIDTH);
-                pos.extra = compute_virtualedit_extra(wcol, col, view_width);
-                col += wcol - col;
+                VirtualEditOutcome::None
+            }
+        });
+        match ve_outcome {
+            VirtualEditOutcome::None => {}
+            VirtualEditOutcome::Abort => return 0,
+            VirtualEditOutcome::Replace {
+                newline,
+                insert_col,
+                old_len,
+                new_len,
+                new_idx,
+                new_col,
+            } => {
+                replace_curbuf_line(pos.line, newline);
+                notify_inserted_bytes(pos.line, insert_col, old_len, new_len);
+                idx = new_idx;
+                col = new_col;
             }
         }
-        crate::value::marks::retired::entry_mark_mb_adjustpos(b, pos_ptr);
-        i32::from(wcol >= 0 && col >= wcol)
     }
+    pos.col = idx.max(0);
+    pos.extra = 0;
+    if finetune {
+        if wcol == MAXCOL {
+            if !more {
+                let (mut s, mut e) = (0, 0);
+                plines::vcol(w, pos, Some(&mut s), None, Some(&mut e));
+                pos.extra = e - s;
+            }
+        } else {
+            let view_width = live_win(w).view_width();
+            pos.extra = compute_virtualedit_extra(wcol, col, view_width);
+            col += wcol - col;
+        }
+    }
+    mark_mb_adjustpos(b, pos);
+    i32::from(wcol >= 0 && col >= wcol)
 }
 pub fn reovim_coladvance_force(wcol: i32) -> i32 {
     let mut context = crate::input::empty_character_size_context();
@@ -352,59 +595,44 @@ pub fn reovim_coladvance_force(wcol: i32) -> i32 {
     let rc = with_cursor_mut(w, |pos| {
         coladvance2(w, pos, true, false, wcol, &mut context)
     });
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe {
-        if wcol == MAXCOL {
-            *w.field(win::VALID) &= !4;
-        } else {
-            viewport::reovim_set_valid_virtcol(w.as_ptr(), wcol);
-        }
+    if wcol == MAXCOL {
+        win_flags_and_not(w, 4);
+    } else {
+        set_valid_virtcol(w, wcol);
     }
     rc
 }
 pub fn reovim_coladvance(w: WindowRef, wcol: i32) -> i32 {
     let mut context = crate::input::empty_character_size_context();
-    // SAFETY: `WindowRef` carries a live `win_T` pointer; `curwin` is live.
-    unsafe {
-        let p = &mut *cursor(w);
-        let rc = coladvance2(
-            w,
-            p,
-            false,
-            crate::foundations::state_retired::entry_virtual_active(w.as_ptr()),
-            wcol,
-            &mut context,
-        );
-        if wcol == MAXCOL || rc == 0 {
-            *w.field(win::VALID) &= !4;
-        } else if *crate::storage::memline::reovim_ml_get_buf(w.read(win::BUFFER).cast(), p.line)
-            .add(p.col as usize)
-            != b'\t'
-        {
-            viewport::reovim_set_valid_virtcol(curwin().as_ptr(), wcol);
-        }
-        rc
+    let virtual_active = crate::input::state::reovim_virtual_active(w);
+    let (rc, pos_line, pos_col) = with_cursor_mut(w, |p| {
+        let rc = coladvance2(w, p, false, virtual_active, wcol, &mut context);
+        (rc, p.line, p.col)
+    });
+    if wcol == MAXCOL || rc == 0 {
+        win_flags_and_not(w, 4);
+    } else if buf_line_byte_at(win_buffer(w), pos_line, pos_col) != Some(b'\t') {
+        set_valid_virtcol(curwin(), wcol);
     }
+    rc
 }
 pub(crate) fn get_cursor_rel_lnum(w: WindowRef, line: i32) -> i32 {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe {
-        let cur = (*cursor(w)).line;
-        if line == cur || !crate::cursor::retired::any_fold(w) {
-            return line - cur;
-        }
-        let (mut from, to) = (line.min(cur), line.max(cur));
-        let mut result = 0;
-        while from < to {
-            crate::fold::retired::entry_hasFolding(w.as_ptr(), from, ptr::null_mut(), &mut from);
-            from += 1;
-            result += 1;
-        }
-        if from > to {
-            result -= 1;
-        }
-        if line < cur { -result } else { result }
+    let cur = cursor_pos(w).line;
+    if line == cur || !crate::cursor::retired::any_fold(w) {
+        return line - cur;
     }
+    let (mut from, to) = (line.min(cur), line.max(cur));
+    let mut result = 0;
+    while from < to {
+        let mut end = from;
+        has_folding(w, from, None, Some(&mut end));
+        from = end + 1;
+        result += 1;
+    }
+    if from > to {
+        result -= 1;
+    }
+    if line < cur { -result } else { result }
 }
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
@@ -413,24 +641,15 @@ pub unsafe fn reovim_get_cursor_rel_lnum(w: *mut c_void, line: i32) -> i32 {
     get_cursor_rel_lnum(unsafe { WindowRef::from_raw_unchecked(w) }, line)
 }
 pub(crate) fn check_cursor_lnum(w: WindowRef) {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer whose `w_buffer` is valid.
-    unsafe {
-        let p = &mut *cursor(w);
-        let count = BufferRef::from_raw_unchecked(w.read(win::BUFFER).cast()).read(buf::LINES);
-        if p.line > count
-            && !crate::fold::retired::entry_hasFolding(
-                w.as_ptr(),
-                count,
-                &raw mut p.line,
-                ptr::null_mut(),
-            )
-        {
+    let count = buf_line_count(win_buffer(w));
+    with_cursor_mut(w, |p| {
+        if p.line > count && !has_folding(w, count, Some(&mut p.line), None) {
             p.line = count;
         }
         if p.line <= 0 {
             p.line = 1;
         }
-    }
+    });
 }
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
@@ -439,37 +658,24 @@ pub unsafe fn reovim_check_cursor_lnum(w: *mut c_void) {
     check_cursor_lnum(unsafe { WindowRef::from_raw_unchecked(w) });
 }
 pub(crate) fn check_cursor_col(w: WindowRef) {
-    let w_ptr = w.as_ptr();
-    // SAFETY: `WindowRef` carries a live `win_T` pointer whose `w_buffer` is valid.
-    unsafe {
-        let p = &mut *cursor(w);
+    let flags = win_ve_flags(w);
+    let b = win_buffer(w);
+    let allow_past_eol = one_more(0, flags) || crate::input::state::reovim_virtual_active(w);
+    with_cursor_mut(w, |p| {
         let oldcol = p.col;
         let oldadd = p.col.wrapping_add(p.extra);
-        let flags = crate::cursor::retired::get_ve_flags(w_ptr);
-        let b: *mut c_void = w.read(win::BUFFER).cast();
-        let len = crate::storage::memline::reovim_ml_get_length(b, p.line);
-        let allow_past_eol =
-            one_more(0, flags) || crate::foundations::state_retired::entry_virtual_active(w_ptr);
+        let len = buf_line_len(b, p.line);
         let (clamped_col, needs_mb_adjust) = clamp_cursor_col_bounds(p.col, len, allow_past_eol);
         p.col = clamped_col;
         if needs_mb_adjust {
-            crate::value::marks::retired::entry_mark_mb_adjustpos(b, &raw mut *p);
+            mark_mb_adjustpos(b, p);
         }
-        if oldcol == MAXCOL {
-            p.extra = 0;
-        } else if flags == 4 {
-            if oldadd > p.col {
-                p.extra = oldadd - p.col;
-                if p.col + 1 < len {
-                    let (mut s, mut e) = (0, 0);
-                    plines::vcol(w, p, Some(&mut s), None, Some(&mut e));
-                    p.extra = p.extra.min(e - s);
-                }
-            } else {
-                p.extra = 0;
-            }
-        }
-    }
+        p.extra = clamp_cursor_coladd(oldcol, oldadd, p.col, p.extra, flags, len, || {
+            let (mut s, mut e) = (0, 0);
+            plines::vcol(w, p, Some(&mut s), None, Some(&mut e));
+            e - s
+        });
+    });
 }
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
@@ -486,67 +692,65 @@ pub fn reovim_check_visual_pos() {
 }
 pub fn reovim_set_leftcol(left: i32) -> bool {
     let w = curwin();
-    let w_ptr = w.as_ptr();
-    // SAFETY: `WindowRef` carries a live `win_T` pointer.
-    unsafe {
-        if w.read(win::LEFTCOL) == left {
-            return false;
-        }
-        *w.field(win::LEFTCOL) = left;
-        viewport::reovim_changed_cline_bef_curs(w_ptr);
-        let last =
-            i64::from(left + w.read(win::VIEW_WIDTH) - viewport::reovim_win_col_off(w_ptr) - 1);
-        viewport::reovim_validate_virtcol(w_ptr);
-        let mut moved = false;
-        let siso = self::retired::get_sidescrolloff_value(w_ptr);
-        if w.read(win::VIRTUAL_COLUMN) > (last - siso) as i32 {
-            moved = true;
-            reovim_coladvance(w, (last - siso) as i32);
-        } else if i64::from(w.read(win::VIRTUAL_COLUMN)) < i64::from(w.read(win::LEFTCOL)) + siso {
-            moved = true;
-            reovim_coladvance(w, (i64::from(w.read(win::LEFTCOL)) + siso) as i32);
-        }
-        let (mut start, mut end) = (0, 0);
-        plines::vvcol(w, &mut *cursor(w), Some(&mut start), None, Some(&mut end));
-        if end > last as i32 {
-            moved = true;
-            reovim_coladvance(w, start - 1);
-        } else if start < w.read(win::LEFTCOL) {
-            moved = true;
-            if reovim_coladvance(w, end + 1) == 0 {
-                *w.field(win::LEFTCOL) = start;
-                viewport::reovim_changed_cline_bef_curs(w_ptr);
-            }
-        }
-        if moved {
-            *w.field(win::SET_CURSWANT) = 1;
-        }
-        crate::cursor::retired::redraw(w);
-        moved
+    if live_win(w).leftcol() == left {
+        return false;
     }
+    win_write(w, win::LEFTCOL, left);
+    win_flags_and_not(w, 1 | 2 | 4 | 16 | 8 | 128);
+    let last = i64::from(left + live_win(w).view_width() - viewport::col_off(w) - 1);
+    viewport::validate_vcol(w);
+    let mut moved = false;
+    let siso = win_sidescrolloff_value(w);
+    let virtcol = win_read(w, win::VIRTUAL_COLUMN);
+    let leftcol = live_win(w).leftcol();
+    if virtcol > (last - siso) as i32 {
+        moved = true;
+        reovim_coladvance(w, (last - siso) as i32);
+    } else if i64::from(virtcol) < i64::from(leftcol) + siso {
+        moved = true;
+        reovim_coladvance(w, (i64::from(leftcol) + siso) as i32);
+    }
+    let (mut start, mut end) = (0, 0);
+    with_cursor_mut(w, |pos| {
+        plines::vvcol(w, pos, Some(&mut start), None, Some(&mut end));
+    });
+    if end > last as i32 {
+        moved = true;
+        reovim_coladvance(w, start - 1);
+    } else if start < live_win(w).leftcol() {
+        moved = true;
+        if reovim_coladvance(w, end + 1) == 0 {
+            win_write(w, win::LEFTCOL, start);
+            win_flags_and_not(w, 1 | 2 | 4 | 16 | 8 | 128);
+        }
+    }
+    if moved {
+        win_write(w, win::SET_CURSWANT, 1);
+    }
+    crate::cursor::retired::redraw(w);
+    moved
 }
 pub fn reovim_char_before_cursor() -> i32 {
     let pos = cursor_pos(curwin());
-    if pos.col == 0 {
+    if pos.col <= 0 {
         return -1;
     }
-    // SAFETY: `curbuf` is live and `pos.col > 0` is within the line buffer.
-    unsafe {
-        let s = crate::storage::memline::reovim_ml_get_buf(curbuf().as_ptr(), pos.line);
-        let text = s.add(pos.col as usize);
-        let len = crate::value::mbyte::reovim_utf_head_off(s, text.sub(1)) + 1;
-        crate::utf8::reovim_utf_ptr2char(text.sub(len as usize))
-    }
+    with_buf_line_cstr(curbuf(), pos.line, |line_cstr| {
+        char_before_col_in_cstr(line_cstr, pos.col)
+    })
 }
 pub fn reovim_get_cursor_line_ptr() -> *mut u8 {
     let line = cursor_pos(curwin()).line;
-    // SAFETY: `curbuf` is live and `line` is the current cursor line.
-    unsafe { crate::storage::memline::reovim_ml_get_buf(curbuf().as_ptr(), line) }
+    buf_line_ptr(curbuf(), line)
 }
 pub fn reovim_get_cursor_pos_ptr() -> *mut u8 {
-    let col = cursor_pos(curwin()).col as usize;
-    // SAFETY: `reovim_get_cursor_line_ptr` returns a valid line pointer and `col` is in bounds.
-    unsafe { reovim_get_cursor_line_ptr().add(col) }
+    let pos = cursor_pos(curwin());
+    let line = buf_line_ptr(curbuf(), pos.line);
+    if line.is_null() {
+        ptr::null_mut()
+    } else {
+        line.wrapping_add(pos.col.max(0) as usize)
+    }
 }
 pub fn reovim_get_cursor_line_len() -> i32 {
     buf_line_len(curbuf(), cursor_pos(curwin()).line)
@@ -555,26 +759,31 @@ pub fn reovim_get_cursor_pos_len() -> i32 {
     reovim_get_cursor_line_len() - cursor_pos(curwin()).col
 }
 pub fn reovim_gchar_cursor() -> i32 {
-    // SAFETY: `reovim_get_cursor_pos_ptr` returns a valid NUL-terminated UTF-8 pointer into `curbuf`.
-    unsafe { crate::utf8::reovim_utf_ptr2char(reovim_get_cursor_pos_ptr()) }
+    let pos = cursor_pos(curwin());
+    with_buf_line(curbuf(), pos.line, |line| gchar_at_col(line, pos.col))
 }
 pub fn reovim_pchar_cursor(character: u8) {
     let pos = cursor_pos(curwin());
-    // SAFETY: `curbuf` is live and `pos.col` is in bounds for `pos.line`.
-    unsafe {
-        let text = crate::storage::memline::reovim_ml_get_mut(curbuf().as_ptr(), pos.line);
-        *text.add(pos.col as usize) = character;
-    }
+    let Ok(col) = usize::try_from(pos.col) else {
+        return;
+    };
+    with_buf_line_cstr_mut(curbuf(), pos.line, |line_cstr| {
+        if let Some(slot) = line_cstr.get_mut(col) {
+            *slot = character;
+        }
+    });
 }
 pub fn reovim_inc_cursor() -> i32 {
-    let w = curwin();
-    // SAFETY: `w` is live and `cursor(w)` points to its `w_cursor`.
-    unsafe { crate::storage::memline::reovim_ml_increment(cursor(w)) }
+    with_cursor_mut(curwin(), |pos| {
+        // SAFETY: `pos` is a valid mutable `w_cursor` in `curwin` and `curbuf` is live.
+        unsafe { crate::storage::memline::reovim_ml_increment(pos) }
+    })
 }
 pub fn reovim_dec_cursor() -> i32 {
-    let w = curwin();
-    // SAFETY: `w` is live and `cursor(w)` points to its `w_cursor`.
-    unsafe { crate::storage::memline::reovim_ml_decrement(cursor(w)) }
+    with_cursor_mut(curwin(), |pos| {
+        // SAFETY: `pos` is a valid mutable `w_cursor` in `curwin` and `curbuf` is live.
+        unsafe { crate::storage::memline::reovim_ml_decrement(pos) }
+    })
 }
 pub(crate) fn check_cursor(w: WindowRef) {
     check_cursor_lnum(w);
@@ -593,10 +802,12 @@ pub fn reovim_check_pos(buffer: BufferRef, position: &mut Position) {
     }
 }
 pub fn reovim_adjust_cursor_col() {
-    with_cursor_mut(curwin(), |pos| {
+    let w = curwin();
+    let b = curbuf();
+    with_cursor_mut(w, |pos| {
         if pos.col > 0
             && (!visual_active() || selection_first_byte() == b'o')
-            && reovim_gchar_cursor() == 0
+            && with_buf_line(b, pos.line, |line| gchar_at_col(line, pos.col)) == 0
         {
             pos.col -= 1;
         }
@@ -623,10 +834,7 @@ pub fn reovim_getviscol2(column: i32, extra: i32) -> i32 {
 }
 pub fn reovim_getvpos(window: WindowRef, position: &mut Position, column: i32) -> i32 {
     let mut context = crate::input::empty_character_size_context();
-    let virtual_active = {
-        // SAFETY: `WindowRef` carries a live `win_T` pointer.
-        unsafe { crate::foundations::state_retired::entry_virtual_active(window.as_ptr()) }
-    };
+    let virtual_active = crate::input::state::reovim_virtual_active(window);
     coladvance2(
         window,
         position,
@@ -681,6 +889,50 @@ mod tests {
     }
 
     #[test]
+    fn virtualedit_adjustment_planner_handles_eol_tab_and_abort() {
+        match plan_virtualedit_adjustment(b"hi\0", 2, 2, 5, 1) {
+            VirtualEditOutcome::Replace {
+                newline,
+                insert_col,
+                old_len,
+                new_len,
+                new_idx,
+                new_col,
+            } => {
+                assert_eq!(newline.as_slice(), b"hi   ");
+                assert_eq!(
+                    (insert_col, old_len, new_len, new_idx, new_col),
+                    (2, 0, 3, 5, 5)
+                );
+            }
+            _ => panic!("expected EOL pad replacement"),
+        }
+
+        match plan_virtualedit_adjustment(b"a\tb\0", 1, 1, 3, 4) {
+            VirtualEditOutcome::Replace {
+                newline,
+                insert_col,
+                old_len,
+                new_len,
+                new_idx,
+                new_col,
+            } => {
+                assert_eq!(newline.as_slice(), b"a    b");
+                assert_eq!(
+                    (insert_col, old_len, new_len, new_idx, new_col),
+                    (1, 1, 4, 3, 0)
+                );
+            }
+            _ => panic!("expected tab expansion replacement"),
+        }
+
+        assert!(matches!(
+            plan_virtualedit_adjustment(b"a\tb\0", 1, 5, 0, 2),
+            VirtualEditOutcome::Abort
+        ));
+    }
+
+    #[test]
     fn cursor_bounds_wrap_and_visual_clamps_are_pure_safe_rust() {
         assert_eq!(clamp_wrap_wcol(25, 10, 14, false), 19);
         assert_eq!(clamp_wrap_wcol(15, 10, 14, true), 15);
@@ -697,6 +949,12 @@ mod tests {
         assert_eq!(clamp_cursor_col_bounds(-2, 5, false), (0, false));
         assert_eq!(clamp_cursor_col_bounds(2, 5, false), (2, false));
 
+        assert_eq!(clamp_cursor_coladd(MAXCOL, 10, 4, 3, 4, 10, || 1), 0);
+        assert_eq!(clamp_cursor_coladd(5, 8, 4, 0, 4, 10, || 2), 2);
+        assert_eq!(clamp_cursor_coladd(5, 8, 7, 0, 4, 8, || 0), 1);
+        assert_eq!(clamp_cursor_coladd(5, 3, 4, 0, 4, 10, || 1), 0);
+        assert_eq!(clamp_cursor_coladd(5, 8, 4, 2, 0, 10, || 1), 2);
+
         let mut pos = Position {
             line: 10,
             col: 5,
@@ -712,5 +970,18 @@ mod tests {
         };
         clamp_visual_pos(&mut pos2, 8, |_| 6);
         assert_eq!((pos2.line, pos2.col, pos2.extra), (4, 6, 0));
+    }
+
+    #[test]
+    fn gchar_and_char_before_slice_helpers_decode_boundaries() {
+        assert_eq!(gchar_at_col(b"a\xe2\x94\x80b", 0), i32::from(b'a'));
+        assert_eq!(gchar_at_col(b"a\xe2\x94\x80b", 1), 0x2500);
+        assert_eq!(gchar_at_col(b"a\xe2\x94\x80b", 5), 0);
+        assert_eq!(gchar_at_col(b"a", -1), 0);
+
+        assert_eq!(char_before_col_in_cstr(b"abc\0", 0), -1);
+        assert_eq!(char_before_col_in_cstr(b"abc\0", 1), i32::from(b'a'));
+        assert_eq!(char_before_col_in_cstr(b"abc\0", 3), i32::from(b'c'));
+        assert_eq!(char_before_col_in_cstr(b"abc\0", 4), -1);
     }
 }
