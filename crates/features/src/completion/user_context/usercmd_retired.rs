@@ -6,29 +6,31 @@
 //! entry points (Phase 7A, `tests/phase7a_completion_version_marktree_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use crate::completion::attributes::AddressName;
-pub use crate::completion::attributes::reovim_parse_compl_arg as parse_compl_arg;
+pub(crate) use crate::completion::attributes::reovim_parse_compl_arg as parse_compl_arg;
 use crate::completion::definition::reovim_ex_command;
-pub use crate::completion::execution::reovim_do_ucmd as do_ucmd;
+pub(crate) use crate::completion::execution::reovim_do_ucmd as do_ucmd;
 pub(in crate::completion) use crate::completion::listing::reovim_uc_list as reovim_usercmd_native_list;
-pub use crate::completion::metadata::reovim_commands_array as commands_array;
+pub(crate) use crate::completion::metadata::reovim_commands_array as commands_array;
 use crate::completion::modifiers::{
     CommandModifiers, reovim_add_win_cmd_modifiers, reovim_uc_mods,
 };
-pub use crate::completion::registry::reovim_uc_clear as uc_clear;
+pub(crate) use crate::completion::registry::reovim_uc_clear as uc_clear;
 use crate::completion::registry::{
     Command, reovim_ex_comclear, reovim_ex_delcommand, reovim_get_user_cmd_addr_type,
     reovim_get_user_commands,
 };
-pub use crate::completion::user::{
+pub(crate) use crate::completion::user::{
     reovim_cmdcomplete_str_to_type as cmdcomplete_str_to_type,
     reovim_cmdcomplete_type_to_str as cmdcomplete_type_to_str,
-    reovim_uc_nargs_upper_bound as uc_nargs_upper_bound,
-    reovim_uc_split_args_iter as uc_split_args_iter,
 };
 use crate::completion::user::{
     reovim_get_user_cmd_complete, reovim_get_user_cmd_flags, reovim_get_user_cmd_nargs,
 };
-pub use crate::completion::user_context::{
+pub use crate::completion::user::{
+    reovim_uc_nargs_upper_bound as uc_nargs_upper_bound,
+    reovim_uc_split_args_iter as uc_split_args_iter,
+};
+pub(crate) use crate::completion::user_context::{
     reovim_find_ucmd as find_ucmd, reovim_set_context_in_user_cmd as set_context_in_user_cmd,
     reovim_set_context_in_user_cmdarg as set_context_in_user_cmdarg,
 };
@@ -72,7 +74,7 @@ pub(in crate::completion) use lua::{
 
 pub(in crate::completion) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary as reovim_api_indirect_reovim_metadata_dictionary;
 
-pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_string(
+pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_string(
     arena: *mut c_void,
     text: ApiString,
 ) -> ApiString {
@@ -364,11 +366,9 @@ pub(in crate::completion) static addr_type_complete: Addresses = Addresses([
 // `reovim_execution_lua` -> `nlua_do_ucmd`) are replaced by that function.
 
 /// `static void reovim_attribute_error(int kind, const char *text)`
-pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_attribute_error(
-    kind: i32,
-    text: *const u8,
-) {
+pub(in crate::completion) fn reovim_usercmd_native_attribute_error(kind: i32, text: *const u8) {
     use crate::message::{FormatArg, semsg_fmt};
+    // SAFETY: Static format strings and caller-provided error text on the editor main thread.
     unsafe {
         match kind {
             0 => {
@@ -438,11 +438,9 @@ pub(in crate::completion) fn reovim_usercmd_native_registry_sourcing() -> i32 {
 }
 
 /// `static void reovim_registry_error(int kind, const char *name)`
-pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_registry_error(
-    kind: i32,
-    name: *const u8,
-) {
+pub(in crate::completion) fn reovim_usercmd_native_registry_error(kind: i32, name: *const u8) {
     use crate::message::{FormatArg, semsg_fmt};
+    // SAFETY: Static format strings and caller-provided command name on the editor main thread.
     unsafe {
         if kind == 0 {
             semsg_fmt(
@@ -464,7 +462,7 @@ pub(in crate::completion) unsafe extern "C" fn reovim_usercmd_native_registry_er
 }
 
 /// `set_context_in_map_cmd(xp,"map",(char *)arg,force,false,false,CMD_map)`
-pub(super) unsafe extern "C" fn reovim_usercmd_native_context_mapping(
+pub(super) fn reovim_usercmd_native_context_mapping(
     xp: *mut c_void,
     arg: *const u8,
     force: bool,
@@ -511,7 +509,7 @@ pub(in crate::completion) fn reovim_usercmd_native_definition_error(kind: i32) {
 }
 
 /// `do_cmdline(text,eap->ea_getline,eap->cookie,flags)`
-pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_execution_command(
+pub(in crate::completion) fn reovim_usercmd_native_execution_command(
     text: *mut u8,
     eap: *mut c_void,
     flags: i32,
@@ -619,29 +617,19 @@ pub unsafe extern "C-unwind" fn ex_delcommand(eap: *mut c_void) {
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn add_win_cmd_modifiers(
+pub(crate) extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
     cmod: *const c_void,
     multi_mods: *mut bool,
 ) -> usize {
-    // SAFETY: Caller passes valid output buffer, `cmdmod_T`, and `multi_mods` pointers.
-    unsafe {
-        let state = modifiers(cmod);
-        reovim_add_win_cmd_modifiers(buf, &state, multi_mods)
-    }
+    // SAFETY: Caller passes a valid `cmdmod_T` pointer.
+    let state = unsafe { modifiers(cmod) };
+    reovim_add_win_cmd_modifiers(buf, &state, multi_mods)
 }
 
 /// `size_t uc_mods(char *buf, const cmdmod_T *cmod, bool quote)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize {
-    // SAFETY: Caller passes valid output buffer and `cmdmod_T` pointers.
-    unsafe {
-        let state = modifiers(cmod);
-        reovim_uc_mods(buf, &state, quote)
-    }
+pub(crate) extern "C" fn uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize {
+    // SAFETY: Caller passes a valid `cmdmod_T` pointer.
+    let state = unsafe { modifiers(cmod) };
+    reovim_uc_mods(buf, &state, quote)
 }

@@ -4,7 +4,17 @@ use super::user::reovim_get_command_complete;
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::decoration::{ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+fn borrowed_cstr(value: &core::ffi::CStr) -> ApiString {
+    ApiString {
+        data: value.as_ptr().cast_mut().cast(),
+        size: value.to_bytes().len(),
+    }
+}
+fn borrowed_cstr_object(value: &core::ffi::CStr) -> ApiObject {
+    string(borrowed_cstr(value))
+}
 unsafe fn borrowed(value: *const u8) -> ApiString {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe {
         ApiString {
             data: value.cast_mut(),
@@ -12,17 +22,18 @@ unsafe fn borrowed(value: *const u8) -> ApiString {
         }
     }
 }
-unsafe fn put(dictionary: &mut ApiDict, key: *const u8, value: ApiObject) {
+fn put_key(dictionary: &mut ApiDict, key: ApiString, value: ApiObject) {
+    // SAFETY: Caller ensures `dictionary.items` has capacity for `dictionary.size + 1` entries.
     unsafe {
         ptr::write(
             dictionary.items.add(dictionary.size),
-            ApiPair {
-                key: borrowed(key),
-                value,
-            },
+            ApiPair { key, value },
         );
         dictionary.size += 1;
     }
+}
+fn put(dictionary: &mut ApiDict, key: &core::ffi::CStr, value: ApiObject) {
+    put_key(dictionary, borrowed_cstr(key), value);
 }
 fn nil() -> ApiObject {
     ApiObject {
@@ -37,6 +48,7 @@ fn string(value: ApiString) -> ApiObject {
     }
 }
 unsafe fn borrowed_object(value: *const u8) -> ApiObject {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe { string(borrowed(value)) }
 }
 /// A new reference to a stored `complete`/`preview` Lua function.
@@ -50,7 +62,7 @@ fn function_reference(slot: i32) -> ApiObject {
         },
     }
 }
-unsafe fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
+fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
     // Count/range calls reach here only for a nonnegative Native default.
     let mut buffer = [0u8; 20];
     let mut end = buffer.len();
@@ -63,19 +75,16 @@ unsafe fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
             break;
         }
     }
-    unsafe {
-        retired::reovim_api_indirect_reovim_metadata_string(
-            arena,
-            ApiString {
-                data: buffer.as_mut_ptr().add(end),
-                size: buffer.len() - end,
-            },
-        )
-    }
+    retired::reovim_api_indirect_reovim_metadata_string(
+        arena,
+        ApiString {
+            data: buffer[end..].as_mut_ptr(),
+            size: buffer.len() - end,
+        },
+    )
 }
-/// # Safety
-/// Buffer/command storage, arena and Lua-ref services obey commands_array's Native contract.
-pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
+pub(crate) fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
+    // SAFETY: Buffer/command storage, arena and Lua-ref services obey commands_array's Native contract.
     unsafe {
         let array: *mut crate::garray::GArray = if buffer.is_null() {
             retired::ucmds_ptr()
@@ -92,19 +101,15 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             let cmd = (*array).data.cast::<Command>().offset(index as isize);
             let mut item =
                 retired::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), 16);
+            put(&mut item, c"name", borrowed_object((*cmd).name));
             put(
                 &mut item,
-                c"name".as_ptr().cast(),
-                borrowed_object((*cmd).name),
-            );
-            put(
-                &mut item,
-                c"definition".as_ptr().cast(),
+                c"definition",
                 borrowed_object((*cmd).replacement),
             );
             put(
                 &mut item,
-                c"script_id".as_ptr().cast(),
+                c"script_id",
                 ApiObject {
                     kind: retired::OBJECT_KINDS[2],
                     data: ApiData {
@@ -120,7 +125,7 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             ] {
                 put(
                     &mut item,
-                    key.as_ptr().cast(),
+                    key,
                     ApiObject {
                         kind: retired::OBJECT_KINDS[1],
                         data: ApiData {
@@ -132,7 +137,7 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             if (*cmd).preview_reference != retired::LUA_NOREF {
                 put(
                     &mut item,
-                    c"preview".as_ptr().cast(),
+                    c"preview",
                     function_reference((*cmd).preview_reference),
                 );
             }
@@ -141,16 +146,12 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
 
                 let engine = ScriptEngine::Native;
                 let reference = script::copy_ref(engine, (*cmd).native_reference);
-                put(
-                    &mut item,
-                    c"callback".as_ptr().cast(),
-                    script_ref_object(engine, reference),
-                );
+                put(&mut item, c"callback", script_ref_object(engine, reference));
             } else if (*cmd).lua_reference != retired::LUA_NOREF {
                 let reference = retired::api_new_luaref((*cmd).lua_reference);
                 put(
                     &mut item,
-                    c"callback".as_ptr().cast(),
+                    c"callback",
                     ApiObject {
                         kind: retired::OBJECT_KINDS[5],
                         data: ApiData { lua_ref: reference },
@@ -183,7 +184,7 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                     size: usize::from(nargs != 0),
                 },
             );
-            put(&mut item, c"nargs".as_ptr().cast(), string(copied));
+            put(&mut item, c"nargs", string(copied));
             let completion = if (*cmd).completion_reference != retired::LUA_NOREF {
                 function_reference((*cmd).completion_reference)
             } else {
@@ -194,11 +195,11 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                     borrowed_object(name)
                 }
             };
-            put(&mut item, c"complete".as_ptr().cast(), completion);
+            put(&mut item, c"complete", completion);
             let completion_argument = (*cmd).completion_argument;
             put(
                 &mut item,
-                c"complete_arg".as_ptr().cast(),
+                c"complete_arg",
                 if completion_argument.is_null() {
                     nil()
                 } else {
@@ -210,19 +211,19 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
             } else if (*cmd).default >= 0 {
                 string(copy_number(arena, (*cmd).default))
             } else {
-                borrowed_object(c"0".as_ptr().cast())
+                borrowed_cstr_object(c"0")
             };
-            put(&mut item, c"count".as_ptr().cast(), count);
+            put(&mut item, c"count", count);
             let range = if flags & retired::ATTRIBUTE_MASKS[7] == 0 {
                 nil()
             } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
-                borrowed_object(c"%".as_ptr().cast())
+                borrowed_cstr_object(c"%")
             } else if (*cmd).default >= 0 {
                 string(copy_number(arena, (*cmd).default))
             } else {
-                borrowed_object(c".".as_ptr().cast())
+                borrowed_cstr_object(c".")
             };
-            put(&mut item, c"range".as_ptr().cast(), range);
+            put(&mut item, c"range", range);
             let mut address = nil();
             for j in 0..super::attributes::ADDRESS_COUNT {
                 let candidate = &retired::addr_type_complete.0[j];
@@ -233,10 +234,10 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                     break;
                 }
             }
-            put(&mut item, c"addr".as_ptr().cast(), address);
-            put(
+            put(&mut item, c"addr", address);
+            put_key(
                 &mut result,
-                (*cmd).name,
+                borrowed((*cmd).name),
                 ApiObject {
                     kind: retired::OBJECT_KINDS[4],
                     data: ApiData { dict: item },
@@ -273,7 +274,7 @@ pub struct CommandView {
 }
 
 /// # Safety
-/// Returns the number of global (`buffer.is_null()`) or buffer-local user commands.
+/// Caller passes null or a valid `buf_T*` on the main thread.
 pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
     // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
     unsafe {
@@ -289,7 +290,7 @@ pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
 }
 
 /// # Safety
-/// Iterates global (`buffer.is_null()`) or buffer-local user commands without Arena allocation.
+/// Caller passes null or a valid `buf_T*` on the main thread.
 pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandView)) {
     // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
     unsafe {

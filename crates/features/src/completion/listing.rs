@@ -47,9 +47,8 @@ fn padding(buffer: &mut [u8], length: &mut usize, target: i64) {
         }
     }
 }
-/// # Safety
-/// Prefix, ordered arrays and message storage/services obey the original uc_list contract.
-pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
+pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
+    // SAFETY: Prefix, ordered arrays and message storage/services obey the original uc_list contract.
     unsafe {
         let buffer = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let mut found = false;

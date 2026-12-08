@@ -7,7 +7,7 @@
 //! passed. `tests/cmdline_retired_cmdexpand_verify.py` checks the table and the state
 //! against the original C definitions.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
-pub use super::boundary::reovim_ExpandInit as ExpandInit;
+pub(crate) use super::boundary::reovim_ExpandInit as ExpandInit;
 use super::boundary::{
     reovim_get_mapclear_arg as get_mapclear_arg, reovim_get_messages_arg as get_messages_arg,
     reovim_get_retab_arg as get_retab_arg,
@@ -23,7 +23,7 @@ use super::{
     reovim_get_healthcheck_names as get_healthcheck_names, reovim_get_lsp_arg as get_lsp_arg,
     reovim_get_scriptnames_arg as get_scriptnames_arg,
 };
-pub use super::{
+pub(crate) use super::{
     reovim_ExpandCleanup as ExpandCleanup, reovim_ExpandGeneric as ExpandGeneric,
     reovim_ExpandOne as ExpandOne, reovim_globpath as globpath,
 };
@@ -311,26 +311,17 @@ pub fn reovim_completion_original_slot() -> *mut *mut u8 {
 
 // Exported C entry points of the retired file.
 
-/// # Safety
-/// The arguments obey the C contract of `f_getcompletion` in `cmdexpand.c`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcompletion(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_getcompletion(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_getcompletion(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcompletion(argvars, rettv, ptr::null_mut());
 }
-/// # Safety
-/// The arguments obey the C contract of `f_getcompletiontype` in `cmdexpand.c`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcompletiontype(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_getcompletiontype(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_getcompletiontype(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcompletiontype(argvars, rettv, ptr::null_mut());
 }
-/// # Safety
-/// The arguments obey the C contract of `f_cmdcomplete_info` in `cmdexpand.c`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_cmdcomplete_info(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_cmdcomplete_info(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_cmdcomplete_info(argvars, rettv, ptr::null_mut());
 }
 
 /// Retired `tests/completion_prefix_bench.c`: the production `:filetype` and `:breakadd`
@@ -451,12 +442,10 @@ mod context_tests {
                     };
                     let xp = (&raw mut state).cast();
                     let argument = input.as_ptr();
-                    let ret = unsafe {
-                        if mode == 0 {
-                            reovim_set_context_in_filetype_cmd(xp, argument)
-                        } else {
-                            reovim_set_context_in_breakadd_cmd(xp, argument, CMD_BREAKADD)
-                        }
+                    let ret = if mode == 0 {
+                        reovim_set_context_in_filetype_cmd(xp, argument)
+                    } else {
+                        reovim_set_context_in_breakadd_cmd(xp, argument, CMD_BREAKADD)
                     };
                     assert!(ret.is_null());
                     assert_eq!(

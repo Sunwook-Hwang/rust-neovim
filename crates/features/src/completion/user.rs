@@ -51,12 +51,11 @@ pub extern "C" fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
         name
     }
 }
-/// # Safety
-/// Native allocator and table are valid; custom completions have a valid function name.
-pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
+pub(crate) extern "C" fn reovim_cmdcomplete_type_to_str(
     index: i32,
     argument: *const u8,
 ) -> *mut u8 {
+    // SAFETY: Native allocator and table are valid; custom completions have a valid function name.
     unsafe {
         let name = reovim_get_command_complete(index);
         if name.is_null() || index == retired::EXPAND_USER_LUA {
@@ -76,9 +75,8 @@ pub unsafe extern "C" fn reovim_cmdcomplete_type_to_str(
         output
     }
 }
-/// # Safety
-/// Input and borrowed completion table contain readable Native NUL strings.
-pub unsafe extern "C" fn reovim_cmdcomplete_str_to_type(text: *const u8) -> i32 {
+pub(crate) extern "C" fn reovim_cmdcomplete_str_to_type(text: *const u8) -> i32 {
+    // SAFETY: Input and borrowed completion table contain readable Native NUL strings.
     unsafe {
         if has_prefix(text, b"custom,") {
             return retired::EXPAND_USER_DEFINED;

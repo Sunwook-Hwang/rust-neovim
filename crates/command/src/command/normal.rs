@@ -167,9 +167,8 @@ impl Default for DebugState {
 }
 use super::ranges::cur_window as win;
 use native::id;
-/// # Safety
-/// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
-pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
+pub(crate) extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
+    // SAFETY: `saved` is aligned storage; active editor globals are initialized on the main thread.
     unsafe {
         ptr::addr_of_mut!((*saved).scroll).write(reovim_base::editor_globals::msg_scroll());
         ptr::addr_of_mut!((*saved).restart).write(reovim_base::editor_globals::restart_edit());
@@ -186,9 +185,8 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         (*saved).typeahead.valid
     }
 }
-/// # Safety
-/// Saved storage came from the matching Native/Rust save and retains owned typeahead buffers.
-pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
+pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
+    // SAFETY: `saved` came from `reovim_save_current_state` on the editor main thread.
     unsafe {
         native::restore_typeahead(ptr::addr_of_mut!((*saved).typeahead));
         reovim_base::editor_globals::set_msg_scroll((*saved).scroll);

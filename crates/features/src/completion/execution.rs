@@ -40,7 +40,8 @@ fn next_replacement_step(input: &[u8], decode_special: bool) -> ReplacementStep 
     }
 }
 
-unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
+fn state(eap: *mut c_void, cmd: &Command) -> ExpansionState {
+    // SAFETY: Caller passes a valid `exarg_T` pointer and editor `cmdmod` is initialized.
     unsafe {
         let modifiers: *mut c_void = globals_retired::cmdmod.get().cast();
         ExpansionState {
@@ -50,7 +51,7 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
             count: load(eap, retired::EA_ARGC),
             line1: load::<i32>(eap, retired::EA_LINE1) as i64,
             line2: load::<i32>(eap, retired::EA_LINE2) as i64,
-            default: (*cmd).default,
+            default: cmd.default,
             address_count: load(eap, retired::EA_ADDR_COUNT),
             register: load(eap, retired::EA_REGNAME),
             force: load::<i32>(eap, retired::EA_FORCEIT) != 0,
@@ -65,9 +66,7 @@ unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
     }
 }
 
-/// # Safety
-/// Native parser/command storage and services follow do_ucmd's original lifetime contract.
-pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
+pub(crate) extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
     // SAFETY: Caller guarantees `eap`, command arrays, and replacement strings are valid.
     unsafe {
         let array = if load::<i32>(eap, retired::EA_CMDIDX) == retired::CMD_USER {
@@ -126,7 +125,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
                             q = q.add(prefix_len);
                         }
                         // Snapshot each token at the original call site, without caching across services.
-                        let snapshot = state(eap, cmd);
+                        let snapshot = state(eap, &*cmd);
                         let mut length = reovim_uc_check_code(
                             p.add(prefix_len),
                             code_len,

@@ -3,7 +3,7 @@
 //! now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-pub use super::boundary::{
+pub(crate) use super::boundary::{
     reovim_cmdpreview_get_bufnr as c_cmdpreview_get_bufnr,
     reovim_cmdpreview_get_ns as c_cmdpreview_get_ns,
     reovim_get_text_locked_msg as c_get_text_locked_msg,
@@ -19,7 +19,7 @@ use super::{
     reovim_command_line_check, reovim_command_line_execute, reovim_f_getcmdprompt,
     reovim_f_setcmdline, reovim_f_setcmdpos, reovim_f_wildtrigger,
 };
-pub use super::{
+pub(crate) use super::{
     reovim_allbuf_locked as c_allbuf_locked, reovim_curbuf_locked as c_curbuf_locked,
     reovim_get_user_input as c_get_user_input, reovim_getcmdline_prompt as c_getcmdline_prompt,
     reovim_getexline as c_getexline, reovim_gotocmdline as c_gotocmdline,
@@ -155,84 +155,54 @@ pub extern "C" fn c_getcmdline(firstc: i32, count: i32, indent: i32, _do_concat:
     reovim_getcmdline(firstc, count, indent)
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdcomplpat`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdcomplpat(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
-    unsafe { reovim_f_getcmdcomplpat(rettv) }
+pub extern "C" fn f_getcmdcomplpat(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdcomplpat(rettv);
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdcompltype`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdcompltype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
-    unsafe { reovim_f_getcmdcompltype(rettv) }
+pub extern "C" fn f_getcmdcompltype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdcompltype(rettv);
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdline`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdline(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
-    unsafe { reovim_f_getcmdline(rettv) }
+pub extern "C" fn f_getcmdline(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdline(rettv);
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdpos`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
-    unsafe { reovim_f_getcmdpos(rettv) }
+pub extern "C" fn f_getcmdpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdpos(rettv);
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdprompt`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdprompt(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_getcmdprompt(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_getcmdprompt(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdprompt(argvars, rettv, ptr::null_mut());
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdscreenpos`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdscreenpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
-    unsafe { reovim_f_getcmdscreenpos(rettv) }
+pub extern "C" fn f_getcmdscreenpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdscreenpos(rettv);
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_getcmdtype`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getcmdtype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Caller passes a valid return `Value` pointer from the Vimscript evaluator.
-    unsafe { reovim_f_getcmdtype(rettv) }
+pub extern "C" fn f_getcmdtype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_getcmdtype(rettv);
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_setcmdline`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_setcmdline(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_setcmdline(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_setcmdline(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_setcmdline(argvars, rettv, ptr::null_mut());
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_setcmdpos`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_setcmdpos(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_setcmdpos(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_setcmdpos(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_setcmdpos(argvars, rettv, ptr::null_mut());
 }
 
-/// # Safety
-/// Arguments follow the C contract of `f_wildtrigger`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller passes valid evaluator argument and return value pointers.
-    unsafe { reovim_f_wildtrigger(argvars, rettv, fptr.null.cast_mut()) }
+pub extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    reovim_f_wildtrigger(argvars, rettv, ptr::null_mut());
 }
 
 // Host helper accessors previously defined in `ex_getln.c` (referenced by `reovim_option_host`).

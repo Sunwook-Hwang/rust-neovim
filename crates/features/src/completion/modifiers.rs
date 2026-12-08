@@ -148,59 +148,47 @@ pub(crate) fn format_uc_modifiers(
     out
 }
 
-/// # Safety
-/// Output is NULL or a writable NUL string with sufficient capacity; state and flag are valid.
-pub unsafe extern "C" fn reovim_add_win_cmd_modifiers(
+pub(super) fn reovim_add_win_cmd_modifiers(
     output: *mut u8,
-    state: *const CommandModifiers,
+    state: &CommandModifiers,
     multiple: *mut bool,
 ) -> usize {
-    // SAFETY: Caller passes valid `state` and `multiple` pointers, and either NULL or a writable
+    let current_tab = if state.tab > 0 {
+        Some(current_tab_index())
+    } else {
+        None
+    };
+    let mut out = Vec::new();
+    // SAFETY: Caller passes valid `multiple` pointer, and either NULL or a writable
     // NUL-terminated `output` buffer with sufficient capacity.
     unsafe {
-        let state = &*state;
-        let current_tab = if state.tab > 0 {
-            Some(current_tab_index())
-        } else {
-            None
-        };
-        let mut out = Vec::new();
         format_window_modifiers(state, current_tab, &mut *multiple, &mut out);
         if !output.is_null() {
             let pos = bytes(output).len();
             ptr::copy_nonoverlapping(out.as_ptr(), output.add(pos), out.len());
             *output.add(pos + out.len()) = 0;
         }
-        out.len()
     }
+    out.len()
 }
 
-/// # Safety
-/// Output is NULL or has capacity for all modifier bytes plus the original terminator contract.
-/// State and Native masks/services are valid. Quoted output has no trailing NUL, matching C.
-pub unsafe extern "C" fn reovim_uc_mods(
-    output: *mut u8,
-    state: *const CommandModifiers,
-    quote: bool,
-) -> usize {
-    // SAFETY: Caller passes a valid `state` pointer and either NULL or a writable `output` buffer
-    // with sufficient capacity.
-    unsafe {
-        let state = &*state;
-        let current_tab = if state.tab > 0 {
-            Some(current_tab_index())
-        } else {
-            None
-        };
-        let out = format_uc_modifiers(state, current_tab, quote);
-        if !output.is_null() {
+pub(super) fn reovim_uc_mods(output: *mut u8, state: &CommandModifiers, quote: bool) -> usize {
+    let current_tab = if state.tab > 0 {
+        Some(current_tab_index())
+    } else {
+        None
+    };
+    let out = format_uc_modifiers(state, current_tab, quote);
+    if !output.is_null() {
+        // SAFETY: Caller passes a writable `output` buffer with sufficient capacity.
+        unsafe {
             ptr::copy_nonoverlapping(out.as_ptr(), output, out.len());
             if !quote {
                 *output.add(out.len()) = 0;
             }
         }
-        out.len()
     }
+    out.len()
 }
 
 #[cfg(test)]

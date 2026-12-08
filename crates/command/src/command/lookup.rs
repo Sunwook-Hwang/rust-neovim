@@ -192,9 +192,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
         p
     }
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_void) -> i32 {
+pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_void) -> i32 {
+    // SAFETY: `name` is NUL-terminated and `e` is live `exarg_T` storage on the editor thread.
     unsafe {
         let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         for i in 0..self::modifier_count() {
@@ -301,13 +300,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_after_range(e: *mut c_void) -> *mut u
         p
     }
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
+pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
     arguments: *mut Value,
     result: *mut Value,
     e: *mut c_void,
 ) {
+    // SAFETY: `arguments`, `result`, and `e` are live editor-thread pointers.
     unsafe {
         let mut name = crate::value::typval_retired::entry_tv_get_string(arguments.cast())
             .cast::<u8>()

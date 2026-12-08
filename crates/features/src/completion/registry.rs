@@ -99,12 +99,13 @@ fn current() -> *mut GArray {
         .cast()
     }
 }
-unsafe fn release_reference(reference: *mut i32) {
-    unsafe {
-        if *reference != retired::LUA_NOREF {
+fn release_reference(reference: &mut i32) {
+    if *reference != retired::LUA_NOREF {
+        // SAFETY: Editor-thread Lua reference release for a live ref.
+        unsafe {
             retired::api_free_luaref(*reference);
-            *reference = retired::LUA_NOREF;
         }
+        *reference = retired::LUA_NOREF;
     }
 }
 fn release_native_reference(reference: &mut i32) {
@@ -114,22 +115,20 @@ fn release_native_reference(reference: &mut i32) {
     }
 }
 
-/// # Safety
-/// Command owns Native strings and script references and host services obey Native unwind/reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
+pub(crate) extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
+    // SAFETY: Command owns Native strings and script references on the editor thread.
     unsafe {
         reovim_base::allocation::ops::free((*command).name.cast());
         reovim_base::allocation::ops::free((*command).replacement.cast());
         reovim_base::allocation::ops::free((*command).completion_argument.cast());
-        release_reference(ptr::addr_of_mut!((*command).completion_reference));
-        release_reference(ptr::addr_of_mut!((*command).lua_reference));
+        release_reference(&mut (*command).completion_reference);
+        release_reference(&mut (*command).lua_reference);
         release_native_reference(&mut (*command).native_reference);
-        release_reference(ptr::addr_of_mut!((*command).preview_reference));
+        release_reference(&mut (*command).preview_reference);
     }
 }
-/// # Safety
-/// Array owns initialized command entries and Native allocator storage.
-pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
+pub(crate) extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
+    // SAFETY: Array owns initialized command entries and Native allocator storage.
     unsafe {
         if !(*array).data.is_null() {
             let mut index = 0;
@@ -210,9 +209,7 @@ pub extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
         .and_then(|idx| retired::addr_type_complete.0.get(idx))
         .map_or(ptr::null_mut(), |item| item.name.cast_mut())
 }
-/// # Safety
-/// Argument is readable Native NUL storage; arrays/ownership/services follow Native command contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
+pub(crate) extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
     // SAFETY: Caller guarantees `argument` is NUL-terminated and command arrays are valid.
     unsafe {
         let parsed = parse_delcommand_arg(bytes(argument));
@@ -251,11 +248,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
         }
     }
 }
-/// # Safety
-/// Name has readable bounded bytes; replacement is terminated. Ownership of incoming completion
-/// argument and script references is transferred, including failure cleanup. Arrays/context/services are valid.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn reovim_uc_add_command(
+pub(crate) extern "C-unwind" fn reovim_uc_add_command(
     name: *const u8,
     name_length: usize,
     replacement: *const u8,
@@ -340,10 +334,10 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             (*command).replacement = ptr::null_mut();
             reovim_base::allocation::ops::free((*command).completion_argument.cast());
             (*command).completion_argument = ptr::null_mut();
-            release_reference(ptr::addr_of_mut!((*command).lua_reference));
+            release_reference(&mut (*command).lua_reference);
             release_native_reference(&mut (*command).native_reference);
-            release_reference(ptr::addr_of_mut!((*command).completion_reference));
-            release_reference(ptr::addr_of_mut!((*command).preview_reference));
+            release_reference(&mut (*command).completion_reference);
+            release_reference(&mut (*command).preview_reference);
         }
         if !comparison.is_eq() {
             crate::garray::grow(array, 1);

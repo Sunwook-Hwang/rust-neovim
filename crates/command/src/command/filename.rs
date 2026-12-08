@@ -988,9 +988,8 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
         result
     }
 }
-/// # Safety
-/// Native optset field offsets identify live option storage; callback cleanup preserves scope semantics.
-pub unsafe extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
+pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
+    // SAFETY: `args` is a live option-set argument pointer on the editor main thread.
     unsafe {
         let b = *super::slot_at::<*mut c_void>(args, native::offsets(), 8);
         let flags = *super::slot_at::<i32>(args, native::offsets(), 9);

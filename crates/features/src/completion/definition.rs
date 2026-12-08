@@ -4,9 +4,8 @@ use super::registry::reovim_uc_add_command;
 use super::user::reovim_uc_validate_name;
 use super::user_context::usercmd_retired as retired;
 use super::*;
-/// # Safety
-/// Argument, callbacks and registration storage obey the original ex_command contract.
-pub unsafe extern "C-unwind" fn reovim_ex_command(argument: *mut u8, force: bool) {
+pub(super) fn reovim_ex_command(argument: *mut u8, force: bool) {
+    // SAFETY: Argument, callbacks and registration storage obey the original ex_command contract.
     unsafe {
         let mut flags = 0;
         let mut default = -1;

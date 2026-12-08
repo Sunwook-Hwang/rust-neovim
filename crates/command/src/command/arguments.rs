@@ -411,6 +411,7 @@ pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index
 /// # Safety
 /// Command is mutable through NUL and option callbacks follow getargopt's Native contract.
 pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
+    // SAFETY: `e` is a live `exarg_T` pointer with a mutable NUL-terminated command string.
     unsafe {
         let mut p = arg(e).add(2);
         let bytes = CStr::from_ptr(p.cast()).to_bytes();

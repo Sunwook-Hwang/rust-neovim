@@ -460,6 +460,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
     info: *mut ParseInfo,
     error: *mut *const u8,
 ) -> bool {
+    // SAFETY: Caller passes valid `cmdline`, `e`, `info`, and `error` pointers on the editor thread.
     unsafe {
         let saved_return = *native::pressed_return();
         let saved_cursor = *cursor();

@@ -145,16 +145,14 @@ unsafe fn split<const WRITE: bool>(
         position
     }
 }
-/// # Safety
-/// Native terminated strings and explicit argument bounds are valid (bounds may cut a cluster).
-/// Output length pointer/host are valid and total quoted output fits the original signed-int limit.
-pub unsafe extern "C" fn reovim_uc_split_args(
+fn reovim_uc_split_args(
     argument: *const u8,
     arguments: *const *const u8,
     lengths: *const usize,
     count: usize,
-    output_length: *mut usize,
+    output_length: &mut usize,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated `argument` or bounded `arguments`/`lengths`.
     unsafe {
         if arguments.is_null() && *argument == 0 {
             let output = crate::allocation::xmalloc(3).cast::<u8>();
@@ -189,20 +187,17 @@ fn decimal(number: i64, storage: &mut [u8; 20]) -> &[u8] {
     // Native snprintf has capacity20 including NUL: preserve truncation of INT64_MIN.
     &storage[start..storage.len().min(start + 19)]
 }
-/// # Safety
-/// Code is a readable Native replacement token including '<' and '>'; output has sufficient space.
-/// State, cache and host are valid. The cache retains Native allocator ownership until the caller frees it.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_uc_check_code(
+pub(super) fn reovim_uc_check_code(
     code: *const u8,
     length: usize,
     output: *mut u8,
-    state: *const ExpansionState,
-    split_buffer: *mut *mut u8,
-    split_length: *mut usize,
+    state: &ExpansionState,
+    split_buffer: &mut *mut u8,
+    split_length: &mut usize,
 ) -> usize {
+    // SAFETY: `code` is a readable `<...>` token, `output` is null or has sufficient space.
     unsafe {
-        let state = &*state;
         let mut input = code.add(1);
         let mut count = length.wrapping_sub(2);
         let mut quote = 0;

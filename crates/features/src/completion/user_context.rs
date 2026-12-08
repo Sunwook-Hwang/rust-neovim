@@ -117,9 +117,7 @@ fn parse_user_cmd_context(input: &[u8]) -> UserCmdContextOutcome {
     }
 }
 
-/// # Safety
-/// All pointers and offsets obey the Native find_ucmd parser contract.
-pub unsafe extern "C" fn reovim_find_ucmd(
+pub(crate) extern "C" fn reovim_find_ucmd(
     eap: *mut c_void,
     p: *mut u8,
     full: *mut i32,
@@ -223,9 +221,7 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         }
     }
 }
-/// # Safety
-/// Native expansion storage is writable and argument is NUL terminated.
-pub unsafe extern "C" fn reovim_set_context_in_user_cmd(
+pub(crate) extern "C" fn reovim_set_context_in_user_cmd(
     xp: *mut c_void,
     argument: *const u8,
 ) -> *const u8 {
@@ -269,7 +265,7 @@ fn last_user_cmdarg_offset(argument: &[u8], char_len: impl Fn(&[u8]) -> usize) -
     arg
 }
 
-pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
+pub(crate) extern "C" fn reovim_set_context_in_user_cmdarg(
     cmd: *const u8,
     argument: *const u8,
     flags: u32,
@@ -277,6 +273,7 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
     xp: *mut c_void,
     force: bool,
 ) -> *const u8 {
+    // SAFETY: Caller passes valid `cmd`, `argument`, and `xp` pointers on the editor thread.
     unsafe {
         if context == usercmd_retired::EXPAND_NOTHING || flags & usercmd_retired::EX_XFILE != 0 {
             return ptr::null();

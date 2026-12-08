@@ -552,11 +552,12 @@ pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 #[inline]
-pub(super) unsafe extern "C" fn add_win_cmd_modifiers(
+pub(super) extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
     cmod: *mut c_void,
     multi_mods: *mut bool,
 ) -> usize {
+    // SAFETY: Caller passes valid output buffer, `cmdmod_T`, and `multi_mods` pointers.
     unsafe {
         crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
             buf,
@@ -2418,41 +2419,32 @@ pub unsafe extern "C-unwind" fn parse_cmdline(
     // SAFETY: Caller passes valid `cmdline`, `eap`, `cmdinfo`, and `errormsg` pointers.
     unsafe { reovim_parse_cmdline(cmdline, eap, cmdinfo.cast(), errormsg) }
 }
-pub unsafe extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {
-    // SAFETY: `ExargBuf` matches `sizeof(exarg_T)` and alignment; `name` is NUL-terminated.
-    unsafe {
-        let mut ea = ExargBuf([0; 24]);
-        reovim_cmd_exists(name, (&raw mut ea).cast())
-    }
+pub extern "C-unwind" fn cmd_exists(name: *const u8) -> i32 {
+    let mut ea = ExargBuf([0; 24]);
+    reovim_cmd_exists(name, (&raw mut ea).cast())
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn f_fullcommand(
+pub extern "C-unwind" fn f_fullcommand(
     argvars: *mut Value,
     rettv: *mut Value,
     _fptr: EvalFuncData,
 ) {
-    // SAFETY: `ExargBuf` matches `sizeof(exarg_T)` and alignment; `argvars`/`rettv` are live.
-    unsafe {
-        let mut ea = ExargBuf([0; 24]);
-        reovim_cmd_fullcommand(argvars, rettv, (&raw mut ea).cast());
-    }
+    let mut ea = ExargBuf([0; 24]);
+    reovim_cmd_fullcommand(argvars, rettv, (&raw mut ea).cast());
 }
 pub unsafe extern "C-unwind" fn getargopt(eap: *mut Exarg) -> i32 {
     // SAFETY: `eap` is a live `exarg_T` pointer.
     unsafe { reovim_cmd_getargopt(eap.cast()) }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn did_set_findfunc(args: *mut c_void) -> *const u8 {
-    // SAFETY: `args` is a live option-set argument pointer.
-    unsafe { reovim_set_findfunc(args) }
+pub extern "C-unwind" fn did_set_findfunc(args: *mut c_void) -> *const u8 {
+    reovim_set_findfunc(args)
 }
-pub unsafe extern "C-unwind" fn save_current_state(sst: *mut c_void) -> bool {
-    // SAFETY: `sst` points to a live `save_state_T`.
-    unsafe { reovim_save_current_state(sst.cast()) }
+pub extern "C-unwind" fn save_current_state(sst: *mut c_void) -> bool {
+    reovim_save_current_state(sst.cast())
 }
-pub unsafe extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
-    // SAFETY: `sst` points to a live `save_state_T`.
-    unsafe { reovim_restore_current_state(sst.cast()) }
+pub extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
+    reovim_restore_current_state(sst.cast());
 }
 
 // ---------------------------------------------------------------------------

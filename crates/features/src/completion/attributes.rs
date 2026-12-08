@@ -51,16 +51,11 @@ pub(crate) fn parse_nargs_flags(value: &[u8], masks: &[u32; 13]) -> Option<u32> 
     }
 }
 
-unsafe fn fail(error: i32, text: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid error code and NUL-terminated or null text pointer.
-    unsafe {
-        retired::reovim_usercmd_native_attribute_error(error, text);
-    }
+fn fail(error: i32, text: *const u8) -> i32 {
+    retired::reovim_usercmd_native_attribute_error(error, text);
     0
 }
-/// # Safety
-/// Value is a writable Native NUL string, outputs and Native tables/services are valid.
-pub unsafe extern "C" fn reovim_parse_addr_type_arg(
+pub(crate) extern "C" fn reovim_parse_addr_type_arg(
     value: *mut u8,
     length: i32,
     address: *mut i32,
@@ -88,9 +83,7 @@ pub unsafe extern "C" fn reovim_parse_addr_type_arg(
         fail(0, value)
     }
 }
-/// # Safety
-/// Value has readable bounded bytes and Native NUL storage; output pointers are valid.
-pub unsafe extern "C" fn reovim_parse_compl_arg(
+pub(crate) extern "C" fn reovim_parse_compl_arg(
     value: *const u8,
     length: i32,
     completion: *mut i32,
@@ -146,18 +139,16 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
         1
     }
 }
-/// # Safety
-/// Attribute is writable Native string storage including byte at length, outputs are valid.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_uc_scan_attr(
+pub(super) fn reovim_uc_scan_attr(
     attr: *mut u8,
     length: usize,
-    flags: *mut u32,
-    default: *mut i32,
-    local: *mut i32,
-    completion: *mut i32,
-    argument: *mut *mut u8,
-    address: *mut i32,
+    flags: &mut u32,
+    default: &mut i32,
+    local: &mut i32,
+    completion: &mut i32,
+    argument: &mut *mut u8,
+    address: &mut i32,
 ) -> i32 {
     // SAFETY: Caller passes writable `attr` covering `length + 1` bytes and valid output pointers.
     unsafe {
