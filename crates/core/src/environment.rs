@@ -23,125 +23,29 @@ pub use stdpaths::{
 pub(crate) use users::reovim_os_get_username;
 
 use crate::allocation::{xfree, xmemdupz};
-use crate::text::reovim_text_strlcpy;
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
 };
 
-#[cfg(unix)]
-mod native {
-    use super::*;
-
-    pub(super) unsafe fn entries() -> impl Iterator<Item = *const u8> {
-        #[cfg(target_vendor = "apple")]
-        // SAFETY: `_NSGetEnviron` returns a non-null pointer to the process `environ` vector.
-        let mut next = unsafe { *crate::ffi::libc_ext::_NSGetEnviron() };
-        #[cfg(not(target_vendor = "apple"))]
-        // SAFETY: `environ` is the process-global NULL-terminated environment vector.
-        let mut next = unsafe { crate::ffi::libc_ext::environ.cast::<*mut u8>() };
-        core::iter::from_fn(move || {
-            // SAFETY: `next` walks the NULL-terminated process `environ` array.
-            unsafe {
-                let entry = *next;
-                if entry.is_null() {
-                    None
-                } else {
-                    next = next.add(1);
-                    Some(entry.cast_const())
-                }
-            }
-        })
+fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        s.as_bytes().to_vec()
     }
-
-    pub(super) use crate::allocation::xstrdup as copy;
-
-    pub(super) unsafe fn name(entry: *const u8) -> *mut u8 {
-        // SAFETY: `entry` is a valid NUL-terminated `NAME=VALUE` string from `environ`.
-        unsafe { copy_name(entry, 0) }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().into_owned().into_bytes()
     }
 }
 
-#[cfg(windows)]
-mod native {
-    use super::*;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetEnvironmentStringsW() -> *mut u16;
-        fn FreeEnvironmentStringsW(block: *mut u16) -> i32;
-    }
-
-    use crate::ffi::libc_ext::wcslen;
-
-    pub(super) struct Entries {
-        block: *mut u16,
-        next: *const u16,
-    }
-
-    impl Drop for Entries {
-        fn drop(&mut self) {
-            if !self.block.is_null() {
-                // SAFETY: `self.block` was returned by `GetEnvironmentStringsW` and is owned by `self`.
-                unsafe { FreeEnvironmentStringsW(self.block) };
-            }
-        }
-    }
-
-    impl Iterator for Entries {
-        type Item = *const u16;
-
-        fn next(&mut self) -> Option<Self::Item> {
-            // SAFETY: `self.next` walks the double-NUL-terminated UTF-16 block from `GetEnvironmentStringsW`.
-            unsafe {
-                let entry = self.next;
-                if entry.is_null() || *entry == 0 {
-                    return None;
-                }
-                self.next = entry.add(wcslen(entry) + 1);
-                Some(entry)
-            }
-        }
-    }
-
-    pub(super) unsafe fn entries() -> Entries {
-        // SAFETY: `GetEnvironmentStringsW` returns a newly allocated environment block or null.
-        let block = unsafe { GetEnvironmentStringsW() };
-        Entries { block, next: block }
-    }
-
-    pub(super) unsafe fn copy(entry: *const u16) -> *mut u8 {
-        // SAFETY: `entry` is a valid NUL-terminated UTF-16 string from `GetEnvironmentStringsW`.
-        unsafe {
-            let mut text = ptr::null_mut();
-            let status = crate::value::mbyte::utf16_to_utf8(entry, -1, &mut text);
-            if status != 0 {
-                crate::message::semsg_bytes(format!("utf16_to_utf8 failed: {status}").as_bytes());
-                return ptr::null_mut();
-            }
-            text
-        }
-    }
-
-    pub(super) unsafe fn name(entry: *const u16) -> *mut u8 {
-        // SAFETY: `entry` is a valid NUL-terminated UTF-16 environment entry.
-        unsafe {
-            let text = copy(entry);
-            if text.is_null() {
-                return text;
-            }
-            // Drive-specific entries such as "=C:=..." have an initial '=' in the name.
-            let result = copy_name(text, usize::from(*text == b'='));
-            xfree(text.cast());
-            result
-        }
-    }
-}
-
-fn env_entry_name(entry: &[u8], skip: usize) -> Option<&[u8]> {
-    let tail = entry.get(skip..)?;
-    let eq_offset = tail.iter().position(|&b| b == b'=')?;
-    Some(&entry[..skip + eq_offset])
+fn format_env_entry(key: &[u8], val: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(key.len() + 1 + val.len());
+    out.extend_from_slice(key);
+    out.push(b'=');
+    out.extend_from_slice(val);
+    out
 }
 
 fn split_delim_entry(value: &[u8], delim: u8) -> (&[u8], Option<&[u8]>) {
@@ -152,31 +56,17 @@ fn split_delim_entry(value: &[u8], delim: u8) -> (&[u8], Option<&[u8]>) {
     }
 }
 
-unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated environment entry (`NAME=VALUE`).
-    unsafe {
-        let bytes = CStr::from_ptr(entry.cast()).to_bytes();
-        match env_entry_name(bytes, skip) {
-            Some(name) => xmemdupz(name.as_ptr().cast(), name.len()).cast(),
-            None => ptr::null_mut(),
-        }
-    }
-}
-
 pub unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
-    // SAFETY: Iterates the process environment on the main thread without mutating it.
-    unsafe { native::entries().count() }
+    std::env::vars_os().count()
 }
 
 pub unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
     // SAFETY: Caller provides a writable array `env` of at least `size` pointer slots.
     unsafe {
-        for (i, entry) in native::entries().take(size).enumerate() {
-            let copy = native::copy(entry);
-            if copy.is_null() {
-                break;
-            }
-            env.add(i).write(copy);
+        for (i, (key, val)) in std::env::vars_os().take(size).enumerate() {
+            let entry = format_env_entry(&os_str_bytes(&key), &os_str_bytes(&val));
+            env.add(i)
+                .write(xmemdupz(entry.as_ptr().cast(), entry.len()).cast());
         }
     }
 }
@@ -201,19 +91,19 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
     let Ok(idx) = usize::try_from(index) else {
         return ptr::null_mut();
     };
-    // SAFETY: `buf` is writable for `size` bytes; `native::entries()` yields valid env entries.
+    let Some((key, _)) = std::env::vars_os().nth(idx) else {
+        return ptr::null_mut();
+    };
+    let bytes = os_str_bytes(&key);
+    // SAFETY: Caller provides a writable `buf` of `size` bytes.
     unsafe {
-        let Some(entry) = native::entries().nth(idx) else {
-            return ptr::null_mut();
-        };
-        let name = native::name(entry);
-        if name.is_null() {
-            return name;
+        if size > 0 {
+            let copy_len = bytes.len().min(size - 1);
+            ptr::copy_nonoverlapping(bytes.as_ptr(), buf, copy_len);
+            *buf.add(copy_len) = 0;
         }
-        reovim_text_strlcpy(buf, name, size);
-        xfree(name.cast());
-        buf
     }
+    buf
 }
 
 pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
@@ -250,12 +140,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn env_entry_name_splits_at_equals() {
-        assert_eq!(env_entry_name(b"HOME=/Users/dev", 0), Some(&b"HOME"[..]));
-        assert_eq!(env_entry_name(b"=C:=C:\\foo", 1), Some(&b"=C:"[..]));
-        assert_eq!(env_entry_name(b"=empty", 0), Some(&b""[..]));
-        assert_eq!(env_entry_name(b"NOEQUALS", 0), None);
-        assert_eq!(env_entry_name(b"A", 5), None);
+    fn format_env_entry_joins_key_and_value_with_equals() {
+        assert_eq!(format_env_entry(b"HOME", b"/Users/dev"), b"HOME=/Users/dev");
+        assert_eq!(format_env_entry(b"EMPTY", b""), b"EMPTY=");
     }
 
     #[test]

@@ -3,7 +3,7 @@ use super::reovim_os_isdir;
 use crate::allocation::{xfree, xmalloc, xmemdupz};
 use crate::paths::{full_name_save, is_pathsep, path_tail_with_sep};
 use crate::runtime_rs::uv::{error::UvError, fs, os};
-use crate::text::{length, reovim_text_strlcpy};
+use crate::text::reovim_text_strlcpy;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -79,6 +79,39 @@ pub unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
     unsafe { UvError::status(fs::mkdir(CStr::from_ptr(path.cast()), mode)) }
 }
 
+/// Pure Safe Rust planner for `os_mkdir_recurse`: returns the prefix lengths of each
+/// missing directory component to create in order.
+fn mkdir_recurse_prefixes(
+    path: &[u8],
+    head_len: usize,
+    sep: u8,
+    mut is_dir: impl FnMut(&[u8]) -> bool,
+    mut tail_sep: impl FnMut(&[u8]) -> usize,
+) -> Vec<usize> {
+    let end = path.len();
+    let mut cursor = end;
+    let mut cuts = Vec::new();
+    while !is_dir(&path[..cursor]) {
+        let next = tail_sep(&path[..cursor]);
+        cuts.push(cursor);
+        if next <= head_len {
+            cursor = head_len;
+            break;
+        }
+        cursor = next;
+    }
+    let mut to_create = Vec::with_capacity(cuts.len());
+    let mut prev = cursor;
+    for next_end in cuts.into_iter().rev() {
+        if next_end == end && path[prev..next_end].iter().all(|&b| b == sep) {
+            break;
+        }
+        to_create.push(next_end);
+        prev = next_end;
+    }
+    to_create
+}
+
 pub(crate) unsafe fn reovim_os_mkdir_recurse(
     path: *const u8,
     mode: i32,
@@ -86,42 +119,43 @@ pub(crate) unsafe fn reovim_os_mkdir_recurse(
     created: *mut *mut u8,
     sep: u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `path` and valid `failed`/optional `created` out-pointers.
     unsafe {
-        let len = length(path);
-        let dir: *mut u8 = xmemdupz(path.cast(), len).cast();
-        let head = crate::paths::native::past_head(dir);
-        let saved = *head;
-        let end = dir.add(len);
-        let mut cursor = end;
-        while !reovim_os_isdir(dir) {
-            cursor = path_tail_with_sep(dir);
-            if cursor <= head {
-                *head = 0;
-                break;
-            }
-            *cursor = 0;
-        }
-        while cursor != end {
-            if cursor > head {
-                *cursor = sep;
-            } else {
-                *head = saved;
-            }
-            let component = core::ffi::CStr::from_ptr(cursor.cast()).to_bytes();
-            cursor = cursor.add(component.len());
-            if cursor == end && component.iter().all(|&b| b == sep) {
-                break;
-            }
-            let status = reovim_os_mkdir(dir, mode);
+        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
+        let head_len = crate::paths::native::past_head(path).offset_from_unsigned(path);
+        let mut scratch = Vec::with_capacity(path_bytes.len() + 1);
+        let mut tail_scratch = Vec::with_capacity(path_bytes.len() + 1);
+        let prefixes = mkdir_recurse_prefixes(
+            path_bytes,
+            head_len,
+            sep,
+            |prefix| {
+                scratch.clear();
+                scratch.extend_from_slice(prefix);
+                scratch.push(0);
+                reovim_os_isdir(scratch.as_ptr())
+            },
+            |prefix| {
+                tail_scratch.clear();
+                tail_scratch.extend_from_slice(prefix);
+                tail_scratch.push(0);
+                path_tail_with_sep(tail_scratch.as_mut_ptr())
+                    .offset_from_unsigned(tail_scratch.as_ptr())
+            },
+        );
+        for prefix_len in prefixes {
+            scratch.clear();
+            scratch.extend_from_slice(&path_bytes[..prefix_len]);
+            scratch.push(0);
+            let status = reovim_os_mkdir(scratch.as_ptr(), mode);
             if status != 0 {
-                failed.write(dir);
+                failed.write(xmemdupz(scratch.as_ptr().cast(), prefix_len).cast());
                 return status;
             }
             if !created.is_null() && (*created).is_null() {
-                created.write(full_name_save(dir, false));
+                created.write(full_name_save(scratch.as_ptr(), false));
             }
         }
-        xfree(dir.cast());
         0
     }
 }
@@ -132,6 +166,7 @@ pub unsafe extern "C" fn os_mkdir_recurse_c(
     failed: *mut *mut u8,
     created: *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid C pointers per `os_mkdir_recurse` contract.
     unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, PATHSEP) }
 }
 
@@ -142,20 +177,27 @@ unsafe fn reovim_os_file_mkdir(
     no_name: *const u8,
     mkdir_error: *const u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `path` and static error format strings.
     unsafe {
         if crate::paths::native::directory_exists(path) {
             return 0;
         }
-        let tail = path_tail_with_sep(path);
-        let end = tail.add(length(tail));
-        if end > path && is_pathsep(i32::from(*end.sub(1))) {
+        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
+        if path_bytes
+            .last()
+            .copied()
+            .is_some_and(|b| is_pathsep(i32::from(b)))
+        {
             crate::message::emsg(no_name);
             return -1;
         }
-        let saved = *tail;
-        *tail = 0;
+        let tail_offset = path_tail_with_sep(path).offset_from_unsigned(path);
+        let mut parent = Vec::with_capacity(tail_offset + 1);
+        parent.extend_from_slice(&path_bytes[..tail_offset]);
+        parent.push(0);
         let mut failed = ptr::null_mut();
-        let status = reovim_os_mkdir_recurse(path, mode, &mut failed, ptr::null_mut(), sep);
+        let status =
+            reovim_os_mkdir_recurse(parent.as_ptr(), mode, &mut failed, ptr::null_mut(), sep);
         if status < 0 {
             crate::message::semsg_fmt(
                 mkdir_error,
@@ -166,12 +208,12 @@ unsafe fn reovim_os_file_mkdir(
             );
             xfree(failed.cast());
         }
-        *tail = saved;
         status
     }
 }
 
 pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated path buffer.
     unsafe {
         reovim_os_file_mkdir(
             path,
@@ -237,7 +279,55 @@ pub unsafe fn os_mkdir_recurse(
     created: *mut *mut u8,
 ) -> i32 {
     let sep = if cfg!(windows) { b'\\' } else { b'/' };
+    // SAFETY: Caller passes valid C pointers per `os_mkdir_recurse` contract.
     unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, sep) }
 }
 
 pub use reovim_os_remove as os_remove;
+
+#[cfg(test)]
+mod tests {
+    use super::mkdir_recurse_prefixes;
+
+    fn posix_tail_sep(p: &[u8]) -> usize {
+        let mut i = p.len();
+        while i > 1 && p[i - 1] != b'/' {
+            i -= 1;
+        }
+        while i > 1 && p[i - 1] == b'/' {
+            i -= 1;
+        }
+        if i == 1 && p.first() == Some(&b'/') {
+            1
+        } else if i == p.len() {
+            0
+        } else {
+            i
+        }
+    }
+
+    #[test]
+    fn mkdir_recurse_prefixes_plans_nested_trailing_and_existing_paths() {
+        // Already existing directory -> nothing to create.
+        let p = b"/tmp";
+        assert_eq!(
+            mkdir_recurse_prefixes(p, 1, b'/', |s| s == b"/tmp", posix_tail_sep),
+            Vec::<usize>::new()
+        );
+
+        // Nested missing components created outer-to-inner.
+        let p = b"/tmp/a/b/c";
+        let lens = mkdir_recurse_prefixes(p, 1, b'/', |s| s == b"/tmp", posix_tail_sep);
+        let dirs: Vec<&[u8]> = lens.into_iter().map(|n| &p[..n]).collect();
+        assert_eq!(
+            dirs,
+            vec![&b"/tmp/a"[..], &b"/tmp/a/b"[..], &b"/tmp/a/b/c"[..]]
+        );
+
+        // Trailing separators are skipped instead of creating a duplicate directory.
+        let p = b"/tmp/a///";
+        let lens = mkdir_recurse_prefixes(p, 1, b'/', |s| s == b"/tmp", posix_tail_sep);
+        let dirs: Vec<&[u8]> = lens.into_iter().map(|n| &p[..n]).collect();
+        assert_eq!(dirs, vec![&b"/tmp/a"[..]]);
+    }
+}
