@@ -296,16 +296,7 @@ pub(crate) mod host {
     }
     pub(crate) use crate::storage::memline::lifecycle::reovim_storage_sync_all as file_sync;
     pub(crate) use crate::storage::undo::reovim_undo_sync as undo_sync;
-    #[inline]
-    pub(crate) fn collect(testing: bool) -> bool {
-        // SAFETY: Single-threaded editor runtime; GC state is live.
-        unsafe {
-            crate::value::expression::evaluator::gc::reovim_gc_collect(
-                crate::value::expression::evaluator::eval_host::gc(),
-                testing,
-            )
-        }
-    }
+    pub(crate) use crate::value::expression::evaluator::gc::collect;
     #[inline]
     pub(crate) fn open_error(name: &CStr, error: i32) {
         format_error_pair(
@@ -317,14 +308,7 @@ pub(crate) mod host {
     pub(crate) use crate::command::display::reovim_update_topline_cursor as update_topline;
     #[inline]
     pub(crate) fn invalid_number_option() {
-        // SAFETY: Single-threaded editor runtime; error format global is live.
-        unsafe {
-            crate::message::typed_error(
-                buffer_hf::invalid_number_format(),
-                c"number".as_ptr().cast(),
-                false,
-            )
-        }
+        crate::input::argument_error(c"E475: Invalid argument: %s", c"number");
     }
     #[inline]
     pub(crate) fn invalid_cursor_option(value: &CStr) {
@@ -621,22 +605,21 @@ export!(reovim_add_num_buff,(buffer:*mut Buffer,number:i32)->(),h,{
     unshare_redo_if(buffer);
     append_number(&mut *buffer,number);
 });
+/// Encode a negative Neovim special key code into its 3-byte `[K_SPECIAL, low, high]` form.
+#[inline]
+fn encode_special_key(key: i32) -> [u8; 3] {
+    let neg = key.wrapping_neg() as u32;
+    [128, neg as u8, (neg >> 8) as u8]
+}
+
 /// Encode one byte or negative special key code into the 1- or 3-byte stuff/redo representation.
 fn encode_buffer_byte(character: i32) -> ([u8; 3], usize) {
-    if character < 0 || character == 128 || character == 0 {
-        let second = if character == 128 {
-            254
-        } else if character == 0 {
-            255
-        } else {
-            (-character & 255) as u8
-        };
-        let third = if character == 128 || character == 0 {
-            88
-        } else {
-            ((-character as u32 >> 8) & 255) as u8
-        };
-        ([128, second, third], 3)
+    if character == 128 {
+        ([128, 254, 88], 3)
+    } else if character == 0 {
+        ([128, 255, 88], 3)
+    } else if character < 0 {
+        (encode_special_key(character), 3)
     } else {
         ([character as u8, 0, 0], 1)
     }
@@ -934,9 +917,8 @@ export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
         bytes,
         ends_at_nul,
         |rest| {
-            let mut cursor = rest.as_ptr();
-            let ch = crate::text_unicode::reovim_text_char_adv(&mut cursor);
-            (ch, cursor.offset_from(rest.as_ptr()) as usize)
+            let (step, ch) = crate::utf8::decode_with_length_slice(rest);
+            (ch, step)
         },
         |chunk| match chunk {
             StuffChunk::Slice(s) => append_bytes_to(host::BufferSlot::Redo, s),
@@ -1763,22 +1745,25 @@ fn decode_showcmd_sequence(bytes: &[u8], mut emit: impl FnMut(i32)) {
 export!(reovim_gotchars_add_byte,(state:*mut RecordingState,byte:u8)->bool,_h,{recording_byte(&mut *state,byte)});
 fn update_script(character: i32) {
     let scriptout = host::script_output().get();
+    let idle = character == 0;
+    let sync = if idle {
+        true
+    } else {
+        let uc = host::update_count().get();
+        retired::with_getchar_state(|s| s.bump_script_count(uc))
+    };
+    let do_fsync = host::fsync().get() != 0 || idle;
     // SAFETY: Single-threaded editor runtime; `scriptout` is null or a live `FILE*` handle.
     unsafe {
         if character != 0 && !scriptout.is_null() {
             fputc(character, scriptout);
         }
-        let idle = character == 0;
-        let sync = if idle {
-            true
-        } else {
-            let uc = host::update_count().get();
-            retired::with_getchar_state(|s| s.bump_script_count(uc))
-        };
         if sync {
-            host::file_sync(i32::from(idle), 1, host::fsync().get() != 0 || idle);
-            retired::with_getchar_state(|s| s.script_count = 0);
+            host::file_sync(i32::from(idle), 1, do_fsync);
         }
+    }
+    if sync {
+        retired::with_getchar_state(|s| s.script_count = 0);
     }
 }
 pub fn reovim_updatescript(character: i32) {
@@ -1834,8 +1819,7 @@ export!(reovim_gotchars,(characters:*const u8,length:usize)->(),h,{
     record(if length == 0 || characters.is_null() { &[] } else { core::slice::from_raw_parts(characters,length) });
 });
 pub fn reovim_gotchars_ignore() {
-    let key = buffer_hf::ignored_keys()[0];
-    let bytes = [128, (-key & 255) as u8, ((-key as u32 >> 8) & 255) as u8];
+    let bytes = encode_special_key(buffer_hf::ignored_keys()[0]);
     retired::with_getchar_state(|s| s.on_key_ignore_len += 3);
     record(&bytes);
 }
@@ -1961,13 +1945,10 @@ export!(safe reovim_at_ins_compl_key,()->bool,h,{
 fn script_file() -> *mut c_void {
     let idx = retired::with_getchar_state(|s| s.curscript) as usize;
     assert!(idx < MAXIMUM_SCRIPTS as usize);
-    // SAFETY: `idx < MAXIMUM_SCRIPTS` and `SCRIPTIN` holds `MAXIMUM_SCRIPTS` `SCRIPT_FILE_STRIDE`-byte slots.
-    unsafe {
-        buffer_hf::script_files()
-            .cast::<u8>()
-            .add(idx * SCRIPT_FILE_STRIDE)
-            .cast()
-    }
+    buffer_hf::script_files()
+        .cast::<u8>()
+        .wrapping_add(idx * SCRIPT_FILE_STRIDE)
+        .cast()
 }
 export!(safe reovim_closescript,()->(),h,{
     let script = retired::with_getchar_state(|s| s.curscript);
@@ -2026,14 +2007,14 @@ fn push_cmdkey_bytes(out: &mut Vec<u8>, modifiers: i32, character: i32) {
         out.extend_from_slice(&[128, 252, modifiers as u8]);
     }
     if character < 0 {
-        let neg = character.wrapping_neg() as u32;
-        out.extend_from_slice(&[128, neg as u8, (neg >> 8) as u8]);
+        out.extend_from_slice(&encode_special_key(character));
     } else {
         out.push(character as u8);
     }
 }
 
-export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concatenate:bool)->*mut u8,h,{
+/// Pure Safe Rust reader for `:map <Cmd>...<CR>` key payloads, returning `None` if aborted.
+fn read_cmdkey_line() -> Option<Vec<u8>> {
     let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut character = -1;
     let mut modifiers = 0;
@@ -2042,7 +2023,7 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
     host::interrupted().set(false);
     while character != 0 && !aborted {
         if super::reader::reovim_vgetorpeek(false) == 0 {
-            host::error(CStr::from_ptr(buffer_hf::command_errors()[0].cast()));
+            host::error(c"E1255: <Cmd> mapping must end with <CR>");
             aborted = true;
             break;
         }
@@ -2063,7 +2044,7 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
         } else if character == 27 {
             aborted = true;
         } else if character == buffer_hf::command_keys()[0] {
-            host::error(CStr::from_ptr(buffer_hf::command_errors()[1].cast()));
+            host::error(c"E1136: <Cmd> mapping must end with <CR> before second <Cmd>");
             aborted = true;
         } else if character == buffer_hf::command_keys()[1] {
             line.extend_from_slice(b"<SNR>");
@@ -2073,10 +2054,13 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
         modifiers = 0;
     }
     host::no_mapping().add(-1);
-    if aborted {
-        ptr::null_mut()
-    } else {
-        crate::allocation::reovim_xmemdupz(line.as_ptr().cast(), line.len()).cast::<u8>()
+    (!aborted).then_some(line)
+}
+
+export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concatenate:bool)->*mut u8,h,{
+    match read_cmdkey_line() {
+        Some(line) => crate::allocation::reovim_xmemdupz(line.as_ptr().cast(), line.len()).cast::<u8>(),
+        None => ptr::null_mut(),
     }
 });
 
@@ -2103,10 +2087,7 @@ export!(safe reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
                         }
                         let mut encoded = [0u8; 6];
                         let length = if merged < 0 {
-                            let neg = merged.wrapping_neg() as u32;
-                            encoded[0] = 128;
-                            encoded[1] = neg as u8;
-                            encoded[2] = (neg >> 8) as u8;
+                            encoded[..3].copy_from_slice(&encode_special_key(merged));
                             3
                         } else {
                             crate::unicode::char2bytes_slice(merged, &mut encoded)
@@ -2266,6 +2247,22 @@ export!(safe reovim_paste_repeat,(count:i32)->(),h,{
         host::paste_lines(&mut line, count);
     }
 });
+/// Drain pending raw input bytes after an interrupt until input empties or a bare Ctrl-C arrives.
+fn drain_interrupted_input() {
+    let mut discarded = [0u8; 154];
+    loop {
+        let count = host::read_input(
+            Some(&mut discarded[..(MAX_MAPPING * 3 + 3) as usize]),
+            0,
+            0,
+            ptr::null_mut(),
+        );
+        if count == 0 || (count == 1 && discarded[0] == 3) {
+            break;
+        }
+    }
+}
+
 export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     let mut length = 0;
     let mut escape = false;
@@ -2300,18 +2297,7 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     }
     if read <= 0 {
         if host::interrupted().get() {
-            let mut discarded = [0u8; 154];
-            loop {
-                length = host::read_input(
-                    Some(&mut discarded[..(MAX_MAPPING * 3 + 3) as usize]),
-                    0,
-                    0,
-                    ptr::null_mut(),
-                );
-                if length == 0 || (length == 1 && discarded[0] == 3) {
-                    break;
-                }
-            }
+            drain_interrupted_input();
             return i32::from(escape);
         }
         if wait == -1 || wait > 10 {
@@ -2332,6 +2318,35 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     }
     reovim_fix_input_buffer(buffer, length)
 });
+
+/// Normalize keypad/Home/End keys and aliases in `vgetc`, clearing `mod_mask` when folded.
+fn normalize_vgetc_key(character: i32, mod_mask: &mut i32) -> i32 {
+    let group = if buffer_hf::home_keys()[..2].contains(&character) {
+        Some(buffer_hf::home_keys())
+    } else if buffer_hf::end_keys()[..2].contains(&character) {
+        Some(buffer_hf::end_keys())
+    } else {
+        None
+    };
+    if let Some(keys) = group {
+        if *mod_mask == buffer_hf::modifier_flags()[1] {
+            *mod_mask = 0;
+            keys[2]
+        } else if *mod_mask == buffer_hf::modifier_flags()[2] {
+            *mod_mask = 0;
+            keys[3]
+        } else {
+            keys[4]
+        }
+    } else if let Some(alias) = buffer_hf::key_aliases()
+        .iter()
+        .find(|pair| pair[0] == character)
+    {
+        alias[1]
+    } else {
+        character
+    }
+}
 
 export!(safe reovim_vgetc,()->i32,h,{
     if reovim_base::editor_globals::may_garbage_collect()
@@ -2416,26 +2431,9 @@ export!(safe reovim_vgetc,()->i32,h,{
                 );
                 reovim_base::editor_globals::set_vgetc_char(character);
             }
-            let group = if buffer_hf::home_keys()[..2].contains(&character) {
-                Some(buffer_hf::home_keys())
-            } else if buffer_hf::end_keys()[..2].contains(&character) {
-                Some(buffer_hf::end_keys())
-            } else {
-                None
-            };
-            if let Some(keys) = group {
-                if reovim_base::editor_globals::mod_mask() == buffer_hf::modifier_flags()[1] {
-                    character = keys[2];
-                    reovim_base::editor_globals::set_mod_mask(0);
-                } else if reovim_base::editor_globals::mod_mask() == buffer_hf::modifier_flags()[2] {
-                    character = keys[3];
-                    reovim_base::editor_globals::set_mod_mask(0);
-                } else {
-                    character = keys[4];
-                }
-            } else if let Some(alias) = buffer_hf::key_aliases().iter().find(|pair| pair[0] == character) {
-                character = alias[1];
-            }
+            let mut mods = reovim_base::editor_globals::mod_mask();
+            character = normalize_vgetc_key(character, &mut mods);
+            reovim_base::editor_globals::set_mod_mask(mods);
             break;
         }
         retired::with_getchar_state(|s| s.last_get_recorded = s.last_recorded_len);
@@ -2444,12 +2442,7 @@ export!(safe reovim_vgetc,()->i32,h,{
     let mut on_key_cstr = retired::on_key_take_cstr();
     if host::on_key(character, &mut on_key_cstr) {
         if character == buffer_hf::command_keys()[0] {
-            // SAFETY: Single-threaded editor runtime; `reovim_getcmdkeycmd` returns a heap-allocated
-            // command string or null, which `crate::input::free` releases.
-            unsafe {
-                let command = reovim_getcmdkeycmd(0, ptr::null_mut(), 0, false);
-                crate::input::free(command.cast());
-            }
+            let _ = read_cmdkey_line();
         } else if character == crate::input::complete::host::deferred_keys()[2] {
             reovim_map_execute_lua(false, true);
         } else if character == buffer_hf::paste_keys()[0] {
@@ -2463,6 +2456,23 @@ export!(safe reovim_vgetc,()->i32,h,{
     }
     character
 });
+
+/// Encode a `getchar()`/`getcharstr()` key and optional modifier mask into a NUL-terminated byte array.
+fn encode_getchar_result(number: i32, mod_mask: i32) -> ([u8; 10], usize) {
+    let mut bytes = [0u8; 10];
+    let mut length = 0usize;
+    if mod_mask != 0 {
+        bytes[..3].copy_from_slice(&[128, 252, mod_mask as u8]);
+        length = 3;
+    }
+    if number < 0 {
+        bytes[length..length + 3].copy_from_slice(&encode_special_key(number));
+        length += 3;
+    } else {
+        length += crate::unicode::char2bytes_slice(number, &mut bytes[length..]);
+    }
+    (bytes, length)
+}
 
 export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,allow_number:bool)->(),h,{
     let mut allow_number = allow_number;
@@ -2550,23 +2560,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         host::set_variable(variable, 0);
     }
     if number != 0 && (!allow_number || number < 0 || reovim_base::editor_globals::mod_mask() != 0) {
-        let mut bytes = [0u8; 10];
-        let mut length = 0usize;
-        if reovim_base::editor_globals::mod_mask() != 0 {
-            bytes[..3].copy_from_slice(&[
-                128,
-                252,
-                reovim_base::editor_globals::mod_mask() as u8,
-            ]);
-            length = 3;
-        }
-        if number < 0 {
-            let code = number.wrapping_neg() as u32;
-            bytes[length..length + 3].copy_from_slice(&[128, code as u8, (code >> 8) as u8]);
-            length += 3;
-        } else {
-            length += crate::unicode::char2bytes_slice(number, &mut bytes[length..]);
-        }
+        let (bytes, length) = encode_getchar_result(number, reovim_base::editor_globals::mod_mask());
         let text = crate::input::allocate(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(bytes.as_ptr(), text, length + 1);
         (*result).kind = 2;
@@ -2926,5 +2920,47 @@ mod tests {
         out.clear();
         decode_showcmd_sequence(&[0xED, 0x95, 0x9C], |ch| out.push(ch));
         assert_eq!(out, vec!['한' as i32]);
+    }
+
+    #[test]
+    fn encode_special_key_and_getchar_result_cases() {
+        let key = -((0x12 << 8) | 0x34);
+        assert_eq!(encode_special_key(key), [128, 0x34, 0x12]);
+
+        let (buf, len) = encode_getchar_result(b'a' as i32, 4);
+        assert_eq!(len, 4);
+        assert_eq!(&buf[..=len], &[128, 252, 4, b'a', 0]);
+
+        let (buf, len) = encode_getchar_result(key, 0);
+        assert_eq!(len, 3);
+        assert_eq!(&buf[..=len], &[128, 0x34, 0x12, 0]);
+    }
+
+    #[test]
+    fn normalize_vgetc_key_resolves_home_end_modifiers_and_aliases() {
+        let mut mods = buffer_hf::modifier_flags()[1];
+        assert_eq!(
+            normalize_vgetc_key(buffer_hf::home_keys()[0], &mut mods),
+            buffer_hf::home_keys()[2]
+        );
+        assert_eq!(mods, 0);
+
+        let mut mods = buffer_hf::modifier_flags()[2];
+        assert_eq!(
+            normalize_vgetc_key(buffer_hf::end_keys()[1], &mut mods),
+            buffer_hf::end_keys()[3]
+        );
+        assert_eq!(mods, 0);
+
+        let mut mods = 1;
+        assert_eq!(
+            normalize_vgetc_key(buffer_hf::home_keys()[0], &mut mods),
+            buffer_hf::home_keys()[4]
+        );
+        assert_eq!(mods, 1);
+
+        let alias = buffer_hf::key_aliases()[0];
+        assert_eq!(normalize_vgetc_key(alias[0], &mut mods), alias[1]);
+        assert_eq!(normalize_vgetc_key(b'z' as i32, &mut mods), b'z' as i32);
     }
 }

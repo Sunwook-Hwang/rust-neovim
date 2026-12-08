@@ -14,6 +14,145 @@ use reovim_state::typed_refs::{
     BufferRef, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, win,
 };
 
+/// Editor mode mask bits from `state_defs.h`.
+const MODE_INSERT: i32 = 0x10;
+const MODE_TERMINAL: i32 = 0x80;
+
+/// Virtualedit option bitflags (`kOptVeFlagAll`, `kOptVeFlagOneMore`).
+const VE_FLAG_ALL: u32 = 4;
+const VE_FLAG_ONEMORE: u32 = 8;
+
+/// Window `w_valid` bitflags invalidated when cursor or `w_leftcol` changes.
+const VALID_WROW: i32 = 1;
+const VALID_WCOL: i32 = 2;
+const VALID_VIRTCOL: i32 = 4;
+const VALID_CHEIGHT: i32 = 8;
+const VALID_CROW: i32 = 16;
+const VALID_BOTLINE_AP: i32 = 128;
+const VALID_CURSOR_POSITION_MASK: i32 =
+    VALID_WROW | VALID_WCOL | VALID_VIRTCOL | VALID_CHEIGHT | VALID_CROW | VALID_BOTLINE_AP;
+
+/// Pure Safe Rust predicate determining whether the cursor may sit one column past EOL.
+fn allow_past_eol(
+    state: i32,
+    restart_edit: i32,
+    visual_non_old: bool,
+    ve_flags: u32,
+    wcol: i32,
+) -> bool {
+    state & (MODE_INSERT | MODE_TERMINAL) != 0
+        || restart_edit != 0
+        || visual_non_old
+        || (ve_flags & VE_FLAG_ONEMORE != 0 && wcol < MAXCOL)
+}
+
+/// Pure Safe Rust calculation of byte column index for `MAXCOL` in `coladvance2`.
+fn compute_eol_target_col(linelen: i32, more: bool) -> i32 {
+    linelen - 1 + i32::from(more)
+}
+
+/// Pure Safe Rust `curswant` calculation from visual line length for `$`/`MAXCOL` advance.
+fn compute_eol_curswant(linetabsize: i32, more: bool) -> i32 {
+    let want = linetabsize + i32::from(more);
+    if want > 0 { want - 1 } else { want }
+}
+
+/// Pure Safe Rust fold-aware line-distance counter between `cur` and `line`.
+fn count_folded_lines(cur: i32, line: i32, mut fold_end: impl FnMut(i32) -> i32) -> i32 {
+    let (mut from, to) = (line.min(cur), line.max(cur));
+    let mut result = 0;
+    while from < to {
+        from = fold_end(from) + 1;
+        result += 1;
+    }
+    if from > to {
+        result -= 1;
+    }
+    if line < cur { -result } else { result }
+}
+
+/// Pure Safe Rust line-number clamp for `check_cursor_lnum`, respecting closed folds at EOF.
+fn clamp_cursor_lnum(
+    line: i32,
+    line_count: i32,
+    fold_start: impl FnOnce(i32) -> Option<i32>,
+) -> i32 {
+    let mut clamped = if line > line_count {
+        fold_start(line_count).unwrap_or(line_count)
+    } else {
+        line
+    };
+    if clamped <= 0 {
+        clamped = 1;
+    }
+    clamped
+}
+
+/// Pure Safe Rust bounds clamp for `check_pos` against buffer line count and line length.
+fn clamp_pos_to_buffer(
+    position: &mut Position,
+    line_count: i32,
+    line_len: impl FnOnce(i32) -> i32,
+) {
+    position.line = position.line.min(line_count);
+    if position.col > 0 {
+        position.col = position.col.min(line_len(position.line));
+    }
+}
+
+/// Pure Safe Rust predicate determining whether `adjust_cursor_col` should step back from EOL.
+fn should_step_back_from_eol(
+    col: i32,
+    visual_active: bool,
+    sel_first_byte: u8,
+    char_at_col: impl FnOnce() -> i32,
+) -> bool {
+    col > 0 && (!visual_active || sel_first_byte == b'o') && char_at_col() == 0
+}
+
+/// Pure Safe Rust target column when `virtcol` falls inside the `sidescrolloff` margin.
+fn compute_leftcol_sidescroll_target(
+    virtcol: i32,
+    leftcol: i32,
+    last: i64,
+    siso: i64,
+) -> Option<i32> {
+    let max_col = (last - siso) as i32;
+    let min_col = i64::from(leftcol) + siso;
+    if virtcol > max_col {
+        Some(max_col)
+    } else if i64::from(virtcol) < min_col {
+        Some(min_col as i32)
+    } else {
+        None
+    }
+}
+
+/// Planned horizontal cursor snap when `vvcol` extends outside `[leftcol, last]`.
+#[derive(Debug, PartialEq, Eq)]
+enum LeftcolSnapOutcome {
+    None,
+    Advance(i32),
+    AdvanceOrResetLeftcol {
+        advance_to: i32,
+        fallback_leftcol: i32,
+    },
+}
+
+/// Pure Safe Rust planner for horizontal cursor clamping in `set_leftcol`.
+fn plan_leftcol_snap(start: i32, end: i32, last: i64, leftcol: i32) -> LeftcolSnapOutcome {
+    if end > last as i32 {
+        LeftcolSnapOutcome::Advance(start - 1)
+    } else if start < leftcol {
+        LeftcolSnapOutcome::AdvanceOrResetLeftcol {
+            advance_to: end + 1,
+            fallback_leftcol: start,
+        }
+    } else {
+        LeftcolSnapOutcome::None
+    }
+}
+
 /// Pure Safe Rust builder for padding a line with spaces at EOL during virtualedit `coladvance2`.
 fn build_virtualedit_eol_pad(line: &[u8], idx: usize, pad_spaces: usize) -> XmallocLineBuf {
     let prefix = &line[..idx.min(line.len())];
@@ -135,7 +274,7 @@ fn clamp_cursor_coladd(
 ) -> i32 {
     if oldcol == MAXCOL {
         0
-    } else if ve_flags == 4 {
+    } else if ve_flags == VE_FLAG_ALL {
         if oldadd > new_col {
             let extra = oldadd - new_col;
             if new_col + 1 < line_len {
@@ -570,8 +709,7 @@ fn with_visual_pos_mut<R>(f: impl FnOnce(&mut Position) -> R) -> R {
 }
 const MAXCOL: i32 = 0x7fffffff;
 pub(crate) unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller supplies a valid struct pointer and known field byte offset.
-    unsafe { p.cast::<u8>().add(offset).cast_mut().cast() }
+    p.cast::<u8>().wrapping_add(offset).cast_mut().cast()
 }
 pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {
     // SAFETY: Caller supplies a valid struct pointer and known aligned field byte offset.
@@ -616,11 +754,19 @@ pub(crate) fn with_cursor_mut<R>(w: WindowRef, f: impl FnOnce(&mut Position) -> 
     live.write(win::CURSOR, pos);
     out
 }
+#[inline]
+fn set_window_leftcol(w: WindowRef, leftcol: i32) {
+    win_write(w, win::LEFTCOL, leftcol);
+    win_flags_and_not(w, VALID_CURSOR_POSITION_MASK);
+}
 fn one_more(wcol: i32, flags: u32) -> bool {
-    editor_state() & (0x10 | 0x80) != 0
-        || reovim_base::editor_globals::restart_edit() != 0
-        || visual_active() && selection_first_byte() != b'o'
-        || flags & 8 != 0 && wcol < MAXCOL
+    allow_past_eol(
+        editor_state(),
+        reovim_base::editor_globals::restart_edit(),
+        visual_active() && selection_first_byte() != b'o',
+        flags,
+        wcol,
+    )
 }
 fn coladvance2(
     w: WindowRef,
@@ -636,16 +782,19 @@ fn coladvance2(
     let more = one_more(wcol, win_ve_flags(w));
     let b = win_buffer(w);
     let mut idx = 0;
+    let view_width = live_win(w).view_width();
     if wcol == MAXCOL {
         let linelen = buf_line_len(b, pos.line);
-        idx = linelen - 1 + i32::from(more);
+        idx = compute_eol_target_col(linelen, more);
         col = wcol;
         if (addspaces || finetune) && !visual_active() {
-            let want = win_linetabsize(w, pos.line) + i32::from(more);
-            win_write(w, win::CURSWANT, if want > 0 { want - 1 } else { want });
+            win_write(
+                w,
+                win::CURSWANT,
+                compute_eol_curswant(win_linetabsize(w, pos.line), more),
+            );
         }
     } else {
-        let view_width = live_win(w).view_width();
         let width = view_width - viewport::col_off(w);
         let mut csize = 0;
         if finetune && win_read(w, win::WRAP) != 0 && view_width != 0 && wcol >= width && width > 0
@@ -654,7 +803,7 @@ fn coladvance2(
             if csize > 0 {
                 csize -= 1;
             }
-            wcol = clamp_wrap_wcol(wcol, width, csize, editor_state() & 0x10 != 0);
+            wcol = clamp_wrap_wcol(wcol, width, csize, editor_state() & MODE_INSERT != 0);
         }
         let virt = crate::input::state::reovim_virtual_active(w);
         let ve_outcome = with_line_walker(b, pos.line, |mut walker| {
@@ -706,7 +855,6 @@ fn coladvance2(
                 pos.extra = e - s;
             }
         } else {
-            let view_width = live_win(w).view_width();
             pos.extra = compute_virtualedit_extra(wcol, col, view_width);
             col += wcol - col;
         }
@@ -721,7 +869,7 @@ pub fn reovim_coladvance_force(wcol: i32) -> i32 {
         coladvance2(w, pos, true, false, wcol, &mut context)
     });
     if wcol == MAXCOL {
-        win_flags_and_not(w, 4);
+        win_flags_and_not(w, VALID_VIRTCOL);
     } else {
         set_valid_virtcol(w, wcol);
     }
@@ -735,7 +883,7 @@ pub fn reovim_coladvance(w: WindowRef, wcol: i32) -> i32 {
         (rc, p.line, p.col)
     });
     if wcol == MAXCOL || rc == 0 {
-        win_flags_and_not(w, 4);
+        win_flags_and_not(w, VALID_VIRTCOL);
     } else if buf_line_byte_at(win_buffer(w), pos_line, pos_col) != Some(b'\t') {
         set_valid_virtcol(curwin(), wcol);
     }
@@ -746,18 +894,11 @@ pub(crate) fn get_cursor_rel_lnum(w: WindowRef, line: i32) -> i32 {
     if line == cur || !crate::cursor::retired::any_fold(w) {
         return line - cur;
     }
-    let (mut from, to) = (line.min(cur), line.max(cur));
-    let mut result = 0;
-    while from < to {
+    count_folded_lines(cur, line, |from| {
         let mut end = from;
         has_folding(w, from, None, Some(&mut end));
-        from = end + 1;
-        result += 1;
-    }
-    if from > to {
-        result -= 1;
-    }
-    if line < cur { -result } else { result }
+        end
+    })
 }
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
@@ -767,12 +908,10 @@ pub unsafe fn reovim_get_cursor_rel_lnum(w: *mut c_void, line: i32) -> i32 {
 pub(crate) fn check_cursor_lnum(w: WindowRef) {
     let count = buf_line_count(win_buffer(w));
     with_cursor_mut(w, |p| {
-        if p.line > count && !has_folding(w, count, Some(&mut p.line), None) {
-            p.line = count;
-        }
-        if p.line <= 0 {
-            p.line = 1;
-        }
+        p.line = clamp_cursor_lnum(p.line, count, |eof| {
+            let mut fold_first = p.line;
+            has_folding(w, eof, Some(&mut fold_first), None).then_some(fold_first)
+        });
     });
 }
 /// # Safety
@@ -814,37 +953,40 @@ pub fn reovim_check_visual_pos() {
     });
 }
 pub fn reovim_set_leftcol(left: i32) -> bool {
-    let w = curwin();
-    if live_win(w).leftcol() == left {
+    let live = crate::value::window::host::curwin_live().expect("live curwin");
+    if live.leftcol() == left {
         return false;
     }
-    win_write(w, win::LEFTCOL, left);
-    win_flags_and_not(w, 1 | 2 | 4 | 16 | 8 | 128);
-    let last = i64::from(left + live_win(w).view_width() - viewport::col_off(w) - 1);
+    let w = live.raw();
+    set_window_leftcol(w, left);
+    let last = i64::from(left + live.view_width() - viewport::col_off(w) - 1);
     viewport::validate_vcol(w);
     let mut moved = false;
     let siso = win_sidescrolloff_value(w);
     let virtcol = win_read(w, win::VIRTUAL_COLUMN);
     let leftcol = live_win(w).leftcol();
-    if virtcol > (last - siso) as i32 {
+    if let Some(target) = compute_leftcol_sidescroll_target(virtcol, leftcol, last, siso) {
         moved = true;
-        reovim_coladvance(w, (last - siso) as i32);
-    } else if i64::from(virtcol) < i64::from(leftcol) + siso {
-        moved = true;
-        reovim_coladvance(w, (i64::from(leftcol) + siso) as i32);
+        reovim_coladvance(w, target);
     }
     let (mut start, mut end) = (0, 0);
     with_cursor_mut(w, |pos| {
         plines::vvcol(w, pos, Some(&mut start), None, Some(&mut end));
     });
-    if end > last as i32 {
-        moved = true;
-        reovim_coladvance(w, start - 1);
-    } else if start < live_win(w).leftcol() {
-        moved = true;
-        if reovim_coladvance(w, end + 1) == 0 {
-            win_write(w, win::LEFTCOL, start);
-            win_flags_and_not(w, 1 | 2 | 4 | 16 | 8 | 128);
+    match plan_leftcol_snap(start, end, last, live_win(w).leftcol()) {
+        LeftcolSnapOutcome::None => {}
+        LeftcolSnapOutcome::Advance(target) => {
+            moved = true;
+            reovim_coladvance(w, target);
+        }
+        LeftcolSnapOutcome::AdvanceOrResetLeftcol {
+            advance_to,
+            fallback_leftcol,
+        } => {
+            moved = true;
+            if reovim_coladvance(w, advance_to) == 0 {
+                set_window_leftcol(w, fallback_leftcol);
+            }
         }
     }
     if moved {
@@ -879,7 +1021,8 @@ pub fn reovim_get_cursor_line_len() -> i32 {
     buf_line_len(curbuf(), cursor_pos(curwin()).line)
 }
 pub fn reovim_get_cursor_pos_len() -> i32 {
-    reovim_get_cursor_line_len() - cursor_pos(curwin()).col
+    let pos = cursor_pos(curwin());
+    buf_line_len(curbuf(), pos.line) - pos.col
 }
 pub fn reovim_gchar_cursor() -> i32 {
     let pos = cursor_pos(curwin());
@@ -930,19 +1073,17 @@ pub unsafe fn reovim_check_cursor(window: *mut c_void) {
     check_cursor(WindowRef::from_raw(window).expect("live window pointer"));
 }
 pub fn reovim_check_pos(buffer: BufferRef, position: &mut Position) {
-    position.line = position.line.min(buf_line_count(buffer));
-    if position.col > 0 {
-        position.col = position.col.min(buf_line_len(buffer, position.line));
-    }
+    clamp_pos_to_buffer(position, buf_line_count(buffer), |line| {
+        buf_line_len(buffer, line)
+    });
 }
 pub fn reovim_adjust_cursor_col() {
     let w = curwin();
     let b = curbuf();
     with_cursor_mut(w, |pos| {
-        if pos.col > 0
-            && (!visual_active() || selection_first_byte() == b'o')
-            && with_buf_line(b, pos.line, |line| gchar_at_col(line, pos.col)) == 0
-        {
+        if should_step_back_from_eol(pos.col, visual_active(), selection_first_byte(), || {
+            with_buf_line(b, pos.line, |line| gchar_at_col(line, pos.col))
+        }) {
             pos.col -= 1;
         }
     });
@@ -1182,5 +1323,65 @@ mod tests {
         assert_eq!(cluster_len_in_cstr(b"e\xcc\x81x\0", 0, false), 3);
         assert_eq!(cluster_len_in_cstr(b"ab\0", 2, false), 0);
         assert_eq!(cluster_len_in_cstr(b"ab\0", 5, false), 0);
+    }
+
+    #[test]
+    fn cursor_helpers_cover_past_eol_eol_targets_folds_clamps_and_leftcol() {
+        assert!(allow_past_eol(MODE_INSERT, 0, false, 0, 0));
+        assert!(allow_past_eol(MODE_TERMINAL, 0, false, 0, 0));
+        assert!(allow_past_eol(0, 1, false, 0, 0));
+        assert!(allow_past_eol(0, 0, true, 0, 0));
+        assert!(allow_past_eol(0, 0, false, VE_FLAG_ONEMORE, 5));
+        assert!(!allow_past_eol(0, 0, false, VE_FLAG_ONEMORE, MAXCOL));
+        assert!(!allow_past_eol(0, 0, false, 0, 5));
+
+        assert_eq!(compute_eol_target_col(10, false), 9);
+        assert_eq!(compute_eol_target_col(10, true), 10);
+        assert_eq!(compute_eol_curswant(0, false), 0);
+        assert_eq!(compute_eol_curswant(8, false), 7);
+        assert_eq!(compute_eol_curswant(8, true), 8);
+
+        assert_eq!(count_folded_lines(5, 10, |l| if l == 6 { 8 } else { l }), 3);
+        assert_eq!(
+            count_folded_lines(10, 5, |l| if l == 6 { 8 } else { l }),
+            -3
+        );
+        assert_eq!(count_folded_lines(5, 7, |l| if l == 5 { 9 } else { l }), 0);
+
+        assert_eq!(clamp_cursor_lnum(0, 10, |_| None), 1);
+        assert_eq!(clamp_cursor_lnum(15, 10, |_| None), 10);
+        assert_eq!(clamp_cursor_lnum(15, 10, |_| Some(7)), 7);
+        assert_eq!(clamp_cursor_lnum(4, 10, |_| Some(7)), 4);
+
+        let mut pos = Position {
+            line: 20,
+            col: 15,
+            extra: 0,
+        };
+        clamp_pos_to_buffer(&mut pos, 8, |_| 6);
+        assert_eq!((pos.line, pos.col), (8, 6));
+
+        assert!(should_step_back_from_eol(3, false, 0, || 0));
+        assert!(should_step_back_from_eol(3, true, b'o', || 0));
+        assert!(!should_step_back_from_eol(3, true, b'i', || 0));
+        assert!(!should_step_back_from_eol(0, false, 0, || 0));
+        assert!(!should_step_back_from_eol(3, false, 0, || b'a'.into()));
+
+        assert_eq!(compute_leftcol_sidescroll_target(20, 5, 22, 4), Some(18));
+        assert_eq!(compute_leftcol_sidescroll_target(6, 5, 22, 4), Some(9));
+        assert_eq!(compute_leftcol_sidescroll_target(12, 5, 22, 4), None);
+
+        assert_eq!(
+            plan_leftcol_snap(15, 25, 20, 5),
+            LeftcolSnapOutcome::Advance(14)
+        );
+        assert_eq!(
+            plan_leftcol_snap(3, 4, 20, 5),
+            LeftcolSnapOutcome::AdvanceOrResetLeftcol {
+                advance_to: 5,
+                fallback_leftcol: 3,
+            }
+        );
+        assert_eq!(plan_leftcol_snap(6, 10, 20, 5), LeftcolSnapOutcome::None);
     }
 }

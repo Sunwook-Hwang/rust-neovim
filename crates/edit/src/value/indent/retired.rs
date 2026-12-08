@@ -26,7 +26,7 @@ pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
 };
-use crate::startup::globals_retired::{e_interr, e_modifiable, e_resulting_text_too_long};
+use crate::startup::globals_retired::{Align8, e_interr, e_modifiable, e_resulting_text_too_long};
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
 pub(crate) use crate::storage::memline::native::{
@@ -146,17 +146,49 @@ pub(crate) extern "C" fn native_tabstop() -> i32 {
     })
 }
 
+/// Converts a retired NUL-terminated static error byte array into a `&CStr`.
+#[inline]
+fn static_error_cstr<const N: usize>(bytes: &'static Align8<N>) -> &'static CStr {
+    CStr::from_bytes_with_nul(&bytes.0).unwrap_or(c"")
+}
+
+/// Emits a NUL-terminated diagnostic message via `emsg`.
+#[inline]
+fn emsg_cstr(msg: &CStr) {
+    // SAFETY: `msg` is a valid NUL-terminated error string on the main editor thread.
+    unsafe {
+        emsg(msg.as_ptr().cast());
+    }
+}
+
+/// Pending screen redraw scope for the current buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum CurbufRedrawKind {
+    Inverted = UPD_INVERTED,
+    NotValid = UPD_NOT_VALID,
+}
+
+/// Schedules a redraw of the current buffer with the given `UPD_*` kind.
+#[inline]
+fn schedule_curbuf_redraw(kind: CurbufRedrawKind) {
+    // SAFETY: Single-threaded editor runtime; current buffer redraw upcall is live.
+    unsafe {
+        redraw_curbuf_later(kind as i32);
+    }
+}
+
 // reovim_indent_edit_host
 pub(super) use crate::storage::memline::native::{
     ml_get_buf as native_edit_line, ml_get_buf_len as native_edit_len,
 };
 pub(super) use get_flp_value as native_edit_flp;
 pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
+    let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) else {
+        return 0;
+    };
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .read(reovim_state::typed_refs::buf::CHANGEDTICK)
-    }
+    unsafe { buf_ref.as_live() }.changedtick()
 }
 pub(super) use get_showbreak_value as native_edit_showbreak;
 pub(super) extern "C" fn native_edit_format() -> bool {
@@ -196,15 +228,10 @@ pub(super) extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: 
     unsafe { extmark_splice_cols(curbuf(), line, col, old, new, EXTMARK_UNDO) }
 }
 pub(super) extern "C" fn native_edit_modifiable() -> bool {
-    if crate::value::window::host::curbuf_live()
-        .is_some_and(|b| b.read(reovim_state::typed_refs::buf::MODIFIABLE) != 0)
-    {
+    if crate::value::window::host::curbuf_live().is_some_and(|b| b.modifiable() != 0) {
         return true;
     }
-    // SAFETY: Single-threaded editor runtime; `e_modifiable` is a static error string.
-    unsafe {
-        emsg((&raw const e_modifiable).cast());
-    }
+    emsg_cstr(static_error_cstr(&e_modifiable));
     false
 }
 pub(super) extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
@@ -221,15 +248,19 @@ fn format_indent_progress_into<const N: usize>(out: &mut [u8; N], count: i32, do
     } else {
         format_args!("{count} lines indented ")
     };
-    let n = crate::message::format_into_stack_buf(out, args);
-    out[n] = 0;
-    n
+    crate::message::format_into_stack_buf(out, args)
+}
+
+/// Returns the LSP-style progress status label for indent progress notifications.
+#[inline]
+const fn indent_progress_status(done: bool) -> &'static CStr {
+    if done { c"success" } else { c"running" }
 }
 
 pub(super) extern "C" fn native_edit_progress(count: i32, done: bool) {
     let mut buffer = [0u8; 64];
     let _ = format_indent_progress_into(&mut buffer, count, done);
-    let status: &CStr = if done { c"success" } else { c"running" };
+    let status = indent_progress_status(done);
     // SAFETY: `buffer`, `c"indent"`, and `status` are valid NUL-terminated strings for `msg_progress`.
     unsafe {
         msg_progress(
@@ -247,19 +278,26 @@ pub(super) extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
     unsafe { changed_lines(curbuf(), first, 0, last, 0, true) }
 }
 pub(super) extern "C" fn native_edit_redraw_inverted() {
-    // SAFETY: Single-threaded editor runtime; current buffer redraw upcall is live.
-    unsafe { redraw_curbuf_later(UPD_INVERTED) }
+    schedule_curbuf_redraw(CurbufRedrawKind::Inverted);
 }
 pub(super) extern "C" fn native_edit_interrupted() {
-    // SAFETY: Single-threaded editor runtime; `e_interr` is a static error string.
-    unsafe {
-        emsg((&raw const e_interr).cast());
-    }
+    emsg_cstr(static_error_cstr(&e_interr));
 }
 pub(super) extern "C" fn native_edit_redraw_invalid() {
-    // SAFETY: Single-threaded editor runtime; current buffer redraw upcall is live.
-    unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
+    schedule_curbuf_redraw(CurbufRedrawKind::NotValid);
 }
+
+/// Builds a string-typed `OptionValue` for `'vartabstop'` updates.
+#[inline]
+const fn vartabstop_option_value(data: *mut u8, size: usize) -> crate::options::OptionValue {
+    crate::options::OptionValue {
+        kind: OPT_VAL_STRING,
+        data: crate::options::OptionData {
+            string: crate::options::OptionString { data, size },
+        },
+    }
+}
+
 pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
     // SAFETY: `s` is null or a valid NUL-terminated `'vartabstop'` option string and
     // `OPT_VARTABSTOP`/`OPT_LOCAL` are valid local buffer option parameters.
@@ -269,13 +307,12 @@ pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
         } else {
             CStr::from_ptr(s.cast()).count_bytes()
         };
-        let value = crate::options::OptionValue {
-            kind: OPT_VAL_STRING,
-            data: crate::options::OptionData {
-                string: crate::options::OptionString { data: s, size },
-            },
-        };
-        set_option_direct(OPT_VARTABSTOP, value, OPT_LOCAL, 0);
+        set_option_direct(
+            OPT_VARTABSTOP,
+            vartabstop_option_value(s, size),
+            OPT_LOCAL,
+            0,
+        );
     }
 }
 pub(super) use crate::storage::undo::retired::entry_u_clearline as native_edit_undo_clear;
@@ -291,10 +328,7 @@ pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *
 use ml_get_buf_unwind as native_option_buf_line;
 use ml_get_unwind as native_option_line;
 pub(crate) extern "C-unwind" fn native_option_too_long() {
-    // SAFETY: Single-threaded editor runtime; `e_resulting_text_too_long` is a static error string.
-    unsafe {
-        emsg((&raw const e_resulting_text_too_long).cast());
-    }
+    emsg_cstr(static_error_cstr(&e_resulting_text_too_long));
 }
 
 /// A callback address; immutable and process-lifetime.
@@ -419,7 +453,11 @@ entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*m
 
 #[cfg(test)]
 mod indent_retired_safe_tests {
-    use super::format_indent_progress_into;
+    use super::{
+        CurbufRedrawKind, OPT_VAL_STRING, UPD_INVERTED, UPD_NOT_VALID, e_interr, e_modifiable,
+        e_resulting_text_too_long, format_indent_progress_into, indent_progress_status,
+        static_error_cstr, vartabstop_option_value,
+    };
 
     #[test]
     fn format_indent_progress_matches_singular_plural_and_pending_messages() {
@@ -435,5 +473,30 @@ mod indent_retired_safe_tests {
         let n3 = format_indent_progress_into(&mut buf, 3, true);
         assert_eq!(&buf[..n3], b"3 lines indented ");
         assert_eq!(buf[n3], 0);
+
+        let mut empty = [];
+        assert_eq!(format_indent_progress_into(&mut empty, 1, true), 0);
+    }
+
+    #[test]
+    fn static_error_cstr_and_safe_helpers_preserve_abi_values() {
+        assert_eq!(
+            static_error_cstr(&e_modifiable).to_bytes(),
+            b"E21: Cannot make changes, 'modifiable' is off"
+        );
+        assert_eq!(static_error_cstr(&e_interr).to_bytes(), b"Interrupted");
+        assert_eq!(
+            static_error_cstr(&e_resulting_text_too_long).to_bytes(),
+            b"E1240: Resulting text too long"
+        );
+
+        assert_eq!(indent_progress_status(false), c"running");
+        assert_eq!(indent_progress_status(true), c"success");
+
+        assert_eq!(CurbufRedrawKind::Inverted as i32, UPD_INVERTED);
+        assert_eq!(CurbufRedrawKind::NotValid as i32, UPD_NOT_VALID);
+
+        let opt = vartabstop_option_value(core::ptr::null_mut(), 0);
+        assert_eq!(opt.kind, OPT_VAL_STRING);
     }
 }
