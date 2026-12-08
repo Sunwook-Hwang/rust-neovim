@@ -1275,8 +1275,7 @@ fn free_buf_options(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>
         for &opt in BUF_STR_OPTS_SYN {
             clear_buffer_string(&mut live_buf, opt);
         }
-        super::host::free_regex(live_buf.read(B_S_CAP_PROG));
-        live_buf.write(B_S_CAP_PROG, ptr::null_mut());
+        super::host::free_regex(&mut live_buf, B_S_CAP_PROG);
         for &opt in BUF_STR_OPTS_MID {
             clear_buffer_string(&mut live_buf, opt);
         }
@@ -1873,7 +1872,7 @@ unsafe fn buflist_findpat(
                         }
                         buffer = live_buf.read_linked(buf::PREV);
                     }
-                    super::host::free_regex(rm.read(regmatch::PROGRAM));
+                    super::host::free_regex(&mut rm, regmatch::PROGRAM);
                     if found >= 0 {
                         break;
                     }
@@ -4859,7 +4858,7 @@ unsafe fn ExpandBufnames(
             }
         }
         if !fuzzy {
-            super::host::free_regex(rm.read(regmatch::PROGRAM));
+            super::host::free_regex(&mut rm, regmatch::PROGRAM);
             if let Some(mut list) = completions {
                 if list.len() > 1 {
                     super::host::sort_buffer_completions(&mut list);

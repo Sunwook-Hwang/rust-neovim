@@ -1512,8 +1512,13 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn free_regex(regex: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn free_regex<Tag>(
+        owner: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
+        field: reovim_base::typed_refs::FieldOffset<Tag, *mut c_void>,
+    ) {
+        let regex = owner.read(field);
+        owner.write(field, ptr::null_mut());
+        // SAFETY: `regex` is null or an owned `regprog_T*` read from `owner`'s `field`.
         unsafe {
             crate::upcalls_l3::reovim_upcall_l3_regex_free_program(regex.cast());
         }

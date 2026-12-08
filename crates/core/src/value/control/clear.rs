@@ -46,18 +46,22 @@ enum ClearFrame {
     },
 }
 
-unsafe fn push_dict_frame(
-    stack: &mut Vec<ClearFrame>,
-    value: *mut Value,
-    location: *mut *mut Dict,
-    copy_id: i32,
-) {
-    // SAFETY: Caller guarantees `location` points to a non-null live `*mut Dict`
-    // and `value`, if non-null, is the owning `Value` slot.
-    unsafe {
-        if !value.is_null() {
-            (*value).lock = 0;
+enum DictSlot<'a> {
+    Value(&'a mut Value),
+    Field(&'a mut *mut Dict),
+}
+
+fn push_dict_frame(stack: &mut Vec<ClearFrame>, slot: DictSlot<'_>, copy_id: i32) {
+    let (value, location): (*mut Value, *mut *mut Dict) = match slot {
+        DictSlot::Value(val) => {
+            val.lock = 0;
+            let dict_ptr = ptr::addr_of_mut!(val.data.dict);
+            (val, dict_ptr)
         }
+        DictSlot::Field(loc) => (ptr::null_mut(), loc),
+    };
+    // SAFETY: `location` points to a live `*mut Dict` on the editor main thread.
+    unsafe {
         let dict = *location;
         if (*dict).refs > 1 {
             (*dict).refs -= 1;
@@ -122,68 +126,68 @@ fn detach_shared(value: &mut Value, copy_id: i32) -> bool {
     detached
 }
 
-unsafe fn one(stack: &mut Vec<ClearFrame>, value: *mut Value, copy_id: i32) -> bool {
-    // SAFETY: Caller guarantees `value` points to a live `Value` owned by the
-    // traversal graph and host callbacks/allocator remain live.
+fn one(stack: &mut Vec<ClearFrame>, value: &mut Value, copy_id: i32) -> bool {
+    let val_ptr: *mut Value = value;
+    // SAFETY: `value` is a live `Value` owned by the traversal graph and host callbacks remain live.
     unsafe {
         // UNKNOWN is an error inside containers; only top-level clear accepts it.
-        if (*value).kind != UNKNOWN && clear_scalar(value) {
+        if value.kind != UNKNOWN && clear_scalar(val_ptr) {
             return true;
         }
-        if detach_shared(&mut *value, copy_id) {
+        if detach_shared(value, copy_id) {
             return true;
         }
-        match (*value).kind {
+        match value.kind {
             STRING => {
-                crate::allocation::xfree((*value).data.string.cast());
-                (*value).data.string = ptr::null_mut();
-                (*value).lock = 0;
+                crate::allocation::xfree(value.data.string.cast());
+                value.data.string = ptr::null_mut();
+                value.lock = 0;
             }
             BLOB => {
-                reovim_tv_blob_unref((*value).data.blob);
-                (*value).data.blob = ptr::null_mut();
-                (*value).lock = 0;
+                reovim_tv_blob_unref(value.data.blob);
+                value.data.blob = ptr::null_mut();
+                value.lock = 0;
             }
             FUNC | PARTIAL => {
-                let partial = (*value).data.pointer.cast::<Partial>();
-                let name = if (*value).kind == PARTIAL {
+                let partial = value.data.pointer.cast::<Partial>();
+                let name = if value.kind == PARTIAL {
                     if partial.is_null() {
                         ptr::null_mut()
                     } else {
                         crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial)
                     }
                 } else {
-                    (*value).data.string
+                    value.data.string
                 };
-                if reovim_value_clear_func_start(value, name) == 1 {
+                if reovim_value_clear_func_start(val_ptr, name) == 1 {
                     return true;
                 }
-                if (*value).kind == FUNC {
-                    reovim_value_clear_func_end(value, copy_id);
+                if value.kind == FUNC {
+                    reovim_value_clear_func_end(val_ptr, copy_id);
                 } else {
                     stack.push(ClearFrame::Partial {
-                        value,
+                        value: val_ptr,
                         partial,
                         stage: PartialClearStage::Args,
                     });
                 }
             }
             LIST => {
-                let list = (*value).data.list;
+                let list = value.data.list;
                 if list_len(list) == 0 {
                     reovim_tv_list_unref(list);
-                    (*value).data.list = ptr::null_mut();
-                    (*value).lock = 0;
+                    value.data.list = ptr::null_mut();
+                    value.lock = 0;
                 } else if (*list).copy_id != copy_id {
-                    (*value).lock = 0;
+                    value.lock = 0;
                     if (*list).refs > 1 {
                         (*list).refs -= 1;
-                        (*value).data.list = ptr::null_mut();
+                        value.data.list = ptr::null_mut();
                     } else {
                         let saved_copy_id = (*list).copy_id;
                         (*list).copy_id = copy_id;
                         stack.push(ClearFrame::List {
-                            value,
+                            value: val_ptr,
                             list,
                             item: (*list).first,
                             saved_copy_id,
@@ -192,11 +196,12 @@ unsafe fn one(stack: &mut Vec<ClearFrame>, value: *mut Value, copy_id: i32) -> b
                 }
             }
             DICT => {
-                let location = ptr::addr_of_mut!((*value).data.dict);
-                if dict_len(*location) == 0 {
-                    reovim_value_clear_empty_dict(value, location);
-                } else if (**location).copy_id != copy_id {
-                    push_dict_frame(stack, value, location, copy_id);
+                let dict = value.data.dict;
+                if dict_len(dict) == 0 {
+                    let location = ptr::addr_of_mut!(value.data.dict);
+                    reovim_value_clear_empty_dict(val_ptr, location);
+                } else if (*dict).copy_id != copy_id {
+                    push_dict_frame(stack, DictSlot::Value(value), copy_id);
                 }
             }
             UNKNOWN => {
@@ -246,7 +251,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
         }
 
         let mut stack: Vec<ClearFrame> = Vec::with_capacity(8);
-        let mut ok = one(&mut stack, value, copy_id);
+        let mut ok = one(&mut stack, &mut *value, copy_id);
         while ok {
             let Some(frame) = stack.last_mut() else {
                 break;
@@ -326,8 +331,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
                                     } else if (**location).copy_id != copy_id {
                                         push_dict_frame(
                                             &mut stack,
-                                            ptr::null_mut(),
-                                            location,
+                                            DictSlot::Field(&mut *location),
                                             copy_id,
                                         );
                                     }
@@ -353,7 +357,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(value: *mut Value) -> i32 {
                 }
             };
             // Frame borrow is dropped before calling `one` so `stack` may reallocate freely.
-            ok = one(&mut stack, leaf, copy_id);
+            ok = one(&mut stack, &mut *leaf, copy_id);
         }
         i32::from(ok)
     }

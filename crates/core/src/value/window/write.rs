@@ -1207,35 +1207,38 @@ unsafe fn buf_write_make_backup(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn restore_write_backup(
-    backup: *mut u8,
+fn restore_write_backup(
+    backup: Option<&CStr>,
     copy: bool,
-    destination: *mut u8,
-    filename: *mut u8,
+    destination_is_filename: bool,
+    filename: &CStr,
     is_cow_temp: bool,
     new_file: bool,
     end: &mut i32,
-) {
+) -> bool {
+    let fname_ptr = filename.as_ptr().cast_mut().cast();
+    // SAFETY: `backup` (if present) and `filename` are valid NUL-terminated paths on the main thread.
     unsafe {
-        if !backup.is_null() && (destination == filename || is_cow_temp) {
+        if let Some(backup_cstr) = backup
+            && (destination_is_filename || is_cow_temp)
+        {
+            let backup_ptr = backup_cstr.as_ptr().cast_mut().cast();
             if copy {
-                if !super::host::file_exists(filename) {
-                    eval_retired::vim_rename(backup, filename);
+                if !super::host::file_exists(fname_ptr) {
+                    eval_retired::vim_rename(backup_ptr, fname_ptr);
                 }
-                if super::host::file_exists(filename) {
-                    super::host::remove_file(backup);
+                if super::host::file_exists(fname_ptr) {
+                    super::host::remove_file(backup_ptr);
                 }
             } else {
-                eval_retired::vim_rename(backup, filename);
+                eval_retired::vim_rename(backup_ptr, fname_ptr);
             }
         }
-        if !new_file && !super::host::file_exists(filename) {
+        if !new_file && !super::host::file_exists(fname_ptr) {
             *end = 0;
         }
-        if !is_cow_temp && destination != filename {
-            crate::allocation::xfree(destination.cast());
-        }
     }
+    !is_cow_temp && !destination_is_filename
 }
 fn write_message_append(text: &CStr) {
     // SAFETY: `IO_BUFFER` is a static 1025-byte scratch buffer and `text` is a valid CStr on the main thread.
@@ -1492,15 +1495,17 @@ unsafe fn buf_write(
                 );
                 if *super::host::buffer_interrupt() {
                     error.set_translated(Some(super::host::write_error_text(0)), None);
-                    restore_write_backup(
-                        backup,
+                    if restore_write_backup(
+                        (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
                         backup_copy,
-                        destination,
-                        filename,
+                        destination == filename,
+                        CStr::from_ptr(filename.cast()),
                         false,
                         new_file,
                         &mut end,
-                    );
+                    ) {
+                        crate::allocation::xfree(destination.cast());
+                    }
                     break 'operation false;
                 }
             }
@@ -1549,15 +1554,17 @@ unsafe fn buf_write(
                     destination = eval_retired::vim_tempname();
                     if destination.is_null() {
                         error.set_translated(Some(c"E214: Can't find temp file for writing"), None);
-                        restore_write_backup(
-                            backup,
+                        if restore_write_backup(
+                            (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
                             backup_copy,
-                            destination,
-                            filename,
+                            destination == filename,
+                            CStr::from_ptr(filename.cast()),
                             false,
                             new_file,
                             &mut end,
-                        );
+                        ) {
+                            crate::allocation::xfree(destination.cast());
+                        }
                         break 'operation false;
                     }
                 }
@@ -1573,15 +1580,17 @@ unsafe fn buf_write(
                         Some(c"E213: Cannot convert (add ! to write without conversion)"),
                         None,
                     );
-                    restore_write_backup(
-                        backup,
+                    if restore_write_backup(
+                        (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
                         backup_copy,
-                        destination,
-                        filename,
+                        destination == filename,
+                        CStr::from_ptr(filename.cast()),
                         false,
                         new_file,
                         &mut end,
-                    );
+                    ) {
+                        crate::allocation::xfree(destination.cast());
+                    }
                     break 'operation false;
                 }
                 not_converted = true;
@@ -1735,18 +1744,20 @@ unsafe fn buf_write(
                                 }
                             }
                         }
-                        restore_write_backup(
-                            backup,
+                        if restore_write_backup(
+                            (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
                             backup_copy,
-                            destination,
-                            filename,
+                            destination == filename,
+                            CStr::from_ptr(filename.cast()),
                             #[cfg(unix)]
                             cow_temp.is_some(),
                             #[cfg(not(unix))]
                             false,
                             new_file,
                             &mut end,
-                        );
+                        ) {
+                            crate::allocation::xfree(destination.cast());
+                        }
                         break 'operation false;
                     }
                     state.fd = descriptor;
