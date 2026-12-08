@@ -1,5 +1,5 @@
 //! Non-Unix startup expansion and Windows shellslash option changes.
-use super::{Host, entry, list_of, reovim_arglist_set};
+use super::{Host, entry, list_of, retired};
 use crate::{
     allocation::{reovim_xmalloc, reovim_xstrdup},
     options::load,
@@ -34,7 +34,7 @@ pub(crate) unsafe fn reovim_arglist_expand_startup(
         ) != 0
             && n > 0
         {
-            reovim_arglist_set(global, n, expanded, 1, numbers, number_count, h);
+            retired::alist_set(global, n, expanded, 1, numbers, number_count);
             crate::paths::native::free_wild(count, old);
         }
         *suffixes = saved;

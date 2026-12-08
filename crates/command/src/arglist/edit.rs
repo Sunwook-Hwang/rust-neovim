@@ -98,7 +98,7 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
             let mut found = false;
             let mut j = 0;
             while j < (*current_list(h)).entries.len {
-                let item = super::reovim_arglist_name(entry(current_list(h), j), h);
+                let item = super::retired::alist_name(entry(current_list(h), j));
                 if reovim_vim_regexec_string(&mut m, item, 0, false) {
                     found = true;
                     delete_range(j, j + 1, h);
@@ -180,14 +180,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
                 reovim_xfree(files.cast());
             } else {
                 debug_assert_eq!(action, SET);
-                super::reovim_arglist_set(
+                super::retired::alist_set(
                     current_list(h),
                     count,
                     files,
                     i32::from(will_edit),
                     ptr::null(),
                     0,
-                    h,
                 );
             }
         }

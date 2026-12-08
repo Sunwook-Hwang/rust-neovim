@@ -1,6 +1,6 @@
 //! Ex commands that select, display and edit argument-list entries.
 use super::edit::{ADD, DELETE, SET, reovim_arglist_edit};
-use super::{Host, current_list, entry, list_of, reovim_arglist_name};
+use super::{Host, current_list, entry, list_of, retired};
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
 use crate::command::{
     buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
@@ -72,10 +72,10 @@ pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) 
         } else {
             let mut other = true;
             if reovim_buf_hide(*crate::value::window::host::current_buf()) {
-                let p = crate::paths::native::fix_name(reovim_arglist_name(
-                    entry(current_list(h), arg),
-                    h,
-                ));
+                let p = crate::paths::native::fix_name(retired::alist_name(entry(
+                    current_list(h),
+                    arg,
+                )));
                 other = reovim_otherfile_buf(
                     *crate::value::window::host::current_buf(),
                     p,
@@ -98,7 +98,7 @@ pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) 
             reovim_base::editor_globals::set_arg_had_last(true);
         }
         let win = *crate::value::window::host::current_win();
-        let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);
+        let name = retired::alist_name(entry(current_list(h), *index(h)));
         let flags = i32::from(reovim_buf_hide(
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::BUFFER)
@@ -175,7 +175,7 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg) {
             if super::reovim_arglist_check_locked(h) == 0 {
                 return;
             }
-            super::reovim_arglist_unlink(current_list(h), h);
+            retired::alist_unlink(current_list(h));
             if (*e).cmdidx == CMD_ARGGLOBAL {
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
@@ -201,7 +201,7 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg) {
             crate::completion::reovim_gotocmdline(true);
             let mut i = 0;
             while i < count(h) {
-                *items.add(i as usize) = reovim_arglist_name(entry(current_list(h), i), h);
+                *items.add(i as usize) = retired::alist_name(entry(current_list(h), i));
                 i += 1;
             }
             super::retired::list_in_columns(items, count(h), *index(h));

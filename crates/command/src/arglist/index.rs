@@ -1,5 +1,5 @@
 //! Track which argument each window displays, including alternate names of one file.
-use super::{Host, current_list, entry, list_of, reovim_arglist_name};
+use super::{Host, current_list, entry, list_of, retired};
 use crate::allocation::reovim_xfree;
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
@@ -20,16 +20,18 @@ pub(super) unsafe fn matches_buffer(
         }
         let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
             .read(reovim_state::typed_refs::buf::FULL_NAME);
-        !name.is_null() && (h.full_compare)(reovim_arglist_name(item, h), name, true, true) & 1 != 0
+        !name.is_null() && (h.full_compare)(retired::alist_name(item), name, true, true) & 1 != 0
     }
 }
 
-pub(super) unsafe fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) -> bool {
+pub unsafe extern "C" fn reovim_arglist_editing_index_default(win: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
+        let h = super::retired::state_host();
         let list = list_of(win, h);
         let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::ARG_INDEX);
-        (0..(*list).entries.len).contains(&index)
+        (0..(*list).len()).contains(&index)
             && matches_buffer(
                 list,
                 index,
@@ -41,13 +43,15 @@ pub(super) unsafe fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) ->
     }
 }
 
-pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
+pub unsafe extern "C" fn reovim_arglist_check_index_default(win: *mut c_void) {
+    // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
+        let h = super::retired::state_host();
         let list = list_of(win, h);
-        let count = (*list).entries.len;
+        let count = (*list).len();
         let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::ARG_INDEX);
-        let invalid = count > 1 && !reovim_arglist_editing_index(win, h);
+        let invalid = count > 1 && !reovim_arglist_editing_index_default(win);
         *field(win, h.win_index_invalid) = i32::from(invalid);
         if list != h.global {
             return;
@@ -75,6 +79,7 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
 }
 
 pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
+    // SAFETY: Tab and window lists remain valid on the editor main thread.
     unsafe {
         let mut tp = *crate::value::window::host::first_tab();
         while !tp.is_null() {
@@ -87,7 +92,7 @@ pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
             };
             while !win.is_null() {
                 if list_of(win, h) == current_list(h) {
-                    reovim_arglist_check_index(win, h);
+                    reovim_arglist_check_index_default(win);
                 }
                 win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::NEXT)
@@ -101,17 +106,20 @@ pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
 }
 
 pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
+    // SAFETY: Caller guarantees `0 <= first <= end <= list.len()`.
     unsafe {
-        let list = current_list(h);
-        for i in first..end {
-            reovim_xfree((*entry(list, i)).name.cast());
+        let list = &mut *current_list(h);
+        let first_u = first as usize;
+        let end_u = end as usize;
+        let entries = list.entries_mut();
+        for item in &entries[first_u..end_u] {
+            reovim_xfree(item.name.cast());
         }
-        ptr::copy(
-            entry(list, end),
-            entry(list, first),
-            ((*list).entries.len - end) as usize,
-        );
-        (*list).entries.len -= end - first;
+        let len_u = entries.len();
+        if end_u < len_u {
+            entries.copy_within(end_u..len_u, first_u);
+        }
+        list.entries.len -= end - first;
     }
 }
 

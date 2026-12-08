@@ -1,5 +1,5 @@
 //! :all visits existing tabs and windows before opening the missing argument files.
-use super::{Host, current_list, entry, list_of, reovim_arglist_name, reovim_arglist_unlink};
+use super::{Host, current_list, entry, list_of, retired};
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree},
     autocmd::context::reovim_autocmd_is_window,
@@ -126,7 +126,7 @@ unsafe fn mark_window(
                 index = s.len;
             }
             if list_of(win, h) != s.list {
-                reovim_arglist_unlink(list_of(win, h), h);
+                retired::alist_unlink(list_of(win, h));
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::ALIST)
                     .cast() = s.list;
@@ -329,7 +329,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                     s.new_win = *crate::value::window::host::current_win();
                     s.new_tab = *crate::value::window::host::current_tab();
                 }
-                let name = reovim_arglist_name(entry(s.list, i), h);
+                let name = retired::alist_name(entry(s.list, i));
                 let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
                 )
@@ -409,7 +409,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         let last_tab = *crate::value::window::host::current_tab();
         reovim_win_enter(reovim_lastwin_nofloating(ptr::null_mut()), false);
         reovim_arglist_open_windows(&mut s, count, a);
-        reovim_arglist_unlink(s.list, h);
+        retired::alist_unlink(s.list);
         *h.locked = locked;
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
         if last_tab != s.new_tab {
