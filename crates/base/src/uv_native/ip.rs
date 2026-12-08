@@ -122,23 +122,15 @@ pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i3
     };
     let (host, scope_id) = match text.split_once('%') {
         Some((h, zone)) => {
-            if zone.is_empty() {
-                return -EINVAL;
-            }
-            let Ok(c_zone) = std::ffi::CString::new(zone) else {
-                return -EINVAL;
-            };
-            // Match libuv: resolve interface name first, then fall back to numeric scope ID.
-            // SAFETY: `c_zone` is NUL-terminated.
-            let idx = unsafe { if_nametoindex(c_zone.as_ptr()) };
-            let id = if idx != 0 {
-                idx
-            } else if let Ok(num) = zone.parse::<u32>() {
-                num
-            } else {
-                return -EINVAL;
-            };
-            (h, id)
+            // Match libuv Unix `uv_ip6_addr`: resolve interface name via `if_nametoindex`,
+            // leaving `sin6_scope_id = 0` on empty/unknown/numeric zone without failing EINVAL.
+            let idx = std::ffi::CString::new(zone)
+                .map(|c_zone| {
+                    // SAFETY: `c_zone` is NUL-terminated.
+                    unsafe { if_nametoindex(c_zone.as_ptr()) }
+                })
+                .unwrap_or(0);
+            (h, idx)
         }
         None => (text, 0),
     };
