@@ -938,6 +938,25 @@ pub struct RegMatch {
     column: i32,
     ignorecase: bool,
 }
+
+impl RegMatch {
+    /// Creates a zeroed `RegMatch` bound to `program` with the given case-sensitivity.
+    pub const fn new(program: *mut c_void, ignorecase: bool) -> Self {
+        Self {
+            program,
+            start: [ptr::null_mut(); 10],
+            end: [ptr::null_mut(); 10],
+            column: 0,
+            ignorecase,
+        }
+    }
+}
+
+impl Default for RegMatch {
+    fn default() -> Self {
+        Self::new(ptr::null_mut(), false)
+    }
+}
 evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Value, command: *mut c_void) -> i32, {
     // SAFETY: context owns temporary source lines; diagnostics are emitted only when none were raised.
     unsafe {
@@ -3328,6 +3347,27 @@ pub struct LValue {
     dict_item: *mut DictItem,
     key: *mut u8,
     blob: *mut Blob,
+}
+
+impl Default for LValue {
+    fn default() -> Self {
+        Self {
+            name: ptr::null(),
+            len: 0,
+            expanded: ptr::null_mut(),
+            tv: ptr::null_mut(),
+            item: ptr::null_mut(),
+            list: ptr::null_mut(),
+            range: false,
+            empty_end: false,
+            first: 0,
+            last: 0,
+            dict: ptr::null_mut(),
+            dict_item: ptr::null_mut(),
+            key: ptr::null_mut(),
+            blob: ptr::null_mut(),
+        }
+    }
 }
 evaluation!(do_lock_var, reovim_do_lock_var, (e, value: *mut LValue, _name_end: *mut u8, command: *mut c_void, deep: i32) -> i32, {
     // SAFETY: list range indices and variable flags are updated in original callback order.

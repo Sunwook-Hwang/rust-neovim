@@ -49,10 +49,10 @@ use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint
 pub const IOSIZE: usize = 1025;
 pub(crate) const DO_NOT_FREE_CNT: i32 = 1073741823;
 pub(crate) const LUA_NOREF: i32 = -2;
-const EVENT_FUNCUNDEFINED: i32 = 68;
+pub(super) const EVENT_FUNCUNDEFINED: i32 = 68;
 pub(crate) const CMD_DEFER: i32 = 113;
 pub(crate) const EXPAND_USER_FUNC: i32 = 19;
-const DOCMD_FUNC_FLAGS: i32 = 7;
+pub(super) const DOCMD_FUNC_FLAGS: i32 = 7;
 const UI_CMDLINE: i32 = 0;
 const VV_TESTING: i32 = 76;
 
@@ -117,27 +117,9 @@ pub(crate) unsafe extern "C" fn reovim_user_testing() -> bool {
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
 }
 
-pub(super) unsafe extern "C" fn reovim_userfunc_fatal_unref() {
-    unsafe {
-        internal_error(c"func_unref()".as_ptr().cast());
-        std::process::abort();
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool {
-    unsafe {
-        crate::autocmd::retired::apply_autocmds(
-            EVENT_FUNCUNDEFINED,
-            name.cast(),
-            name.cast(),
-            true,
-            ptr::null_mut(),
-        )
-    }
-}
-
 #[inline]
 unsafe fn estack_top() -> *mut u8 {
+    // SAFETY: `exestack` holds at least one active frame during user-function execution.
     unsafe {
         (*exestack.get())
             .data
@@ -147,48 +129,18 @@ unsafe fn estack_top() -> *mut u8 {
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_source_line() -> *mut i32 {
+    // SAFETY: Top `estack` entry begins with `i32` line number.
     unsafe { estack_top().cast::<i32>() }
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_source_name() -> *const u8 {
+    // SAFETY: Top `estack` entry stores name pointer at byte offset 8.
     unsafe { *estack_top().add(8).cast::<*const u8>() }
-}
-
-pub(super) unsafe extern "C" fn reovim_userfunc_find_breakpoint(name: *mut u8, after: i32) -> i32 {
-    unsafe { dbg_find_breakpoint(false, name, after) }
 }
 
 pub(super) use super::super::debugger::retired::entry_dbg_breakpoint as reovim_userfunc_breakpoint;
 
-pub(super) unsafe extern "C" fn reovim_userfunc_stack_length() -> i32 {
-    0
-}
-
-pub(super) unsafe extern "C" fn reovim_userfunc_stack_check(_before: i32) {}
-
-pub(super) unsafe extern "C" fn reovim_userfunc_profile_match(name: *mut u8) -> bool {
-    unsafe { has_profiling(false, name, ptr::null_mut()) }
-}
-
-pub unsafe extern "C-unwind" fn reovim_userfunc_get_func_line_unwind(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    do_concat: bool,
-) -> *mut u8 {
-    unsafe { entry_get_func_line(c, cookie, indent, do_concat) }
-}
-
-pub(super) unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(
-            ptr::null_mut(),
-            Some(reovim_userfunc_get_func_line_unwind),
-            fc.cast(),
-            DOCMD_FUNC_FLAGS,
-        );
-    }
-}
+pub use super::reovim_user_get_func_line as reovim_userfunc_get_func_line_unwind;
 
 pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
     code: i32,
@@ -232,11 +184,8 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
 }
 
 pub(crate) unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
+    // SAFETY: Queries UI capabilities on the main editor thread.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_CMDLINE) }
-}
-
-pub(super) unsafe extern "C" fn reovim_userfunc_completion_context(context: *mut c_void) -> i32 {
-    unsafe { *context.cast::<u8>().add(8).cast::<i32>() }
 }
 
 pub(super) use crate::completion::ex_getln_retired::{
