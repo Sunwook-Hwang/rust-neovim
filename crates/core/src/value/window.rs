@@ -2267,58 +2267,6 @@ fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
 pub fn reovim_win_find_tabpage(target: *mut c_void) -> *mut c_void {
     win_find_tabpage(target)
 }
-/// Pure Safe Rust helper appending `fr_mut` immediately after `after_mut` in a sibling list.
-fn frame_append_live(mut after_mut: LiveFrameMut<'_>, mut fr_mut: LiveFrameMut<'_>) {
-    let after_ref = after_mut.raw();
-    let fr_ref = fr_mut.raw();
-    let next_ref = after_mut.as_ref().next().map(LiveFrame::raw);
-    if let Some(mut next_mut) = after_mut.linked_mut::<FrameTag>(frame_field::NEXT) {
-        next_mut.set_prev(Some(fr_ref));
-    }
-    fr_mut.set_next(next_ref);
-    after_mut.set_next(Some(fr_ref));
-    fr_mut.set_prev(Some(after_ref));
-}
-
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_frame_append(after: *mut c_void, fr: *mut c_void) {
-    // SAFETY: Caller guarantees `after` and `fr` are live writable `frame_T` on the main thread.
-    let (Some(after_mut), Some(fr_mut)) =
-        (unsafe { (LiveFrameMut::from_raw(after), LiveFrameMut::from_raw(fr)) })
-    else {
-        return;
-    };
-    frame_append_live(after_mut, fr_mut);
-}
-
-/// Pure Safe Rust helper inserting `fr_mut` immediately before `before_mut` in a sibling list.
-fn frame_insert_live(mut before_mut: LiveFrameMut<'_>, mut fr_mut: LiveFrameMut<'_>) {
-    let before_ref = before_mut.raw();
-    let fr_ref = fr_mut.raw();
-    let prev_ref = before_mut.as_ref().prev().map(LiveFrame::raw);
-    fr_mut.set_next(Some(before_ref));
-    fr_mut.set_prev(prev_ref);
-    if let Some(mut prev_mut) = before_mut.linked_mut::<FrameTag>(frame_field::PREV) {
-        prev_mut.set_next(Some(fr_ref));
-    } else if let Some(mut parent_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::PARENT) {
-        parent_mut.set_child(Some(fr_ref));
-    }
-    before_mut.set_prev(Some(fr_ref));
-}
-
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_frame_insert(before: *mut c_void, fr: *mut c_void) {
-    // SAFETY: Caller guarantees `before` and `fr` are live writable `frame_T` on the main thread.
-    let (Some(before_mut), Some(fr_mut)) =
-        (unsafe { (LiveFrameMut::from_raw(before), LiveFrameMut::from_raw(fr)) })
-    else {
-        return;
-    };
-    frame_insert_live(before_mut, fr_mut);
-}
-
 /// Pure Safe Rust helper unlinking `fr_mut` from its sibling and parent links.
 fn frame_remove_live(mut fr_mut: LiveFrameMut<'_>) {
     let prev_ref = fr_mut.as_ref().prev().map(LiveFrame::raw);
@@ -2461,17 +2409,6 @@ fn make_snapshot_rec_live(src: LiveFrame<'_>) -> *mut c_void {
         dst.write(frame_field::WIN, cur_win.as_ptr());
     }
     copy
-}
-
-/// # Safety
-/// `fr` must be null or a live `frame_T`, and `out` must be a writable `*mut c_void` slot.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
-    // SAFETY: Caller passes null or a live `frame_T` and a writable `out` slot on the editor main thread.
-    let (Some(src), Some(out_slot)) = (unsafe { (LiveFrame::from_raw(fr), out.as_mut()) }) else {
-        return;
-    };
-    *out_slot = make_snapshot_rec_live(src);
 }
 
 /// Recursively frees an owned snapshot `frame_T` tree in post-order.
@@ -3273,22 +3210,6 @@ fn restore_snapshot_rec_live(
     wp
 }
 
-/// # Safety
-/// `sn` and `fr` must be null or live `frame_T` trees on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_restore_snapshot_rec(
-    sn: *mut c_void,
-    fr: *mut c_void,
-) -> *mut c_void {
-    // SAFETY: Caller passes null or live `frame_T` pointers on the editor main thread.
-    let (Some(live_sn), Some(live_fr)) =
-        (unsafe { (LiveFrame::from_raw(sn), LiveFrameMut::from_raw(fr)) })
-    else {
-        return ptr::null_mut();
-    };
-    restore_snapshot_rec_live(live_sn, live_fr).map_or(ptr::null_mut(), WindowRef::as_ptr)
-}
-
 /// Safe kernel restoring `curtab`'s snapshot at `index` (if compatible with `topframe`) and clearing it.
 pub(super) fn restore_snapshot_live(index: i32, close: i32) {
     let Some(cur_tab) = host::curtab_live() else {
@@ -3936,8 +3857,7 @@ pub mod host {
 
     #[inline]
     pub fn is_buffer_help(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe { super::eval_retired::reovim_window_help_buffer(b.as_ptr()) }
+        crate::upcalls_l2_storage::buffer_type_live(b, 0)
     }
 
     #[inline]

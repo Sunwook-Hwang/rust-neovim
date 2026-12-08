@@ -11,6 +11,7 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
+use reovim_base::typed_refs::{LiveBuffer, LiveExarg, LiveFrame, LiveWindow, buf, exarg, win};
 use std::ffi::CString;
 
 const NVIM_VERSION_MAJOR: c_int = 0;
@@ -22,13 +23,6 @@ const K_UI_MULTIGRID: i32 = 6;
 const HLF_8: usize = 1;
 const LOWEST_WIN_ID: i32 = 1000;
 const SHM_INTRO: u8 = b'I';
-
-const EXARG_ARG_OFFSET: usize = 0;
-const BUF_HANDLE_OFFSET: usize = 0;
-const BUF_FNAME_OFFSET: usize = 176;
-const WIN_HANDLE_OFFSET: usize = 0;
-const WIN_GRID_OFFSET: usize = 10304;
-const FRAME_HEIGHT_OFFSET: usize = 12;
 
 use crate::startup::globals_retired;
 use crate::text::strings_retired::reovim_text_gettext;
@@ -140,31 +134,35 @@ unsafe fn lua_version() -> CString {
 }
 
 unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
+    // SAFETY: `firstwin` or `default_gridview` is a live main-thread grid for `grid_line_start`.
     unsafe {
         let grid = if window_grid {
             let firstwin = *globals_retired::firstwin
                 .get()
                 .cast_const()
                 .cast::<*mut c_void>();
-            firstwin.cast::<u8>().add(WIN_GRID_OFFSET).cast()
+            LiveWindow::from_raw(firstwin)
+                .map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
         } else {
             globals_retired::default_gridview.get().cast()
         };
-        grid_line_start(grid, row);
+        grid_line_start(grid.cast(), row);
     }
 }
 
 unsafe extern "C" fn reovim_intro_special_key() -> i32 {
+    // SAFETY: `hl_attr_active` points to the live highlight attribute table on the main thread.
     unsafe {
         let hl_attr_active = *globals_retired::hl_attr_active
             .get()
             .cast_const()
             .cast::<*const i32>();
-        *hl_attr_active.add(HLF_8)
+        core::slice::from_raw_parts(hl_attr_active, HLF_8 + 1)[HLF_8]
     }
 }
 
 unsafe extern "C" fn do_intro_line(row: i32, mesg: *const u8, colon: bool, is_logo: bool) {
+    // SAFETY: Caller supplies a live screen grid and NUL-terminated `mesg`.
     unsafe {
         display::reovim_do_intro_line(
             row,
@@ -179,6 +177,7 @@ unsafe extern "C" fn do_intro_line(row: i32, mesg: *const u8, colon: bool, is_lo
 }
 
 pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
+    // SAFETY: Caller guarantees `version_str` is a valid NUL-terminated C string.
     unsafe {
         super::reovim_has_nvim_version(
             version_str,
@@ -203,8 +202,10 @@ pub extern "C" fn has_vim_patch(n: c_int, major_minor_version: c_int) -> bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_version(eap: *mut c_void) {
+    // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` on the main thread.
     unsafe {
-        let arg = *eap.cast::<u8>().add(EXARG_ARG_OFFSET).cast::<*const u8>();
+        let arg = LiveExarg::from_raw(eap)
+            .map_or(ptr::null(), |ex| ex.read(exarg::ARGUMENT).cast_const());
         display::reovim_ex_version(arg, K_UI_MESSAGES);
     }
 }
@@ -212,6 +213,7 @@ pub unsafe extern "C-unwind" fn ex_version(eap: *mut c_void) {
 pub use display::reovim_list_in_columns as list_in_columns;
 
 pub unsafe extern "C-unwind" fn list_lua_version() {
+    // SAFETY: `lua_version()` reads the main-thread Lua state and returns an owned NUL-terminated `CString`.
     unsafe {
         let version = lua_version();
         crate::message::reovim_msg_puts(version.as_ptr().cast());
@@ -219,6 +221,7 @@ pub unsafe extern "C-unwind" fn list_lua_version() {
 }
 
 pub unsafe extern "C-unwind" fn list_version() {
+    // SAFETY: Version strings and default path globals remain live static C strings on the main thread.
     unsafe {
         let info = VersionInfo {
             long: (*longVersion.get()).cast_const(),
@@ -242,7 +245,8 @@ pub unsafe extern "C-unwind" fn list_version() {
 }
 
 pub unsafe extern "C" fn may_show_intro() -> bool {
-    unsafe {
+    // SAFETY: `curbuf`, `curwin`, and `p_shm` are live editor globals on the main thread.
+    let (live_buf, live_win, buf_empty, one_win, shortmess) = unsafe {
         let buf = *globals_retired::curbuf
             .get()
             .cast_const()
@@ -255,22 +259,35 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
             .get()
             .cast_const()
             .cast::<*const c_char>();
-        let fname = *buf.cast::<u8>().add(BUF_FNAME_OFFSET).cast::<*const u8>();
-        let buf_handle = *buf.cast::<u8>().add(BUF_HANDLE_OFFSET).cast::<i32>();
-        let win_handle = *win.cast::<u8>().add(WIN_HANDLE_OFFSET).cast::<i32>();
-        display::should_show_intro(
+        let shortmess = if p_shm.is_null() {
+            &[]
+        } else {
+            core::ffi::CStr::from_ptr(p_shm).to_bytes()
+        };
+        (
+            LiveBuffer::from_raw(buf),
+            LiveWindow::from_raw(win),
             crate::storage::buffer::is_empty(buf),
-            !fname.is_null(),
-            buf_handle,
-            win_handle == LOWEST_WIN_ID,
             crate::value::window::one_window_native(win, ptr::null_mut()),
-            core::ffi::CStr::from_ptr(p_shm).to_bytes(),
-            SHM_INTRO,
+            shortmess,
         )
-    }
+    };
+    let named = live_buf.is_some_and(|b| !b.read(buf::FNAME).is_null());
+    let buf_handle = live_buf.map_or(0, LiveBuffer::number);
+    let win_handle = live_win.map_or(0, LiveWindow::handle);
+    display::should_show_intro(
+        buf_empty,
+        named,
+        buf_handle,
+        win_handle == LOWEST_WIN_ID,
+        one_win,
+        shortmess,
+        SHM_INTRO,
+    )
 }
 
 pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
+    // SAFETY: `p_ls` and `topframe` are live main-thread globals; `info` pointers are static.
     unsafe {
         let p_ls = *globals_retired::p_ls.get().cast_const().cast::<i64>();
         let frame_height = if p_ls > 1 {
@@ -278,7 +295,7 @@ pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
                 .get()
                 .cast_const()
                 .cast::<*mut c_void>();
-            *topframe.cast::<u8>().add(FRAME_HEIGHT_OFFSET).cast::<i32>()
+            LiveFrame::from_raw(topframe).map_or(0, LiveFrame::height)
         } else {
             0
         };
@@ -298,6 +315,7 @@ pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_intro(_eap: *mut c_void) {
+    // SAFETY: Screen clear, intro display, and input upcalls run on the initialized editor main thread.
     unsafe {
         crate::upcalls_l6_screen::reovim_upcall_l6s_clear();
         intro_message(true);

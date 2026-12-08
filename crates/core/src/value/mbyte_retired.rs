@@ -18,8 +18,8 @@ use crate::{
     },
     unicode::{
         CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
-        reovim_unicode_ptr2cells_len, reovim_utf_ambiguous, reovim_utf_char2bytes,
-        reovim_utf_char2cells, reovim_utf_class, reovim_utf_printable,
+        reovim_unicode_ptr2cells_len, reovim_utf_ambiguous, reovim_utf_char2cells,
+        reovim_utf_printable,
     },
     upcalls_l4_eval::{
         reovim_upcall_l4e_t_chartab as reovim_chartab, reovim_upcall_l4e_t_f_charclass,
@@ -43,7 +43,6 @@ pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
 pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-use reovim_base::unicode::iswordc_tab as vim_iswordc_tab;
 
 pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     // SAFETY: Caller passes a valid UTF-8 byte slice `(buf, len)` for screen-char interning.
@@ -561,21 +560,8 @@ pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
 }
 
 pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> i32 {
-    // SAFETY: `p` points to a valid UTF-8 byte sequence and `chartab` is a valid buffer chartab.
-    unsafe {
-        let b = *p;
-        if utf8len_tab[b as usize] == 1 {
-            if b == 0 || b == b' ' || b == b'\t' {
-                return 0;
-            }
-            return if vim_iswordc_tab(b as i32, &*chartab.cast::<[u64; 4]>()) {
-                2
-            } else {
-                1
-            };
-        }
-        reovim_mb_class(p, chartab, reovim_unicode_property)
-    }
+    // SAFETY: `p` is readable through its first decoding boundary and `chartab` is a valid buffer chartab.
+    unsafe { reovim_mb_class(p, chartab, reovim_unicode_property) }
 }
 
 pub extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
@@ -704,16 +690,10 @@ pub unsafe extern "C" fn utf_composinglike(
 }
 
 pub unsafe extern "C" fn utf_iscomposing(c1: i32, c2: i32, state: *mut i32) -> bool {
-    // SAFETY: Caller passes a valid grapheme state pointer.
-    unsafe {
-        grapheme::reovim_iscomposing(
-            c1,
-            c2,
-            state,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
+    // SAFETY: Caller passes null or a valid writable grapheme state pointer.
+    let state = unsafe { state.as_mut() };
+    !crate::utf8proc::grapheme_break_stateful(c1, c2, state)
+        || grapheme::reovim_arabic_combine(c1, c2, arabic_shape())
 }
 
 pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
@@ -823,14 +803,10 @@ pub extern "C" fn utf_char2len(c: i32) -> i32 {
 }
 
 pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
-    // SAFETY: Caller passes a writable output buffer large enough for encoded UTF-8 bytes.
-    unsafe {
-        if c < 0x80 {
-            *buf = c as u8;
-            return 1;
-        }
-        reovim_utf_char2bytes(c, buf)
-    }
+    let needed = crate::unicode::char_encoded_len(c);
+    // SAFETY: Caller passes a writable output buffer large enough for `needed` (1..=6) UTF-8 bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, needed) };
+    crate::unicode::char2bytes_slice(c, out) as i32
 }
 
 pub extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
@@ -845,14 +821,15 @@ pub extern "C" fn utf_class(c: i32) -> i32 {
     let Some(live_buf) = crate::value::window::host::curbuf_live() else {
         return 0;
     };
-    let chartab = live_buf.field_ptr(buf::CHARTAB).cast::<u64>();
-    // SAFETY: `curbuf` is initialized on the main thread and has a valid `b_chartab` table.
-    unsafe { reovim_utf_class(c, chartab, reovim_unicode_property) }
+    let chartab = live_buf.read(buf::CHARTAB);
+    crate::unicode::utf_class_with(c, &chartab, crate::utf8proc::unicode_property_bits)
 }
 
 pub unsafe extern "C" fn utf_class_tab(c: i32, chartab: *const u64) -> i32 {
-    // SAFETY: Caller passes a valid buffer chartab pointer.
-    unsafe { reovim_utf_class(c, chartab, reovim_unicode_property) }
+    static EMPTY: [u64; 4] = [0; 4];
+    // SAFETY: Caller passes null or a valid 4-word buffer chartab pointer.
+    let table = unsafe { chartab.cast::<[u64; 4]>().as_ref() }.unwrap_or(&EMPTY);
+    crate::unicode::utf_class_with(c, table, crate::utf8proc::unicode_property_bits)
 }
 
 pub unsafe extern "C" fn utf_ambiguous_width(p: *const u8) -> bool {
@@ -1048,80 +1025,98 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
     }
 }
 
+fn list_from_value<'a>(val: ValueRef<'a>) -> Option<&'a crate::value::List> {
+    if val.kind() != crate::value::LIST {
+        return None;
+    }
+    // SAFETY: `val.kind() == LIST` guarantees `data.list` is the active union member.
+    unsafe { (*val.as_ptr()).data.list.as_ref() }
+}
+
+fn iter_list<'a>(list: &'a crate::value::List) -> impl Iterator<Item = ValueRef<'a>> {
+    let mut cur = list.first;
+    core::iter::from_fn(move || {
+        // SAFETY: `cur` is null or points to a live `ListItem` owned by `list`.
+        let item: &'a crate::value::ListItem = unsafe { cur.as_ref() }?;
+        cur = item.next;
+        Some(ValueRef::from_value(&item.value))
+    })
+}
+
+fn parse_cellwidth_row_numbers(
+    nums: impl IntoIterator<Item = i64>,
+    index: i64,
+) -> Result<CellInterval, (i32, i64)> {
+    let mut vals = [0i64; 3];
+    let mut count = 0usize;
+    for n in nums {
+        if count == 0 && n < 128 {
+            return Err((5, 0));
+        } else if count == 1 && n < vals[0] {
+            return Err((3, index));
+        } else if count == 2 && !(1..=2).contains(&n) {
+            return Err((4, index));
+        }
+        if count < 3 {
+            vals[count] = n;
+        }
+        count += 1;
+    }
+    if count != 3 {
+        return Err((2, index));
+    }
+    super::validate_cellwidth_row(vals[0], vals[1], vals[2], index)
+        .map_err(|err| err.to_code_and_arg())
+}
+
+fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
+    let Some(list) = eval_args.get(0).and_then(list_from_value) else {
+        mbyte_hf::width_error(0, 0);
+        return;
+    };
+    let mut rows = Vec::<CellInterval>::with_capacity(list.len.max(0) as usize);
+    for (index, item_val) in iter_list(list).enumerate() {
+        let index = index as i64;
+        let Some(row) = list_from_value(item_val) else {
+            mbyte_hf::width_error(1, index);
+            return;
+        };
+        let nums = iter_list(row).map_while(|v| match v.scalar_snapshot() {
+            Some(crate::value::ScalarSnapshot::Number(n)) => Some(n),
+            _ => None,
+        });
+        match parse_cellwidth_row_numbers(nums, index) {
+            Ok(interval) => rows.push(interval),
+            Err((code, arg)) => {
+                mbyte_hf::width_error(code, arg);
+                return;
+            }
+        }
+    }
+    if let Err(err) = super::sort_and_verify_cellwidths(&mut rows) {
+        let (code, arg) = err.to_code_and_arg();
+        mbyte_hf::width_error(code, arg);
+        return;
+    }
+    let old = cellwidths_swap(rows);
+    // SAFETY: Calls main-thread option validation upcall.
+    let error = unsafe { mbyte_hf::check_options() };
+    if !error.is_null() {
+        // SAFETY: `error` is a valid NUL-terminated error string from `check_options()`.
+        unsafe { (crate::value::typval_retired::reovim_value_message)(error) };
+        let _ = cellwidths_swap(old);
+        return;
+    }
+    crate::unicode::bump_cellwidths_generation();
+    // SAFETY: Marks all windows dirty for redraw on the main thread.
+    unsafe { super::changed_windows() };
+    mbyte_hf::redraw();
+}
+
 pub unsafe extern "C" fn f_setcellwidths(args: *mut Value, _rettv: *mut Value, _fptr: Data) {
     // SAFETY: Vimscript builtin ABI passes valid `UNKNOWN`-terminated `argvars` on the main thread.
-    unsafe {
-        if (*args).kind != crate::value::LIST || (*args).data.list.is_null() {
-            mbyte_hf::width_error(0, 0);
-            return;
-        }
-        let list = (*args).data.list;
-        let len = (*list).len as usize;
-        let mut rows = Vec::<crate::unicode::CellInterval>::with_capacity(len);
-        let mut item = (*list).first;
-        let mut index = 0i64;
-        while !item.is_null() {
-            let value = &raw const (*item).value;
-            if (*value).kind != crate::value::LIST || (*value).data.list.is_null() {
-                mbyte_hf::width_error(1, index);
-                return;
-            }
-            let row = (*value).data.list;
-            let mut number = (*row).first;
-            let mut vals = [0i64; 3];
-            let mut count = 0usize;
-            while !number.is_null() {
-                if (*number).value.kind != crate::value::NUMBER {
-                    break;
-                }
-                let n = (*number).value.data.number;
-                if count == 0 && n < 128 {
-                    mbyte_hf::width_error(5, 0);
-                    return;
-                } else if count == 1 && n < vals[0] {
-                    mbyte_hf::width_error(3, index);
-                    return;
-                } else if count == 2 && !(1..=2).contains(&n) {
-                    mbyte_hf::width_error(4, index);
-                    return;
-                }
-                if count < 3 {
-                    vals[count] = n;
-                }
-                number = (*number).next;
-                count += 1;
-            }
-            if count != 3 {
-                mbyte_hf::width_error(2, index);
-                return;
-            }
-            match super::validate_cellwidth_row(vals[0], vals[1], vals[2], index) {
-                Ok(interval) => rows.push(interval),
-                Err(err) => {
-                    let (code, arg) = err.to_code_and_arg();
-                    mbyte_hf::width_error(code, arg);
-                    return;
-                }
-            }
-            index += 1;
-            item = (*item).next;
-        }
-        if let Err(err) = super::sort_and_verify_cellwidths(&mut rows) {
-            let (code, arg) = err.to_code_and_arg();
-            mbyte_hf::width_error(code, arg);
-            return;
-        }
-        let old = cellwidths_swap(rows);
-        let error = mbyte_hf::check_options();
-        if !error.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(error);
-            let _ = cellwidths_swap(old);
-            return;
-        }
-        crate::unicode::bump_cellwidths_generation();
-        super::changed_windows();
-        mbyte_hf::redraw();
-    }
+    let eval_args = unsafe { EvalArgs::from_raw(args) };
+    f_setcellwidths_live(eval_args);
 }
 
 pub unsafe extern "C" fn f_getcellwidths(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
@@ -1147,7 +1142,6 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
 }
 
 pub unsafe extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Queries canonical encoding table by index on the main thread.
     reovim_get_encoding_name(idx)
 }
 
@@ -1216,5 +1210,29 @@ mod tests {
             panic!("expected Formatted for kind 6");
         }
         assert!(format_width_error(99, 0, &mut buf).is_none());
+    }
+
+    #[test]
+    fn parse_cellwidth_row_numbers_validates_bounds_and_counts() {
+        assert_eq!(
+            parse_cellwidth_row_numbers([0x100, 0x200, 2], 0),
+            Ok(CellInterval {
+                first: 0x100,
+                last: 0x200,
+                width: 2,
+            })
+        );
+        // Below ASCII triggers error 5 immediately even before count check
+        assert_eq!(parse_cellwidth_row_numbers([10], 3), Err((5, 0)));
+        assert_eq!(parse_cellwidth_row_numbers([0x200, 0x100], 4), Err((3, 4)));
+        assert_eq!(
+            parse_cellwidth_row_numbers([0x100, 0x200, 3], 2),
+            Err((4, 2))
+        );
+        assert_eq!(parse_cellwidth_row_numbers([0x100, 0x200], 1), Err((2, 1)));
+        assert_eq!(
+            parse_cellwidth_row_numbers([0x100, 0x200, 1, 99], 5),
+            Err((2, 5))
+        );
     }
 }
