@@ -428,34 +428,24 @@ pub mod upcall_exports {
 }
 
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_expr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_expr(
-    w: *mut core::ffi::c_void,
-) -> bool {
-    unsafe { crate::fold::reovim_fold_method_expr(w) }
+pub extern "C-unwind" fn reovim_upcall_l2_fold_method_expr(w: *mut core::ffi::c_void) -> bool {
+    crate::fold::method(w, 1, b'x')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_indent")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_indent(
-    w: *mut core::ffi::c_void,
-) -> bool {
-    unsafe { crate::fold::reovim_fold_method_indent(w) }
+pub extern "C-unwind" fn reovim_upcall_l2_fold_method_indent(w: *mut core::ffi::c_void) -> bool {
+    crate::fold::reovim_fold_method_indent(w)
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_marker")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_marker(
-    w: *mut core::ffi::c_void,
-) -> bool {
-    unsafe { crate::fold::reovim_fold_method_marker(w) }
+pub extern "C-unwind" fn reovim_upcall_l2_fold_method_marker(w: *mut core::ffi::c_void) -> bool {
+    crate::fold::method(w, 2, b'r')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_diff")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_diff(
-    w: *mut core::ffi::c_void,
-) -> bool {
-    unsafe { crate::fold::reovim_fold_method_diff(w) }
+pub extern "C-unwind" fn reovim_upcall_l2_fold_method_diff(w: *mut core::ffi::c_void) -> bool {
+    crate::fold::method(w, 0, b'd')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_syntax")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_method_syntax(
-    w: *mut core::ffi::c_void,
-) -> bool {
-    unsafe { crate::fold::reovim_fold_method_syntax(w) }
+pub extern "C-unwind" fn reovim_upcall_l2_fold_method_syntax(w: *mut core::ffi::c_void) -> bool {
+    crate::fold::method(w, 0, b's')
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_update_all")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_update_all(w: *mut core::ffi::c_void) {
@@ -473,36 +463,33 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_deepest_window(
     unsafe { crate::fold::reovim_fold_deepest_window(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_delete_tree")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_delete_tree(
+pub extern "C-unwind" fn reovim_upcall_l2_fold_delete_tree(
     b: *mut core::ffi::c_void,
     folds: *mut crate::garray::GArray,
 ) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::fold::reovim_fold_delete_tree(b, folds) }
+    crate::fold::reovim_fold_delete_tree(b, folds)
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_copy_state")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_copy_state(
+pub extern "C-unwind" fn reovim_upcall_l2_fold_copy_state(
     old: *mut core::ffi::c_void,
     new: *mut core::ffi::c_void,
 ) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::fold::reovim_fold_copy_state(old, new) }
+    crate::fold::reovim_fold_copy_state(old, new)
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_init")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_init(w: *mut core::ffi::c_void) {
-    unsafe { crate::fold::reovim_fold_init(w) }
+pub extern "C-unwind" fn reovim_upcall_l2_fold_init(w: *mut core::ffi::c_void) {
+    crate::fold::reovim_fold_init(w)
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_clear")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clear(w: *mut core::ffi::c_void) {
     unsafe { crate::fold::reovim_fold_clear(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_clone")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clone(
+pub extern "C-unwind" fn reovim_upcall_l2_fold_clone(
     source: *mut crate::garray::GArray,
     target: *mut crate::garray::GArray,
 ) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::fold::reovim_fold_clone(source, target) }
+    crate::fold::reovim_fold_clone(source, target)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_any_folding")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_has_any_folding(
@@ -517,6 +504,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_has_folding(
     first: *mut i32,
     last: *mut i32,
 ) -> bool {
+    // SAFETY: Caller passes valid `win_T*` and optional `first`/`last` out pointers.
     unsafe { crate::fold::retired::entry_hasFolding(win, line, first, last) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_folding_win")]
@@ -528,22 +516,23 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_has_folding_win(
     cache: bool,
     info: *mut core::ffi::c_void,
 ) -> bool {
+    // SAFETY: Caller passes valid `win_T*` and optional `first`/`last`/`info` out pointers.
     unsafe { crate::fold::retired::entry_hasFoldingWin(win, line, first, last, cache, info.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_find_wl_entry")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_find_wl_entry(
+pub extern "C-unwind" fn reovim_upcall_feat_fold_find_wl_entry(
     win: *mut core::ffi::c_void,
     line: i32,
 ) -> i32 {
-    unsafe { crate::fold::retired::entry_find_wl_entry(win, line) }
+    crate::fold::retired::entry_find_wl_entry(win, line)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_update")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_update(
+pub extern "C-unwind" fn reovim_upcall_feat_fold_update(
     win: *mut core::ffi::c_void,
     top: i32,
     bottom: i32,
 ) {
-    unsafe { crate::fold::retired::entry_foldUpdate(win, top, bottom) }
+    crate::fold::update_folds(win, top, bottom)
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_update_all")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_update_all(win: *mut core::ffi::c_void) {
@@ -554,11 +543,10 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_open_cursor() {
     crate::fold::retired::entry_foldOpenCursor()
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_method_manual")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
+pub extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
     win: *mut core::ffi::c_void,
 ) -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::fold::reovim_fold_method_manual(win) }
+    crate::fold::method(win, 3, b'u')
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_should_abort")]
@@ -566,23 +554,23 @@ pub extern "C-unwind" fn reovim_upcall_l4e_should_abort(ret: i32) -> bool {
     crate::ex_eval::retired::c_should_abort(ret)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_cause_errthrow")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_cause_errthrow(
+pub extern "C-unwind" fn reovim_upcall_l4e_cause_errthrow(
     mesg: *const u8,
     multiline: bool,
     severe: bool,
     ignore: bool,
     suppress: *mut bool,
 ) -> bool {
-    unsafe {
-        crate::ex_eval::pending::reovim_cause_errthrow(mesg, multiline, severe, ignore, suppress)
-    }
+    crate::ex_eval::pending::reovim_cause_errthrow(mesg, multiline, severe, ignore, suppress)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_enter_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_enter_cleanup(csp: *mut core::ffi::c_void) {
+    // SAFETY: Caller passes a valid `cleanup_T` pointer on the editor main thread.
     unsafe { crate::ex_eval::cleanup::reovim_enter_cleanup(csp.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_l4e_leave_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_leave_cleanup(csp: *mut core::ffi::c_void) {
+    // SAFETY: Caller passes a previously entered `cleanup_T` pointer on the editor main thread.
     unsafe { crate::ex_eval::cleanup::reovim_leave_cleanup(csp.cast()) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_aborting")]
@@ -598,31 +586,31 @@ pub extern "C-unwind" fn reovim_upcall_feat_ex_aborted_in_try() -> bool {
     crate::ex_eval::retired::c_aborted_in_try()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_exception_state_save")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_save(
+pub extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_save(
     estate: *mut core::ffi::c_void,
 ) {
-    unsafe { crate::ex_eval::retired::c_exception_state_save(estate.cast()) }
+    crate::ex_eval::retired::c_exception_state_save(estate.cast())
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_exception_state_clear")]
 pub extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_clear() {
     crate::ex_eval::retired::c_exception_state_clear()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_exception_state_restore")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_restore(
+pub extern "C-unwind" fn reovim_upcall_feat_ex_exception_state_restore(
     estate: *mut core::ffi::c_void,
 ) {
-    unsafe { crate::ex_eval::retired::c_exception_state_restore(estate.cast()) }
+    crate::ex_eval::retired::c_exception_state_restore(estate.cast())
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_update_force_abort")]
 pub extern "C-unwind" fn reovim_upcall_feat_ex_update_force_abort() {
     crate::ex_eval::retired::c_update_force_abort()
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_report_make_pending")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_report_make_pending(
+pub extern "C-unwind" fn reovim_upcall_feat_ex_report_make_pending(
     pending: i32,
     value: *mut core::ffi::c_void,
 ) {
-    unsafe { crate::ex_eval::retired::c_report_make_pending(pending, value) }
+    crate::ex_eval::retired::c_report_make_pending(pending, value)
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_cleanup_conditionals")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_cleanup_conditionals(

@@ -144,7 +144,10 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
 }
 /// # Safety
 /// Native globals and cleanup storage obey enter_cleanup; exception ownership transfers to cleanup.
+/// # Safety
+/// `cleanup` points to valid `cleanup_T` storage on the editor main thread.
 pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
+    // SAFETY: Caller passes valid `cleanup` storage on the editor main thread.
     unsafe {
         if *exc::errors() != 0
             || *exc::interrupted()
@@ -178,7 +181,10 @@ pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
 }
 /// # Safety
 /// Cleanup storage came from enter_cleanup and Native services preserve original lifetimes.
+/// # Safety
+/// `cleanup` points to previously initialized `cleanup_T` storage on the editor main thread.
 pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
+    // SAFETY: Caller passes previously initialized `cleanup` storage on the editor main thread.
     unsafe {
         let pending = (*cleanup).pending;
         if pending == 0 {

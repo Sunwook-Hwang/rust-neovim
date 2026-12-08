@@ -23,10 +23,12 @@ use super::{
 };
 pub use super::{
     reovim_aborted_in_try as c_aborted_in_try, reovim_aborting as c_aborting,
-    reovim_exception_state_clear as c_exception_state_clear,
-    reovim_exception_state_restore as c_exception_state_restore,
-    reovim_exception_state_save as c_exception_state_save, reovim_should_abort as c_should_abort,
+    reovim_exception_state_clear as c_exception_state_clear, reovim_should_abort as c_should_abort,
     reovim_update_force_abort as c_update_force_abort,
+};
+pub(crate) use super::{
+    reovim_exception_state_restore as c_exception_state_restore,
+    reovim_exception_state_save as c_exception_state_save,
 };
 use crate::garray::GArray;
 pub use crate::message::emsg;

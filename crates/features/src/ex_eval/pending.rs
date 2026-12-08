@@ -26,13 +26,14 @@ pub(crate) fn strip_vim_error_prefix_offset(bytes: &[u8]) -> usize {
 
 /// # Safety
 /// Native globals, mutable messages and ignore pointer obey cause_errthrow's contract.
-pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
+pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
     message: *const u8,
     multiline: bool,
     concat: bool,
     severe: bool,
     ignore: *mut bool,
 ) -> bool {
+    // SAFETY: Caller passes valid `message` and `ignore` pointers on the editor main thread.
     unsafe {
         if *life::suppress() {
             return false;
@@ -169,9 +170,7 @@ fn report_action(action: i32, pending: i32, value: *mut c_void) {
 }
 macro_rules! report_export {
     ($name:ident,$action:expr) => {
-        /// # Safety
-        /// Pending value and Native diagnostics services follow the original report contract.
-        pub unsafe extern "C-unwind" fn $name(pending: i32, value: *mut c_void) {
+        pub extern "C-unwind" fn $name(pending: i32, value: *mut c_void) {
             report_action($action, pending, value);
         }
     };
