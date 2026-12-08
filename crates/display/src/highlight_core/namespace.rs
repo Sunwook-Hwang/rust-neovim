@@ -152,15 +152,16 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
                 message: ptr::null_mut(),
             };
             let reference = (*p).highlight;
-            super::namespace_recursive_enter();
-            let ret = call_definition(reference, array, &mut error);
-            super::namespace_recursive_leave();
+            let ret = {
+                let _guard = super::NamespaceRecursiveGuard::enter();
+                call_definition(reference, array, &mut error)
+            };
             let mut fallback = true;
             let mut temporary = false;
             let mut attrs = empty_attrs();
             if ret.kind == 6 {
                 fallback = false;
-                let mut dict: dictionary::KeyHighlight = mem::zeroed();
+                let mut dict = dictionary::empty_key_highlight();
                 if crate::highlight::core::retired::reovim_hl_convert_definition(
                     ptr::addr_of_mut!(dict).cast(),
                     ret.data.dict,

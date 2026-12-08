@@ -1568,6 +1568,39 @@ pub struct DecorState {
     pub running_provider: bool,
     pub iterator_valid: bool,
 }
+impl Default for DecorState {
+    fn default() -> Self {
+        Self {
+            iterator: empty_mark_iter(),
+            slots: NativeVec {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            },
+            indices: NativeVec {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            },
+            current_end: 0,
+            future_begin: 0,
+            free_slot: 0,
+            new_ordering: 0,
+            window: ptr::null_mut(),
+            top_row: 0,
+            row: 0,
+            col_last: 0,
+            current: 0,
+            eol_col: 0,
+            conceal: 0,
+            conceal_char: 0,
+            conceal_attr: 0,
+            spell: 0,
+            running_provider: false,
+            iterator_valid: false,
+        }
+    }
+}
 const MARK_INVALID: u16 = 1 << 6;
 const MARK_END: u16 = 1 << 1;
 const MARK_EXT: u16 = 1 << 7;
@@ -3509,5 +3542,26 @@ mod layout_tests {
     fn string_object_cstr_sets_kind_and_byte_length() {
         let obj = string_object_cstr(c"right");
         assert_eq!(obj.kind, 4);
+    }
+
+    #[test]
+    fn decor_state_default_and_mem_take_safe() {
+        let mut state = DecorState {
+            row: 42,
+            spell: 3,
+            running_provider: true,
+            ..DecorState::default()
+        };
+        let saved = core::mem::take(&mut state);
+        assert_eq!(
+            (saved.row, saved.spell, saved.running_provider),
+            (42, 3, true)
+        );
+        assert_eq!(
+            (state.row, state.spell, state.running_provider),
+            (0, 0, false)
+        );
+        assert!(state.slots.items.is_null() && state.indices.items.is_null());
+        assert!(state.window.is_null() && !state.iterator_valid);
     }
 }

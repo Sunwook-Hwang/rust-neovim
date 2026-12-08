@@ -2,7 +2,7 @@
 use super::*;
 pub use reovim_state::highlight::core::dictionary::KeyHighlight;
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct KeyTerm {
     pub bold: bool,
     pub standout: bool,
@@ -21,6 +21,58 @@ pub struct KeyTerm {
     pub overline: bool,
     pub nocombine: bool,
 }
+pub(super) const fn empty_key_highlight() -> KeyHighlight {
+    let empty_obj = ApiObject {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    };
+    KeyHighlight {
+        present: 0,
+        altfont: false,
+        blink: false,
+        bold: false,
+        conceal: false,
+        dim: false,
+        italic: false,
+        nocombine: false,
+        overline: false,
+        reverse: false,
+        standout: false,
+        strikethrough: false,
+        undercurl: false,
+        underdashed: false,
+        underdotted: false,
+        underdouble: false,
+        underline: false,
+        default: false,
+        cterm: ApiDict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        },
+        foreground: empty_obj,
+        fg: empty_obj,
+        background: empty_obj,
+        bg: empty_obj,
+        ctermfg: empty_obj,
+        ctermbg: empty_obj,
+        special: empty_obj,
+        sp: empty_obj,
+        link: 0,
+        link_global: 0,
+        fallback: false,
+        blend: 0,
+        fg_indexed: false,
+        bg_indexed: false,
+        force: false,
+        update: false,
+        url: ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+    }
+}
+
 const FLAG_NAMES: [&::core::ffi::CStr; 19] = [
     c"reverse",
     c"bold",
@@ -266,7 +318,7 @@ pub unsafe extern "C" fn dict2hlattrs(
         }
         let provided = has(d, 28);
         if provided {
-            let mut t: KeyTerm = mem::zeroed();
+            let mut t = KeyTerm::default();
             if !super::retired::reovim_hl_cterm_definition(&mut t, (*d).cterm, error) {
                 return empty;
             }
@@ -494,5 +546,32 @@ mod tests {
         assert_ne!(mask & 128, 0); // strikethrough
         assert_ne!(mask & 0x400, 0); // nocombine
         assert_eq!(mask & 0x38, 32); // underdotted replaced underline
+    }
+
+    #[test]
+    fn empty_key_highlight_key_term_default_and_recursive_guard_safe() {
+        let kh = empty_key_highlight();
+        assert_eq!(kh.present, 0);
+        assert!(!kh.bold && !kh.fallback && !kh.default);
+        assert_eq!((kh.link, kh.link_global, kh.blend), (0, 0, 0));
+        assert!(kh.cterm.items.is_null());
+        assert_eq!(kh.cterm.size, 0);
+        assert!(kh.url.data.is_null());
+        assert_eq!(kh.url.size, 0);
+
+        let term = KeyTerm::default();
+        assert_eq!(key_term_to_mask(&term), 0);
+
+        let base = super::super::namespace_recursive_load();
+        {
+            let _g1 = super::super::NamespaceRecursiveGuard::enter();
+            assert_eq!(super::super::namespace_recursive_load(), base + 1);
+            {
+                let _g2 = super::super::NamespaceRecursiveGuard::enter();
+                assert_eq!(super::super::namespace_recursive_load(), base + 2);
+            }
+            assert_eq!(super::super::namespace_recursive_load(), base + 1);
+        }
+        assert_eq!(super::super::namespace_recursive_load(), base);
     }
 }

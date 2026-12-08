@@ -155,7 +155,8 @@ pub(crate) unsafe extern "C" fn splice_lines(
                 v.capacity = (v.size + len).next_power_of_two();
                 v.items = xrealloc(v.items.cast(), mem::size_of::<VirtLine>() * v.capacity).cast();
             }
-            ptr::copy_nonoverlapping(lines.items, v.items.add(v.size), len);
+            core::slice::from_raw_parts_mut(v.items.add(v.size), len)
+                .copy_from_slice(core::slice::from_raw_parts(lines.items, len));
             v.size += len;
         }
     }

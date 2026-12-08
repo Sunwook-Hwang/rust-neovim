@@ -319,14 +319,22 @@ pub(crate) fn namespace_recursive_load() -> i32 {
     NAMESPACE_RECURSIVE.load(Ordering::Relaxed)
 }
 
-#[inline]
-pub(crate) fn namespace_recursive_enter() {
-    NAMESPACE_RECURSIVE.fetch_add(1, Ordering::Relaxed);
+/// RAII guard incrementing `NAMESPACE_RECURSIVE` on entry and decrementing on drop.
+pub(crate) struct NamespaceRecursiveGuard;
+
+impl NamespaceRecursiveGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        NAMESPACE_RECURSIVE.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
 }
 
-#[inline]
-pub(crate) fn namespace_recursive_leave() {
-    NAMESPACE_RECURSIVE.fetch_sub(1, Ordering::Relaxed);
+impl Drop for NamespaceRecursiveGuard {
+    #[inline]
+    fn drop(&mut self) {
+        NAMESPACE_RECURSIVE.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub mod abi;
