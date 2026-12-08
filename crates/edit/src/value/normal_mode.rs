@@ -70,7 +70,7 @@ fn selection_first_byte() -> Option<u8> {
     })
 }
 
-fn got_int_active() -> bool {
+pub(crate) fn got_int_active() -> bool {
     retired::callbacks::read_global::<bool, _>(&crate::startup::globals_retired::got_int)
 }
 

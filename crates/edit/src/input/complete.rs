@@ -2429,18 +2429,7 @@ pub(crate) mod host {
         super::alloc_api_string(&folded)
     }
 
-    #[inline]
-    pub(super) fn ptr2cells_slice(bytes: &[u8]) -> i32 {
-        if bytes.is_empty() {
-            return 0;
-        }
-        let mut stack = [0u8; 65];
-        let n = super::advance_cluster(bytes).max(1).min(stack.len() - 1);
-        stack[..n].copy_from_slice(&bytes[..n]);
-        stack[n] = 0;
-        // SAFETY: `stack` holds one NUL-terminated grapheme cluster.
-        unsafe { crate::value::expression::text::reovim_ptr2cells(stack.as_ptr()) }
-    }
+    pub(super) use crate::cursor::ptr2cells_slice;
 
     #[inline]
     pub(super) fn fuzzy_string_bytes(text_ptr: *const u8, pattern: &[u8]) -> i32 {

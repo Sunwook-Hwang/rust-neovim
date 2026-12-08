@@ -248,6 +248,26 @@ fn cluster_len_in_cstr(line_cstr: &[u8], col: usize, arabic_shaping: bool) -> us
     })
 }
 
+/// Returns the display cell width of the leading grapheme cluster in `bytes`.
+#[inline]
+pub(crate) fn ptr2cells_slice(bytes: &[u8]) -> i32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let mut stack = [0u8; 65];
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let n = crate::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
+        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
+    })
+    .min(bytes.len())
+    .max(1)
+    .min(stack.len() - 1);
+    stack[..n].copy_from_slice(&bytes[..n]);
+    stack[n] = 0;
+    // SAFETY: `stack` holds one NUL-terminated grapheme cluster.
+    unsafe { crate::value::expression::text::reovim_ptr2cells(stack.as_ptr()) }
+}
+
 /// Pure Safe Rust cursor increment (`inc_cursor` / `ml_increment`) over a NUL-terminated line slice.
 fn inc_pos_on_slice(
     pos: &mut Position,
