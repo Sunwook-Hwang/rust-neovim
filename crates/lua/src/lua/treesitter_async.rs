@@ -8,7 +8,7 @@
 //! O(1), or discards and frees it if edits or `:bwipeout!` invalidated the generation.
 
 use super::{
-    TsMeta, check_udata, reovim_ts_parser_check, reovim_ts_push_ranges, reovim_ts_push_tree,
+    TsMeta, check_udata, push_ranges, reovim_ts_parser_check, reovim_ts_push_tree,
     step_gc_for_large_tree,
 };
 use crate::allocation::xfree;
@@ -140,15 +140,17 @@ fn worker_tx() -> &'static mpsc::Sender<TsAsyncJob> {
     })
 }
 
+fn drop_owned_tree(tree: *mut c_void) {
+    if !tree.is_null() {
+        // SAFETY: `tree` is an exclusively owned `TSTree*` copy belonging to this async parse job.
+        unsafe { ts_tree_delete(tree) };
+    }
+}
+
 fn run_job(job: TsAsyncJob) {
     let was_fresh = job.old_tree.0.is_null();
     if job.cancel.load(Ordering::Acquire) {
-        // SAFETY: `old_tree` is our owned copy.
-        unsafe {
-            if !job.old_tree.0.is_null() {
-                ts_tree_delete(job.old_tree.0);
-            }
-        }
+        drop_owned_tree(job.old_tree.0);
         return;
     }
 
@@ -160,12 +162,7 @@ fn run_job(job: TsAsyncJob) {
         } => match snap.materialize_ts_bytes(omit_last_eol) {
             Some(v) => v,
             None => {
-                // SAFETY: `old_tree` is our owned copy.
-                unsafe {
-                    if !job.old_tree.0.is_null() {
-                        ts_tree_delete(job.old_tree.0);
-                    }
-                }
+                drop_owned_tree(job.old_tree.0);
                 let result = TsAsyncResult {
                     tree: SendMutPtr(ptr::null_mut()),
                     changed: SendMutPtr(ptr::null_mut()),
@@ -323,7 +320,7 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
     // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`; parser/tree
     // userdata and buffer handle are validated before dereferencing.
     unsafe {
-        let p = reovim_ts_parser_check(state, 1);
+        let p = reovim_ts_parser_check(lua, 1);
         let lang = ts_parser_language(p);
         if lang.is_null() {
             lua_pushnil(state);
@@ -468,7 +465,12 @@ extern "C-unwind" fn ts_parse_async_take(lua: LuaStack) -> i32 {
     // SAFETY: `state` is a live main-thread `lua_State*`; `tree` and `changed` are exclusively owned.
     unsafe {
         reovim_ts_push_tree(state, tree);
-        reovim_ts_push_ranges(state, changed, changed_len, bytes);
+        let slice = if changed.is_null() || changed_len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(changed, changed_len)
+        };
+        push_ranges(lua, slice, bytes);
         if !changed.is_null() {
             xfree(changed.cast());
         }

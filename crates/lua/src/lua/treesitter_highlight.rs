@@ -1095,7 +1095,7 @@ extern "C-unwind" fn ts_compile_highlight_plan(lua: LuaStack) -> i32 {
     let s = lua.as_ptr();
     // SAFETY: Lua passes `(ts_query, hl_ids_table, spell_flags_table)` on a live state.
     unsafe {
-        let q = reovim_ts_query_check(s, 1);
+        let q = reovim_ts_query_check(lua, 1);
         if lua_type(s, 2) != LUA_TTABLE || lua_type(s, 3) != LUA_TTABLE {
             lua_pushnil(s);
             return 1;
@@ -1208,7 +1208,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
         };
 
         let tstree = *check_udata(LuaStack::from_raw(s), 3, TsMeta::Tree).cast::<*const c_void>();
-        let tsquery = reovim_ts_query_check(s, 4);
+        let tsquery = reovim_ts_query_check(lua, 4);
         let plan_ptr =
             *luaL_checkudata(s, 5, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
         if tstree.is_null() || plan_ptr.is_null() {
@@ -1759,7 +1759,7 @@ extern "C-unwind" fn ts_compile_injection_plan(lua: LuaStack) -> i32 {
     let s = lua.as_ptr();
     // SAFETY: Lua passes `(ts_query)` on a live state.
     unsafe {
-        let q = reovim_ts_query_check(s, 1);
+        let q = reovim_ts_query_check(lua, 1);
         let capture_count = ts_query_capture_count(q);
         let mut captures = Vec::with_capacity(capture_count as usize);
         for i in 0..capture_count {
@@ -1911,7 +1911,7 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
         }
 
         let tstree = *check_udata(LuaStack::from_raw(s), 2, TsMeta::Tree).cast::<*const c_void>();
-        let tsquery = reovim_ts_query_check(s, 3);
+        let tsquery = reovim_ts_query_check(lua, 3);
         let plan_ptr =
             *luaL_checkudata(s, 4, INJ_PLAN_META.as_ptr().cast()).cast::<*mut TsInjectionPlan>();
         if tstree.is_null() || plan_ptr.is_null() {

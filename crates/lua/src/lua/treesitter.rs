@@ -121,29 +121,22 @@ pub(super) fn check_udata(lua: LuaStack, index: i32, meta: TsMeta) -> *mut c_voi
     lua.check_udata(index, meta.name())
 }
 
+/// Reads a `treesitter_node` userdata at `index` if present and non-null.
+fn node_check_opt(lua: LuaStack, index: i32) -> Option<Node> {
+    let node = check_udata(lua, index, TsMeta::Node).cast::<Node>();
+    if node.is_null() {
+        None
+    } else {
+        // SAFETY: `check_udata` guarantees `node` points to an initialized `Node` userdata.
+        Some(unsafe { *node })
+    }
+}
+
 /// # Safety
 /// Lua stack slot is node userdata with the original treesitter_node metatable.
 pub unsafe extern "C-unwind" fn reovim_ts_node_check(state: *mut State, index: i32) -> Node {
     // SAFETY: `state` is a live `lua_State*` and `index` holds a `treesitter_node` userdata.
     unsafe { *check_udata(LuaStack::from_raw(state), index, TsMeta::Node).cast::<Node>() }
-}
-/// # Safety
-/// Result is writable and state/index identify a Native node userdata slot.
-pub unsafe extern "C-unwind" fn reovim_ts_node_check_opt(
-    state: *mut State,
-    index: i32,
-    result: *mut Node,
-) -> bool {
-    // SAFETY: `state` is a live `lua_State*` and `result` is writable when non-null userdata is found.
-    unsafe {
-        let node = check_udata(LuaStack::from_raw(state), index, TsMeta::Node).cast::<Node>();
-        if node.is_null() {
-            false
-        } else {
-            *result = *node;
-            true
-        }
-    }
 }
 /// # Safety
 /// The source userdata environment holds a tree reference for the borrowed node.
@@ -569,82 +562,85 @@ binding!(reovim_ts_tree_edit, (s), {
     reovim_ts_push_tree(s, new_tree);
     1
 });
-/// # Safety
-/// Ranges is readable for length records; output tables use the Native Lua layout.
-pub unsafe extern "C-unwind" fn reovim_ts_push_ranges(
-    state: *mut State,
-    ranges: *const Range,
-    length: usize,
-    bytes: bool,
-) {
-    unsafe {
-        lua_createtable(state, length as i32, 0);
-        for i in 0..length {
-            let range = &*ranges.add(i);
-            lua_createtable(state, if bytes { 6 } else { 4 }, 0);
-            let mut j = 1;
-            for value in [range.start.row, range.start.column] {
-                lua_pushnumber(state, value as f64);
-                lua_rawseti(state, -2, j);
-                j += 1;
-            }
-            if bytes {
-                lua_pushnumber(state, range.start_byte as f64);
-                lua_rawseti(state, -2, j);
-                j += 1;
-            }
-            for value in [range.end.row, range.end.column] {
-                lua_pushnumber(state, value as f64);
-                lua_rawseti(state, -2, j);
-                j += 1;
-            }
-            if bytes {
-                lua_pushnumber(state, range.end_byte as f64);
-                lua_rawseti(state, -2, j);
-            }
-            lua_rawseti(state, -2, (i + 1) as i32);
+/// Pushes a Lua array of range tables (`{sr, sc, [sb,] er, ec [, eb]}`) onto `lua`.
+pub(super) fn push_ranges(lua: LuaStack, ranges: &[Range], bytes: bool) {
+    lua.create_table(ranges.len() as i32, 0);
+    for (i, range) in ranges.iter().enumerate() {
+        lua.create_table(if bytes { 6 } else { 4 }, 0);
+        let mut j = 1;
+        for value in [range.start.row, range.start.column] {
+            lua.push_number(f64::from(value));
+            lua.raw_seti(-2, j);
+            j += 1;
         }
+        if bytes {
+            lua.push_number(f64::from(range.start_byte));
+            lua.raw_seti(-2, j);
+            j += 1;
+        }
+        for value in [range.end.row, range.end.column] {
+            lua.push_number(f64::from(value));
+            lua.raw_seti(-2, j);
+            j += 1;
+        }
+        if bytes {
+            lua.push_number(f64::from(range.end_byte));
+            lua.raw_seti(-2, j);
+        }
+        lua.raw_seti(-2, (i + 1) as i32);
     }
 }
+
+fn check_ts_ptr(lua: LuaStack, index: i32, meta: TsMeta, error: &CStr) -> *mut c_void {
+    let slot = check_udata(lua, index, meta).cast::<*mut c_void>();
+    // SAFETY: `check_udata` validates `meta` userdata storing a single `*mut c_void` handle.
+    let pointer = unsafe { *slot };
+    if pointer.is_null() {
+        lua.arg_error(index, error);
+    }
+    pointer
+}
+
+pub(super) fn reovim_ts_parser_check(lua: LuaStack, index: i32) -> *mut c_void {
+    check_ts_ptr(lua, index, TsMeta::Parser, c"Parser has been deleted")
+}
+
 binding!(reovim_ts_tree_get_ranges, (s), {
     let t = tree(s);
-    let bytes = lua_gettop(s) >= 2 && lua_toboolean(s, 2) != 0;
+    let lua = LuaStack::from_raw(s);
+    let bytes = lua.get_top() >= 2 && lua.to_bool(2);
     let mut length = 0;
     let ranges = ts_tree_included_ranges(t, &mut length);
-    reovim_ts_push_ranges(s, ranges, length as usize, bytes);
+    let slice = if ranges.is_null() || length == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(ranges, length as usize)
+    };
+    push_ranges(lua, slice, bytes);
     xfree(ranges.cast());
     1
 });
-/// # Safety
-/// Stack slot must be an initialized Native parser userdata.
-pub unsafe extern "C-unwind" fn reovim_ts_parser_check(
-    state: *mut State,
-    index: i32,
-) -> *mut c_void {
-    unsafe {
-        let parser =
-            *check_udata(LuaStack::from_raw(state), index, TsMeta::Parser).cast::<*mut c_void>();
-        if parser.is_null() {
-            luaL_argerror(state, index, c"Parser has been deleted".as_ptr().cast());
-        }
-        parser
-    }
-}
 binding!(reovim_ts_parser_tostring, (s), {
     lua_pushstring(s, c"<parser>".as_ptr().cast());
     1
 });
 binding!(reovim_ts_parser_reset, (s), {
-    let p = reovim_ts_parser_check(s, 1);
+    let p = reovim_ts_parser_check(LuaStack::from_raw(s), 1);
     ts_parser_reset(p);
     0
 });
 binding!(reovim_ts_parser_get_ranges, (s), {
-    let p = reovim_ts_parser_check(s, 1);
-    let bytes = lua_gettop(s) >= 2 && lua_toboolean(s, 2) != 0;
+    let lua = LuaStack::from_raw(s);
+    let p = reovim_ts_parser_check(lua, 1);
+    let bytes = lua.get_top() >= 2 && lua.to_bool(2);
     let mut length = 0;
     let ranges = ts_parser_included_ranges(p, &mut length);
-    reovim_ts_push_ranges(s, ranges, length as usize, bytes);
+    let slice = if ranges.is_null() || length == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(ranges, length as usize)
+    };
+    push_ranges(lua, slice, bytes);
     1
 });
 /// Pure Safe Rust validator converting a Lua `f64` range coordinate to `u32`.
@@ -657,90 +653,71 @@ pub fn ts_range_u32(value: f64) -> Option<u32> {
     }
 }
 
-/// # Safety
-/// Lua numeric argument is checked before conversion is used as a range coordinate.
-pub unsafe extern "C-unwind" fn reovim_ts_check_uint32(state: *mut State, index: i32) -> u32 {
-    // SAFETY: `state` is a live `lua_State*`.
-    let lua = unsafe { LuaStack::from_raw(state) };
+fn check_uint32(lua: LuaStack, index: i32) -> u32 {
     let value = lua.check_number(index);
     match ts_range_u32(value) {
         Some(converted) => converted,
         None => lua.raise_error("Range value out of bounds"),
     }
 }
-/// # Safety
-/// State has an active protected Lua frame to receive the range error.
-pub unsafe extern "C-unwind" fn reovim_ts_range_error(state: *mut State) {
-    unsafe {
-        luaL_error(
-            state,
-            c"Ranges can only be made from 6 element long tables or nodes."
-                .as_ptr()
-                .cast(),
-        );
-    }
+
+fn range_error(lua: LuaStack) -> ! {
+    lua.raise_error("Ranges can only be made from 6 element long tables or nodes.")
 }
-/// # Safety
-/// Range is writable; current Lua slot contains a range table or node userdata.
-pub unsafe extern "C-unwind" fn reovim_ts_range_from_lua(state: *mut State, range: *mut Range) {
-    unsafe {
-        if lua_type(state, -1) == TABLE {
-            if lua_objlen(state, -1) != 6 {
-                reovim_ts_range_error(state);
-            }
-            let mut values = [0; 6];
-            for (i, value) in values.iter_mut().enumerate() {
-                lua_rawgeti(state, -1, i as i32 + 1);
-                *value = reovim_ts_check_uint32(state, -1);
-                lua_settop(state, -2);
-            }
-            *range = Range {
-                start: Point {
-                    row: values[0],
-                    column: values[1],
-                },
-                start_byte: values[2],
-                end: Point {
-                    row: values[3],
-                    column: values[4],
-                },
-                end_byte: values[5],
-            };
-        } else {
-            let mut node = core::mem::MaybeUninit::<Node>::uninit();
-            if reovim_ts_node_check_opt(state, -1, node.as_mut_ptr()) {
-                let node = node.assume_init();
-                *range = Range {
-                    start: ts_node_start_point(node),
-                    end: ts_node_end_point(node),
-                    start_byte: ts_node_start_byte(node),
-                    end_byte: ts_node_end_byte(node),
-                };
-            } else {
-                reovim_ts_range_error(state);
+
+fn range_from_lua(lua: LuaStack) -> Range {
+    if lua.type_at(-1) == TABLE {
+        if lua.obj_len(-1) != 6 {
+            range_error(lua);
+        }
+        let mut values = [0; 6];
+        for (i, value) in values.iter_mut().enumerate() {
+            lua.raw_geti(-1, i as i32 + 1);
+            *value = check_uint32(lua, -1);
+            lua.pop(1);
+        }
+        Range {
+            start: Point {
+                row: values[0],
+                column: values[1],
+            },
+            start_byte: values[2],
+            end: Point {
+                row: values[3],
+                column: values[4],
+            },
+            end_byte: values[5],
+        }
+    } else if let Some(node) = node_check_opt(lua, -1) {
+        // SAFETY: `node` is a valid Tree-sitter `TSNode` extracted from live userdata.
+        unsafe {
+            Range {
+                start: ts_node_start_point(node),
+                end: ts_node_end_point(node),
+                start_byte: ts_node_start_byte(node),
+                end_byte: ts_node_end_byte(node),
             }
         }
+    } else {
+        range_error(lua);
     }
 }
+
 binding!(reovim_ts_parser_set_ranges, (s), {
-    if lua_gettop(s) < 2 {
-        return luaL_error(
-            s,
-            c"not enough args to parser:set_included_ranges()"
-                .as_ptr()
-                .cast(),
-        );
+    let lua = LuaStack::from_raw(s);
+    if lua.get_top() < 2 {
+        lua.raise_error("not enough args to parser:set_included_ranges()");
     }
-    let p = reovim_ts_parser_check(s, 1);
-    if lua_type(s, 2) != TABLE {
-        luaL_argerror(s, 2, c"table expected.".as_ptr().cast());
+    let p = reovim_ts_parser_check(lua, 1);
+    if lua.type_at(2) != TABLE {
+        lua.arg_error(2, c"table expected.");
     }
-    let length = lua_objlen(s, 2);
+    let length = lua.obj_len(2);
     let ranges = xmalloc(size_of::<Range>() * length).cast::<Range>();
     for i in 0..length {
-        lua_rawgeti(s, 2, i as i32 + 1);
-        reovim_ts_range_from_lua(s, ranges.add(i));
-        lua_settop(s, -2);
+        lua.raw_geti(2, i as i32 + 1);
+        *ranges.add(i) = range_from_lua(lua);
+        lua.pop(1);
     }
     ts_parser_set_included_ranges(p, ranges, length as u32);
     xfree(ranges.cast());
@@ -797,7 +774,7 @@ binding!(reovim_ts_parser_gc, (s), {
     0
 });
 binding!(reovim_ts_parser_set_logger, (s), {
-    let p = reovim_ts_parser_check(s, 1);
+    let p = reovim_ts_parser_check(LuaStack::from_raw(s), 1);
     if lua_type(s, 2) != BOOLEAN {
         luaL_argerror(s, 2, c"boolean expected".as_ptr().cast());
     }
@@ -826,7 +803,7 @@ binding!(reovim_ts_parser_set_logger, (s), {
     0
 });
 binding!(reovim_ts_parser_get_logger, (s), {
-    let p = reovim_ts_parser_check(s, 1);
+    let p = reovim_ts_parser_check(LuaStack::from_raw(s), 1);
     let logger = ts_parser_logger(p);
     if logger.callback.is_some() {
         let options = &*logger.payload.cast::<LoggerOptions>();
@@ -836,56 +813,16 @@ binding!(reovim_ts_parser_get_logger, (s), {
     }
     1
 });
-unsafe fn checked_pointer(
-    state: *mut State,
-    index: i32,
-    meta_kind: TsMeta,
-    meta: *const u8,
-    error: *const u8,
-) -> *mut c_void {
-    unsafe {
-        let pointer =
-            *check_udata(LuaStack::from_raw(state), index, meta_kind).cast::<*mut c_void>();
-        if pointer.is_null() {
-            luaL_argerror(state, index, error);
-        }
-        pointer
-    }
+pub(super) fn reovim_ts_query_check(lua: LuaStack, index: i32) -> *mut c_void {
+    check_ts_ptr(lua, index, TsMeta::Query, c"TSQuery expected")
 }
-/// # Safety
-/// Lua slot holds query userdata with a live query pointer.
-pub unsafe extern "C-unwind" fn reovim_ts_query_check(
-    state: *mut State,
-    index: i32,
-) -> *mut c_void {
-    unsafe {
-        checked_pointer(
-            state,
-            index,
-            TsMeta::Query,
-            c"treesitter_query".as_ptr().cast(),
-            c"TSQuery expected".as_ptr().cast(),
-        )
-    }
+
+pub(super) fn reovim_ts_querycursor_check(lua: LuaStack, index: i32) -> *mut c_void {
+    check_ts_ptr(lua, index, TsMeta::QueryCursor, c"TSQueryCursor expected")
 }
-/// # Safety
-/// Lua slot holds cursor userdata with a live query cursor pointer.
-pub unsafe extern "C-unwind" fn reovim_ts_querycursor_check(
-    state: *mut State,
-    index: i32,
-) -> *mut c_void {
-    unsafe {
-        checked_pointer(
-            state,
-            index,
-            TsMeta::QueryCursor,
-            c"treesitter_querycursor".as_ptr().cast(),
-            c"TSQueryCursor expected".as_ptr().cast(),
-        )
-    }
-}
+
 binding!(reovim_ts_query_gc, (s), {
-    let q = reovim_ts_query_check(s, 1);
+    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
     ts_query_delete(q);
     0
 });
@@ -894,25 +831,25 @@ binding!(reovim_ts_query_tostring, (s), {
     1
 });
 binding!(reovim_ts_query_disable_capture, (s), {
-    let q = reovim_ts_query_check(s, 1);
+    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
     let mut length = 0;
     let name = luaL_checklstring(s, 2, &mut length);
     ts_query_disable_capture(q, name, length as u32);
     0
 });
 binding!(reovim_ts_query_disable_pattern, (s), {
-    let q = reovim_ts_query_check(s, 1);
+    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
     let index = luaL_checkinteger(s, 2) as u32;
     ts_query_disable_pattern(q, index.wrapping_sub(1));
     0
 });
 binding!(reovim_ts_querycursor_gc, (s), {
-    let c = reovim_ts_querycursor_check(s, 1);
+    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
     ts_query_cursor_delete(c);
     0
 });
 binding!(reovim_ts_querycursor_remove_match, (s), {
-    let c = reovim_ts_querycursor_check(s, 1);
+    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
     let id = luaL_checkinteger(s, 2) as u32;
     ts_query_cursor_remove_match(c, id);
     0
@@ -985,7 +922,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
 }
 
 binding!(reovim_ts_querycursor_next_capture, (s), {
-    let c = reovim_ts_querycursor_check(s, 1);
+    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
     let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
     let mut index = 0;
     if !ts_query_cursor_next_capture(c, matched.as_mut_ptr(), &mut index) {
@@ -999,7 +936,7 @@ binding!(reovim_ts_querycursor_next_capture, (s), {
     3
 });
 binding!(reovim_ts_querycursor_next_match, (s), {
-    let c = reovim_ts_querycursor_check(s, 1);
+    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
     let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
     if !ts_query_cursor_next_match(c, matched.as_mut_ptr()) {
         return 0;
@@ -1008,7 +945,7 @@ binding!(reovim_ts_querycursor_next_match, (s), {
     1
 });
 binding!(reovim_ts_query_inspect, (s), {
-    let q = reovim_ts_query_check(s, 1);
+    let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
     lua_createtable(s, 0, 2);
     let patterns = ts_query_pattern_count(q);
     lua_createtable(s, patterns as i32, 1);
@@ -1075,7 +1012,8 @@ pub(crate) use crate::ffi::treesitter::{
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.
 pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32 {
     unsafe {
-        let p = reovim_ts_parser_check(state, 1);
+        let lua = LuaStack::from_raw(state);
+        let p = reovim_ts_parser_check(lua, 1);
         let old_tree = if lua_type(state, 2) == NIL {
             ptr::null()
         } else {
@@ -1144,7 +1082,12 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
             ts_tree_get_changed_ranges(old_tree, new_tree, &mut length)
         };
         reovim_ts_push_tree(state, new_tree);
-        reovim_ts_push_ranges(state, changed, length as usize, bytes);
+        let slice = if changed.is_null() || length == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(changed, length as usize)
+        };
+        push_ranges(lua, slice, bytes);
         xfree(changed.cast());
         if old_tree.is_null() {
             step_gc_for_large_tree(state, new_tree);
@@ -1165,15 +1108,26 @@ const GC_STEP_MAX_KIB: u32 = 64 * 1024;
 /// tree, pay a GC debt sized like the tree so the dead ones finalize before the next open.
 /// Incremental parses (`old_tree` set) share nodes and are skipped. The new tree and the
 /// arguments are on the stack, so finalizers that run here cannot free them.
+/// Pure Safe Rust GC debt calculation in KiB for a newly parsed tree.
+pub(super) const fn large_tree_gc_step_kib(nodes: u32) -> Option<i32> {
+    if nodes < retired::SYNC_DELETE_MIN_NODES {
+        return None;
+    }
+    let kib = (nodes as u64 * TREE_BYTES_PER_NODE as u64) / 1024;
+    let capped = if kib > GC_STEP_MAX_KIB as u64 {
+        GC_STEP_MAX_KIB as u64
+    } else {
+        kib
+    };
+    Some(capped as i32)
+}
+
 unsafe fn step_gc_for_large_tree(state: *mut State, tree: *const c_void) {
     unsafe {
         let nodes = crate::ffi::treesitter::ts_node_descendant_count(ts_tree_root_node(tree));
-        if nodes < retired::SYNC_DELETE_MIN_NODES {
-            return;
+        if let Some(kib) = large_tree_gc_step_kib(nodes) {
+            lua_gc(state, LUA_GCSTEP, kib);
         }
-        let kib = (u64::from(nodes) * u64::from(TREE_BYTES_PER_NODE) / 1024)
-            .min(u64::from(GC_STEP_MAX_KIB)) as i32;
-        lua_gc(state, LUA_GCSTEP, kib);
     }
 }
 pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
@@ -1181,7 +1135,7 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
     // SAFETY: `s` is a live `lua_State*` passed by LuaJIT; node/query userdata are checked.
     unsafe {
         let node = reovim_ts_node_check(s, 1);
-        let query = reovim_ts_query_check(s, 2);
+        let query = reovim_ts_query_check(lua, 2);
         let cursor = ts_query_cursor_new();
         if lua_gettop(s) >= 3 && lua_type(s, 3) != NIL && lua_type(s, 3) != TABLE {
             luaL_argerror(s, 3, c"table expected".as_ptr().cast());
@@ -1514,5 +1468,20 @@ mod parser_host_tests {
         assert_eq!(ts_range_u32(1.5), None);
         assert_eq!(ts_range_u32(f64::NAN), None);
         assert_eq!(ts_range_u32(f64::INFINITY), None);
+    }
+
+    #[test]
+    fn large_tree_gc_step_kib_respects_threshold_and_cap() {
+        assert_eq!(large_tree_gc_step_kib(0), None);
+        assert_eq!(
+            large_tree_gc_step_kib(retired::SYNC_DELETE_MIN_NODES - 1),
+            None
+        );
+        let at_threshold = large_tree_gc_step_kib(retired::SYNC_DELETE_MIN_NODES);
+        assert!(at_threshold.is_some_and(|kib| kib > 0));
+        assert_eq!(
+            large_tree_gc_step_kib(u32::MAX),
+            Some(GC_STEP_MAX_KIB as i32)
+        );
     }
 }

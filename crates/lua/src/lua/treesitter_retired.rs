@@ -588,39 +588,39 @@ static reovim_ts_metas: [runtime::Meta; 6] = [
 
 static reovim_ts_registrations: [runtime::Registration; 9] = [
     runtime::Registration {
-        name: s(c"_create_ts_parser"),
+        name: c"_create_ts_parser",
         callback: runtime::reovim_ts_push_parser,
     },
     runtime::Registration {
-        name: s(c"_create_ts_querycursor"),
+        name: c"_create_ts_querycursor",
         callback: reovim_ts_push_querycursor,
     },
     runtime::Registration {
-        name: s(c"_ts_add_language_from_object"),
+        name: c"_ts_add_language_from_object",
         callback: runtime::reovim_ts_add_object,
     },
     runtime::Registration {
-        name: s(c"_ts_has_language"),
+        name: c"_ts_has_language",
         callback: language::reovim_ts_has_language,
     },
     runtime::Registration {
-        name: s(c"_ts_remove_language"),
+        name: c"_ts_remove_language",
         callback: tslua_remove_lang,
     },
     runtime::Registration {
-        name: s(c"_ts_inspect_language"),
+        name: c"_ts_inspect_language",
         callback: language::reovim_ts_inspect_language,
     },
     runtime::Registration {
-        name: s(c"_ts_parse_query"),
+        name: c"_ts_parse_query",
         callback: runtime::reovim_ts_parse_query,
     },
     runtime::Registration {
-        name: s(c"_ts_get_language_version"),
+        name: c"_ts_get_language_version",
         callback: tslua_get_language_version,
     },
     runtime::Registration {
-        name: s(c"_ts_get_minimum_language_version"),
+        name: c"_ts_get_minimum_language_version",
         callback: tslua_get_minimum_language_version,
     },
 ];

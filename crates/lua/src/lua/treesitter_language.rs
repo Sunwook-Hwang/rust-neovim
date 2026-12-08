@@ -93,25 +93,24 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
         language
     }
 }
-/// # Safety
-/// Arguments are borrowed Lua strings; installed parser stays library-owned.
-pub unsafe extern "C-unwind" fn reovim_ts_add_language(state: *mut State, wasm: bool) -> i32 {
+pub fn reovim_ts_add_language(lua: LuaStack, wasm: bool) -> i32 {
+    let state = lua.as_ptr();
     // SAFETY: `state` is a valid LuaJIT state and `luaL_checklstring` returns valid C strings.
     unsafe {
         let path = luaL_checklstring(state, 1, ptr::null_mut());
         let name = luaL_checklstring(state, 2, ptr::null_mut());
-        let symbol = if !wasm && lua_gettop(state) >= 3 && lua_type(state, 3) != NIL {
+        let symbol = if !wasm && lua.get_top() >= 3 && lua.type_at(3) != NIL {
             luaL_checklstring(state, 3, ptr::null_mut())
         } else {
             name
         };
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         if retired::reovim_ts_language_contains(name_bytes) {
-            lua_pushboolean(state, 1);
+            lua.push_bool(true);
             return 1;
         }
         let language = if wasm {
-            runtime::reovim_ts_load_wasm(state, path, name)
+            runtime::reovim_ts_load_wasm(lua)
         } else {
             reovim_ts_language_load_object(state, path, name, symbol)
         };
@@ -132,7 +131,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_language(state: *mut State, wasm: 
             );
         }
         retired::reovim_ts_language_insert(name_bytes, language.cast_mut());
-        lua_pushboolean(state, 1);
+        lua.push_bool(true);
         1
     }
 }

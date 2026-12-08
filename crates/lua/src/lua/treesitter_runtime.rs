@@ -5,32 +5,19 @@ pub struct Meta {
     pub(super) name: *const u8,
     pub(super) functions: *const c_void,
 }
-#[repr(C)]
 pub struct Registration {
-    pub(super) name: *const u8,
+    pub(super) name: &'static CStr,
     pub(super) callback: crate::lua::stack::SafeLuaFn,
 }
 use crate::ffi::{
     luajit::{lua_isstring, luaL_newmetatable, luaL_register},
     treesitter::{ts_parser_new, ts_parser_set_language, ts_query_new, ts_set_allocator},
 };
-/// # Safety
-/// Host WASM store and Lua state have the Native lifetime; no Rust Drop spans Lua errors.
-pub unsafe extern "C-unwind" fn reovim_ts_load_wasm(
-    state: *mut State,
-    _path: *const u8,
-    _name: *const u8,
-) -> *const c_void {
-    unsafe {
-        luaL_error(state, c"Not supported".as_ptr().cast());
-        ptr::null()
-    }
+pub fn reovim_ts_load_wasm(lua: LuaStack) -> ! {
+    lua.raise_error("Not supported")
 }
-/// # Safety
-/// The state and retained language map satisfy the original add-language contract.
 pub extern "C-unwind" fn reovim_ts_add_object(lua: LuaStack) -> i32 {
-    // SAFETY: `lua` wraps a live `lua_State*` passed by LuaJIT.
-    unsafe { language::reovim_ts_add_language(lua.as_ptr(), false) }
+    language::reovim_ts_add_language(lua, false)
 }
 pub extern "C-unwind" fn reovim_ts_push_parser(lua: LuaStack) -> i32 {
     let state = lua.as_ptr();
@@ -127,8 +114,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
     unsafe { reovim_ts_initialize(state) };
     for r in retired::registrations() {
         lua.push_cclosure(r.callback, 0);
-        // SAFETY: `r.name` is a static NUL-terminated C string from `REGISTRATIONS`.
-        let name = unsafe { core::ffi::CStr::from_ptr(r.name.cast()) };
-        lua.set_field(-2, name);
+        lua.set_field(-2, r.name);
     }
 }
