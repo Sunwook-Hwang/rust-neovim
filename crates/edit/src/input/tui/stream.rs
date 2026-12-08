@@ -14,6 +14,25 @@ use core::{
 };
 
 type Input = *mut c_void;
+
+/// Validated live `TermInput *` handle constructed at the TUI FFI boundary.
+#[derive(Clone, Copy)]
+struct InputRef(Input);
+
+impl InputRef {
+    /// # Safety
+    /// `ptr` must point to a live Neovim `TermInput` for the duration of the call.
+    #[inline]
+    unsafe fn from_raw(ptr: Input) -> Self {
+        Self(ptr)
+    }
+
+    #[inline]
+    fn as_ptr(self) -> Input {
+        self.0
+    }
+}
+
 #[repr(C)]
 struct Layout {
     paste: usize,
@@ -40,15 +59,17 @@ struct Layout {
 use super::termkey::TermKey;
 
 #[inline]
-unsafe fn tk_mut(input: Input) -> &'static mut TermKey {
+fn tk_mut(input: InputRef) -> &'static mut TermKey {
+    // SAFETY: `InputRef` carries a live `TermInput` whose `tk` field points to its owned `TermKey`.
     unsafe {
-        let ptr: *mut TermKey = read(input, tinput_layout().tk);
+        let ptr: *mut TermKey = read(input.as_ptr(), tinput_layout().tk);
         &mut *ptr
     }
 }
 
 #[inline]
-unsafe fn tinput_layout() -> &'static Layout {
+fn tinput_layout() -> &'static Layout {
+    // SAFETY: `reovim_upcall_l6g_tui_tinput_layout` returns a pointer to the static `Layout`.
     unsafe { &*crate::upcalls_l6_grid::reovim_upcall_l6g_tui_tinput_layout().cast::<Layout>() }
 }
 
@@ -75,12 +96,13 @@ pub fn string(data: *const u8, size: usize) -> ApiObject {
         },
     }
 }
-pub unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
+pub fn send(name: &CStr, args: &mut [ApiObject]) {
     let array = ApiArray {
         size: args.len(),
         capacity: args.len(),
         items: args.as_mut_ptr(),
     };
+    // SAFETY: `name` is a valid `&CStr`, `args` backs `array` for the call, and `ui_client_channel_id` is live.
     unsafe {
         rpc_channel::reovim_rpc_channel_rpc_send_event(
             *crate::startup::globals_retired::ui_client_channel_id
@@ -93,76 +115,91 @@ pub unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
     }
 }
 
-unsafe fn reovim_tinput_flush(input: Input) {
+fn reovim_tinput_flush(input: InputRef) {
+    let h = tinput_layout();
+    // SAFETY: `InputRef` carries a live `TermInput` with valid `key_buffer`, `key_buffer_len`, and `paste`.
     unsafe {
-        let h = tinput_layout();
-        let len: usize = read(input, h.key_buffer_len);
-        let keys = string(input.byte_add(h.key_buffer).cast(), len);
-        let phase: i8 = read(input, h.paste);
+        let len: usize = read(input.as_ptr(), h.key_buffer_len);
+        let keys = string(input.as_ptr().byte_add(h.key_buffer).cast(), len);
+        let phase: i8 = read(input.as_ptr(), h.paste);
         if phase != 0 {
             send(
                 c"nvim_paste",
                 &mut [keys, boolean(true), integer(phase.into())],
             );
-            if read::<i8>(input, h.paste) == 1 {
-                write(input, h.paste, 2i8);
+            if read::<i8>(input.as_ptr(), h.paste) == 1 {
+                write(input.as_ptr(), h.paste, 2i8);
             }
         } else if len > 0 {
             send(c"nvim_input", &mut [keys]);
         }
-        write(input, h.key_buffer_len, 0usize);
+        write(input.as_ptr(), h.key_buffer_len, 0usize);
     }
 }
 
-unsafe fn reovim_tinput_enqueue(input: Input, data: *const u8, size: usize) {
+fn reovim_tinput_enqueue(input: InputRef, data: &[u8]) {
+    let h = tinput_layout();
+    let size = data.len();
+    // SAFETY: `InputRef` carries a live `TermInput` with `key_buffer_size` bytes at `key_buffer`.
     unsafe {
-        let h = tinput_layout();
-        let mut len: usize = read(input, h.key_buffer_len);
+        let mut len: usize = read(input.as_ptr(), h.key_buffer_len);
         if len > h.key_buffer_size.wrapping_sub(size) {
             reovim_tinput_flush(input);
-            len = read(input, h.key_buffer_len);
+            len = read(input.as_ptr(), h.key_buffer_len);
         }
         let count = size.min(h.key_buffer_size - len);
         if count > 0 {
-            ptr::copy_nonoverlapping(data, input.byte_add(h.key_buffer + len).cast(), count);
+            ptr::copy_nonoverlapping(
+                data.as_ptr(),
+                input.as_ptr().byte_add(h.key_buffer + len).cast(),
+                count,
+            );
         }
-        write(input, h.key_buffer_len, len + count);
+        write(input.as_ptr(), h.key_buffer_len, len + count);
     }
 }
 
-unsafe fn focus(data: &[u8]) -> bool {
-    let gained = match data {
-        [0x1b, b'[', b'I', ..] => true,
-        [0x1b, b'[', b'O', ..] => false,
-        _ => return false,
+fn detect_focus_event(data: &[u8]) -> Option<bool> {
+    match data {
+        [0x1b, b'[', b'I', ..] => Some(true),
+        [0x1b, b'[', b'O', ..] => Some(false),
+        _ => None,
+    }
+}
+
+fn focus(data: &[u8]) -> bool {
+    let Some(gained) = detect_focus_event(data) else {
+        return false;
     };
-    unsafe { send(c"nvim_ui_set_focus", &mut [boolean(gained)]) };
+    send(c"nvim_ui_set_focus", &mut [boolean(gained)]);
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PasteMarker {
     Consumed,
     Incomplete,
     Literal,
 }
 
-unsafe fn bracketed_paste(input: Input, data: &[u8]) -> PasteMarker {
+fn bracketed_paste(input: InputRef, data: &[u8]) -> PasteMarker {
     const START: &[u8] = b"\x1b[200~";
     const END: &[u8] = b"\x1b[201~";
+    let h = tinput_layout();
+    // SAFETY: `InputRef` carries a live `TermInput` with a valid `paste` field.
     unsafe {
-        let h = tinput_layout();
-        let phase: i8 = read(input, h.paste);
+        let phase: i8 = read(input.as_ptr(), h.paste);
         if data.starts_with(START) {
             if phase != 0 {
                 return PasteMarker::Literal;
             }
             reovim_tinput_flush(input);
-            write(input, h.paste, 1i8);
+            write(input.as_ptr(), h.paste, 1i8);
         } else if data.starts_with(END) {
             if phase != 0 {
-                write(input, h.paste, if phase == 2 { 3i8 } else { -1i8 });
+                write(input.as_ptr(), h.paste, if phase == 2 { 3i8 } else { -1i8 });
                 reovim_tinput_flush(input);
-                write(input, h.paste, 0i8);
+                write(input.as_ptr(), h.paste, 0i8);
             }
         } else if START.starts_with(data) || END.starts_with(data) {
             return PasteMarker::Incomplete;
@@ -179,63 +216,73 @@ fn resize(tk: &mut TermKey, size: usize) {
     }
 }
 
-unsafe fn reovim_tinput_raw(input: Input, force: bool, data: *const u8, size: usize) -> usize {
-    unsafe {
-        let h = tinput_layout();
-        let mut offset = 0;
-        loop {
-            let bytes = if size == 0 {
-                &[][..]
+fn reovim_tinput_raw(input: InputRef, force: bool, data: &[u8]) -> usize {
+    let h = tinput_layout();
+    let size = data.len();
+    let mut offset = 0;
+    loop {
+        let bytes = &data[offset..];
+        let mut marker = 0;
+        if !force {
+            if focus(bytes) {
+                marker = 3;
             } else {
-                slice::from_raw_parts(data.add(offset), size - offset)
-            };
-            let mut marker = 0;
-            if !force {
-                if focus(bytes) {
-                    marker = 3;
-                } else {
-                    match bracketed_paste(input, bytes) {
-                        PasteMarker::Incomplete => return offset,
-                        PasteMarker::Consumed => marker = 6,
-                        PasteMarker::Literal => {}
-                    }
+                match bracketed_paste(input, bytes) {
+                    PasteMarker::Incomplete => return offset,
+                    PasteMarker::Consumed => marker = 6,
+                    PasteMarker::Literal => {}
                 }
             }
-            if marker > 0 {
-                offset += marker;
+        }
+        if marker > 0 {
+            offset += marker;
+        } else {
+            // Leave the next escape byte at the start of the next iteration.
+            let count = bytes
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, b)| **b == 0x1b)
+                .map_or(bytes.len(), |(i, _)| i);
+            // SAFETY: `InputRef` carries a live `TermInput` with a valid `paste` field.
+            let in_paste = unsafe { read::<i8>(input.as_ptr(), h.paste) != 0 };
+            if in_paste {
+                reovim_tinput_enqueue(input, &bytes[..count]);
+                offset += count;
             } else {
-                // Leave the next escape byte at the start of the next iteration.
-                let count = bytes
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .find(|(_, b)| **b == 0x1b)
-                    .map_or(bytes.len(), |(i, _)| i);
-                if read::<i8>(input, h.paste) != 0 {
-                    reovim_tinput_enqueue(input, bytes.as_ptr(), count);
-                    offset += count;
-                } else {
-                    let tk = tk_mut(input);
-                    let remaining = tk.get_buffer_remaining();
-                    if count > remaining {
-                        let old = tk.get_buffer_size();
-                        resize(tk, (old + (count - remaining)).max(old * 2));
-                    }
-                    offset += tk.push_bytes(&bytes[..count]);
-                    controller::getkeys(input, false);
+                let tk = tk_mut(input);
+                let remaining = tk.get_buffer_remaining();
+                if count > remaining {
+                    let old = tk.get_buffer_size();
+                    resize(tk, (old + (count - remaining)).max(old * 2));
                 }
-            }
-            if offset == size {
-                break;
+                offset += tk.push_bytes(&bytes[..count]);
+                controller::getkeys(input, false);
             }
         }
-        let tk = tk_mut(input);
-        let capacity = tk.get_buffer_size();
-        if capacity > h.initial_buffer_size
-            && capacity - tk.get_buffer_remaining() < h.initial_buffer_size
-        {
-            resize(tk, h.initial_buffer_size);
+        if offset == size {
+            break;
         }
-        offset
+    }
+    let tk = tk_mut(input);
+    let capacity = tk.get_buffer_size();
+    if capacity > h.initial_buffer_size
+        && capacity - tk.get_buffer_remaining() < h.initial_buffer_size
+    {
+        resize(tk, h.initial_buffer_size);
+    }
+    offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detect_focus_event;
+
+    #[test]
+    fn detect_focus_event_parses_csi_in_and_out() {
+        assert_eq!(detect_focus_event(b"\x1b[Irest"), Some(true));
+        assert_eq!(detect_focus_event(b"\x1b[O"), Some(false));
+        assert_eq!(detect_focus_event(b"\x1b[200~"), None);
+        assert_eq!(detect_focus_event(b""), None);
     }
 }

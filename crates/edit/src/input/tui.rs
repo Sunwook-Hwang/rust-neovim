@@ -2,7 +2,7 @@
 pub mod stream;
 pub(crate) mod termkey;
 
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use std::io::Write;
 use termkey::TermKey;
 
@@ -141,7 +141,7 @@ fn simple_utf8(buf: &mut [u8; 64], utf8: &[u8]) -> usize {
     len
 }
 
-unsafe fn reovim_tui_key_bytes(
+pub(crate) fn reovim_tui_key_bytes(
     tk: &TermKey,
     key: &mut Key,
     modified: bool,
@@ -155,7 +155,7 @@ unsafe fn reovim_tui_key_bytes(
         return kitty_key(buf, KITTY_KEYS[index].1, bits);
     }
     if !modified {
-        let utf8 = unsafe { CStr::from_ptr((&raw const key.utf8).cast()).to_bytes() };
+        let utf8 = CStr::from_bytes_until_nul(&key.utf8).map_or(&key.utf8[..], CStr::to_bytes);
         return simple_utf8(buf, utf8);
     }
     let len = if kind == KEYSYM && code == SUSPEND {
@@ -182,14 +182,14 @@ unsafe fn reovim_tui_key_bytes(
     len + n
 }
 
-unsafe fn reovim_tui_mouse_bytes(
+pub(crate) fn reovim_tui_mouse_bytes(
     bits: i32,
     event: i32,
     button: i32,
     row: i32,
     col: i32,
     last: &mut i32,
-    out: *mut u8,
+    out: &mut [u8; 64],
 ) -> usize {
     let button = if matches!(event, 2 | 3) && button == 0 {
         *last
@@ -230,6 +230,6 @@ unsafe fn reovim_tui_mouse_bytes(
     let mut tail = &mut buf[n..];
     write!(tail, "{name}{action}><{},{}>", col - 1, row - 1).unwrap();
     let len = 64 - tail.len();
-    unsafe { ptr::copy_nonoverlapping(buf.as_ptr(), out, len) };
+    out[..len].copy_from_slice(&buf[..len]);
     len
 }
