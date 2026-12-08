@@ -187,12 +187,116 @@ fn make_bom_bytes(dst: &mut [u8], flags: i32) -> usize {
     dst[..len].copy_from_slice(&bytes[..len]);
     len
 }
-unsafe fn buf_write_convert_with_iconv(state: *mut c_void,
+/// Pure Safe Rust in-place UTF-8 -> Latin-1 converter for `buf_write_convert`.
+/// Returns `(consumed_bytes, written_bytes)`.
+fn convert_utf8_to_latin1_in_place(
+    buf: &mut [u8],
+    flags: i32,
+    start_line: &mut i32,
+    conversion_error: &mut i32,
+    error_line: &mut i32,
+) -> (usize, usize) {
+    let mut consumed = 0usize;
+    let mut written = 0usize;
+    while consumed < buf.len() {
+        let Some((size, code_i32)) = crate::utf8::decode_bounded_slice(&buf[consumed..]) else {
+            break;
+        };
+        let code = code_i32 as u32;
+        let (bytes, len, conv_err) = ucs2bytes(code, flags);
+        buf[written..written + len].copy_from_slice(&bytes[..len]);
+        written += len;
+        if conv_err && *conversion_error == 0 {
+            *conversion_error = 1;
+            *error_line = *start_line;
+        }
+        if code == u32::from(b'\n') {
+            *start_line = start_line.wrapping_add(1);
+        }
+        consumed += size;
+    }
+    (consumed, written)
+}
+
+/// Pure Safe Rust UTF-8 -> UCS-4 / UTF-16 / UCS-2 converter for `buf_write_convert`.
+/// Returns `None` if `dst` has insufficient capacity, otherwise `Some((consumed_bytes, written_bytes))`.
+fn convert_utf8_to_wide(
+    src: &[u8],
+    dst: &mut [u8],
+    flags: i32,
+    start_line: &mut i32,
+    conversion_error: &mut i32,
+    error_line: &mut i32,
+) -> Option<(usize, usize)> {
+    let mut consumed = 0usize;
+    let mut written = 0usize;
+    while consumed < src.len() {
+        let Some((size, code_i32)) = crate::utf8::decode_bounded_slice(&src[consumed..]) else {
+            break;
+        };
+        let code = code_i32 as u32;
+        let need = if flags & FIO_UCS4 != 0 || (flags & FIO_UTF16 != 0 && code >= 0x10000) {
+            4
+        } else {
+            2
+        };
+        if written + need > dst.len() {
+            return None;
+        }
+        let (bytes, len, conv_err) = ucs2bytes(code, flags);
+        dst[written..written + len].copy_from_slice(&bytes[..len]);
+        written += len;
+        if conv_err && *conversion_error == 0 {
+            *conversion_error = 1;
+            *error_line = *start_line;
+        }
+        if code == u32::from(b'\n') {
+            *start_line = start_line.wrapping_add(1);
+        }
+        consumed += size;
+    }
+    Some((consumed, written))
+}
+
+/// Pure Safe Rust error format selector for `WriteError` emission.
+const fn classify_write_error_kind(has_number: bool, argument: i32) -> i32 {
+    if has_number {
+        if argument == 0 { 1 } else { 0 }
+    } else if argument != 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// Pure Safe Rust backup-copy override for `breaksymlink` / `breakhardlink` options.
+#[cfg(any(unix, test))]
+const fn apply_backupcopy_break_flags(
+    backup_options: u32,
+    valid_link: bool,
+    same_as_old: bool,
+    hardlinks: u64,
+    mut copy: bool,
+) -> bool {
+    if backup_options & super::BACKUPCOPY_BREAK_SYMLINK != 0 && valid_link && !same_as_old {
+        copy = false;
+    }
+    if backup_options & super::BACKUPCOPY_BREAK_HARDLINK != 0
+        && hardlinks > 1
+        && (!valid_link || same_as_old)
+    {
+        copy = false;
+    }
+    copy
+}
+
+unsafe fn buf_write_convert_with_iconv(
+    state: &mut WriteBuffer,
     buffer: *mut *mut u8,
     len: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller provides valid `WriteBuffer` iconv descriptor and readable `*buffer[..*len]`.
     unsafe {
-        let state = &mut *state.cast::<WriteBuffer>();
         let original = *len;
         let mut from = (*buffer).cast_const();
         let mut from_len = original as usize;
@@ -232,83 +336,61 @@ unsafe fn buf_write_convert_with_iconv(state: *mut c_void,
         original - from_len as i32
     }
 }
-unsafe fn buf_write_convert(state: *mut c_void,
+unsafe fn buf_write_convert(
+    state: &mut WriteBuffer,
     buffer: *mut *mut u8,
     len: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller provides valid `WriteBuffer` buffers (`*buffer[..*len]` and `state.converted[..state.capacity]`).
     unsafe {
-        let state = &mut *state.cast::<WriteBuffer>();
         let flags = state.flags;
         let mut consumed = *len;
         if flags & (FIO_UCS4 | FIO_UTF16 | FIO_UCS2 | FIO_LATIN1) != 0 {
-            let latin = flags & FIO_LATIN1 != 0;
-            // The caller's buffer pointer and length cannot change inside the
-            // loop; read them once instead of after every output store.
-            let source = *buffer;
-            let total = *len;
-            let mut output = if latin { source } else { state.converted };
-            consumed = 0;
-            while consumed < total {
-                let input = source.add(consumed as usize);
-                let remaining = total - consumed;
-                let byte = *input;
-                let (size, code) = if byte < 0x80 {
-                    (1, u32::from(byte))
-                } else {
-                    let size = crate::utf8::reovim_utf_ptr2len_len(input, remaining);
-                    if size > remaining {
-                        break;
-                    }
-                    let code = if size > 1 {
-                        crate::utf8::reovim_utf_ptr2char(input) as u32
-                    } else {
-                        u32::from(byte)
-                    };
-                    (size, code)
+            let total = (*len).max(0) as usize;
+            if flags & FIO_LATIN1 != 0 {
+                let slice = core::slice::from_raw_parts_mut(*buffer, total);
+                let (c, w) = convert_utf8_to_latin1_in_place(
+                    slice,
+                    flags,
+                    &mut state.start_line,
+                    &mut state.conversion_error,
+                    &mut state.error_line,
+                );
+                consumed = c as i32;
+                *len = w as i32;
+            } else {
+                let src = core::slice::from_raw_parts(*buffer, total);
+                let dst = core::slice::from_raw_parts_mut(state.converted, state.capacity);
+                let Some((c, w)) = convert_utf8_to_wide(
+                    src,
+                    dst,
+                    flags,
+                    &mut state.start_line,
+                    &mut state.conversion_error,
+                    &mut state.error_line,
+                ) else {
+                    return 0;
                 };
-                if !latin {
-                    let need =
-                        if flags & FIO_UCS4 != 0 || (flags & FIO_UTF16 != 0 && code >= 0x10000) {
-                            4
-                        } else {
-                            2
-                        };
-                    if output.offset_from(state.converted) as usize + need > state.capacity {
-                        return 0;
-                    }
-                }
-                let (bytes, len, conv_err) = ucs2bytes(code, flags);
-                ptr::copy_nonoverlapping(bytes.as_ptr(), output, len);
-                output = output.add(len);
-                if conv_err && state.conversion_error == 0 {
-                    state.conversion_error = 1;
-                    state.error_line = state.start_line;
-                }
-                if code == u32::from(b'\n') {
-                    state.start_line = state.start_line.wrapping_add(1);
-                }
-                consumed += size;
-            }
-            if !latin {
+                consumed = c as i32;
                 *buffer = state.converted;
+                *len = w as i32;
             }
-            *len = output.offset_from(*buffer) as i32;
         }
         if state.iconv as usize != usize::MAX {
-            return buf_write_convert_with_iconv(ptr::from_mut(state).cast(), buffer, len);
+            return buf_write_convert_with_iconv(state, buffer, len);
         }
         consumed
     }
 }
-unsafe fn buf_write_bytes(state: *mut c_void) -> i32 {
+unsafe fn buf_write_bytes(state: &mut WriteBuffer) -> i32 {
+    // SAFETY: Caller provides a valid `WriteBuffer` with initialized `buffer[..len]` and `fd`.
     unsafe {
-        let state = &mut *state.cast::<WriteBuffer>();
         let mut buffer = state.buffer;
         let mut len = state.len;
         let mut consumed = len;
         let mut remaining = 0;
         if state.flags & FIO_NOCONVERT == 0 {
-            consumed = buf_write_convert(ptr::from_mut(state).cast(), &mut buffer, &mut len);
+            consumed = buf_write_convert(state, &mut buffer, &mut len);
             if consumed < 0 {
                 return 0;
             }
@@ -356,27 +438,19 @@ extern "C" fn reovim_bufwrite_set_err_arg(message: *const u8, argument: i32) -> 
     }
 }
 
-unsafe fn emit_err(error: *mut c_void) {
+unsafe fn emit_err(error: &WriteError) {
+    // SAFETY: Non-null pointers inside `error` and `IO_BUFFER` are valid NUL-terminated C strings.
     unsafe {
-        let number = load::<*const u8>(error, core::mem::offset_of!(WriteError, number));
-        let argument = load::<i32>(error, core::mem::offset_of!(WriteError, argument));
-        let message = load::<*mut u8>(error, core::mem::offset_of!(WriteError, message));
-        let kind = if !number.is_null() {
-            i32::from(argument == 0)
-        } else if argument != 0 {
-            2
-        } else {
-            3
-        };
-        let num_str = if number.is_null() {
+        let kind = classify_write_error_kind(!error.number.is_null(), error.argument);
+        let num_str = if error.number.is_null() {
             ""
         } else {
-            CStr::from_ptr(number.cast()).to_str().unwrap_or("")
+            CStr::from_ptr(error.number.cast()).to_str().unwrap_or("")
         };
-        let msg_str = if message.is_null() {
+        let msg_str = if error.message.is_null() {
             ""
         } else {
-            CStr::from_ptr(message.cast()).to_str().unwrap_or("")
+            CStr::from_ptr(error.message.cast()).to_str().unwrap_or("")
         };
         let io_str = if super::IO_BUFFER.is_null() {
             ""
@@ -385,15 +459,15 @@ unsafe fn emit_err(error: *mut c_void) {
                 .to_str()
                 .unwrap_or("")
         };
-        let err_ptr = crate::runtime_rs::uv::error::UvError(argument).message_ptr();
+        let err_ptr = crate::runtime_rs::uv::error::UvError(error.argument).message_ptr();
         let err_str = if err_ptr.is_null() {
             ""
         } else {
             CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
         };
         super::host::emit_write_error(kind, num_str, msg_str, io_str, err_str);
-        if load::<bool>(error, core::mem::offset_of!(WriteError, allocated)) {
-            crate::allocation::xfree(message.cast());
+        if error.allocated {
+            crate::allocation::xfree(error.message.cast());
         }
     }
 }
@@ -814,14 +888,18 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
     }
 }
 
-unsafe fn write_error(error: *mut c_void, text: Option<&CStr>) {
-    unsafe {
-        let message = text.map_or(ptr::null(), |text| {
-            crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast())
-        });
-        error
-            .cast::<WriteError>()
-            .write(reovim_bufwrite_set_err(message));
+impl WriteError {
+    fn set_translated(&mut self, text: Option<&CStr>, argument: Option<i32>) {
+        // SAFETY: `text` (when `Some`) is a NUL-terminated `CStr`; `reovim_value_translate` runs on the main thread.
+        let message = unsafe {
+            text.map_or(ptr::null(), |text| {
+                crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast())
+            })
+        };
+        *self = match argument {
+            Some(arg) => reovim_bufwrite_set_err_arg(message, arg),
+            None => reovim_bufwrite_set_err(message),
+        };
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -835,7 +913,7 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
     force: bool,
     copy: *mut bool,
     backup: *mut *mut u8,
-    error: *mut c_void,
+    error: &mut WriteError,
 ) -> i32 {
     unsafe {
         let mut storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
@@ -899,18 +977,15 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
             != 0
         {
             let valid_link = super::host::file_info_link(filename, info.cast());
-            if backup_options & super::BACKUPCOPY_BREAK_SYMLINK != 0
-                && valid_link
-                && !super::host::file_info_same(info.cast(), old_info.cast())
-            {
-                *copy = false;
-            }
-            if backup_options & super::BACKUPCOPY_BREAK_HARDLINK != 0
-                && super::host::file_hardlinks(old_info.cast()) > 1
-                && (!valid_link || super::host::file_info_same(info.cast(), old_info.cast()))
-            {
-                *copy = false;
-            }
+            let same_as_old =
+                valid_link && super::host::file_info_same(info.cast(), old_info.cast());
+            *copy = apply_backupcopy_break_flags(
+                backup_options,
+                valid_link,
+                same_as_old,
+                super::host::file_hardlinks(old_info.cast()),
+                *copy,
+            );
         }
         let extension = if **super::BACKUP_EXTENSION == 0 {
             c".bak".as_ptr().cast_mut().cast()
@@ -951,8 +1026,9 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                 if !(*backup).is_null() {
                     super::host::remove_file(*backup);
                     if super::host::copy_file(filename, *backup) != 0 {
-                        write_error(error,
+                        error.set_translated(
                             Some(c"E509: Cannot create backup file (add ! to override)"),
+                            None,
                         );
                         crate::allocation::xfree((*backup).cast());
                         *backup = ptr::null_mut();
@@ -991,31 +1067,30 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                     if super::HAS_FILE_XATTR {
                         super::host::copy_file_xattr(filename, *backup);
                     }
-                    write_error(error, None);
+                    error.set_translated(None, None);
                     break;
                 }
             }
-            if (*backup).is_null() && (*error.cast::<WriteError>()).message.is_null() {
-                write_error(error,
+            if (*backup).is_null() && error.message.is_null() {
+                error.set_translated(
                     Some(c"E509: Cannot create backup file (add ! to override)"),
+                    None,
                 );
             }
-            if (allocation_error || !(*error.cast::<WriteError>()).message.is_null()) && !force {
+            if (allocation_error || !error.message.is_null()) && !force {
                 return 0;
             }
-            write_error(error, None);
+            error.set_translated(None, None);
         } else {
             if readonly
                 && CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
                     .to_bytes()
                     .contains(&b'W')
             {
-                error
-                    .cast::<WriteError>()
-                    .write(reovim_bufwrite_set_err_num(
-                        c"E504".as_ptr().cast(),
-                        super::host::write_readonly_message(true),
-                    ));
+                *error = reovim_bufwrite_set_err_num(
+                    c"E504".as_ptr().cast(),
+                    super::host::write_readonly_message(true),
+                );
                 return 0;
             }
             while *directories != 0 {
@@ -1042,8 +1117,9 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
                 }
             }
             if (*backup).is_null() && !force {
-                write_error(error,
+                error.set_translated(
                     Some(c"E510: Can't make backup file (add ! to override)"),
+                    None,
                 );
                 return 0;
             }
@@ -1052,15 +1128,6 @@ unsafe fn buf_write_make_backup(filename: *mut u8,
     }
 }
 
-unsafe fn write_error_argument(error: &mut WriteError,
-    text: &CStr,
-    argument: i32,
-) {
-    unsafe {
-        let message = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
-        *error = reovim_bufwrite_set_err_arg(message, argument);
-    }
-}
 #[allow(clippy::too_many_arguments)]
 unsafe fn restore_write_backup(backup: *mut u8,
     copy: bool,
@@ -1308,7 +1375,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     force,
                     &mut backup_copy,
                     &mut backup,
-                    error_ptr,
+                    &mut error,
                 ) == 0
             {
                 status = 0;
@@ -1358,8 +1425,9 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     } != 0,
                 );
                 if *super::host::buffer_interrupt() {
-                    write_error(error_ptr,
+                    error.set_translated(
                         Some(CStr::from_ptr(super::host::write_error_text(0).cast())),
+                        None,
                     );
                     restore_write_backup(backup,
                         backup_copy,
@@ -1426,8 +1494,9 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 } else if **super::WRITE_CHARCONVERT != 0 {
                     destination = eval_retired::vim_tempname();
                     if destination.is_null() {
-                        write_error(error_ptr,
+                        error.set_translated(
                             Some(c"E214: Can't find temp file for writing"),
+                            None,
                         );
                         restore_write_backup(backup,
                             backup_copy,
@@ -1448,8 +1517,9 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 && destination == filename
             {
                 if !force {
-                    write_error(error_ptr,
+                    error.set_translated(
                         Some(c"E213: Cannot convert (add ! to write without conversion)"),
+                        None,
                     );
                     restore_write_backup(backup,
                         backup_copy,
@@ -1562,13 +1632,14 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                                     || (super::host::file_info_link(filename, info.cast())
                                         && !super::host::file_info_same(info.cast(), old_info.cast()))
                                 {
-                                    write_error(error_ptr,
+                                    error.set_translated(
                                         Some(c"E166: Can't open linked file for writing"),
+                                        None,
                                     );
                                 } else {
-                                    write_error_argument(&mut error,
-                                        c"E212: Can't open file for writing: %s",
-                                        descriptor,
+                                    error.set_translated(
+                                        Some(c"E212: Can't open file for writing: %s"),
+                                        Some(descriptor),
                                     );
                                     if force
                                         && !CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
@@ -1596,9 +1667,9 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                             }
                             #[cfg(not(unix))]
                             {
-                                write_error_argument(&mut error,
-                                    c"E212: Can't open file for writing: %s",
-                                    descriptor,
+                                error.set_translated(
+                                    Some(c"E212: Can't open file for writing: %s"),
+                                    Some(descriptor),
                                 );
                                 if force
                                     && !CStr::from_ptr((*h.buffer_cpoptions).cast())
@@ -1628,7 +1699,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     }
                     state.fd = descriptor;
                 }
-                write_error(error_ptr, None);
+                error.set_translated(None, None);
                 state.buffer = bytes;
                 characters = 0i64;
                 let forced_binary = if args.is_null() {
@@ -1649,7 +1720,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     state.len = make_bom_bytes(core::slice::from_raw_parts_mut(bytes, 4), bom_flags) as i32;
                     if state.len > 0 {
                         state.flags = FIO_NOCONVERT | write_flags;
-                        if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {
+                        if buf_write_bytes(&mut state) == 0 {
                             end = 0;
                         } else {
                             characters = characters.wrapping_add(i64::from(state.len));
@@ -1686,7 +1757,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     let mut flush_ok = true;
                     if state.len > 0 {
                         let remaining = state.len;
-                        if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {
+                        if buf_write_bytes(&mut state) == 0 {
                             end = 0;
                             flush_ok = false;
                         } else {
@@ -1771,7 +1842,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                         if state.len != size {
                             continue;
                         }
-                        if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {
+                        if buf_write_bytes(&mut state) == 0 {
                             end = 0;
                             break;
                         }
@@ -1804,7 +1875,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                         if file_format == super::WRITE_EOL_DOS {
                             state.len += 1;
                             if state.len == size {
-                                if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {
+                                if buf_write_bytes(&mut state) == 0 {
                                     end = 0;
                                     break;
                                 }
@@ -1817,7 +1888,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     }
                     state.len += 1;
                     if state.len == size {
-                        if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {
+                        if buf_write_bytes(&mut state) == 0 {
                             end = 0;
                             break;
                         }
@@ -1833,7 +1904,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 }
                 if state.len > 0 && end > 0 {
                     let remaining = state.len;
-                    if buf_write_bytes(ptr::addr_of_mut!(state).cast()) == 0 {
+                    if buf_write_bytes(&mut state) == 0 {
                         end = 0;
                     }
                     characters = characters.wrapping_add(i64::from(remaining - state.len));
@@ -1895,7 +1966,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 }
                 let close_error = super::host::write_close_descriptor(descriptor);
                 if close_error != 0 {
-                    write_error_argument(&mut error, c"E512: Close failed: %s", close_error);
+                    error.set_translated(Some(c"E512: Close failed: %s"), Some(close_error));
                     end = 0;
                 }
                 #[cfg(unix)]
@@ -1992,8 +2063,9 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 if error.message.is_null() {
                     if state.conversion_error != 0 {
                         if state.error_line == 0 {
-                            write_error(error_ptr,
+                            error.set_translated(
                                 Some(CStr::from_ptr(super::host::write_error_text(2).cast())),
+                                None,
                             );
                         } else {
                             let message = crate::allocation::xmalloc(300).cast::<u8>();
@@ -2009,11 +2081,12 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                             );
                         }
                     } else {
-                        write_error(error_ptr,
+                        error.set_translated(
                             Some(CStr::from_ptr(
                                 super::host::write_error_text(if *super::host::buffer_interrupt() { 0 } else { 3 })
                                     .cast(),
                             )),
+                            None,
                         );
                     }
                 }
@@ -2188,7 +2261,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 buffer,
                 if cfg!(unix) { filename } else { short_name },
             );
-            emit_err(error_ptr);
+            emit_err(&error);
             status = 0;
             if end == 0 {
                 super::host::write_damage_warning();
@@ -2286,5 +2359,89 @@ mod write_layout_tests {
             4
         );
         assert_eq!(&buf[..4], &[0xff, 0xfe, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn convert_utf8_to_latin1_and_wide_handle_multibyte_truncation_and_errors() {
+        let mut latin = "a\u{00e9}\n\u{2603}".as_bytes().to_vec();
+        let (mut line, mut err, mut err_line) = (1, 0, 0);
+        let (consumed, written) = super::convert_utf8_to_latin1_in_place(
+            &mut latin,
+            super::FIO_LATIN1,
+            &mut line,
+            &mut err,
+            &mut err_line,
+        );
+        assert_eq!(consumed, "a\u{00e9}\n\u{2603}".len());
+        assert_eq!(&latin[..written], &[b'a', 0xe9, b'\n', b'?']);
+        assert_eq!((line, err, err_line), (2, 1, 2));
+
+        // Truncated 3-byte UTF-8 sequence at end stops before the incomplete lead byte.
+        let mut trunc = b"hi\xe2\x82".to_vec();
+        let (mut l2, mut e2, mut el2) = (1, 0, 0);
+        let (c2, w2) = super::convert_utf8_to_latin1_in_place(
+            &mut trunc,
+            super::FIO_LATIN1,
+            &mut l2,
+            &mut e2,
+            &mut el2,
+        );
+        assert_eq!((c2, w2), (2, 2));
+
+        // UTF-16LE with BMP + supplementary U+1F600 + capacity overflow check.
+        let src = "A😀".as_bytes();
+        let mut dst = [0u8; 6];
+        let (mut l3, mut e3, mut el3) = (1, 0, 0);
+        let res = super::convert_utf8_to_wide(
+            src,
+            &mut dst,
+            super::FIO_UTF16 | super::FIO_ENDIAN_L,
+            &mut l3,
+            &mut e3,
+            &mut el3,
+        );
+        assert_eq!(res, Some((src.len(), 6)));
+        assert_eq!(&dst, &[0x41, 0x00, 0x3d, 0xd8, 0x00, 0xde]);
+        assert_eq!(e3, 0);
+
+        let mut tiny = [0u8; 4];
+        assert_eq!(
+            super::convert_utf8_to_wide(
+                src,
+                &mut tiny,
+                super::FIO_UTF16 | super::FIO_ENDIAN_L,
+                &mut l3,
+                &mut e3,
+                &mut el3,
+            ),
+            None
+        );
+
+        assert_eq!(super::classify_write_error_kind(true, 1), 0);
+        assert_eq!(super::classify_write_error_kind(true, 0), 1);
+        assert_eq!(super::classify_write_error_kind(false, -2), 2);
+        assert_eq!(super::classify_write_error_kind(false, 0), 3);
+
+        assert!(!super::apply_backupcopy_break_flags(
+            super::super::BACKUPCOPY_BREAK_SYMLINK,
+            true,
+            false,
+            1,
+            true,
+        ));
+        assert!(!super::apply_backupcopy_break_flags(
+            super::super::BACKUPCOPY_BREAK_HARDLINK,
+            true,
+            true,
+            2,
+            true,
+        ));
+        assert!(super::apply_backupcopy_break_flags(
+            super::super::BACKUPCOPY_BREAK_HARDLINK,
+            true,
+            true,
+            1,
+            true,
+        ));
     }
 }
