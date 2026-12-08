@@ -29,10 +29,173 @@ pub struct HeightOptions {
     pub end_vcol: i64,
     pub max_height: i64,
 }
+
+impl HeightOptions {
+    const MASK_END_ROW: u64 = 1 << 1;
+    const MASK_END_VCOL: u64 = 1 << 2;
+    const MASK_START_ROW: u64 = 1 << 3;
+    const MASK_MAX_HEIGHT: u64 = 1 << 4;
+    const MASK_START_VCOL: u64 = 1 << 5;
+
+    fn has_start_row(&self) -> bool {
+        self.present & Self::MASK_START_ROW != 0
+    }
+
+    fn has_end_row(&self) -> bool {
+        self.present & Self::MASK_END_ROW != 0
+    }
+
+    fn has_start_vcol(&self) -> bool {
+        self.present & Self::MASK_START_VCOL != 0
+    }
+
+    fn has_end_vcol(&self) -> bool {
+        self.present & Self::MASK_END_VCOL != 0
+    }
+
+    fn has_max_height(&self) -> bool {
+        self.present & Self::MASK_MAX_HEIGHT != 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ValidatedHeightRange {
+    start_vcol: i64,
+    end_vcol: i64,
+    max_height: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeightOptionError {
+    LineOutOfBounds,
+    StartHigherThanEnd,
+    StartVcolWithoutStartRow,
+    StartVcolOutOfRange,
+    EndVcolWithoutEndRow,
+    EndVcolOutOfRange,
+    MaxHeightOutOfRange,
+    StartVcolHigherThanEndVcol,
+}
+
+fn validate_height_options(
+    opts: &HeightOptions,
+    start: i32,
+    end: i32,
+    oob: bool,
+    max_col: i64,
+) -> Result<ValidatedHeightRange, HeightOptionError> {
+    if oob {
+        return Err(HeightOptionError::LineOutOfBounds);
+    }
+    if start > end {
+        return Err(HeightOptionError::StartHigherThanEnd);
+    }
+    let start_vcol = if opts.has_start_vcol() {
+        if !opts.has_start_row() {
+            return Err(HeightOptionError::StartVcolWithoutStartRow);
+        }
+        if opts.start_vcol < 0 || opts.start_vcol > max_col {
+            return Err(HeightOptionError::StartVcolOutOfRange);
+        }
+        opts.start_vcol
+    } else {
+        -1
+    };
+    let end_vcol = if opts.has_end_vcol() {
+        if !opts.has_end_row() {
+            return Err(HeightOptionError::EndVcolWithoutEndRow);
+        }
+        if opts.end_vcol < 0 || opts.end_vcol > max_col {
+            return Err(HeightOptionError::EndVcolOutOfRange);
+        }
+        opts.end_vcol
+    } else {
+        -1
+    };
+    let max_height = if opts.has_max_height() {
+        if opts.max_height <= 0 {
+            return Err(HeightOptionError::MaxHeightOutOfRange);
+        }
+        opts.max_height
+    } else {
+        i64::MAX
+    };
+    if start == end && start_vcol >= 0 && end_vcol >= 0 && start_vcol > end_vcol {
+        return Err(HeightOptionError::StartVcolHigherThanEndVcol);
+    }
+    Ok(ValidatedHeightRange {
+        start_vcol,
+        end_vcol,
+        max_height,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorPosError {
+    InvalidShape,
+    LineOutOfRange,
+    ColOutOfRange,
+}
+
+fn parse_and_validate_cursor_pos(
+    items: &[Object],
+    max_line: i64,
+    max_col: i64,
+) -> Result<(i32, i32), CursorPosError> {
+    if items.len() != 2 || items[0].kind != 2 || items[1].kind != 2 {
+        return Err(CursorPosError::InvalidShape);
+    }
+    // SAFETY: Checked `kind == 2` (Integer) on both elements above.
+    let (row, col) = unsafe { (items[0].data.integer, items[1].data.integer) };
+    if row <= 0 || row > max_line {
+        return Err(CursorPosError::LineOutOfRange);
+    }
+    if col < 0 || col > max_col {
+        return Err(CursorPosError::ColOutOfRange);
+    }
+    Ok((row as i32, col as i32))
+}
+
 #[repr(C)]
 pub struct TabOptions {
     pub present: u64,
     pub after: i64,
+}
+
+impl TabOptions {
+    const MASK_AFTER: u64 = 1 << 1;
+
+    fn after_index(&self) -> i32 {
+        if self.present & Self::MASK_AFTER != 0 {
+            self.after as i32
+        } else {
+            -1
+        }
+    }
+}
+
+/// Unwind-safe RAII guard balancing `autocmd_no_enter`/`autocmd_no_leave` increments.
+struct AutocmdBlockGuard {
+    active: bool,
+}
+
+impl AutocmdBlockGuard {
+    fn enter(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_autocmd_no_enter(1);
+            reovim_base::editor_globals::add_autocmd_no_leave(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for AutocmdBlockGuard {
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_autocmd_no_enter(-1);
+            reovim_base::editor_globals::add_autocmd_no_leave(-1);
+        }
+    }
 }
 use super::helpers::{
     reovim_api_find_tab_by_handle as tab, reovim_api_find_window_by_handle as win,
@@ -62,10 +225,12 @@ fn number(n: i64) -> Object {
     }
 }
 unsafe fn pair(a: *mut Arena, x: i64, y: i64) -> Array {
+    // SAFETY: `reovim_api_arena_array(a, 2)` allocates writable capacity for 2 `Object`s.
     unsafe {
         let mut r = helpers::reovim_api_arena_array(a, 2);
-        r.items.write(number(x));
-        r.items.add(1).write(number(y));
+        let slots = core::slice::from_raw_parts_mut(r.items, 2);
+        slots[0] = number(x);
+        slots[1] = number(y);
         r.size = 2;
         r
     }
@@ -147,35 +312,40 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         if p.is_null() {
             return;
         }
-        if pos.size != 2 || (*pos.items).kind != 2 || (*pos.items.add(1)).kind != 2 {
-            helpers::expected(
-                e,
-                c"pos".as_ptr().cast(),
-                c"[row, col] array".as_ptr().cast(),
-                ptr::null(),
-            );
-            return;
-        }
-        let row = (*pos.items).data.integer;
-        let col = (*pos.items.add(1)).data.integer;
-        if row <= 0
-            || row
-                > reovim_state::typed_refs::BufferRef::from_raw_unchecked(read(
-                    p,
-                    crate::value::window::WIN_BUFFER,
-                ))
-                .read(reovim_state::typed_refs::buf::LINES) as i64
-        {
-            range(e, c"cursor line");
-            return;
-        }
-        if col < 0 || col > crate::api::helpers::helpers_hf::max_column() {
-            range(e, c"cursor column");
-            return;
-        }
+        let items = if pos.items.is_null() || pos.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(pos.items, pos.size)
+        };
+        let max_line = reovim_state::typed_refs::BufferRef::from_raw_unchecked(read(
+            p,
+            crate::value::window::WIN_BUFFER,
+        ))
+        .read(reovim_state::typed_refs::buf::LINES) as i64;
+        let max_col = crate::api::helpers::helpers_hf::max_column();
+        let (row, col) = match parse_and_validate_cursor_pos(items, max_line, max_col) {
+            Ok(coords) => coords,
+            Err(CursorPosError::InvalidShape) => {
+                helpers::expected(
+                    e,
+                    c"pos".as_ptr().cast(),
+                    c"[row, col] array".as_ptr().cast(),
+                    ptr::null(),
+                );
+                return;
+            }
+            Err(CursorPosError::LineOutOfRange) => {
+                range(e, c"cursor line");
+                return;
+            }
+            Err(CursorPosError::ColOutOfRange) => {
+                range(e, c"cursor column");
+                return;
+            }
+        };
         *field::<Position>(p, crate::value::window::host::win_cursor()) = Position {
-            line: row as i32,
-            col: col as i32,
+            line: row,
+            col,
             extra: 0,
         };
         cursor::reovim_check_cursor_col(p);
@@ -484,65 +654,58 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
         let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .read(reovim_state::typed_refs::buf::LINES);
         let o = &*opts;
-        let has = |i: usize| o.present & [1u64 << 3, 1 << 1, 1 << 5, 1 << 2, 1 << 4][i] != 0;
         let mut start = 1;
         let mut end = count;
-        let mut sc = -1;
-        let mut ec = -1;
         let mut oob = false;
-        if has(0) {
+        if o.has_start_row() {
             start = helpers::reovim_api_normalize_index(b, o.start_row, false, &mut oob) as i32;
         }
-        if has(1) {
+        if o.has_end_row() {
             end = helpers::reovim_api_normalize_index(b, o.end_row, false, &mut oob) as i32;
         }
-        if oob {
-            invalid(e, b"Line index out of bounds");
-            return r;
-        }
-        if start > end {
-            invalid(e, b"'start_row' is higher than 'end_row'");
-            return r;
-        }
-        if has(2) {
-            if !has(0) {
+        let max_col = crate::api::helpers::helpers_hf::max_column();
+        let validated = match validate_height_options(o, start, end, oob, max_col) {
+            Ok(v) => v,
+            Err(HeightOptionError::LineOutOfBounds) => {
+                invalid(e, b"Line index out of bounds");
+                return r;
+            }
+            Err(HeightOptionError::StartHigherThanEnd) => {
+                invalid(e, b"'start_row' is higher than 'end_row'");
+                return r;
+            }
+            Err(HeightOptionError::StartVcolWithoutStartRow) => {
                 invalid(e, b"'start_vcol' specified without 'start_row'");
                 return r;
             }
-            sc = o.start_vcol;
-            if sc < 0 || sc > crate::api::helpers::helpers_hf::max_column() {
+            Err(HeightOptionError::StartVcolOutOfRange) => {
                 range(e, c"start_vcol");
                 return r;
             }
-        }
-        if has(3) {
-            if !has(1) {
+            Err(HeightOptionError::EndVcolWithoutEndRow) => {
                 invalid(e, b"'end_vcol' specified without 'end_row'");
                 return r;
             }
-            ec = o.end_vcol;
-            if ec < 0 || ec > crate::api::helpers::helpers_hf::max_column() {
+            Err(HeightOptionError::EndVcolOutOfRange) => {
                 range(e, c"end_vcol");
                 return r;
             }
-        }
-        let max = if has(4) {
-            if o.max_height <= 0 {
+            Err(HeightOptionError::MaxHeightOutOfRange) => {
                 range(e, c"max_height");
                 return r;
             }
-            o.max_height
-        } else {
-            i64::MAX
+            Err(HeightOptionError::StartVcolHigherThanEndVcol) => {
+                invalid(e, b"'start_vcol' is higher than 'end_vcol'");
+                return r;
+            }
         };
-        if start == end && sc >= 0 && ec >= 0 && sc > ec {
-            invalid(e, b"'start_vcol' is higher than 'end_vcol'");
-            return r;
-        }
+        let sc = validated.start_vcol;
+        let mut ec = validated.end_vcol;
+        let max = validated.max_height;
         let mut fill = 0;
         let mut all =
             cursor::plines::reovim_win_text_height(p, start, sc, &mut end, &mut ec, &mut fill, max);
-        if !has(1) {
+        if !o.has_end_row() {
             let extra = cursor::plines::reovim_win_get_fill(p, count + 1) as i64;
             fill += extra;
             all += extra;
@@ -580,20 +743,23 @@ unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
                 .cast()
         }
         let mut r = helpers::reovim_api_arena_array(a, n);
-        p = first(t);
-        while !p.is_null() {
-            r.items.add(r.size).write(Object {
-                kind: WINDOW_KIND,
-                data: ApiData {
-                    integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .read(reovim_state::typed_refs::win::HANDLE)
-                        as i64,
-                },
-            });
-            r.size += 1;
-            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast()
+        if n > 0 {
+            let slots = core::slice::from_raw_parts_mut(r.items, n);
+            p = first(t);
+            for slot in slots {
+                *slot = Object {
+                    kind: WINDOW_KIND,
+                    data: ApiData {
+                        integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                            .read(reovim_state::typed_refs::win::HANDLE)
+                            as i64,
+                    },
+                };
+                p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
+            }
+            r.size = n;
         }
         r
     }
@@ -701,11 +867,7 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
             );
             return 0;
         }
-        let after = if (*opts).present & (1u64 << 1) != 0 {
-            (*opts).after as i32
-        } else {
-            -1
-        };
+        let after = (*opts).after_index();
         let mut p = ptr::null_mut();
         let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
@@ -728,14 +890,9 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
                 != b
         {
             let block = *crate::value::window::host::current_win() != p;
-            if block {
-                reovim_base::editor_globals::add_autocmd_no_enter(1);
-                reovim_base::editor_globals::add_autocmd_no_leave(1)
-            }
-            window::reovim_win_set_buf(p, b, e.cast());
-            if block {
-                reovim_base::editor_globals::add_autocmd_no_enter(-1);
-                reovim_base::editor_globals::add_autocmd_no_leave(-1)
+            {
+                let _autocmd_guard = AutocmdBlockGuard::enter(block);
+                window::reovim_win_set_buf(p, b, e.cast());
             }
             if !window::reovim_valid_tabpage(t) {
                 helpers::reovim_api_api_clear_error(e);
@@ -748,19 +905,12 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
     }
 }
 macro_rules! export {
-    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Actual Native Host and API values must retain their original ownership/ABI.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&*h, $($arg),*) }
-        }
-    };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the Neovim C tabpage API entry point contract.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -779,7 +929,13 @@ export!(entry "nvim_open_tabpage", entry_nvim_open_tabpage, open_tab, (buf: i32,
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// Stack scratch with the `sizeof`/`_Alignof` of `win_execute_T` (4160/8).
 #[repr(C, align(8))]
-pub(crate) struct WinExecute(mem::MaybeUninit<[u8; 4160]>);
+pub(crate) struct WinExecute([u8; 4160]);
+
+impl WinExecute {
+    const fn new() -> Self {
+        Self([0u8; 4160])
+    }
+}
 macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains the C entry point of the retired `api/window.c`.
@@ -812,7 +968,8 @@ entry!("nvim_win_text_height",entry_nvim_win_text_height,text_height,(id:i32,opt
 /// # Safety
 /// Retains the C entry point of the retired `api/window.c` (stack `win_execute_T` scratch).
 pub unsafe extern "C-unwind" fn entry_nvim_win_call(id: i32, fun: i32, e: *mut Error) -> Object {
-    let mut scratch = WinExecute(mem::MaybeUninit::uninit());
+    let mut scratch = WinExecute::new();
+    // SAFETY: `scratch` is stack-owned with `win_execute_T` layout; caller upholds C-unwind ABI.
     unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
 }
 
@@ -867,7 +1024,7 @@ pub fn win_call<T>(
     let t = window::reovim_win_find_tabpage(p);
 
     let mut guard = WinCallGuard {
-        scratch: WinExecute(mem::MaybeUninit::uninit()),
+        scratch: WinExecute::new(),
         saved: helpers::TryState::default(),
         restored: false,
     };
@@ -920,3 +1077,163 @@ pub fn win_call_fn(
 
 #[allow(non_upper_case_globals)]
 pub static reovim_api_window_host: u8 = 0;
+
+#[cfg(test)]
+mod window_api_safe_tests {
+    use super::{
+        CursorPosError, HeightOptionError, HeightOptions, TabOptions, ValidatedHeightRange,
+        WinExecute, number, parse_and_validate_cursor_pos, validate_height_options,
+    };
+    use crate::decoration::{ApiData, ApiObject as Object};
+
+    #[test]
+    fn parse_and_validate_cursor_pos_checks_shape_and_bounds() {
+        let non_int = Object {
+            kind: 1,
+            data: ApiData { boolean: true },
+        };
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[], 10, 100),
+            Err(CursorPosError::InvalidShape)
+        );
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[number(1), non_int], 10, 100),
+            Err(CursorPosError::InvalidShape)
+        );
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[number(0), number(0)], 10, 100),
+            Err(CursorPosError::LineOutOfRange)
+        );
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[number(11), number(0)], 10, 100),
+            Err(CursorPosError::LineOutOfRange)
+        );
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[number(1), number(-1)], 10, 100),
+            Err(CursorPosError::ColOutOfRange)
+        );
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[number(1), number(101)], 10, 100),
+            Err(CursorPosError::ColOutOfRange)
+        );
+        assert_eq!(
+            parse_and_validate_cursor_pos(&[number(10), number(100)], 10, 100),
+            Ok((10, 100))
+        );
+    }
+
+    #[test]
+    fn validate_height_options_covers_all_masks_and_errors() {
+        let empty = HeightOptions {
+            present: 0,
+            start_row: 0,
+            end_row: 0,
+            start_vcol: 0,
+            end_vcol: 0,
+            max_height: 0,
+        };
+        assert_eq!(
+            validate_height_options(&empty, 1, 5, false, 1000),
+            Ok(ValidatedHeightRange {
+                start_vcol: -1,
+                end_vcol: -1,
+                max_height: i64::MAX,
+            })
+        );
+        assert_eq!(
+            validate_height_options(&empty, 1, 5, true, 1000),
+            Err(HeightOptionError::LineOutOfBounds)
+        );
+        assert_eq!(
+            validate_height_options(&empty, 6, 5, false, 1000),
+            Err(HeightOptionError::StartHigherThanEnd)
+        );
+
+        let sv_no_sr = HeightOptions {
+            present: HeightOptions::MASK_START_VCOL,
+            start_vcol: 2,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&sv_no_sr, 1, 5, false, 1000),
+            Err(HeightOptionError::StartVcolWithoutStartRow)
+        );
+
+        let ev_no_er = HeightOptions {
+            present: HeightOptions::MASK_END_VCOL,
+            end_vcol: 2,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&ev_no_er, 1, 5, false, 1000),
+            Err(HeightOptionError::EndVcolWithoutEndRow)
+        );
+
+        let inverted_vcol = HeightOptions {
+            present: HeightOptions::MASK_START_ROW
+                | HeightOptions::MASK_END_ROW
+                | HeightOptions::MASK_START_VCOL
+                | HeightOptions::MASK_END_VCOL,
+            start_vcol: 10,
+            end_vcol: 5,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&inverted_vcol, 3, 3, false, 1000),
+            Err(HeightOptionError::StartVcolHigherThanEndVcol)
+        );
+
+        let bad_max = HeightOptions {
+            present: HeightOptions::MASK_MAX_HEIGHT,
+            max_height: 0,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&bad_max, 1, 5, false, 1000),
+            Err(HeightOptionError::MaxHeightOutOfRange)
+        );
+
+        let full = HeightOptions {
+            present: HeightOptions::MASK_START_ROW
+                | HeightOptions::MASK_END_ROW
+                | HeightOptions::MASK_START_VCOL
+                | HeightOptions::MASK_END_VCOL
+                | HeightOptions::MASK_MAX_HEIGHT,
+            start_row: 1,
+            end_row: 1,
+            start_vcol: 2,
+            end_vcol: 8,
+            max_height: 20,
+        };
+        assert_eq!(
+            validate_height_options(&full, 1, 1, false, 1000),
+            Ok(ValidatedHeightRange {
+                start_vcol: 2,
+                end_vcol: 8,
+                max_height: 20,
+            })
+        );
+    }
+
+    #[test]
+    fn tab_options_and_win_execute_layout() {
+        assert_eq!(
+            TabOptions {
+                present: 0,
+                after: 42
+            }
+            .after_index(),
+            -1
+        );
+        assert_eq!(
+            TabOptions {
+                present: TabOptions::MASK_AFTER,
+                after: 3
+            }
+            .after_index(),
+            3
+        );
+        assert_eq!(core::mem::size_of::<WinExecute>(), 4160);
+        assert_eq!(core::mem::align_of::<WinExecute>(), 8);
+    }
+}

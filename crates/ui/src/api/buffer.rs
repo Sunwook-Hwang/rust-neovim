@@ -65,6 +65,27 @@ pub struct DeleteOptions {
     pub force: bool,
     pub unload: bool,
 }
+
+impl DeleteOptions {
+    const ACTION_WIPEOUT: i32 = 4;
+    const ACTION_UNLOAD: i32 = 2;
+
+    fn action(&self) -> i32 {
+        if self.unload {
+            Self::ACTION_UNLOAD
+        } else {
+            Self::ACTION_WIPEOUT
+        }
+    }
+
+    fn flags(&self) -> i32 {
+        if self.force {
+            crate::value::window::FORCE_BUFFER_FLAG
+        } else {
+            0
+        }
+    }
+}
 use super::helpers::{
     reovim_api_find_buffer_by_handle as find, set_exception as error, set_out_of_range as range,
     set_validation as invalid,
@@ -438,6 +459,52 @@ unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
         }
     }
 }
+fn adjust_position_for_text_edit(
+    pos: &mut Position,
+    sr: i32,
+    sc: i32,
+    er: i32,
+    ec: i32,
+    new_rows: i32,
+    new_cols: i32,
+    mode: i32,
+    line_len: impl FnOnce(i32) -> i32,
+) {
+    if pos.line < sr {
+        return;
+    }
+    let old_rows = er - sr + 1;
+    let shift = new_rows - old_rows;
+    if pos.line > er {
+        pos.line += shift;
+        return;
+    }
+    let change_start = if new_rows == 1 { sc } else { 0 };
+    let change_end = change_start + new_cols;
+    if pos.line == er && pos.col + mode > ec {
+        pos.line += shift;
+        pos.col += change_end - ec;
+        return;
+    }
+    let old = pos.extra;
+    pos.col += pos.extra;
+    pos.extra = 0;
+    let end = sr + new_rows - 1;
+    if pos.line > end {
+        pos.line = end;
+        let len = line_len(end);
+        if pos.col < len {
+            pos.col = len;
+        }
+    }
+    if pos.line == end && pos.col > change_end && old == 0 {
+        pos.col = change_end;
+        if pos.col - mode >= change_start {
+            pos.col -= mode;
+        }
+    }
+}
+
 unsafe fn fix_position(
     b: *mut c_void,
     p: *mut Position,
@@ -449,40 +516,11 @@ unsafe fn fix_position(
     new_cols: i32,
     mode: i32,
 ) {
+    // SAFETY: Caller guarantees `b` is a live buffer and `p` is a writable `Position`.
     unsafe {
-        if (*p).line < sr {
-            return;
-        }
-        let old_rows = er - sr + 1;
-        let shift = new_rows - old_rows;
-        if (*p).line > er {
-            (*p).line += shift;
-            return;
-        }
-        let change_start = if new_rows == 1 { sc } else { 0 };
-        let change_end = change_start + new_cols;
-        if (*p).line == er && (*p).col + mode > ec {
-            (*p).line += shift;
-            (*p).col += change_end - ec;
-            return;
-        }
-        let old = (*p).extra;
-        (*p).col += (*p).extra;
-        (*p).extra = 0;
-        let end = sr + new_rows - 1;
-        if (*p).line > end {
-            (*p).line = end;
-            let len = memline::reovim_ml_get_length(b, end);
-            if (*p).col < len {
-                (*p).col = len;
-            }
-        }
-        if (*p).line == end && (*p).col > change_end && old == 0 {
-            (*p).col = change_end;
-            if (*p).col - mode >= change_start {
-                (*p).col -= mode;
-            }
-        }
+        adjust_position_for_text_edit(&mut *p, sr, sc, er, ec, new_rows, new_cols, mode, |end| {
+            memline::reovim_ml_get_length(b, end)
+        });
     }
 }
 unsafe fn fix_columns(
@@ -536,11 +574,12 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
     b: *mut c_void,
     start: i64,
     end: i64,
-    lines: *mut *mut u8,
-    new_len: usize,
+    lines: &[*mut u8],
     e: *mut Error,
 ) -> Option<(i32, isize)> {
+    // SAFETY: Caller guarantees `b`, `e`, and every line pointer in `lines` are live arena strings.
     unsafe {
+        let new_len = lines.len();
         let old_len = (end - start) as usize;
         let to_delete = old_len.saturating_sub(new_len);
         let mut extra = 0i32;
@@ -553,13 +592,12 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
         extra -= to_delete as i32;
         let replace = old_len.min(new_len);
         let mut bytes = 0isize;
-        for i in 0..replace {
+        for (i, &line) in lines[..replace].iter().enumerate() {
             let n = start + i as i64;
             if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");
                 return None;
             }
-            let line = *lines.add(i);
             if memline::reovim_ml_replace_buf(b, n as i32, line, false, true) == 0 {
                 error(e, b"Failed to replace line");
                 return None;
@@ -568,13 +606,13 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
                 bytes += helpers::bytes(line).len() as isize + 1;
             }
         }
-        for i in replace..new_len {
+        for (offset, &line) in lines[replace..].iter().enumerate() {
+            let i = replace + offset;
             let n = start + i as i64 - 1;
             if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");
                 return None;
             }
-            let line = *lines.add(i);
             if memline::reovim_ml_append_buffer(b, n as i32, line, 0, false) == 0 {
                 error(e, b"Failed to insert line");
                 return None;
@@ -622,15 +660,18 @@ unsafe fn set_lines(
             return;
         }
         let n = replacement.size;
-        let lines = if n == 0 {
-            ptr::null_mut()
+        let line_slice: &mut [*mut u8] = if n == 0 {
+            &mut []
         } else {
-            allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
-                .cast::<*mut u8>()
+            let lines = allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
+                .cast::<*mut u8>();
+            let rep_items = core::slice::from_raw_parts(replacement.items, n);
+            let slots = core::slice::from_raw_parts_mut(lines, n);
+            for (slot, item) in slots.iter_mut().zip(rep_items) {
+                *slot = copy_line(arena, item.data.string);
+            }
+            slots
         };
-        for i in 0..n {
-            *lines.add(i) = copy_line(arena, (*replacement.items.add(i)).data.string);
-        }
         let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
@@ -643,7 +684,8 @@ unsafe fn set_lines(
             error(e, b"Failed to save undo information");
         } else {
             let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
-            if let Some((extra, inserted)) = mutate_after_undo::<true>(b, start, end, lines, n, e) {
+            if let Some((extra, inserted)) = mutate_after_undo::<true>(b, start, end, line_slice, e)
+            {
                 value::marks::reovim_mark_adjust_buf(
                     b,
                     start as i32,
@@ -803,8 +845,9 @@ unsafe fn set_text(
             }
             old_byte += ec as isize + 1;
         }
-        let first_item = (*replacement.items).data.string;
-        let last_item = (*replacement.items.add(n - 1)).data.string;
+        let rep_items = core::slice::from_raw_parts(replacement.items, n);
+        let first_item = rep_items[0].data.string;
+        let last_item = rep_items[n - 1].data.string;
         let tail = (elen as i64 - ec) as usize;
         let prefix_slice = if sc > 0 {
             core::slice::from_raw_parts(start, sc as usize)
@@ -848,15 +891,16 @@ unsafe fn set_text(
         }
         let lines = allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
             .cast::<*mut u8>();
-        *lines = first;
+        let line_slice = core::slice::from_raw_parts_mut(lines, n);
+        line_slice[0] = first;
         let mut new_byte = first_item.size as isize;
-        for i in 1..n - 1 {
-            let item = (*replacement.items.add(i)).data.string;
-            *lines.add(i) = copy_line(arena, item);
+        for (slot, rep) in line_slice[1..n - 1].iter_mut().zip(&rep_items[1..n - 1]) {
+            let item = rep.data.string;
+            *slot = copy_line(arena, item);
             new_byte += item.size as isize + 1;
         }
         if n > 1 {
-            *lines.add(n - 1) = last;
+            line_slice[n - 1] = last;
             new_byte += last_item.size as isize + 1;
         }
         let mut saved = helpers::TryState::default();
@@ -868,7 +912,7 @@ unsafe fn set_text(
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(b, sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
-        } else if let Some((extra, _)) = mutate_after_undo::<false>(b, sr, er + 1, lines, n, e) {
+        } else if let Some((extra, _)) = mutate_after_undo::<false>(b, sr, er + 1, line_slice, e) {
             let extent = (ec - if er == sr { sc } else { 0 }) as i32;
             value::marks::reovim_mark_adjust_buf(
                 b,
@@ -1167,17 +1211,14 @@ unsafe fn delete(id: i32, opts: *const DeleteOptions, e: *mut Error) {
         if (*e).kind != -1 {
             return;
         }
+        let opts = &*opts;
         let result = window::reovim_do_buffer_ext(
-            [4i32, 2][usize::from((*opts).unload)],
+            opts.action(),
             1i32,
             1,
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .read(reovim_state::typed_refs::buf::NUMBER),
-            if (*opts).force {
-                crate::value::window::FORCE_BUFFER_FLAG
-            } else {
-                0
-            },
+            opts.flags(),
         );
         if result == 0 {
             error(e, b"Failed to unload buffer.");
@@ -1282,8 +1323,9 @@ unsafe fn get_mark(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> A
             (0, 0)
         };
         let mut out = helpers::reovim_api_arena_array(arena, 2);
-        out.items.write(integer(line as i64));
-        out.items.add(1).write(integer(col as i64));
+        let slots = core::slice::from_raw_parts_mut(out.items, 2);
+        slots[0] = integer(line as i64);
+        slots[1] = integer(col as i64);
         out.size = 2;
         out
     }
@@ -1459,7 +1501,13 @@ pub use collect as reovim_api_buffer_collect_native;
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
 /// `sizeof`/`_Alignof` of `aco_save_T` (56/8) rounded to the scratch below.
 #[repr(C, align(8))]
-pub(crate) struct AcoSave(mem::MaybeUninit<[u8; 56]>);
+pub(crate) struct AcoSave([u8; 56]);
+
+impl AcoSave {
+    const fn new() -> Self {
+        Self([0u8; 56])
+    }
+}
 /// Scratch layout exported for `tests/api_retired_buffer_verify.py`:
 /// `aco_save_T` size/align and `win_execute_T` size/align.
 pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
@@ -1506,13 +1554,15 @@ entry!("buf_collect_lines",entry_buf_collect_lines,collect,(b:*mut c_void,n:usiz
 /// # Safety
 /// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
 pub unsafe extern "C-unwind" fn entry_nvim_buf_set_name(id: i32, name: String, e: *mut Error) {
-    let mut scratch = AcoSave(mem::MaybeUninit::uninit());
+    let mut scratch = AcoSave::new();
+    // SAFETY: `scratch` is stack-owned with `aco_save_T` layout; caller upholds C-unwind ABI.
     unsafe { set_name(id, name, e, (&raw mut scratch).cast()) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
 pub unsafe extern "C-unwind" fn entry_nvim_buf_call(id: i32, fun: i32, e: *mut Error) -> Object {
-    let mut scratch = AcoSave(mem::MaybeUninit::uninit());
+    let mut scratch = AcoSave::new();
+    // SAFETY: `scratch` is stack-owned with `aco_save_T` layout; caller upholds C-unwind ABI.
     unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
 }
 
@@ -1565,7 +1615,7 @@ pub fn buf_call<T>(
     }
 
     let mut guard = BufCallGuard {
-        scratch: AcoSave(mem::MaybeUninit::uninit()),
+        scratch: AcoSave::new(),
         saved: helpers::TryState::default(),
         restored: false,
     };
@@ -1646,5 +1696,66 @@ mod buffer_newline_safe_tests {
         let mut line = [0u8; 10];
         assemble_set_text_line(b"pre", b"a\0b\0", b"suf", &mut line);
         assert_eq!(&line, b"prea\nb\nsuf");
+    }
+
+    #[test]
+    fn adjust_position_for_text_edit_handles_before_after_same_line_and_clamp() {
+        use crate::value::mbyte::Position;
+
+        let mut before = Position {
+            line: 2,
+            col: 5,
+            extra: 0,
+        };
+        super::adjust_position_for_text_edit(&mut before, 4, 0, 5, 3, 1, 2, 1, |_| 10);
+        assert_eq!((before.line, before.col), (2, 5));
+
+        let mut after = Position {
+            line: 8,
+            col: 3,
+            extra: 0,
+        };
+        super::adjust_position_for_text_edit(&mut after, 4, 0, 5, 3, 4, 2, 1, |_| 10);
+        assert_eq!((after.line, after.col), (10, 3));
+
+        let mut same_end_after_col = Position {
+            line: 5,
+            col: 6,
+            extra: 0,
+        };
+        super::adjust_position_for_text_edit(&mut same_end_after_col, 4, 1, 5, 3, 1, 5, 1, |_| 10);
+        assert_eq!((same_end_after_col.line, same_end_after_col.col), (4, 9));
+
+        let mut inside_clamped = Position {
+            line: 5,
+            col: 2,
+            extra: 0,
+        };
+        super::adjust_position_for_text_edit(&mut inside_clamped, 4, 1, 5, 5, 1, 2, 1, |_| 20);
+        assert_eq!((inside_clamped.line, inside_clamped.col), (4, 2));
+    }
+
+    #[test]
+    fn delete_options_and_aco_save_layout() {
+        let unload_force = super::DeleteOptions {
+            present: 0,
+            force: true,
+            unload: true,
+        };
+        assert_eq!(unload_force.action(), 2);
+        assert_eq!(
+            unload_force.flags(),
+            crate::value::window::FORCE_BUFFER_FLAG
+        );
+
+        let wipe_noforce = super::DeleteOptions {
+            present: 0,
+            force: false,
+            unload: false,
+        };
+        assert_eq!(wipe_noforce.action(), 4);
+        assert_eq!(wipe_noforce.flags(), 0);
+
+        assert_eq!(super::RETIRED_SCRATCH_LAYOUT, [56, 8, 4160, 8]);
     }
 }
