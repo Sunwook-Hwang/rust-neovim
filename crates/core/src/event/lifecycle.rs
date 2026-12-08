@@ -129,13 +129,8 @@ pub unsafe extern "C" fn reovim_event_teardown(
     }
 }
 
-/// # Safety
-/// Called during process exit with valid native event and platform terminal services.
-pub unsafe extern "C" fn reovim_os_exit(
-    status: i32,
-    teardown: unsafe extern "C" fn() -> bool,
-    drain_output: unsafe extern "C" fn(),
-) -> i32 {
+/// Runs the main-thread process exit sequence with native event and platform terminal teardown.
+pub fn reovim_os_exit(status: i32, teardown: fn() -> bool, drain_output: fn()) -> i32 {
     // SAFETY: Called once during process exit on the main thread with valid teardown callbacks.
     unsafe {
         set_exiting(true);

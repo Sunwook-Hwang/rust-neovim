@@ -202,12 +202,12 @@ pub(crate) unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void,
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_server_runtime_dir() -> *mut u8 {
+pub(crate) fn reovim_server_runtime_dir() -> *mut u8 {
     // SAFETY: `K_XDG_RUNTIME_DIR` is a valid XDG variable index on the main thread.
     unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR) }
 }
 
-pub unsafe extern "C" fn reovim_server_primary() -> *const u8 {
+pub fn reovim_server_primary() -> *const u8 {
     // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; returns borrowed NUL-terminated string.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER).cast_const() }
 }

@@ -523,22 +523,6 @@ unsafe fn alive(loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c
         true
     }
 }
-/// # Safety
-/// Retains Neovim's C `socket_connect` entry point contract.
-pub unsafe extern "C" fn entry_socket_connect(
-    loop_: *mut c_void,
-    s: *mut c_void,
-    tcp: bool,
-    address: *const u8,
-    timeout: i32,
-    error: *mut *const u8,
-) -> bool {
-    legacy::with_connect_request(|request| {
-        // SAFETY: the caller provides the editor loop and stream. The request is valid for
-        // the callback drain inside connect.
-        unsafe { connect(loop_, s, tcp, address, timeout, error, request) }
-    })
-}
 
 macro_rules! export {
     (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

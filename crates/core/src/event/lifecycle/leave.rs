@@ -117,9 +117,8 @@ fn vim_leave(pre: bool) {
     }
 }
 
-/// # Safety
-/// The editor owns the process, option strings and all native callbacks throughout exit.
-pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
+/// Runs the main-thread editor exit sequence and returns the final exit status.
+pub fn reovim_getout(mut status: i32) -> i32 {
     // SAFETY: Main-thread process exit sequence with exclusive editor global ownership.
     unsafe {
         super::set_exiting(true);

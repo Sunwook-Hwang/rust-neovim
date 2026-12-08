@@ -126,7 +126,7 @@ pub(super) unsafe extern "C" fn storage_title(text: *const u8) {
     }
 }
 /// `reovim_storage_no_write_error`: `emsg(_(e_...))` for the four `kind`s.
-pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
+pub(super) fn storage_no_write_error(kind: i32) {
     let Some(text) = no_write_error_text(kind) else {
         return;
     };

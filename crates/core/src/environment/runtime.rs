@@ -1,7 +1,5 @@
 //! Discovery of the runtime installation and executable search paths.
-use super::access::{
-    getenv_bytes, reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv, striequal,
-};
+use super::access::{getenv_bytes, reovim_os_getenv, reovim_os_setenv};
 use crate::allocation::{xmemdupz, xstrdup};
 use crate::filesystem::reovim_os_isdir as os_isdir;
 use crate::message::reovim_internal_error;
@@ -293,24 +291,6 @@ pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
         };
         reovim_os_setenv(c"PATH".as_ptr().cast(), joined.as_ptr(), 1);
         true
-    }
-}
-
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_shell_is_cmdexe(shell: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `shell` string pointer.
-    unsafe {
-        if *shell == 0 {
-            return false;
-        }
-        let command = c"cmd.exe".as_ptr().cast();
-        if striequal(shell, c"$COMSPEC".as_ptr().cast()) {
-            let comspec = reovim_os_getenv_noalloc(c"COMSPEC".as_ptr().cast());
-            return striequal(command, path_tail(comspec));
-        }
-        striequal(shell, command)
-            || striequal(shell, c"cmd".as_ptr().cast())
-            || striequal(command, path_tail(shell))
     }
 }
 

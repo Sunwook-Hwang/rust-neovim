@@ -1,7 +1,6 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
 use super::{encoding, names, patterns, read, reload, stdio};
 use crate::{
-    allocation::reovim_xmemdupz,
     filesystem::{
         Stat,
         operations::{
@@ -11,14 +10,12 @@ use crate::{
         reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
         reovim_os_fileinfo_link,
     },
-    garray::{GArray, reovim_ga_grow, reovim_ga_init},
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     startup::globals_retired,
     value::abi_types::Exarg,
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::size_of,
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
@@ -710,34 +707,6 @@ pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize)
     // SAFETY: Caller passes valid writable buffer of at least `bufsize` bytes.
     unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
 }
-pub unsafe extern "C-unwind" fn c_readdir_core(
-    gap: *mut GArray,
-    path: *const u8,
-    context: *mut c_void,
-    checkitem: Option<unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> i32>,
-) -> i32 {
-    // SAFETY: Caller passes valid `gap`, NUL-terminated `path`, and optional `checkitem` callback.
-    unsafe {
-        reovim_ga_init(gap, size_of::<*mut u8>() as i32, 20);
-        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let Ok(entries) = read_dir_entries_filtered(path_bytes, |nul_name| {
-            checkitem.map_or(1, |check| check(context, nul_name.as_ptr()))
-        }) else {
-            directory_error(path);
-            return 0;
-        };
-        if !entries.is_empty() {
-            reovim_ga_grow(gap, entries.len() as i32);
-            let out = (*gap).data.cast::<*mut u8>();
-            for (i, entry) in entries.iter().enumerate() {
-                out.add(i)
-                    .write(reovim_xmemdupz(entry.as_ptr().cast(), entry.len()).cast());
-            }
-            (*gap).len = entries.len() as i32;
-        }
-        1
-    }
-}
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
 pub use read::reovim_fileio_read as c_readfile;
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
@@ -854,18 +823,6 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     }
 }
 pub use crate::filesystem::tempdir::tempname as c_vim_tempname;
-pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usize) -> isize {
-    // SAFETY: Caller passes a readable `buf` of at least `bufsize` bytes.
-    unsafe {
-        crate::filesystem::descriptors::reovim_fileio_write_eintr(
-            fd,
-            buf.cast(),
-            bufsize,
-            errno_ptr(),
-            EINTR,
-        )
-    }
-}
 pub extern "C" fn c_write_lnum_adjust(offset: i32) {
     if let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() {
         let line = curbuf.read(buf::NOEOL_LINE);

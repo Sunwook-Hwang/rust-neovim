@@ -399,7 +399,7 @@ pub(super) fn startup_set_shortmess(value: &CStr) {
     }
 }
 
-unsafe extern "C" fn event_teardown() -> bool {
+fn event_teardown() -> bool {
     // SAFETY: `main_loop` is initialized before teardown and `LOOP_EVENTS_OFFSET` is its events queue field.
     unsafe {
         let events = *(globals_retired::main_loop
@@ -412,7 +412,7 @@ unsafe extern "C" fn event_teardown() -> bool {
     }
 }
 
-unsafe extern "C" fn reovim_exit_drain_output() {
+fn reovim_exit_drain_output() {
     // SAFETY: Reading TTY flags on main thread and draining standard file descriptors 1 and 2.
     unsafe {
         if reovim_base::editor_globals::stdout_isatty() {
@@ -840,12 +840,9 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
 }
 
 pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
-    // SAFETY: Flushes trace and runs main-thread exit teardown callbacks before terminating process.
-    unsafe {
-        crate::key_trace::flush();
-        let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
-        std::process::exit(code)
-    }
+    crate::key_trace::flush();
+    let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
+    std::process::exit(code)
 }
 
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {

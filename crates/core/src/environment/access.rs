@@ -183,7 +183,7 @@ pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -
     }
 }
 
-pub unsafe extern "C" fn reovim_env_init() {
+pub fn reovim_env_init() {
     // SAFETY: Called once during main-thread initialization to populate `nvim_testing`.
     unsafe {
         *crate::startup::globals_retired::nvim_testing

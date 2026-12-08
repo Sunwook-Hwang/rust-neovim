@@ -1390,20 +1390,6 @@ pub unsafe extern "C" fn reovim_unpack_keydict(
     }
 }
 /// # Safety
-/// Caller passes an initialized `Unpacker` with valid input cursor.
-pub unsafe extern "C" fn reovim_unpacker_parse_header(p: *mut Unpacker) -> bool {
-    // SAFETY: Caller passes an initialized `Unpacker` with valid input cursor.
-    header(unsafe { &mut *p })
-}
-
-/// # Safety
-/// Caller passes an initialized `Unpacker` on the main thread.
-pub unsafe extern "C" fn reovim_unpacker_parse_redraw(p: *mut Unpacker) -> bool {
-    // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
-    redraw(unsafe { &mut *p })
-}
-
-/// # Safety
 /// Caller passes valid `data`/`size` input cursors.
 pub unsafe extern "C" fn reovim_unpack_string(data: *mut *const u8, size: *mut usize) -> String {
     // SAFETY: Caller passes valid `data`/`size` input cursors.
@@ -1432,18 +1418,6 @@ pub unsafe extern "C" fn reovim_unpack_integer(
         } else {
             false
         }
-    }
-}
-
-/// # Safety
-/// Caller passes a valid writable `result` pointer.
-pub unsafe extern "C" fn reovim_unpack_uint_or_sint(token: Token, result: *mut i64) -> bool {
-    if let Some(value) = token.as_i64() {
-        // SAFETY: Caller passes a valid writable `result` pointer.
-        unsafe { *result = value };
-        true
-    } else {
-        false
     }
 }
 

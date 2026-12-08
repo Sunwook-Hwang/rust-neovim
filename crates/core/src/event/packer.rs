@@ -321,14 +321,6 @@ impl<'a> PackWriter<'a> {
     }
 
     #[inline]
-    pub(crate) fn write_bin(&mut self, data: &[u8]) {
-        let mut scratch = [0u8; 5];
-        let n = encode_binary_header(data.len(), &mut scratch);
-        self.write_slice(&scratch[..n]);
-        self.write_raw(data);
-    }
-
-    #[inline]
     pub(crate) fn write_handle(&mut self, kind: i32, value: i32) {
         let mut scratch = [0u8; 12];
         let n = encode_handle(kind, value, &mut scratch);
@@ -484,37 +476,11 @@ pub unsafe fn uint(out: *mut *mut u8, value: u32) {
 
 /// # Safety
 /// `*out` has room for at least 9 bytes.
-pub unsafe extern "C" fn reovim_rpc_mpack_uint64(out: *mut *mut u8, value: u64) {
-    let mut buf = [0u8; 9];
-    let n = encode_uint64(value, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for at least 9 bytes.
-    unsafe { bytes(out, &buf[..n]) };
-}
-
-/// # Safety
-/// `*out` has room for at least 9 bytes.
 pub unsafe extern "C" fn reovim_rpc_mpack_integer(out: *mut *mut u8, value: i64) {
     let mut buf = [0u8; 9];
     let n = encode_integer(value, &mut buf);
     // SAFETY: Caller guarantees `*out` has room for at least 9 bytes.
     unsafe { bytes(out, &buf[..n]) };
-}
-
-/// # Safety
-/// `*out` has room for at least 9 bytes.
-pub unsafe extern "C" fn reovim_rpc_mpack_float8(out: *mut *mut u8, value: f64) {
-    let mut buf = [0u8; 9];
-    let n = encode_float8(value, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for at least 9 bytes.
-    unsafe { bytes(out, &buf[..n]) };
-}
-
-/// # Safety
-/// `buffer` is a live `Buffer` with valid `cursor`, `end`, and `flush` callback.
-pub unsafe extern "C" fn reovim_rpc_mpack_check_buffer(buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `buffer` is a valid `Buffer` with `cursor <= end`.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    writer.ensure_room();
 }
 
 /// # Safety
@@ -538,32 +504,6 @@ pub unsafe extern "C" fn reovim_rpc_mpack_str(value: String, buffer: *mut Buffer
     // SAFETY: Caller guarantees `buffer` is live with header room and `value.data[..value.size]` is readable.
     let mut writer = unsafe { PackWriter::new(&mut *buffer) };
     writer.write_str(api_string_bytes(value));
-}
-
-/// # Safety
-/// `value` is readable and `buffer` is a live `Buffer` with at least 5 bytes of header room.
-pub unsafe extern "C" fn reovim_rpc_mpack_bin(value: String, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `buffer` is live with header room and `value.data[..value.size]` is readable.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    writer.write_bin(api_string_bytes(value));
-}
-
-/// # Safety
-/// `buffer` is a live `Buffer` with at least 12 bytes of room.
-pub unsafe extern "C" fn reovim_rpc_mpack_handle(kind: i32, value: i32, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `buffer` is live with room for the encoded handle (`<= 8` bytes).
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    writer.write_handle(kind, value);
-}
-
-/// # Safety
-/// `*out` has room for at least 5 bytes.
-#[inline]
-pub unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
-    let mut buf = [0u8; 5];
-    let n = encode_container_header(len, map, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for the container header (`<= 5` bytes).
-    unsafe { bytes(out, &buf[..n]) };
 }
 
 enum Frame<'a> {
@@ -692,35 +632,6 @@ fn pack_object_inner<'a>(
         }
     }
     debug_assert!(stack.is_empty());
-}
-
-/// # Safety
-/// Native buffer/object layout, header room, flush callback and object ownership remain valid.
-#[inline(never)]
-pub unsafe extern "C" fn reovim_rpc_mpack_object_inner(
-    current: *mut Object,
-    container: *mut Object,
-    index: usize,
-    buffer: *mut Buffer,
-) {
-    // SAFETY: Caller guarantees `current`, `container` (when non-null), and `buffer` obey Neovim `mpack_object_inner` C ABI.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    let active = if container.is_null() {
-        None
-    } else {
-        // SAFETY: Non-null `container` points to a valid mutable `Object` owned by the caller.
-        match view_object_mut(unsafe { &mut *container }) {
-            ObjectViewMut::Array(items) if index < items.len() => {
-                Some(Frame::Array(&mut items[index..]))
-            }
-            ObjectViewMut::Dict(pairs) if index < pairs.len() => {
-                Some(Frame::Dict(&mut pairs[index..]))
-            }
-            _ => None,
-        }
-    };
-    // SAFETY: Caller guarantees `current` points to a valid mutable `Object`.
-    pack_object_inner(unsafe { &mut *current }, active, &mut writer);
 }
 
 #[inline]

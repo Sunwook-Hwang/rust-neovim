@@ -405,7 +405,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
     }
 }
 
-unsafe fn open_buffers(params: &mut Params) {
+fn open_buffers(params: &mut Params) {
     // SAFETY: Caller passes scanned `StartupParams` on the main thread during startup buffer open.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
@@ -458,7 +458,7 @@ unsafe fn open_buffers(params: &mut Params) {
     }
 }
 
-unsafe fn enter(params: &Params, remote: bool) {
+fn enter(params: &Params, remote: bool) {
     // SAFETY: Caller passes scanned `StartupParams` on the main thread entering the main loop.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = 0;

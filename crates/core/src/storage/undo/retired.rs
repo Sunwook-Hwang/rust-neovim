@@ -226,7 +226,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_corruption(
     // SAFETY: Caller passes valid NUL-terminated `tag` and `name` C strings.
     unsafe { file::reovim_undo_corruption(tag, name) }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
+pub(super) extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
     object: *const Extmark,
     undo: bool,
@@ -234,11 +234,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
     // SAFETY: Caller passes a valid `Extmark*` pointer.
     unsafe { extmark_apply_undo(*object.cast(), undo) }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_undo_native_apply_error() {
+pub(super) extern "C-unwind" fn reovim_undo_native_apply_error() {
     // SAFETY: Emits static internal error message on the main thread.
     unsafe { iemsg(s(c"E438: u_undo: line numbers wrong")) }
 }
-pub(super) unsafe extern "C-unwind" fn reovim_undo_native_time_error(step: i32, internal: bool) {
+pub(super) extern "C-unwind" fn reovim_undo_native_time_error(step: i32, internal: bool) {
     // SAFETY: Emits static or stack-formatted error message on the main thread.
     unsafe {
         if internal {
