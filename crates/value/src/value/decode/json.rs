@@ -28,15 +28,34 @@ fn cstr_prefix(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
-fn error_slice(format: &core::ffi::CStr, slice: &[u8]) {
-    // SAFETY: `format` is a NUL-terminated format string and `slice` is a valid byte range.
-    unsafe {
-        retired::reovim_json_sized_error(
-            format.as_ptr().cast(),
-            slice.len() as i32,
-            slice.as_ptr(),
-        );
+fn format_error_prefix_slice<'a, const N: usize>(
+    buf: &'a mut [u8; N],
+    format: &core::ffi::CStr,
+    slice: &[u8],
+) -> &'a core::ffi::CStr {
+    let prefix = format
+        .to_bytes()
+        .strip_suffix(b"%.*s")
+        .unwrap_or(format.to_bytes());
+    let mut pos = crate::message::copy_fixed_message(buf, prefix);
+    if pos < buf.len().saturating_sub(1) {
+        let avail = buf.len() - 1 - pos;
+        let bound = slice.len().min(avail);
+        let end = slice[..bound]
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(bound);
+        buf[pos..pos + end].copy_from_slice(&slice[..end]);
+        pos += end;
+        buf[pos] = 0;
     }
+    core::ffi::CStr::from_bytes_until_nul(&buf[..=pos]).unwrap_or(c"")
+}
+
+fn error_slice(format: &core::ffi::CStr, slice: &[u8]) {
+    let mut buf = [0u8; 1025];
+    let msg = format_error_prefix_slice(&mut buf, format, slice);
+    crate::message::emsg_cstr(msg);
 }
 
 #[derive(Clone, Copy)]
@@ -404,52 +423,48 @@ impl<'a> JsonDecoder<'a> {
     }
 }
 
-fn parse_json_number_value(remaining: &[u8], span: &JsonNumberSpan) -> Value {
-    let start_ptr = remaining.as_ptr();
-    let mut value = Value::unknown();
-    // SAFETY: `remaining` is a readable slice of `self.buf` and `span.len <= remaining.len()`.
-    unsafe {
-        if span.is_float {
-            let consumed = crate::upcalls_l4_eval::reovim_upcall_l4e_e_string2float(
-                start_ptr,
-                ptr::addr_of_mut!(value.data.float),
-            );
-            if consumed != span.len {
-                retired::reovim_json_conversion_error(
-                    true,
-                    span.len as i32,
-                    start_ptr,
-                    consumed,
-                    span.len,
-                );
-            }
-            value.kind = FLOAT;
+fn parse_json_int(bytes: &[u8]) -> i64 {
+    let (negative, digits) = match bytes.strip_prefix(b"-") {
+        Some(rest) => (true, rest),
+        None => (false, bytes),
+    };
+    let mut value = 0u64;
+    for &b in digits {
+        let d = u64::from(b - b'0');
+        if value < u64::MAX / 10 || (value == u64::MAX / 10 && d <= u64::MAX % 10) {
+            value = value * 10 + d;
         } else {
-            let mut consumed = 0;
-            crate::text::reovim_text_str2nr(
-                start_ptr,
-                ptr::null_mut(),
-                &mut consumed,
-                0,
-                ptr::addr_of_mut!(value.data.number),
-                ptr::null_mut(),
-                span.len as i32,
-                true,
-                ptr::null_mut(),
-            );
-            if consumed != span.len as i32 {
-                retired::reovim_json_conversion_error(
-                    false,
-                    span.len as i32,
-                    start_ptr,
-                    consumed as usize,
-                    span.len,
-                );
-            }
-            value.kind = NUMBER;
+            value = u64::MAX;
+            break;
         }
     }
-    value
+    if value > i64::MAX as u64 {
+        if negative {
+            i64::MIN
+        } else {
+            i64::MAX
+        }
+    } else if negative {
+        -(value as i64)
+    } else {
+        value as i64
+    }
+}
+
+fn parse_json_float(bytes: &[u8]) -> f64 {
+    core::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0)
+}
+
+fn parse_json_number_value(remaining: &[u8], span: &JsonNumberSpan) -> Value {
+    let token = &remaining[..span.len];
+    if span.is_float {
+        Value::from_scalar(ScalarSnapshot::Float(parse_json_float(token)), 0)
+    } else {
+        Value::from_scalar(ScalarSnapshot::Number(parse_json_int(token)), 0)
+    }
 }
 
 fn split_u64_mp_integer(number: u64) -> [i64; 4] {
@@ -966,14 +981,17 @@ pub unsafe extern "C" fn reovim_json_decode(
     length: usize,
     result: *mut Value,
 ) -> i32 {
-    // SAFETY: `buffer[..length]` is readable and `result` is a writable `Value`.
+    // SAFETY: `buffer[..length]` is readable when non-empty and `result` is a writable `Value`.
     let (buf, out) = unsafe {
-        let buf = if length == 0 {
+        let buf = if buffer.is_null() || length == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(buffer, length)
         };
-        (buf, &mut *result)
+        let Some(out) = result.as_mut() else {
+            return 0;
+        };
+        (buf, out)
     };
     decode_json_slice(buf, out)
 }
@@ -1111,5 +1129,58 @@ mod tests {
         assert_eq!(cstr_prefix(b"abc\0def"), b"abc");
         assert_eq!(cstr_prefix(b"\0rest"), b"");
         assert_eq!(cstr_prefix(b""), b"");
+    }
+
+    #[test]
+    fn parse_json_int_and_float_match_expected_bounds() {
+        assert_eq!(parse_json_int(b"0"), 0);
+        assert_eq!(parse_json_int(b"-0"), 0);
+        assert_eq!(parse_json_int(b"-42"), -42);
+        assert_eq!(parse_json_int(b"9223372036854775807"), i64::MAX);
+        assert_eq!(parse_json_int(b"9223372036854775808"), i64::MAX);
+        assert_eq!(parse_json_int(b"-9223372036854775808"), i64::MIN);
+        assert_eq!(parse_json_int(b"-9223372036854775809"), i64::MIN);
+        assert_eq!(parse_json_int(b"99999999999999999999999"), i64::MAX);
+        assert_eq!(parse_json_int(b"-99999999999999999999999"), i64::MIN);
+
+        assert_eq!(parse_json_float(b"12.345"), 12.345);
+        assert_eq!(parse_json_float(b"-1.5e+10"), -1.5e10);
+        assert!(parse_json_float(b"-0.0").is_sign_negative());
+        assert_eq!(parse_json_float(b"1e500"), f64::INFINITY);
+        assert_eq!(parse_json_float(b"-1e500"), f64::NEG_INFINITY);
+
+        let v_int = parse_json_number_value(
+            b"-42]",
+            &JsonNumberSpan {
+                len: 3,
+                is_float: false,
+            },
+        );
+        assert_eq!(
+            ValueRef::from_value(&v_int).scalar_snapshot(),
+            Some(ScalarSnapshot::Number(-42))
+        );
+        let v_flt = parse_json_number_value(
+            b"2E-3,",
+            &JsonNumberSpan {
+                len: 4,
+                is_float: true,
+            },
+        );
+        assert_eq!(
+            ValueRef::from_value(&v_flt).scalar_snapshot(),
+            Some(ScalarSnapshot::Float(0.002))
+        );
+    }
+
+    #[test]
+    fn format_error_prefix_slice_formats_and_stops_at_nul() {
+        let mut buf = [0u8; 64];
+        let msg = format_error_prefix_slice(&mut buf, c"E474: x: %.*s", b"abc\0def");
+        assert_eq!(msg.to_bytes(), b"E474: x: abc");
+
+        let mut small = [0u8; 12];
+        let truncated = format_error_prefix_slice(&mut small, c"E474: x: %.*s", b"1234567890");
+        assert_eq!(truncated.to_bytes(), b"E474: x: 12");
     }
 }

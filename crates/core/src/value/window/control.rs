@@ -5,9 +5,27 @@ macro_rules! control {
  /// # Safety
  /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
  pub unsafe fn $name($($arg:$ty),*)->$ret {
+  // SAFETY: Caller guarantees borrowed pointers satisfy the frame controller's live-object contract.
   unsafe {$body}
  }
  };
+}
+
+#[inline]
+fn curwin_ptr() -> *mut c_void {
+    super::host::curwin_live().map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
+}
+
+#[inline]
+fn find_live_window<'a>(target: WindowRef) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    let cur_tab = super::host::curtab_live();
+    if let Some(found) = super::host::windows_live_iter().find(|w| w.raw() == target) {
+        return Some(found);
+    }
+    super::host::tabpages_live_iter()
+        .filter(|tp| Some(*tp) != cur_tab)
+        .flat_map(|tp| core::iter::successors(tp.first_win(), |w| w.next()))
+        .find(|w| w.raw() == target)
 }
 pub fn reovim_check_lnums(current: bool) {
     super::frame::reovim_check_lnums_both(current, false);
@@ -15,7 +33,7 @@ pub fn reovim_check_lnums(current: bool) {
 pub fn reovim_check_lnums_nested(current: bool) {
     super::frame::reovim_check_lnums_both(current, true);
 }
-control!(reovim_curwin_init,()->(),{super::frame::reovim_win_init_empty(*super::host::current_win())});
+control!(reovim_curwin_init,()->(),{super::frame::reovim_win_init_empty(curwin_ptr())});
 pub fn reovim_frames_locked() -> bool {
     frames_locked()
 }
@@ -26,7 +44,6 @@ pub fn frames_locked() -> bool {
 pub fn reovim_get_last_winid() -> i32 {
     super::host::last_win_id_val()
 }
-control!(reovim_window_int_cmp,(a:*const i32,b:*const i32)->i32,{match (*a).cmp(&*b) {core::cmp::Ordering::Less=>-1,core::cmp::Ordering::Equal=>0,core::cmp::Ordering::Greater=>1}});
 pub fn reovim_last_window(window: *mut c_void) -> bool {
     last_window(window)
 }
@@ -63,9 +80,13 @@ pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
     }
     total
 }
-pub unsafe fn min_rows(tab: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `tab` is a live `tabpage_T*` for the duration of this call.
-    unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }.map_or(2, min_rows_live)
+pub fn min_rows(tab: *mut c_void) -> i32 {
+    let Some(target) = TabpageRef::from_raw(tab) else {
+        return 2;
+    };
+    super::host::tabpages_live_iter()
+        .find(|t| t.raw() == target)
+        .map_or(2, min_rows_live)
 }
 pub fn reovim_only_one_window() -> bool {
     if super::host::firsttab_live()
@@ -99,7 +120,11 @@ pub extern "C" fn reovim_prevwin_curwin() -> *mut c_void {
             .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
     }
 }
-control!(reovim_win_default_scroll,(window:*mut c_void)->i64,{reovim_base::typed_refs::LiveWindow::from_raw(window).map_or(1, default_scroll_live)});
+pub fn reovim_win_default_scroll(window: *mut c_void) -> i64 {
+    WindowRef::from_raw(window)
+        .and_then(find_live_window)
+        .map_or(1, default_scroll_live)
+}
 
 /// Pure Safe Rust default `'scroll'` calculation (`max(view_height / 2, 1)`).
 pub fn default_scroll_live(window: reovim_base::typed_refs::LiveWindow<'_>) -> i64 {
@@ -111,9 +136,13 @@ pub fn curwin_default_scroll() -> i64 {
     super::host::curwin_live().map_or(1, default_scroll_live)
 }
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16)});
-control!(reovim_win_locked,(window:*mut c_void)->i32,{reovim_base::typed_refs::LiveWindow::from_raw(window).map_or(0, |w| i32::from(w.read(reovim_base::typed_refs::win::LOCKED)))});
-control!(reovim_win_setheight,(height:i32)->(),{super::frame::reovim_win_setheight_win(height,*super::host::current_win())});
-control!(reovim_win_setwidth,(width:i32)->(),{super::frame::reovim_win_setwidth_win(width,*super::host::current_win())});
+pub fn reovim_win_locked(window: *mut c_void) -> i32 {
+    WindowRef::from_raw(window)
+        .and_then(find_live_window)
+        .map_or(0, |w| i32::from(w.read(reovim_base::typed_refs::win::LOCKED)))
+}
+control!(reovim_win_setheight,(height:i32)->(),{super::frame::reovim_win_setheight_win(height,curwin_ptr())});
+control!(reovim_win_setwidth,(width:i32)->(),{super::frame::reovim_win_setwidth_win(width,curwin_ptr())});
 pub fn reovim_win_valid(window: *mut c_void) -> bool {
     valid_window(window)
 }

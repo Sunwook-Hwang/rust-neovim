@@ -23,8 +23,6 @@ pub struct WinConfig([u64; 60]);
 
 const _: () = assert!(size_of::<WinConfig>() == 480 && align_of::<WinConfig>() == 8);
 
-/// `kErrorTypeException` (`api/private/defs.h`).
-const ERROR_TYPE_EXCEPTION: i32 = 0;
 /// `LOWEST_WIN_ID` (`window.h`).
 const LOWEST_WIN_ID: i32 = 1000;
 /// `FR_LEAF`, `FR_ROW` (`buffer_defs.h`).
@@ -128,11 +126,11 @@ pub fn reovim_window_initial_snapshot() -> &'static AtomicBool {
     &did_initial_scroll_size_snapshot
 }
 pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
+    let Some(win_ref) = WindowRef::from_raw(p) else {
+        return;
+    };
     // SAFETY: Caller passes a live `win_T*` whose `handle` is stored in `window_handles`.
     unsafe {
-        let Some(win_ref) = WindowRef::from_raw(p) else {
-            return;
-        };
         let handle = win_ref.read(win::HANDLE);
         let slot = crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
             window_handles.get().cast(),
@@ -144,11 +142,11 @@ pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
     }
 }
 pub unsafe extern "C" fn reovim_window_unregister_window(p: *mut c_void) {
+    let Some(win_ref) = WindowRef::from_raw(p) else {
+        return;
+    };
     // SAFETY: Caller passes a live `win_T*` registered in `window_handles`.
     unsafe {
-        let Some(win_ref) = WindowRef::from_raw(p) else {
-            return;
-        };
         let handle = win_ref.read(win::HANDLE);
         crate::foundations::map_retired::int_key::v_ptr::map_del(
             window_handles.get().cast(),
@@ -158,11 +156,11 @@ pub unsafe extern "C" fn reovim_window_unregister_window(p: *mut c_void) {
     }
 }
 pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
+    let Some(tp_ref) = TabpageRef::from_raw(p) else {
+        return;
+    };
     // SAFETY: Caller passes a live `tabpage_T*` whose `handle` is stored in `tabpage_handles`.
     unsafe {
-        let Some(tp_ref) = TabpageRef::from_raw(p) else {
-            return;
-        };
         let handle = tp_ref.read(tab::HANDLE);
         let slot = crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
             tabpage_handles.get().cast(),
@@ -174,11 +172,11 @@ pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
     }
 }
 pub unsafe extern "C" fn reovim_window_delete_tab_handle(p: *mut c_void) {
+    let Some(tp_ref) = TabpageRef::from_raw(p) else {
+        return;
+    };
     // SAFETY: Caller passes a live `tabpage_T*` registered in `tabpage_handles`.
     unsafe {
-        let Some(tp_ref) = TabpageRef::from_raw(p) else {
-            return;
-        };
         let handle = tp_ref.read(tab::HANDLE);
         crate::foundations::map_retired::int_key::v_ptr::map_del(
             tabpage_handles.get().cast(),

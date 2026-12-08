@@ -982,7 +982,7 @@ export!(reovim_str2special,(cursor:*mut *const u8,spaces:bool,less:bool)->*const
 export!(reovim_str2special_save,(text:*const u8,spaces:bool,less:bool)->*mut u8, {
     let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
     let out = special_save_bytes(bytes, spaces, less);
-    crate::allocation::reovim_xmemdupz(out.as_ptr().cast(), out.len()).cast()
+    alloc_c_cstr(&out)
 });
 export!(reovim_str2special_arena,(text:*const u8,spaces:bool,less:bool,arena:*mut crate::allocation::Arena)->*mut u8, {
     let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
@@ -1397,6 +1397,12 @@ fn alloc_c_slice<T: Copy>(src: &[T]) -> (*mut T, usize, usize) {
     (dst, src.len(), src.len())
 }
 
+/// Allocates a C-owned (`xmalloc`) NUL-terminated copy of `bytes` (always non-null).
+fn alloc_c_cstr(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `bytes` is readable for `bytes.len()` bytes; `reovim_xmemdupz` allocates `len + 1` NUL-terminated bytes.
+    unsafe { crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+}
+
 /// Allocates a C-owned NUL-terminated `ApiString` copy of `bytes` (or an empty null `ApiString`).
 fn alloc_api_string(bytes: &[u8]) -> ApiString {
     if bytes.is_empty() {
@@ -1405,12 +1411,8 @@ fn alloc_api_string(bytes: &[u8]) -> ApiString {
             size: 0,
         };
     }
-    // SAFETY: `bytes` is readable for `bytes.len()` bytes; `reovim_xmemdupz` allocates `len + 1` NUL-terminated bytes.
-    let data = unsafe {
-        crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast::<u8>()
-    };
     ApiString {
-        data,
+        data: alloc_c_cstr(bytes),
         size: bytes.len(),
     }
 }
@@ -1523,18 +1525,15 @@ fn flush_external() {
         with_ext_chunks_api_array(&chunks, |content| {
             host::with_atomic_cstr(host::kind(), |kind| {
                 host::with_atomic_cstr(host::trigger(), |trigger| {
-                    // SAFETY: Main-thread UI callback with live `kind`/`trigger` CStrs and borrowed `content`.
-                    unsafe {
-                        retired::ui_call_msg_show(
-                            api_string_opt_cstr(kind),
-                            content,
-                            reovim_base::editor_globals::msg_ext_overwrite(),
-                            host::history_added().load(core::sync::atomic::Ordering::Relaxed),
-                            host::append().load(core::sync::atomic::Ordering::Relaxed),
-                            host::get_message_id(),
-                            api_string_opt_cstr(trigger),
-                        );
-                    }
+                    host::ui_msg_show(
+                        api_string_opt_cstr(kind),
+                        content,
+                        reovim_base::editor_globals::msg_ext_overwrite(),
+                        host::history_added().load(core::sync::atomic::Ordering::Relaxed),
+                        host::append().load(core::sync::atomic::Ordering::Relaxed),
+                        host::get_message_id(),
+                        api_string_opt_cstr(trigger),
+                    );
                 });
             });
         });
@@ -1588,21 +1587,18 @@ fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool, empty_cstr: bool) 
     if reovim_base::editor_globals::msg_silent() != 0 || (bytes.is_empty() && empty_cstr) {
         if bytes.is_empty() && empty_cstr && host::ui_ext_messages() {
             flush_external();
-            // SAFETY: Main-thread UI callback with static `"empty"` kind and empty payload.
-            unsafe {
-                retired::ui_call_msg_show(
-                    api_string_cstr(c"empty"),
-                    empty_array(),
-                    false,
-                    false,
-                    false,
-                    integer(-1),
-                    ApiString {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                );
-            }
+            host::ui_msg_show(
+                api_string_cstr(c"empty"),
+                empty_array(),
+                false,
+                false,
+                false,
+                integer(-1),
+                ApiString {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+            );
             reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
         }
         return;
@@ -1652,16 +1648,16 @@ fn verbose_open() -> i32 {
         && !host::verbose_opened().load(core::sync::atomic::Ordering::Relaxed)
     {
         host::verbose_opened().store(true, core::sync::atomic::Ordering::Relaxed);
-        // SAFETY: `host::verbose_file()` points to the live NUL-terminated `p_vfile` option string.
+        let path = host::read_global(host::verbose_file());
+        // SAFETY: `path` is the live NUL-terminated `p_vfile` option string.
         let stream = unsafe {
-            let path = *host::verbose_file();
             let stream = retired::os_fopen(path, c"a".as_ptr().cast());
-            host::verbose_stream().store(stream, core::sync::atomic::Ordering::Relaxed);
             if stream.is_null() {
                 typed_error((&raw const retired::e_notopen).cast(), path, false);
             }
             stream
         };
+        host::verbose_stream().store(stream, core::sync::atomic::Ordering::Relaxed);
         if stream.is_null() {
             return 0;
         }
@@ -1846,9 +1842,9 @@ fn console_bytes(bytes: &[u8]) {
                 retired::fputs(
                     buffer.as_ptr(),
                     if reovim_base::editor_globals::info_message() {
-                        *host::standard_out()
+                        host::read_global(host::standard_out())
                     } else {
-                        *host::standard_error()
+                        host::read_global(host::standard_error())
                     },
                 );
             }
@@ -1961,7 +1957,7 @@ fn validate_grid() {
                 i64::from((*g).cols),
                 i64::from((*g).rows),
             );
-            reovim_base::editor_globals::set_msg_scrolled_at_flush(*host::scrolled());
+            reovim_base::editor_globals::set_msg_scrolled_at_flush(host::scrolled_val());
             (*g).mouse_enabled = false;
             (*host::view()).target = g;
         } else if !allocate && !(*g).chars.is_null() {
@@ -1971,7 +1967,7 @@ fn validate_grid() {
             (*g).dirty_col = ptr::null_mut();
             retired::ui_call_grid_destroy(i64::from((*g).handle));
             (*g).throttled = false;
-            (*host::view()).row = 0;
+            host::set_view_row(0);
             (*host::view()).target = host::default_grid_ptr();
             reovim_base::editor_globals::set_redraw_cmdline(true);
         } else if !(*g).chars.is_null()
@@ -2094,10 +2090,10 @@ fn scroll_flush() {
                 dirty[row as usize] = 0;
             }
         }
-        reovim_base::editor_globals::set_msg_scrolled_at_flush(host::scrolled_val());
-        reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
-        host::position_flushed().store(host::position_val(), core::sync::atomic::Ordering::Relaxed);
     }
+    reovim_base::editor_globals::set_msg_scrolled_at_flush(host::scrolled_val());
+    reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
+    host::position_flushed().store(host::position_val(), core::sync::atomic::Ordering::Relaxed);
 }
 fn reset_scroll() {
     if host::ui_ext_messages() {
@@ -2892,18 +2888,23 @@ export!(safe reovim_msg_start,()->(), {start()});
 export!(safe reovim_msg_end,()->bool, {end()});
 export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);host::set_command_row(host::message_row_val());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
 fn is_messaging() -> bool {
-    // SAFETY: Reads main-thread `p_lz`/`KeyTyped` globals and queries input buffer availability.
-    let lazy_suppressed = unsafe {
-        *crate::startup::globals_retired::p_lz
+    let p_lz = host::read_global(
+        crate::startup::globals_retired::p_lz
             .get()
             .cast_const()
-            .cast::<i32>()
-            != 0
-            && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail()
-            && !*crate::startup::globals_retired::KeyTyped
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            .cast::<i32>(),
+    );
+    let key_typed = host::read_global(
+        crate::startup::globals_retired::KeyTyped
+            .get()
+            .cast_const()
+            .cast::<bool>(),
+    );
+    let lazy_suppressed = if p_lz != 0 && !key_typed {
+        // SAFETY: Queries main-thread input buffer availability when `p_lz` is enabled.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
+    } else {
+        false
     };
     !lazy_suppressed && (host::command_height_val() > 0 || host::ui_ext_messages())
 }
@@ -3325,7 +3326,7 @@ export!(reovim_msg_strtrunc,(text:*const u8,force:i32)->*mut u8, {
     let cstr = core::ffi::CStr::from_ptr(text.cast());
     if let Some(buf) = string_truncate_vec(cstr, force != 0) {
         let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        crate::allocation::reovim_xmemdupz(buf.as_ptr().cast(), len).cast()
+        alloc_c_cstr(&buf[..len])
     } else {
         ptr::null_mut()
     }
@@ -3777,19 +3778,20 @@ fn error_cstr(
                 }
                 return true;
             }
-            if host::assert_fails_val() && (*host::assert_message()).is_null() {
-                *host::assert_message() = crate::allocation::reovim_xstrdup(text.as_ptr().cast());
+            if host::assert_fails_val() && host::read_global(host::assert_message()).is_null() {
+                host::write_global(host::assert_message(), alloc_c_cstr(text.to_bytes()));
                 let loc = current_source_location();
                 reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(
                     loc.as_ref().map_or(0, |l| l.line),
                 ));
-                reovim_base::allocation::ops::free((*host::assert_context()).cast());
-                let name = loc.as_ref().map_or(ptr::null(), SourceLocation::name_ptr);
-                *host::assert_context() = crate::allocation::reovim_xstrdup(if name.is_null() {
-                    c"".as_ptr().cast()
-                } else {
-                    name
-                });
+                reovim_base::allocation::ops::free(
+                    host::read_global(host::assert_context()).cast(),
+                );
+                let name_bytes = loc
+                    .as_ref()
+                    .and_then(SourceLocation::name_bytes)
+                    .unwrap_or(b"");
+                host::write_global(host::assert_context(), alloc_c_cstr(name_bytes));
             }
             host::v_set_cstr(retired::VV_ERRMSG, text);
             if host::error_silent_val() != 0 {
@@ -4265,8 +4267,9 @@ fn parse_messages_policy(mut rest: &[u8]) -> Option<MessagesPolicy> {
 }
 
 fn policy() -> i32 {
+    let opt_ptr = host::read_global(host::messages_option());
     // SAFETY: `host::messages_option()` points to the live NUL-terminated `'messagesopt'` string.
-    let opt = unsafe { core::ffi::CStr::from_ptr((*host::messages_option()).cast()).to_bytes() };
+    let opt = unsafe { core::ffi::CStr::from_ptr(opt_ptr.cast()).to_bytes() };
     let Some(parsed) = parse_messages_policy(opt) else {
         return 0;
     };
@@ -5172,15 +5175,16 @@ fn print_line_bytes(bytes: &[u8], mut list: bool) {
             puts_bytes(&buffer[..buf_len], highlight, false);
             col += 1;
         }
-        if reovim_base::editor_globals::msg_silent() == 0 {
-            clear_eos();
-        }
+    }
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
     }
 }
-unsafe fn home_message(name: *const u8, highlight: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+fn home_message(name: Option<&core::ffi::CStr>, highlight: i32) {
+    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `name_ptr` is null or a valid NUL-terminated C string; `home_replace_save` returns an owned xmalloc'd C string.
     unsafe {
-        let text = retired::home_replace_save(ptr::null_mut(), name);
+        let text = retired::home_replace_save(ptr::null_mut(), name_ptr);
         let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         outtrans_bytes(bytes, highlight, false);
         reovim_base::allocation::ops::free(text.cast());
@@ -5189,8 +5193,14 @@ unsafe fn home_message(name: *const u8, highlight: i32) {
 export!(reovim_msg_prt_line,(text:*const u8,list:bool)->(), {
     print_line_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), list);
 });
-export!(reovim_msg_home_replace,(name:*const u8)->(), {home_message(name,0)});
-export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(), {home_message(name,highlight)});
+export!(reovim_msg_home_replace,(name:*const u8)->(), {
+    let name_cstr = (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()));
+    home_message(name_cstr, 0);
+});
+export!(reovim_msg_home_replace_hl,(name:*const u8,highlight:i32)->(), {
+    let name_cstr = (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()));
+    home_message(name_cstr, highlight);
+});
 
 fn abort_formatted() {
     if retired::ABORT_INTERNAL {
@@ -5402,32 +5412,31 @@ fn build_progress_pairs(
     (pairs, 7, source)
 }
 
-unsafe fn progress_autocmd(
+fn progress_autocmd(
     id: crate::script::api_object::ApiObject,
-    message: Highlighted,
-    data: *mut MessageData,
+    chunks: &[Chunk],
+    data: Option<&MessageData>,
 ) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    if !retired::reovim_message_has_progress() {
+        return;
+    }
+    let mut message_objs: Vec<crate::script::api_object::ApiObject> = chunks
+        .iter()
+        .map(|chunk| string_object(chunk.text))
+        .collect();
+    let messages = crate::script::api_object::ApiArray {
+        size: message_objs.len(),
+        capacity: message_objs.capacity(),
+        items: message_objs.as_mut_ptr(),
+    };
+    let (mut pairs, size, source) = build_progress_pairs(id, messages, data);
+    let mut event = dict_object(crate::script::api_object::ApiDict {
+        size,
+        capacity: pairs.len(),
+        items: pairs.as_mut_ptr(),
+    });
+    // SAFETY: `source` and `event` borrow live stack/slice data for the synchronous autocmd call.
     unsafe {
-        if !retired::reovim_message_has_progress() {
-            return;
-        }
-        let mut message_objs: Vec<crate::script::api_object::ApiObject> =
-            highlighted_chunks(&message)
-                .iter()
-                .map(|chunk| string_object(chunk.text))
-                .collect();
-        let messages = crate::script::api_object::ApiArray {
-            size: message_objs.len(),
-            capacity: message_objs.capacity(),
-            items: message_objs.as_mut_ptr(),
-        };
-        let (mut pairs, size, source) = build_progress_pairs(id, messages, data.as_ref());
-        let mut event = dict_object(crate::script::api_object::ApiDict {
-            size,
-            capacity: pairs.len(),
-            items: pairs.as_mut_ptr(),
-        });
         retired::reovim_message_progress_event(source, &mut event);
     }
 }
@@ -5464,7 +5473,9 @@ export!(safe reovim_emsg_invreg,(name:i32)->(), {emsg_invreg(name)});
 export!(reovim_internal_error,(where_:*const u8)->(), {typed_error((&raw const retired::e_intern2).cast(),where_,true)});
 export!(safe reovim_msgmore,(n:i32)->(), {more_lines(n)});
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);let id_cstr=core::ffi::CStr::from_ptr(id.cast());let status_cstr=core::ffi::CStr::from_ptr(status.cast());msg_progress_buf(buf,id_cstr,status_cstr,highlight,history,trunc).as_ptr().cast_mut().cast()});
-export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {progress_autocmd(id,message,data)});
+export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {
+    progress_autocmd(id, highlighted_chunks(&message), data.as_ref());
+});
 
 pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, multiple: bool) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -5498,7 +5509,7 @@ pub mod host {
     }
 
     #[inline]
-    fn write_global<T: Copy>(slot: *mut T, value: T) {
+    pub(super) fn write_global<T: Copy>(slot: *mut T, value: T) {
         // SAFETY: Main-thread editor global scalar slot is exclusively accessed on the main thread.
         unsafe { *slot = value }
     }
@@ -5788,11 +5799,11 @@ pub mod host {
         // SAFETY: Main-thread `keep_msg` owns an xmalloc'd NUL-terminated buffer (or null).
         unsafe {
             reovim_base::allocation::ops::free((*kept()).cast());
-            *kept() = match bytes {
-                Some(b) => crate::allocation::reovim_xmemdupz(b.as_ptr().cast(), b.len()).cast(),
-                None => core::ptr::null_mut(),
-            };
         }
+        write_global(
+            kept(),
+            bytes.map_or(core::ptr::null_mut(), super::alloc_c_cstr),
+        );
     }
 
     #[inline]
@@ -5982,6 +5993,30 @@ pub mod host {
                 return true;
             }
             ptr = ptr.wrapping_add(1);
+        }
+    }
+
+    #[inline]
+    pub(super) fn ui_msg_show(
+        kind: super::ApiString,
+        content: crate::script::api_object::ApiArray,
+        replace_last: bool,
+        history: bool,
+        append: bool,
+        msg_id: crate::script::api_object::ApiObject,
+        trigger: super::ApiString,
+    ) {
+        // SAFETY: Main-thread UI callback with caller-validated `ApiString` and `ApiArray` views.
+        unsafe {
+            super::retired::ui_call_msg_show(
+                kind,
+                content,
+                replace_last,
+                history,
+                append,
+                msg_id,
+                trigger,
+            );
         }
     }
 
@@ -6233,7 +6268,7 @@ pub unsafe fn siemsg_bytes(text: &[u8]) {
     abort_formatted();
 }
 
-pub unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
+pub fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
     i32::from(message_cstr(cstr, highlight, false, false))
@@ -6335,10 +6370,9 @@ pub(crate) fn swmsg_bytes(highlight: bool, text: &[u8]) {
 
 fn schedule_bytes(text: &[u8], multiple: bool) {
     let slice = truncated_message_slice(text, retired::IOSIZE);
+    let owned = alloc_c_cstr(slice);
     // SAFETY: Main-thread message subsystem state and heap-duplicated NUL-terminated payload uphold Neovim invariants.
     unsafe {
-        let owned =
-            crate::allocation::reovim_xmemdupz(slice.as_ptr().cast(), slice.len()).cast::<u8>();
         retired::reovim_message_schedule(owned, multiple);
     }
 }

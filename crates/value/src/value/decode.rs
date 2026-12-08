@@ -66,8 +66,10 @@ pub(crate) fn decode_map_parts(length: isize) -> Option<(Value, &'static mut Lis
 /// # Safety
 /// Native decoder output is uninitialized and length obeys list allocation limits.
 pub unsafe extern "C" fn reovim_decode_map(output: *mut Value, length: isize) -> *mut List {
-    // SAFETY: Caller guarantees `output` is a valid writable `Value`.
-    let out = unsafe { &mut *output };
+    // SAFETY: Caller guarantees `output` is a valid writable `Value` (or null).
+    let Some(out) = (unsafe { output.as_mut() }) else {
+        return ptr::null_mut();
+    };
     let Some((value, list)) = decode_map_parts(length) else {
         return ptr::null_mut();
     };
@@ -127,6 +129,8 @@ pub unsafe extern "C" fn reovim_decode_string(
 ) -> Value {
     let bytes = if text.is_null() {
         None
+    } else if length == 0 {
+        Some(&[][..])
     } else {
         // SAFETY: Caller guarantees `text` is readable for `length` bytes.
         Some(unsafe { core::slice::from_raw_parts(text, length) })
