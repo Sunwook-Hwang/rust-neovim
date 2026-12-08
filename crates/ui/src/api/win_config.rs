@@ -504,8 +504,7 @@ struct WindowBlockGuard {
 impl Drop for WindowBlockGuard {
     fn drop(&mut self) {
         if self.active {
-            // SAFETY: Paired with `reovim_window_block(true)` when this guard was constructed.
-            unsafe { crate::value::window::eval_retired::reovim_window_block(false) };
+            crate::value::window::eval_retired::reovim_window_block(false);
         }
     }
 }
