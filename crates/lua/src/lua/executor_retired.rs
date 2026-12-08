@@ -6,7 +6,6 @@
 use super::*;
 pub(super) use crate::ffi::libc_ext::exit;
 pub(super) use crate::ffi::libc_ext::{fprintf, fputs, pthread_exit, stderr};
-pub(super) use crate::ffi::luajit::lua_close;
 use crate::garray::GArray;
 pub(super) use crate::lua::luv::luaopen_luv;
 pub(super) use crate::lua::luv::{
@@ -151,10 +150,8 @@ const _: () = assert!(size_of::<PrintMessage>() == 24);
 const _: () = assert!(size_of::<ApiObject>() == 32);
 const _: () = assert!(size_of::<GArray>() == 24);
 
-/// `e_outofmem` and `e_fast_api_disabled` (errors.h): Rust copies of the message text.
+/// `e_outofmem` (errors.h): Rust copy of the message text.
 pub(super) const E_OUTOFMEM: &core::ffi::CStr = c"E41: Out of memory!";
-pub(super) const E_FAST_API_DISABLED: &core::ffi::CStr =
-    c"E5560: %s must not be called in a fast event context";
 
 pub(super) const fn s(text: &core::ffi::CStr) -> *const u8 {
     text.as_ptr().cast()

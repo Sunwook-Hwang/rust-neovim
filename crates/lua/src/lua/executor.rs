@@ -7,12 +7,9 @@ use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_runtime_error, reovim_api_indirect_reovim_lua_try_enter,
     reovim_api_indirect_reovim_lua_try_leave,
 };
-use crate::ffi::luajit::{
-    lua_close, lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction, luaL_error,
-    luaL_loadbuffer, luaL_newstate, luaL_openlibs,
-};
+use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
-use crate::lua::stack::{LuaStack, SafeLuaFn};
+use crate::lua::stack::{LuaStack, OwnedLuaState, SafeLuaFn};
 use core::sync::atomic::Ordering;
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
@@ -246,7 +243,7 @@ unsafe fn thread_call(
                         retired::s(c"%s\n"),
                         retired::s(retired::E_OUTOFMEM),
                     );
-                    retired::lua_close(state);
+                    drop(OwnedLuaState::from_stack(lua));
                     retired::pthread_exit(ptr::null_mut());
                 }
             }
@@ -306,7 +303,17 @@ unsafe fn exec_values(
         }
         let state = ensure_global_lstate();
         let lua = LuaStack::from_raw(state);
-        if luaL_loadbuffer(state, text, length, name) != 0 {
+        let text_bytes = if text.is_null() || length == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, length)
+        };
+        let chunk_name = if name.is_null() {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(name.cast()))
+        };
+        if lua.load_buffer_opt(text_bytes, chunk_name) != 0 {
             report(
                 state,
                 retired::reovim_lua_translate(c"E5107: Lua: %.*s".as_ptr().cast()),
@@ -685,12 +692,17 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
     let state = ensure_global_lstate();
     let lua = LuaStack::from_raw(state);
     let top = lua.get_top();
-    let name = if name.is_null() || *name == 0 {
-        c"<nvim>".as_ptr().cast()
+    let chunk_name = if name.is_null() || *name == 0 {
+        c"<nvim>"
     } else {
-        name
+        core::ffi::CStr::from_ptr(name.cast())
     };
-    if luaL_loadbuffer(state, text.data, text.size, name) != 0 {
+    let text_bytes = if text.data.is_null() || text.size == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text.data, text.size)
+    };
+    if lua.load_buffer(text_bytes, chunk_name) != 0 {
         let err = lua.bytes_at(-1);
         reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_VALIDATION, err.len(), err.as_ptr());
         return nil_object();
@@ -805,7 +817,12 @@ runtime!(reovim_lua_module_preloader,(_h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let index = lua.to_integer(GLOBALS - 1) as usize;
     let module = &retired::builtin_modules()[index];
-    if luaL_loadbuffer(state, module.data, module.size - 1, ptr::null()) != 0 {
+    let module_bytes = if module.data.is_null() || module.size <= 1 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(module.data, module.size - 1)
+    };
+    if lua.load_buffer_opt(module_bytes, None) != 0 {
         lua.rethrow_error();
     }
     lua.call(0, 1);
@@ -879,7 +896,7 @@ runtime!(reovim_lua_wait_condition,(h,state:*mut State,status:*mut i32,result:*m
 runtime!(reovim_lua_wait,(h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     if crate::lua::converter::executor::retired::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) != 0 {
-        return luaL_error(state, retired::E_FAST_API_DISABLED.as_ptr().cast(), c"vim.wait".as_ptr());
+        lua.raise_fast_api_disabled("vim.wait");
     }
     let number = lua.check_number(1);
     if number < 0.0 {
@@ -1498,7 +1515,7 @@ runtime!(reovim_lua_rpcnotify,(h,state:*mut State)->i32,{
 });
 runtime!(reovim_lua_rpcrequest,(h,state:*mut State)->i32,{
     if !reovim_lua_deferred_safe() {
-        return luaL_error(state, retired::E_FAST_API_DISABLED.as_ptr().cast(), c"rpcrequest".as_ptr());
+        LuaStack::from_raw(state).raise_fast_api_disabled("rpcrequest");
     }
     reovim_lua_rpc(state, true)
 });
@@ -1588,11 +1605,9 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     if crate::lua::converter::executor::retired::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) != 0
         && !reovim_lua_viml_fast(name)
     {
-        let capacity = crate::garray::string_len(name).min(100)
-            + c"Vimscript function \"\"".to_bytes().len()
-            + 1;
-        crate::message::format_to_buf(crate::startup::globals_retired::IObuff.get().cast::<u8>(), capacity, retired::s(c"Vimscript function \"%s\""), &[crate::message::FormatArg::Str(name)]);
-        return luaL_error(state, retired::E_FAST_API_DISABLED.as_ptr().cast(), crate::startup::globals_retired::IObuff.get().cast::<u8>());
+        let truncated = &name_slice[..name_slice.len().min(100)];
+        let label = format!("Vimscript function \"{}\"", String::from_utf8_lossy(truncated));
+        lua.raise_fast_api_disabled(&label);
     }
     let count = lua.get_top() - 1;
     if count == 0 && length == 6 && name_slice == b"getcwd" {
@@ -1930,9 +1945,12 @@ runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
     if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() && retired::reovim_lua_main_thread_current() {
         crate::runtime::reovim_runtime_search_path_validate();
     }
-    let state = luaL_newstate();
-    let lua = LuaStack::from_raw(state);
-    luaL_openlibs(state);
+    let Some(vm) = OwnedLuaState::try_new() else {
+        return ptr::null_mut();
+    };
+    vm.open_libs();
+    let lua = vm.stack();
+    let state = lua.as_ptr();
     if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() {
         lua.register_raw_fn(GLOBALS, c"print", retired::nlua_print);
     }
@@ -1953,7 +1971,7 @@ runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
     lua.get_field(GLOBALS, c"vim");
     lua.set_field(-2, c"vim");
     lua.pop(2);
-    state
+    vm.into_raw()
 });
 runtime!(reovim_lua_thread_acquire_vm,(h)->*mut State,{
     reovim_lua_init_state(true)
@@ -1971,7 +1989,7 @@ runtime!(reovim_lua_common_free_all_mem,(h,state:*mut State)->(),{
             retired::reovim_lua_finish_ref_tracking(refs);
         }
     }
-    lua_close(state);
+    drop(OwnedLuaState::from_stack(lua));
 });
 runtime!(reovim_lua_free_all_mem,(h)->(),{
     if (*crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>()).is_null() {
@@ -1988,8 +2006,7 @@ runtime!(reovim_lua_init,(h,args:*mut *mut u8,count:i32,arg0:i32)->(),{
     {
         *TRACK_REFS = true;
     }
-    let state = luaL_newstate();
-    if state.is_null() {
+    let Some(vm) = OwnedLuaState::try_new() else {
         retired::fputs(
             retired::reovim_lua_translate(
                 c"E970: Failed to initialize Lua interpreter\n"
@@ -1999,8 +2016,9 @@ runtime!(reovim_lua_init,(h,args:*mut *mut u8,count:i32,arg0:i32)->(),{
             retired::stderr,
         );
         retired::os_exit(1);
-    }
-    luaL_openlibs(state);
+    };
+    vm.open_libs();
+    let state = vm.into_raw();
     if !reovim_lua_state_init(state) {
         retired::fputs(
             retired::reovim_lua_translate(
@@ -2034,13 +2052,13 @@ runtime!(reovim_lua_set_sctx,(_h,current:*mut crate::value::expression::evaluato
     if state.is_null() {
         return;
     }
-    let info = allocation::reovim_xmalloc(crate::lua::converter::executor::retired::LUA_DEBUG_SIZE);
+    let mut storage = DebugStorage([core::mem::MaybeUninit::uninit(); 512]);
+    let info = storage.0.as_mut_ptr().cast::<c_void>();
     let mut level = 1;
     loop {
         if lua_getstack(state, level, info) != 1
             || lua_getinfo(state, c"nSl".as_ptr().cast(), info) == 0
         {
-            reovim_base::allocation::ops::free(info);
             return;
         }
         let what = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_WHAT).cast::<*const u8>();
@@ -2062,7 +2080,6 @@ runtime!(reovim_lua_set_sctx,(_h,current:*mut crate::value::expression::evaluato
     (*current).id = id;
     (*current).sequence = -1;
     (*current).line = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_LINE).cast::<i32>();
-    reovim_base::allocation::ops::free(info);
 });
 runtime!(reovim_lua_ui_attach,(h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
@@ -2225,6 +2242,10 @@ runtime!(reovim_lua_func_exists,(h,name:*const u8)->bool,{
 
 #[repr(C, align(16))]
 struct DebugStorage([core::mem::MaybeUninit<u8>; 512]);
+const _: () = assert!(
+    core::mem::size_of::<DebugStorage>()
+        >= crate::lua::converter::executor::retired::LUA_DEBUG_SIZE
+);
 runtime!(reovim_lua_funcref_str,(h,reference:i32,arena:*mut Arena)->*mut u8,{
     let state = *crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
@@ -2364,13 +2385,8 @@ runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
             }
             return 0;
         }
-        if luaL_loadbuffer(
-            state,
-            text,
-            crate::garray::string_len(text),
-            c"=(debug command)".as_ptr().cast(),
-        ) != 0
-        {
+        let text_bytes = core::slice::from_raw_parts(text, crate::garray::string_len(text));
+        if lua.load_buffer(text_bytes, c"=(debug command)") != 0 {
             reovim_lua_error(
                 state,
                 retired::reovim_lua_translate(c"E5115: Loading Lua debug string: %.*s".as_ptr().cast()));

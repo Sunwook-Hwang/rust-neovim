@@ -681,9 +681,23 @@ impl LuaStack {
     }
 
     #[inline]
+    pub(crate) fn load_buffer_opt(self, buf: &[u8], name: Option<&core::ffi::CStr>) -> i32 {
+        let name_ptr = name.map_or(ptr::null(), |n| n.as_ptr().cast());
+        // SAFETY: `self.0` is a live `lua_State*`, `buf` is valid for `buf.len()`, and `name_ptr` is null or NUL-terminated.
+        unsafe { luaL_loadbuffer(self.0, buf.as_ptr().cast(), buf.len(), name_ptr) }
+    }
+
+    #[inline]
     pub(crate) fn load_buffer(self, buf: &[u8], name: &core::ffi::CStr) -> i32 {
-        // SAFETY: `self.0` is a live `lua_State*`, `buf` is valid for `buf.len()`, and `name` is NUL-terminated.
-        unsafe { luaL_loadbuffer(self.0, buf.as_ptr().cast(), buf.len(), name.as_ptr().cast()) }
+        self.load_buffer_opt(buf, Some(name))
+    }
+
+    /// Formats and raises Neovim's `E5560` fast-event context error via `lua_error`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn raise_fast_api_disabled(self, name: &str) -> ! {
+        let msg = format_fast_api_disabled(name);
+        self.raise_error(&msg);
     }
 
     /// Registers safe `LuaStack` functions onto the table at top of stack.
@@ -836,6 +850,11 @@ impl OwnedLuaState {
         self.0
     }
 
+    /// Takes ownership of an already-live `LuaStack` so `Drop` will close it via `lua_close`.
+    pub(crate) fn from_stack(lua: LuaStack) -> Self {
+        Self(lua)
+    }
+
     /// Transfers ownership of the raw `lua_State*` to a C/FFI caller without closing it.
     pub(crate) fn into_raw(self) -> *mut State {
         let this = core::mem::ManuallyDrop::new(self);
@@ -867,10 +886,27 @@ impl Drop for OwnedLuaState {
     }
 }
 
+/// Pure Safe Rust formatter for Neovim's `E5560` fast-event error message.
+pub(crate) fn format_fast_api_disabled(name: &str) -> String {
+    format!("E5560: {name} must not be called in a fast event context")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::mem::{align_of, size_of};
+
+    #[test]
+    fn format_fast_api_disabled_matches_upstream_message() {
+        assert_eq!(
+            format_fast_api_disabled("vim.wait"),
+            "E5560: vim.wait must not be called in a fast event context"
+        );
+        assert_eq!(
+            format_fast_api_disabled("rpcrequest"),
+            "E5560: rpcrequest must not be called in a fast event context"
+        );
+    }
 
     #[test]
     fn lua_stack_is_pointer_sized_transparent_abi() {
