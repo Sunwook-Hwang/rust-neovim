@@ -504,43 +504,147 @@ export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
 export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !*buffer_hf::blocked_redo() { append(buffer_hf::redo(),text,-1); }});
 export!(reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !*buffer_hf::blocked_redo() { append_char(buffer_hf::redo(),character); }});
 export!(reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !*buffer_hf::blocked_redo() { append_number(buffer_hf::redo(),number); }});
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StuffChunk<'a> {
+    Slice(&'a [u8]),
+    Char(i32),
+}
+
+/// Pure Safe Rust chunker for `AppendToRedobuffLit`: emits printable ASCII runs as slices and
+/// escapes control bytes / trailing `0` or `^` at NUL boundary with Ctrl-V (`22`) / `"048"`.
+fn emit_redo_lit_chunks(
+    bytes: &[u8],
+    ends_at_nul: bool,
+    mut decode_char: impl FnMut(&[u8]) -> (i32, usize),
+    mut emit: impl FnMut(StuffChunk<'_>),
+) {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && (32..127).contains(&bytes[i]) {
+            i += 1;
+        }
+        if i == bytes.len() && ends_at_nul && i > start && matches!(bytes[i - 1], b'0' | b'^') {
+            i -= 1;
+        }
+        if i > start {
+            emit(StuffChunk::Slice(&bytes[start..i]));
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let (character, step) = decode_char(&bytes[i..]);
+        i = (i + step.max(1)).min(bytes.len());
+        let at_nul = i == bytes.len() && ends_at_nul;
+        if character < 32 || character == 127 || (at_nul && matches!(character, 48 | 94)) {
+            emit(StuffChunk::Char(22));
+        }
+        if at_nul && character == 48 {
+            emit(StuffChunk::Slice(b"048"));
+        } else {
+            emit(StuffChunk::Char(character));
+        }
+    }
+}
+
+/// Pure Safe Rust chunker for `stuff_special`: preserves 3-byte K_SPECIAL sequences and
+/// replaces CR/LF/ESC with space when `redo` is false.
+fn emit_stuff_special_chunks(
+    bytes: &[u8],
+    redo: bool,
+    mut decode_char: impl FnMut(&[u8]) -> (i32, usize),
+    mut emit: impl FnMut(StuffChunk<'_>),
+) {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 128 && i + 2 < bytes.len() {
+            emit(StuffChunk::Slice(&bytes[i..i + 3]));
+            i += 3;
+        } else {
+            let (mut character, step) = decode_char(&bytes[i..]);
+            i = (i + step.max(1)).min(bytes.len());
+            if !redo && matches!(character, 13 | 10 | 27) {
+                character = 32;
+            }
+            emit(StuffChunk::Char(character));
+        }
+    }
+}
+
+/// Pure Safe Rust chunker for `stuffescaped`: emits printable ASCII runs (plus K_SPECIAL when
+/// `!literal`) and escapes non-tab control characters / DEL with Ctrl-V (`22`) when `literal`.
+fn emit_stuff_escaped_chunks(
+    bytes: &[u8],
+    literal: bool,
+    mut decode_char: impl FnMut(&[u8]) -> (i32, usize),
+    mut emit: impl FnMut(StuffChunk<'_>),
+) {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && ((32..127).contains(&bytes[i]) || (bytes[i] == 128 && !literal)) {
+            i += 1;
+        }
+        if i > start {
+            emit(StuffChunk::Slice(&bytes[start..i]));
+        }
+        if i < bytes.len() {
+            let (character, step) = decode_char(&bytes[i..]);
+            i = (i + step.max(1)).min(bytes.len());
+            if literal && ((character < 32 && character != 9) || character == 127) {
+                emit(StuffChunk::Char(22));
+            }
+            emit(StuffChunk::Char(character));
+        }
+    }
+}
+
 export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
     if *buffer_hf::blocked_redo() { return; }
-    let mut cursor=text;
-    while if length<0 { *cursor!=0 } else { cursor.offset_from(text)<length as isize } {
-        let start=cursor;
-        while (32..127).contains(&*cursor) && (length<0 || cursor.offset_from(text)<length as isize) {
-            cursor=cursor.add(1);
-        }
-        if *cursor==0 && b"0^".contains(&*cursor.sub(1)) { cursor=cursor.sub(1); }
-        if cursor>start { append(buffer_hf::redo(),start,cursor.offset_from(start)); }
-        if *cursor==0 || (length>=0 && cursor.offset_from(text)>=length as isize) { break; }
-        let character=crate::text_unicode::reovim_text_char_adv(&mut cursor);
-        if character<32 || character==127 || (*cursor==0 && [48,94].contains(&character)) { append_char(buffer_hf::redo(),22); }
-        if *cursor==0 && character==48 { append(buffer_hf::redo(),c"048".as_ptr().cast(),3); }
-        else { append_char(buffer_hf::redo(),character); }
-    }
+    let full = CStr::from_ptr(text.cast()).to_bytes();
+    let bytes = if length < 0 {
+        full
+    } else {
+        &full[..full.len().min(length as usize)]
+    };
+    let ends_at_nul = bytes.len() == full.len();
+    let redo = buffer_hf::redo();
+    emit_redo_lit_chunks(
+        bytes,
+        ends_at_nul,
+        |rest| {
+            let mut cursor = rest.as_ptr();
+            let ch = crate::text_unicode::reovim_text_char_adv(&mut cursor);
+            (ch, cursor.offset_from(rest.as_ptr()) as usize)
+        },
+        |chunk| match chunk {
+            StuffChunk::Slice(s) => append(redo, s.as_ptr(), s.len() as isize),
+            StuffChunk::Char(ch) => append_char(redo, ch),
+        },
+    );
 });
 unsafe fn stuff_special(text: *const u8, redo: bool) {
+    // SAFETY: `text` is a valid NUL-terminated string and the redo/read buffers are initialized.
     unsafe {
         let buffer = if redo {
             buffer_hf::redo()
         } else {
             buffer_hf::read_one()
         };
-        let mut cursor = text;
-        while *cursor != 0 {
-            if *cursor == 128 && *cursor.add(1) != 0 && *cursor.add(2) != 0 {
-                append(buffer, cursor, 3);
-                cursor = cursor.add(3);
-            } else {
-                let mut character = crate::text_unicode::reovim_text_char_adv(&mut cursor);
-                if !redo && [13, 10, 27].contains(&character) {
-                    character = 32;
-                }
-                append_char(buffer, character);
-            }
-        }
+        let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        emit_stuff_special_chunks(
+            bytes,
+            redo,
+            |rest| {
+                let mut cursor = rest.as_ptr();
+                let ch = crate::text_unicode::reovim_text_char_adv(&mut cursor);
+                (ch, cursor.offset_from(rest.as_ptr()) as usize)
+            },
+            |chunk| match chunk {
+                StuffChunk::Slice(s) => append(buffer, s.as_ptr(), s.len() as isize),
+                StuffChunk::Char(ch) => append_char(buffer, ch),
+            },
+        );
     }
 }
 export!(reovim_AppendToRedobuffSpec,(text:*const u8)->(),h,{if !*buffer_hf::blocked_redo() { stuff_special(text,true); }});
@@ -551,17 +655,21 @@ export!(reovim_stuffReadbuffLen,(text:*const u8,length:isize)->(),h,{append(buff
 export!(reovim_stuffcharReadbuff,(character:i32)->(),h,{append_char(buffer_hf::read_one(),character);});
 export!(reovim_stuffnumReadbuff,(number:i32)->(),h,{append_number(buffer_hf::read_one(),number);});
 export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
-    let mut cursor=text;
-    while *cursor!=0 {
-        let start=cursor;
-        while (32..127).contains(&*cursor) || (*cursor==128 && !literal) { cursor=cursor.add(1); }
-        if cursor>start { append(buffer_hf::read_one(),start,cursor.offset_from(start)); }
-        if *cursor!=0 {
-            let character=crate::text_unicode::reovim_text_char_adv(&mut cursor);
-            if literal && ((character<32 && character!=9) || character==127) { append_char(buffer_hf::read_one(),22); }
-            append_char(buffer_hf::read_one(),character);
-        }
-    }
+    let read_one = buffer_hf::read_one();
+    let bytes = CStr::from_ptr(text.cast()).to_bytes();
+    emit_stuff_escaped_chunks(
+        bytes,
+        literal,
+        |rest| {
+            let mut cursor = rest.as_ptr();
+            let ch = crate::text_unicode::reovim_text_char_adv(&mut cursor);
+            (ch, cursor.offset_from(rest.as_ptr()) as usize)
+        },
+        |chunk| match chunk {
+            StuffChunk::Slice(s) => append(read_one, s.as_ptr(), s.len() as isize),
+            StuffChunk::Char(ch) => append_char(read_one, ch),
+        },
+    );
 });
 unsafe fn read_redo(initialize: bool, old: bool) -> i32 {
     unsafe {
@@ -1735,5 +1843,53 @@ mod tests {
 
         assert_eq!(trimmed_recorded_len(b"abc\x0fxy", 2, true), 3);
         assert_eq!(trimmed_recorded_len(b"abc\x0fxy", 2, false), 4);
+    }
+
+    #[test]
+    fn redo_lit_stuff_special_and_stuff_escaped_chunkers() {
+        let ascii_decode = |rest: &[u8]| (i32::from(rest[0]), 1usize);
+        let fmt_chunk = |chunk: StuffChunk<'_>| match chunk {
+            StuffChunk::Slice(s) => format!("S:{}", String::from_utf8_lossy(s)),
+            StuffChunk::Char(c) => format!("C:{c}"),
+        };
+
+        let mut redo_events: Vec<String> = Vec::new();
+        emit_redo_lit_chunks(b"ab\x01c0", true, ascii_decode, |ch| {
+            redo_events.push(fmt_chunk(ch));
+        });
+        assert_eq!(
+            redo_events,
+            vec!["S:ab", "C:22", "C:1", "S:c", "C:22", "S:048"]
+        );
+
+        let mut redo_not_nul: Vec<String> = Vec::new();
+        emit_redo_lit_chunks(b"abc0", false, ascii_decode, |ch| {
+            redo_not_nul.push(fmt_chunk(ch));
+        });
+        assert_eq!(redo_not_nul, vec!["S:abc0"]);
+
+        let mut special_events: Vec<String> = Vec::new();
+        emit_stuff_special_chunks(
+            &[128, 253, 9, b'\r', b'\n', 27, b'x'],
+            false,
+            ascii_decode,
+            |ch| match ch {
+                StuffChunk::Slice(s) => special_events.push(format!("S:{s:?}")),
+                StuffChunk::Char(c) => special_events.push(format!("C:{c}")),
+            },
+        );
+        assert_eq!(
+            special_events,
+            vec!["S:[128, 253, 9]", "C:32", "C:32", "C:32", "C:120"]
+        );
+
+        let mut esc_events: Vec<String> = Vec::new();
+        emit_stuff_escaped_chunks(b"hi\t\x01\x7f", true, ascii_decode, |ch| {
+            esc_events.push(fmt_chunk(ch));
+        });
+        assert_eq!(
+            esc_events,
+            vec!["S:hi", "C:9", "C:22", "C:1", "C:22", "C:127"]
+        );
     }
 }
