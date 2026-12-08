@@ -1472,24 +1472,31 @@ pub fn reovim_win_init_size() {
     win_init_size();
 }
 unsafe fn win_new_screen_rows() {
+    if super::host::firstwin_live().is_none() {
+        return;
+    }
+    let height = (rows_available() as i32)
+        .max(super::host::topframe_live().map_or(0, |f| frame_minimum_live::<true>(f, None)));
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if (*super::host::first_win()).is_null() {
-            return;
+        if let Some(tf) = super::host::topframe_live() {
+            frame_new_height(tf.as_ptr(), height, false, true, false);
         }
-        let height = (rows_available() as i32)
-            .max(super::host::topframe_live().map_or(0, |f| frame_minimum_live::<true>(f, None)));
-        frame_new_height(*super::host::topframe(), height, false, true, false);
         if !super::host::topframe_live()
             .is_some_and(|tf| frame_check_dimension_live(tf, height, true))
+            && let Some(tf) = super::host::topframe_live()
         {
-            frame_new_height(*super::host::topframe(), height, false, false, false);
+            frame_new_height(tf.as_ptr(), height, false, false, false);
         }
         win_comp_pos();
         win_reconfig_floats();
         super::host::compute_cmdrow();
-        *field::<i64>(*super::host::current_tab(), super::TAB_CH_USED) =
-            *super::host::command_height();
+        if let Some(mut curtab) = super::host::curtab_live_mut() {
+            curtab.write(
+                reovim_base::typed_refs::tab::CH_USED,
+                super::host::command_height_val(),
+            );
+        }
         if !reovim_base::editor_globals::skip_win_fix_scroll() {
             crate::value::window::frame::reovim_win_fix_scroll(true);
         }
@@ -1497,26 +1504,20 @@ unsafe fn win_new_screen_rows() {
 }
 export!(reovim_win_new_screen_rows,win_new_screen_rows,()->());
 unsafe fn win_new_screen_cols() {
+    if super::host::firstwin_live().is_none() {
+        return;
+    }
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if (*super::host::first_win()).is_null() {
-            return;
+        let cols = *super::host::columns();
+        if let Some(tf) = super::host::topframe_live() {
+            frame_new_width(tf.as_ptr(), cols, false, true);
         }
-        frame_new_width(
-            *super::host::topframe(),
-            *super::host::columns(),
-            false,
-            true,
-        );
         if !super::host::topframe_live()
-            .is_some_and(|tf| frame_check_dimension_live(tf, *super::host::columns(), false))
+            .is_some_and(|tf| frame_check_dimension_live(tf, cols, false))
+            && let Some(tf) = super::host::topframe_live()
         {
-            frame_new_width(
-                *super::host::topframe(),
-                *super::host::columns(),
-                false,
-                false,
-            );
+            frame_new_width(tf.as_ptr(), cols, false, false);
         }
         win_comp_pos();
         win_reconfig_floats();
@@ -2357,12 +2358,16 @@ unsafe fn goto_tabpage(count: i32) {
 }
 export!(reovim_goto_tabpage,goto_tabpage,(count:i32)->());
 unsafe fn goto_tabpage_lastused() -> bool {
+    let Some(tp) = super::host::lastused_tab_live() else {
+        return false;
+    };
+    let tp_ptr = tp.as_ptr();
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if !valid_tabpage(*super::host::lastused_tab()) {
+        if !valid_tabpage(tp_ptr) {
             return false;
         }
-        goto_tabpage_tp(*super::host::lastused_tab(), true, true);
+        goto_tabpage_tp(tp_ptr, true, true);
         true
     }
 }
@@ -2371,8 +2376,10 @@ unsafe fn goto_tabpage_win(tab: *mut c_void, window: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         goto_tabpage_tp(tab, true, true);
-        if *super::host::current_tab() == tab
-            && tabpage_win_valid(*super::host::current_tab(), window)
+        if let (Some(curtab), Some(wref)) =
+            (super::host::curtab_live(), WindowRef::from_raw(window))
+            && curtab.as_ptr() == tab
+            && tabpage_win_valid_live(curtab, wref)
         {
             enter_window(window, true);
         }
