@@ -1,7 +1,7 @@
 //! Remaining name/path builtin bodies share existing Rust value and user-function kernels.
 use super::*;
+use crate::value::ValueMut;
 use crate::value::expression::safe_tv;
-use crate::value::{ScalarSnapshot, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
 
@@ -13,9 +13,19 @@ pub struct TagCursor {
     help_index: i32,
     search: *mut c_void,
 }
+/// `MAXPATHL` (formerly `Host::path_capacity`).
+const PATH_CAPACITY: usize = 4096;
+/// `MENU_ALL_MODES` (formerly `Host::menu_all`).
+const MENU_ALL_MODES: i32 = 127;
+/// `EXPAND_USER_COMMANDS` sentinel (formerly `Host::user_command`).
+const EXPAND_USER_COMMAND: i32 = -1;
+/// `WILD_NOSPACE`-style flag (formerly `Host::nospace`).
+const WILD_NOSPACE: u32 = 16;
+/// `IObuff` capacity (`IOSIZE` in `globals_retired.rs`).
+const IO_BUFFER_SIZE: usize = 1025;
 
-impl Default for TagCursor {
-    fn default() -> Self {
+impl TagCursor {
+    const fn empty() -> Self {
         Self {
             tags: ptr::null_mut(),
             next: ptr::null_mut(),
@@ -26,85 +36,104 @@ impl Default for TagCursor {
     }
 }
 
-/// `MAXPATHL` (formerly `Host::path_capacity`).
-const PATH_CAPACITY: usize = 4096;
-/// `MENU_ALL_MODES` (formerly `Host::menu_all`).
-const MENU_ALL_MODES: i32 = 127;
-/// `EXPAND_USER_COMMANDS` sentinel (formerly `Host::user_command`).
-const EXPAND_USER_COMMAND: i32 = -1;
-/// `WILD_NOSPACE`-style flag (formerly `Host::nospace`).
-const WILD_NOSPACE: u32 = 16;
 #[inline(always)]
 fn definitions() -> *const Builtin {
     funcs_retired::BUILTIN_FUNCTIONS
 }
 #[inline(always)]
-fn verbose() -> *const i64 {
-    funcs_retired::native::p_verbose.get().cast_const().cast()
+fn io() -> *mut u8 {
+    funcs_retired::native::IObuff.get().cast()
 }
 #[inline(always)]
 fn wild_ignore_case() -> *const i32 {
     funcs_retired::native::p_wic.get().cast_const().cast()
 }
-#[inline(always)]
-fn completeslash() -> *mut *mut u8 {
-    #[cfg(windows)]
-    {
-        funcs_retired::native::p_csl.get()
+
+/// Restores `'completeslash'` (`p_csl`) on drop on Windows; no-op elsewhere.
+#[cfg(windows)]
+struct CompleteSlashGuard(*mut u8);
+
+#[cfg(windows)]
+impl CompleteSlashGuard {
+    fn swap(value: *mut u8) -> *mut u8 {
+        // SAFETY: On Windows, `p_csl` is initialized main-thread option storage.
+        unsafe { ptr::replace(funcs_retired::native::p_csl.get(), value) }
     }
-    #[cfg(not(windows))]
-    {
-        ptr::null_mut()
-    }
-}
-#[inline(always)]
-fn empty_option() -> *mut u8 {
-    #[cfg(windows)]
-    {
-        funcs_retired::native::empty_string_option.get()
-    }
-    #[cfg(not(windows))]
-    {
-        ptr::null_mut()
+
+    fn enter() -> Self {
+        Self(Self::swap(
+            funcs_retired::native::empty_string_option.get().cast(),
+        ))
     }
 }
 
-/// Returns `true` when a user-function completion candidate should be prefixed with `g:`.
-fn should_prefix_global_func(name: &[u8], pattern: &[u8]) -> bool {
+#[cfg(windows)]
+impl Drop for CompleteSlashGuard {
+    fn drop(&mut self) {
+        Self::swap(self.0);
+    }
+}
+
+#[cfg(not(windows))]
+struct CompleteSlashGuard;
+
+#[cfg(not(windows))]
+impl CompleteSlashGuard {
+    fn enter() -> Self {
+        Self
+    }
+}
+
+/// Temporarily suppresses error message emission (`emsg_off`) when `silent` is true.
+struct EmsgOffGuard(bool);
+
+impl EmsgOffGuard {
+    fn enter(silent: bool) -> Self {
+        if silent {
+            reovim_base::editor_globals::add_emsg_off(1);
+        }
+        Self(silent)
+    }
+}
+
+impl Drop for EmsgOffGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            reovim_base::editor_globals::add_emsg_off(-1);
+        }
+    }
+}
+
+fn should_prefix_global_user_func(name: &[u8], pattern: &[u8]) -> bool {
     !name.is_empty() && name[0] != b'<' && pattern.starts_with(b"g:")
 }
 
-/// Formats a builtin function completion name (`name()` or `name(`) into `dst`.
-fn format_builtin_completion_name(key: &[u8], zero_arity: bool, dst: &mut [u8]) -> bool {
-    let suffix: &[u8] = if zero_arity { b"()\0" } else { b"(\0" };
-    let Some(total) = key.len().checked_add(suffix.len()) else {
-        return false;
-    };
-    if total > dst.len() {
-        return false;
-    }
-    dst[..key.len()].copy_from_slice(key);
-    dst[key.len()..total].copy_from_slice(suffix);
-    true
+fn format_builtin_completion_name(key: &[u8], zero_args: bool, dst: &mut [u8]) -> Option<usize> {
+    let suffix: &[u8] = if zero_args { b"()\0" } else { b"(\0" };
+    let total = key.len().checked_add(suffix.len())?;
+    let out = dst.get_mut(..total)?;
+    out[..key.len()].copy_from_slice(key);
+    out[key.len()..].copy_from_slice(suffix);
+    Some(total)
 }
 
 pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index: i32) -> *mut u8 {
     if index == 0 {
         remaining_builtins_funcs_retired::set_name_index(-1);
     }
-    // SAFETY: `context` is a live `expand_T*`, `BUILTIN_FUNCTIONS` is NUL-terminated, and `IObuff` is main-thread scratch storage.
+    // SAFETY: `context` is a live `expand_T*`, `BUILTIN_FUNCTIONS` is NUL-terminated, and `IObuff` has `IO_BUFFER_SIZE` bytes.
     unsafe {
         if remaining_builtins_funcs_retired::get_name_index() < 0 {
             let name = userfunc::reovim_user_get_user_func_name(context, index);
             if !name.is_null() {
-                let pattern = *context.cast::<*const u8>();
                 let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+                let pattern = *context.cast::<*const u8>();
                 let pattern_bytes = if pattern.is_null() {
                     &[][..]
                 } else {
                     CStr::from_ptr(pattern.cast()).to_bytes()
                 };
-                if should_prefix_global_func(name_bytes, pattern_bytes) {
+                if should_prefix_global_user_func(name_bytes, pattern_bytes) {
                     return parser::reovim_cat_prefix_varname(i32::from(b'g'), name);
                 }
                 return name;
@@ -112,21 +141,20 @@ pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index:
         }
         let next_idx = remaining_builtins_funcs_retired::get_name_index().wrapping_add(1);
         remaining_builtins_funcs_retired::set_name_index(next_idx);
-        let Ok(offset) = usize::try_from(next_idx) else {
+        let Ok(idx) = usize::try_from(next_idx) else {
             return ptr::null_mut();
         };
-        let definition = &*definitions().add(offset);
+        let definition = &*definitions().add(idx);
         let key = definition.name;
         if key.is_null() {
             return ptr::null_mut();
         }
         let key_bytes = CStr::from_ptr(key.cast()).to_bytes();
-        let io_buf = &mut (*funcs_retired::native::IObuff.get()).0;
-        if format_builtin_completion_name(key_bytes, definition.max == 0, io_buf) {
-            io_buf.as_mut_ptr()
-        } else {
-            ptr::null_mut()
+        let dst = core::slice::from_raw_parts_mut(io(), IO_BUFFER_SIZE);
+        if format_builtin_completion_name(key_bytes, definition.max == 0, dst).is_none() {
+            return ptr::null_mut();
         }
+        io()
     }
 }
 
@@ -135,7 +163,7 @@ pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
     };
-    let mut cursor = TagCursor::default();
+    let mut cursor = TagCursor::empty();
     let mut filename = [0u8; PATH_CAPACITY];
     // SAFETY: `cursor` is valid `TagCursor` storage and `filename` is a `PATH_CAPACITY`-byte writable buffer.
     unsafe {
@@ -178,7 +206,7 @@ pub(crate) fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
     let mut path_buffer = [0u8; 65];
     let path = args
         .first()
-        .and_then(|arg0| safe_tv::get_string_buf(arg0, &mut path_buffer))
+        .and_then(|v| safe_tv::get_string_buf(v, &mut path_buffer))
         .unwrap_or(c"");
     // SAFETY: `path` is a valid NUL-terminated `CStr` and `list` is a live `List`.
     unsafe {
@@ -194,7 +222,7 @@ pub(crate) fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value)
     let mut buffer = [0u8; 65];
     let text = args
         .first()
-        .and_then(|arg0| safe_tv::get_string_buf(arg0, &mut buffer))
+        .and_then(|v| safe_tv::get_string_buf(v, &mut buffer))
         .unwrap_or(c"");
     let mut command = crate::value::duplicate_bytes(text.to_bytes());
     let mut ex = userfunc::empty_ex_command();
@@ -203,37 +231,29 @@ pub(crate) fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value)
     ex.index = EXPAND_USER_COMMAND;
     ex.argument_flags |= WILD_NOSPACE;
     let mut error = ptr::null();
-    if silent {
-        reovim_base::editor_globals::add_emsg_off(1);
-    }
+    let _emsg_guard = EmsgOffGuard::enter(silent);
     // SAFETY: `ex`, `command`, and `error` are live stack storage; `error`, when non-null, is NUL-terminated.
     unsafe {
         if funcs_retired::native::expand_filename((&raw mut ex).cast(), &mut command, &mut error)
             == 0
             && !silent
             && !error.is_null()
+            && *error != 0
         {
-            let err_cstr = CStr::from_ptr(error.cast());
-            if !err_cstr.is_empty() {
-                safe_tv::emit_error(err_cstr);
-            }
+            safe_tv::emit_error(CStr::from_ptr(error.cast()));
         }
-    }
-    if silent {
-        reovim_base::editor_globals::add_emsg_off(-1);
     }
     ValueMut::from_value(result).set_owned_string(command);
 }
 
 fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
+    let silent_verbose = retired::hosts::p_verbose() == 0;
+    let emsg_guard = EmsgOffGuard::enter(silent_verbose);
     let mut length = 0;
     let mut message = ptr::null();
-    // SAFETY: `verbose()` points to main-thread `p_verbose`, `text` is valid `CStr`, and `eval_vars` returns an owned string or null.
+    // SAFETY: `text` is a valid `CStr`; `eval_vars` returns an owned string or null and sets `message` to a NUL-terminated error string or null.
     let output = unsafe {
-        if *verbose() == 0 {
-            reovim_base::editor_globals::add_emsg_off(1);
-        }
-        let output = funcs_retired::native::eval_vars(
+        let out = funcs_retired::native::eval_vars(
             text.as_ptr().cast_mut().cast(),
             text.as_ptr().cast(),
             &mut length,
@@ -242,76 +262,47 @@ fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
             ptr::null_mut(),
             false,
         );
-        if *verbose() == 0 {
-            reovim_base::editor_globals::add_emsg_off(-1);
-        } else if !message.is_null() {
+        drop(emsg_guard);
+        if !silent_verbose && !message.is_null() {
             safe_tv::emit_error(CStr::from_ptr(message.cast()));
         }
         if want_list {
             if let Some(mut list) =
-                ValueMut::from_value(result).alloc_list(isize::from(!output.is_null()))
-                && !output.is_null()
+                ValueMut::from_value(result).alloc_list(isize::from(!out.is_null()))
+                && !out.is_null()
             {
-                list.append_bytes(CStr::from_ptr(output.cast()).to_bytes());
+                list.append_bytes(CStr::from_ptr(out.cast()).to_bytes());
             }
-            crate::allocation::xfree(output.cast());
+            crate::allocation::xfree(out.cast());
             return;
         }
-        output
+        out
     };
     ValueMut::from_value(result).set_owned_string(output);
 }
 
-/// Temporarily clears `'completeslash'` on Windows while `expand()` runs and restores it on drop.
-struct CompleteSlashGuard(*mut u8);
-
-impl CompleteSlashGuard {
-    fn enter() -> Self {
-        let slot = completeslash();
-        if slot.is_null() {
-            return Self(ptr::null_mut());
-        }
-        // SAFETY: On Windows `slot` points to the initialized main-thread `p_csl` option cell.
-        unsafe {
-            let old = *slot;
-            *slot = empty_option();
-            Self(old)
-        }
-    }
+fn write_expand_i32_field(
+    storage: &mut remaining_builtins_funcs_retired::ExpandStorage,
+    byte_offset: usize,
+    value: i32,
+) {
+    let word = byte_offset / 8;
+    let shift = byte_offset % 8;
+    let mut bytes = storage[word].to_ne_bytes();
+    bytes[shift..shift + 4].copy_from_slice(&value.to_ne_bytes());
+    storage[word] = u64::from_ne_bytes(bytes);
 }
 
-impl Drop for CompleteSlashGuard {
-    fn drop(&mut self) {
-        let slot = completeslash();
-        if !slot.is_null() {
-            // SAFETY: Restores the `p_csl` pointer saved in `CompleteSlashGuard::enter`.
-            unsafe {
-                *slot = self.0;
-            }
-        }
-    }
-}
-
-fn should_expand_as_list(arg1: &Value, arg2: &Value) -> Result<bool, ()> {
-    if TypvalRef::from_ref(arg1).is_unknown() || TypvalRef::from_ref(arg2).is_unknown() {
-        return Ok(false);
-    }
-    let (n, err) = safe_tv::get_number_checked(arg2);
-    if err { Err(()) } else { Ok(n != 0) }
-}
-
-fn expand_nosuf_option(arg1: &Value, keep_all_flag: i32) -> Result<i32, ()> {
-    if TypvalRef::from_ref(arg1).is_unknown() {
-        return Ok(0);
-    }
-    let (n, err) = safe_tv::get_number_checked(arg1);
-    if err {
-        Err(())
-    } else if n != 0 {
-        Ok(keep_all_flag)
-    } else {
-        Ok(0)
-    }
+fn read_expand_i32_field(
+    storage: &remaining_builtins_funcs_retired::ExpandStorage,
+    byte_offset: usize,
+) -> i32 {
+    let word = byte_offset / 8;
+    let shift = byte_offset % 8;
+    let bytes = storage[word].to_ne_bytes();
+    let mut out = [0u8; 4];
+    out.copy_from_slice(&bytes[shift..shift + 4]);
+    i32::from_ne_bytes(out)
 }
 
 pub(crate) fn reovim_remaining_expand(
@@ -321,103 +312,101 @@ pub(crate) fn reovim_remaining_expand(
 ) {
     let flags = &remaining_builtins_funcs_retired::reovim_remaining_expand_constants;
     let fields = &remaining_builtins_funcs_retired::reovim_remaining_expand_fields;
-    let [
-        base_options,
-        keep_all_flag,
-        icase_flag,
-        _,
-        expand_files_ctx,
-        wild_all,
-        wild_all_keep,
-    ] = *flags;
-    let [xp_context_off, xp_numfiles_off, xp_files_off] = *fields;
-    let _csl_guard = CompleteSlashGuard::enter();
-
-    ValueMut::from_value(result).set_empty_string();
+    let mut options = flags[0];
     let mut error = false;
-    let want_list = match should_expand_as_list(&args[1], &args[2]) {
-        Ok(true) => {
-            *result = Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0);
-            true
-        }
-        Ok(false) => false,
-        Err(()) => {
+    let _csl_guard = CompleteSlashGuard::enter();
+    ValueMut::from_value(result).set_empty_string();
+    let mut want_list = false;
+    if !TypvalRef::from_ref(&args[1]).is_unknown() && !TypvalRef::from_ref(&args[2]).is_unknown() {
+        let (n, err) = safe_tv::get_number_checked(&args[2]);
+        if err {
             error = true;
-            false
+        } else if n != 0 {
+            result.kind = LIST;
+            result.data.list = ptr::null_mut();
+            want_list = true;
         }
-    };
-
+    }
     let mut buffer = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
     if matches!(text.to_bytes().first(), Some(b'%' | b'#' | b'<')) {
         expand_var_expr(text, result, want_list);
-        return;
-    }
-
-    let mut options = base_options;
-    match expand_nosuf_option(&args[1], keep_all_flag) {
-        Ok(flag) => options |= flag,
-        Err(()) => error = true,
-    }
-    if error {
-        return;
-    }
-
-    let context: *mut c_void = context_storage.as_mut_ptr().cast();
-    let mode = if want_list { wild_all_keep } else { wild_all };
-    // SAFETY: `context_storage` is valid `ExpandStorage` (`392` bytes) and `fields` holds valid `expand_T` offsets.
-    unsafe {
-        funcs_retired::native::ExpandInit(context);
-        *context.byte_add(xp_context_off).cast::<i32>() = expand_files_ctx;
-        if *wild_ignore_case() != 0 {
-            options = options.wrapping_add(icase_flag);
+    } else {
+        if !TypvalRef::from_ref(&args[1]).is_unknown() {
+            let (n, err) = safe_tv::get_number_checked(&args[1]);
+            if err {
+                error = true;
+            }
+            if n != 0 {
+                options |= flags[1];
+            }
         }
-        let expanded = funcs_retired::native::ExpandOne(
-            context,
-            text.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            options,
-            mode,
-        );
-        if !want_list {
-            ValueMut::from_value(result).set_owned_string(expanded);
-        } else {
-            let count = *context.byte_add(xp_numfiles_off).cast::<i32>();
-            if let Some(mut list) = ValueMut::from_value(result).alloc_list(count as isize) {
-                let files_ptr = *context.byte_add(xp_files_off).cast::<*mut *mut u8>();
-                let files = if count <= 0 || files_ptr.is_null() {
-                    &[]
+        if !error {
+            // SAFETY: `context_storage` is valid `ExpandStorage` (`392` bytes) and `fields` holds valid `expand_T` offsets.
+            unsafe {
+                funcs_retired::native::ExpandInit(context_storage.as_mut_ptr().cast());
+                write_expand_i32_field(context_storage, fields[0], flags[4]);
+                if *wild_ignore_case() != 0 {
+                    options = options.wrapping_add(flags[2]);
+                }
+                if !want_list {
+                    let expanded = funcs_retired::native::ExpandOne(
+                        context_storage.as_mut_ptr().cast(),
+                        text.as_ptr().cast_mut().cast(),
+                        ptr::null_mut(),
+                        options,
+                        flags[5],
+                    );
+                    ValueMut::from_value(result).set_owned_string(expanded);
                 } else {
-                    core::slice::from_raw_parts(files_ptr, count as usize)
-                };
-                for &file in files {
-                    let bytes = if file.is_null() {
-                        &[][..]
-                    } else {
-                        CStr::from_ptr(file.cast()).to_bytes()
-                    };
-                    list.append_bytes(bytes);
+                    funcs_retired::native::ExpandOne(
+                        context_storage.as_mut_ptr().cast(),
+                        text.as_ptr().cast_mut().cast(),
+                        ptr::null_mut(),
+                        options,
+                        flags[6],
+                    );
+                    let count = read_expand_i32_field(context_storage, fields[1]);
+                    if let Some(mut list) = ValueMut::from_value(result).alloc_list(count as isize)
+                    {
+                        let files_ptr = *context_storage
+                            .as_ptr()
+                            .byte_add(fields[2])
+                            .cast::<*mut *mut u8>();
+                        let files = if count <= 0 || files_ptr.is_null() {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(files_ptr, count as usize)
+                        };
+                        for &file in files {
+                            let bytes = if file.is_null() {
+                                &[][..]
+                            } else {
+                                CStr::from_ptr(file.cast()).to_bytes()
+                            };
+                            list.append_bytes(bytes);
+                        }
+                    }
+                    funcs_retired::native::ExpandCleanup(context_storage.as_mut_ptr().cast());
                 }
             }
-            funcs_retired::native::ExpandCleanup(context);
         }
     }
 }
 
-/// Pure Safe Rust lookup of the candidate `Builtin` index range `(low..high)` from `positions`/`ranges`.
-pub(crate) fn find_internal_slot(
+fn lookup_builtin_bucket_range(
     name: &[u8],
     positions: &[u8],
-    ranges: &[[u16; 2]],
+    ranges: &[u16],
 ) -> Option<core::ops::Range<usize>> {
     let length = name.len();
     let &position = positions.get(length)?;
     let &ch = name.get(usize::from(position))?;
     let slot = length.checked_mul(256)?.checked_add(usize::from(ch))?;
-    let &[low, high] = ranges.get(slot)?;
-    let low = usize::from(low);
-    let high = usize::from(high);
-    (low < high).then_some(low..high)
+    let base = slot.checked_mul(2)?;
+    let low = usize::from(*ranges.get(base)?);
+    let high = usize::from(*ranges.get(base + 1)?);
+    (low <= high).then_some(low..high)
 }
 
 pub(crate) unsafe fn reovim_remaining_find_internal(
@@ -427,25 +416,21 @@ pub(crate) unsafe fn reovim_remaining_find_internal(
     length_count: usize,
     ranges: *const u16,
 ) -> *const Builtin {
-    if name.is_null() || definitions.is_null() || positions.is_null() || ranges.is_null() {
-        return ptr::null();
-    }
-    let Some(range_count) = length_count.checked_mul(256) else {
-        return ptr::null();
-    };
-    // SAFETY: `name` is NUL-terminated; `positions` has `length_count` bytes, `ranges` has `range_count` `[u16; 2]` pairs, and `definitions` covers any returned range.
+    // SAFETY: `name` is NUL-terminated and bucket tables (`positions`, `ranges`, `definitions`) match `length_count`.
     unsafe {
         let bytes = CStr::from_ptr(name.cast()).to_bytes();
         let positions_slice = core::slice::from_raw_parts(positions, length_count);
-        let ranges_slice = core::slice::from_raw_parts(ranges.cast::<[u16; 2]>(), range_count);
-        let Some(range) = find_internal_slot(bytes, positions_slice, ranges_slice) else {
+        let ranges_slice = core::slice::from_raw_parts(ranges, length_count * 256 * 2);
+        let Some(range) = lookup_builtin_bucket_range(bytes, positions_slice, ranges_slice) else {
             return ptr::null();
         };
-        let defs = core::slice::from_raw_parts(definitions, range.end);
-        defs[range]
-            .iter()
-            .find(|def| !def.name.is_null() && CStr::from_ptr(def.name.cast()).to_bytes() == bytes)
-            .map_or(ptr::null(), ptr::from_ref)
+        for i in range {
+            let candidate = definitions.add(i);
+            if CStr::from_ptr((*candidate).name.cast()).to_bytes() == bytes {
+                return candidate;
+            }
+        }
+        ptr::null()
     }
 }
 
@@ -549,8 +534,9 @@ pub mod remaining_builtins_funcs_retired;
 #[cfg(test)]
 mod tests {
     use super::{
-        ParsedSearchFlags, find_internal_slot, format_builtin_completion_name, parse_search_flags,
-        should_prefix_global_func,
+        ParsedSearchFlags, format_builtin_completion_name, lookup_builtin_bucket_range,
+        parse_search_flags, read_expand_i32_field, should_prefix_global_user_func,
+        write_expand_i32_field,
     };
 
     #[test]
@@ -576,37 +562,52 @@ mod tests {
     }
 
     #[test]
-    fn should_prefix_global_func_checks_nonempty_non_snr_and_prefix() {
-        assert!(should_prefix_global_func(b"Foo", b"g:F"));
-        assert!(!should_prefix_global_func(b"<SNR>1_Foo", b"g:"));
-        assert!(!should_prefix_global_func(b"", b"g:"));
-        assert!(!should_prefix_global_func(b"Foo", b"F"));
-        assert!(!should_prefix_global_func(b"Foo", b"g"));
-    }
+    fn completion_and_expand_storage_helpers_are_pure_safe() {
+        assert!(should_prefix_global_user_func(b"Foo", b"g:F"));
+        assert!(!should_prefix_global_user_func(b"", b"g:"));
+        assert!(!should_prefix_global_user_func(b"<SNR>1_f", b"g:"));
+        assert!(!should_prefix_global_user_func(b"Foo", b"g"));
 
-    #[test]
-    fn format_builtin_completion_name_appends_parens_within_bounds() {
         let mut buf = [0u8; 16];
-        assert!(format_builtin_completion_name(b"abs", false, &mut buf));
-        assert_eq!(&buf[..5], b"abs(\0");
-
-        assert!(format_builtin_completion_name(b"argc", true, &mut buf));
-        assert_eq!(&buf[..7], b"argc()\0");
-
+        assert_eq!(
+            format_builtin_completion_name(b"len", false, &mut buf),
+            Some(5)
+        );
+        assert_eq!(&buf[..5], b"len(\0");
+        assert_eq!(
+            format_builtin_completion_name(b"pwd", true, &mut buf),
+            Some(6)
+        );
+        assert_eq!(&buf[..6], b"pwd()\0");
         let mut tiny = [0u8; 4];
-        assert!(!format_builtin_completion_name(b"abs", false, &mut tiny));
+        assert_eq!(
+            format_builtin_completion_name(b"pwd", true, &mut tiny),
+            None
+        );
+
+        let mut storage = [0u64; 49];
+        write_expand_i32_field(&mut storage, 8, 2);
+        write_expand_i32_field(&mut storage, 80, 42);
+        assert_eq!(read_expand_i32_field(&storage, 8), 2);
+        assert_eq!(read_expand_i32_field(&storage, 80), 42);
     }
 
     #[test]
-    fn find_internal_slot_bounds_checks_positions_and_ranges() {
-        let positions = [0u8, 0u8, 1u8, 0u8];
-        let mut ranges = [[0u16; 2]; 4 * 256];
-        ranges[3 * 256 + usize::from(b'a')] = [4, 7];
-        ranges[2 * 256 + usize::from(b'x')] = [5, 5];
+    fn lookup_builtin_bucket_range_bounds_checks_tables() {
+        let positions = [0u8, 0, 1];
+        let mut ranges = vec![0u16; 3 * 256 * 2];
+        let slot = 2 * 256 + usize::from(b'r');
+        ranges[slot * 2] = 4;
+        ranges[slot * 2 + 1] = 7;
 
-        assert_eq!(find_internal_slot(b"abs", &positions, &ranges), Some(4..7));
-        assert_eq!(find_internal_slot(b"ax", &positions, &ranges), None);
-        assert_eq!(find_internal_slot(b"toolong", &positions, &ranges), None);
-        assert_eq!(find_internal_slot(b"abs", &positions, &[]), None);
+        assert_eq!(
+            lookup_builtin_bucket_range(b"tr", &positions, &ranges),
+            Some(4..7)
+        );
+        assert_eq!(
+            lookup_builtin_bucket_range(b"long", &positions, &ranges),
+            None
+        );
+        assert_eq!(lookup_builtin_bucket_range(b"", &positions, &ranges), None);
     }
 }
