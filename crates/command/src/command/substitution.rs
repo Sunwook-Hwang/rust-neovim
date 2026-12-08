@@ -280,7 +280,7 @@ pub(crate) fn build_filter_command_bytes(
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
-pub unsafe extern "C" fn reovim_sub_get(output: *mut Replacement) {
+pub unsafe fn reovim_sub_get(output: *mut Replacement) {
     // SAFETY: `output` is a valid writable `Replacement*` and `native::replacement()` is initialized.
     unsafe {
         *output = *native::replacement();
@@ -300,11 +300,7 @@ pub(crate) fn reovim_sub_set(sub: Replacement) {
 }
 /// # Safety
 /// Capacity and needed_len satisfy Native signed-size preconditions; allocation is writable.
-pub(crate) unsafe extern "C" fn reovim_sub_grow(
-    start: *mut *mut u8,
-    capacity: *mut i32,
-    mut needed: i32,
-) -> *mut u8 {
+pub(crate) fn reovim_sub_grow(start: *mut *mut u8, capacity: *mut i32, mut needed: i32) -> *mut u8 {
     // SAFETY: `start` and `capacity` are valid writable out-pointers for an `xcalloc`-managed buffer.
     unsafe {
         if (*start).is_null() {
@@ -328,11 +324,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_grow(
 }
 /// # Safety
 /// Flags and pattern selector are writable and command is terminated.
-pub(crate) unsafe extern "C" fn reovim_sub_flags(
-    cmd: *mut u8,
-    f: *mut Flags,
-    pattern: *mut i32,
-) -> *mut u8 {
+pub(crate) fn reovim_sub_flags(cmd: *mut u8, f: *mut Flags, pattern: *mut i32) -> *mut u8 {
     // SAFETY: `cmd` is NUL-terminated, `f` and `pattern` are valid writable pointers.
     unsafe {
         let len = string_len(cmd);
@@ -368,7 +360,7 @@ pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
 }
 /// # Safety
 /// Replacement is writable through NUL and the composed-character service preserves Native stepping.
-pub(crate) unsafe extern "C" fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) -> *mut u8 {
+pub(crate) fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) -> *mut u8 {
     // SAFETY: `p` is a writable NUL-terminated C string.
     unsafe {
         while *p != 0 {
@@ -386,7 +378,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) 
 }
 /// # Safety
 /// Pattern is writable and optional output/flags slots follow Native caller contracts.
-pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
+pub(crate) fn reovim_vimgrep_pattern(
     mut p: *mut u8,
     subject: *mut *mut u8,
     flags: *mut i32,
@@ -434,7 +426,7 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
 }
 /// # Safety
 /// Shell command is terminated and rem_backslash observes current Native option state.
-pub(crate) unsafe extern "C" fn reovim_filter_pipe(cmd: *const u8) -> *mut u8 {
+pub(crate) fn reovim_filter_pipe(cmd: *const u8) -> *mut u8 {
     // SAFETY: `cmd` is a valid NUL-terminated C string.
     unsafe {
         let bytes = slice::from_raw_parts(cmd, string_len(cmd));
@@ -446,7 +438,7 @@ pub(crate) unsafe extern "C" fn reovim_filter_pipe(cmd: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Shell redirection format satisfies the original printf contract; output has buflen capacity.
-pub(crate) unsafe extern "C" fn reovim_filter_append_redir(
+pub(crate) fn reovim_filter_append_redir(
     buf: *mut u8,
     len: usize,
     opt: *const u8,
@@ -477,7 +469,7 @@ pub(crate) fn reovim_filter_has_previous() -> i32 {
 }
 /// # Safety
 /// Shell globals and input strings remain readable across Native allocation callbacks.
-pub(crate) unsafe extern "C" fn reovim_filter_command(
+pub(crate) fn reovim_filter_command(
     cmd: *mut u8,
     input: *mut u8,
     output: *mut u8,

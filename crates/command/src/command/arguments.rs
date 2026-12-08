@@ -144,7 +144,7 @@ pub(crate) fn parse_bad_opt(bytes: &[u8]) -> Option<i32> {
 
 /// # Safety
 /// Input is readable through NUL; output points within the same allocation or is null.
-pub unsafe extern "C" fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
+pub unsafe fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees `p` is readable through NUL; `offset <= bytes.len()`.
     unsafe {
         let bytes = CStr::from_ptr(p.cast()).to_bytes();
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Input is readable through NUL.
-pub unsafe extern "C" fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
+pub unsafe fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
     // SAFETY: Caller guarantees `p` is readable through NUL; `offset <= bytes.len()`.
     unsafe {
         let bytes = CStr::from_ptr(p.cast()).to_bytes();
@@ -168,11 +168,7 @@ pub unsafe extern "C" fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// Pointer slot and both strings follow checkforcmd's Native contract.
-pub unsafe extern "C" fn reovim_cmd_checkforcmd(
-    pp: *mut *mut u8,
-    cmd: *const u8,
-    min: i32,
-) -> bool {
+pub unsafe fn reovim_cmd_checkforcmd(pp: *mut *mut u8, cmd: *const u8, min: i32) -> bool {
     // SAFETY: Caller guarantees `pp`, `*pp`, and `cmd` are valid NUL-terminated pointers; `offset <= input.len()`.
     unsafe {
         let input = CStr::from_ptr((*pp).cast()).to_bytes();
@@ -187,7 +183,7 @@ pub unsafe extern "C" fn reovim_cmd_checkforcmd(
 }
 /// # Safety
 /// Command and output index are valid; host provides Native command IDs.
-pub unsafe extern "C" fn reovim_cmd_one_letter(p: *const u8, index: *mut i32) -> i32 {
+pub(crate) fn reovim_cmd_one_letter(p: *const u8, index: *mut i32) -> i32 {
     // SAFETY: Caller guarantees `p` is NUL-terminated and `index` is writable; host IDs table has >= 2 entries.
     unsafe {
         let bytes = CStr::from_ptr(p.cast()).to_bytes();
@@ -262,7 +258,7 @@ fn skip_arg_unescape_with(buf: &mut [u8], char_len: impl Fn(&[u8]) -> usize) -> 
     dst
 }
 
-pub unsafe extern "C" fn reovim_cmd_skip_arg(p: *mut u8, remove: bool) -> *mut u8 {
+pub unsafe fn reovim_cmd_skip_arg(p: *mut u8, remove: bool) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated mutable C string `p`.
     unsafe {
         let total = CStr::from_ptr(p.cast()).to_bytes_with_nul().len();
@@ -278,7 +274,7 @@ pub unsafe extern "C" fn reovim_cmd_skip_arg(p: *mut u8, remove: bool) -> *mut u
 }
 /// # Safety
 /// Writable argument and pointer slot follow getargcmd's Native contract.
-pub unsafe extern "C" fn reovim_cmd_getargcmd(pp: *mut *mut u8) -> *mut u8 {
+pub unsafe fn reovim_cmd_getargcmd(pp: *mut *mut u8) -> *mut u8 {
     unsafe {
         let mut p = *pp;
         let mut command = ptr::null_mut();
@@ -302,7 +298,7 @@ pub unsafe extern "C" fn reovim_cmd_getargcmd(pp: *mut *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// Command fields and host offsets follow the Native Ex argument layout.
-pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void) {
+pub(crate) fn reovim_cmd_get_flags(e: *mut c_void) {
     unsafe {
         let e = e.cast::<Exarg>();
         while let Some(flag) = parse_cmd_flag(*(*e).arg) {
@@ -313,7 +309,7 @@ pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void) {
 }
 /// # Safety
 /// Native command IDs and writable argument slot are valid.
-pub unsafe extern "C" fn reovim_cmd_parse_bang(e: *const c_void, pp: *mut *mut u8) -> bool {
+pub(crate) fn reovim_cmd_parse_bang(e: *const c_void, pp: *mut *mut u8) -> bool {
     unsafe {
         let id = (*e.cast::<Exarg>()).cmdidx;
         if **pp == b'!' && !core::slice::from_raw_parts(self::ids().add(1), 3).contains(&id) {
@@ -353,7 +349,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(e: *mut c_void) {
 }
 /// # Safety
 /// Input is terminated and command fields use Native offsets.
-pub unsafe extern "C" fn reovim_cmd_get_bad_opt(p: *const u8, e: *mut c_void) -> i32 {
+pub(crate) fn reovim_cmd_get_bad_opt(p: *const u8, e: *mut c_void) -> i32 {
     // SAFETY: Caller guarantees `p` is NUL-terminated and `e` is a valid `exarg_T` pointer.
     unsafe {
         let bytes = CStr::from_ptr(p.cast()).to_bytes();
@@ -394,7 +390,7 @@ pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index
 }
 /// # Safety
 /// Command is mutable through NUL and option callbacks follow getargopt's Native contract.
-pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
+pub unsafe fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
     // SAFETY: `e` is a live `exarg_T` pointer with a mutable NUL-terminated command string.
     unsafe {
         let eap = e.cast::<Exarg>();
