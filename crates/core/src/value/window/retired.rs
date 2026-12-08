@@ -200,15 +200,13 @@ pub unsafe extern "C" fn reovim_window_delete_tab_handle(p: *mut c_void) {
         map_del_int_ptr_t(tabpage_handles.get().cast(), handle, ptr::null_mut());
     }
 }
-/// # Safety
-/// Option callback ABI symbol exported for the options table.
 pub unsafe extern "C" fn did_set_winminheight(args: *mut OptionSet) -> *const u8 {
-    super::frame::reovim_did_set_winminheight(args.cast())
+    // SAFETY: Caller passes a valid `optset_T*` on the main thread.
+    unsafe { super::frame::reovim_did_set_winminheight(args.cast()) }
 }
-/// # Safety
-/// Option callback ABI symbol exported for the options table.
 pub unsafe extern "C" fn did_set_winminwidth(args: *mut OptionSet) -> *const u8 {
-    super::frame::reovim_did_set_winminwidth(args.cast())
+    // SAFETY: Caller passes a valid `optset_T*` on the main thread.
+    unsafe { super::frame::reovim_did_set_winminwidth(args.cast()) }
 }
 
 pub use super::control::{

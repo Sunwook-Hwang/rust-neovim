@@ -209,7 +209,7 @@ fn langmap_key_in_ascii_table(key: i32) -> Option<usize> {
 // The 74 static callbacks of eval/window.c, in source order.
 
 pub use crate::autocmd::retired::is_aucmd_win as reovim_window_aucmd;
-pub extern "C" fn reovim_window_block(block: bool) {
+pub unsafe extern "C" fn reovim_window_block(block: bool) {
     // SAFETY: Toggles autocmd blocking on the main thread.
     unsafe {
         if block {

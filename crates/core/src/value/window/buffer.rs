@@ -125,7 +125,7 @@ unsafe fn curbuf_reusable() -> bool {
         }
         (
             empty,
-            super::host::buffer_type_live(buf, false),
+            super::host::buffer_type(ptr, false),
             crate::value::window::eval_retired::reovim_window_buffer_changed(ptr),
         )
     };
@@ -544,23 +544,16 @@ unsafe fn bt_dontwrite(buffer: *mut c_void) -> bool {
     unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }.is_some_and(bt_dontwrite_live)
 }
 export!(reovim_bt_dontwrite,bt_dontwrite,(buffer:*mut c_void)->bool);
-fn bt_dontwrite_msg_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    if bt_dontwrite_live(live_buf) {
+unsafe fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller guarantees `buffer` is null or a live `buf_T` on the main thread.
+    if unsafe { bt_dontwrite(buffer) } {
         super::host::buffer_write_error();
         true
     } else {
         false
     }
 }
-
-/// # Safety
-/// `buffer` must be null or a live `buf_T*` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_bt_dontwrite_msg(buffer: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `buffer` is null or a live `buf_T*` on the main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }
-        .is_some_and(bt_dontwrite_msg_live)
-}
+export!(reovim_bt_dontwrite_msg,bt_dontwrite_msg,(buffer:*mut c_void)->bool);
 unsafe fn buf_spname(buffer: *mut c_void) -> *mut u8 {
     use reovim_base::typed_refs::{LiveBuffer, buf};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -925,7 +918,7 @@ unsafe fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
     }
 }
 export!(reovim_buf_ensure_loaded,buf_ensure_loaded,(buffer:*mut c_void)->bool);
-fn do_autochdir() {
+unsafe fn do_autochdir() {
     use reovim_base::typed_refs::buf;
     // SAFETY: Main-thread autochdir check against `curbuf->b_ffname`.
     unsafe {
@@ -941,10 +934,7 @@ fn do_autochdir() {
         }
     }
 }
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_do_autochdir() {
-    do_autochdir();
-}
+export!(reovim_do_autochdir,do_autochdir,()->());
 unsafe fn buf_name_changed(buffer: *mut c_void) {
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
@@ -2401,11 +2391,10 @@ unsafe fn enter_buffer(buffer: *mut c_void) {
         }
         eval_retired::reovim_buffer_check_arg_index(*super::host::current_win());
         maketitle();
-        if let Some(cur_win) = super::host::curwin_live()
-            && cur_win.read(win::TOPLINE) == 1
-            && cur_win.read(win::TOPLINE_WAS_SET) == 0
+        if super::host::curwin_live()
+            .is_some_and(|w| w.read(win::TOPLINE) == 1 && w.read(win::TOPLINE_WAS_SET) == 0)
         {
-            super::host::scroll_halfway(cur_win);
+            super::host::scroll_halfway(*super::host::current_win());
         }
         do_autochdir();
         if super::host::curbuf_live()
@@ -2435,7 +2424,7 @@ unsafe fn enter_buffer(buffer: *mut c_void) {
                 crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
             }
         }
-        super::host::redraw_live(super::host::curwin_live());
+        super::host::redraw(*super::host::current_win());
     }
 }
 export!(reovim_enter_buffer,enter_buffer,(buffer:*mut c_void)->());
@@ -4480,7 +4469,7 @@ unsafe fn do_buffer_ext(action: i32,
                         if let Some(cand) = LiveBuffer::from_raw(buffer) {
                             if buffer == *super::host::current_buf()
                                 || cand.read(buf::LISTED) == 0
-                                || super::host::buffer_type_live(cand, false)
+                                || super::host::buffer_type(buffer, false)
                                 || cand.read(buf::SPLIT_LOCK) != 0
                             {
                                 buffer = ptr::null_mut();
@@ -4528,7 +4517,7 @@ unsafe fn do_buffer_ext(action: i32,
                     };
                     if live_cand.read(buf::HELP) == cur_help
                         && live_cand.read(buf::LISTED) != 0
-                        && !super::host::buffer_type_live(live_cand, false)
+                        && !super::host::buffer_type(live_cand.as_ptr(), false)
                         && live_cand.read(buf::SPLIT_LOCK) == 0
                     {
                         if !live_cand.read(buf::MEMFILE).is_null() {
@@ -4554,7 +4543,7 @@ unsafe fn do_buffer_ext(action: i32,
                 while let Some(cand) = candidate {
                     if cand.read(buf::LISTED) != 0
                         && cand.as_ptr() != *super::host::current_buf()
-                        && !super::host::buffer_type_live(cand, false)
+                        && !super::host::buffer_type(cand.as_ptr(), false)
                         && cand.read(buf::SPLIT_LOCK) == 0
                     {
                         buffer = cand.as_ptr();
@@ -4570,11 +4559,11 @@ unsafe fn do_buffer_ext(action: i32,
                         .or_else(|| b.read_linked::<reovim_base::typed_refs::BufferTag>(buf::PREV))
                 });
                 buffer = next_or_prev.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-                if next_or_prev.is_some_and(|b| {
-                    super::host::buffer_type_live(b, false)
-                        || (b.as_ptr() != *super::host::current_buf()
-                            && b.read(buf::SPLIT_LOCK) != 0)
-                }) {
+                if super::host::buffer_type(buffer, false)
+                    || next_or_prev.is_some_and(|b| {
+                        b.as_ptr() != *super::host::current_buf() && b.read(buf::SPLIT_LOCK) != 0
+                    })
+                {
                     buffer = ptr::null_mut();
                 }
             }

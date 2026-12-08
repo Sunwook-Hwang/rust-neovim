@@ -580,17 +580,17 @@ export!(
 pub use entry_win_float_find_altwin as reovim_win_float_find_altwin;
 
 fn handle_error_and_cleanup(window: Option<WindowRef>, error: &mut ApiError) -> *mut c_void {
-    if error.kind != super::ERROR_NONE {
-        super::host::show_api_error_ref(error);
-    }
     // SAFETY: Main-thread cleanup for a failed floating preview window creation.
     unsafe {
+        if error.kind != super::ERROR_NONE {
+            super::host::show_api_error((error as *mut ApiError).cast());
+        }
         if let Some(wref) = window {
             win_remove(wref.as_ptr(), ptr::null_mut());
             win_free(wref.as_ptr(), ptr::null_mut());
         }
+        crate::value::window::eval_retired::reovim_window_block(false);
     }
-    crate::value::window::eval_retired::reovim_window_block(false);
     ptr::null_mut()
 }
 
