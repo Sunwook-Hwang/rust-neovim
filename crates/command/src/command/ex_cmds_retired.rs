@@ -348,11 +348,8 @@ pub(super) static reovim_printing_ids: [i32; 16] =
 
 pub(super) static reovim_write_ids: [i32; 14] = [2, 387, 5, 4, 8, 256, 70, 1, 2, 0, -1, 6, 1, 8];
 
-static reovim_write_controller_offsets: [usize; 10] =
-    [10616, 160, 176, 140, 16, 168, 10172, 10416, 12480, 10176];
 static reovim_write_controller_ids: [i32; 13] = [128, 2, 8, 16, 79, 64, 387, 65, 5, 4, 0, 538, 533];
 
-static reovim_shell_controller_offsets: [usize; 2] = [7704, 7728];
 static reovim_shell_controller_ids: [i32; 13] =
     [100, 101, 2048, 4, 16, 32, 10, 1, 2, 512, 82, 0, 5];
 
@@ -604,9 +601,6 @@ pub(crate) mod write_native {
 pub(crate) mod write_controller_native {
     use super::*;
 
-    pub(crate) fn offsets() -> *const usize {
-        (&raw const reovim_write_controller_offsets).cast()
-    }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_write_controller_ids).cast()
     }
@@ -647,9 +641,6 @@ pub(crate) mod shell_native {
         crate::startup::globals_retired::cmdmod
             .get()
             .cast::<NativeModifiers>()
-    }
-    pub(crate) fn offsets() -> *const usize {
-        (&raw const reovim_shell_controller_offsets).cast()
     }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_shell_controller_ids).cast()

@@ -253,10 +253,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         let mut otmp = ptr::null_mut();
         let original = *super::ranges::buffer();
         let mut shell_flags = 0;
-        let original_start =
-            *super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 0);
-        let original_end =
-            *super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 1);
+        let cur_buf =
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer());
+        let original_start = cur_buf.read(reovim_state::typed_refs::buf::OP_START);
+        let original_end = cur_buf.read(reovim_state::typed_refs::buf::OP_END);
         let temp = *native::temp_files();
         if *cmd == 0 {
             return;
@@ -280,16 +280,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 (*cursor()).line = last;
             } else if input && !output && temp == 0 {
                 shell_flags |= id(5);
-                (*super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 0))
-                    .line = first;
-                (*super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 1))
-                    .line = last;
+                let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *super::ranges::buffer(),
+                );
+                (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
+                (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
             } else if input && output && temp == 0 {
                 shell_flags |= id(4) | id(5);
-                (*super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 0))
-                    .line = first;
-                (*super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 1))
-                    .line = last;
+                let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *super::ranges::buffer(),
+                );
+                (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
+                (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
                 (*cursor()).line = last;
             } else {
                 if input {
@@ -383,10 +385,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 }
                 read_count = lines() - read_count;
                 if shell_flags & id(4) != 0 {
-                    (*super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 0))
-                        .line = last + 1;
-                    (*super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 1))
-                        .line = (*cursor()).line;
+                    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *super::ranges::buffer(),
+                    );
+                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = last + 1;
+                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = (*cursor()).line;
                     crate::storage::change::reovim_change_line_marks(last, read_count, false);
                 }
                 if input {
@@ -416,54 +419,25 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     }
                     (*cursor()).line = first;
                     crate::storage::change::reovim_change_delete_lines(count, true);
-                    (*super::slot_at::<Position>(
+                    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *super::ranges::buffer(),
-                        native::offsets(),
-                        0,
-                    ))
-                    .line -= count;
-                    (*super::slot_at::<Position>(
-                        *super::ranges::buffer(),
-                        native::offsets(),
-                        1,
-                    ))
-                    .line -= count;
+                    );
+                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line -= count;
+                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line -= count;
                     super::ex_cmds_retired::write_lnum_adjust(-count);
                     super::ex_cmds_retired::foldUpdate(
                         *super::ranges::window(),
-                        (*super::slot_at::<Position>(
-                            *super::ranges::buffer(),
-                            native::offsets(),
-                            0,
-                        ))
-                        .line,
-                        (*super::slot_at::<Position>(
-                            *super::ranges::buffer(),
-                            native::offsets(),
-                            1,
-                        ))
-                        .line,
+                        cur_buf.read(reovim_state::typed_refs::buf::OP_START).line,
+                        cur_buf.read(reovim_state::typed_refs::buf::OP_END).line,
                     );
                 } else {
-                    count = (*super::slot_at::<Position>(
+                    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *super::ranges::buffer(),
-                        native::offsets(),
-                        1,
-                    ))
-                    .line
-                        - (*super::slot_at::<Position>(
-                            *super::ranges::buffer(),
-                            native::offsets(),
-                            0,
-                        ))
-                        .line
-                        + 1;
-                    (*cursor()).line = (*super::slot_at::<Position>(
-                        *super::ranges::buffer(),
-                        native::offsets(),
-                        1,
-                    ))
-                    .line;
+                    );
+                    let end_line = cur_buf.read(reovim_state::typed_refs::buf::OP_END).line;
+                    let start_line = cur_buf.read(reovim_state::typed_refs::buf::OP_START).line;
+                    count = end_line - start_line + 1;
+                    (*cursor()).line = end_line;
                 }
                 crate::command::ex_docmd_retired::beginline(id(12));
                 *super::buffer_commands::no_wait() -= 1;
@@ -503,10 +477,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             *super::buffer_commands::no_wait() -= 1;
             shell_error(3, ptr::null());
         } else if *modifier & id(2) != 0 {
-            *super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 0) =
-                original_start;
-            *super::slot_at::<Position>(*super::ranges::buffer(), native::offsets(), 1) =
-                original_end;
+            let cur_buf =
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer());
+            cur_buf.write(reovim_state::typed_refs::buf::OP_START, original_start);
+            cur_buf.write(reovim_state::typed_refs::buf::OP_END, original_end);
         }
         if !itmp.is_null() {
             super::ex_cmds_retired::os_remove(itmp);

@@ -103,36 +103,25 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_readonly(
     buffer: *mut c_void,
 ) -> i32 {
     unsafe {
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
+        let readonly = buf_ref.read(reovim_state::typed_refs::buf::READONLY) != 0;
+        let full_name = buf_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
+        let fname = buf_ref.read(reovim_state::typed_refs::buf::FNAME);
         if *force == 0
-            && (*super::slot_at::<i32>(buffer, native::offsets(), 0) != 0
-                || (crate::filesystem::os_path_exists(*super::slot_at(
-                    buffer,
-                    native::offsets(),
-                    1,
-                )) && crate::filesystem::reovim_os_file_is_writable(*super::slot_at(
-                    buffer,
-                    native::offsets(),
-                    1,
-                )) == 0))
+            && (readonly
+                || (crate::filesystem::os_path_exists(full_name)
+                    && crate::filesystem::reovim_os_file_is_writable(full_name) == 0))
         {
-            if confirmed() && !(*super::slot_at::<*mut u8>(buffer, native::offsets(), 2)).is_null()
-            {
-                if prompt(
-                    if *super::slot_at::<i32>(buffer, native::offsets(), 0) != 0 {
-                        2
-                    } else {
-                        3
-                    },
-                    *super::slot_at(buffer, native::offsets(), 2),
-                ) {
+            if confirmed() && !fname.is_null() {
+                if prompt(if readonly { 2 } else { 3 }, fname) {
                     *force = 1;
                     return 0;
                 }
                 return 1;
-            } else if *super::slot_at::<i32>(buffer, native::offsets(), 0) != 0 {
+            } else if readonly {
                 write_ctrl_error(0, ptr::null(), 0);
             } else {
-                write_ctrl_error(1, *super::slot_at(buffer, native::offsets(), 2), 0);
+                write_ctrl_error(1, fname, 0);
             }
             return 1;
         }
@@ -149,7 +138,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
     other: bool,
 ) -> i32 {
     unsafe {
-        let flags = *super::slot_at::<i32>(buffer, native::offsets(), 3);
+        let flags = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .read(reovim_state::typed_refs::buf::FLAGS);
         if (other
             || (!crate::value::window::bt_nofilename(buffer)
                 && (flags & id(2) != 0
@@ -253,7 +243,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     super::ex_cmds_retired::buflist_findname(full)
                 };
                 if !alternate.is_null()
-                    && !(*super::slot_at::<*mut c_void>(alternate, native::offsets(), 4)).is_null()
+                    && !reovim_state::typed_refs::BufferRef::from_raw_unchecked(alternate)
+                        .read(reovim_state::typed_refs::buf::MEMFILE)
+                        .is_null()
                 {
                     write_ctrl_error(6, ptr::null(), 0);
                     break 'write;
@@ -263,18 +255,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 && (super::ex_cmds_retired::bt_dontwrite_msg(*super::ranges::buffer())
                     || reovim_cmd_check_filename() == 0
                     || (cfg!(unix)
-                        && reovim_write_writable(*super::slot_at(
-                            *super::ranges::buffer(),
-                            native::offsets(),
-                            1,
-                        )) == 0)
+                        && reovim_write_writable(
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *super::ranges::buffer(),
+                            )
+                            .read(reovim_state::typed_refs::buf::FULL_NAME)
+                            .cast_const(),
+                        ) == 0)
                     || reovim_check_readonly(&raw mut (*e).forceit, *super::ranges::buffer()) != 0)
             {
                 break 'write;
             }
             if !other {
-                full = *super::slot_at(*super::ranges::buffer(), native::offsets(), 1);
-                name = *super::slot_at(*super::ranges::buffer(), native::offsets(), 2);
+                let cur_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *super::ranges::buffer(),
+                );
+                full = cur_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
+                name = cur_ref.read(reovim_state::typed_refs::buf::FNAME);
                 if ((*e).line1 != 1 || (*e).line2 != lines())
                     && (*e).forceit == 0
                     && (*e).append == 0
@@ -311,15 +308,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     if *super::ranges::buffer() != original || crate::ex_eval::aborting() {
                         break 'write;
                     }
-                    for i in [2, 1, 5] {
-                        name = *super::slot_at(alternate, native::offsets(), i);
-                        *super::slot_at::<*mut u8>(alternate, native::offsets(), i) =
-                            *super::slot_at(*super::ranges::buffer(), native::offsets(), i);
-                        *super::slot_at::<*mut u8>(
-                            *super::ranges::buffer(),
-                            native::offsets(),
-                            i,
-                        ) = name;
+                    let alt_ref =
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(alternate);
+                    let cur_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *super::ranges::buffer(),
+                    );
+                    for field in [
+                        reovim_state::typed_refs::buf::FNAME,
+                        reovim_state::typed_refs::buf::FULL_NAME,
+                        reovim_state::typed_refs::buf::SFNAME,
+                    ] {
+                        name = alt_ref.read(field);
+                        alt_ref.write(field, cur_ref.read(field));
+                        cur_ref.write(field, name);
                     }
                     super::ex_cmds_retired::buf_name_changed(*super::ranges::buffer());
                     crate::autocmd::apply_autocmds(
@@ -336,8 +337,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                         false,
                         alternate,
                     );
-                    if *super::slot_at::<i32>(alternate, native::offsets(), 6) == 0 {
-                        *super::slot_at::<i32>(alternate, native::offsets(), 6) = 1;
+                    let alt_ref =
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(alternate);
+                    if alt_ref.read(reovim_state::typed_refs::buf::LISTED) == 0 {
+                        alt_ref.write(reovim_state::typed_refs::buf::LISTED, 1);
                         crate::autocmd::apply_autocmds(
                             id(10),
                             ptr::null(),
@@ -349,9 +352,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     if *super::ranges::buffer() != original || crate::ex_eval::aborting() {
                         break 'write;
                     }
-                    if **super::slot_at::<*mut u8>(*super::ranges::buffer(), native::offsets(), 7)
-                        == 0
-                    {
+                    let cur_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *super::ranges::buffer(),
+                    );
+                    if *cur_ref.read(reovim_state::typed_refs::buf::FILETYPE) == 0 {
                         if super::ex_cmds_retired::augroup_exists(c"filetypedetect".as_ptr().cast())
                         {
                             super::ex_cmds_retired::do_doautocmd(
@@ -362,14 +366,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                         }
                         crate::value::window::frame::direct::do_modelines(0);
                     }
-                    name = *super::slot_at(*super::ranges::buffer(), native::offsets(), 5);
+                    name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *super::ranges::buffer(),
+                    )
+                    .read(reovim_state::typed_refs::buf::SFNAME);
                 }
                 if reovim_write_mkdir(e, name) == 0 {
                     break 'write;
                 }
-                let missing =
-                    (*super::slot_at::<*mut u8>(*super::ranges::buffer(), native::offsets(), 1))
-                        .is_null();
+                let missing = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *super::ranges::buffer(),
+                )
+                .read(reovim_state::typed_refs::buf::FULL_NAME)
+                .is_null();
                 result = super::ex_cmds_retired::buf_write(
                     *super::ranges::buffer(),
                     full,
@@ -383,7 +392,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                     false,
                 );
                 if (*e).cmdidx == id(6) && result == 1 {
-                    *super::slot_at::<i32>(*super::ranges::buffer(), native::offsets(), 0) = 0;
+                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *super::ranges::buffer(),
+                    )
+                    .write(reovim_state::typed_refs::buf::READONLY, 0);
                     reovim_base::editor_globals::set_redraw_tabline(true);
                 }
                 if (*e).cmdidx == id(6) || missing {
@@ -411,55 +423,47 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
         }
         let mut buffer = *super::ranges::first_buffer();
         while !buffer.is_null() {
+            let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
             if *super::buffer_commands::exiting()
                 && (*e).forceit == 0
-                && !(*super::slot_at::<*mut c_void>(buffer, native::offsets(), 8)).is_null()
-                && crate::value::window::host::job_running(*super::slot_at::<i64>(
-                    buffer,
-                    native::offsets(),
-                    9,
-                ) as u64)
+                && !buf_ref
+                    .read(reovim_state::typed_refs::buf::TERMINAL)
+                    .is_null()
+                && crate::value::window::host::job_running(
+                    buf_ref.read(reovim_state::typed_refs::buf::CHANNEL) as u64,
+                )
             {
                 super::ex_cmds_retired::no_write_message_buf(buffer);
                 errors += 1;
-                buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                    .read(reovim_state::typed_refs::buf::NEXT);
+                buffer = buf_ref.read(reovim_state::typed_refs::buf::NEXT);
                 continue;
             } else if !super::ex_cmds_retired::bufIsChanged(buffer)
                 || super::ex_cmds_retired::bt_dontwrite(buffer)
             {
-                buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                    .read(reovim_state::typed_refs::buf::NEXT);
+                buffer = buf_ref.read(reovim_state::typed_refs::buf::NEXT);
                 continue;
             }
             if reovim_write_disabled() {
                 errors += 1;
                 break;
             }
-            if (*super::slot_at::<*mut u8>(buffer, native::offsets(), 1)).is_null() {
+            let full_name = buf_ref.read(reovim_state::typed_refs::buf::FULL_NAME);
+            let fname = buf_ref.read(reovim_state::typed_refs::buf::FNAME);
+            if full_name.is_null() {
                 write_ctrl_error(
                     8,
                     ptr::null(),
-                    i64::from(
-                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                            .read(reovim_state::typed_refs::buf::NUMBER),
-                    ),
+                    i64::from(buf_ref.read(reovim_state::typed_refs::buf::NUMBER)),
                 );
                 errors += 1;
             } else if reovim_check_readonly(&raw mut (*e).forceit, buffer) != 0
-                || reovim_check_overwrite(
-                    e,
-                    buffer,
-                    *super::slot_at(buffer, native::offsets(), 2),
-                    *super::slot_at(buffer, native::offsets(), 1),
-                    false,
-                ) == 0
+                || reovim_check_overwrite(e, buffer, fname, full_name, false) == 0
             {
                 errors += 1;
             } else {
                 let mut reference = BufferReference::default();
                 super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
-                if reovim_write_mkdir(e, *super::slot_at(buffer, native::offsets(), 2)) == 0
+                if reovim_write_mkdir(e, fname) == 0
                     || reovim_cmd_write_all(buffer, (*e).forceit != 0) == 0
                 {
                     errors += 1;

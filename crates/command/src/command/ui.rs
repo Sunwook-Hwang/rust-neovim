@@ -97,18 +97,13 @@ pub(crate) extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
             super::ex_docmd_retired::reovim_ui_command_error(1, ptr::null());
             return;
         }
+        let channel_id = *channel.cast::<u64>();
         let mut error = empty_error();
-        native::detach(
-            *super::slot_at::<u64>(channel, native::offsets(), 0),
-            true,
-            &mut error,
-        );
+        native::detach(channel_id, true, &mut error);
         api_clear_error((&mut error as *mut ApiError).cast());
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
-            *super::slot_at::<u64>(channel, native::offsets(), 0),
-            &mut error,
-            true,
+            channel_id, &mut error, true,
         );
         if error.kind != -1 {
             super::ex_docmd_retired::reovim_ui_command_error(0, error.message);
@@ -116,11 +111,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
             return;
         }
         let mut message = ptr::null();
-        let closed = super::ex_docmd_retired::reovim_channel_close_native(
-            *super::slot_at::<u64>(channel, native::offsets(), 0),
-            id(0),
-            &mut message,
-        );
+        let closed =
+            super::ex_docmd_retired::reovim_channel_close_native(channel_id, id(0), &mut message);
         if !closed && !message.is_null() {
             super::ex_docmd_retired::reovim_ui_command_error(0, message);
             return;
@@ -128,11 +120,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
         if cfg!(windows) {
             super::ex_docmd_retired::reovim_ui_command_console();
         }
-        super::ex_docmd_retired::reovim_ui_command_log(*super::slot_at::<u64>(
-            channel,
-            native::offsets(),
-            0,
-        ));
+        super::ex_docmd_retired::reovim_ui_command_log(channel_id);
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
@@ -230,7 +218,8 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
         super::ex_docmd_retired::msg_start();
         reovim_base::editor_globals::set_msg_scroll(1);
         let last = if crate::command::ex_docmd_retired::valid_tabpage(*native::last_tab()) {
-            *super::slot_at::<*mut c_void>(*native::last_tab(), native::offsets(), 1)
+            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(*native::last_tab())
+                .read(reovim_state::typed_refs::tab::CURRENT)
         } else {
             ptr::null_mut()
         };
@@ -257,17 +246,18 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
             let mut w = if tab == *super::ranges::tab() {
                 *super::ranges::first_window()
             } else {
-                *super::slot_at::<*mut c_void>(tab, native::offsets(), 2)
+                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .read(reovim_state::typed_refs::tab::FIRST)
             };
             while !w.is_null() {
                 if *native::interrupted() {
                     break;
                 }
-                if !*super::slot_at::<bool>(w, native::offsets(), 3)
-                    || *super::slot_at::<bool>(w, native::offsets(), 4)
+                let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+                if !win_ref.read(reovim_state::typed_refs::win::FOCUSABLE)
+                    || win_ref.read(reovim_state::typed_refs::win::HIDE)
                 {
-                    w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .read(reovim_state::typed_refs::win::NEXT);
+                    w = win_ref.read(reovim_state::typed_refs::win::NEXT);
                     continue;
                 }
                 msg_putchar(10);
@@ -276,7 +266,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     w == last,
                 )));
                 msg_putchar(32);
-                let b = *super::slot_at::<*mut c_void>(w, native::offsets(), 5);
+                let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
                 msg_putchar(i32::from(tab_buffer_marker(
                     super::ex_cmds_retired::bufIsChanged(b),
                 )));
@@ -292,7 +282,9 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 } else {
                     native::home_replace(
                         b,
-                        *super::slot_at::<*mut u8>(b, native::offsets(), 6),
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                            .read(reovim_state::typed_refs::buf::FNAME)
+                            .cast_const(),
                         crate::command::ex_docmd_retired::filename_native::io(),
                         crate::command::ex_docmd_retired::filename_native::IO_SIZE,
                         true,

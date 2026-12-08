@@ -118,9 +118,6 @@ pub(crate) fn match_modifier_name(input: &[u8], mod_name: &[u8], minimum: i32) -
     }
 }
 
-fn command(e: *mut c_void) -> *mut u8 {
-    super::read_at(e, super::arguments::offsets(), 12)
-}
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
@@ -128,8 +125,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
     full: *mut i32,
 ) -> *mut u8 {
     unsafe {
-        let mut p = command(e);
-        if reovim_cmd_one_letter(p, super::slot_at(e, super::arguments::offsets(), 1)) != 0 {
+        let eap = e.cast::<super::ranges::Exarg>();
+        let mut p = (*eap).cmd;
+        if reovim_cmd_one_letter(p, &raw mut (*eap).cmdidx) != 0 {
             p = p.add(1);
             if !full.is_null() {
                 *full = 1;
@@ -138,11 +136,11 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             let cmd_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
             let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
             p = p.add(scanned_len);
-            *super::slot_at::<i32>(e, super::arguments::offsets(), 4) |= extra_flags;
+            (*eap).flags |= extra_flags;
             let length = lookup_len as i32;
-            let first = *command(e);
+            let first = *(*eap).cmd;
             let index = if first.is_ascii_lowercase() {
-                let second = if length == 1 { 0 } else { *command(e).add(1) };
+                let second = if length == 1 { 0 } else { *(*eap).cmd.add(1) };
                 if self::generated_count() != self::count() {
                     super::ex_docmd_retired::reovim_ex_lookup_fatal();
                 }
@@ -159,15 +157,13 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             } else {
                 *self::ids().add(1)
             };
-            *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = index;
+            (*eap).cmdidx = index;
             assert!(index >= 0);
             if length == 3 && cmd_bytes.starts_with(b"def") {
-                *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = self::count();
+                (*eap).cmdidx = self::count();
             }
-            while *super::slot_at::<i32>(e, super::arguments::offsets(), 1) < self::count() {
-                let entry =
-                    self::commands()
-                        .add(*super::slot_at::<i32>(e, super::arguments::offsets(), 1) as usize);
+            while (*eap).cmdidx < self::count() {
+                let entry = self::commands().add((*eap).cmdidx as usize);
                 let entry_name = core::ffi::CStr::from_ptr((*entry).name.cast()).to_bytes();
                 if matches_c_prefix(entry_name, cmd_bytes, length as usize) {
                     if !full.is_null() && *(*entry).name.add(length as usize) == 0 {
@@ -175,18 +171,16 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                     }
                     break;
                 }
-                *super::slot_at::<i32>(e, super::arguments::offsets(), 1) += 1;
+                (*eap).cmdidx += 1;
             }
-            if *super::slot_at::<i32>(e, super::arguments::offsets(), 1) == self::count()
-                && (*command(e)).is_ascii_uppercase()
-            {
+            if (*eap).cmdidx == self::count() && (*(*eap).cmd).is_ascii_uppercase() {
                 while (*p).is_ascii_alphanumeric() {
                     p = p.add(1);
                 }
                 p = reovim_find_ucmd(e, p, full, ptr::null_mut(), ptr::null_mut());
             }
-            if p == command(e) {
-                *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = self::count();
+            if p == (*eap).cmd {
+                (*eap).cmdidx = self::count();
             }
         }
         p
@@ -195,6 +189,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
 pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_void) -> i32 {
     // SAFETY: `name` is NUL-terminated and `e` is live `exarg_T` storage on the editor thread.
     unsafe {
+        let eap = e.cast::<super::ranges::Exarg>();
         let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         for i in 0..self::modifier_count() {
             let m = &*self::modifiers().add(i);
@@ -203,28 +198,26 @@ pub(crate) extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_voi
                 return status;
             }
         }
-        *super::slot_at::<*const u8>(e, super::arguments::offsets(), 12) =
-            if matches!(*name, b'2' | b'3') {
-                name.add(1)
-            } else {
-                name
-            };
-        *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = 0;
-        *super::slot_at::<i32>(e, super::arguments::offsets(), 4) = 0;
+        (*eap).cmd = if matches!(*name, b'2' | b'3') {
+            name.add(1)
+        } else {
+            name
+        }
+        .cast_mut();
+        (*eap).cmdidx = 0;
+        (*eap).flags = 0;
         let mut full = 0;
         let p = reovim_cmd_find_ex_command(e, &mut full);
         if p.is_null() {
             return 3;
         }
-        if (*name).is_ascii_digit()
-            && *super::slot_at::<i32>(e, super::arguments::offsets(), 1) != *self::ids().add(2)
-        {
+        if (*name).is_ascii_digit() && (*eap).cmdidx != *self::ids().add(2) {
             return 0;
         }
         if *reovim_text_skipwhite(p) != 0 {
             return 0;
         }
-        if *super::slot_at::<i32>(e, super::arguments::offsets(), 1) == self::count() {
+        if (*eap).cmdidx == self::count() {
             0
         } else if full != 0 {
             2
@@ -292,11 +285,11 @@ pub extern "C-unwind" fn reovim_cmd_is_ni(index: i32) -> bool {
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_after_range(e: *mut c_void) -> *mut u8 {
     unsafe {
-        let saved = command(e);
-        *super::slot_at::<*mut u8>(e, super::arguments::offsets(), 12) =
-            super::reovim_ex_range(saved, ptr::null_mut(), self::expand_nothing());
+        let eap = e.cast::<super::ranges::Exarg>();
+        let saved = (*eap).cmd;
+        (*eap).cmd = super::reovim_ex_range(saved, ptr::null_mut(), self::expand_nothing());
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
-        *super::slot_at::<*mut u8>(e, super::arguments::offsets(), 12) = saved;
+        (*eap).cmd = saved;
         p
     }
 }
@@ -307,6 +300,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
 ) {
     // SAFETY: `arguments`, `result`, and `e` are live editor-thread pointers.
     unsafe {
+        let eap = e.cast::<super::ranges::Exarg>();
         let mut name = crate::value::typval_retired::entry_tv_get_string(arguments.cast())
             .cast::<u8>()
             .cast_mut();
@@ -316,16 +310,15 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
             name = name.add(1);
         }
         name = super::reovim_ex_range(name, ptr::null_mut(), self::expand_nothing());
-        *super::slot_at::<*mut u8>(e, super::arguments::offsets(), 12) =
-            if matches!(*name, b'2' | b'3') {
-                name.add(1)
-            } else {
-                name
-            };
-        *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = 0;
-        *super::slot_at::<i32>(e, super::arguments::offsets(), 4) = 0;
+        (*eap).cmd = if matches!(*name, b'2' | b'3') {
+            name.add(1)
+        } else {
+            name
+        };
+        (*eap).cmdidx = 0;
+        (*eap).flags = 0;
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
-        let index = *super::slot_at::<i32>(e, super::arguments::offsets(), 1);
+        let index = (*eap).cmdidx;
         if p.is_null() || index == self::count() {
             return;
         }

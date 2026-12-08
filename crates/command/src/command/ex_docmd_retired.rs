@@ -1334,8 +1334,6 @@ pub(super) extern "C-unwind" fn reovim_commandline_debug(text: *const u8) {
 // Offset / ID / skip-flag tables for the 23 host structs
 // ---------------------------------------------------------------------------
 
-pub(super) static reovim_ex_argument_offsets: [usize; 13] =
-    [0, 64, 68, 72, 96, 128, 132, 136, 140, 144, 148, 152, 40];
 pub(super) static reovim_ex_argument_ids: [i32; 11] =
     [205, 382, 410, 415, 344, 197, 151, 135, 139, 138, 136];
 pub(super) static reovim_ex_lookup_ids: [i32; 3] = [556, 548, 278];
@@ -1374,7 +1372,6 @@ static reovim_normal_command_ids: [i32; 23] = [
     101, 3, 128, 128, 254, 88, -1, 0, 10, 1, 2, 54, 2048, 4096, 140, 141, 1, 159, 143, 145, 146,
     147, 5,
 ];
-static reovim_ui_command_offsets: [usize; 7] = [0, 24, 40, 10473, 10894, 8, 176];
 static reovim_ui_command_ids: [i32; 3] = [4, 1, 23];
 static reovim_dispatch_ids: [i32; 26] = [
     1, 2, 8, 4, 16, 318, 1281, 6, 8, 32768, 25, 42, 41, 65536, 488, 1048576, 344, 197, 524288,
@@ -1926,9 +1923,6 @@ pub mod normal_native {
 
 pub(crate) mod ui_native {
     use super::*;
-    pub(crate) fn offsets() -> *const usize {
-        reovim_ui_command_offsets.as_ptr()
-    }
     pub(crate) fn ids() -> *const i32 {
         reovim_ui_command_ids.as_ptr()
     }
