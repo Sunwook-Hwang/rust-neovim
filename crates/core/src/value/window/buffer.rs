@@ -463,10 +463,7 @@ unsafe fn buflist_setfpos(
                     info.field_ptr(wininfo::OPTIONS),
                 );
                 info.write(wininfo::MANUAL, live_win.read(win::FOLD_MANUAL));
-                super::host::clone_folds(
-                    live_win.field_ptr(win::FOLDS),
-                    info.field_ptr(wininfo::FOLDS),
-                );
+                super::host::clone_folds(live_win, win::FOLDS, &mut info, wininfo::FOLDS);
                 info.write(wininfo::OPTSET, true);
             }
         }
@@ -493,35 +490,25 @@ fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         let other = info.and_then(|wi| LiveWindow::from_raw(wi.read(wininfo::WINDOW)));
         let other_minimal =
             other.is_some_and(|w| w.read(win::CONFIG_STYLE) == super::MINIMAL_STYLE);
-        let source = if let Some(other_win) = other
+        if let Some(other_win) = other
             && other_win.as_ptr() != live_win.as_ptr()
             && other_win.read(win::BUFFER) == buffer
             && !other_minimal
         {
-            Some((
-                other_win.field_ptr(win::OPTIONS),
-                other_win.read(win::FOLD_MANUAL),
-                other_win.field_ptr(win::FOLDS),
-            ))
+            super::host::copy_options_raw(other_win.field_ptr(win::OPTIONS), options);
+            live_win.write(win::FOLD_MANUAL, other_win.read(win::FOLD_MANUAL));
+            live_win.write(win::FOLDINVALID, true);
+            super::host::clone_folds(other_win, win::FOLDS, &mut live_win, win::FOLDS);
         } else if let Some(wi) = info
             && wi.read(wininfo::OPTSET)
             && (other.is_none()
                 || other.is_some_and(|w| w.as_ptr() == live_win.as_ptr())
                 || !other_minimal)
         {
-            Some((
-                wi.field_ptr(wininfo::OPTIONS),
-                wi.read(wininfo::MANUAL),
-                wi.field_ptr(wininfo::FOLDS),
-            ))
-        } else {
-            None
-        };
-        if let Some((source, manual, folds)) = source {
-            super::host::copy_options_raw(source, options);
-            live_win.write(win::FOLD_MANUAL, manual);
+            super::host::copy_options_raw(wi.field_ptr(wininfo::OPTIONS), options);
+            live_win.write(win::FOLD_MANUAL, wi.read(wininfo::MANUAL));
             live_win.write(win::FOLDINVALID, true);
-            super::host::clone_folds(folds, live_win.field_ptr(win::FOLDS));
+            super::host::clone_folds(wi, wininfo::FOLDS, &mut live_win, win::FOLDS);
         } else {
             super::host::copy_options_raw(live_win.field_ptr(win::ALL_OPTIONS), options);
         }
@@ -2745,11 +2732,13 @@ fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, new_buffer);
         crate::value::window::eval_retired::reovim_window_block(true);
         let mut different = true;
+        let full_ptr = live_buf.read(buf::FULL_NAME);
+        let fname_ptr = live_buf.read(buf::FNAME);
         if eval_retired::reovim_buffer_open_memline(*super::host::current_buf()) == 1
             && super::host::read_comparison_file(
-                live_buf.read(buf::FULL_NAME),
-                live_buf.read(buf::FNAME),
-                args,
+                (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
+                (!fname_ptr.is_null()).then(|| CStr::from_ptr(fname_ptr.cast())),
+                LiveExarg::from_raw(args),
             ) == 1
             && super::host::curbuf_live()
                 .is_some_and(|cur| live_buf.line_count() == cur.line_count())
@@ -2908,8 +2897,7 @@ fn open_buffer(
     mut flags: i32,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveMemfileMut, buf, memfile, win};
-    let args = live_args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
-    // SAFETY: Opens `curbuf` on the editor main thread with valid `args`.
+    // SAFETY: Opens `curbuf` on the editor main thread with valid `live_args`.
     unsafe {
         let mut status = 1;
         let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
@@ -2988,9 +2976,9 @@ fn open_buffer(
             let cur_fname =
                 super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(buf::FNAME));
             status = super::host::read_open_file(
-                cur_full_name,
-                cur_fname,
-                args,
+                Some(CStr::from_ptr(cur_full_name.cast())),
+                (!cur_fname.is_null()).then(|| CStr::from_ptr(cur_fname.cast())),
+                live_args,
                 flags | super::BUFFER_READ_NEW | if fifo { super::BUFFER_READ_FIFO } else { 0 },
                 silent,
             );
@@ -3012,9 +3000,9 @@ fn open_buffer(
                 cur_buf.write(buf::BINARY, 1);
             }
             status = super::host::read_open_file(
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
+                None,
+                None,
+                None,
                 flags | (super::BUFFER_READ_NEW + super::BUFFER_READ_STDIN),
                 silent,
             );
@@ -3195,7 +3183,7 @@ pub(super) fn buflist_new(
             let mut new_buf = LiveBufferMut::from_raw(buffer).expect("allocated buffer");
             let variables = reovim_tv_dict_alloc();
             new_buf.write(buf::VARS, variables.cast());
-            super::host::init_vars(variables, new_buf.field_ptr(buf::SCOPE_VARIABLE));
+            super::host::init_vars(&mut *variables, &mut new_buf, buf::SCOPE_VARIABLE);
             super::host::init_changedtick(new_buf.as_ptr());
         }
         let mut live_buf = LiveBufferMut::from_raw(buffer).expect("live buffer");
@@ -4883,7 +4871,12 @@ unsafe fn ExpandBufnames(
                 reorder_buffer_completions(&names, move_first_to_end, out_files);
             }
         } else {
-            super::host::completion_fuzzy_strings(fuzzy_completions.cast(), files, count);
+            let fuzzy_slice = if count <= 0 || fuzzy_completions.is_null() {
+                &mut []
+            } else {
+                core::slice::from_raw_parts_mut(fuzzy_completions, count as usize)
+            };
+            super::host::completion_fuzzy_strings(fuzzy_slice, &mut *files);
         }
         *count_out = count;
         i32::from(count != 0)

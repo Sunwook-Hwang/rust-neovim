@@ -4672,7 +4672,7 @@ fn alloc_tabpage() -> *mut c_void {
         retired::reovim_window_register_tab(tp.as_ptr());
         let vars = reovim_tv_dict_alloc();
         tp.write(tab::VARS, vars.cast());
-        super::host::init_vars(vars, tp.field_ptr(tab::WINVAR));
+        super::host::init_vars(&mut *vars, &mut tp, tab::WINVAR);
         tp.write(tab::DIFF_INVALID, 1);
         tp.write(tab::CH_USED, *super::host::command_height());
         tp.as_ptr()
@@ -4701,7 +4701,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
         }
         let vars = reovim_tv_dict_alloc();
         w.write(win::VARS, vars.cast());
-        super::host::init_vars(vars, w.field_ptr(win::WINVAR));
+        super::host::init_vars(&mut *vars, &mut w, win::WINVAR);
         crate::value::window::eval_retired::reovim_window_block(true);
         if !hidden {
             let mut tab = ptr::null_mut();

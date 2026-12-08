@@ -985,9 +985,19 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_delete_tree as delete_folds;
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_init as init_folds;
     #[inline]
-    pub(crate) unsafe fn clone_folds(source: *mut c_void, target: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clone(source.cast(), target.cast()) }
+    pub(crate) fn clone_folds<SrcTag, DstTag>(
+        source: reovim_base::typed_refs::LiveRef<'_, SrcTag>,
+        src_field: reovim_base::typed_refs::FieldOffset<SrcTag, c_void>,
+        target: &mut reovim_base::typed_refs::LiveRefMut<'_, DstTag>,
+        dst_field: reovim_base::typed_refs::FieldOffset<DstTag, c_void>,
+    ) {
+        // SAFETY: `source` and `target` are live editor structs whose fold fields are valid `garray_T`.
+        unsafe {
+            crate::upcalls_l2::reovim_upcall_l2_fold_clone(
+                source.field_ptr(src_field).cast(),
+                target.field_ptr(dst_field).cast(),
+            )
+        }
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_update_all as update_all_folds;
 
@@ -1407,10 +1417,18 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn init_vars(d: *mut Dict, v: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn init_vars<Tag>(
+        d: &mut Dict,
+        owner: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
+        field: reovim_base::typed_refs::FieldOffset<Tag, c_void>,
+    ) {
+        // SAFETY: `d` is a live `Dict` and `owner`'s `field` is its scope `dictitem_T` slot.
         unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(d, v.cast(), 1);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(
+                d,
+                owner.field_ptr(field).cast(),
+                1,
+            );
         }
     }
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as script_aborting;
@@ -1578,20 +1596,23 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent as in_indent;
     #[inline]
-    pub(crate) unsafe fn read_comparison_file(
-        full: *mut u8,
-        shortname: *mut u8,
-        args: *mut c_void,
+    pub(crate) fn read_comparison_file(
+        full: Option<&CStr>,
+        shortname: Option<&CStr>,
+        args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     ) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+        let short_ptr = shortname.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+        let args_ptr = args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
+        // SAFETY: `full_ptr`/`short_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
         unsafe {
             crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full,
-                shortname,
+                full_ptr,
+                short_ptr,
                 0,
                 0,
                 MAXLNUM,
-                args.cast(),
+                args_ptr.cast(),
                 0x01 | 0x10,
                 false,
             )
@@ -1599,22 +1620,25 @@ pub mod host_fns {
     }
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as buffer_poll;
     #[inline]
-    pub(crate) unsafe fn read_open_file(
-        full: *mut u8,
-        name: *mut u8,
-        args: *mut c_void,
+    pub(crate) fn read_open_file(
+        full: Option<&CStr>,
+        name: Option<&CStr>,
+        args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
         flags: i32,
         silent: bool,
     ) -> i32 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+        let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+        let args_ptr = args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
+        // SAFETY: `full_ptr`/`name_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
         unsafe {
             crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full,
-                name,
+                full_ptr,
+                name_ptr,
                 0,
                 0,
                 MAXLNUM,
-                args.cast(),
+                args_ptr.cast(),
                 flags,
                 silent,
             )
@@ -1632,17 +1656,13 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as completion_fuzzy_match;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;
     #[inline]
-    pub(crate) unsafe fn completion_fuzzy_strings(
-        matches: *mut c_void,
-        strings: *mut *mut *mut u8,
-        count: i32,
-    ) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn completion_fuzzy_strings<T>(matches: &mut [T], strings: &mut *mut *mut u8) {
+        // SAFETY: `matches` is a valid mutable slice of `fuzmatch_str_T` and `strings` is a valid out-slot.
         unsafe {
             crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
-                matches.cast(),
+                matches.as_mut_ptr().cast(),
                 strings,
-                count,
+                matches.len() as i32,
                 false,
             );
         }
