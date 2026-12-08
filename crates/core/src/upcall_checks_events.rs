@@ -106,6 +106,10 @@ check_upcall_ev!(reovim_upcall_ev_ch_teardown, ());
 check_upcall_ev!(reovim_upcall_ev_ch_alloc, (i32) -> *mut c_void);
 check_upcall_ev!(reovim_upcall_ev_ch_free_all_mem, ());
 check_upcall_ev!(reovim_upcall_ev_ch_find_native, (u64) -> *mut c_void);
+check_upcall_ev!(
+    reovim_upcall_ev_ch_for_each_native,
+    (extern "C" fn(*mut c_void, *mut c_void), *mut c_void)
+);
 check_upcall_ev!(reovim_upcall_ev_ch_incref_native, (*mut c_void));
 check_upcall_ev!(reovim_upcall_ev_ch_decref_native, (*mut c_void));
 check_upcall_ev!(reovim_upcall_ev_ch_close_native, (u64, i32, *mut *const u8) -> bool);

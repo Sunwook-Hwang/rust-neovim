@@ -487,12 +487,11 @@ pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -
         abort = abort || reovim_gc_globals(host, id) != 0;
         abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);
         abort = abort || userfunc::reovim_user_set_ref_in_functions(id);
-        let channels = hosts::channels.get().cast::<crate::maps::Map>();
-        let chan_count = (*channels).set.hash.keys as usize;
-        if chan_count > 0 {
-            let slice =
-                core::slice::from_raw_parts((*channels).values.cast::<*mut u8>(), chan_count);
-            for &channel in slice {
+        extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
+            // SAFETY: `channel` is a live `Channel` pointer from `ChannelTable` and `ctx` points to GC `id: i32`.
+            unsafe {
+                let id = *ctx.cast::<i32>();
+                let channel = channel.cast::<u8>();
                 let _ = reovim_set_ref_in_callback_reader(
                     channel.add(CHANNEL_OFFSETS[0]).cast(),
                     id,
@@ -513,6 +512,7 @@ pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -
                 );
             }
         }
+        crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast());
         let timers = hosts::timers.get().cast::<crate::maps::Map>();
         let timer_count = (*timers).set.hash.keys as usize;
         if timer_count > 0 {

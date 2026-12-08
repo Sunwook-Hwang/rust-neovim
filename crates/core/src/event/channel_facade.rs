@@ -41,6 +41,7 @@ pub use ue::{
     reovim_upcall_ev_ch_decref_native as reovim_channel_decref_native,
     reovim_upcall_ev_ch_find_native as find,
     reovim_upcall_ev_ch_find_native as reovim_channel_find_native,
+    reovim_upcall_ev_ch_for_each_native as for_each,
     reovim_upcall_ev_ch_from_connection_native as reovim_channel_from_connection_native,
     reovim_upcall_ev_ch_from_stdio_native as reovim_channel_from_stdio_native,
     reovim_upcall_ev_ch_incref_native as reovim_channel_channel_incref,

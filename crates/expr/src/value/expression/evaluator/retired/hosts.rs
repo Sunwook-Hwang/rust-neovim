@@ -44,7 +44,7 @@ pub use crate::message::retired::msg::{
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 
 pub(crate) use crate::runtime::retired::exestack;
-pub(crate) use globals::{VIsual, channels, current_sctx, provider_caller_scope};
+pub(crate) use globals::{VIsual, current_sctx, provider_caller_scope};
 
 #[inline]
 pub(crate) const fn did_emsg_ptr() -> *mut i32 {

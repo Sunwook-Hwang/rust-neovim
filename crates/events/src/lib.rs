@@ -138,6 +138,13 @@ mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void {
         ch::find(id)
     }
+    #[unsafe(export_name = "reovim_upcall_ev_ch_for_each_native")]
+    pub extern "C-unwind" fn reovim_upcall_ev_ch_for_each_native(
+        cb: extern "C" fn(*mut c_void, *mut c_void),
+        ctx: *mut c_void,
+    ) {
+        ch::for_each(cb, ctx);
+    }
     ac_export!(reovim_upcall_ev_ch_incref_native, ch::incref, (c: *mut c_void));
     ac_export!(reovim_upcall_ev_ch_decref_native, ch::decref, (c: *mut c_void));
     ac_export!(reovim_upcall_ev_ch_close_native, ch::close, (id: u64, part: i32, error: *mut *const u8) -> bool);

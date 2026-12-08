@@ -237,6 +237,12 @@ unsafe fn rpc_state(ch: Channel) -> *mut rpc::State {
 pub(crate) fn find(id: u64) -> Channel {
     CHANNELS.with_borrow(|m| m.get(&id).copied().unwrap_or(ptr::null_mut()))
 }
+pub(crate) fn for_each(cb: extern "C" fn(*mut c_void, *mut c_void), ctx: *mut c_void) {
+    let snapshot: Vec<Channel> = CHANNELS.with_borrow(|m| m.values().copied().collect());
+    for ch in snapshot {
+        cb(ch, ctx);
+    }
+}
 fn put(id: u64, ch: Channel) {
     CHANNELS.with_borrow_mut(|m| {
         m.insert(id, ch);

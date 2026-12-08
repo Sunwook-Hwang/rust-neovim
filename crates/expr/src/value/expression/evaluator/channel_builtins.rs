@@ -68,20 +68,6 @@ impl SocketMode {
     }
 }
 
-unsafe fn find(id: u64) -> *mut u8 {
-    unsafe {
-        let empty = ptr::null_mut::<u8>();
-        let slot = crate::maps::reovim_map_get(
-            super::retired::hosts::channels.get().cast(),
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            core::mem::size_of::<*mut u8>(),
-            ptr::addr_of!(empty).cast(),
-        );
-        *slot.cast::<*mut u8>()
-    }
-}
 #[inline]
 fn init_num_ret(ret: &mut Value, is_secure: bool) -> bool {
     ret.kind = NUMBER;
@@ -119,7 +105,7 @@ if (*ret).data.number==0{(crate::value::typval_retired::reovim_value_message)(er
 channel_builtin!(f_chansend,reovim_f_chansend,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if !init_num_ret(&mut *ret, eval_host::secure()){return;}
-if (*args).kind!=NUMBER || (*args.add(1)).kind==UNKNOWN{invalid();return;}let id=(*args).data.number as u64;let crlf=if UNIX{false}else{let channel=find(id);!channel.is_null() && !(*channel.add(OFFSETS[0]).cast::<*mut c_void>()).is_null()};let mut len=0isize;
+if (*args).kind!=NUMBER || (*args.add(1)).kind==UNKNOWN{invalid();return;}let id=(*args).data.number as u64;let crlf=if UNIX{false}else{let channel=funcs_retired::native::reovim_channel_find_native(id).cast::<u8>();!channel.is_null() && !(*channel.add(OFFSETS[0]).cast::<*mut c_void>()).is_null()};let mut len=0isize;
   let input=if (*args.add(1)).kind==BLOB{let blob=(*args.add(1)).data.blob;len=if blob.is_null(){0}else{(*blob).array.len as isize};if len>0{let p=crate::allocation::xmalloc(len as usize).cast::<u8>();ptr::copy_nonoverlapping((*blob).array.data,p,len as usize);p}else{ptr::null_mut()}}else{system::reovim_system_save_string(SYSTEM,args.add(1),&mut len,false,crlf)};if input.is_null(){return;}let mut error=ptr::null();(*ret).data.number=funcs_retired::native::reovim_channel_send_native(id,input,len as usize,true,&mut error) as i64;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}
  }
 });

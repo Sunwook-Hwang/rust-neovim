@@ -329,19 +329,9 @@ pub unsafe extern "C" fn reovim_system_find_job(
     id: u64,
     show: bool,
 ) -> *mut u8 {
-    // SAFETY: Global `channels` map is initialized on the editor main thread.
+    // SAFETY: Live `ChannelTable` is queried on the editor main thread via `channel::find`.
     unsafe {
-        let channels = hosts::channels.get().cast::<crate::maps::Map>();
-        let empty = ptr::null_mut::<u8>();
-        let slot = crate::maps::reovim_map_get(
-            channels,
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            core::mem::size_of::<*mut u8>(),
-            ptr::addr_of!(empty).cast(),
-        );
-        let channel = *slot.cast::<*mut u8>();
+        let channel = crate::event::channel::find(id).cast::<u8>();
         if channel.is_null()
             || *channel.add(CHANNEL_TYPE).cast::<i32>() != PROCESS_TYPE
             || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast())
