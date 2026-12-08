@@ -90,7 +90,6 @@ struct UnpackerState {
     mtdict: i32,
     unpacking: bool,
     string_buf: Vec<u8>,
-    direct_chunk: Option<(*const u8, usize)>,
     /// Input bytes of the current `unpacker_parse_slice` call not yet spent on table
     /// pre-sizing; see `presize`.
     presize_budget: usize,
@@ -289,7 +288,14 @@ fn presize(budget: &mut usize, claimed: usize, min_bytes: usize) -> i32 {
     n as i32
 }
 
-fn unpacker_enter(lua: LuaStack, u: &mut UnpackerState, idx: usize, nil_idx: i32) {
+fn unpacker_enter<'a>(
+    lua: LuaStack,
+    u: &mut UnpackerState,
+    idx: usize,
+    nil_idx: i32,
+    chunk: &'a [u8],
+    direct_chunk: &mut Option<&'a [u8]>,
+) {
     let tok = u.stack[idx].tok;
     match tok.kind {
         MPACK_TOKEN_NIL => lua.push_value(nil_idx),
@@ -298,25 +304,19 @@ fn unpacker_enter(lua: LuaStack, u: &mut UnpackerState, idx: usize, nil_idx: i32
             lua.push_number(unpack_number(tok));
         }
         MPACK_TOKEN_CHUNK => {
-            let len = tok.length as usize;
             let single_chunk = u.string_buf.is_empty()
-                && u.direct_chunk.is_none()
+                && direct_chunk.is_none()
                 && idx > 0
                 && tok.length == u.stack[idx - 1].tok.length;
             if single_chunk {
-                // SAFETY: `MPACK_TOKEN_CHUNK` always populates `tok.data.chunk_ptr`.
-                u.direct_chunk = Some((unsafe { tok.data.chunk_ptr }, len));
+                *direct_chunk = Some(chunk);
             } else {
-                if let Some((prev_ptr, prev_len)) = u.direct_chunk.take() {
-                    // SAFETY: `direct_chunk` points into the active input slice for this parse call.
-                    let prev = unsafe { core::slice::from_raw_parts(prev_ptr, prev_len) };
-                    if u.string_buf.try_reserve(prev_len + len).is_err() {
+                if let Some(prev) = direct_chunk.take() {
+                    if u.string_buf.try_reserve(prev.len() + chunk.len()).is_err() {
                         lua.raise_error("out of memory");
                     }
                     u.string_buf.extend_from_slice(prev);
                 }
-                // SAFETY: `MPACK_TOKEN_CHUNK` carries a valid pointer and length into the input slice.
-                let chunk = unsafe { core::slice::from_raw_parts(tok.data.chunk_ptr, len) };
                 if u.string_buf.try_reserve(chunk.len()).is_err() {
                     lua.raise_error("out of memory");
                 }
@@ -324,7 +324,7 @@ fn unpacker_enter(lua: LuaStack, u: &mut UnpackerState, idx: usize, nil_idx: i32
             }
         }
         MPACK_TOKEN_BIN | MPACK_TOKEN_STR | MPACK_TOKEN_EXT => {
-            u.direct_chunk = None;
+            *direct_chunk = None;
             u.string_buf.clear();
         }
         MPACK_TOKEN_ARRAY => {
@@ -354,13 +354,17 @@ fn unpacker_enter(lua: LuaStack, u: &mut UnpackerState, idx: usize, nil_idx: i32
     }
 }
 
-fn unpacker_exit(lua: LuaStack, u: &mut UnpackerState, node: StackNode, mtdict_idx: i32) {
+fn unpacker_exit(
+    lua: LuaStack,
+    u: &mut UnpackerState,
+    node: StackNode,
+    mtdict_idx: i32,
+    direct_chunk: &mut Option<&[u8]>,
+) {
     let tok = node.tok;
     match tok.kind {
         MPACK_TOKEN_BIN | MPACK_TOKEN_STR | MPACK_TOKEN_EXT => {
-            if let Some((ptr, len)) = u.direct_chunk.take() {
-                // SAFETY: `direct_chunk` points into the active input slice for this parse call.
-                let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
+            if let Some(bytes) = direct_chunk.take() {
                 lua.push_bytes(bytes);
             } else {
                 lua.push_bytes(&u.string_buf);
@@ -517,6 +521,7 @@ fn unpacker_parse_slice(lua: LuaStack, u: &mut UnpackerState, buf: &[u8]) -> (i3
 
     let mut pos = 0usize;
     let mut status = MPACK_EOF;
+    let mut direct_chunk: Option<&[u8]> = None;
     while pos < buf.len() && status != MPACK_OK {
         let saved = pos;
         let (st, n, tok) = read_slice(&mut u.reader, &buf[pos..]);
@@ -544,12 +549,12 @@ fn unpacker_parse_slice(lua: LuaStack, u: &mut UnpackerState, buf: &[u8]) -> (i3
         });
         // Children of this token must fit in the bytes left after it.
         u.presize_budget = u.presize_budget.min(buf.len() - pos);
-        unpacker_enter(lua, u, idx, nil_idx);
+        unpacker_enter(lua, u, idx, nil_idx, &buf[saved..pos], &mut direct_chunk);
         u.exiting = true;
         while u.exiting {
             u.exiting = false;
             while let Some(node) = unpacker_pop(u) {
-                unpacker_exit(lua, u, node, mtdict_idx);
+                unpacker_exit(lua, u, node, mtdict_idx, &mut direct_chunk);
                 if u.stack.is_empty() {
                     status = MPACK_OK;
                     break;
@@ -923,7 +928,6 @@ extern "C-unwind" fn lmpack_unpacker_new(lua: LuaStack) -> i32 {
             mtdict,
             unpacking: false,
             string_buf: Vec::new(),
-            direct_chunk: None,
             presize_budget: 0,
         },
         UNPACKER_META_NAME,
@@ -1255,7 +1259,6 @@ extern "C-unwind" fn lmpack_unpack(lua: LuaStack) -> i32 {
         mtdict: LUA_NOREF,
         unpacking: false,
         string_buf: Vec::new(),
-        direct_chunk: None,
         presize_budget: 0,
     };
     let (result, consumed) = unpacker_parse_slice(lua, &mut u, slice);
@@ -1440,5 +1443,29 @@ mod tests {
     fn presize_keeps_the_existing_cap() {
         let mut budget = usize::MAX;
         assert_eq!(presize(&mut budget, 1 << 31, 1), 65_536);
+    }
+
+    #[test]
+    fn unpacker_handles_single_and_streaming_multi_chunk_strings() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        vm.open_libs();
+        let lua = vm.stack();
+        assert_eq!(super::luaopen_mpack(lua), 1);
+        lua.set_field(-10002, c"mpack");
+        vm.eval(
+            br#"
+            local encoded = mpack.encode({ "hello world", "", string.rep("ab", 100) })
+            local decoded = mpack.decode(encoded)
+            assert(decoded[1] == "hello world" and decoded[2] == "" and #decoded[3] == 200)
+            local u = mpack.Unpacker()
+            local out, pos
+            for i = 1, #encoded do
+                out, pos = u(encoded:sub(i, i))
+            end
+            assert(type(out) == "table" and out[1] == "hello world" and out[2] == "" and out[3] == string.rep("ab", 100))
+            "#,
+            c"mpack chunk test",
+        )
+        .expect("mpack chunk test");
     }
 }

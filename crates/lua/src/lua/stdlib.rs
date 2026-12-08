@@ -120,7 +120,7 @@ fn open_lpeg() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
     reovim_lpeg::open
 }
 #[inline(always)]
-fn diff() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
+fn diff() -> crate::lua::stack::SafeLuaFn {
     retired::nlua_xdl_diff
 }
 #[inline(always)]
@@ -269,33 +269,54 @@ pub(super) fn utfpos_safe(lua: LuaStack) -> i32 {
 stdlib!(reovim_lua_std_utfpos,(state:*mut State)->i32,{
     utfpos_safe(LuaStack::from_raw(state))
 });
-unsafe fn bounds(state: *mut State, end: bool) -> i32 {
-    unsafe {
-        let mut len = 0;
-        let text = luaL_checklstring(state, 1, &mut len);
-        let offset = luaL_checkinteger(state, 2);
-        if offset <= 0 || offset > len as isize {
-            return luaL_error(state, c"index out of range".as_ptr().cast());
-        }
-        let index = (offset - 1) as usize;
-        let b =
-            crate::text_unicode::reovim_text_cp_bounds(text, text.add(index), (len - index) as i32);
-        lua_pushinteger(
-            state,
-            if end {
-                isize::from(b.end_off) - 1
-            } else {
-                -isize::from(b.begin_off)
-            },
-        );
-        1
+/// Pure Safe Rust UTF-8 codepoint boundary offsets `(begin_off, end_off)` for `bytes[offset]`,
+/// matching `reovim_text_cp_bounds` semantics (invalid/ASCII byte -> `(0, 1)`).
+pub(super) fn utf_cp_bounds_slice(bytes: &[u8], offset: usize) -> (i8, i8) {
+    let invalid = (0i8, 1i8);
+    if bytes[offset] < 128 {
+        return invalid;
     }
+    let size = bytes.len() - offset;
+    let max_back = offset.min(5);
+    let mut back = 0usize;
+    while bytes[offset - back] & 0xc0 == 0x80 {
+        if back == max_back {
+            return invalid;
+        }
+        back += 1;
+    }
+    let end = crate::utf8::lead_length(bytes[offset - back]) as isize - back as isize;
+    if end <= 0 || end > size as isize {
+        return invalid;
+    }
+    if bytes[offset + 1..offset + end as usize]
+        .iter()
+        .any(|&b| b & 0xc0 != 0x80)
+    {
+        return invalid;
+    }
+    (back as i8, end as i8)
+}
+
+fn utf_bounds_safe(lua: LuaStack, end: bool) -> i32 {
+    let text = lua.check_lstring(1);
+    let offset = lua.check_integer(2);
+    if offset <= 0 || offset > text.len() as isize {
+        lua.raise_error("index out of range");
+    }
+    let (begin_off, end_off) = utf_cp_bounds_slice(text, (offset - 1) as usize);
+    lua.push_integer(if end {
+        isize::from(end_off) - 1
+    } else {
+        -isize::from(begin_off)
+    });
+    1
 }
 stdlib!(reovim_lua_std_utfstart,(state:*mut State)->i32,{
-    bounds(state, false)
+    utf_bounds_safe(LuaStack::from_raw(state), false)
 });
 stdlib!(reovim_lua_std_utfend,(state:*mut State)->i32,{
-    bounds(state, true)
+    utf_bounds_safe(LuaStack::from_raw(state), true)
 });
 pub(super) fn byteindex_safe(lua: LuaStack) -> i32 {
     let text = lua.check_lstring(1);
@@ -827,7 +848,9 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua_pushvalue(state, -3);
     lua_setfield(state, -2, c"lpeg".as_ptr().cast());
     pop(state, 3);
-    register(state, c"diff".as_ptr().cast(), diff());
+    let lua_top = LuaStack::from_raw(state);
+    lua_top.push_cclosure(diff(), 0);
+    lua_top.set_field(-2, c"diff");
     (new_json())(state);
     lua_setfield(state, -2, c"json".as_ptr().cast());
     if vendor_bit() {
@@ -903,9 +926,26 @@ stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mu
 #[cfg(test)]
 mod stdlib_safe_tests {
     use super::{
-        RegexLineRange, RegexLineRangeError, StricmpNulStep, stricmp_nul_step,
+        RegexLineRange, RegexLineRangeError, StricmpNulStep, stricmp_nul_step, utf_cp_bounds_slice,
         validate_regex_line_range,
     };
+
+    #[test]
+    fn utf_cp_bounds_slice_handles_ascii_multibyte_and_invalid_sequences() {
+        assert_eq!(utf_cp_bounds_slice(b"abc", 1), (0, 1));
+        // "é" = [0xC3, 0xA9]
+        let s = "aé🚀".as_bytes();
+        assert_eq!(utf_cp_bounds_slice(s, 0), (0, 1)); // 'a'
+        assert_eq!(utf_cp_bounds_slice(s, 1), (0, 2)); // lead of 'é'
+        assert_eq!(utf_cp_bounds_slice(s, 2), (1, 1)); // cont of 'é'
+        assert_eq!(utf_cp_bounds_slice(s, 3), (0, 4)); // lead of '🚀'
+        assert_eq!(utf_cp_bounds_slice(s, 4), (1, 3));
+        assert_eq!(utf_cp_bounds_slice(s, 5), (2, 2));
+        assert_eq!(utf_cp_bounds_slice(s, 6), (3, 1));
+        // Truncated/invalid UTF-8 falls back to (0, 1)
+        assert_eq!(utf_cp_bounds_slice(&[0xC3], 0), (0, 1));
+        assert_eq!(utf_cp_bounds_slice(&[0x80, 0x80], 0), (0, 1));
+    }
 
     #[test]
     fn stricmp_nul_step_and_regex_line_range() {

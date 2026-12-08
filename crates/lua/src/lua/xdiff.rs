@@ -1,8 +1,5 @@
 //! Lua diff option selection and hunk emission retain the external diff engine.
 use super::*;
-use crate::ffi::luajit::{
-    lua_concat, lua_error, lua_isnumber, lua_pcall, luaL_argerror, luaL_error, luaL_where,
-};
 use crate::linematch::File;
 use crate::lua::converter::executor::retired::api_free_luaref;
 use core::ffi::{CStr, c_long};
@@ -31,17 +28,6 @@ struct Options {
     cr_eol: bool,
     blank: bool,
     indent: bool,
-}
-#[repr(C)]
-struct Buffer {
-    position: *mut u8,
-    level: i32,
-    state: *mut State,
-}
-#[repr(C)]
-struct Write {
-    buffer: *mut Buffer,
-    chunk: usize,
 }
 /// Normalizes 0-based xdiff hunk coordinates to 1-based Neovim diff hunk coordinates.
 #[inline]
@@ -215,23 +201,17 @@ unsafe extern "C-unwind" fn write_callback(
     segments: *mut File,
     count: i32,
 ) -> i32 {
-    // SAFETY: `private` points to stack-owned `Write` with a live `luaL_Buffer`, and `segments` has `count` entries.
+    // SAFETY: `private` points to stack-owned `Vec<u8>`, and `segments` has `count` entries.
     unsafe {
-        let w = &*private.cast::<Write>();
-        let buffer = w.buffer;
-        let chunk = w.chunk;
+        let out = &mut *private.cast::<Vec<u8>>();
         for i in 0..count {
             let segment = &*segments.add(i as usize);
-            let mut total = 0i32;
-            while total < segment.size {
-                let copy = ((segment.size - total) as usize).min(chunk);
-                let output = crate::ffi::luajit::luaL_prepbuffer(buffer.cast());
-                if output.is_null() {
+            if segment.size > 0 && !segment.data.is_null() {
+                let bytes = core::slice::from_raw_parts(segment.data, segment.size as usize);
+                if out.try_reserve(bytes.len()).is_err() {
                     return -1;
                 }
-                ptr::copy_nonoverlapping(segment.data.add(total as usize), output, copy);
-                (*buffer).position = (*buffer).position.add(copy);
-                total = total.wrapping_add(chunk as i32);
+                out.extend_from_slice(bytes);
             }
         }
         0
@@ -271,34 +251,35 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
     cb: i32,
     private: *mut c_void,
 ) -> i32 {
+    if ca > 0 {
+        a = a.wrapping_add(1);
+    }
+    if cb > 0 {
+        b = b.wrapping_add(1);
+    }
+    // SAFETY: `private` points to stack-owned `Hunk` with a live Lua state and `ApiError`.
     unsafe {
-        if ca > 0 {
-            a = a.wrapping_add(1);
-        }
-        if cb > 0 {
-            b = b.wrapping_add(1);
-        }
         let p = &*private.cast::<Hunk>();
-        let state = p.state;
-        let top = lua_gettop(state);
-        lua_pushvalue(state, top);
+        let lua = LuaStack::from_raw(p.state);
+        let top = lua.get_top();
+        lua.push_value(top);
         for n in [a, ca, b, cb] {
-            lua_pushinteger(state, n as isize);
+            lua.push_integer(n as isize);
         }
-        if lua_pcall(state, 4, 1, 0) != 0 {
+        if lua.pcall(4, 1, 0) != 0 {
             crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error(
                 p.error,
-                lua_tolstring(state, -1, ptr::null_mut()),
+                lua_tolstring(p.state, -1, ptr::null_mut()),
             );
             return -1;
         }
-        let result = if lua_isnumber(state, -1) != 0 {
-            lua_tonumber(state, -1) as i32
+        let result = if lua.is_number(-1) {
+            lua.to_number(-1) as i32
         } else {
             0
         };
-        pop(state, 1);
-        lua_settop(state, top);
+        lua.pop(1);
+        lua.set_top(top);
         result
     }
 }
@@ -432,73 +413,77 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
         mode
     }
 }
-/// # Safety
-/// Native allocates buffer storage; all Rust locals are POD across possible Lua errors.
-pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mut c_void) -> i32 {
-    unsafe {
-        if lua_gettop(state) < 2 {
-            return luaL_error(state, c"Expected at least 2 arguments".as_ptr().cast());
+/// Fast path for empty `{}` or `{ result_type = "indices" | "unified" }` without
+/// `nlua_pop_keydict` or heap string allocation/free.
+fn try_fast_diff_mode(lua: LuaStack) -> Option<i32> {
+    let mut fast_mode = 0i32;
+    let mut saw_any = false;
+    let mut fast_ok = true;
+    lua.push_nil();
+    while lua.next(3) {
+        if saw_any {
+            fast_ok = false;
+            break;
         }
-        let lua = LuaStack::from_raw(state);
-        let mut a = read_diff_string(lua, 1);
-        let mut b = read_diff_string(lua, 2);
-        let mut error = ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let mut configuration: Configuration = core::mem::zeroed();
-        let mut parameters: Parameters = core::mem::zeroed();
-        let mut emit: Emit = core::mem::zeroed();
-        let mut linematch = 0;
-        let mut mode = 0;
-        'diff: {
-            if lua_gettop(state) == 3 {
-                if lua_type(state, 3) != TABLE {
-                    return luaL_argerror(state, 3, c"expected table".as_ptr().cast());
-                }
-                // Fast path for empty `{}` or `{ result_type = "indices" | "unified" }` without
-                // `nlua_pop_keydict` or heap string allocation/free.
-                let mut fast_done = false;
-                let mut fast_mode = 0i32;
-                let mut saw_any = false;
-                let mut fast_ok = true;
-                crate::ffi::luajit::lua_pushnil(state);
-                while crate::ffi::luajit::lua_next(state, 3) != 0 {
-                    if saw_any {
+        saw_any = true;
+        if lua.type_at(-2) == STRING && lua.type_at(-1) == STRING {
+            if lua.bytes_at(-2) == b"result_type" {
+                match DiffResultType::parse(lua.bytes_at(-1)) {
+                    Some(DiffResultType::Indices) => fast_mode = 2,
+                    Some(DiffResultType::Unified) => fast_mode = 0,
+                    None => {
                         fast_ok = false;
                         break;
                     }
-                    saw_any = true;
-                    if lua_type(state, -2) == 4 && lua_type(state, -1) == 4 {
-                        let mut klen = 0usize;
-                        let kptr = lua_tolstring(state, -2, &mut klen);
-                        let mut vlen = 0usize;
-                        let vptr = lua_tolstring(state, -1, &mut vlen);
-                        if core::slice::from_raw_parts(kptr, klen) == b"result_type" {
-                            match core::slice::from_raw_parts(vptr, vlen) {
-                                b"indices" => fast_mode = 2,
-                                b"unified" => fast_mode = 0,
-                                _ => {
-                                    fast_ok = false;
-                                    break;
-                                }
-                            }
-                        } else {
-                            fast_ok = false;
-                            break;
-                        }
-                    } else {
-                        fast_ok = false;
-                        break;
-                    }
-                    lua_settop(state, -2);
                 }
-                lua_settop(state, 3);
-                if fast_ok {
-                    mode = fast_mode;
-                    fast_done = true;
-                }
-                if !fast_done {
+            } else {
+                fast_ok = false;
+                break;
+            }
+        } else {
+            fast_ok = false;
+            break;
+        }
+        lua.pop(1);
+    }
+    lua.set_top(3);
+    fast_ok.then_some(fast_mode)
+}
+
+/// Safe Lua entry point for `vim.diff(a, b, opts?)`, replacing `nlua_xdl_diff`.
+pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
+    if lua.get_top() < 2 {
+        lua.raise_error("Expected at least 2 arguments");
+    }
+    let mut a = read_diff_string(lua, 1);
+    let mut b = read_diff_string(lua, 2);
+    let fast_mode = if lua.get_top() == 3 {
+        if lua.type_at(3) != TABLE {
+            return lua.arg_error(3, c"expected table");
+        }
+        try_fast_diff_mode(lua)
+    } else {
+        Some(0)
+    };
+
+    let mut error = ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let mut mode = fast_mode.unwrap_or(0);
+
+    let err_pushed = {
+        let mut out: Vec<u8> = Vec::new();
+        // SAFETY: `a`, `b`, `error`, and `out` stay live for the entire synchronous `xdl_diff` call;
+        // `out` is dropped before any `lua_error` longjmp below.
+        let failed = unsafe {
+            let state = lua.as_ptr();
+            let mut configuration: Configuration = core::mem::zeroed();
+            let mut parameters: Parameters = core::mem::zeroed();
+            let mut emit: Emit = core::mem::zeroed();
+            let mut linematch = 0;
+            'diff: {
+                if fast_mode.is_none() {
                     mode = reovim_xdiff_options(
                         state,
                         &mut configuration,
@@ -510,59 +495,62 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mu
                         break 'diff;
                     }
                 }
-            }
-            let mut write = Write {
-                buffer: buffer.cast(),
-                chunk: LUAL_BUFFERSIZE,
-            };
-            let mut hunk = Hunk {
-                state,
-                error: &mut error,
-                a: &mut a,
-                b: &mut b,
-                linematch,
-                ignore_white: parameters.flags & 2 != 0,
-            };
-            match mode {
-                0 => {
-                    crate::ffi::luajit::luaL_buffinit(state.cast(), buffer.cast());
-                    emit.private = ptr::addr_of_mut!(write).cast();
-                    emit.out_line = Some(write_callback);
+                let mut hunk = Hunk {
+                    state,
+                    error: &mut error,
+                    a: &mut a,
+                    b: &mut b,
+                    linematch,
+                    ignore_white: parameters.flags & 2 != 0,
+                };
+                match mode {
+                    0 => {
+                        emit.private = ptr::addr_of_mut!(out).cast();
+                        emit.out_line = Some(write_callback);
+                    }
+                    1 => {
+                        configuration.hunk = Some(reovim_xdiff_on_hunk);
+                        emit.private = ptr::addr_of_mut!(hunk).cast();
+                    }
+                    _ => {
+                        configuration.hunk = Some(reovim_xdiff_locations);
+                        emit.private = ptr::addr_of_mut!(hunk).cast();
+                        lua.create_table(0, 0);
+                    }
                 }
-                1 => {
-                    configuration.hunk = Some(reovim_xdiff_on_hunk);
-                    emit.private = ptr::addr_of_mut!(hunk).cast();
-                }
-                _ => {
-                    configuration.hunk = Some(reovim_xdiff_locations);
-                    emit.private = ptr::addr_of_mut!(hunk).cast();
-                    lua_createtable(state, 0, 0);
+                if xdl_diff(&mut a, &mut b, &parameters, &configuration, &mut emit) == -1
+                    && error.kind == -1
+                {
+                    crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
+                        &mut error,
+                        0,
+                        c"diff operation failed".as_ptr().cast(),
+                    );
                 }
             }
-            if xdl_diff(&mut a, &mut b, &parameters, &configuration, &mut emit) == -1
-                && error.kind == -1
-            {
-                crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                    &mut error,
-                    0,
-                    c"diff operation failed".as_ptr().cast(),
-                );
+            if error.kind != -1 {
+                crate::ffi::luajit::luaL_where(state, 1);
+                lua_pushstring(state, error.message);
+                crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
+                crate::ffi::luajit::lua_concat(state, 2);
+                true
+            } else {
+                false
             }
+        };
+        if !failed && mode == 0 {
+            lua.push_bytes(&out);
         }
-        if error.kind != -1 {
-            luaL_where(state, 1);
-            lua_pushstring(state, error.message);
-            crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
-            lua_concat(state, 2);
-            lua_error(state)
-        } else if mode == 0 {
-            crate::ffi::luajit::luaL_pushresult(buffer.cast());
-            1
-        } else if mode == 2 {
-            1
-        } else {
-            0
-        }
+        failed
+    };
+
+    if err_pushed {
+        // `out` has already been dropped; safe to raise Lua error via longjmp.
+        return lua.rethrow_error();
+    }
+    match mode {
+        0 | 2 => 1,
+        _ => 0,
     }
 }
 
@@ -629,39 +617,13 @@ crate::foundations::layout!(
     }
 );
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-const LUAL_BUFFERSIZE: usize = 8192;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    all(target_os = "linux", not(target_env = "gnu")),
-))]
-const LUAL_BUFFERSIZE: usize = 1024;
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
-const LUAL_BUFFERSIZE: usize = 512;
-
-#[repr(C)]
-struct LuaLBufferStorage {
-    position: *mut u8,
-    level: i32,
-    state: *mut State,
-    buffer: [u8; 8192],
-}
-
 #[allow(non_snake_case)]
 unsafe extern "C-unwind" fn KeyDict_xdl_diff_get_field(
     str_: *const u8,
     len: usize,
 ) -> *mut KeyField {
+    // SAFETY: Forwarded to generated `KeyDict_xdl_diff_get_field` with ABI-identical `KeyField` layout.
     unsafe { crate::api::dispatch_retired::KeyDict_xdl_diff_get_field(str_, len).cast() }
-}
-
-/// # Safety
-/// Retains Neovim's `nlua_xdl_diff` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nlua_xdl_diff(state: *mut State) -> i32 {
-    let mut buffer = core::mem::MaybeUninit::<LuaLBufferStorage>::uninit();
-    // SAFETY: Caller supplies a live `lua_State*` and stack-owned `LuaLBufferStorage`.
-    unsafe { reovim_xdiff_diff(state, buffer.as_mut_ptr().cast()) }
 }
 
 #[cfg(test)]
