@@ -31,26 +31,19 @@ fn name(parts: &[&[u8]]) -> Vec<u8> {
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
-pub unsafe fn build(
-    fcount: i32,
-    fnames: *mut *mut u8,
-    ascii: bool,
-    over_write: bool,
-    added_word: bool,
-) {
-    // SAFETY: Caller passes `fcount` valid NUL-terminated filenames in `fnames`.
+pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) {
+    let fcount = fnames.len();
+    let mut spin = SpellInfo::new(!added_word, ascii);
+
+    // default: fnames[0] is output file, following are input files
+    // When "fcount" is 1 there is only one file.
+    let first_in = if fcount == 1 { 0 } else { 1 };
+    let mut incount = fcount as isize - 1;
+    let mut wfname = vec![0u8];
+    // SAFETY: Global encoding pointer and `path_tail` / `emsg` / filesystem upcalls run on the main thread.
     unsafe {
-        let arg = |i: usize| CStr::from_ptr((*fnames.add(i)).cast()).to_bytes();
-
-        let mut spin = SpellInfo::new(!added_word, ascii);
-
-        // default: fnames[0] is output file, following are input files
-        // When "fcount" is 1 there is only one file.
-        let first_in = if fcount == 1 { 0 } else { 1 };
-        let mut incount = fcount - 1;
-        let mut wfname = vec![0u8];
         if fcount >= 1 {
-            let out = arg(0);
+            let out = fnames[0].to_bytes();
             let enc: &[u8] = if ascii {
                 b"ascii"
             } else {
@@ -94,7 +87,7 @@ pub unsafe fn build(
                     .as_ptr()
                     .cast(),
             );
-        } else if incount > MAXREGIONS as i32 {
+        } else if incount > MAXREGIONS as isize {
             crate::spell_affix::semsg_fmt(
                 c"E754: Only up to %d regions supported".as_ptr().cast(),
                 &[crate::spell_affix::FormatArg::Unsigned(MAXREGIONS as u64)],
@@ -119,12 +112,15 @@ pub unsafe fn build(
             let mut afile: Vec<Option<Box<AffFile>>> = (0..incount).map(|_| None).collect();
             for i in 0..incount {
                 if incount > 1 {
-                    let input = arg(first_in + i);
+                    let input_cstr = fnames[first_in + i];
+                    let input = input_cstr.to_bytes();
                     let len = input.len();
-                    if strlen(path_tail(input.as_ptr())) < 5 || input[len - 3] != b'_' {
+                    if strlen(path_tail(input_cstr.as_ptr().cast())) < 5 || input[len - 3] != b'_' {
                         crate::spell_affix::semsg_fmt(
                             c"E755: Invalid region in %s".as_ptr().cast(),
-                            &[crate::spell_affix::FormatArg::Str(input.as_ptr())],
+                            &[crate::spell_affix::FormatArg::Str(
+                                input_cstr.as_ptr().cast(),
+                            )],
                         );
                         return;
                     }
@@ -155,7 +151,7 @@ pub unsafe fn build(
                 }
                 spin.conv_slot.conv_kind = 0;
                 spin.region = 1 << i;
-                let input_cstr = CStr::from_ptr((*fnames.add(first_in + i)).cast());
+                let input_cstr = fnames[first_in + i];
                 let input = input_cstr.to_bytes();
                 let fname = name(&[input, b".aff"]);
                 if os_path_exists(fname.as_ptr()) {
@@ -190,27 +186,31 @@ pub unsafe fn build(
 
             if !error && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                 // Combine tails in the tree.
-                sugfile::say(&spin, c"Compressing word tree...".as_ptr().cast());
+                sugfile::say(&spin, c"Compressing word tree...");
                 for (root, label) in [
                     (spin.foldroot, c"case-folded"),
                     (spin.keeproot, c"keep-case"),
                     (spin.prefroot, c"prefixes"),
                 ] {
-                    wordtree::compress(&mut spin, root, label.as_ptr().cast());
+                    wordtree::compress(&mut spin, root, label);
                 }
             }
 
             if !error && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
                 // Write the info in the spell file.
-                let mut msg = b"Writing spell file ".to_vec();
-                msg.extend_from_slice(CStr::from_ptr(wf.cast()).to_bytes());
-                msg.extend_from_slice(b"...\0");
-                sugfile::say(&spin, msg.as_ptr());
                 let wf_cstr = CStr::from_ptr(wf.cast());
+                let mut msg = b"Writing spell file ".to_vec();
+                msg.extend_from_slice(wf_cstr.to_bytes());
+                msg.extend_from_slice(b"...\0");
+                if let Ok(msg_cstr) = CStr::from_bytes_until_nul(&msg) {
+                    sugfile::say(&spin, msg_cstr);
+                }
                 error = write::write(&mut spin, wf_cstr) == FAIL;
-                sugfile::say(&spin, c"Done!".as_ptr().cast());
+                sugfile::say(&spin, c"Done!");
                 let mem_msg = format!("Estimated runtime memory use: {} bytes\0", spin.memtot);
-                sugfile::say(&spin, mem_msg.as_ptr());
+                if let Ok(mem_cstr) = CStr::from_bytes_until_nul(mem_msg.as_bytes()) {
+                    sugfile::say(&spin, mem_cstr);
+                }
                 // If the file is loaded need to reload it.
                 if !error {
                     reload_one(wf, added_word);
@@ -228,7 +228,8 @@ pub unsafe fn build(
                 && !error
                 && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
             {
-                sugfile::make(&mut spin, wf);
+                let wf_cstr = CStr::from_ptr(wf.cast());
+                sugfile::make(&mut spin, wf_cstr);
             }
         }
     }

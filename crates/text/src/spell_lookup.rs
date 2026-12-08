@@ -2,11 +2,7 @@
 use crate::{
     regex_types::Prog,
     spell_characters::{self as characters, OFF_B_LANGP},
-    spell_dictionary::{
-        reovim_spell_dictionary_compound, reovim_spell_dictionary_compound_pattern,
-        reovim_spell_dictionary_compound_rule, reovim_spell_dictionary_count_word,
-        reovim_spell_dictionary_prefix,
-    },
+    spell_dictionary::{self as dictionary},
     spell_models::Language,
     upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
 };
@@ -342,12 +338,15 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                         continue;
                     }
                 } else if mode == PREFIX && !prefix_found {
-                    let result = reovim_spell_dictionary_prefix(
+                    let word_cstr = core::ffi::CStr::from_ptr(
+                        (*m).mi_word.add((*m).mi_cprefixlen as usize).cast(),
+                    );
+                    let result = dictionary::prefix(
                         (*m).mi_prefcnt,
                         (*m).mi_prefarridx,
                         flags as i32,
-                        (*m).mi_word.add((*m).mi_cprefixlen as usize),
-                        p,
+                        word_cstr,
+                        &mut *p,
                         false,
                     );
                     if result == 0 {
@@ -403,7 +402,12 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                     if !characters::byte_in_cstr_bytes(comp_flags, (flags >> 24) as i32) {
                         continue;
                     }
-                    if reovim_spell_dictionary_compound_pattern(input, length, &(*p).sl_comppat) {
+                    let input_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+                    if dictionary::matches_compound_pattern(
+                        input_bytes,
+                        length.max(0) as usize,
+                        &(*p).sl_comppat,
+                    ) {
                         continue;
                     }
                     if mode == COMPOUND {
@@ -446,15 +450,18 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                                 folded[len] = 0;
                             }
                         }
-                        if !reovim_spell_dictionary_compound(
-                            p,
-                            folded.as_ptr(),
-                            (*m).mi_compflags.as_ptr(),
-                        ) {
+                        let folded_bytes =
+                            core::ffi::CStr::from_ptr(folded.as_ptr().cast()).to_bytes();
+                        let compflags_bytes =
+                            core::ffi::CStr::from_ptr((*m).mi_compflags.as_ptr().cast()).to_bytes();
+                        if !dictionary::can_compound(&mut *p, folded_bytes, compflags_bytes) {
                             continue;
                         }
                     } else if (*p).sl_comprules.is_some()
-                        && !reovim_spell_dictionary_compound_rule(p, (*m).mi_compflags.as_ptr())
+                        && !dictionary::compound_rule(
+                            &*p,
+                            core::ffi::CStr::from_ptr((*m).mi_compflags.as_ptr().cast()).to_bytes(),
+                        )
                     {
                         continue;
                     }
@@ -648,12 +655,15 @@ unsafe fn check(
                 (*m).mi_end = (*m).mi_end2;
             }
             if count && (*m).mi_result == OK {
-                reovim_spell_dictionary_count_word(
-                    p,
-                    input,
-                    (*m).mi_end.offset_from(input) as i32,
-                    1,
-                );
+                let len = (*m).mi_end.offset_from(input) as i32;
+                if (0..254).contains(&len) {
+                    let slice = core::slice::from_raw_parts(input, len as usize);
+                    let raw = match slice.iter().position(|&b| b == 0) {
+                        Some(z) => &slice[..z],
+                        None => slice,
+                    };
+                    (*p).record_wordcount(raw, 1);
+                }
                 count = false;
             }
         }

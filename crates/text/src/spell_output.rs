@@ -248,8 +248,13 @@ unsafe fn prefixes(
                             count += 1;
                         }
                         current[d] += count - 1;
-                        let accepted = dictionary::reovim_spell_dictionary_prefix(
-                            count, node, flags, input, lang, false,
+                        let accepted = dictionary::prefix(
+                            count,
+                            node,
+                            flags,
+                            core::ffi::CStr::from_ptr(input.cast()),
+                            &mut *lang,
+                            false,
                         );
                         if accepted != 0 {
                             text::reovim_text_strlcpy(prefix.as_mut_ptr().add(d), input, 254 - d);
@@ -271,12 +276,12 @@ unsafe fn prefixes(
                             }
                         }
                         if has_upper {
-                            let accepted = dictionary::reovim_spell_dictionary_prefix(
+                            let accepted = dictionary::prefix(
                                 count,
                                 node,
                                 flags,
-                                upper.as_mut_ptr(),
-                                lang,
+                                core::ffi::CStr::from_ptr(upper.as_ptr().cast()),
+                                &mut *lang,
                                 true,
                             );
                             if accepted != 0 {

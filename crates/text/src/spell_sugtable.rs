@@ -1,6 +1,6 @@
 //! Word-count indexes and the word-number table used for sound-folded suggestions.
 //! All state lives in Native-visible trees and buffers; nothing is cached across calls.
-use crate::spell_dictionary::reovim_spell_dictionary_open;
+use crate::spell_dictionary as dictionary;
 use crate::spell_models::SpellInfo;
 use crate::spell_wordtree::{NodeId, WordTreeArena};
 use crate::upcalls::{
@@ -133,84 +133,76 @@ pub fn encode_sug_offset(nr: i32, out: &mut [u8; 4]) -> usize {
     1
 }
 /// Fill the table for one node and its children; returns the next word number or -1.
-unsafe fn fill(
+fn fill(
     arena: &mut WordTreeArena,
     spellbuf: *mut core::ffi::c_void,
     node: Option<NodeId>,
     startwordnr: i32,
     line: &mut Vec<u8>,
 ) -> i32 {
-    // SAFETY: `spellbuf` is an open spell suggestion buffer on the main thread.
-    unsafe {
-        let mut wordnr = startwordnr;
-        let mut cur = node;
-        while let Some(p) = cur {
-            if arena.node(p).byte == 0 {
-                line.clear();
-                let mut prev_nr = 0i32;
-                let mut np = Some(p);
-                while let Some(nid) = np {
-                    let n = arena.node(nid);
-                    if n.byte != 0 {
-                        break;
-                    }
-                    let mut nr =
-                        (i32::from(n.flags) << 16).wrapping_add(i32::from(n.region) & 0xffff);
-                    // Compute the offset from the previous nr and store the offset in bytes.
-                    nr = nr.wrapping_sub(prev_nr);
-                    prev_nr = prev_nr.wrapping_add(nr);
-                    let mut encoded = [0u8; 4];
-                    let enc_len = encode_sug_offset(nr, &mut encoded);
-                    line.extend_from_slice(&encoded[..enc_len]);
-                    np = n.sibling;
+    let mut wordnr = startwordnr;
+    let mut cur = node;
+    while let Some(p) = cur {
+        if arena.node(p).byte == 0 {
+            line.clear();
+            let mut prev_nr = 0i32;
+            let mut np = Some(p);
+            while let Some(nid) = np {
+                let n = arena.node(nid);
+                if n.byte != 0 {
+                    break;
                 }
-                // add the NUL byte
-                line.push(0);
-                if reovim_spell_sugtable_append(
-                    spellbuf,
-                    wordnr,
-                    line.as_mut_ptr(),
-                    line.len() as i32,
-                ) {
-                    return -1;
-                }
-                wordnr += 1;
-                // Remove extra NUL entries, we no longer need them.
-                while let Some(sib) = arena.node(p).sibling {
-                    if arena.node(sib).byte != 0 {
-                        break;
-                    }
-                    let next_sib = arena.node(sib).sibling;
-                    arena.node_mut(p).sibling = next_sib;
-                }
-                // Clear the flags on the remaining NUL node, so that compression works.
-                let n = arena.node_mut(p);
-                n.flags = 0;
-                n.region = 0;
-            } else {
-                let child = arena.node(p).child;
-                wordnr = fill(arena, spellbuf, child, wordnr, line);
-                if wordnr == -1 {
-                    return -1;
-                }
+                let mut nr = (i32::from(n.flags) << 16).wrapping_add(i32::from(n.region) & 0xffff);
+                // Compute the offset from the previous nr and store the offset in bytes.
+                nr = nr.wrapping_sub(prev_nr);
+                prev_nr = prev_nr.wrapping_add(nr);
+                let mut encoded = [0u8; 4];
+                let enc_len = encode_sug_offset(nr, &mut encoded);
+                line.extend_from_slice(&encoded[..enc_len]);
+                np = n.sibling;
             }
-            cur = arena.node(p).sibling;
-        }
-        wordnr
-    }
-}
-pub unsafe fn make_table(spin: &mut SpellInfo) -> i32 {
-    // SAFETY: `spin.foldroot` is a valid arena-owned soundfold trie root.
-    unsafe {
-        // Allocate a buffer, use a growable byte Vec to collect the offsets of one word.
-        spin.spellbuf = reovim_spell_dictionary_open();
-        let mut line = Vec::with_capacity(100);
-        // Go through the whole case-folded tree, soundfold each word and put it in the trie.
-        let root_sib = spin.foldroot.and_then(|r| spin.arena.node(r).sibling);
-        if fill(&mut spin.arena, spin.spellbuf, root_sib, 0, &mut line) == -1 {
-            FAIL
+            // add the NUL byte
+            line.push(0);
+            // SAFETY: `spellbuf` is an open spell suggestion buffer owned by `make_table` on the main thread.
+            let append_failed = unsafe {
+                reovim_spell_sugtable_append(spellbuf, wordnr, line.as_mut_ptr(), line.len() as i32)
+            };
+            if append_failed {
+                return -1;
+            }
+            wordnr += 1;
+            // Remove extra NUL entries, we no longer need them.
+            while let Some(sib) = arena.node(p).sibling {
+                if arena.node(sib).byte != 0 {
+                    break;
+                }
+                let next_sib = arena.node(sib).sibling;
+                arena.node_mut(p).sibling = next_sib;
+            }
+            // Clear the flags on the remaining NUL node, so that compression works.
+            let n = arena.node_mut(p);
+            n.flags = 0;
+            n.region = 0;
         } else {
-            OK
+            let child = arena.node(p).child;
+            wordnr = fill(arena, spellbuf, child, wordnr, line);
+            if wordnr == -1 {
+                return -1;
+            }
         }
+        cur = arena.node(p).sibling;
+    }
+    wordnr
+}
+pub fn make_table(spin: &mut SpellInfo) -> i32 {
+    // Allocate a buffer, use a growable byte Vec to collect the offsets of one word.
+    spin.spellbuf = dictionary::open_buffer();
+    let mut line = Vec::with_capacity(100);
+    // Go through the whole case-folded tree, soundfold each word and put it in the trie.
+    let root_sib = spin.foldroot.and_then(|r| spin.arena.node(r).sibling);
+    if fill(&mut spin.arena, spin.spellbuf, root_sib, 0, &mut line) == -1 {
+        FAIL
+    } else {
+        OK
     }
 }

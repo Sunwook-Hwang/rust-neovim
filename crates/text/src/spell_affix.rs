@@ -969,7 +969,9 @@ pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile
         let mut msg = b"Reading affix file ".to_vec();
         msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
         msg.extend_from_slice(b"...\0");
-        crate::spell_sugfile::say(spin, msg.as_ptr());
+        if let Ok(msg_cstr) = core::ffi::CStr::from_bytes_until_nul(&msg) {
+            crate::spell_sugfile::say(spin, msg_cstr);
+        }
 
         // Only the first file's REP, REPSAL, SAL and MAP items are used.
         let do_rep = spin.rep.is_empty();

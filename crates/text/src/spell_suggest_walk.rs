@@ -490,12 +490,14 @@ unsafe fn trie_walk(
                                 c += 1;
                             }
                             if c > 0 {
-                                c = dictionary::reovim_spell_dictionary_prefix(
+                                c = dictionary::prefix(
                                     c,
                                     n,
                                     flags,
-                                    tword.add(usize::from((*sp).splitoff)),
-                                    slang,
+                                    core::ffi::CStr::from_ptr(
+                                        tword.add(usize::from((*sp).splitoff)).cast(),
+                                    ),
+                                    &mut *slang,
                                     false,
                                 );
                                 if c == 0 {
@@ -597,9 +599,11 @@ unsafe fn trie_walk(
                                 *dst.add(wlen as usize) = 0;
 
                                 // Verify CHECKCOMPOUNDPATTERN  rules.
-                                if dictionary::reovim_spell_dictionary_compound_pattern(
-                                    preword,
-                                    i32::from((*sp).prewordlen),
+                                let preword_bytes =
+                                    core::ffi::CStr::from_ptr(preword.cast()).to_bytes();
+                                if dictionary::matches_compound_pattern(
+                                    preword_bytes,
+                                    usize::from((*sp).prewordlen),
                                     &(*slang).sl_comppat,
                                 ) {
                                     compound_ok = false;
@@ -608,10 +612,13 @@ unsafe fn trie_walk(
                                 if compound_ok {
                                     p = last_word(preword);
                                     if fword_ends
-                                        && !dictionary::reovim_spell_dictionary_compound(
-                                            slang,
-                                            p,
-                                            compflags.add(usize::from((*sp).compsplit)),
+                                        && !dictionary::can_compound(
+                                            &mut *slang,
+                                            core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                                            core::ffi::CStr::from_ptr(
+                                                compflags.add(usize::from((*sp).compsplit)).cast(),
+                                            )
+                                            .to_bytes(),
                                         )
                                     {
                                         // Compound is not allowed. But it may still be
@@ -850,10 +857,13 @@ unsafe fn trie_walk(
                                     }
                                     p = last_word(preword);
                                     if (*sp).complen > (*sp).compsplit
-                                        && !dictionary::reovim_spell_dictionary_compound(
-                                            slang,
-                                            p,
-                                            compflags.add(usize::from((*sp).compsplit)),
+                                        && !dictionary::can_compound(
+                                            &mut *slang,
+                                            core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                                            core::ffi::CStr::from_ptr(
+                                                compflags.add(usize::from((*sp).compsplit)).cast(),
+                                            )
+                                            .to_bytes(),
                                         )
                                     {
                                         break 'again;

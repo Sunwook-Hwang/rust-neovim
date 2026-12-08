@@ -125,7 +125,10 @@ unsafe fn init_spellfile() {
 /// it out when `undo`; then rebuild the matching .spl file.
 unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
     unsafe {
-        if !crate::spell_wordtree::valid_word(word, word.add(len as usize)) {
+        if !crate::spell_wordtree::valid_word_bytes(core::slice::from_raw_parts(
+            word,
+            len.max(0) as usize,
+        )) {
             reovim_spell_wordlist_message(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
             return;
         }
@@ -139,7 +142,6 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         let mut buffer: *mut c_void = ptr::null_mut();
         let mut new_spf = false;
         let mut fnamebuf = vec![0u8; MAXPATHL];
-        let mut fname: *mut u8;
         if idx == 0 {
             // use internal wordlist
             if !dictionary::has_int_wordlist() {
@@ -158,7 +160,6 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
             if let Some(last) = fnamebuf.last_mut() {
                 *last = 0;
             }
-            fname = fnamebuf.as_mut_ptr();
         } else {
             // If 'spellfile' isn't set figure out a good default value.
             if *get_spellfile() == 0 {
@@ -193,8 +194,8 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
                 reovim_spell_wordlist_message(M_BUFLOADED, ptr::null(), ptr::null(), 0, 0);
                 return;
             }
-            fname = fnamebuf.as_mut_ptr();
         }
+        let fname = fnamebuf.as_mut_ptr();
 
         // Whether the list file was opened; the original tests its (closed) handle.
         let mut opened = false;
@@ -298,7 +299,8 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
 
         if opened {
             // Update the .add.spl file.
-            builder::build(1, &mut fname, false, true, true);
+            let fname_cstr = core::ffi::CStr::from_ptr(fname.cast());
+            builder::build(&[fname_cstr], false, true, true);
             // If the .add file is edited somewhere, reload it.
             if !buffer.is_null() {
                 reovim_spell_wordlist_reload(buffer);

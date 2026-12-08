@@ -1,12 +1,13 @@
 //! Word-tree block storage, insertion and compression for building spell files.
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
-use crate::spell_characters::{reovim_spell_caps, reovim_spell_casefold};
+use crate::spell_characters::{caps_slice, casefold_curwin};
 use crate::spell_models::SpellInfo;
 use crate::upcalls::{
     reovim_upcall_l2_undo_global_ptr,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l5i_os_veryfast_breakcheck as veryfast_breakcheck,
 };
+use core::ffi::CStr;
 use core::num::NonZeroU32;
 use reovim_base::SyncCell;
 use std::collections::HashMap;
@@ -128,8 +129,6 @@ impl WordTreeArena {
     }
 }
 
-use crate::spell_affix::strlen;
-
 fn deref(arena: &mut WordTreeArena, node: NodeId) -> i32 {
     let mut cnt = 0;
     arena.node_mut(node).refs -= 1;
@@ -241,7 +240,7 @@ fn compress_node_with_interrupt(
     compressed
 }
 
-pub unsafe fn compress(spin: &mut SpellInfo, root: Option<NodeId>, name: *const u8) {
+pub fn compress(spin: &mut SpellInfo, root: Option<NodeId>, name: &CStr) {
     let Some(root_id) = root else {
         return;
     };
@@ -267,26 +266,26 @@ pub unsafe fn compress(spin: &mut SpellInfo, root: Option<NodeId>, name: *const 
             }
         },
     );
-    // SAFETY: Global verbose level pointer is initialized and `name` is a NUL-terminated C string.
-    unsafe {
-        if spin.verbose || *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
-            let perc = if tot > 1_000_000 {
-                (tot - n) / (tot / 100)
-            } else if tot == 0 {
-                0
-            } else {
-                (tot - n) * 100 / tot
-            };
-            let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-            let mut msg = b"Compressed ".to_vec();
-            msg.extend_from_slice(name_bytes);
-            let tail = format!(
-                ": {n} of {tot} nodes; {} ({}%) remaining\0",
-                tot - n,
-                i64::from(perc)
-            );
-            msg.extend_from_slice(tail.as_bytes());
-            crate::spell_sugfile::say(spin, msg.as_ptr());
+    // SAFETY: Global verbose level pointer is initialized on the main editor thread.
+    let verbose = spin.verbose || unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 };
+    if verbose {
+        let perc = if tot > 1_000_000 {
+            (tot - n) / (tot / 100)
+        } else if tot == 0 {
+            0
+        } else {
+            (tot - n) * 100 / tot
+        };
+        let mut msg = b"Compressed ".to_vec();
+        msg.extend_from_slice(name.to_bytes());
+        let tail = format!(
+            ": {n} of {tot} nodes; {} ({}%) remaining\0",
+            tot - n,
+            i64::from(perc)
+        );
+        msg.extend_from_slice(tail.as_bytes());
+        if let Ok(msg_cstr) = CStr::from_bytes_until_nul(&msg) {
+            crate::spell_sugfile::say(spin, msg_cstr);
         }
     }
 }
@@ -420,7 +419,7 @@ pub fn add_word_bytes(
     }
 }
 
-pub unsafe fn add_word_slice(
+pub fn add_word_slice(
     spin: &mut SpellInfo,
     word_bytes: &[u8],
     root: Option<NodeId>,
@@ -442,47 +441,41 @@ pub unsafe fn add_word_slice(
     );
     spin.msg_count += 1;
     // SAFETY: Main-thread reads of `compress_inc`, `compress_start`, `compress_added` globals.
-    unsafe {
-        if spin.compress_cnt > 1 {
-            spin.compress_cnt -= 1;
-            if spin.compress_cnt == 1 {
-                spin.arena.blocks_cnt += *compress_inc.get();
-            }
+    let (inc, start, added) = unsafe {
+        (
+            *compress_inc.get(),
+            *compress_start.get(),
+            *compress_added.get(),
+        )
+    };
+    if spin.compress_cnt > 1 {
+        spin.compress_cnt -= 1;
+        if spin.compress_cnt == 1 {
+            spin.arena.blocks_cnt += inc;
         }
-        let due = if spin.compress_cnt == 1 {
-            spin.arena.free_count() < MAXWLEN as i32
-        } else {
-            spin.arena.blocks_cnt >= *compress_start.get()
-        };
-        if due {
-            spin.arena.blocks_cnt -= *compress_inc.get();
-            spin.compress_cnt = *compress_added.get();
-            if spin.verbose {
+    }
+    let due = if spin.compress_cnt == 1 {
+        spin.arena.free_count() < MAXWLEN as i32
+    } else {
+        spin.arena.blocks_cnt >= start
+    };
+    if due {
+        spin.arena.blocks_cnt -= inc;
+        spin.compress_cnt = added;
+        if spin.verbose {
+            // SAFETY: Emits compression progress message on the main editor thread.
+            unsafe {
                 reovim_spell_wordtree_compressing();
             }
-            let foldroot = spin.foldroot;
-            compress(spin, foldroot, c"case-folded".as_ptr().cast());
-            if affix >= 0 {
-                let keeproot = spin.keeproot;
-                compress(spin, keeproot, c"keep-case".as_ptr().cast());
-            }
         }
-        OK
+        let foldroot = spin.foldroot;
+        compress(spin, foldroot, c"case-folded");
+        if affix >= 0 {
+            let keeproot = spin.keeproot;
+            compress(spin, keeproot, c"keep-case");
+        }
     }
-}
-
-pub unsafe fn add_word(
-    spin: &mut SpellInfo,
-    word: *const u8,
-    root: Option<NodeId>,
-    flags: i32,
-    region: i32,
-    affix: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `word` is a NUL-terminated C string.
-    let word_bytes = unsafe { core::ffi::CStr::from_ptr(word.cast()).to_bytes() };
-    // SAFETY: Same invariants as `add_word_slice`.
-    unsafe { add_word_slice(spin, word_bytes, root, flags, region, affix) }
+    OK
 }
 /// Pure Safe Rust check for spell-word character validity on a byte slice.
 /// Rejects ASCII control characters (`< b' '`) and a trailing `/` immediately before NUL/end.
@@ -501,92 +494,86 @@ pub fn has_valid_spell_word_chars(bytes: &[u8]) -> bool {
     true
 }
 
-pub unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
-    // SAFETY: caller guarantees `[word, end)` is a valid readable byte slice.
-    unsafe {
-        if !reovim_base::text_unicode::reovim_text_valid(word, end) {
-            return false;
-        }
-        let len = end.offset_from(word).max(0) as usize;
-        has_valid_spell_word_chars(core::slice::from_raw_parts(word, len))
-    }
+pub fn valid_word_bytes(word: &[u8]) -> bool {
+    // SAFETY: `[word.as_ptr(), word.as_ptr().add(word.len()))` is a valid readable slice.
+    let valid_utf8 = unsafe {
+        reovim_base::text_unicode::reovim_text_valid(word.as_ptr(), word.as_ptr().add(word.len()))
+    };
+    valid_utf8 && has_valid_spell_word_chars(word)
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn add_with_prefixes(
+fn add_with_prefixes(
     spin: &mut SpellInfo,
-    word: *const u8,
+    word: &[u8],
     root: Option<NodeId>,
     flags: i32,
     region: i32,
-    pfxlist: *const u8,
+    pfxlist: Option<&[u8]>,
     need_affix: bool,
 ) -> i32 {
-    // SAFETY: `word` and optional `pfxlist` are NUL-terminated; `root` is a valid trie root.
-    unsafe {
-        let mut res = OK;
-        let mut p = pfxlist;
-        while res == OK {
-            let has = !p.is_null() && *p != 0;
-            if !need_affix || has {
-                // The affix ID is a C `char`: keep its sign extension.
-                let id = if p.is_null() {
-                    0
-                } else {
-                    i32::from(*p.cast::<i8>())
-                };
-                res = add_word(spin, word, root, flags, region, id);
-            }
-            if !has {
-                break;
-            }
-            p = p.add(1);
-        }
-        res
+    let pfx = pfxlist.map_or(&[][..], |p| match p.iter().position(|&b| b == 0) {
+        Some(z) => &p[..z],
+        None => p,
+    });
+    if pfx.is_empty() {
+        return if need_affix {
+            OK
+        } else {
+            add_word_slice(spin, word, root, flags, region, 0)
+        };
     }
+    let mut res = OK;
+    for &b in pfx {
+        // The affix ID is a C `char`: keep its sign extension.
+        res = add_word_slice(spin, word, root, flags, region, i32::from(b as i8));
+        if res != OK {
+            return res;
+        }
+    }
+    if !need_affix {
+        res = add_word_slice(spin, word, root, flags, region, 0);
+    }
+    res
 }
-/// # Safety
-/// `word` and optional `pfxlist` are NUL-terminated C strings.
-pub unsafe fn store_word(
+pub fn store_word(
     spin: &mut SpellInfo,
-    word: *mut u8,
+    word: &[u8],
     flags: i32,
     region: i32,
-    pfxlist: *const u8,
+    pfxlist: Option<&[u8]>,
     need_affix: bool,
 ) -> i32 {
-    // SAFETY: `word` is NUL-terminated and `spin` holds live fold/keep trie roots.
-    unsafe {
-        let len = strlen(word);
-        let ct = reovim_spell_caps(word, word.add(len));
-        let mut fold = [0u8; MAXWLEN];
-        if !valid_word(word, word.add(len)) {
-            return FAIL;
-        }
-        reovim_spell_casefold(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-            word,
-            len as i32,
-            fold.as_mut_ptr(),
-            MAXWLEN as i32,
-        );
-        let foldroot = spin.foldroot;
-        let mut res = add_with_prefixes(
-            spin,
-            fold.as_ptr(),
-            foldroot,
-            ct | flags,
-            region,
-            pfxlist,
-            need_affix,
-        );
-        spin.foldwcount += 1;
-        if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {
-            let keeproot = spin.keeproot;
-            res = add_with_prefixes(spin, word, keeproot, flags, region, pfxlist, need_affix);
-            spin.keepwcount += 1;
-        }
-        res
+    let word = match word.iter().position(|&b| b == 0) {
+        Some(z) => &word[..z],
+        None => word,
+    };
+    if !valid_word_bytes(word) {
+        return FAIL;
     }
+    let ct = caps_slice(word);
+    let mut fold = [0u8; MAXWLEN];
+    let _ = casefold_curwin(word, &mut fold);
+    let fold_bytes = match fold.iter().position(|&b| b == 0) {
+        Some(z) => &fold[..z],
+        None => &fold[..],
+    };
+    let foldroot = spin.foldroot;
+    let mut res = add_with_prefixes(
+        spin,
+        fold_bytes,
+        foldroot,
+        ct | flags,
+        region,
+        pfxlist,
+        need_affix,
+    );
+    spin.foldwcount += 1;
+    if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {
+        let keeproot = spin.keeproot;
+        res = add_with_prefixes(spin, word, keeproot, flags, region, pfxlist, need_affix);
+        spin.keepwcount += 1;
+    }
+    res
 }
 /// Pure Safe Rust lexicographical byte-slice comparison returning `-1`/`0`/`1` (C `strcmp` contract).
 pub fn cmp_cstr_bytes(a: &[u8], b: &[u8]) -> i32 {
@@ -653,5 +640,15 @@ mod spell_wordtree_safe_tests {
         crate::spell_sugtable::clear(&mut arena, first_sib);
         arena.clear();
         assert_eq!(arena.free_count(), 0);
+    }
+
+    #[test]
+    fn valid_word_bytes_validates_utf8_and_spell_word_rules() {
+        assert!(super::valid_word_bytes(b"hello"));
+        assert!(super::valid_word_bytes("한글".as_bytes()));
+        assert!(super::valid_word_bytes(b"a/b"));
+        assert!(!super::valid_word_bytes(b"bad\tword"));
+        assert!(!super::valid_word_bytes(b"bad/"));
+        assert!(!super::valid_word_bytes(&[0xff, 0xfe]));
     }
 }

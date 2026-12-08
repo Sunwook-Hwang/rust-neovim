@@ -136,16 +136,14 @@ pub unsafe fn field<T>(p: *const c_void, n: usize) -> *mut T {
     // SAFETY: caller supplies a valid struct pointer and known field byte offset.
     unsafe { p.cast::<u8>().add(n).cast_mut().cast() }
 }
-unsafe fn alloc(lang: *mut u8) -> *mut Slang {
+pub(crate) fn alloc(lang: Option<&[u8]>) -> *mut Slang {
     let mut slang = Box::new(Slang::new());
-    if !lang.is_null() {
-        // SAFETY: `lang` is a non-null NUL-terminated C string.
-        let bytes = unsafe { core::ffi::CStr::from_ptr(lang.cast()).to_bytes() };
+    if let Some(bytes) = lang {
         slang.set_name_bytes(bytes);
     }
     Box::into_raw(slang)
 }
-unsafe fn close_buffer(b: *mut c_void) {
+pub(crate) unsafe fn close_buffer(b: *mut c_void) {
     // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
     unsafe {
         if b.is_null() {
@@ -155,7 +153,7 @@ unsafe fn close_buffer(b: *mut c_void) {
         allocation::xfree(b);
     }
 }
-fn clear_suggestion_safe(slang: &mut Slang) {
+pub(crate) fn clear_suggestion(slang: &mut Slang) {
     slang.sl_strie.clear();
     if !slang.sl_sugbuf.is_null() {
         // SAFETY: `sl_sugbuf` is a live suggestion buffer owned by `slang`.
@@ -196,7 +194,7 @@ fn reset_rust_fields(slang: &mut Slang) {
     slang.sl_regions[0] = 0;
 }
 
-fn clear_safe(slang: &mut Slang) {
+pub(crate) fn clear(slang: &mut Slang) {
     for prog in slang.sl_prefprog.drain(..) {
         if !prog.is_null() {
             // SAFETY: Each non-null `sl_prefprog` entry was compiled by `vim_regcomp`.
@@ -212,31 +210,14 @@ fn clear_safe(slang: &mut Slang) {
         }
         slang.sl_compprog = ptr::null_mut();
     }
-    clear_suggestion_safe(slang);
+    clear_suggestion(slang);
     reset_rust_fields(slang);
 }
 
-unsafe fn free(p: *mut Slang) {
+pub(crate) unsafe fn free(p: *mut Slang) {
     // SAFETY: `p` was allocated by `alloc` via `Box::into_raw` and is uniquely owned by the caller.
     let mut slang = unsafe { Box::from_raw(p) };
-    clear_safe(&mut slang);
-}
-unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
-    // SAFETY: Caller passes a live `Slang` and valid `word` (NUL-terminated when `len == -1`, or `len` bytes).
-    unsafe {
-        let raw = if len == -1 {
-            core::ffi::CStr::from_ptr(word.cast()).to_bytes()
-        } else if !(0..254).contains(&len) {
-            return;
-        } else {
-            let slice = core::slice::from_raw_parts(word, len as usize);
-            match slice.iter().position(|&b| b == 0) {
-                Some(z) => &slice[..z],
-                None => slice,
-            }
-        };
-        (*p).record_wordcount(raw, count);
-    }
+    clear(&mut slang);
 }
 /// Error returned when a `SYLLABLE` multi-character entry reaches or exceeds 30 bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,11 +270,6 @@ pub(crate) fn init_syllables_safe(slang: &mut Slang) -> i32 {
         buf.truncate(slash);
     }
     1
-}
-
-unsafe fn init_syllables(p: *mut Slang) -> i32 {
-    // SAFETY: Caller passes a live `Slang`.
-    init_syllables_safe(unsafe { &mut *p })
 }
 /// Pure Safe Rust lookup of a 2-byte spell region code inside a packed region list.
 pub fn match_region_code(regions: &[u8], code: &[u8]) -> i32 {
@@ -363,12 +339,8 @@ pub(crate) fn count_syllables_bytes(slang: &Slang, mut word: &[u8], arabic: bool
     count
 }
 
-unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
-    // SAFETY: Caller passes a live `Slang` and NUL-terminated `word`.
-    let (slang, bytes) = unsafe { (&*p, core::ffi::CStr::from_ptr(word.cast()).to_bytes()) };
-    count_syllables_bytes(slang, bytes, arabic_shaping())
-}
-unsafe fn clear_midword(w: *mut c_void) {
+pub(crate) unsafe fn clear_midword(w: *mut c_void) {
+    // SAFETY: Caller passes a live window pointer `w` whose syntax buffer has valid midword fields.
     unsafe {
         let s = characters::syntax(w);
         ptr::write_bytes(field::<bool>(s, OFF_B_SPELL_ISMW), false as u8, 256);
@@ -399,12 +371,12 @@ pub(crate) fn partition_midword_bytes(
     }
 }
 
-unsafe fn midword(p: *mut Slang, w: *mut c_void) {
-    // SAFETY: Caller passes a live `Slang` and window pointer `w`.
+pub(crate) unsafe fn midword(slang: &Slang, w: *mut c_void) {
+    let Some(mid) = slang.sl_midword.as_deref() else {
+        return;
+    };
+    // SAFETY: Caller passes a live window pointer `w` on the main editor thread.
     unsafe {
-        let Some(mid) = (*p).sl_midword.as_deref() else {
-            return;
-        };
         let syntax = characters::syntax(w);
         let ascii = &mut *field::<[bool; 256]>(syntax, OFF_B_SPELL_ISMW);
         let mut added_mb = Vec::new();
@@ -426,13 +398,6 @@ unsafe fn midword(p: *mut Slang, w: *mut c_void) {
         }
     }
 }
-unsafe fn region(r: *const u8, name: *const u8) -> i32 {
-    unsafe {
-        let regions = core::ffi::CStr::from_ptr(r.cast()).to_bytes();
-        let code = core::slice::from_raw_parts(name, 2);
-        match_region_code(regions, code)
-    }
-}
 /// Pure Safe Rust check for whether `(word, split)` matches any adjacent pair of patterns in `patterns`.
 pub fn matches_compound_pattern(word: &[u8], split: usize, patterns: &[Vec<u8>]) -> bool {
     patterns
@@ -440,16 +405,6 @@ pub fn matches_compound_pattern(word: &[u8], split: usize, patterns: &[Vec<u8>])
         .0
         .iter()
         .any(|[left, right]| compound_pair_matches(word, split, left, right))
-}
-
-pub unsafe fn reovim_spell_dictionary_compound_pattern(
-    p: *mut u8,
-    length: i32,
-    patterns: &[Vec<u8>],
-) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `p`.
-    let word = unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() };
-    matches_compound_pattern(word, length.max(0) as usize, patterns)
 }
 /// Encode each Latin-1 spell compound flag byte (`0x01..=0xFF`) as UTF-8 into `out`,
 /// always writing a trailing NUL byte when `out` is non-empty. Returns the byte length
@@ -480,7 +435,7 @@ pub(crate) fn encode_latin1_flags_utf8(flags: &[u8], out: &mut [u8]) -> usize {
     pos
 }
 
-fn can_compound_safe(slang: &mut Slang, word: &[u8], flag_bytes: &[u8]) -> bool {
+pub(crate) fn can_compound(slang: &mut Slang, word: &[u8], flag_bytes: &[u8]) -> bool {
     if slang.sl_compprog.is_null() {
         return false;
     }
@@ -541,45 +496,43 @@ pub fn matches_compound_rule(comprules: &[u8], flags: &[u8]) -> bool {
     false
 }
 /// Pure Safe Rust wrapper matching `slang.sl_comprules` against `flag_bytes`.
-pub(crate) fn compound_rule_safe(slang: &Slang, flag_bytes: &[u8]) -> bool {
+pub(crate) fn compound_rule(slang: &Slang, flag_bytes: &[u8]) -> bool {
     let Some(comprules) = slang.sl_comprules.as_deref() else {
         return false;
     };
     matches_compound_rule(comprules, flag_bytes)
 }
-unsafe fn prefix(
+pub(crate) fn prefix(
     total: i32,
     index: i32,
     flags: i32,
-    word: *mut u8,
-    p: *mut Slang,
+    word: &core::ffi::CStr,
+    slang: &mut Slang,
     required: bool,
 ) -> i32 {
-    // SAFETY: Caller passes a live `Slang`, valid `sl_pidxs` range, and NUL-terminated `word`.
-    unsafe {
-        let slang = &mut *p;
-        let id = ((flags as u32) >> 24) as i32;
-        let mut count = total - 1;
-        while count >= 0 {
-            let value = slang.sl_ptrie.idxs[(index + count) as usize];
-            count -= 1;
-            if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
-                continue;
-            }
-            let prog = &mut slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize];
-            if !(*prog).is_null() {
-                if !regex_exec_program(prog, false, word, 0) {
-                    continue;
-                }
-            } else if required {
-                continue;
-            }
-            return value;
+    let id = ((flags as u32) >> 24) as i32;
+    let mut count = total - 1;
+    while count >= 0 {
+        let value = slang.sl_ptrie.idxs[(index + count) as usize];
+        count -= 1;
+        if id != value & 255 || (flags & 0x100 != 0 && value & 0x0200_0000 != 0) {
+            continue;
         }
-        0
+        let prog = &mut slang.sl_prefprog[(((value as u32) >> 8) & 0xffff) as usize];
+        if !(*prog).is_null() {
+            // SAFETY: `*prog` is a compiled prefix regex and `word` is a NUL-terminated `CStr`.
+            if !unsafe { regex_exec_program(prog, false, word.as_ptr().cast(), 0) } {
+                continue;
+            }
+        } else if required {
+            continue;
+        }
+        return value;
     }
+    0
 }
-unsafe fn open_buffer() -> *mut c_void {
+pub(crate) fn open_buffer() -> *mut c_void {
+    // SAFETY: Allocates and initializes a spell scratch buffer on the main editor thread.
     unsafe {
         let b = allocation::reovim_xcalloc(1, BUF_SIZE);
         *field::<bool>(b, OFF_B_SPELL) = true;
@@ -607,37 +560,36 @@ pub(crate) fn format_wordlist_filename(base: &[u8], encoding: &[u8], out: &mut [
     used
 }
 
-unsafe fn wordlist_filename(out: *mut u8) {
+pub(crate) fn wordlist_filename(out: &mut [u8]) {
     let wl = clone_int_wordlist();
     let base = wl
         .as_deref()
         .map_or(&[][..], |b| b.strip_suffix(&[0]).unwrap_or(b));
-    // SAFETY: Caller supplies a 4096-byte writable buffer and valid NUL-terminated encoding pointer.
-    unsafe {
+    // SAFETY: `characters::encoding()` returns a static NUL-terminated encoding C string.
+    let enc = unsafe {
         let enc_ptr = characters::encoding();
-        let enc = if enc_ptr.is_null() {
+        if enc_ptr.is_null() {
             &[][..]
         } else {
             core::ffi::CStr::from_ptr(enc_ptr.cast()).to_bytes()
-        };
-        let dst = core::slice::from_raw_parts_mut(out, 4096);
-        let _ = format_wordlist_filename(base, enc, dst);
-    }
+        }
+    };
+    let _ = format_wordlist_filename(base, enc, out);
 }
-unsafe fn delete_wordlist() {
+pub(crate) fn delete_wordlist() {
     let Some(wl) = clone_int_wordlist() else {
         return;
     };
     let mut file = [0u8; 4096];
-    // SAFETY: `wl` is NUL-terminated and `file` is a 4096-byte writable buffer.
+    wordlist_filename(&mut file);
+    // SAFETY: `wl` and `file` are NUL-terminated paths on the main editor thread.
     unsafe {
         os_remove(wl.as_ptr());
-        wordlist_filename(file.as_mut_ptr());
         os_remove(file.as_ptr());
     }
     let _ = take_int_wordlist();
 }
-unsafe fn free_all() {
+pub(crate) fn free_all() {
     // SAFETY: Traverses live buffer list and loaded `first_lang` chain during dictionary teardown.
     unsafe {
         let mut b =
@@ -651,11 +603,12 @@ unsafe fn free_all() {
             first_lang_set((*p).sl_next);
             free(p);
         }
-        delete_wordlist();
-        clear_repl_pair();
     }
+    delete_wordlist();
+    clear_repl_pair();
 }
-unsafe fn reload() {
+pub(crate) fn reload() {
+    // SAFETY: Reinitializes spell tables and walks the live window list on the main editor thread.
     unsafe {
         characters::reovim_spell_table_init();
         free_all();
@@ -671,70 +624,24 @@ unsafe fn reload() {
         }
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native supplies live dictionary/window records and original allocation, regex and storage contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_spell_dictionary_alloc,alloc,(p:*mut u8)->*mut Slang);
-export!(reovim_spell_dictionary_free,free,(p:*mut Slang)->());
 
 /// # Safety
-/// Native supplies a live `Slang` pointer on the main editor thread.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_clear(p: *mut Slang) {
-    // SAFETY: Caller passes a live exclusively mutable `Slang`.
-    clear_safe(unsafe { &mut *p });
+/// Called on the main editor thread during teardown to remove temporary internal wordlist files.
+pub unsafe extern "C-unwind" fn reovim_spell_dictionary_wordlist_delete() {
+    delete_wordlist();
 }
 
 /// # Safety
-/// Native supplies a live `Slang` pointer on the main editor thread.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_suggestion_clear(p: *mut Slang) {
-    // SAFETY: Caller passes a live exclusively mutable `Slang`.
-    clear_suggestion_safe(unsafe { &mut *p });
-}
-
-export!(reovim_spell_dictionary_count_word,count_word,(p:*mut Slang,w:*mut u8,n:i32,c:u8)->());
-export!(reovim_spell_dictionary_syllable_init,init_syllables,(p:*mut Slang)->i32);
-export!(reovim_spell_dictionary_syllables,syllables,(p:*mut Slang,w:*const u8)->i32);
-export!(reovim_spell_dictionary_midword_clear,clear_midword,(w:*mut c_void)->());
-export!(reovim_spell_dictionary_midword,midword,(p:*mut Slang,w:*mut c_void)->());
-export!(reovim_spell_dictionary_region,region,(r:*const u8,n:*const u8)->i32);
-
-/// # Safety
-/// Native supplies a live `Slang` and NUL-terminated `w` and `f` C strings.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_compound(
-    p: *mut Slang,
-    w: *const u8,
-    f: *const u8,
-) -> bool {
-    // SAFETY: Caller passes a live `Slang` and NUL-terminated `w` and `f`.
-    let (slang, word, flags) = unsafe {
-        (
-            &mut *p,
-            core::ffi::CStr::from_ptr(w.cast()).to_bytes(),
-            core::ffi::CStr::from_ptr(f.cast()).to_bytes(),
-        )
-    };
-    can_compound_safe(slang, word, flags)
+/// Called on the main editor thread to free all loaded spell dictionaries and clear buffer lists.
+pub unsafe extern "C-unwind" fn reovim_spell_dictionary_free_all() {
+    free_all();
 }
 
 /// # Safety
-/// Native supplies a live `Slang` and NUL-terminated `f` C string.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_compound_rule(
-    p: *mut Slang,
-    f: *const u8,
-) -> bool {
-    // SAFETY: Caller passes a live `Slang` and NUL-terminated `f`.
-    let (slang, flags) = unsafe { (&*p, core::ffi::CStr::from_ptr(f.cast()).to_bytes()) };
-    compound_rule_safe(slang, flags)
+/// Called on the main editor thread to reload spell dictionaries for active windows.
+pub unsafe extern "C-unwind" fn reovim_spell_dictionary_reload() {
+    reload();
 }
-export!(reovim_spell_dictionary_prefix,prefix,(n:i32,i:i32,f:i32,w:*mut u8,p:*mut Slang,r:bool)->i32);
-export!(reovim_spell_dictionary_open,open_buffer,()->*mut c_void);
-export!(reovim_spell_dictionary_close,close_buffer,(b:*mut c_void)->());
-export!(reovim_spell_dictionary_wordlist_name,wordlist_filename,(b:*mut u8)->());
-export!(reovim_spell_dictionary_wordlist_delete,delete_wordlist,()->());
-export!(reovim_spell_dictionary_free_all,free_all,()->());
-export!(reovim_spell_dictionary_reload,reload,()->());
 
 #[cfg(test)]
 mod spell_safe_helper_tests {
@@ -884,9 +791,9 @@ mod spell_safe_helper_tests {
     fn clear_safe_compound_rule_and_zeroed_free_defaults() {
         let mut slang = super::Slang::new();
         slang.sl_comprules = Some(b"ab/[cd]e".to_vec());
-        assert!(super::compound_rule_safe(&slang, b"ab"));
-        assert!(super::compound_rule_safe(&slang, b"ce"));
-        assert!(!super::compound_rule_safe(&slang, b"zz"));
+        assert!(super::compound_rule(&slang, b"ab"));
+        assert!(super::compound_rule(&slang, b"ce"));
+        assert!(!super::compound_rule(&slang, b"zz"));
 
         slang.sl_compmax = 5;
         slang.sl_compminlen = 3;

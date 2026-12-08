@@ -164,7 +164,7 @@ fn read_cnt_vec(r: &mut Reader, n: usize) -> Result<Vec<u8>, i32> {
     r.take(len).map(<[u8]>::to_vec).map_err(|_| OTHER)
 }
 
-unsafe fn arabic_shaping() -> bool {
+fn arabic_shaping() -> bool {
     // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
     unsafe {
         *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
@@ -306,20 +306,6 @@ fn finish_table(t: &Table) -> i32 {
         1
     }
 }
-unsafe fn charflags(f: *const u8, n: i32, fol: *const u8) {
-    // SAFETY: Caller passes `f` with `n` bytes and NUL-terminated `fol`.
-    let (flags, fol_bytes, arabic) = unsafe {
-        let flags = if n <= 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(f, n as usize)
-        };
-        let fol_bytes = CStr::from_ptr(fol.cast()).to_bytes();
-        (flags, fol_bytes, arabic_shaping())
-    };
-    let t = build_charflags_table(flags, fol_bytes, arabic);
-    finish_table(&t);
-}
 fn read_charflags(r: &mut Reader) -> i32 {
     let f = match read_cnt_vec(r, 1) {
         Ok(v) => v,
@@ -330,9 +316,7 @@ fn read_charflags(r: &mut Reader) -> i32 {
         Err(e) => return e,
     };
     if !f.is_empty() && !t.is_empty() {
-        // SAFETY: `arabic_shaping` reads global option slots on the main editor thread.
-        let arabic = unsafe { arabic_shaping() };
-        let tab = build_charflags_table(&f, &t, arabic);
+        let tab = build_charflags_table(&f, &t, arabic_shaping());
         finish_table(&tab);
     }
     if f.is_empty() != t.is_empty() {
@@ -909,7 +893,7 @@ pub fn spell_file_read_error_message(code: i32) -> Option<&'static core::ffi::CS
     }
 }
 
-unsafe fn error_result(r: i32) -> bool {
+fn error_result(r: i32) -> bool {
     if let Some(msg) = spell_file_read_error_message(r) {
         // SAFETY: `msg` is a static NUL-terminated ASCII C string.
         unsafe {
@@ -918,147 +902,160 @@ unsafe fn error_result(r: i32) -> bool {
     }
     r != 0
 }
-unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
-    unsafe {
-        match magic(r) {
-            FORM | TRUNC => {
-                {
-                    let b: &[u8] = b"E757: This does not look like a spell file";
-                    semsg_bytes_raw(b.as_ptr(), b.len());
-                };
-                return false;
+fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
+    match magic(r) {
+        FORM | TRUNC => {
+            let b: &[u8] = b"E757: This does not look like a spell file";
+            // SAFETY: `b` is a valid UTF-8 byte slice on the main editor thread.
+            unsafe {
+                semsg_bytes_raw(b.as_ptr(), b.len());
             }
-            OTHER => {
+            return false;
+        }
+        OTHER => {
+            // SAFETY: `name` and `strerror(r.error)` are valid NUL-terminated C strings.
+            unsafe {
                 crate::spell_affix::semsg_fmt(
                     c"E5042: Failed to read spell file %s: %s".as_ptr().cast(),
                     &[
-                        crate::spell_affix::FormatArg::Str(name),
+                        crate::spell_affix::FormatArg::Str(name.as_ptr().cast()),
                         crate::spell_affix::FormatArg::Str(strerror(r.error)),
                     ],
                 );
-                return false;
             }
-            _ => {}
-        }
-        let version = r.byte();
-        if version < 50 {
-            emsg(c"E771: Old spell file, needs to be updated".as_ptr().cast());
             return false;
         }
-        if version > 50 {
+        _ => {}
+    }
+    let version = r.byte();
+    if version < 50 {
+        // SAFETY: Static NUL-terminated C string passed to `emsg`.
+        unsafe {
+            emsg(c"E771: Old spell file, needs to be updated".as_ptr().cast());
+        }
+        return false;
+    }
+    if version > 50 {
+        // SAFETY: Static NUL-terminated C string passed to `emsg`.
+        unsafe {
             emsg(
                 c"E772: Spell file is for newer version of Vim"
                     .as_ptr()
                     .cast(),
             );
-            return false;
         }
-        loop {
-            let kind = r.byte();
-            if kind == 255 {
-                break;
-            }
-            let flags = r.byte();
-            let n = r.get4c();
-            if n < 0 {
-                error_result(TRUNC);
-                return false;
-            }
-            let res = match kind {
-                15 => {
-                    let Some(info) = read_nul_vec(r, n as usize) else {
-                        return false;
-                    };
-                    (*p).sl_info = Some(info);
-                    0
-                }
-                0 => read_region_into(r, &mut (*p).sl_regions, n),
-                1 => read_charflags(r),
-                2 => {
-                    let Some(mid) = read_nul_vec(r, n as usize) else {
-                        return false;
-                    };
-                    (*p).sl_midword = Some(mid);
-                    0
-                }
-                3 => prefcond(r, &mut *p),
-                4 => rep(r, &mut (*p).sl_rep, &mut (*p).sl_rep_first),
-                12 => rep(r, &mut (*p).sl_repsal, &mut (*p).sl_repsal_first),
-                5 => sal(r, &mut *p, arabic_shaping()),
-                6 => read_sofo(r, &mut *p),
-                7 => {
-                    let Ok(bytes) = r.take(n as usize) else {
-                        return false;
-                    };
-                    let bytes = match bytes.iter().position(|&b| b == 0) {
-                        Some(z) => &bytes[..z],
-                        None => bytes,
-                    };
-                    apply_map_bytes(&mut *p, bytes);
-                    0
-                }
-                13 => words(r, &mut *p, n),
-                11 => {
-                    (*p).sl_sugtime = r.get8ctime();
-                    0
-                }
-                14 => {
-                    (*p).sl_nosplitsugs = true;
-                    0
-                }
-                16 => {
-                    (*p).sl_nocompoundsugs = true;
-                    0
-                }
-                8 => compound(r, &mut *p, n),
-                10 => {
-                    (*p).sl_nobreak = true;
-                    0
-                }
-                9 => {
-                    let Ok(bytes) = r.take(n as usize) else {
-                        return false;
-                    };
-                    let bytes = match bytes.iter().position(|&b| b == 0) {
-                        Some(z) => &bytes[..z],
-                        None => bytes,
-                    };
-                    (*p).sl_syllable = Some(bytes.to_vec());
-                    if dictionary::init_syllables_safe(&mut *p) != 1 {
-                        return false;
-                    }
-                    0
-                }
-                _ => {
-                    if flags & 1 != 0 {
-                        emsg(c"E770: Unsupported section in spell file".as_ptr().cast());
-                        return false;
-                    }
-                    if r.take(n as usize).is_err() {
-                        error_result(TRUNC);
-                        return false;
-                    }
-                    0
-                }
-            };
-            if error_result(res) {
-                return false;
-            }
-        }
-        let res = read_tree(r, &mut (*p).sl_ftrie, false, 0);
-        if error_result(res) {
-            return false;
-        }
-        let res = read_tree(r, &mut (*p).sl_ktrie, false, 0);
-        if error_result(res) {
-            return false;
-        }
-        let res = read_tree(r, &mut (*p).sl_ptrie, true, (*p).sl_prefprog.len() as i32);
-        !error_result(res)
+        return false;
     }
+    loop {
+        let kind = r.byte();
+        if kind == 255 {
+            break;
+        }
+        let flags = r.byte();
+        let n = r.get4c();
+        if n < 0 {
+            error_result(TRUNC);
+            return false;
+        }
+        let res = match kind {
+            15 => {
+                let Some(info) = read_nul_vec(r, n as usize) else {
+                    return false;
+                };
+                slang.sl_info = Some(info);
+                0
+            }
+            0 => read_region_into(r, &mut slang.sl_regions, n),
+            1 => read_charflags(r),
+            2 => {
+                let Some(mid) = read_nul_vec(r, n as usize) else {
+                    return false;
+                };
+                slang.sl_midword = Some(mid);
+                0
+            }
+            3 => prefcond(r, slang),
+            4 => rep(r, &mut slang.sl_rep, &mut slang.sl_rep_first),
+            12 => rep(r, &mut slang.sl_repsal, &mut slang.sl_repsal_first),
+            5 => sal(r, slang, arabic_shaping()),
+            6 => read_sofo(r, slang),
+            7 => {
+                let Ok(bytes) = r.take(n as usize) else {
+                    return false;
+                };
+                let bytes = match bytes.iter().position(|&b| b == 0) {
+                    Some(z) => &bytes[..z],
+                    None => bytes,
+                };
+                apply_map_bytes(slang, bytes);
+                0
+            }
+            13 => words(r, slang, n),
+            11 => {
+                slang.sl_sugtime = r.get8ctime();
+                0
+            }
+            14 => {
+                slang.sl_nosplitsugs = true;
+                0
+            }
+            16 => {
+                slang.sl_nocompoundsugs = true;
+                0
+            }
+            8 => compound(r, slang, n),
+            10 => {
+                slang.sl_nobreak = true;
+                0
+            }
+            9 => {
+                let Ok(bytes) = r.take(n as usize) else {
+                    return false;
+                };
+                let bytes = match bytes.iter().position(|&b| b == 0) {
+                    Some(z) => &bytes[..z],
+                    None => bytes,
+                };
+                slang.sl_syllable = Some(bytes.to_vec());
+                if dictionary::init_syllables_safe(slang) != 1 {
+                    return false;
+                }
+                0
+            }
+            _ => {
+                if flags & 1 != 0 {
+                    // SAFETY: Static NUL-terminated C string passed to `emsg`.
+                    unsafe {
+                        emsg(c"E770: Unsupported section in spell file".as_ptr().cast());
+                    }
+                    return false;
+                }
+                if r.take(n as usize).is_err() {
+                    error_result(TRUNC);
+                    return false;
+                }
+                0
+            }
+        };
+        if error_result(res) {
+            return false;
+        }
+    }
+    let res = read_tree(r, &mut slang.sl_ftrie, false, 0);
+    if error_result(res) {
+        return false;
+    }
+    let res = read_tree(r, &mut slang.sl_ktrie, false, 0);
+    if error_result(res) {
+        return false;
+    }
+    let res = read_tree(r, &mut slang.sl_ptrie, true, slang.sl_prefprog.len() as i32);
+    !error_result(res)
 }
 unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *mut Slang {
+    // SAFETY: Caller passes NUL-terminated `name`, optional NUL-terminated `lang`, and optional live `old`.
     unsafe {
+        let name_cstr = CStr::from_ptr(name.cast());
         let fd = os_fopen(name, c"r".as_ptr().cast());
         let mut p = ptr::null_mut();
         let mut stack = false;
@@ -1089,18 +1086,22 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
                 verbose_leave();
             }
             p = if old.is_null() {
-                let q = dictionary::reovim_spell_dictionary_alloc(lang);
-                (*q).set_fname_bytes(CStr::from_ptr(name.cast()).to_bytes());
-                (*q).sl_add = is_spell_add_filename(
-                    core::ffi::CStr::from_ptr(path_tail(name).cast()).to_bytes(),
-                );
+                let lang_bytes = if lang.is_null() {
+                    None
+                } else {
+                    Some(CStr::from_ptr(lang.cast()).to_bytes())
+                };
+                let q = dictionary::alloc(lang_bytes);
+                (*q).set_fname_bytes(name_cstr.to_bytes());
+                (*q).sl_add =
+                    is_spell_add_filename(CStr::from_ptr(path_tail(name).cast()).to_bytes());
                 q
             } else {
                 old
             };
             let _ = estack_push(9, name, 0);
             stack = true;
-            contents(&mut Reader::read_all(fd), p, name)
+            contents(&mut Reader::read_all(fd), &mut *p, name_cstr)
         };
         if ok {
             if old.is_null() && !lang.is_null() {
@@ -1112,7 +1113,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
                 *lang = 0;
             }
             if !p.is_null() && old.is_null() {
-                dictionary::reovim_spell_dictionary_free(p);
+                dictionary::free(p);
             }
             p = ptr::null_mut();
         }
@@ -1124,27 +1125,6 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
         }
         p
     }
-}
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native provides valid stream, dictionary, table and allocation ownership contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_spell_file_set_charflags,charflags,(f:*const u8,n:i32,t:*const u8)->());
-
-/// # Safety
-/// Native passes a valid `Table` pointer on the main editor thread.
-pub unsafe extern "C-unwind" fn reovim_spell_file_finish(t: *mut Table) -> i32 {
-    // SAFETY: Caller passes a valid initialized `Table` pointer.
-    finish_table(unsafe { &*t })
-}
-
-/// # Safety
-/// Native passes a live `Slang` pointer and a NUL-terminated MAP string `s`.
-pub unsafe extern "C-unwind" fn reovim_spell_file_map(p: *mut Slang, s: *const u8) {
-    // SAFETY: Caller passes a live `Slang` and NUL-terminated `s`.
-    let (slang, bytes) = unsafe { (&mut *p, CStr::from_ptr(s.cast()).to_bytes()) };
-    apply_map_bytes(slang, bytes);
 }
 /// Pure Safe Rust check for whether a byte terminates a SAL rule's leading characters.
 pub const fn is_sal_lead_terminator(c: i32) -> bool {
@@ -1161,7 +1141,17 @@ pub fn is_spell_add_filename(tail: &[u8]) -> bool {
     tail.windows(8).any(|w| w == b".add.spl")
 }
 
-export!(reovim_spell_file_load,load,(f:*mut u8,l:*mut u8,p:*mut Slang,s:bool)->*mut Slang);
+/// # Safety
+/// Native passes NUL-terminated `f`, optional `l`, and optional live `p`.
+pub unsafe extern "C-unwind" fn reovim_spell_file_load(
+    f: *mut u8,
+    l: *mut u8,
+    p: *mut Slang,
+    s: bool,
+) -> *mut Slang {
+    // SAFETY: Caller satisfies `load`'s pointer contracts.
+    unsafe { load(f, l, p, s) }
+}
 
 #[cfg(test)]
 mod spell_file_read_safe_tests {

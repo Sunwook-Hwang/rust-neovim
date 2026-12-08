@@ -290,13 +290,10 @@ fn try_change(su: &mut SugInfo) {
 }
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
 fn suggest_intern(su: &mut SugInfo, interactive: bool) {
-    // SAFETY: Main-thread read of `sps_flags` and `.sug` loader upcall.
-    let flags = unsafe {
-        let flags = *sps_flags.get();
-        // Load the .sug file(s) that are available and not done yet.
-        sugload::reovim_spell_sugload_files();
-        flags
-    };
+    // SAFETY: Main-thread read of `sps_flags`.
+    let flags = unsafe { *sps_flags.get() };
+    // Load the .sug file(s) that are available and not done yet.
+    sugload::load();
     // 1. Try special cases, such as repeating a word: "the the" -> "the".
     try_special(su);
     // 2. Try inserting/deleting/swapping/changing a letter, use REP entries or split up

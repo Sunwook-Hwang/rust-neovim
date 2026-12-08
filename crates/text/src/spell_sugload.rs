@@ -20,61 +20,63 @@ const M_MISMATCH: i32 = 4;
 const M_READ_ERROR: i32 = 5;
 
 /// Read one .sug file into `slang`; returns the message kind of the failure, if any.
-unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
-    unsafe {
-        // <SUGHEADER>: <fileID> <versionnr> <timestamp>
-        let mut magic = [0u8; 6];
-        for b in &mut magic {
-            *b = r.byte() as u8;
-        }
-        if magic != *VIMSUGMAGIC {
-            return Some(M_NOT_SUG);
-        }
-        let c = r.byte();
-        if c < VIMSUGVERSION {
-            return Some(M_OLD);
-        } else if c > VIMSUGVERSION {
-            return Some(M_NEWER);
-        }
-        // The timestamp must match the one in the .spl file.
-        if r.get8ctime() != (*slang).sl_sugtime {
-            return Some(M_MISMATCH);
-        }
-        // <SUGWORDTREE>: <wordtree>
-        if file_read::read_tree(r, &mut (*slang).sl_strie, false, 0) != 0 {
+fn read(slang: &mut Slang, r: &mut Reader) -> Option<i32> {
+    // <SUGHEADER>: <fileID> <versionnr> <timestamp>
+    let mut magic = [0u8; 6];
+    for b in &mut magic {
+        *b = r.byte() as u8;
+    }
+    if magic != *VIMSUGMAGIC {
+        return Some(M_NOT_SUG);
+    }
+    let c = r.byte();
+    if c < VIMSUGVERSION {
+        return Some(M_OLD);
+    } else if c > VIMSUGVERSION {
+        return Some(M_NEWER);
+    }
+    // The timestamp must match the one in the .spl file.
+    if r.get8ctime() != slang.sl_sugtime {
+        return Some(M_MISMATCH);
+    }
+    // <SUGWORDTREE>: <wordtree>
+    if file_read::read_tree(r, &mut slang.sl_strie, false, 0) != 0 {
+        return Some(M_READ_ERROR);
+    }
+    // <SUGTABLE>: <sugwcount> <sugline> ...
+    // The table is kept in a buffer without a swap file: it is rarely used and large.
+    slang.sl_sugbuf = dictionary::open_buffer();
+    let wcount = r.get4c();
+    if wcount < 0 {
+        return Some(M_READ_ERROR);
+    }
+    // Read all the wordnr lists into the buffer, one NUL-terminated list per line.
+    let mut line: Vec<u8> = Vec::with_capacity(100);
+    for wordnr in 0..wcount {
+        let Some(list) = r.nul_terminated() else {
             return Some(M_READ_ERROR);
-        }
-        // <SUGTABLE>: <sugwcount> <sugline> ...
-        // The table is kept in a buffer without a swap file: it is rarely used and large.
-        (*slang).sl_sugbuf = dictionary::reovim_spell_dictionary_open();
-        let wcount = r.get4c();
-        if wcount < 0 {
-            return Some(M_READ_ERROR);
-        }
-        // Read all the wordnr lists into the buffer, one NUL-terminated list per line.
-        let mut line: Vec<u8> = Vec::with_capacity(100);
-        for wordnr in 0..wcount {
-            let Some(list) = r.nul_terminated() else {
-                return Some(M_READ_ERROR);
-            };
-            line.clear();
-            line.extend_from_slice(list);
-            if reovim_spell_sugtable_append(
-                (*slang).sl_sugbuf,
+        };
+        line.clear();
+        line.extend_from_slice(list);
+        // SAFETY: `sl_sugbuf` is a live suggestion buffer opened above and `line` is NUL-terminated.
+        if unsafe {
+            reovim_spell_sugtable_append(
+                slang.sl_sugbuf,
                 wordnr,
                 line.as_mut_ptr(),
                 line.len() as i32,
-            ) {
-                return Some(M_READ_ERROR);
-            }
+            )
+        } {
+            return Some(M_READ_ERROR);
         }
-        // Count the words in the trees, needed to turn a word number into a word.
-        sugtable::count_words(&(*slang).sl_ftrie.byts, &mut (*slang).sl_ftrie.idxs);
-        sugtable::count_words(&(*slang).sl_strie.byts, &mut (*slang).sl_strie.idxs);
-        None
     }
+    // Count the words in the trees, needed to turn a word number into a word.
+    sugtable::count_words(&slang.sl_ftrie.byts, &mut slang.sl_ftrie.idxs);
+    sugtable::count_words(&slang.sl_strie.byts, &mut slang.sl_strie.idxs);
+    None
 }
-pub unsafe fn load() {
+pub fn load() {
+    // SAFETY: Reads current window's live language list and opens matching `.sug` files on the main thread.
     unsafe {
         let syn = characters::syntax(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
@@ -82,18 +84,18 @@ pub unsafe fn load() {
         let langp = &*syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         // Do this for all languages that support sound folding.
         for lpi in 0..langp.len {
-            let slang = (*langp.data.cast::<Language>().add(lpi as usize)).lp_slang;
-            if (*slang).sl_sugtime == 0 || (*slang).sl_sugloaded {
+            let slang = &mut *(*langp.data.cast::<Language>().add(lpi as usize)).lp_slang;
+            if slang.sl_sugtime == 0 || slang.sl_sugloaded {
                 continue;
             }
             // Change ".spl" to ".sug" and open the file. When the file isn't found silently
             // skip it. Do set "sl_sugloaded" so that we don't try again and again.
-            (*slang).sl_sugloaded = true;
-            let fname_bytes = (*slang).fname_bytes();
+            slang.sl_sugloaded = true;
+            let fname_bytes = slang.fname_bytes();
             let Some(dot_idx) = fname_bytes.iter().rposition(|&b| b == b'.') else {
                 continue;
             };
-            let dotp = (*slang).fname_ptr().add(dot_idx);
+            let dotp = slang.fname_ptr().add(dot_idx);
             if fnamecmp(dotp, c".spl".as_ptr().cast()) != 0 {
                 continue;
             }
@@ -115,7 +117,7 @@ pub unsafe fn load() {
                         &[crate::spell_affix::FormatArg::Str(sug_fname.as_ptr())],
                     );
                     if kind == M_READ_ERROR {
-                        dictionary::reovim_spell_dictionary_suggestion_clear(slang);
+                        dictionary::clear_suggestion(slang);
                     }
                 }
                 fclose(fd);
@@ -123,6 +125,4 @@ pub unsafe fn load() {
         }
     }
 }
-/// # Safety
-/// Current window and loaded languages satisfy the suggestion loader contract.
 pub use load as reovim_spell_sugload_files;

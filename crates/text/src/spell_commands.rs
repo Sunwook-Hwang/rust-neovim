@@ -80,7 +80,7 @@ pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
         let mut slang = dictionary::first_lang_get();
         while !slang.is_null() {
             if same_file(fname, (*slang).fname_ptr()) {
-                dictionary::reovim_spell_dictionary_clear(slang);
+                dictionary::clear(&mut *slang);
                 if file_read::reovim_spell_file_load(
                     fname.cast_mut(),
                     ptr::null_mut(),
@@ -90,7 +90,7 @@ pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
                 .is_null()
                 {
                     // reloading failed, clear the language
-                    dictionary::reovim_spell_dictionary_clear(slang);
+                    dictionary::clear(&mut *slang);
                 }
                 redraw_all_later(35);
                 didit = true;
@@ -150,7 +150,10 @@ pub unsafe fn ex_mkspell(eap: *mut c_void) {
             return;
         }
         let forceit = *eap.cast::<u8>().add(OFF_EA_FORCEIT).cast::<i32>() != 0;
-        builder::build(fcount, fnames, ascii, forceit, false);
+        let fname_cstrs: Vec<&core::ffi::CStr> = (0..fcount.max(0) as usize)
+            .map(|i| core::ffi::CStr::from_ptr((*fnames.add(i)).cast()))
+            .collect();
+        builder::build(&fname_cstrs, ascii, forceit, false);
         free_wild(fcount, fnames);
     }
 }

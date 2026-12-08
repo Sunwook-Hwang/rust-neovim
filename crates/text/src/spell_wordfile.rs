@@ -125,9 +125,8 @@ fn say_bytes(spin: &SpellInfo, prefix: &[u8], body: &[u8], suffix: &[u8]) {
     msg.extend_from_slice(body);
     msg.extend_from_slice(suffix);
     msg.push(0);
-    // SAFETY: `msg` is NUL-terminated for the duration of `say`.
-    unsafe {
-        crate::spell_sugfile::say(spin, msg.as_ptr());
+    if let Ok(cstr) = CStr::from_bytes_until_nul(&msg) {
+        crate::spell_sugfile::say(spin, cstr);
     }
 }
 
@@ -548,21 +547,7 @@ fn store_cstr_word(
     need_affix: bool,
 ) -> i32 {
     debug_assert!(word_z.contains(&0));
-    let pfx_ptr = pfxlist.map_or(ptr::null(), |p| {
-        debug_assert!(p.contains(&0));
-        p.as_ptr()
-    });
-    // SAFETY: `word_z` and optional `pfxlist` are NUL-terminated slices owned by the caller.
-    unsafe {
-        store(
-            spin,
-            word_z.as_mut_ptr(),
-            flags,
-            region,
-            pfx_ptr,
-            need_affix,
-        )
-    }
+    store(spin, word_z, flags, region, pfxlist, need_affix)
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]

@@ -299,7 +299,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
             growsize: 2,
             data: ptr::null_mut(),
         };
-        dictionary::reovim_spell_dictionary_midword_clear(w);
+        dictionary::clear_midword(w);
         let spl_bytes =
             CStr::from_ptr((*field::<*const u8>(syntax(w), OFF_B_P_SPL)).cast()).to_bytes();
         let mut copy_buf = Vec::with_capacity(spl_bytes.len() + 1);
@@ -399,9 +399,9 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     if matched {
                         let mut mask = 255;
                         if !filename && !region.is_null() {
-                            let found = dictionary::reovim_spell_dictionary_region(
-                                (*language).sl_regions.as_ptr(),
-                                region,
+                            let found = dictionary::match_region_code(
+                                &(*language).sl_regions,
+                                core::slice::from_raw_parts(region, 2),
                             );
                             if found == 255 {
                                 if (*language).sl_add {
@@ -421,7 +421,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         }
                         if mask != 0 {
                             append(&mut array, language, mask, false);
-                            dictionary::reovim_spell_dictionary_midword(language, w);
+                            dictionary::midword(&*language, w);
                             if (*language).sl_nobreak {
                                 nobreak = true;
                             }
@@ -446,7 +446,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     if !dictionary::has_int_wordlist() {
                         continue;
                     }
-                    dictionary::reovim_spell_dictionary_wordlist_name(file);
+                    dictionary::wordlist_filename(core::slice::from_raw_parts_mut(file, 4096));
                 } else {
                     let len = part(&mut spellfile, file, 4092);
                     ptr::copy_nonoverlapping(c".spl".as_ptr().cast::<u8>(), file.add(len), 5);
@@ -494,9 +494,9 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 if !language.is_null() {
                     let mut mask = 255;
                     if !use_region.is_null() && !dont_use_region {
-                        let found = dictionary::reovim_spell_dictionary_region(
-                            (*language).sl_regions.as_ptr(),
-                            use_region,
+                        let found = dictionary::match_region_code(
+                            &(*language).sl_regions,
+                            core::slice::from_raw_parts(use_region, 2),
                         );
                         if found != 255 {
                             mask = 1 << found;
@@ -506,7 +506,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     }
                     if mask != 0 {
                         append(&mut array, language, mask, true);
-                        dictionary::reovim_spell_dictionary_midword(language, w);
+                        dictionary::midword(&*language, w);
                     }
                 }
             }

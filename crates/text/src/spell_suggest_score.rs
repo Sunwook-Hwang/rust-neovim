@@ -75,7 +75,7 @@ pub fn can_be_compound(sp: &TryState, slang: &Slang, compflags: &mut [u8], flag:
     if slang.sl_comprules.is_some() && complen > compsplit {
         compflags[complen] = flag as u8;
         compflags[complen + 1] = 0;
-        let v = dictionary::compound_rule_safe(slang, &compflags[compsplit..=complen]);
+        let v = dictionary::compound_rule(slang, &compflags[compsplit..=complen]);
         compflags[complen] = 0;
         return v;
     }
