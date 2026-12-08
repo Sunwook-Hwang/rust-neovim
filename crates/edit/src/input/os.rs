@@ -732,13 +732,11 @@ export!(safe reovim_read_error_exit,()->!,_h,{
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
     crate::event::lifecycle::leave::reovim_preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
 });
-unsafe fn try_read(bytes: *mut u8, maximum: i32, change: i32) -> Option<i32> {
-    if maximum <= 0 || OS_INPUT_BUF.with_borrow(OsInputBuffer::available) == 0 {
+fn try_read(dst: &mut [u8], change: i32) -> Option<i32> {
+    if dst.is_empty() || OS_INPUT_BUF.with_borrow(OsInputBuffer::available) == 0 {
         return None;
     }
     reovim_reset_cursorhold_wait(change);
-    // SAFETY: Caller passes writable `bytes` of length `maximum`.
-    let dst = unsafe { core::slice::from_raw_parts_mut(bytes, maximum as usize) };
     let count = OS_INPUT_BUF.with_borrow_mut(|buf| buf.read_into(dst));
     Some(count as i32)
 }
@@ -746,7 +744,12 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     if change != with_os_state(|s| s.cursorhold_tb_change_cnt) {
         reovim_reset_cursorhold_wait(change);
     }
-    if let Some(count) = try_read(bytes, maximum, change) {
+    let dst = if maximum > 0 && !bytes.is_null() {
+        core::slice::from_raw_parts_mut(bytes, maximum as usize)
+    } else {
+        &mut []
+    };
+    if let Some(count) = try_read(dst, change) {
         return count;
     }
 
@@ -789,7 +792,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     if super::buffer::reovim_typebuf_changed(change) {
         return 0;
     }
-    if let Some(count) = try_read(bytes, maximum, change) {
+    if let Some(count) = try_read(dst, change) {
         return count;
     }
     if maximum != 0 && reovim_pending_events(events) {

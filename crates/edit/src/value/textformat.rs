@@ -602,12 +602,13 @@ pub(crate) fn comment_leaders_equal(
     idx2 == leader2_len && idx1 == leader1_len
 }
 
-unsafe fn fmt_check_par(
+fn fmt_check_par(
     lnum: i32,
-    leader_len: *mut i32,
-    leader_flags: *mut *mut u8,
+    leader_len: &mut i32,
+    leader_flags: &mut *mut u8,
     do_comments: bool,
 ) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `lnum` is a valid buffer line and `leader_len`/`leader_flags` are valid mutable refs.
     unsafe {
         let line = retired::ml_get(lnum);
         if do_comments {
@@ -647,28 +648,18 @@ fn ends_in_white(lnum: i32) -> bool {
 /// Whether the two comment leaders given are the same.  White-space is
 /// ignored in the first line.  The whole of 'leader1' must match
 /// 'leader2_len' characters from 'leader2'.
-unsafe fn same_leader(
+fn same_leader(
     lnum: i32,
     leader1_len: i32,
-    leader1_flags: *mut u8,
+    flags1: Option<&[u8]>,
     leader2_len: i32,
-    leader2_flags: *mut u8,
+    flags2: Option<&[u8]>,
 ) -> bool {
+    if leader1_len == 0 {
+        return leader2_len == 0;
+    }
+    // SAFETY: Single-threaded editor runtime; `lnum` and `lnum + 1` are valid buffer lines.
     unsafe {
-        if leader1_len == 0 {
-            return leader2_len == 0;
-        }
-
-        let flags1 = if leader1_flags.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(leader1_flags.cast()).to_bytes())
-        };
-        let flags2 = if leader2_flags.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(leader2_flags.cast()).to_bytes())
-        };
         let line1_len = retired::ml_get_len(lnum) as usize;
         if let CommentLeaderDecision::Decided(join) = decide_leader_join_by_flags(
             flags1,
@@ -707,20 +698,14 @@ fn paragraph_start(lnum: i32) -> bool {
             return true; // after empty line
         }
         let do_comments = has(b'q'); // format comments
-        if fmt_check_par(
-            lnum - 1,
-            &raw mut leader_len,
-            &raw mut leader_flags,
-            do_comments,
-        ) != 0
-        {
+        if fmt_check_par(lnum - 1, &mut leader_len, &mut leader_flags, do_comments) != 0 {
             return true; // after non-paragraph line
         }
 
         if fmt_check_par(
             lnum,
-            &raw mut next_leader_len,
-            &raw mut next_leader_flags,
+            &mut next_leader_len,
+            &mut next_leader_flags,
             do_comments,
         ) != 0
         {
@@ -733,13 +718,11 @@ fn paragraph_start(lnum: i32) -> bool {
         if has(b'n') && retired::get_number_indent(lnum) > 0 {
             return true; // numbered item starts in "lnum".
         }
-        if !same_leader(
-            lnum - 1,
-            leader_len,
-            leader_flags,
-            next_leader_len,
-            next_leader_flags,
-        ) {
+        let f1 = (!leader_flags.is_null())
+            .then(|| core::ffi::CStr::from_ptr(leader_flags.cast()).to_bytes());
+        let f2 = (!next_leader_flags.is_null())
+            .then(|| core::ffi::CStr::from_ptr(next_leader_flags.cast()).to_bytes());
+        if !same_leader(lnum - 1, leader_len, f1, next_leader_len, f2) {
             return true; // change of comment leader.
         }
         false
@@ -1167,8 +1150,8 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
         if (*cursor()).line > 1 {
             is_not_par = fmt_check_par(
                 (*cursor()).line - 1,
-                &raw mut leader_len,
-                &raw mut leader_flags,
+                &mut leader_len,
+                &mut leader_flags,
                 do_comments,
             ) != 0;
         } else {
@@ -1176,8 +1159,8 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
         }
         next_is_not_par = fmt_check_par(
             (*cursor()).line,
-            &raw mut next_leader_len,
-            &raw mut next_leader_flags,
+            &mut next_leader_len,
+            &mut next_leader_flags,
             do_comments,
         ) != 0;
         is_end_par = is_not_par || next_is_not_par;
@@ -1209,8 +1192,8 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
             } else {
                 next_is_not_par = fmt_check_par(
                     (*cursor()).line + 1,
-                    &raw mut next_leader_len,
-                    &raw mut next_leader_flags,
+                    &mut next_leader_len,
+                    &mut next_leader_flags,
                     do_comments,
                 ) != 0;
                 if do_number_indent {
@@ -1254,14 +1237,12 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
                 }
 
                 // When the comment leader changes, it's the end of the paragraph.
+                let f1 = (!leader_flags.is_null())
+                    .then(|| core::ffi::CStr::from_ptr(leader_flags.cast()).to_bytes());
+                let f2 = (!next_leader_flags.is_null())
+                    .then(|| core::ffi::CStr::from_ptr(next_leader_flags.cast()).to_bytes());
                 if (*cursor()).line >= lines()
-                    || !same_leader(
-                        (*cursor()).line,
-                        leader_len,
-                        leader_flags,
-                        next_leader_len,
-                        next_leader_flags,
-                    )
+                    || !same_leader((*cursor()).line, leader_len, f1, next_leader_len, f2)
                 {
                     // Special case: If the next line starts with a line comment
                     // and this line has a line comment after some text, the

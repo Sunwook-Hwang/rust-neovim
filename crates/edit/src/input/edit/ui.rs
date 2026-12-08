@@ -28,8 +28,14 @@ pub(crate) const GRID: usize = 10304;
 /// `offsetof(win_T,w_grid_alloc.chars)`.
 pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
 #[inline]
-pub(crate) unsafe fn grid_start(view: *mut c_void, row: i32) {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(view.cast(), row) }
+pub(crate) fn grid_start(window: reovim_state::typed_refs::WindowRef, row: i32) {
+    // SAFETY: `window` is a valid `WindowRef` and `GRID` is the `w_grid` field offset.
+    unsafe {
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
+            window.as_ptr().cast::<u8>().add(GRID).cast(),
+            row,
+        )
+    }
 }
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush as grid_flush;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_getchar as grid_character;
@@ -69,7 +75,7 @@ ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
     };
     let row = *window().add(ROW).cast::<i32>();
     super::with_edit_state(|s| s.put_char = super::PutCharState::None);
-    grid_start(window().add(GRID).cast(), row);
+    grid_start(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()), row);
     let col;
     let mut next_state = super::PutCharState::None;
     if *window().add(RIGHTLEFT).cast::<i32>() != 0 {
@@ -117,7 +123,7 @@ ui!(reovim_edit_unputchar, () -> (), _h, {
             schar,
             attr,
         } => {
-            grid_start(window().add(GRID).cast(), row);
+            grid_start(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()), row);
             grid_put(col, schar, attr);
             grid_flush();
         }

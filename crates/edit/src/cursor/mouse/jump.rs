@@ -217,7 +217,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     s.jump.separator_offset = separator_offset;
                 });
                 if *crate::value::window::host::visual_active()
-                    && (buffer(wp) != buffer(*crate::value::window::host::current_win())
+                    && (buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp))
+                        != buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                            *crate::value::window::host::current_win(),
+                        ))
                         || (status_offset == 0
                             && separator_offset == 0
                             && (if reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
@@ -468,8 +471,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 let n =
                     (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).line;
                 if *dragging > 0
-                    && n == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(w))
-                        .read(reovim_state::typed_refs::buf::LINES)
+                    && n == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                    ))
+                    .read(reovim_state::typed_refs::buf::LINES)
                     && n == reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .read(reovim_state::typed_refs::win::TOPLINE)
                 {

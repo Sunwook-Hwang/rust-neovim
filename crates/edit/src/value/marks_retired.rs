@@ -39,12 +39,12 @@ pub(super) enum MarkRowKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MarkUiError {
+pub(super) enum MarkUiError<'a> {
     NoMarksSet,
-    NoMarksMatching(*const u8),
+    NoMarksMatching(&'a core::ffi::CStr),
     InvalidArgument,
     ArgumentRequired,
-    InvalidArgumentDetail(*const u8),
+    InvalidArgumentDetail(&'a core::ffi::CStr),
 }
 
 /// Pure Safe Rust formatter for `:marks`, `:jumps`, and `:changes` rows.
@@ -108,8 +108,8 @@ pub(super) fn emit_mark_row(kind: MarkRowKind, indicator: u8, distance: i32, pos
     }
 }
 
-pub(super) unsafe fn emit_mark_ui_error(err: MarkUiError) {
-    // SAFETY: Caller ensures any pointer payload inside `MarkUiError` is a valid NUL-terminated C string.
+pub(super) fn emit_mark_ui_error(err: MarkUiError<'_>) {
+    // SAFETY: All `CStr` payloads are NUL-terminated and error reporting globals are live.
     unsafe {
         match err {
             MarkUiError::NoMarksSet => {
@@ -118,7 +118,7 @@ pub(super) unsafe fn emit_mark_ui_error(err: MarkUiError) {
             MarkUiError::NoMarksMatching(arg) => {
                 crate::message::semsg_fmt(
                     c"E283: No marks matching \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(arg)],
+                    &[crate::message::FormatArg::Str(arg.as_ptr().cast())],
                 );
             }
             MarkUiError::InvalidArgument => {
@@ -130,7 +130,7 @@ pub(super) unsafe fn emit_mark_ui_error(err: MarkUiError) {
             MarkUiError::InvalidArgumentDetail(arg) => {
                 crate::message::semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(arg)],
+                    &[crate::message::FormatArg::Str(arg.as_ptr().cast())],
                 );
             }
         }

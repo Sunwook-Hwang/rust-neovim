@@ -285,9 +285,13 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
 
 /// Fast main-thread read-only byte snapshot of an ASCII-only buffer for background indexing.
 /// Returns `None` if the buffer contains any non-ASCII byte (so caller uses main-thread `build_index`).
-unsafe fn snapshot_ascii_lines(buf: *mut c_void, line_count: i32) -> Option<Vec<u8>> {
+fn snapshot_ascii_lines(
+    buf: reovim_state::typed_refs::BufferRef,
+    line_count: i32,
+) -> Option<Vec<u8>> {
     use crate::storage::memline::{self, DataBlock, MASK};
-    // SAFETY: Caller guarantees live main-thread `buf` and `ml`.
+    let buf = buf.as_ptr();
+    // SAFETY: `buf` is a live main-thread `BufferRef` and `ml` is initialized.
     unsafe {
         let l = memline::lines(buf);
         if (*l).file.is_null() {
@@ -449,15 +453,17 @@ fn fnv64(bytes: &[u8]) -> u64 {
 
 /// Builds a compact `BufferWordIndex` (zero per-word heap allocations) by scanning `buf`'s
 /// `memline` `DataBlock`s directly.
-unsafe fn build_index(
-    buf: *mut c_void,
-    curbuf: *mut c_void,
+fn build_index(
+    buf: reovim_state::typed_refs::BufferRef,
+    curbuf: reovim_state::typed_refs::BufferRef,
     fnum: i32,
     changedtick: i64,
     chartab: [u64; 4],
 ) -> Option<BufferWordIndex> {
     use crate::storage::memline::{self, DataBlock, MASK};
-    // SAFETY: Caller guarantees live main-thread `buf`, `ml`, and `crate::value::expression::text::chartab()`.
+    let buf = buf.as_ptr();
+    let curbuf = curbuf.as_ptr();
+    // SAFETY: `buf` and `curbuf` are live main-thread `BufferRef`s and `ml`/`chartab()` are initialized.
     unsafe {
         let l = memline::lines(buf);
         if (*l).file.is_null() {
@@ -760,11 +766,16 @@ where
             None => true,
         };
         if need_rebuild {
+            let (Some(buf_ref), Some(curbuf_ref)) = (
+                reovim_state::typed_refs::BufferRef::from_raw(buf),
+                reovim_state::typed_refs::BufferRef::from_raw(curbuf),
+            ) else {
+                return false;
+            };
             if line_count >= BG_INDEX_MIN_LINES {
                 let job_key = (key, fnum, changedtick, chartab_hash(&chartab));
                 if !cache.inflight.contains(&job_key) {
-                    // SAFETY: main-thread read-only snapshot of `buf`'s `DataBlock`s.
-                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count) } {
+                    if let Some(packed_lines) = snapshot_ascii_lines(buf_ref, line_count) {
                         cache.inflight.insert(job_key);
                         let _ = bg_sender().send(BgJob {
                             key,
@@ -780,9 +791,7 @@ where
                     return false;
                 }
             }
-            // SAFETY: main-thread `buf`, `curbuf`, `ml`, `crate::value::expression::text::chartab()`.
-            let Some(new_idx) = (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab) })
-            else {
+            let Some(new_idx) = build_index(buf_ref, curbuf_ref, fnum, changedtick, chartab) else {
                 return false;
             };
             if !cache.insert_bounded(key, new_idx) {

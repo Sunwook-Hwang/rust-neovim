@@ -311,11 +311,9 @@ fn filter_insert(kind: i32, key: u64) {
     });
 }
 
-/// # Safety
-/// `table` is the live ring of `kind`, `input_hf::length()` entries long.
-unsafe fn filter_may_contain(kind: i32, key: u64, table: *const HistoryEntry) -> bool {
+fn filter_may_contain(kind: i32, key: u64, table: &[HistoryEntry]) -> bool {
     FILTER.with_borrow_mut(|filter| {
-        let length = input_hf::length() as usize;
+        let length = table.len();
         let slot = &mut filter.kinds[kind as usize];
         // Stale hashes pile up as old entries rotate out; past twice the ring size
         // the set is rebuilt so it stays bounded by 'history'.
@@ -324,13 +322,10 @@ unsafe fn filter_may_contain(kind: i32, key: u64, table: *const HistoryEntry) ->
         }
         let set = slot.get_or_insert_with(|| {
             let mut set = HashSet::with_capacity(length);
-            for index in 0..length {
-                // SAFETY: `index < length`, and the caller guarantees `table` holds
-                // `length` initialized entries; a non-null string is NUL-terminated
-                // with its separator byte at `length + 1`.
-                unsafe {
-                    let entry = &*table.add(index);
-                    if !entry.string.is_null() {
+            for entry in table {
+                if !entry.string.is_null() {
+                    // SAFETY: Non-null history entry string is NUL-terminated with its separator byte at `entry.length + 1`.
+                    unsafe {
                         let text = CStr::from_ptr(entry.string.cast()).to_bytes();
                         let separator = if kind == 1 {
                             *entry.string.add(entry.length + 1) as i32
@@ -357,7 +352,8 @@ fn contains(kind: i32, string: &CStr, move_to_front: i32, separator: i32) -> i32
         }
         let table = *input_hf::history().add(kind as usize);
         let key = filter_key(kind, target, separator);
-        if !filter_may_contain(kind, key, table) {
+        let table_slice = core::slice::from_raw_parts(table, input_hf::length() as usize);
+        if !filter_may_contain(kind, key, table_slice) {
             return 0;
         }
         let mut index = newest;

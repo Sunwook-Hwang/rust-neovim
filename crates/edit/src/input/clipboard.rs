@@ -50,14 +50,14 @@ fn clipboard_message(kind: ClipboardMessage) {
     }
 }
 
-unsafe fn clipboard_provider(setting: bool, args: *mut List) -> Value {
+fn clipboard_provider(setting: bool, args: &mut List) -> Value {
     let method = if setting { c"set" } else { c"get" };
-    // SAFETY: Caller passes a valid `List` pointer; `"clipboard"` and `method` are static C strings.
+    // SAFETY: `args` is a valid mutable `List` ref; `"clipboard"` and `method` are static C strings.
     unsafe {
         dn_eval_call_provider(
             c"clipboard".as_ptr().cast_mut().cast(),
             method.as_ptr().cast_mut().cast(),
-            args.cast(),
+            (args as *mut List).cast(),
             setting,
         )
     }
@@ -145,7 +145,7 @@ pub(crate) fn reovim_clipboard_get(
         let args = value::reovim_tv_list_alloc(1);
         let byte = name as u8;
         value::reovim_tv_list_append_string(args, &byte, 1);
-        let result = clipboard_provider(false, args);
+        let result = clipboard_provider(false, &mut *args);
         let mut show_error = true;
         let success = 'convert: {
             if result.kind != 4 {
@@ -277,7 +277,7 @@ pub fn reovim_clipboard_set(mut name: i32, reg: &YankRegister) {
         value::reovim_tv_list_append_string(args, &kind, 1);
         let byte = name as u8;
         value::reovim_tv_list_append_string(args, &byte, 1);
-        clipboard_provider(true, args);
+        clipboard_provider(true, &mut *args);
     }
 }
 /// Nested batches defer provider writes until the outermost batch ends.

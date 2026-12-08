@@ -14,10 +14,11 @@ fn white(c: i32) -> bool {
 fn space(c: i32) -> bool {
     matches!(c, 9..=13 | 32)
 }
-unsafe fn class(p: *const u8) -> i32 {
+fn class(text: &core::ffi::CStr) -> i32 {
+    // SAFETY: `text` is NUL-terminated and `curbuf->b_chartab` is initialized on the main thread.
     unsafe {
         crate::unicode::reovim_mb_class(
-            p,
+            text.as_ptr().cast(),
             buffer()
                 .add(crate::input::edit::text::KEYWORD_OFFSET)
                 .cast(),
@@ -37,7 +38,8 @@ fn word(c: i32) -> bool {
         )
     }
 }
-unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+    // SAFETY: `ci` holds a live grapheme cursor; grapheme break and arabic shaping globals are live.
     unsafe {
         crate::render::reovim_utfc_next_direct(
             ci,
@@ -324,14 +326,18 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     space_column += 1;
                 }
             } else {
-                let mut category = class(super::lifecycle::cursor_text());
+                let mut category = class(core::ffi::CStr::from_ptr(
+                    super::lifecycle::cursor_text().cast(),
+                ));
                 loop {
                     if !super::with_edit_state(|s| s.revins.on) {
                         crate::input::edit::edit_hf::decrement();
                     }
                     let ch = crate::input::edit::lifecycle::cursor_character();
                     let previous = category;
-                    category = class(super::lifecycle::cursor_text());
+                    category = class(core::ffi::CStr::from_ptr(
+                        super::lifecycle::cursor_text().cast(),
+                    ));
                     if mode == 2 && !space(ch) {
                         mode = 3;
                         temp = i32::from(word(ch));

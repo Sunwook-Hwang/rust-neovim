@@ -444,9 +444,16 @@ fn end_value() -> crate::value::Value {
         data: crate::value::Payload { number: 0 },
     }
 }
-unsafe fn format(out: *mut u8, size: usize, fmt: *const u8, args: *mut crate::value::Value) {
+fn format(out: &mut [u8], fmt: &CStr, args: &mut [crate::value::Value]) {
+    // SAFETY: `out` is bounded by `out.len()`, `fmt` is NUL-terminated, and `args` is end-terminated.
     unsafe {
-        crate::format::output::reovim_vsnprintf_typval(out, size, fmt, ptr::null_mut(), args);
+        crate::format::output::reovim_vsnprintf_typval(
+            out.as_mut_ptr(),
+            out.len(),
+            fmt.as_ptr().cast(),
+            ptr::null_mut(),
+            args.as_mut_ptr(),
+        );
     }
 }
 /// Parse leading ASCII decimal digits into `i32` (wrapping on overflow, matching C `atoi` for digits).
@@ -601,7 +608,7 @@ export!(safe reovim_get_expr_line,()->*mut u8,h,{
     });
     let Some(copy)=copy else {return ptr::null_mut();};
     let Some(_guard)=ExprDepthGuard::try_enter() else {return copy;};
-    let result=host::evaluate(copy,true,false);
+    let result=host::evaluate(CStr::from_ptr(copy.cast()),true,false);
     crate::input::free(copy.cast());result
 });
 pub fn reovim_get_expr_line_src() -> *mut u8 {

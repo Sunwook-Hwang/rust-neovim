@@ -116,7 +116,9 @@ impl MouseWindowGuard {
                     return None;
                 }
                 *crate::value::window::host::current_win() = target;
-                *crate::value::window::host::current_buf() = buffer(target);
+                *crate::value::window::host::current_buf() = buffer(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(target),
+                );
             }
             Some(Self { old })
         }
@@ -130,7 +132,9 @@ impl MouseWindowGuard {
             )
             .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
             *crate::value::window::host::current_win() = self.old;
-            *crate::value::window::host::current_buf() = buffer(self.old);
+            *crate::value::window::host::current_buf() = buffer(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(self.old),
+            );
         }
     }
 }

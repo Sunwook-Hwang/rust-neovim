@@ -918,7 +918,8 @@ pub fn reovim_ins_mouse(c: i32) {
                 && crate::value::window::control::reovim_win_valid(old)
             {
                 *crate::value::window::host::current_win() = old;
-                *crate::value::window::host::current_buf() = buffer(old);
+                *crate::value::window::host::current_buf() =
+                    buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(old));
                 if crate::storage::buffer::reovim_buffer_type(
                     *crate::value::window::host::current_buf(),
                     4,
@@ -940,7 +941,8 @@ pub fn reovim_ins_mouse(c: i32) {
                 && crate::value::window::control::reovim_win_valid(new)
             {
                 *crate::value::window::host::current_win() = new;
-                *crate::value::window::host::current_buf() = buffer(new);
+                *crate::value::window::host::current_buf() =
+                    buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(new));
             }
             crate::input::edit::reovim_set_can_cindent(true);
         }

@@ -1350,35 +1350,34 @@ pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
 /// # Safety
 /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
 pub use mark_mb_adjustpos as reovim_mark_mb_adjustpos;
-unsafe fn add_mark(
-    l: *mut List,
-    name: *const u8,
-    p: *const Position,
+fn add_mark(
+    l: &mut List,
+    name: &core::ffi::CStr,
+    p: &Position,
     num: i32,
-    fname: *const u8,
+    fname: Option<&core::ffi::CStr>,
 ) -> i32 {
+    if p.line <= 0 {
+        return 1;
+    }
+    // SAFETY: `l` is a live `List`, `name`/`fname` are NUL-terminated `CStr`s, and dict/list APIs are live.
     unsafe {
-        if (*p).line <= 0 {
-            return 1;
-        }
         let d = dict_alloc();
         list_append_dict(l, d);
         let pos = list_alloc(-3);
         for n in [
             i64::from(num),
-            i64::from((*p).line),
-            i64::from(if (*p).col < MAXCOL {
-                (*p).col + 1
-            } else {
-                MAXCOL
-            }),
-            i64::from((*p).extra),
+            i64::from(p.line),
+            i64::from(if p.col < MAXCOL { p.col + 1 } else { MAXCOL }),
+            i64::from(p.extra),
         ] {
             list_append_number(pos, n);
         }
-        if dict_add_str_len(d, b"mark".as_ptr(), 4, name, -1) == 0
+        if dict_add_str_len(d, b"mark".as_ptr(), 4, name.as_ptr().cast(), -1) == 0
             || dict_add_list(d, b"pos".as_ptr(), 3, pos) == 0
-            || !fname.is_null() && dict_add_str_len(d, b"file".as_ptr(), 4, fname, -1) == 0
+            || fname.is_some_and(|f| {
+                dict_add_str_len(d, b"file".as_ptr(), 4, f.as_ptr().cast(), -1) == 0
+            })
         {
             return 0;
         }
@@ -1388,25 +1387,27 @@ unsafe fn add_mark(
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
+    // SAFETY: Caller passes valid `buf_T` and `List` pointers.
     unsafe {
+        let l = &mut *l;
         let num = load::<i32>(b, 0_usize);
         let mut name = [b'\'', b' ', 0];
         for i in 0..26 {
             name[1] = b'a' + i as u8;
             add_mark(
                 l,
-                name.as_ptr(),
-                &raw const (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position,
+                core::ffi::CStr::from_bytes_with_nul_unchecked(&name),
+                &(*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position,
                 num,
-                ptr::null(),
+                None,
             );
         }
         add_mark(
             l,
-            c"''".as_ptr().cast(),
-            field(*host::current_win(), MARKHOST_WIN_PCMARK),
+            c"''",
+            &*field::<Position>(*host::current_win(), MARKHOST_WIN_PCMARK),
             load(*host::current_buf(), 0_usize),
-            ptr::null(),
+            None,
         );
         for (key, offset) in [
             (b'"', MARKHOST_BUF_LAST_CURSOR),
@@ -1418,7 +1419,13 @@ pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
             (b'>', MARKHOST_BUF_VISUAL_END),
         ] {
             name[1] = key;
-            add_mark(l, name.as_ptr(), field(b, offset), num, ptr::null());
+            add_mark(
+                l,
+                core::ffi::CStr::from_bytes_with_nul_unchecked(&name),
+                &*field::<Position>(b, offset),
+                num,
+                None,
+            );
         }
     }
 }
@@ -1428,6 +1435,7 @@ use reovim_get_buf_local_marks as get_buf_local_marks;
 pub unsafe fn reovim_get_global_marks(l: *mut List) {
     // SAFETY: Caller passes a valid list pointer and global marks table is initialized.
     unsafe {
+        let l = &mut *l;
         let mut name = [b'\'', b' ', 0];
         for i in 0..36 {
             let m = host::global_marks().add(i);
@@ -1444,10 +1452,10 @@ pub unsafe fn reovim_get_global_marks(l: *mut List) {
                 name[1] = global_mark_char(i).unwrap_or(0);
                 add_mark(
                     l,
-                    name.as_ptr(),
-                    &raw const (*m).mark.position,
+                    core::ffi::CStr::from_bytes_with_nul_unchecked(&name),
+                    &(*m).mark.position,
                     (*m).mark.number,
-                    fname.as_ptr(),
+                    Some(core::ffi::CStr::from_ptr(fname.as_ptr().cast())),
                 );
             }
         }
@@ -1582,31 +1590,40 @@ fn mark_title_ensure_printed() -> bool {
 fn contains_byte(bytes: &[u8], c: i32) -> bool {
     u8::try_from(c).is_ok_and(|b| bytes.contains(&b))
 }
-unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u8, current: i32) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {
-        if c == -1 {
-            if !mark_title_take() {
-                let err = if arg.is_null() {
-                    self::retired::MarkUiError::NoMarksSet
-                } else {
-                    self::retired::MarkUiError::NoMarksMatching(arg)
-                };
-                self::retired::emit_mark_ui_error(err);
-            }
-            return;
+fn show_one_mark(
+    c: i32,
+    arg: Option<&core::ffi::CStr>,
+    p: Option<&Position>,
+    name_arg: Option<&core::ffi::CStr>,
+    current: bool,
+) {
+    if c == -1 {
+        if !mark_title_take() {
+            let err = match arg {
+                None => self::retired::MarkUiError::NoMarksSet,
+                Some(a) => self::retired::MarkUiError::NoMarksMatching(a),
+            };
+            self::retired::emit_mark_ui_error(err);
         }
+        return;
+    }
+    let Some(p) = p else {
+        return;
+    };
+    // SAFETY: Single-threaded editor runtime; `got_int`, message output, and `p` are live.
+    unsafe {
         if *crate::value::host::got_int()
-            || (!arg.is_null()
-                && !contains_byte(core::ffi::CStr::from_ptr(arg.cast()).to_bytes(), c))
-            || (*p).line == 0
+            || arg.is_some_and(|a| !contains_byte(a.to_bytes(), c))
+            || p.line == 0
         {
             return;
         }
-        let name = if name_arg.is_null() && current != 0 {
-            OwnedMarkName::owned(mark_line(&*p, 15))
+        let name = if name_arg.is_none() && current {
+            OwnedMarkName::owned(mark_line(p, 15))
         } else {
-            OwnedMarkName::borrowed(name_arg)
+            OwnedMarkName::borrowed(
+                name_arg.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast()),
+            )
         };
         if !crate::message::reovim_message_filtered(name.as_ptr()) {
             if mark_title_ensure_printed() {
@@ -1620,7 +1637,7 @@ unsafe fn show_one_mark(c: i32, arg: *mut u8, p: *mut Position, name_arg: *mut u
                 if !name.as_ptr().is_null() {
                     crate::message::reovim_msg_outtrans(
                         name.as_ptr(),
-                        if current != 0 { 4 } else { 0 },
+                        if current { 4 } else { 0 },
                         false,
                     );
                 }
@@ -1718,25 +1735,27 @@ fn parse_delmark_token(input: &[u8]) -> Result<(DelmarkAction, usize), ()> {
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_ex_marks(eap: *mut c_void) {
     unsafe {
-        let mut arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
-        if !arg.is_null() && *arg == 0 {
-            arg = ptr::null_mut();
-        }
+        let raw_arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
+        let arg = (!raw_arg.is_null() && *raw_arg != 0)
+            .then(|| core::ffi::CStr::from_ptr(raw_arg.cast()));
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         show_one_mark(
             39,
             arg,
-            field(*host::current_win(), MARKHOST_WIN_PCMARK),
-            ptr::null_mut(),
-            1,
+            Some(&*field::<Position>(
+                *host::current_win(),
+                MARKHOST_WIN_PCMARK,
+            )),
+            None,
+            true,
         );
         for i in 0..26 {
             show_one_mark(
                 i as i32 + 97,
                 arg,
-                &raw mut (*field::<Mark>(*host::current_buf(), MARKHOST_BUF_NAMED).add(i)).position,
-                ptr::null_mut(),
-                1,
+                Some(&(*field::<Mark>(*host::current_buf(), MARKHOST_BUF_NAMED).add(i)).position),
+                None,
+                true,
             );
         }
         for i in 0..36 {
@@ -1750,9 +1769,9 @@ pub unsafe fn reovim_ex_marks(eap: *mut c_void) {
                 show_one_mark(
                     i32::from(global_mark_char(i).unwrap_or(0)),
                     arg,
-                    &raw mut (*m).mark.position,
-                    name.as_ptr(),
-                    i32::from((*m).mark.number == load::<i32>(*host::current_buf(), 0_usize)),
+                    Some(&(*m).mark.position),
+                    Some(core::ffi::CStr::from_ptr(name.as_ptr().cast())),
+                    (*m).mark.number == load::<i32>(*host::current_buf(), 0_usize),
                 );
             }
         }
@@ -1766,18 +1785,21 @@ pub unsafe fn reovim_ex_marks(eap: *mut c_void) {
             show_one_mark(
                 key,
                 arg,
-                field(*host::current_buf(), off),
-                ptr::null_mut(),
-                1,
+                Some(&*field::<Position>(*host::current_buf(), off)),
+                None,
+                true,
             );
         }
         if is_prompt_buf(BufferRef::from_raw_unchecked(*host::current_buf())) {
             show_one_mark(
                 58,
                 arg,
-                field(*host::current_buf(), MARKHOST_BUF_PROMPT),
-                ptr::null_mut(),
-                1,
+                Some(&*field::<Position>(
+                    *host::current_buf(),
+                    MARKHOST_BUF_PROMPT,
+                )),
+                None,
+                true,
             );
         }
         let start = field::<Position>(*host::current_buf(), MARKHOST_BUF_VISUAL_START);
@@ -1787,15 +1809,15 @@ pub unsafe fn reovim_ex_marks(eap: *mut c_void) {
         } else {
             end
         };
-        show_one_mark(60, arg, pos, ptr::null_mut(), 1);
+        show_one_mark(60, arg, Some(&*pos), None, true);
         show_one_mark(
             62,
             arg,
-            if pos == start { end } else { start },
-            ptr::null_mut(),
-            1,
+            Some(&*(if pos == start { end } else { start })),
+            None,
+            true,
         );
-        show_one_mark(-1, arg, ptr::null_mut(), ptr::null_mut(), 0);
+        show_one_mark(-1, arg, None, None, false);
     }
 }
 use reovim_ex_marks as ex_marks;
@@ -1859,7 +1881,9 @@ pub unsafe fn reovim_ex_delmarks(eap: *mut c_void) {
         while offset < arg_bytes.len() {
             let Ok((action, consumed)) = parse_delmark_token(&arg_bytes[offset..]) else {
                 self::retired::emit_mark_ui_error(
-                    self::retired::MarkUiError::InvalidArgumentDetail(arg.add(offset)),
+                    self::retired::MarkUiError::InvalidArgumentDetail(core::ffi::CStr::from_ptr(
+                        arg.add(offset).cast(),
+                    )),
                 );
                 return;
             };

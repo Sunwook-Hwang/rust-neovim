@@ -11,25 +11,39 @@ use core::{
     ptr,
 };
 #[inline]
-pub(crate) unsafe fn block_prepare(
-    oap: *mut OperatorArguments,
-    bdp: *mut BlockDefinition,
+pub(crate) fn block_prepare(
+    oap: &mut OperatorArguments,
+    bdp: &mut BlockDefinition,
     lnum: i32,
     is_del: bool,
 ) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::operators::reovim_block_prep(oap.cast(), bdp.cast(), lnum, is_del) }
+    // SAFETY: `oap` and `bdp` are valid mutable references; editor state is live on the main thread.
+    unsafe {
+        crate::value::operators::reovim_block_prep(
+            (oap as *mut OperatorArguments).cast(),
+            (bdp as *mut BlockDefinition).cast(),
+            lnum,
+            is_del,
+        )
+    }
 }
 #[inline]
-pub(crate) unsafe fn character_prepare(
+pub(crate) fn character_prepare(
     start: Position,
     end: Position,
-    bdp: *mut BlockDefinition,
+    bdp: &mut BlockDefinition,
     lnum: i32,
     inclusive: bool,
 ) {
+    // SAFETY: `bdp` is a valid mutable reference; editor state is live on the main thread.
     unsafe {
-        crate::value::operators::reovim_charwise_block_prep(start, end, bdp.cast(), lnum, inclusive)
+        crate::value::operators::reovim_charwise_block_prep(
+            start,
+            end,
+            (bdp as *mut BlockDefinition).cast(),
+            lnum,
+            inclusive,
+        )
     }
 }
 #[inline]
@@ -61,12 +75,10 @@ pub(crate) fn yank_message(lines: usize, motion: i32, name: i32) {
         let mut suffix = [0u8; 100];
         if name != 0 {
             let mut args = [number_value(i64::from(name)), end_value()];
-            format(
-                suffix.as_mut_ptr(),
-                suffix.len(),
-                (crate::input::prompt::prompt_hf::translate)(c" into \"%c".as_ptr().cast()),
-                args.as_mut_ptr(),
+            let tr = CStr::from_ptr(
+                (crate::input::prompt::prompt_hf::translate)(c" into \"%c".as_ptr().cast()).cast(),
             );
+            format(&mut suffix, tr, &mut args);
         }
         let offset = if motion == 2 { 0 } else { 2 };
         let fmt = super::retired::reovim_register_plural(
@@ -79,12 +91,11 @@ pub(crate) fn yank_message(lines: usize, motion: i32, name: i32) {
             string_value(suffix.as_ptr()),
             end_value(),
         ];
-        format(
+        let io_buf = core::slice::from_raw_parts_mut(
             crate::message::host::io_buffer(),
             crate::input::IO_CAPACITY,
-            fmt,
-            args.as_mut_ptr(),
         );
+        format(io_buf, CStr::from_ptr(fmt.cast()), &mut args);
         crate::message::reovim_smsg(0);
     }
 }
@@ -103,7 +114,8 @@ pub(crate) use crate::message::reovim_msg_putchar as put_character;
 pub(crate) use crate::message::reovim_msg_puts as put_string;
 pub(crate) use crate::message::reovim_msg_puts_hl as put_highlight;
 #[inline]
-pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
+pub(crate) fn alternate_name(name: &mut *mut u8) -> bool {
+    // SAFETY: `name` is a valid mutable pointer slot; buffer list is live on the main thread.
     unsafe {
         let mut line = 0;
         crate::value::window::reovim_buflist_name_nr(0, name, &mut line) != 0
@@ -301,7 +313,7 @@ pub unsafe fn reovim_op_yank_reg(
         for (index, line) in ((*o).start.line..=last).enumerate() {
             match motion {
                 2 => {
-                    block_prepare(o, &mut block, line, false);
+                    block_prepare(&mut *o, &mut block, line, false);
                     super::reovim_yank_copy_line(reg, &mut block, index, (*o).exclude_whitespace);
                 }
                 1 => {

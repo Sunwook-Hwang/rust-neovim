@@ -12,9 +12,10 @@ use core::{
     ptr,
 };
 #[inline]
-pub(crate) unsafe fn terminal_paste(count: i32, lines: *mut ApiString, size: usize) {
+pub(crate) fn terminal_paste(count: i32, lines: &[ApiString]) {
+    // SAFETY: `lines` slice is valid for `lines.len()` entries; terminal paste API is live.
     unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(count, lines.cast_const(), size)
+        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(count, lines.as_ptr(), lines.len())
     }
 }
 pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
@@ -115,27 +116,28 @@ fn is_terminal() -> bool {
     }
 }
 use crate::value::operators::XmallocLineBuf;
-unsafe fn free(p: *mut u8) {
-    // SAFETY: Caller passes an xmalloc-allocated pointer or null.
-    unsafe { crate::input::free(p.cast()) }
-}
-unsafe fn cluster(p: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid pointer into a NUL-terminated UTF-8 string.
+fn cluster(text: &CStr) -> i32 {
+    // SAFETY: `text` is a valid NUL-terminated UTF-8 string.
     unsafe {
-        crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
+        crate::grapheme::reovim_utfc_ptr2len(
+            text.as_ptr().cast(),
+            crate::value::mbyte::retired::utf_composinglike,
+        )
     }
 }
 use crate::input::edit::lifecycle::cursor_character as character;
 use crate::value::mbyte::reovim_utf_head_off as head;
-unsafe fn append(n: i32, p: *mut u8, len: i32) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { memline::reovim_ml_append_current(n, p, len, 0) }
+fn append(n: i32, text: &[u8], len: i32) -> i32 {
+    // SAFETY: `text` is a valid NUL-terminated buffer (or bounded by `len`); `curbuf` is live.
+    unsafe { memline::reovim_ml_append_current(n, text.as_ptr().cast_mut(), len, 0) }
 }
-unsafe fn replace(n: i32, p: *mut u8) {
-    // SAFETY: Caller passes a valid line number and xmalloc-owned line string.
+fn replace(n: i32, line: XmallocLineBuf) -> *mut u8 {
+    let raw = line.into_xmalloc_cstr();
+    // SAFETY: `raw` is a fresh xmalloc-owned NUL-terminated line transferred to `ml_replace`.
     unsafe {
-        memline::reovim_ml_replace_current(n, p, false);
+        memline::reovim_ml_replace_current(n, raw, false);
     }
+    raw
 }
 fn save(a: i32, b: i32) -> bool {
     // SAFETY: Single-threaded editor runtime; `curbuf` undo state is live.
@@ -451,7 +453,7 @@ pub unsafe fn reovim_do_put(
                 } else {
                     let p = cursor_text();
                     let past = *p == 0;
-                    let at_end = !past && *p.add(cluster(p) as usize) == 0;
+                    let at_end = !past && *p.add(cluster(CStr::from_ptr(p.cast())) as usize) == 0;
                     let eof = lines() == (*cursor()).line && past;
                     if ve == 4 || ve == 8 || !(at_end || eof) {
                         buffer::reovim_stuffcharReadbuff(108);
@@ -521,7 +523,12 @@ pub unsafe fn reovim_do_put(
         let mut vcol = 0;
         'body: {
             if is_terminal() {
-                terminal_paste(count, array, size);
+                let slice = if size == 0 || array.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(array, size)
+                };
+                terminal_paste(count, slice);
                 break 'body;
             }
             if motion == 1 {
@@ -535,15 +542,17 @@ pub unsafe fn reovim_do_put(
                     let orig_col = ((*cursor()).col.max(0) as usize).min(cur_len);
                     let mut split_idx = orig_col;
                     if direction == 1 && split_idx < cur_len {
-                        split_idx =
-                            (split_idx + cluster(current.add(split_idx)) as usize).min(cur_len);
+                        split_idx = (split_idx
+                            + cluster(CStr::from_ptr(current.add(split_idx).cast())) as usize)
+                            .min(cur_len);
                     }
                     split = split_idx as i32;
-                    let mut tail_buf = build_charwise_tail_line(&[], &cur_slice[split_idx..]);
-                    append((*cursor()).line, tail_buf.as_mut_ptr(), 0);
-                    let head_ptr =
-                        XmallocLineBuf::from_slice(&cur_slice[..split_idx]).into_xmalloc_cstr();
-                    replace((*cursor()).line, head_ptr);
+                    let tail_buf = build_charwise_tail_line(&[], &cur_slice[split_idx..]);
+                    append((*cursor()).line, &tail_buf, 0);
+                    replace(
+                        (*cursor()).line,
+                        XmallocLineBuf::from_slice(&cur_slice[..split_idx]),
+                    );
                     added += 1;
                     direction = 1;
                     crate::storage::updates::reovim_update_changes(
@@ -634,7 +643,7 @@ pub unsafe fn reovim_do_put(
                     } else {
                         visual_position(None, None, Some(&mut col));
                     }
-                    (*cursor()).col += cluster(cursor_text());
+                    (*cursor()).col += cluster(CStr::from_ptr(cursor_text().cast()));
                     col += 1;
                 } else {
                     visual_position(Some(&mut col), None, Some(&mut end_col));
@@ -660,7 +669,7 @@ pub unsafe fn reovim_do_put(
                 for index in 0..size {
                     let mut appended = 0;
                     if (*cursor()).line > lines() {
-                        if append(lines(), c"".as_ptr().cast_mut().cast(), 1) == 0 {
+                        if append(lines(), b"\0", 1) == 0 {
                             break;
                         }
                         added += 1;
@@ -758,8 +767,7 @@ pub unsafe fn reovim_do_put(
                         },
                     );
                     total = inserted;
-                    let new = built.into_xmalloc_cstr();
-                    replace((*cursor()).line, new);
+                    replace((*cursor()).line, built);
                     splice_columns(
                         (*cursor()).line - 1,
                         text_col,
@@ -788,7 +796,7 @@ pub unsafe fn reovim_do_put(
                 let yank_length = (*array).size as i32;
                 if motion == 0 {
                     if direction == 1 && character() != 0 {
-                        let bytes = cluster(cursor_text());
+                        let bytes = cluster(CStr::from_ptr(cursor_text().cast()));
                         col += bytes;
                         if yank_length != 0 {
                             (*cursor()).col += bytes;
@@ -867,14 +875,15 @@ pub unsafe fn reovim_do_put(
                                 (*array).data,
                                 yank_length.max(0) as usize,
                             );
-                            let new = build_charwise_single_put_line(
-                                old_slice,
-                                col.max(0) as usize,
-                                yank_slice,
-                                count,
-                            )
-                            .into_xmalloc_cstr();
-                            replace(number, new);
+                            let new = replace(
+                                number,
+                                build_charwise_single_put_line(
+                                    old_slice,
+                                    col.max(0) as usize,
+                                    yank_slice,
+                                    count,
+                                ),
+                            );
                             head_offset = head(new, new.add(col as usize + total - 1));
                             if number == (*cursor()).line {
                                 before_cursor(window());
@@ -926,8 +935,8 @@ pub unsafe fn reovim_do_put(
                             } else {
                                 core::slice::from_raw_parts(last_entry.data, last_entry.size)
                             };
-                            let mut tail_line = build_charwise_tail_line(last_bytes, suffix);
-                            append(number, tail_line.as_mut_ptr(), 0);
+                            let tail_line = build_charwise_tail_line(last_bytes, suffix);
+                            append(number, &tail_line, 0);
                             new_line += 1;
                             let old_prefix = core::slice::from_raw_parts(line(number), split_col);
                             let first_yank = if yank_length <= 0 || (*array).data.is_null() {
@@ -935,9 +944,7 @@ pub unsafe fn reovim_do_put(
                             } else {
                                 core::slice::from_raw_parts((*array).data, yank_length as usize)
                             };
-                            let head_ptr = build_charwise_head_line(old_prefix, first_yank)
-                                .into_xmalloc_cstr();
-                            replace(number, head_ptr);
+                            replace(number, build_charwise_head_line(old_prefix, first_yank));
                             (*cursor()).line = number;
                             index = 1;
                         }
@@ -969,7 +976,12 @@ pub unsafe fn reovim_do_put(
                         while index < size {
                             if motion != 0 || index < size - 1 {
                                 let entry = *array.add(index);
-                                if append(number, entry.data, (entry.size + 1) as i32) == 0 {
+                                let entry_slice = if entry.data.is_null() {
+                                    b"\0"
+                                } else {
+                                    core::slice::from_raw_parts(entry.data, entry.size + 1)
+                                };
+                                if append(number, entry_slice, (entry.size + 1) as i32) == 0 {
                                     break 'copies;
                                 }
                                 new_line += 1;
@@ -1130,7 +1142,7 @@ pub unsafe fn reovim_do_put(
             *end() = original_end;
         }
         if allocated {
-            free(special.data);
+            crate::input::free(special.data.cast());
         }
         drop(expr_lines);
         if !is_terminal() {

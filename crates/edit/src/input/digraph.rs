@@ -87,11 +87,11 @@ fn command(text: &CStr) -> i32 {
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as redraw;
 #[inline]
-pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
-    // SAFETY: Caller supplies a valid NUL-terminated expression string `source`.
+pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u8 {
+    // SAFETY: `source` is a valid NUL-terminated expression string; editor evaluator is live.
     unsafe {
         crate::value::expression::evaluator::reovim_eval_to_string_eap(
-            source,
+            source.as_ptr().cast_mut().cast(),
             join,
             ptr::null_mut(),
             simple,
@@ -569,8 +569,8 @@ pub fn reovim_listdigraphs(use_headers: bool) {
         }
     }
 }
-unsafe fn append_pair(entry: &Digraph, list: *mut List) {
-    // SAFETY: Caller supplies a valid allocated `List` pointer.
+fn append_pair(entry: &Digraph, list: &mut List) {
+    // SAFETY: `list` is a valid allocated `List` and editor list API is live on the main thread.
     unsafe {
         let pair = crate::value::reovim_tv_list_alloc(2);
         crate::value::reovim_tv_list_append_list(list, pair);
@@ -607,7 +607,7 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
                     &retired::DIGRAPHDEFAULT,
                 );
                 if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
-                    append_pair(&temporary, result.data.list);
+                    append_pair(&temporary, &mut *result.data.list);
                 }
             }
         }
@@ -615,7 +615,7 @@ pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
             if *crate::input::input_hf::interrupted() {
                 break;
             }
-            append_pair(entry, result.data.list);
+            append_pair(entry, &mut *result.data.list);
         }
     }
 }
@@ -974,8 +974,12 @@ pub unsafe fn reovim_get_keymap_str(
         *retired::curbuf_ptr() = buffer;
         (*retired::curwin_ptr()) = window;
         reovim_base::editor_globals::add_emsg_skip(1);
-        let mut expression = *b"b:keymap_name\0";
-        let evaluated = evaluate_string(expression.as_mut_ptr(), false, false);
+        let expression = *b"b:keymap_name\0";
+        let evaluated = evaluate_string(
+            CStr::from_bytes_until_nul(&expression).unwrap_or(c""),
+            false,
+            false,
+        );
         reovim_base::editor_globals::add_emsg_skip(-1);
         *retired::curbuf_ptr() = old_buffer;
         (*retired::curwin_ptr()) = old_window;

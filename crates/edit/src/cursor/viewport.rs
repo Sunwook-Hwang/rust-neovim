@@ -44,9 +44,9 @@ pub(super) fn position(w: WindowRef) -> *mut Position {
     // SAFETY: `w` is a live `WindowRef`; `win_cursor()` is the `w_cursor` field offset.
     unsafe { field(w.as_ptr(), crate::value::window::host::win_cursor()) }
 }
-pub(super) unsafe fn buffer(w: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a valid live `win_T` pointer.
-    unsafe { WindowRef::from_raw_unchecked(w).read(win::BUFFER).cast() }
+pub(super) fn buffer(w: WindowRef) -> *mut c_void {
+    // SAFETY: `w` is a valid live `WindowRef`; `win::BUFFER` is the `w_buffer` field offset.
+    unsafe { w.read(win::BUFFER).cast() }
 }
 pub(super) fn flags(w: WindowRef) -> *mut i32 {
     // SAFETY: `w` is a live `WindowRef`; `win::VALID` is the `w_valid` field offset.

@@ -51,25 +51,29 @@ pub(crate) mod host {
     }
     pub(crate) use crate::environment::expand::reovim_expand_env as expand_environment;
     #[inline]
-    pub(crate) unsafe fn open_file(
-        fp: *mut c_void,
-        fname: *const u8,
-        flags: i32,
-        mode: i32,
-    ) -> i32 {
-        unsafe { crate::filesystem::buffered::entry_file_open(fp.cast(), fname, flags, mode) }
+    pub(crate) fn open_file(fp: *mut c_void, fname: &CStr, flags: i32, mode: i32) -> i32 {
+        // SAFETY: `fp` is a valid `FileDescriptor` slot from `script_files`/`script_file` and `fname` is NUL-terminated.
+        unsafe {
+            crate::filesystem::buffered::entry_file_open(
+                fp.cast(),
+                fname.as_ptr().cast(),
+                flags,
+                mode,
+            )
+        }
     }
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_character;
     #[inline]
-    pub(crate) unsafe fn paste(
+    pub(crate) fn paste(
         text: crate::decoration::ApiString,
-        arena: *mut crate::script::api_object::UiArena,
-        error: *mut crate::decoration::ApiError,
+        arena: &mut crate::script::api_object::UiArena,
+        error: &mut crate::decoration::ApiError,
     ) {
+        // SAFETY: `arena` and `error` are valid mutable references; paste API upcall is live.
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
                 text,
-                arena.cast(),
+                (arena as *mut crate::script::api_object::UiArena).cast(),
                 error,
             )
         }
@@ -1563,7 +1567,8 @@ pub fn reovim_close_all_scripts() {
 }
 export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
     assert_eq!(retired::with_getchar_state(|s| s.curscript), -1);retired::with_getchar_state(|s| s.curscript += 1);
-    let error=if CStr::from_ptr(name.cast()).to_bytes()==b"-" {crate::filesystem::buffered::entry_file_open_stdin(buffer_hf::script_files().cast())} else {host::open_file(buffer_hf::script_files(),name,READ_ONLY|NONBLOCKING,0)};
+    let name_cstr = CStr::from_ptr(name.cast());
+    let error=if name_cstr.to_bytes()==b"-" {crate::filesystem::buffered::entry_file_open_stdin(buffer_hf::script_files().cast())} else {host::open_file(buffer_hf::script_files(),name_cstr,READ_ONLY|NONBLOCKING,0)};
     if error!=0 {retired::reovim_script_stdin_error(name,error);retired::with_getchar_state(|s| s.curscript -= 1);return false;}
     reovim_save_typebuf();true
 });
@@ -1571,7 +1576,7 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
     if retired::with_getchar_state(|s| s.curscript + 1 == MAXIMUM_SCRIPTS) {host::error(CStr::from_ptr(buffer_hf::nesting_error().cast()));return;}
     if crate::input::check_secure() || reovim_base::editor_globals::ignore_script() {return;}
     retired::with_getchar_state(|s| s.curscript += 1);host::expand_environment(name,buffer_hf::name_buffer(),NAME_CAPACITY);
-    let error=host::open_file(script_file(),buffer_hf::name_buffer(),READ_ONLY,0);
+    let error=host::open_file(script_file(),CStr::from_ptr(buffer_hf::name_buffer().cast()),READ_ONLY,0);
     if error!=0 {host::open_error(CStr::from_ptr(name.cast()),error);retired::with_getchar_state(|s| s.curscript -= 1);return;}
     reovim_save_typebuf();
     if directly {

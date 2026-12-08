@@ -111,7 +111,10 @@ use super::plines::next;
 pub unsafe fn reovim_vcol2col(w: *mut c_void, n: i32, target: i32, add: *mut i32) -> i32 {
     // SAFETY: Caller guarantees `w` is a live `win_T` and `add` is null or writable.
     unsafe {
-        let line = crate::storage::memline::reovim_ml_get_buf(buffer(w), n);
+        let line = crate::storage::memline::reovim_ml_get_buf(
+            buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)),
+            n,
+        );
         let mut scratch = crate::input::empty_character_size_context();
         let context = &raw mut scratch;
         let typ = plines::reovim_init_charsize_arg(context, w, n, line);
@@ -205,8 +208,10 @@ pub unsafe fn reovim_mouse_comp_pos(
                 ptr::null_mut(),
                 &mut n,
             );
-            if n == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(w))
-                .read(reovim_state::typed_refs::buf::LINES)
+            if n == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+            ))
+            .read(reovim_state::typed_refs::buf::LINES)
             {
                 past = true;
                 break;
@@ -214,8 +219,10 @@ pub unsafe fn reovim_mouse_comp_pos(
             row -= count;
             n += 1;
         }
-        while n < reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(w))
-            .read(reovim_state::typed_refs::buf::LINES)
+        while n < reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+        ))
+        .read(reovim_state::typed_refs::buf::LINES)
             && crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, n - 1, false)
         {
             n += 1;
@@ -342,14 +349,16 @@ fn longest() -> i32 {
         best
     }
 }
-unsafe fn class(p: *mut u8) -> i32 {
+fn class(text: &core::ffi::CStr) -> i32 {
+    let bytes = text.to_bytes();
+    let c = bytes.first().copied().unwrap_or(0);
+    // SAFETY: `text` is NUL-terminated and `curbuf` is live on the main thread.
     unsafe {
         let table = field::<u64>(*crate::value::window::host::current_buf(), BUFFER_CHARTAB);
         let property = crate::value::mbyte::retired::reovim_unicode_property;
-        if crate::utf8::lead_length(*p) > 1 {
-            return crate::unicode::reovim_mb_class(p, table, property);
+        if crate::utf8::lead_length(c) > 1 {
+            return crate::unicode::reovim_mb_class(text.as_ptr().cast(), table, property);
         }
-        let c = *p;
         if c == b' ' || c == b'\t' {
             return 0;
         }
@@ -367,11 +376,11 @@ fn word_start(p: &mut Position) {
     // SAFETY: Single-threaded editor runtime; `p.line` and `p.col` are valid buffer coordinates.
     unsafe {
         let line = crate::storage::memline::reovim_ml_get(p.line);
-        let category = class(line.add(p.col as usize));
+        let category = class(core::ffi::CStr::from_ptr(line.add(p.col as usize).cast()));
         while p.col > 0 {
             let mut col = p.col - 1;
             col -= crate::value::mbyte::reovim_utf_head_off(line, line.add(col as usize));
-            if class(line.add(col as usize)) != category {
+            if class(core::ffi::CStr::from_ptr(line.add(col as usize).cast())) != category {
                 break;
             }
             p.col = col;
@@ -392,14 +401,14 @@ fn word_end(p: &mut Position) {
             p.col -= 1;
             p.col -= crate::value::mbyte::reovim_utf_head_off(line, line.add(p.col as usize));
         }
-        let category = class(line.add(p.col as usize));
+        let category = class(core::ffi::CStr::from_ptr(line.add(p.col as usize).cast()));
         while *line.add(p.col as usize) != 0 {
             let col = p.col
                 + crate::grapheme::reovim_utfc_ptr2len(
                     line.add(p.col as usize),
                     crate::value::mbyte::retired::utf_composinglike,
                 );
-            if class(line.add(col as usize)) != category {
+            if class(core::ffi::CStr::from_ptr(line.add(col as usize).cast())) != category {
                 if **crate::startup::globals_retired::p_sel
                     .get()
                     .cast_const()

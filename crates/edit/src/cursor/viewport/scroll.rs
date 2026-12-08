@@ -693,7 +693,11 @@ fn up(win: WindowRef, count: i32, byfold: bool) -> bool {
                         };
                         *win.field(win::SKIPCOL) += add;
                         if win.read(win::SKIPCOL) >= size {
-                            if n == BufferRef::from_raw_unchecked(buffer(w)).read(buf::LINES) {
+                            if n == BufferRef::from_raw_unchecked(buffer(
+                                WindowRef::from_raw_unchecked(w),
+                            ))
+                            .read(buf::LINES)
+                            {
                                 *win.field(win::SKIPCOL) -= add;
                                 break;
                             }
@@ -866,7 +870,8 @@ fn cursor_bind() {
         let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
             *crate::value::window::host::current_win() = w;
-            *crate::value::window::host::current_buf() = buffer(current());
+            *crate::value::window::host::current_buf() =
+                buffer(WindowRef::from_raw_unchecked(current()));
             if current() != old_window
                 && WindowRef::from_raw_unchecked(current()).read(win::CURSORBIND) != 0
             {
@@ -1311,14 +1316,20 @@ fn cursor_top(win: WindowRef, min_scroll: i32, always: bool) {
 }
 scroll!(reovim_scroll_cursor_top,(w:*mut c_void,min_scroll:i32,always:i32)->(),s,{cursor_top(WindowRef::from_raw_unchecked(w),min_scroll,always!=0)});
 scroll!(reovim_scroll_cursor_halfway,(w:*mut c_void,atend:bool,prefer_above:bool)->(),s,{halfway(WindowRef::from_raw_unchecked(w),atend,prefer_above)});
-unsafe fn page(
+fn page(
     dir: i32,
     mut count: i32,
     half: bool,
-    operator: *mut c_void,
-    command: *mut c_void,
+    operator: Option<&mut crate::input::buffer::OperatorArguments>,
+    command: Option<&mut crate::cursor::mouse::control::Command>,
 ) -> i32 {
-    // SAFETY: Caller passes valid `oparg_T`/`cmdarg_T` scratch pointers; `curwin` is live.
+    let operator = operator.map_or(ptr::null_mut(), |o| {
+        (o as *mut crate::input::buffer::OperatorArguments).cast()
+    });
+    let command = command.map_or(ptr::null_mut(), |c| {
+        (c as *mut crate::cursor::mouse::control::Command).cast()
+    });
+    // SAFETY: Caller passes valid `oparg_T`/`cmdarg_T` scratch refs; `curwin` is live.
     unsafe {
         let current = || *crate::value::window::host::current_win();
         let mut moved = false;
@@ -1419,7 +1430,7 @@ unsafe fn page(
         i32::from(moved)
     }
 }
-scroll!(reovim_pagescroll,(dir:i32,count:i32,half:bool,operator:*mut c_void,command:*mut c_void)->i32,s,{page(dir,count,half,operator,command)});
+scroll!(reovim_pagescroll,(dir:i32,count:i32,half:bool,operator:*mut c_void,command:*mut c_void)->i32,s,{page(dir,count,half,operator.cast::<crate::input::buffer::OperatorArguments>().as_mut(),command.cast::<crate::cursor::mouse::control::Command>().as_mut())});
 fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
     let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; viewport and buffer state are live.

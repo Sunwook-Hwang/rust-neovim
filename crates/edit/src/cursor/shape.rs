@@ -308,21 +308,18 @@ fn number(n: i32) -> ApiObject {
         },
     }
 }
-unsafe fn string(p: *mut u8) -> ApiObject {
-    // SAFETY: Caller supplies a valid NUL-terminated UTF-8 string pointer `p`.
-    unsafe {
-        ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: ApiString {
-                    data: p,
-                    size: CStr::from_ptr(p.cast()).to_bytes().len(),
-                },
+fn string(p: &CStr) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: ApiString {
+                data: p.as_ptr().cast_mut().cast(),
+                size: p.to_bytes().len(),
             },
-        }
+        },
     }
 }
-unsafe fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
+fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
     // SAFETY: Caller pre-allocated `dict.items` with capacity strictly greater than `dict.size`.
     unsafe {
         dict.items.add(dict.size).write(ApiPair {
@@ -350,8 +347,16 @@ pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
                 arena,
                 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 },
             );
-            put(&mut d, c"name", string((*p).full_name));
-            put(&mut d, c"short_name", string((*p).name));
+            put(
+                &mut d,
+                c"name",
+                string(CStr::from_ptr((*p).full_name.cast())),
+            );
+            put(
+                &mut d,
+                c"short_name",
+                string(CStr::from_ptr((*p).name.cast())),
+            );
             if (*p).used_for & 1 != 0 {
                 put(&mut d, c"mouse_shape", number((*p).mouse_shape));
             }
@@ -362,11 +367,7 @@ pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
                     1 => c"horizontal",
                     _ => c"unknown",
                 };
-                put(
-                    &mut d,
-                    c"cursor_shape",
-                    string(name.as_ptr().cast_mut().cast()),
-                );
+                put(&mut d, c"cursor_shape", string(name));
                 for (key, n) in [
                     (c"cell_percentage", (*p).percentage),
                     (c"blinkwait", (*p).blinkwait),

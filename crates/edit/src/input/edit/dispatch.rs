@@ -33,10 +33,11 @@ fn command() {
     }
 }
 #[inline]
-unsafe fn quickfix(text: *const u8) -> i32 {
+fn quickfix(text: &core::ffi::CStr) -> i32 {
+    // SAFETY: `text` is a valid NUL-terminated ex command string; editor command loop is live.
     unsafe {
         crate::command::commandline::reovim_do_cmdline(
-            text.cast_mut(),
+            text.as_ptr().cast_mut().cast(),
             None,
             core::ptr::null_mut(),
             QUICKFIX_FLAGS,
@@ -520,7 +521,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                     } else {
                         c".ll"
                     };
-                    quickfix(command.as_ptr().cast_mut().cast());
+                    quickfix(command);
                 } else if reovim_base::editor_globals::cmdwin_type() != 0 {
                     reovim_base::editor_globals::set_cmdwin_result(13);
                     return 0;

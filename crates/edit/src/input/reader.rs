@@ -59,11 +59,12 @@ pub(crate) mod mr_hf {
     }
 }
 #[inline]
-pub(crate) unsafe fn compose(first: *const u8, second: *const u8, state: *mut i32) -> bool {
+pub(crate) fn compose(first: &core::ffi::CStr, second: &core::ffi::CStr, state: &mut i32) -> bool {
+    // SAFETY: `first` and `second` are NUL-terminated UTF-8 strings; grapheme globals are live.
     unsafe {
         crate::grapheme::reovim_composinglike(
-            first,
-            second,
+            first.as_ptr().cast(),
+            second.as_ptr().cast(),
             state,
             super::mapping::host::grapheme_break(),
             *super::mapping::host::arabic_shape() != 0
@@ -130,34 +131,31 @@ struct TypedKeys {
 }
 
 impl TypedKeys {
-    /// # Safety
-    /// `bytes` holds at least `index + 1` live typeahead bytes.
-    unsafe fn at(&mut self, index: usize, bytes: *const u8) -> i32 {
-        // SAFETY: the caller keeps `index` below the typeahead length.
-        unsafe {
-            while self.decoded.len() < index {
-                let mut character = *bytes.add(self.decoded.len() + 1) as i32;
-                if self.special > 0 {
-                    if self.special == 2 && character == 252 {
-                        self.modifiers = 1;
-                    } else if self.special == 1 && self.modifiers == 1 {
-                        self.modifiers = character;
-                    }
-                    self.special -= 1;
-                } else {
-                    if character == 128 {
-                        self.special = 2;
-                    } else if buffer::reovim_merge_modifiers(character, &mut self.modifiers)
-                        == character
-                    {
-                        character = language(character, true);
-                    }
-                    self.modifiers = 0;
+    fn at(&mut self, index: usize, bytes: &[u8]) -> i32 {
+        while self.decoded.len() < index {
+            let mut character = bytes[self.decoded.len() + 1] as i32;
+            if self.special > 0 {
+                if self.special == 2 && character == 252 {
+                    self.modifiers = 1;
+                } else if self.special == 1 && self.modifiers == 1 {
+                    self.modifiers = character;
                 }
-                self.decoded.push(character);
+                self.special -= 1;
+            } else {
+                if character == 128 {
+                    self.special = 2;
+                } else if {
+                    // SAFETY: `self.modifiers` is a valid mutable `i32` reference.
+                    unsafe { buffer::reovim_merge_modifiers(character, &mut self.modifiers) }
+                } == character
+                {
+                    character = language(character, true);
+                }
+                self.modifiers = 0;
             }
-            self.decoded[index - 1]
+            self.decoded.push(character);
         }
+        self.decoded[index - 1]
     }
 }
 
@@ -211,8 +209,9 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                     && ((*entry).mode & 32 == 0 || (*t).mapped == 0)
                 {
                     let mut matched = 1;
+                    let byte_slice = core::slice::from_raw_parts(bytes, (*t).length as usize);
                     while matched < (*t).length {
-                        let character = typed.at(matched as usize, bytes);
+                        let character = typed.at(matched as usize, byte_slice);
                         if *(*entry).keys.add(matched as usize) as i32 != character {
                             break;
                         }
@@ -236,7 +235,13 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                                     unescaped,
                                     usize::MAX,
                                     crate::utf8::byte_length(unescaped, usize::MAX),
-                                    |first, second, state| compose(first, second, state),
+                                    |first, second, state| {
+                                        compose(
+                                            core::ffi::CStr::from_ptr(first.cast()),
+                                            core::ffi::CStr::from_ptr(second.cast()),
+                                            &mut *state,
+                                        )
+                                    },
                                 )
                         {
                             matched = 0;
