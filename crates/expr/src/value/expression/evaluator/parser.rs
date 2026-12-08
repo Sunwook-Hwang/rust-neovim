@@ -1270,8 +1270,8 @@ parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
     // SAFETY: `ret` is a live `Value` and `dict` is a live `Dict`.
     unsafe {
         let _ = e;
-        if (*ret).kind == PARTIAL {
-            let partial = (*ret).data.pointer.cast::<Partial>();
+        if let Some(partial_ptr) = TypvalRef::from_ref(&*ret).as_partial_ptr() {
+            let partial = partial_ptr.cast::<Partial>();
             if !(*partial).auto && !(*partial).dict.is_null() {
                 return;
             }
@@ -1294,15 +1294,13 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
             STRING => {
                 let src_ref = &*source;
                 let dst_ref = &mut *target;
-                if conversion.is_null()
-                    || (*conversion.cast::<crate::value::mbyte::Conversion>()).kind == 0
-                    || TypvalRef::from_ref(src_ref).as_str_ptr().is_none()
+                if let Some(str_ptr) = TypvalRef::from_ref(src_ref).as_str_ptr()
+                    && !conversion.is_null()
+                    && (*conversion.cast::<crate::value::mbyte::Conversion>()).kind != 0
                 {
-                    safe_tv::copy_temporary(src_ref, dst_ref);
-                } else {
                     let mut s = crate::value::mbyte::reovim_string_convert_ext(
                         conversion.cast(),
-                        (*source).data.string,
+                        str_ptr.cast_mut(),
                         ptr::null_mut(),
                         ptr::null_mut(),
                     );
@@ -1312,6 +1310,8 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                             .map_or(ptr::null_mut(), crate::value::duplicate_bytes);
                     }
                     ValueMut::from_value(dst_ref).set_owned_string(s);
+                } else {
+                    safe_tv::copy_temporary(src_ref, dst_ref);
                 }
             }
             LIST => {
@@ -1771,16 +1771,39 @@ fn is_allowed_let_endchar(endchars: Option<&[u8]>, next_byte: u8) -> bool {
     endchars.is_none_or(|allowed| allowed.contains(&next_byte))
 }
 
-/// Pure Safe Rust check for invalid arithmetic `:let` operators on string targets (`$ENV`, `@reg`).
-fn check_let_string_target_op(operation: Option<&CStr>) -> bool {
-    if let Some(op) = operation
-        && let Some(&first) = op.to_bytes().first()
-        && is_invalid_string_let_op(first)
-    {
-        safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op);
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LetStringOp {
+    Assign,
+    Concat,
+}
+
+/// Pure Safe Rust classifier for `:let` assignment operators on string targets (`$ENV`, `@reg`).
+#[inline]
+fn parse_let_string_op_bytes(op: Option<&[u8]>) -> Result<LetStringOp, ()> {
+    let Some(first) = op.and_then(|bytes| bytes.first().copied()) else {
+        return Ok(LetStringOp::Assign);
+    };
+    if is_invalid_string_let_op(first) {
+        Err(())
+    } else if first == b'.' {
+        Ok(LetStringOp::Concat)
+    } else {
+        Ok(LetStringOp::Assign)
     }
-    true
+}
+
+/// Validates and classifies `:let` operators on string targets (`$ENV`, `@reg`), emitting `E734`
+/// for arithmetic operators.
+fn check_let_string_target_op(operation: Option<&CStr>) -> Option<LetStringOp> {
+    match parse_let_string_op_bytes(operation.map(CStr::to_bytes)) {
+        Ok(kind) => Some(kind),
+        Err(()) => {
+            if let Some(op) = operation {
+                safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op);
+            }
+            None
+        }
+    }
 }
 
 /// Pure Safe Rust check for trailing characters against `endchars` in `:let`.
@@ -1827,9 +1850,9 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
             return ptr::null_mut();
         }
         let op_cstr = (!operation.is_null()).then(|| CStr::from_ptr(operation.cast()));
-        if !check_let_string_target_op(op_cstr) {
+        let Some(let_op) = check_let_string_target_op(op_cstr) else {
             return ptr::null_mut();
-        }
+        };
         let end_slice = (!endchars.is_null()).then(|| CStr::from_ptr(endchars.cast()).to_bytes());
         if !check_let_endchars(end_slice, *whitespace(arg.cast_mut())) {
             return ptr::null_mut();
@@ -1840,8 +1863,7 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
         let end = name.add(len as usize).cast_mut();
         let saved = *end;
         *end = 0;
-        let is_concat = op_cstr.is_some_and(|op| op.to_bytes().first() == Some(&b'.'));
-        let previous = if is_concat {
+        let previous = if let_op == LetStringOp::Concat {
             OwnedXString::from_raw(eval_host::getenv(name))
         } else {
             OwnedXString::null()
@@ -1870,16 +1892,15 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
         }
         let arg = source.add(1);
         let op_cstr = (!operation.is_null()).then(|| CStr::from_ptr(operation.cast()));
-        if !check_let_string_target_op(op_cstr) {
+        let Some(let_op) = check_let_string_target_op(op_cstr) else {
             return ptr::null_mut();
-        }
+        };
         let end_slice = (!endchars.is_null()).then(|| CStr::from_ptr(endchars.cast()).to_bytes());
         if !check_let_endchars(end_slice, *whitespace(arg.add(1))) {
             return ptr::null_mut();
         }
         let register = resolve_register_code(*arg);
-        let is_concat = op_cstr.is_some_and(|op| op.to_bytes().first() == Some(&b'.'));
-        let previous = if is_concat {
+        let previous = if let_op == LetStringOp::Concat {
             OwnedXString::from_raw(
                 crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast(),
             )
@@ -2085,19 +2106,22 @@ pub(super) fn set_reg_var(register: i32) {
     });
 }
 
+/// Pure Safe Rust reader/replacer for a runtime-owned `STRING` `Value` slot.
+#[inline]
+fn swap_string_value_slot(value: &mut Value, old: *mut u8) -> *mut u8 {
+    if old.is_null() {
+        TypvalRef::from_ref(value)
+            .as_str_ptr()
+            .map_or(ptr::null_mut(), <*const u8>::cast_mut)
+    } else {
+        ValueMut::from_value(value).set_owned_string(old);
+        ptr::null_mut()
+    }
+}
+
 #[inline]
 fn swap_vim_var_string(slot: VimVarSlot, old: *mut u8) -> *mut u8 {
-    with_vim_var(slot, |_, value| {
-        // SAFETY: `v:exception`/`v:throwpoint` hold a `STRING` `Value` whose `data.string` is runtime-owned.
-        unsafe {
-            if old.is_null() {
-                value.data.string
-            } else {
-                value.data.string = old;
-                ptr::null_mut()
-            }
-        }
-    })
+    with_vim_var(slot, |_, value| swap_string_value_slot(value, old))
 }
 fn set_vcount(count: i64, count1: i64, previous: bool) {
     if previous {
@@ -2502,11 +2526,13 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
                 }
             }
             PARTIAL => {
-                let p = (*tv).data.pointer.cast::<Partial>();
-                if p.is_null() {
+                let Some(p) = TypvalRef::from_ref(&*tv)
+                    .as_partial_ptr()
+                    .map(<*mut c_void>::cast::<Partial>)
+                else {
                     *length = 0;
                     return crate::value::host::empty().cast_mut();
-                }
+                };
                 if !partial.is_null() {
                     *partial = p;
                 }
@@ -3425,7 +3451,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
         *eval_host::cpoptions() = eval_host::empty_option();
         let mut array = OwnedByteGArray::new(200);
         let mut reg = RegMatch {
-            ignorecase: *eval_host::ignorecase() != 0,
+            ignorecase: super::userfunc::host_ignorecase(),
             program: crate::regex::reovim_vim_regcomp(pattern, 3).cast(),
             ..RegMatch::default()
         };
@@ -3710,8 +3736,10 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     reference.0.data.string = ptr::null_mut();
                     _owned = Some(OwnedXString::from_raw(name));
                     len = CStr::from_ptr(name.cast()).to_bytes().len() as i32;
-                } else if reference.0.kind == PARTIAL && !reference.0.data.pointer.is_null() {
-                    let partial = reference.0.data.pointer.cast::<Partial>();
+                } else if let Some(partial_ptr) =
+                    TypvalRef::from_ref(reference.as_value()).as_partial_ptr()
+                {
+                    let partial = partial_ptr.cast::<Partial>();
                     if (*partial).argc > 0 || !(*partial).dict.is_null() {
                         if verbose {
                             safe_tv::emit_error(c"E1265: Cannot use a partial here");
@@ -4300,5 +4328,61 @@ mod fold_option_index_tests {
         let mut exact = [0xffu8; 4];
         super::copy_nul_padded(b"abcdef", &mut exact);
         assert_eq!(&exact, b"abc\0");
+    }
+
+    #[test]
+    fn swap_string_value_slot_and_let_string_op_match_vim_rules() {
+        use super::LetStringOp;
+        use crate::value::{Payload, STRING, Value};
+
+        assert_eq!(
+            super::parse_let_string_op_bytes(None),
+            Ok(LetStringOp::Assign)
+        );
+        assert_eq!(
+            super::parse_let_string_op_bytes(Some(b"=")),
+            Ok(LetStringOp::Assign)
+        );
+        assert_eq!(
+            super::parse_let_string_op_bytes(Some(b".")),
+            Ok(LetStringOp::Concat)
+        );
+        for op in [b"+".as_slice(), b"-", b"*", b"/", b"%"] {
+            assert_eq!(super::parse_let_string_op_bytes(Some(op)), Err(()));
+        }
+
+        let mut initial = *b"err1\0";
+        let mut next = *b"err2\0";
+        let mut slot = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: initial.as_mut_ptr(),
+            },
+        };
+        assert_eq!(
+            super::swap_string_value_slot(&mut slot, core::ptr::null_mut()),
+            initial.as_mut_ptr()
+        );
+        assert_eq!(
+            super::swap_string_value_slot(&mut slot, next.as_mut_ptr()),
+            core::ptr::null_mut()
+        );
+        assert_eq!(
+            super::swap_string_value_slot(&mut slot, core::ptr::null_mut()),
+            next.as_mut_ptr()
+        );
+
+        let mut null_slot = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: core::ptr::null_mut(),
+            },
+        };
+        assert_eq!(
+            super::swap_string_value_slot(&mut null_slot, core::ptr::null_mut()),
+            core::ptr::null_mut()
+        );
     }
 }
