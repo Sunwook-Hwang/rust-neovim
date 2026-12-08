@@ -1161,6 +1161,12 @@ impl List {
         }
         l
     }
+    /// Attaches a detached watcher `w` to the front of this list's watch chain.
+    #[inline]
+    pub fn add_watch(&mut self, w: &mut Watch) {
+        w.next = self.watch;
+        self.watch = ptr::from_mut(w);
+    }
 }
 
 impl Blob {
@@ -1540,8 +1546,9 @@ pub unsafe fn clear_value(tv: *mut Value) {
         value.clear();
     }
 }
-kernel_abi!(watch_add, reovim_tv_list_watch_add, (l: *mut List, w: *mut Watch) -> (), {// SAFETY: the caller supplies a detached watcher and live list.
-    unsafe { (*w).next = (*l).watch; (*l).watch = w; }
+kernel_abi!(watch_add, reovim_tv_list_watch_add, (l: *mut List, w: *mut Watch) -> (), {
+    // SAFETY: the caller supplies a detached watcher and live list.
+    unsafe { (*l).add_watch(&mut *w); }
 });
 kernel_abi!(watch_remove, reovim_tv_list_watch_remove, (l: *mut List, target: *mut Watch) -> (), {// SAFETY: raw links preserve the original loop's removal and not-found behavior.
     unsafe {
@@ -2179,8 +2186,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut Li
 
 #[inline]
 pub unsafe fn dict_key(di: *const DictItem) -> *const u8 {
-    // SAFETY: the variable-sized key lives at the pinned C flexible-array offset.
-    unsafe { ptr::addr_of!((*di).key).cast() }
+    di.cast::<u8>().wrapping_add(offset_of!(DictItem, key))
 }
 #[inline]
 pub unsafe fn dict_slot_item(slot: *const HashItem) -> *mut DictItem {
@@ -2988,30 +2994,44 @@ kernel!(dict_equal, reovim_tv_dict_equal, (d1: *mut Dict, d2: *mut Dict, ic: boo
         }); equal
     }
 });
+/// RAII guard for the recursive `value_equal` depth counter (`host::equal_count()`).
+struct EqualDepthGuard;
+
+impl EqualDepthGuard {
+    #[inline]
+    fn enter() -> Self {
+        host::equal_count().fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for EqualDepthGuard {
+    #[inline]
+    fn drop(&mut self) {
+        host::equal_count().fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool, {
     // SAFETY: host-owned recursion counters retain the original limit across C/R reentry and cyclic values.
     unsafe {
         let kind1 = (*tv1).kind; let kind2 = (*tv2).kind;
         if !(matches!(kind1, FUNC | PARTIAL) && matches!(kind2, FUNC | PARTIAL)) && kind1 != kind2 { return false; }
-        if host::equal_count().load(core::sync::atomic::Ordering::Relaxed) == 0 {
-            host::equal_limit().store(1000, core::sync::atomic::Ordering::Relaxed);
+        if host::equal_count().load(Ordering::Relaxed) == 0 {
+            host::equal_limit().store(1000, Ordering::Relaxed);
         }
-        if host::equal_count().load(core::sync::atomic::Ordering::Relaxed)
-            >= host::equal_limit().load(core::sync::atomic::Ordering::Relaxed)
-        {
-            host::equal_limit().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        if host::equal_count().load(Ordering::Relaxed) >= host::equal_limit().load(Ordering::Relaxed) {
+            host::equal_limit().fetch_sub(1, Ordering::Relaxed);
             return true;
         }
         match kind1 {
             LIST | DICT => {
-                host::equal_count().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                let result = if kind1 == LIST {
+                let _guard = EqualDepthGuard::enter();
+                if kind1 == LIST {
                     list_equal((*tv1).data.list, (*tv2).data.list, ic)
                 } else {
                     dict_equal((*tv1).data.dict, (*tv2).data.dict, ic)
-                };
-                host::equal_count().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
-                result
+                }
             }
             PARTIAL | FUNC => {
                 if (kind1 == PARTIAL && (*tv1).data.pointer.is_null())
@@ -3019,10 +3039,8 @@ kernel!(value_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: boo
                 {
                     return false;
                 }
-                host::equal_count().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                let result = host::func_equal(tv1, tv2, ic);
-                host::equal_count().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
-                result
+                let _guard = EqualDepthGuard::enter();
+                host::func_equal(tv1, tv2, ic)
             }
             BLOB => blob_equal((*tv1).data.blob, (*tv2).data.blob),
             NUMBER => (*tv1).data.number == (*tv2).data.number,
