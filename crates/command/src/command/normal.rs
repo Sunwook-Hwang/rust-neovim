@@ -7,18 +7,72 @@ use super::{
     lines::{Getter, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
     operations::{Operator, cursor},
     ranges::{Exarg, read},
-    services::format_single_string,
 };
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
-    garray::string_len,
+    allocation::reovim_xfree,
     message::{FormatArg, emsg, smsg_fmt},
     os_shell::utfc_ptr2len,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
     value::abi_types::SavedTypeahead,
 };
 use core::{ffi::c_void, mem, ptr};
+
+/// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
+/// continuation byte equal to `special` (`K_SPECIAL`), inserts `[esc1, esc2]` after it.
+/// Returns `None` when no escaping is needed (zero-allocation fast path), or `Some(buf)`
+/// containing a NUL-terminated escaped copy.
+pub(crate) fn escape_normal_arg(
+    bytes: &[u8],
+    special: u8,
+    esc1: u8,
+    esc2: u8,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> Option<Vec<u8>> {
+    let mut extra = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let step = char_len(&bytes[i..]).clamp(1, bytes.len() - i);
+        for &b in &bytes[i + 1..i + step] {
+            if b == special {
+                extra += 2;
+            }
+        }
+        i += step;
+    }
+    if extra == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() + extra + 1);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let step = char_len(&bytes[i..]).clamp(1, bytes.len() - i);
+        out.push(bytes[i]);
+        for &b in &bytes[i + 1..i + step] {
+            out.push(b);
+            if b == special {
+                out.push(esc1);
+                out.push(esc2);
+            }
+        }
+        i += step;
+    }
+    out.push(0);
+    Some(out)
+}
+
+/// Pure Safe Rust formatter for `"E605: Exception not caught: <val>\0"`, bounded to `max_bytes`
+/// (excluding trailing NUL) to match `IObuff` truncation.
+pub(crate) fn format_uncaught_exception(val: &[u8], max_bytes: usize) -> Vec<u8> {
+    const PREFIX: &[u8] = b"E605: Exception not caught: ";
+    let mut out = Vec::with_capacity((PREFIX.len() + val.len()).min(max_bytes) + 1);
+    let prefix_take = PREFIX.len().min(max_bytes);
+    out.extend_from_slice(&PREFIX[..prefix_take]);
+    let val_take = val.len().min(max_bytes - out.len());
+    out.extend_from_slice(&val[..val_take]);
+    out.push(0);
+    out
+}
 #[repr(C)]
 pub struct SavedState {
     pub scroll: i32,
@@ -149,15 +203,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
         } else {
             i32::from(*(*e).arg)
         };
-        let mut p = *crate::command::ex_docmd_retired::filename_native::cpoptions();
-        let mut option = false;
-        while *p != 0 {
-            if *p == id(0) as u8 {
-                option = true;
-                break;
-            }
-            p = p.add(1);
-        }
+        let cpo = *crate::command::ex_docmd_retired::filename_native::cpoptions();
+        let option = !cpo.is_null()
+            && core::ffi::CStr::from_ptr(cpo.cast())
+                .to_bytes()
+                .contains(&(id(0) as u8));
         if super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) == 0 {
             super::ex_docmd_retired::beep_flush();
             return;
@@ -231,43 +281,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
             emsg(filename_error_text(15));
             return;
         }
-        let mut extra = 0;
-        let mut p = (*e).arg;
-        while *p != 0 {
-            let mut n = utfc_ptr2len(p) - 1;
-            while n > 0 {
-                p = p.add(1);
-                if *p == id(3) as u8 {
-                    extra += 2;
-                }
-                n -= 1;
-            }
-            p = p.add(1);
-        }
-        let mut arg = ptr::null_mut();
-        if extra > 0 {
-            arg = reovim_xmalloc(string_len((*e).arg) + extra as usize + 1).cast::<u8>();
-            let mut len = 0;
-            p = (*e).arg;
-            while *p != 0 {
-                *arg.add(len) = *p;
-                len += 1;
-                let mut n = utfc_ptr2len(p) - 1;
-                while n > 0 {
-                    p = p.add(1);
-                    *arg.add(len) = *p;
-                    len += 1;
-                    if *p == id(3) as u8 {
-                        *arg.add(len) = id(4) as u8;
-                        *arg.add(len + 1) = id(5) as u8;
-                        len += 2;
-                    }
-                    n -= 1;
-                }
-                *arg.add(len) = 0;
-                p = p.add(1);
-            }
-        }
+        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let mut escaped_arg =
+            escape_normal_arg(arg_bytes, id(3) as u8, id(4) as u8, id(5) as u8, |tail| {
+                utfc_ptr2len(tail.as_ptr()) as usize
+            });
         reovim_base::editor_globals::add_ex_normal_busy(1);
         let mut saved = mem::MaybeUninit::<SavedState>::uninit();
         if reovim_save_current_state(saved.as_mut_ptr()) {
@@ -278,8 +296,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
                     (*cursor()).col = 0;
                     super::ex_docmd_retired::check_cursor_moved(win());
                 }
+                let cmd_ptr = escaped_arg.as_mut().map_or((*e).arg, Vec::as_mut_ptr);
                 reovim_execute_normal_command(
-                    if arg.is_null() { (*e).arg } else { arg },
+                    cmd_ptr,
                     if (*e).forceit != 0 { id(6) } else { id(7) },
                     false,
                 );
@@ -293,7 +312,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
         reovim_base::editor_globals::add_ex_normal_busy(-1);
         super::ex_docmd_retired::setmouse();
         super::ex_docmd_retired::ui_cursor_shape();
-        reovim_xfree(arg.cast());
     }
 }
 /// # Safety
@@ -447,20 +465,20 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
 pub unsafe extern "C-unwind" fn reovim_handle_did_throw() {
     unsafe {
         assert!(!(*ex_exc::current()).is_null());
-        let mut text = ptr::null_mut();
+        let mut text: Option<Vec<u8>> = None;
         let mut messages = ptr::null_mut();
         let exception = (*ex_exc::current()).cast::<crate::ex_eval::lifecycle::Exception>();
         match (*exception).kind {
             0 => {
-                format_single_string(
-                    crate::command::ex_docmd_retired::filename_native::io(),
-                    crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                    c"E605: Exception not caught: %s".as_ptr().cast(),
-                    (*exception).value,
-                );
-                text = crate::allocation::reovim_xstrdup(
-                    crate::command::ex_docmd_retired::filename_native::io(),
-                );
+                let val_bytes = if (*exception).value.is_null() {
+                    &[][..]
+                } else {
+                    core::ffi::CStr::from_ptr((*exception).value.cast()).to_bytes()
+                };
+                text = Some(format_uncaught_exception(
+                    val_bytes,
+                    crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1,
+                ));
             }
             1 => {
                 messages = (*exception).messages;
@@ -496,9 +514,8 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw() {
                     break;
                 }
             }
-        } else if !text.is_null() {
-            emsg(text);
-            reovim_xfree(text.cast());
+        } else if let Some(msg) = text {
+            emsg(msg.as_ptr());
         }
         reovim_xfree(
             crate::command::ex_docmd_retired::filename_native::sourcing_name()
@@ -507,5 +524,44 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw() {
         );
         super::ex_docmd_retired::reovim_normal_command_stack_check(stack_len);
         crate::runtime::reovim_estack_pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{escape_normal_arg, format_uncaught_exception};
+
+    #[test]
+    fn escape_normal_arg_zero_allocs_plain_and_escapes_continuation_special() {
+        assert_eq!(escape_normal_arg(b"ddj", 0x80, 0xfc, 0x02, |_| 1), None);
+        // Leading 0x80 as 1-byte char is not a continuation byte.
+        assert_eq!(
+            escape_normal_arg(&[0x80, b'a'], 0x80, 0xfc, 0x02, |_| 1),
+            None
+        );
+        // 3-byte UTF-8 sequence containing 0x80 continuation byte gets [esc1, esc2] inserted.
+        let input = [0xe2, 0x80, 0x94, b'x'];
+        let escaped = escape_normal_arg(
+            &input,
+            0x80,
+            0xfc,
+            0x02,
+            |s| {
+                if s[0] == 0xe2 { 3 } else { 1 }
+            },
+        );
+        assert_eq!(escaped, Some(vec![0xe2, 0x80, 0xfc, 0x02, 0x94, b'x', 0]));
+    }
+
+    #[test]
+    fn format_uncaught_exception_formats_and_truncates() {
+        assert_eq!(
+            format_uncaught_exception(b"boom", 1024),
+            b"E605: Exception not caught: boom\0"
+        );
+        assert_eq!(
+            format_uncaught_exception(b"abcdef", 30),
+            b"E605: Exception not caught: ab\0"
+        );
     }
 }
