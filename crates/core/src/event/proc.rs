@@ -32,7 +32,7 @@ pub type LoopRef = TypedRef<LoopTag>;
 
 /// Borrowed typed handle over a live native `Proc`.
 #[derive(Clone, Copy)]
-struct LiveProc<'a> {
+pub(crate) struct LiveProc<'a> {
     ptr: NonNull<c_void>,
     _life: PhantomData<&'a mut c_void>,
 }
@@ -41,7 +41,7 @@ impl<'a> LiveProc<'a> {
     /// # Safety
     /// If non-null, `ptr` must point to a live `Proc` for `'a`.
     #[inline(always)]
-    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+    pub(crate) unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
         NonNull::new(ptr).map(|ptr| Self {
             ptr,
             _life: PhantomData,
@@ -49,7 +49,7 @@ impl<'a> LiveProc<'a> {
     }
 
     #[inline(always)]
-    fn as_ptr(self) -> *mut c_void {
+    pub(crate) fn as_ptr(self) -> *mut c_void {
         self.ptr.as_ptr()
     }
 
@@ -59,13 +59,13 @@ impl<'a> LiveProc<'a> {
     }
 
     #[inline(always)]
-    fn read_field<T: Copy>(self, offset: usize) -> T {
+    pub(crate) fn read_field<T: Copy>(self, offset: usize) -> T {
         // SAFETY: `LiveProc<'a>` guarantees `self.ptr` is a live `Proc`.
         unsafe { read(self.ptr.as_ptr(), offset) }
     }
 
     #[inline(always)]
-    fn write_field<T>(self, offset: usize, value: T) {
+    pub(crate) fn write_field<T>(self, offset: usize, value: T) {
         // SAFETY: `LiveProc<'a>` guarantees `self.ptr` is a live writable `Proc`.
         unsafe { write(self.ptr.as_ptr(), offset, value) }
     }
