@@ -140,6 +140,7 @@ impl CachedTsSpan {
 struct TsHlCacheKey {
     buf: i32,
     ns: u32,
+    query_ptr: usize,
     plan_ptr: usize,
     subtree_counter: u16,
     on_spell: bool,
@@ -223,6 +224,12 @@ fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
 fn purge_ts_hl_cache_plan(plan_ptr: usize) {
     TS_HL_CACHE.with(|cache| {
         cache.borrow_mut().retain(|k, _| k.plan_ptr != plan_ptr);
+    });
+}
+
+pub(super) fn purge_ts_hl_cache_query(query_ptr: usize) {
+    TS_HL_CACHE.with(|cache| {
+        cache.borrow_mut().retain(|k, _| k.query_ptr != query_ptr);
     });
 }
 
@@ -725,18 +732,20 @@ unsafe fn eval_predicates(
                                         other_count += 1;
                                     }
                                 }
-                                if let (1, Some(other)) = (other_count, other_node) {
-                                    // Copy LHS out of memline before a second `ml_get_buf` call
-                                    // can evict the first block.
-                                    let lhs_owned =
-                                        extract_node_text(buf_ptr, line_count, cap.node, scratch)
-                                            .to_vec();
-                                    let rhs_bytes =
-                                        extract_node_text(buf_ptr, line_count, other, rhs_scratch);
-                                    lhs_owned.as_slice() == rhs_bytes
-                                } else {
-                                    false
-                                }
+                                let (1, Some(other)) = (other_count, other_node) else {
+                                    // Missing or multi-node RHS capture must trigger Lua's
+                                    // `assert(...)` in `vim.treesitter.query` rather than
+                                    // silently evaluating to false.
+                                    return None;
+                                };
+                                // Copy LHS out of memline before a second `ml_get_buf` call
+                                // can evict the first block.
+                                let lhs_owned =
+                                    extract_node_text(buf_ptr, line_count, cap.node, scratch)
+                                        .to_vec();
+                                let rhs_bytes =
+                                    extract_node_text(buf_ptr, line_count, other, rhs_scratch);
+                                lhs_owned.as_slice() == rhs_bytes
                             }
                         };
                         if *any && res {
@@ -1249,6 +1258,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
         let cache_key = TsHlCacheKey {
             buf,
             ns: ns_u32,
+            query_ptr: tsquery as usize,
             plan_ptr: plan_ptr as usize,
             subtree_counter,
             on_spell,
@@ -1748,62 +1758,100 @@ extern "C-unwind" fn ts_inj_plan_gc(lua: LuaStack) -> i32 {
     0
 }
 
-/// Pure Safe Rust `#offset!` range validator: applies `[dr1, dc1, dr2, dc2]` deltas to a node's
-/// start/end `(row, col)` and returns `Some([sr, sc, er, ec])` only if non-negative and ordered.
+/// Result of applying a `#offset!` delta `[dr1, dc1, dr2, dc2]` to a node range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffsetRangeResult {
+    /// Ordered, non-negative `[sr, sc, er, ec]` within `u32` range.
+    Valid([i64; 4]),
+    /// Unordered range (`start > end`): matches Lua's skip-offset behavior.
+    SkipOffset,
+    /// Ordered range with negative or overflowing coordinates: bail out to Lua for exact errors.
+    FallbackToLua,
+}
+
+/// Pure Safe Rust `#offset!` range validator matching `vim.treesitter`'s `apply_range_offset`.
 pub fn apply_range_offset(
     s_row: u32,
     s_col: u32,
     e_row: u32,
     e_col: u32,
     offset: [i32; 4],
-) -> Option<[i64; 4]> {
+) -> OffsetRangeResult {
     let [dr1, dc1, dr2, dc2] = offset;
     let sr = i64::from(s_row) + i64::from(dr1);
     let sc = i64::from(s_col) + i64::from(dc1);
     let er = i64::from(e_row) + i64::from(dr2);
     let ec = i64::from(e_col) + i64::from(dc2);
-    if sr >= 0 && sc >= 0 && er >= 0 && ec >= 0 && (sr < er || (sr == er && sc <= ec)) {
-        Some([sr, sc, er, ec])
-    } else {
-        None
+    if !(sr < er || (sr == er && sc <= ec)) {
+        return OffsetRangeResult::SkipOffset;
     }
+    let max = i64::from(u32::MAX);
+    if sr < 0 || sc < 0 || er < 0 || ec < 0 || sr > max || sc > max || er > max || ec > max {
+        return OffsetRangeResult::FallbackToLua;
+    }
+    OffsetRangeResult::Valid([sr, sc, er, ec])
 }
 
-unsafe fn compute_range6_with_offset(buf: i32, node: Node, offset: Option<[i32; 4]>) -> [u32; 6] {
+unsafe fn compute_range6_with_offset(
+    buf: i32,
+    node: Node,
+    offset: Option<[i32; 4]>,
+) -> Option<[u32; 6]> {
     // SAFETY: `node` belongs to a live `TSTree`; `entry_nvim_buf_get_offset` runs on the main thread.
     unsafe {
         let s = ts_node_start_point(node);
         let e = ts_node_end_point(node);
         let sb = ts_node_start_byte(node);
         let eb = ts_node_end_byte(node);
-        if let Some(off) = offset
-            && let Some([sr, sc, er, ec]) =
-                apply_range_offset(s.row, s.column, e.row, e.column, off)
-        {
-            let mut err = reovim_state::script::api_object::ApiError {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
-            let s_off = reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, sr, &mut err);
-            let e_off = if err.kind == -1 {
-                reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, &mut err)
-            } else {
-                -1
-            };
-            if err.kind != -1 {
-                reovim_ui::api::helpers::api_clear_error(&mut err);
-            } else if s_off >= 0 && e_off >= 0 {
-                return [
-                    sr as u32,
-                    sc as u32,
-                    (s_off + sc) as u32,
-                    er as u32,
-                    ec as u32,
-                    (e_off + ec) as u32,
-                ];
+        if let Some(off) = offset {
+            match apply_range_offset(s.row, s.column, e.row, e.column, off) {
+                OffsetRangeResult::SkipOffset => {}
+                OffsetRangeResult::FallbackToLua => return None,
+                OffsetRangeResult::Valid([sr, sc, er, ec]) => {
+                    let mut err = reovim_state::script::api_object::ApiError {
+                        kind: -1,
+                        message: ptr::null_mut(),
+                    };
+                    let s_off = if sr == 0 {
+                        0
+                    } else {
+                        reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, sr, &mut err)
+                    };
+                    let e_off = if err.kind != -1 {
+                        -1
+                    } else if er == 0 {
+                        0
+                    } else {
+                        reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, &mut err)
+                    };
+                    if err.kind != -1 {
+                        reovim_ui::api::helpers::api_clear_error(&mut err);
+                        return None;
+                    }
+                    let sb_new = s_off + sc;
+                    let eb_new = e_off + ec;
+                    let max = i64::from(u32::MAX);
+                    if s_off < 0
+                        || e_off < 0
+                        || sb_new < 0
+                        || eb_new < 0
+                        || sb_new > max
+                        || eb_new > max
+                    {
+                        return None;
+                    }
+                    return Some([
+                        sr as u32,
+                        sc as u32,
+                        sb_new as u32,
+                        er as u32,
+                        ec as u32,
+                        eb_new as u32,
+                    ]);
+                }
             }
         }
-        [s.row, s.column, sb, e.row, e.column, eb]
+        Some([s.row, s.column, sb, e.row, e.column, eb])
     }
 }
 
@@ -1948,7 +1996,11 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
                             .iter()
                             .find(|(c, _)| *c == cap.index)
                             .map(|(_, o)| *o);
-                        let base = compute_range6_with_offset(buf, cap.node, offset);
+                        let Some(base) = compute_range6_with_offset(buf, cap.node, offset) else {
+                            ts_query_cursor_delete(cursor);
+                            lua_pushnil(s);
+                            return 1;
+                        };
                         let child_count = ts_node_named_child_count(cap.node);
                         if pat_plan.injection_include_children || child_count == 0 {
                             ranges.push(base);
@@ -2189,10 +2241,20 @@ mod tests {
 
         assert_eq!(
             apply_range_offset(1, 2, 3, 4, [0, 1, 0, -1]),
-            Some([1, 3, 3, 3])
+            OffsetRangeResult::Valid([1, 3, 3, 3])
         );
-        assert_eq!(apply_range_offset(0, 0, 1, 0, [-1, 0, 0, 0]), None);
-        assert_eq!(apply_range_offset(2, 5, 2, 5, [0, 1, 0, 0]), None);
+        assert_eq!(
+            apply_range_offset(0, 0, 1, 0, [-1, 0, 0, 0]),
+            OffsetRangeResult::FallbackToLua
+        );
+        assert_eq!(
+            apply_range_offset(0, 0, 0, 5, [0, -1, 0, 0]),
+            OffsetRangeResult::FallbackToLua
+        );
+        assert_eq!(
+            apply_range_offset(2, 5, 2, 5, [0, 1, 0, 0]),
+            OffsetRangeResult::SkipOffset
+        );
     }
 
     #[test]

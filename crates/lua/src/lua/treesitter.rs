@@ -833,6 +833,7 @@ pub(super) fn reovim_ts_querycursor_check(lua: LuaStack, index: i32) -> *mut c_v
 
 binding!(reovim_ts_query_gc, (s), {
     let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
+    highlight::purge_ts_hl_cache_query(q as usize);
     ts_query_delete(q);
     0
 });
@@ -845,12 +846,14 @@ binding!(reovim_ts_query_disable_capture, (s), {
     let mut length = 0;
     let name = luaL_checklstring(s, 2, &mut length);
     ts_query_disable_capture(q, name, length as u32);
+    highlight::purge_ts_hl_cache_query(q as usize);
     0
 });
 binding!(reovim_ts_query_disable_pattern, (s), {
     let q = reovim_ts_query_check(LuaStack::from_raw(s), 1);
     let index = luaL_checkinteger(s, 2) as u32;
     ts_query_disable_pattern(q, index.wrapping_sub(1));
+    highlight::purge_ts_hl_cache_query(q as usize);
     0
 });
 binding!(reovim_ts_querycursor_gc, (s), {
