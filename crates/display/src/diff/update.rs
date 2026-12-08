@@ -1,7 +1,7 @@
 //! Rebuild a tab's diff blocks, combining the sections between ordered anchors.
 pub(super) use super::retired::diff_update_host;
 use super::{
-    Block, Buffers, SLOTS,
+    BlockList, Buffers, SLOTS,
     anchors::{self, Anchors, MAX_ANCHORS},
     diff_redraw,
     files::{self, Files, Io},
@@ -31,7 +31,7 @@ pub(super) struct Update {
 type Lines = [[i32; MAX_ANCHORS]; SLOTS];
 
 impl Update {
-    fn first(&self) -> *mut *mut Block {
+    fn first(&self) -> *mut *mut BlockList {
         // SAFETY: Current tabpage and `self.files` descriptor are live on the main thread.
         unsafe {
             let tabs = &*(*self.files).tabs;
@@ -81,25 +81,30 @@ fn section(row: &[i32; MAX_ANCHORS], index: usize, count: usize) -> (i32, i32) {
     (start, end)
 }
 
-fn join_section(first: *mut *mut Block, previous: *mut Block, lines: &Lines, anchor: usize) {
-    // SAFETY: `first` points to a live `Block` list head and `previous` is null or a live predecessor.
+fn join_section(
+    first: *mut *mut BlockList,
+    previous: *mut BlockList,
+    lines: &Lines,
+    anchor: usize,
+) {
+    // SAFETY: `first` points to a live `BlockList` head and `previous` is null or a live `Box<BlockList>`.
     unsafe {
-        let mut block = *first;
-        while !block.is_null() {
-            for (line, row) in (*block).line.iter_mut().zip(lines) {
-                if row[anchor] > 0 {
-                    *line += row[anchor] - 1;
+        if let Some(cur) = (*first).as_mut() {
+            for block in cur.iter_mut() {
+                for (line, row) in block.line.iter_mut().zip(lines) {
+                    if row[anchor] > 0 {
+                        *line += row[anchor] - 1;
+                    }
                 }
             }
-            block = (*block).next;
         }
         if !previous.is_null() {
-            let mut tail = previous;
-            while !(*tail).next.is_null() {
-                tail = (*tail).next;
+            let mut prev_vec = Box::from_raw(previous);
+            if !(*first).is_null() {
+                let cur_vec = Box::from_raw(*first);
+                prev_vec.extend(*cur_vec);
             }
-            (*tail).next = *first;
-            *first = previous;
+            *first = Box::into_raw(prev_vec);
         }
     }
 }

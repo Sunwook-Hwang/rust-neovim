@@ -142,19 +142,22 @@ pub(super) fn reovim_diff_find_change(
         ) else {
             return false;
         };
-        let mut block = tabs.current_head().cast_mut();
-        while !block.is_null() && line >= (*block).line[slot] + (*block).count[slot] {
-            block = (*block).next;
-        }
-        if block.is_null()
-            || !reovim_diff_check_sanity(&*block, buffers, crate::value::window::BUF_LINES)
-        {
+        let Some(blocks) = tabs.current_head().cast_mut().as_mut() else {
+            return false;
+        };
+        let Some(block) = blocks
+            .iter_mut()
+            .find(|b| line < b.line[slot] + b.count[slot])
+        else {
+            return false;
+        };
+        if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
             return false;
         }
-        let off = line - (*block).line[slot];
+        let off = line - block.line[slot];
         if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
             let (mut first, mut last) = (i32::MAX, -1);
-            let added = diff_find_change_simple(win, line, &*block, slot, &mut first, &mut last);
+            let added = diff_find_change_simple(win, line, block, slot, &mut first, &mut last);
             simple.write(core::mem::zeroed());
             (*simple).start[slot] = first;
             (*simple).end[slot] = last + 1;
@@ -168,10 +171,10 @@ pub(super) fn reovim_diff_find_change(
             });
             return added;
         }
-        if !(*block).has_changes {
+        if !block.has_changes {
             super::tokens::diff_find_change_inline_diff(block);
         }
-        let changes = (*block).changes.as_mut_slice();
+        let changes = block.changes.as_mut_slice();
         let (first_idx, count, at) = select_inline_changes(changes, slot, off);
         let first = if count == 0 {
             ptr::null_mut()

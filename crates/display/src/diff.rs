@@ -30,8 +30,8 @@ use reovim_base::typed_refs::{FieldOffset, LiveTabpage, LiveTabpageMut, TabpageT
 const SLOTS: usize = 8;
 type Buffers = [*mut c_void; SLOTS];
 
+#[derive(Default)]
 struct Block {
-    next: *mut Block,
     line: [i32; SLOTS],
     count: [i32; SLOTS],
     matched: bool,
@@ -40,14 +40,45 @@ struct Block {
 }
 
 impl Block {
-    fn new(next: *mut Block) -> Self {
-        Self {
-            next,
-            line: [0; SLOTS],
-            count: [0; SLOTS],
-            matched: false,
-            has_changes: false,
-            changes: Vec::new(),
+    fn new() -> Self {
+        Self::default()
+    }
+}
+
+type BlockList = Vec<Block>;
+
+/// Borrow a tabpage's `BlockList` as a safe slice (empty when the C slot is null).
+///
+/// # Safety
+/// `head` must be null or point to a live `Box<BlockList>` owned by the tabpage.
+unsafe fn blocks_slice<'a>(head: *const BlockList) -> &'a [Block] {
+    // SAFETY: Caller guarantees `head` is null or a live `BlockList`.
+    unsafe { head.as_ref().map_or(&[], Vec::as_slice) }
+}
+
+/// Ensure a tabpage's `BlockList` is allocated and return a mutable reference to it.
+///
+/// # Safety
+/// `head` must point to a valid tabpage `tp_first_diff` slot.
+unsafe fn ensure_blocks<'a>(head: *mut *mut BlockList) -> &'a mut BlockList {
+    // SAFETY: Caller guarantees `head` is a valid `tp_first_diff` slot.
+    unsafe {
+        if (*head).is_null() {
+            *head = Box::into_raw(Box::new(Vec::new()));
+        }
+        &mut **head
+    }
+}
+
+/// Free a tabpage's `BlockList` if it is empty so `tp_first_diff` stays null when no diffs exist.
+///
+/// # Safety
+/// `head` must point to a valid tabpage `tp_first_diff` slot.
+unsafe fn compact_blocks(head: *mut *mut BlockList) {
+    // SAFETY: Caller guarantees `head` is a valid `tp_first_diff` slot.
+    unsafe {
+        if !(*head).is_null() && (**head).is_empty() {
+            reovim_diff_clear(head);
         }
     }
 }
@@ -117,89 +148,35 @@ fn active_slots(buffers: &Buffers) -> impl Iterator<Item = usize> + '_ {
     (0..SLOTS).filter(|&i| !buffers[i].is_null())
 }
 
-/// Collect a linked list of live `Block`s into a Safe `Vec<BlockSpan>`.
-fn collect_spans(mut cur: *const Block) -> Vec<BlockSpan> {
-    let mut spans = Vec::new();
-    // SAFETY: Caller guarantees the linked list starting at `cur` is valid and immutable for this call.
-    unsafe {
-        while let Some(block) = cur.as_ref() {
-            spans.push(BlockSpan::from_block(block));
-            cur = block.next;
-        }
-    }
-    spans
+/// Collect a slice of `Block`s into a Safe `Vec<BlockSpan>`.
+fn collect_spans(blocks: &[Block]) -> Vec<BlockSpan> {
+    blocks.iter().map(BlockSpan::from_block).collect()
 }
 
-fn reovim_diff_copy_entry(prev: *const Block, block: *mut Block, src: i32, dst: i32) {
-    let (src, dst) = (src as usize, dst as usize);
-    // SAFETY: Caller passes optional `prev` and live mutable `block`.
-    unsafe {
-        let prev_span = prev.as_ref().map(BlockSpan::from_block);
-        let mut span = BlockSpan::from_block(&*block);
-        BlockSpan::copy_entry_from(prev_span.as_ref(), &mut span, src, dst);
-        (*block).line[dst] = span.line[dst];
-        (*block).count[dst] = span.count[dst];
-    }
+fn diff_copy_entry(prev: Option<&Block>, block: &mut Block, src: usize, dst: usize) {
+    let prev_span = prev.map(BlockSpan::from_block);
+    let mut span = BlockSpan::from_block(block);
+    BlockSpan::copy_entry_from(prev_span.as_ref(), &mut span, src, dst);
+    block.line[dst] = span.line[dst];
+    block.count[dst] = span.count[dst];
 }
 
-fn reovim_diff_linematch(
-    block: *const Block,
-    buffers: &Buffers,
-    enabled: bool,
-    limit: i32,
-) -> bool {
-    // SAFETY: Caller passes a live `Block` pointer.
-    let span = unsafe { BlockSpan::from_block(&*block) };
-    span.within_linematch_limit(active_mask(buffers), enabled, limit)
+fn reovim_diff_linematch(block: &Block, buffers: &Buffers, enabled: bool, limit: i32) -> bool {
+    BlockSpan::from_block(block).within_linematch_limit(active_mask(buffers), enabled, limit)
 }
 
-extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
+fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
     BlockSpan::from_block(block).max_diff_length(active_mask(buffers))
 }
 
-fn link(first: &mut *mut Block, prev: Option<&mut Block>, next: *mut Block) {
-    match prev {
-        Some(prev) => prev.next = next,
-        None => *first = next,
-    }
-}
-
-fn reovim_diff_alloc_new(first: *mut *mut Block, prev: *mut Block, next: *mut Block) -> *mut Block {
-    let block = Box::into_raw(Box::new(Block::new(next)));
-    // SAFETY: `first` and `prev` are valid list links.
+fn reovim_diff_clear(first: *mut *mut BlockList) {
+    // SAFETY: `first` points to a tabpage `tp_first_diff` slot holding null or `Box<BlockList>`.
     unsafe {
-        link(&mut *first, prev.as_mut(), block);
-    }
-    block
-}
-
-fn reovim_clear_diffblock(block: *mut Block) {
-    // SAFETY: `block` was allocated by `reovim_diff_alloc_new` via `Box::into_raw` and is uniquely owned.
-    unsafe {
-        drop(Box::from_raw(block));
-    }
-}
-
-fn reovim_diff_free(first: *mut *mut Block, prev: *mut Block, block: *mut Block) -> *mut Block {
-    // SAFETY: `block` is a live node in the list headed by `first` with predecessor `prev`.
-    unsafe {
-        let next = (*block).next;
-        reovim_clear_diffblock(block);
-        link(&mut *first, prev.as_mut(), next);
-        next
-    }
-}
-
-fn reovim_diff_clear(first: *mut *mut Block) {
-    // SAFETY: `first` points to the head of a valid `Block` linked list.
-    unsafe {
-        let mut block = *first;
-        while !block.is_null() {
-            let next = (*block).next;
-            reovim_clear_diffblock(block);
-            block = next;
+        let raw = *first;
+        if !raw.is_null() {
+            *first = ptr::null_mut();
+            drop(Box::from_raw(raw));
         }
-        *first = ptr::null_mut();
     }
 }
 
@@ -263,18 +240,18 @@ impl Drop for OwnedDiffFiles {
 }
 
 fn reovim_run_linematch_algorithm(
-    block: *mut Block,
+    blocks: &mut BlockList,
+    idx: usize,
     buffers: &Buffers,
     white: bool,
-    first: *mut *mut Block,
     ignore_case: bool,
 ) {
     let mut owned = OwnedDiffFiles::new();
     let mut lengths = [0; SLOTS];
     let mask = active_mask(buffers);
-    // SAFETY: Caller passes a live `block`, live `buffers`, and valid list head `first`.
-    unsafe {
-        let initial = BlockSpan::from_block(&*block);
+    let initial = BlockSpan::from_block(&blocks[idx]);
+    // SAFETY: Caller passes live `buffers` for all active slots; `owned.files` are initialized.
+    let decisions = unsafe {
         for slot in active_slots(buffers) {
             let count = initial.count[slot];
             if count > 0 {
@@ -292,23 +269,25 @@ fn reovim_run_linematch_algorithm(
             lengths[owned.used] = count;
             owned.used += 1;
         }
-        let used = owned.used;
-        let decisions = linematch_nbuffers(&owned.files[..used], &lengths[..used], white);
-        drop(owned);
-        if decisions.is_empty() && lengths[..used].iter().any(|&n| n > 0) {
-            (*block).matched = true;
-            return;
-        }
-        let planned = plan_linematch_blocks(initial, mask, &decisions);
-        let mut cur = block;
-        for (i, span) in planned.iter().enumerate() {
-            if i > 0 {
-                cur = reovim_diff_alloc_new(first, cur, (*cur).next);
-            }
-            (*cur).matched = true;
-            (*cur).line = span.line;
-            (*cur).count = span.count;
-        }
+        linematch_nbuffers(&owned.files[..owned.used], &lengths[..owned.used], white)
+    };
+    let used = owned.used;
+    drop(owned);
+    if decisions.is_empty() && lengths[..used].iter().any(|&n| n > 0) {
+        blocks[idx].matched = true;
+        return;
+    }
+    let planned = plan_linematch_blocks(initial, mask, &decisions);
+    for (i, span) in planned.iter().enumerate() {
+        let target = if i == 0 {
+            &mut blocks[idx]
+        } else {
+            blocks.insert(idx + i, Block::new());
+            &mut blocks[idx + i]
+        };
+        target.matched = true;
+        target.line = span.line;
+        target.count = span.count;
     }
 }
 
@@ -484,8 +463,8 @@ fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) 
         }
         // Updating the diff can rebuild the list or change the current tab.
         let tab = *crate::value::window::host::current_tab();
-        let first = load::<*const Block>(tab, tabs.first);
-        let spans = collect_spans(first);
+        let first = load::<*const BlockList>(tab, tabs.first);
+        let spans = collect_spans(blocks_slice(first));
         let line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
             .read(reovim_state::typed_refs::win::TOPLINE);
         let to_line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
@@ -593,13 +572,13 @@ impl DiffTabs {
         tab.write(self.invalid_field(), 1);
     }
 
-    fn current_head(&self) -> *const Block {
+    fn current_head(&self) -> *const BlockList {
         crate::value::window::host::curtab_live().map_or(ptr::null(), |tab| {
-            tab.read(FieldOffset::<TabpageTag, *const Block>::new(self.first))
+            tab.read(FieldOffset::<TabpageTag, *const BlockList>::new(self.first))
         })
     }
 
-    fn updated_head(&self) -> *const Block {
+    fn updated_head(&self) -> *const BlockList {
         // SAFETY: Current tabpage is live; `reovim_ex_diffupdate` updates diff blocks in place.
         unsafe {
             if load::<i32>(*crate::value::window::host::current_tab(), self.invalid) != 0 {
@@ -743,7 +722,7 @@ fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
         if tabs.current_head().is_null() {
             return false;
         }
-        let spans = collect_spans(tabs.updated_head());
+        let spans = collect_spans(blocks_slice(tabs.updated_head()));
         if spans.is_empty() {
             return false;
         }
@@ -774,7 +753,7 @@ fn reovim_diff_get_corresponding_line(source: *mut c_void, line: i32, tabs: &Dif
             .read(reovim_state::typed_refs::buf::LINES);
         let mapped = match (tabs.current_slot(source), tabs.current_slot(cur_buf)) {
             (Some(src), Some(dst)) if !tabs.current_head().is_null() => {
-                let spans = collect_spans(tabs.updated_head());
+                let spans = collect_spans(blocks_slice(tabs.updated_head()));
                 let cursor = load::<crate::value::mbyte::Position>(
                     *crate::value::window::host::current_win(),
                     crate::value::window::host::win_cursor(),
@@ -795,7 +774,7 @@ fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 
         let Some(src) = tabs.current_slot(cur_buf) else {
             return 0;
         };
-        let spans = collect_spans(tabs.updated_head());
+        let spans = collect_spans(blocks_slice(tabs.updated_head()));
         let dest = reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
             .read(reovim_state::typed_refs::win::BUFFER)
             .cast();
@@ -841,7 +820,7 @@ fn reovim_diff_infold(win: *mut c_void, line: i32, context: *const i32, tabs: &D
         if !slots.iter().any(|&b| !b.is_null() && b != buf) {
             return false;
         }
-        let spans = collect_spans(tabs.updated_head());
+        let spans = collect_spans(blocks_slice(tabs.updated_head()));
         is_line_in_fold(&spans, slot, line, i64::from(*context))
     }
 }

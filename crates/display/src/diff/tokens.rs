@@ -1,10 +1,9 @@
 //! Compute inline highlights by diffing newline-delimited grapheme or word tokens.
 use super::{
-    Block, Buffers, SLOTS, active_slots,
+    Block, BlockList, Buffers, SLOTS, active_slots,
     compare::{cluster, fold},
     engine::reovim_diff_file_internal,
     hunk::{self, Hunk},
-    reovim_clear_diffblock, reovim_diff_clear,
     retired::diff_tabs,
     retired::diff_update_host,
     status::Change,
@@ -122,50 +121,43 @@ fn tokenize(
     }
 }
 
-fn join(block: *mut Block, next: *mut Block, slots: impl Iterator<Item = usize>) {
-    // SAFETY: `block` and `next` are live adjacent nodes in a diff `Block` list.
-    unsafe {
-        for i in slots {
-            (*block).count[i] = (*next).line[i] + (*next).count[i] - (*block).line[i];
-        }
-        (*block).next = (*next).next;
-        reovim_clear_diffblock(next);
+fn join(blocks: &mut BlockList, idx: usize, slots: impl Iterator<Item = usize>) {
+    let next = blocks.remove(idx + 1);
+    let block = &mut blocks[idx];
+    for i in slots {
+        block.count[i] = next.line[i] + next.count[i] - block.line[i];
     }
 }
 
-fn refine_chars(first: *mut Block, map: &[Token], slot: usize) {
-    // SAFETY: `first` is null or heads a live inline diff `Block` list.
-    unsafe {
-        for _ in 0..4 {
-            let mut block = first;
-            let (mut deferred, mut merged) = (false, false);
-            while !block.is_null() && !(*block).next.is_null() {
-                let next = (*block).next;
-                let end = (*block).line[slot] + (*block).count[slot] - 1;
-                let start = (*next).line[slot] - 1;
-                let gap = start - end;
-                if let (Some(a), Some(b)) = (
-                    usize::try_from(end).ok().and_then(|i| map.get(i)),
-                    usize::try_from(start).ok().and_then(|i| map.get(i)),
-                ) && a.line == b.line
-                    && (0..=3).contains(&gap)
-                {
-                    let widest = (0..SLOTS)
-                        .map(|i| (*block).count[i] + (*next).count[i])
-                        .max()
-                        .unwrap_or(0);
-                    if widest >= gap * 4 {
-                        join(block, next, 0..SLOTS);
-                        merged = true;
-                        continue;
-                    }
-                    deferred = true;
+fn refine_chars(blocks: &mut BlockList, map: &[Token], slot: usize) {
+    for _ in 0..4 {
+        let mut idx = 0usize;
+        let (mut deferred, mut merged) = (false, false);
+        while idx + 1 < blocks.len() {
+            let end = blocks[idx].line[slot] + blocks[idx].count[slot] - 1;
+            let start = blocks[idx + 1].line[slot] - 1;
+            let gap = start - end;
+            if let (Some(a), Some(b)) = (
+                usize::try_from(end).ok().and_then(|i| map.get(i)),
+                usize::try_from(start).ok().and_then(|i| map.get(i)),
+            ) && a.line == b.line
+                && (0..=3).contains(&gap)
+            {
+                let widest = (0..SLOTS)
+                    .map(|i| blocks[idx].count[i] + blocks[idx + 1].count[i])
+                    .max()
+                    .unwrap_or(0);
+                if widest >= gap * 4 {
+                    join(blocks, idx, 0..SLOTS);
+                    merged = true;
+                    continue;
                 }
-                block = next;
+                deferred = true;
             }
-            if !deferred || !merged {
-                break;
-            }
+            idx += 1;
+        }
+        if !deferred || !merged {
+            break;
         }
     }
 }
@@ -186,42 +178,42 @@ fn changed_bytes(block: &Block, maps: &Maps, buffers: &Buffers) -> i64 {
 }
 
 fn refine_words(
-    first: *mut Block,
+    blocks: &mut BlockList,
     maps: &Maps,
     buffers: &Buffers,
     slot: usize,
     start_line: i32,
     table: *const u64,
 ) {
-    unsafe {
-        for _ in 0..4 {
-            let mut block = first;
-            while !block.is_null() && !(*block).next.is_null() {
-                let next = (*block).next;
-                let end = (*block).line[slot] + (*block).count[slot] - 1;
-                let start = (*next).line[slot] - 1;
-                let map = &maps[slot];
-                let prev_pos = if end == 0 {
-                    Some((0, 0))
-                } else {
-                    usize::try_from(end - 1)
-                        .ok()
-                        .and_then(|i| map.get(i))
-                        .map(|a| (a.line, a.byte + a.len))
-                };
-                if end >= 0
-                    && end < map.len() as i32
-                    && let (Some((end_line, pos)), Some(b)) = (
-                        prev_pos,
-                        usize::try_from(start).ok().and_then(|i| map.get(i)),
-                    )
-                    && end_line == b.line
-                {
-                    let gap = b.byte - pos;
-                    if (1..=5).contains(&gap) {
+    for _ in 0..4 {
+        let mut idx = 0usize;
+        while idx + 1 < blocks.len() {
+            let end = blocks[idx].line[slot] + blocks[idx].count[slot] - 1;
+            let start = blocks[idx + 1].line[slot] - 1;
+            let map = &maps[slot];
+            let prev_pos = if end == 0 {
+                Some((0, 0))
+            } else {
+                usize::try_from(end - 1)
+                    .ok()
+                    .and_then(|i| map.get(i))
+                    .map(|a| (a.line, a.byte + a.len))
+            };
+            if end >= 0
+                && end < map.len() as i32
+                && let (Some((end_line, pos)), Some(b)) = (
+                    prev_pos,
+                    usize::try_from(start).ok().and_then(|i| map.get(i)),
+                )
+                && end_line == b.line
+            {
+                let gap = b.byte - pos;
+                if (1..=5).contains(&gap) {
+                    // SAFETY: `buffers[slot]` is a live buffer and `table` is its chartab.
+                    let only_separators = unsafe {
                         let line = reovim_ml_get_buf(buffers[slot], start_line + end_line);
                         let text = line.add(pos as usize);
-                        let only_separators = *text != 0
+                        *text != 0
                             && (0..gap as usize)
                                 .take_while(|&i| *text.add(i) != 0)
                                 .all(|i| {
@@ -230,19 +222,19 @@ fn refine_words(
                                         table,
                                         reovim_input_unicode_property,
                                     ) != 2
-                                });
-                        if only_separators
-                            && changed_bytes(&*block, maps, buffers)
-                                + changed_bytes(&*next, maps, buffers)
-                                >= i64::from(gap) * 2
-                        {
-                            join(block, next, active_slots(buffers));
-                            continue;
-                        }
+                                })
+                    };
+                    if only_separators
+                        && changed_bytes(&blocks[idx], maps, buffers)
+                            + changed_bytes(&blocks[idx + 1], maps, buffers)
+                            >= i64::from(gap) * 2
+                    {
+                        join(blocks, idx, active_slots(buffers));
+                        continue;
                     }
                 }
-                block = next;
             }
+            idx += 1;
         }
     }
 }
@@ -280,7 +272,7 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
     })
 }
 
-pub(super) fn diff_find_change_inline_diff(block: *mut Block) {
+pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
     // SAFETY: `block` is a live `Block` in the current tabpage's diff list on the main thread.
     unsafe {
         let tabs = diff_tabs();
@@ -293,7 +285,7 @@ pub(super) fn diff_find_change_inline_diff(block: *mut Block) {
         let mut peer = Vec::new();
         let mut base = None;
         let mut table = ptr::null();
-        let mut first = ptr::null_mut();
+        let mut blocks: BlockList = Vec::new();
         let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
         let mut ok = true;
         for (i, map) in maps.iter_mut().enumerate() {
@@ -301,7 +293,7 @@ pub(super) fn diff_find_change_inline_diff(block: *mut Block) {
             if buf.is_null() || load::<*mut c_void>(buf, update.memfile).is_null() {
                 continue;
             }
-            if (*block).count[i] == 0 {
+            if block.count[i] == 0 {
                 buffers[i] = ptr::null_mut();
                 continue;
             }
@@ -313,8 +305,8 @@ pub(super) fn diff_find_change_inline_diff(block: *mut Block) {
             }
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
-            for off in 0..(*block).count[i] {
-                let line = reovim_ml_get_buf(buf, (*block).line[i] + off);
+            for off in 0..block.count[i] {
+                let line = reovim_ml_get_buf(buf, block.line[i] + off);
                 tokenize(line, off, table, flags, bytes, map);
             }
             if i != slot {
@@ -332,28 +324,24 @@ pub(super) fn diff_find_change_inline_diff(block: *mut Block) {
                     break;
                 }
                 // The line merger uses slot zero for the reference token stream.
-                hunk::merge_internal(&mut first, &buffers, 0, i, &hunks);
+                hunk::merge_internal(&mut blocks, &buffers, 0, i, &hunks);
                 hunks.clear();
             }
         }
         if ok {
             if let Some(slot) = base {
                 if flags & WORD != 0 {
-                    refine_words(first, &maps, &buffers, slot, (*block).line[slot], table);
+                    refine_words(&mut blocks, &maps, &buffers, slot, block.line[slot], table);
                 } else {
-                    refine_chars(first, &maps[slot], slot);
+                    refine_chars(&mut blocks, &maps[slot], slot);
                 }
             }
-            let changes = &mut (*block).changes;
-            changes.clear();
-            let mut cur = first;
-            while !cur.is_null() {
-                changes.push(map_change(&*cur, &maps));
-                cur = (*cur).next;
+            block.changes.clear();
+            for cur in &blocks {
+                block.changes.push(map_change(cur, &maps));
             }
         }
-        (*block).has_changes = true;
-        reovim_diff_clear(&mut first);
+        block.has_changes = true;
     }
 }
 

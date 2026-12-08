@@ -1,11 +1,11 @@
 //! Adjust the diff block list when an edit inserts or removes buffer lines.
 use super::{
-    Block, Buffers, DiffTabs, active_slots, compare::reovim_diff_check_unchanged,
-    options::reovim_diff_internal, reovim_diff_alloc_new, reovim_diff_free, retired::diff_tabs,
-    retired::diff_update_host,
+    Block, BlockList, Buffers, DiffTabs, active_slots, compact_blocks,
+    compare::reovim_diff_check_unchanged, ensure_blocks, options::reovim_diff_internal,
+    retired::diff_tabs, retired::diff_update_host,
 };
 use crate::options::{field, load};
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 
 struct Edit {
     first: i32,
@@ -37,55 +37,56 @@ impl Edit {
 
     // A deletion can cross several blocks. Consume only the part before the
     // next block and adjust the equivalent range in the other buffers.
-    fn delete_from(&mut self, block: *mut Block, last: i32, slot: usize, slots: &Buffers) -> bool {
-        unsafe {
-            let start = (*block).line[slot];
-            let next = (*block).next;
-            let next_line = next
-                .as_ref()
-                .map(|b| b.line[slot])
-                .filter(|&n| n - 1 <= self.last);
-            let mut trim = false;
-            let mut offset = 0;
-            let extra;
-            if start >= self.first {
-                if last <= self.last {
-                    extra = if let Some(n) = next_line {
-                        let used = n - self.remaining_from;
-                        self.deleted -= used;
-                        self.remaining_from = n;
-                        used - (*block).count[slot]
-                    } else {
-                        self.deleted - (*block).count[slot]
-                    };
-                    (*block).count[slot] = 0;
-                } else {
-                    offset = start - self.remaining_from;
-                    extra = offset;
-                    (*block).count[slot] -= self.last - start + 1;
-                    trim = true;
-                }
-                (*block).line[slot] = self.first;
-            } else if last < self.last {
-                (*block).count[slot] -= last - self.remaining_from + 1;
+    fn delete_from(
+        &mut self,
+        block: &mut Block,
+        next_slot_line: Option<i32>,
+        last: i32,
+        slot: usize,
+        slots: &Buffers,
+    ) -> bool {
+        let start = block.line[slot];
+        let next_line = next_slot_line.filter(|&n| n - 1 <= self.last);
+        let mut trim = false;
+        let mut offset = 0;
+        let extra;
+        if start >= self.first {
+            if last <= self.last {
                 extra = if let Some(n) = next_line {
-                    self.deleted -= n - self.remaining_from;
+                    let used = n - self.remaining_from;
+                    self.deleted -= used;
                     self.remaining_from = n;
-                    n - 1 - last
+                    used - block.count[slot]
                 } else {
-                    self.last - last
+                    self.deleted - block.count[slot]
                 };
-                trim = true;
+                block.count[slot] = 0;
             } else {
-                extra = 0;
-                (*block).count[slot] -= self.deleted;
+                offset = start - self.remaining_from;
+                extra = offset;
+                block.count[slot] -= self.last - start + 1;
+                trim = true;
             }
-            for i in active_slots(slots).filter(|&i| i != slot) {
-                (*block).line[i] = ((*block).line[i] - offset).max(1);
-                (*block).count[i] += extra;
-            }
-            trim
+            block.line[slot] = self.first;
+        } else if last < self.last {
+            block.count[slot] -= last - self.remaining_from + 1;
+            extra = if let Some(n) = next_line {
+                self.deleted -= n - self.remaining_from;
+                self.remaining_from = n;
+                n - 1 - last
+            } else {
+                self.last - last
+            };
+            trim = true;
+        } else {
+            extra = 0;
+            block.count[slot] -= self.deleted;
         }
+        for i in active_slots(slots).filter(|&i| i != slot) {
+            block.line[i] = (block.line[i] - offset).max(1);
+            block.count[i] += extra;
+        }
+        trim
     }
 }
 
@@ -98,85 +99,81 @@ fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTa
             *field::<i32>(tab, h.update) = 1;
         }
         let slots = &*field::<Buffers>(tab, h.buffers);
-        let head = field::<*mut Block>(tab, h.first);
-        let mut previous: *mut Block = ptr::null_mut();
-        let mut block = *head;
+        let head = field::<*mut BlockList>(tab, h.first);
+        let blocks = ensure_blocks(head);
+        let mut idx = 0usize;
         loop {
-            let before_next = block.is_null()
-                || (*block).line[slot] - 1 > edit.last
-                || (edit.last == i32::MAX && (*block).line[slot] > edit.first);
+            let before_next = idx >= blocks.len()
+                || blocks[idx].line[slot] - 1 > edit.last
+                || (edit.last == i32::MAX && blocks[idx].line[slot] > edit.first);
             let after_previous =
-                previous.is_null() || (*previous).line[slot] + (*previous).count[slot] < edit.first;
+                idx == 0 || blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot] < edit.first;
             if before_next && after_previous && !super::retired::diff_busy() {
-                let new = reovim_diff_alloc_new(head, previous, block);
-                (*new).line[slot] = edit.first;
-                (*new).count[slot] = edit.inserted;
+                let mut new = Block::new();
+                new.line[slot] = edit.first;
+                new.count[slot] = edit.inserted;
+                let prev = idx.checked_sub(1).map(|i| &blocks[i]);
                 for i in active_slots(slots).filter(|&i| i != slot) {
-                    let offset = previous.as_ref().map_or(0, |p| {
+                    let offset = prev.map_or(0, |p| {
                         (p.line[i] + p.count[i]) - (p.line[slot] + p.count[slot])
                     });
-                    (*new).line[i] = edit.first + offset;
-                    (*new).count[i] = edit.deleted;
+                    new.line[i] = edit.first + offset;
+                    new.count[i] = edit.deleted;
                 }
+                blocks.insert(idx, new);
+                idx += 1;
             }
-            if block.is_null() {
+            if idx >= blocks.len() {
                 break;
             }
-            let start = (*block).line[slot];
-            let last = start + (*block).count[slot] - 1;
+            let start = blocks[idx].line[slot];
+            let last = start + blocks[idx].count[slot] - 1;
             if last >= edit.first - 1 {
                 if super::retired::diff_busy() {
                     if start > edit.last {
-                        (*block).line[slot] += edit.after;
+                        blocks[idx].line[slot] += edit.after;
                     }
-                    previous = block;
-                    block = (*block).next;
+                    idx += 1;
                     continue;
                 }
                 if start - i32::from(edit.deleted + edit.inserted != 0) > edit.last {
                     if edit.after == 0 {
                         break;
                     }
-                    (*block).line[slot] += edit.after;
+                    blocks[idx].line[slot] += edit.after;
                 } else {
+                    let next_slot_line = blocks.get(idx + 1).map(|b| b.line[slot]);
                     let trim = if edit.deleted > 0 {
-                        edit.delete_from(block, last, slot, slots)
+                        edit.delete_from(&mut blocks[idx], next_slot_line, last, slot, slots)
                     } else if start <= edit.first {
-                        (*block).count[slot] += edit.inserted;
+                        blocks[idx].count[slot] += edit.inserted;
                         true
                     } else {
-                        (*block).line[slot] += edit.inserted;
+                        blocks[idx].line[slot] += edit.inserted;
                         false
                     };
                     if trim {
-                        reovim_diff_check_unchanged(tab, &mut *block, h);
+                        reovim_diff_check_unchanged(tab, &mut blocks[idx], h);
                     }
                 }
             }
-            if !previous.is_null()
-                && !(*block).matched
+            if idx > 0
+                && !blocks[idx].matched
                 && !super::retired::diff_busy()
-                && (*previous).line[slot] + (*previous).count[slot] == (*block).line[slot]
+                && blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot]
+                    == blocks[idx].line[slot]
             {
+                let cur_counts = blocks[idx].count;
                 for i in active_slots(slots) {
-                    (*previous).count[i] += (*block).count[i];
+                    blocks[idx - 1].count[i] += cur_counts[i];
                 }
-                block = reovim_diff_free(head, previous, block);
+                blocks.remove(idx);
             } else {
-                previous = block;
-                block = (*block).next;
+                idx += 1;
             }
         }
-        previous = ptr::null_mut();
-        block = *head;
-        while !block.is_null() {
-            if active_slots(slots).all(|i| (*block).count[i] == 0) {
-                block = reovim_diff_free(head, previous, block);
-            } else {
-                previous = block;
-                block = (*block).next;
-            }
-        }
+        blocks.retain(|b| !active_slots(slots).all(|i| b.count[i] == 0));
+        compact_blocks(head);
         if tab == *crate::value::window::host::current_tab() {
             *crate::startup::globals_retired::need_diff_redraw
                 .get()

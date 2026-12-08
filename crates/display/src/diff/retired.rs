@@ -1,7 +1,7 @@
 //! Direct C entry points and lazily-initialized host structs for retired `diff.c`.
 #![allow(unused_imports, private_interfaces)]
 use super::{
-    Block, Buffers, DiffTabs, SLOTS,
+    BlockList, Buffers, DiffTabs, SLOTS,
     anchors::{self, Anchors},
     commands::{self, Commands},
     edit,
@@ -400,7 +400,7 @@ pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
 
 pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
     unsafe {
-        let first = field::<*mut Block>(tp, diff_tabs().first);
+        let first = field::<*mut BlockList>(tp, diff_tabs().first);
         super::reovim_diff_clear(first);
     }
 }

@@ -1,10 +1,7 @@
 //! Copy a range of changed lines between diff buffers, preserving marks and folds.
 use super::{
-    Block, BlockSpan, Buffers, DiffTabs,
-    compare::reovim_diff_equal_entry,
-    reovim_diff_free,
-    retired::diff_tabs,
-    status::{reovim_diff_fold_update, reovim_valid_diff},
+    Block, BlockList, BlockSpan, Buffers, DiffTabs, compact_blocks,
+    compare::reovim_diff_equal_entry, retired::diff_tabs, status::reovim_diff_fold_update,
 };
 use crate::{
     allocation::{xfree, xstrdup},
@@ -54,7 +51,7 @@ impl Region {
         r
     }
 
-    fn replace_lines(&self, block: *mut Block, from: usize, tabs: &DiffTabs) -> i32 {
+    fn replace_lines(&self, block: &Block, from: usize, tabs: &DiffTabs) -> i32 {
         // SAFETY: `block` is a live diff `Block` and `curbuf` is valid on the main thread.
         unsafe {
             let mut empty = buffer::reovim_buffer_empty(*crate::value::window::host::current_buf());
@@ -70,10 +67,10 @@ impl Region {
                 }
             }
             let mut i = 0;
-            while i < (*block).count[from] - self.skip_start - self.skip_end {
+            while i < block.count[from] - self.skip_start - self.skip_end {
                 let source =
                     load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers)[from];
-                let nr = (*block).line[from] + self.skip_start + i;
+                let nr = block.line[from] + self.skip_start + i;
                 if nr
                     > reovim_state::typed_refs::BufferRef::from_raw_unchecked(source)
                         .read(reovim_state::typed_refs::buf::LINES)
@@ -161,33 +158,37 @@ pub(super) fn reovim_diffgetput(
     unsafe {
         let tabs = diff_tabs();
         let mut offset = 0;
-        let mut prev = ptr::null_mut();
-        let mut block = tabs.current_head().cast_mut();
-        while !block.is_null() {
+        let mut idx = 0usize;
+        loop {
+            let head_ptr = tabs.current_head().cast_mut();
+            let Some(blocks) = head_ptr.as_mut() else {
+                break;
+            };
+            if idx >= blocks.len() {
+                break;
+            }
             if addr_count == 0 {
-                let mut next = (*block).next;
-                while !next.is_null()
-                    && (*next).line[current] == (*block).line[current] + (*block).count[current]
-                    && (*next).line[current] == start + offset + 1
+                while idx + 1 < blocks.len()
+                    && blocks[idx + 1].line[current]
+                        == blocks[idx].line[current] + blocks[idx].count[current]
+                    && blocks[idx + 1].line[current] == start + offset + 1
                 {
-                    prev = block;
-                    block = next;
-                    next = (*block).next;
+                    idx += 1;
                 }
             }
-            if (*block).line[current] > end + offset {
+            if blocks[idx].line[current] > end + offset {
                 break;
             }
             let mut removed = None;
-            let target = ((*block).line[to], (*block).count[to]);
-            if (*block).line[current] + (*block).count[current] > start + offset
+            let target = (blocks[idx].line[to], blocks[idx].count[to]);
+            if blocks[idx].line[current] + blocks[idx].count[current] > start + offset
                 && undo::reovim_undo_save_current(target.0 - 1, target.0 + target.1) != 0
             {
                 let range = (addr_count > 0).then_some((start + offset, end + offset));
-                let region = Region::new(&*block, current, from, target, range);
-                let added = region.replace_lines(block, from, tabs);
-                let new_count = (*block).count[to] + added;
-                (*block).count[to] = new_count;
+                let region = Region::new(&blocks[idx], current, from, target, range);
+                let added = region.replace_lines(&blocks[idx], from, tabs);
+                let new_count = blocks[idx].count[to] + added;
+                blocks[idx].count[to] = new_count;
                 if region.skip_start == 0
                     && region.skip_end == 0
                     && (0..super::SLOTS).all(|i| {
@@ -198,36 +199,40 @@ pub(super) fn reovim_diffgetput(
                                 tabs.buffers,
                             )[i]
                                 .is_null()
-                            || reovim_diff_equal_entry(&*block, from, i, tabs)
+                            || reovim_diff_equal_entry(&blocks[idx], from, i, tabs)
                     })
                 {
-                    // The fold update uses the saved line/count arrays after unlinking this block.
-                    // Snapshot only the geometry: a bitwise copy of the `Block` would alias its
-                    // owned `changes` buffer, which `reovim_diff_free` already releases.
-                    removed = Some(BlockSpan::from_block(&*block));
-                    block = reovim_diff_free(
-                        field(*crate::value::window::host::current_tab(), tabs.first),
-                        prev,
-                        block,
-                    );
+                    removed = Some(BlockSpan::from_block(&blocks[idx]));
+                    blocks.remove(idx);
+                    compact_blocks(field::<*mut BlockList>(
+                        *crate::value::window::host::current_tab(),
+                        tabs.first,
+                    ));
                 }
                 region.changed(added, tabs);
                 if let Some(saved) = &removed {
                     reovim_diff_fold_update(saved, to as i32);
                 }
-                if added != 0 && !reovim_valid_diff(block) {
-                    break;
+                if added != 0 {
+                    let cur_head = tabs.current_head().cast_mut();
+                    let still_valid =
+                        cur_head == head_ptr && cur_head.as_ref().is_some_and(|b| idx < b.len());
+                    if !still_valid {
+                        break;
+                    }
                 }
-                if removed.is_none() {
-                    (*block).count[to] = new_count;
+                if removed.is_none()
+                    && let Some(blocks) = tabs.current_head().cast_mut().as_mut()
+                    && idx < blocks.len()
+                {
+                    blocks[idx].count[to] = new_count;
                 }
                 if current == to {
                     offset += added;
                 }
             }
             if removed.is_none() {
-                prev = block;
-                block = (*block).next;
+                idx += 1;
             }
         }
     }

@@ -1,9 +1,10 @@
 //! Window-visible diff status, filler rows and cached inline ranges.
 pub(super) use super::retired::diff_tabs;
 use super::{
-    Block, BlockSpan, Buffers, DiffTabs, SLOTS, active_slots, compare::reovim_diff_equal_entry,
-    reovim_diff_check_sanity, reovim_diff_linematch, reovim_diff_set_topline,
-    reovim_get_max_diff_length, reovim_run_linematch_algorithm, update::reovim_ex_diffupdate,
+    Block, BlockList, BlockSpan, Buffers, DiffTabs, SLOTS, active_slots,
+    compare::reovim_diff_equal_entry, reovim_diff_check_sanity, reovim_diff_linematch,
+    reovim_diff_set_topline, reovim_get_max_diff_length, reovim_run_linematch_algorithm,
+    update::reovim_ex_diffupdate,
 };
 use crate::{
     decoration::reovim_decor_conceal_line,
@@ -14,28 +15,10 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Block {
-    // SAFETY: `block` is null or heads a live `Block` linked list on the main thread.
-    unsafe {
-        while !block.is_null() && line > (*block).line[slot] + (*block).count[slot] {
-            block = (*block).next;
-        }
-        block
-    }
-}
-
-pub(super) fn reovim_valid_diff(needle: *const Block) -> bool {
-    // SAFETY: `diff_tabs().current_head()` heads a live `Block` linked list on the main thread.
-    unsafe {
-        let mut current = diff_tabs().current_head();
-        while !current.is_null() {
-            if current == needle {
-                return true;
-            }
-            current = (*current).next;
-        }
-        false
-    }
+fn find_block_idx(blocks: &[Block], slot: usize, line: i32) -> Option<usize> {
+    blocks
+        .iter()
+        .position(|b| line <= b.line[slot] + b.count[slot])
 }
 
 pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
@@ -44,12 +27,12 @@ pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
         if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
             return;
         }
-        if let Some(slot) = tabs.current_slot(*crate::value::window::host::current_buf()) {
-            let block = find_block(tabs.current_head().cast_mut(), slot, line);
-            if !block.is_null() {
-                (*block).has_changes = false;
-                (*block).changes.clear();
-            }
+        if let Some(slot) = tabs.current_slot(*crate::value::window::host::current_buf())
+            && let Some(blocks) = tabs.current_head().cast_mut().as_mut()
+            && let Some(idx) = find_block_idx(blocks, slot, line)
+        {
+            blocks[idx].has_changes = false;
+            blocks[idx].changes.clear();
         }
     }
 }
@@ -147,9 +130,14 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
             return 0;
         }
         let tab = *crate::value::window::host::current_tab();
-        let first = field::<*mut Block>(tab, tabs.first);
-        let mut block = find_block(*first, slot, line);
-        if block.is_null() || line < (*block).line[slot] {
+        let first = field::<*mut BlockList>(tab, tabs.first);
+        let Some(blocks) = (*first).as_mut() else {
+            return 0;
+        };
+        let Some(mut idx) = find_block_idx(blocks, slot, line) else {
+            return 0;
+        };
+        if line < blocks[idx].line[slot] {
             return 0;
         }
         let slots = &*field::<Buffers>(tab, tabs.buffers);
@@ -160,33 +148,32 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
             && line
                 < reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BOTLINE)
-            && !(*block).matched
+            && !blocks[idx].matched
             && reovim_diff_linematch(
-                block,
+                &blocks[idx],
                 slots,
                 flags & 0x1000 != 0,
                 super::retired::linematch_lines(),
             )
-            && reovim_diff_check_sanity(&*block, slots, crate::value::window::BUF_LINES)
+            && reovim_diff_check_sanity(&blocks[idx], slots, crate::value::window::BUF_LINES)
         {
-            reovim_run_linematch_algorithm(block, slots, flags & 0x18 != 0, first, flags & 4 != 0);
+            reovim_run_linematch_algorithm(blocks, idx, slots, flags & 0x18 != 0, flags & 4 != 0);
         }
         let mut fill = 0;
-        while line == (*block).line[slot] + (*block).count[slot] {
+        while line == blocks[idx].line[slot] + blocks[idx].count[slot] {
             if super::retired::diff_flags() & 1 != 0 {
-                fill += reovim_get_max_diff_length(&*block, slots) - (*block).count[slot];
+                fill += reovim_get_max_diff_length(&blocks[idx], slots) - blocks[idx].count[slot];
             }
-            let next = (*block).next;
-            if next.is_null()
-                || line < (*next).line[slot]
-                || line > (*next).line[slot] + (*next).count[slot]
-            {
+            let Some(next) = blocks.get(idx + 1) else {
+                break;
+            };
+            if line < next.line[slot] || line > next.line[slot] + next.count[slot] {
                 break;
             }
-            block = next;
+            idx += 1;
         }
-        if line < (*block).line[slot] + (*block).count[slot] {
-            let value = status(&*block, slots, slot, tabs);
+        if line < blocks[idx].line[slot] + blocks[idx].count[slot] {
+            let value = status(&blocks[idx], slots, slot, tabs);
             if !result.is_null() {
                 *result = value;
             }

@@ -197,9 +197,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
     0
 }
 
-use super::{
-    Block, Buffers, DiffTabs, reovim_clear_diffblock, reovim_diff_alloc_new, reovim_diff_copy_entry,
-};
+use super::{Block, BlockList, Buffers, DiffTabs, compact_blocks, diff_copy_entry, ensure_blocks};
 use crate::options::field;
 use core::ptr;
 
@@ -226,21 +224,21 @@ pub(super) fn reovim_clear_diffout(filename: *const u8, hunks: &mut Vec<Hunk>) {
 
 // An existing block can absorb multiple hunks before we advance to the next one.
 struct MergeCursor {
-    block: *mut Block,
-    previous: *mut Block,
+    idx: usize,
     fresh: bool,
 }
 impl MergeCursor {
-    fn advance(&mut self, src: usize, dst: usize) {
-        // SAFETY: `self.previous` and `self.block` belong to the active diff `Block` list.
-        unsafe {
-            if self.fresh {
-                reovim_diff_copy_entry(self.previous, self.block, src as i32, dst as i32);
+    fn advance(&mut self, blocks: &mut BlockList, src: usize, dst: usize) {
+        if self.fresh {
+            if self.idx == 0 {
+                diff_copy_entry(None, &mut blocks[0], src, dst);
+            } else {
+                let (head, tail) = blocks.split_at_mut(self.idx);
+                diff_copy_entry(Some(&head[self.idx - 1]), &mut tail[0], src, dst);
             }
-            self.previous = self.block;
-            self.block = (*self.block).next;
-            self.fresh = true;
         }
+        self.idx += 1;
+        self.fresh = true;
     }
 
     fn process_hunk(
@@ -248,105 +246,98 @@ impl MergeCursor {
         h: Hunk,
         src: usize,
         dst: usize,
-        head: *mut *mut Block,
+        blocks: &mut BlockList,
         buffers: &Buffers,
     ) {
-        unsafe {
-            let active = |start: usize| (start..dst).filter(|&slot| !buffers[slot].is_null());
-            while !self.block.is_null()
-                && h.old_line > (*self.block).line[src] + (*self.block).count[src]
-            {
-                self.advance(src, dst);
+        let active = |start: usize| (start..dst).filter(|&slot| !buffers[slot].is_null());
+        while self.idx < blocks.len()
+            && h.old_line > blocks[self.idx].line[src] + blocks[self.idx].count[src]
+        {
+            self.advance(blocks, src, dst);
+        }
+        let end = h.old_line + h.old_count;
+        if self.idx >= blocks.len() || end < blocks[self.idx].line[src] {
+            let mut b = Block::new();
+            b.line[src] = h.old_line;
+            b.count[src] = h.old_count;
+            b.line[dst] = h.new_line;
+            b.count[dst] = h.new_count;
+            let prev = self.idx.checked_sub(1).map(|i| &blocks[i]);
+            for slot in active(src + 1) {
+                diff_copy_entry(prev, &mut b, src, slot);
             }
-            let end = h.old_line + h.old_count;
-            if self.block.is_null() || end < (*self.block).line[src] {
-                self.block = reovim_diff_alloc_new(head, self.previous, self.block);
-                let b = &mut *self.block;
-                b.line[src] = h.old_line;
-                b.count[src] = h.old_count;
+            blocks.insert(self.idx, b);
+        } else {
+            let mut last_idx = self.idx;
+            while last_idx + 1 < blocks.len() && blocks[last_idx + 1].line[src] <= end {
+                last_idx += 1;
+            }
+            let leading = blocks[self.idx].line[src] - h.old_line;
+            if leading > 0 {
+                let b = &mut blocks[self.idx];
+                for slot in active(src) {
+                    b.line[slot] -= leading;
+                    b.count[slot] += leading;
+                }
                 b.line[dst] = h.new_line;
                 b.count[dst] = h.new_count;
-                for slot in active(src + 1) {
-                    reovim_diff_copy_entry(self.previous, b, src as i32, slot as i32);
-                }
+            } else if self.fresh {
+                let b = &mut blocks[self.idx];
+                b.line[dst] = h.new_line + leading;
+                b.count[dst] = h.new_count - leading;
             } else {
-                let b = self.block;
-                let mut last = b;
-                while !(*last).next.is_null() && (*(*last).next).line[src] <= end {
-                    last = (*last).next;
-                }
-                let leading = (*b).line[src] - h.old_line;
-                if leading > 0 {
-                    for slot in active(src) {
-                        (*b).line[slot] -= leading;
-                        (*b).count[slot] += leading;
-                    }
-                    (*b).line[dst] = h.new_line;
-                    (*b).count[dst] = h.new_count;
-                } else if self.fresh {
-                    (*b).line[dst] = h.new_line + leading;
-                    (*b).count[dst] = h.new_count - leading;
-                } else {
-                    // Replace the source lines already included by an earlier hunk.
-                    let included = h
-                        .old_count
-                        .min((*b).line[src] + (*b).count[src] - h.old_line);
-                    (*b).count[dst] += h.new_count - included;
-                    (*b).count[dst] =
-                        (*b).count[dst].max(h.new_line + h.new_count - (*b).line[dst]);
-                }
-                let trailing = end - ((*last).line[src] + (*last).count[src]);
-                if trailing < 0 && (self.fresh || b != last) {
-                    (*b).count[dst] -= trailing;
-                }
-                for slot in active(src) {
-                    (*b).count[slot] = (*last).line[slot] + (*last).count[slot] - (*b).line[slot]
-                        + trailing.max(0);
-                }
-                let mut removed = (*b).next;
-                (*b).next = (*last).next;
-                while removed != (*b).next {
-                    let next = (*removed).next;
-                    reovim_clear_diffblock(removed);
-                    removed = next;
-                }
+                let b = &mut blocks[self.idx];
+                // Replace the source lines already included by an earlier hunk.
+                let included = h.old_count.min(b.line[src] + b.count[src] - h.old_line);
+                b.count[dst] += h.new_count - included;
+                b.count[dst] = b.count[dst].max(h.new_line + h.new_count - b.line[dst]);
             }
-            self.fresh = false;
+            let last_line = blocks[last_idx].line;
+            let last_count = blocks[last_idx].count;
+            let trailing = end - (last_line[src] + last_count[src]);
+            let b = &mut blocks[self.idx];
+            if trailing < 0 && (self.fresh || self.idx != last_idx) {
+                b.count[dst] -= trailing;
+            }
+            for slot in active(src) {
+                b.count[slot] = last_line[slot] + last_count[slot] - b.line[slot] + trailing.max(0);
+            }
+            if last_idx > self.idx {
+                blocks.drain((self.idx + 1)..=last_idx);
+            }
         }
+        self.fresh = false;
     }
 }
 
 // The same hunk merger is used for a tab's line diff and private token diffs.
 fn merge(
-    head: *mut *mut Block,
+    blocks: &mut BlockList,
     buffers: &Buffers,
     src: usize,
     dst: usize,
     hunks: impl Iterator<Item = Hunk>,
 ) {
-    unsafe {
-        let mut cursor = MergeCursor {
-            block: *head,
-            previous: ptr::null_mut(),
-            fresh: true,
-        };
-        for hunk in hunks {
-            cursor.process_hunk(hunk, src, dst, head, buffers);
-        }
-        while !cursor.block.is_null() {
-            cursor.advance(src, dst);
-        }
+    let mut cursor = MergeCursor {
+        idx: 0,
+        fresh: true,
+    };
+    for hunk in hunks {
+        cursor.process_hunk(hunk, src, dst, blocks, buffers);
+    }
+    while cursor.idx < blocks.len() {
+        cursor.advance(blocks, src, dst);
     }
 }
 
 pub(super) fn merge_internal(
-    head: *mut *mut Block,
+    blocks: &mut BlockList,
     buffers: &Buffers,
     src: usize,
     dst: usize,
     hunks: &[Hunk],
 ) {
-    merge(head, buffers, src, dst, hunks.iter().copied())
+    merge(blocks, buffers, src, dst, hunks.iter().copied())
 }
 
 pub(super) fn reovim_diff_read(
@@ -360,18 +351,20 @@ pub(super) fn reovim_diff_read(
     // SAFETY: Main-thread read of current tab diff state and optional external diff file.
     unsafe {
         let tab = *crate::value::window::host::current_tab();
-        let head = field(tab, tabs.first);
+        let head = field::<*mut BlockList>(tab, tabs.first);
         let buffers = &*field(tab, tabs.buffers);
+        let blocks = ensure_blocks(head);
         if internal {
-            merge_internal(head, buffers, src as usize, dst as usize, hunks);
+            merge_internal(blocks, buffers, src as usize, dst as usize, hunks);
         } else {
             let file = os_fopen(filename, c"r".as_ptr().cast());
             if file.is_null() {
+                compact_blocks(head);
                 return false;
             }
             let mut style = Style::Unknown;
             merge(
-                head,
+                blocks,
                 buffers,
                 src as usize,
                 dst as usize,
@@ -379,6 +372,7 @@ pub(super) fn reovim_diff_read(
             );
             fclose(file);
         }
+        compact_blocks(head);
         true
     }
 }
