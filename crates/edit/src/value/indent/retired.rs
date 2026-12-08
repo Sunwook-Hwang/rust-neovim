@@ -54,8 +54,14 @@ use crate::value::operators::retired::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 
 #[inline]
-pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {
-    unsafe { crate::value::expression::evaluator::retired::eval_to_number(expr.cast(), simple) }
+pub(super) fn eval_to_number(expr: &core::ffi::CStr, simple: bool) -> i64 {
+    // SAFETY: `expr` is a valid NUL-terminated expression string; editor evaluator is live.
+    unsafe {
+        crate::value::expression::evaluator::retired::eval_to_number(
+            expr.as_ptr().cast_mut().cast(),
+            simple,
+        )
+    }
 }
 
 use crate::message::retired::msg::msg_progress;
@@ -280,7 +286,8 @@ pub(super) use options::emsg_text_too_long as native_text_too_long;
 // reovim_indent_option_host callbacks
 pub(crate) use crate::regex::reovim_tabstop_at as native_option_tabstop_at;
 pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
-    unsafe { super::indent_size_ts(p, ts, vts) }
+    // SAFETY: Caller passes a valid NUL-terminated line `p` and optional `'vartabstop'` array `vts`.
+    unsafe { super::reovim_indent_size_ts(p, ts, vts) }
 }
 use ml_get_buf_unwind as native_option_buf_line;
 use ml_get_unwind as native_option_line;
@@ -385,28 +392,28 @@ entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get
 entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
     options::get_indent_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reovim_indent_size_no_ts(p));
-entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::indent_size_ts(p,ts,vts));
+entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::reovim_indent_size_ts(p,ts,vts));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
 entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
 entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::reovim_briopt_check(briopt,w));
 entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->i32,
     super::reovim_get_breakindent_win(w,line));
 entry!(safe "inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
-scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::op_reindent,(op,how));
+scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::reovim_op_reindent,(op,how));
 entry!(safe "preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
 entry!(safe "may_do_si",entry_may_do_si,()->bool,options::may_do_si());
 entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
-    super::change_indent,(kind,amount,round,changed));
+    super::reovim_change_indent,(kind,amount,round,changed));
 entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::reovim_copy_indent(size,src));
-scratch!("ex_retab",entry_ex_retab,(eap:*mut c_void)->(),super::ex_retab,(eap));
+scratch!("ex_retab",entry_ex_retab,(eap:*mut c_void)->(),super::reovim_ex_retab,(eap));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
-scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent,());
-entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::fixthisline(get));
+scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::reovim_get_lisp_indent,());
+entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthisline(get));
 entry!(safe "use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
     options::use_indentexpr_for_lisp());
 entry!(safe "fix_indent",entry_fix_indent,()->(),super::fix_indent());
 entry!("f_indent",entry_f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
-    super::f_indent(args,ret,data));
+    super::reovim_f_indent(args,ret,data));
 entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
-    super::f_lispindent(args,ret,data));
+    super::reovim_f_lispindent(args,ret,data));

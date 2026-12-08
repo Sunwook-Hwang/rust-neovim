@@ -218,9 +218,10 @@ fn text(s: &[u8]) -> *const c_char {
 }
 
 // `win_hl_attr()` from highlight.h.
-unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
+fn win_hl_attr(win: reovim_state::typed_refs::WindowRef, hlf: i32) -> i32 {
+    // SAFETY: `win` is a live `WindowRef` and highlight attribute tables are initialized.
     unsafe {
-        let ns = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+        let ns = *win
             .field(reovim_state::typed_refs::win::NS_HL_ATTR)
             .cast::<*const i32>();
         let table = if !ns.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0 {
@@ -320,8 +321,12 @@ pub(in crate::value::normal_mode) fn fdo_block_typed() -> bool {
             && *globals::KeyTyped.get().cast_const().cast::<bool>()
     }
 }
-pub(in crate::value::normal_mode) unsafe fn mark_move(fm: *mut c_void, flags: i32) -> i32 {
-    unsafe { mark_move_to(fm.cast(), flags) }
+pub(in crate::value::normal_mode) fn mark_move(
+    fm: &mut crate::value::marks::Mark,
+    flags: i32,
+) -> i32 {
+    // SAFETY: `fm` is a valid mutable `Mark` reference; mark navigation globals are live.
+    unsafe { mark_move_to(fm, flags) }
 }
 pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -352,30 +357,31 @@ pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mu
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { getcmdline(firstc, count, 0, true).cast() }
 }
-pub(in crate::value::normal_mode) unsafe fn search(
-    oap: *mut c_void,
+pub(in crate::value::normal_mode) fn search(
+    oap: Option<&mut crate::input::buffer::OperatorArguments>,
     dir: i32,
-    pat: *mut c_char,
-    patlen: usize,
+    pat: &[u8],
     count: i32,
     opt: i32,
-    wrapped: *mut i32,
+    wrapped: Option<&mut i32>,
 ) -> i32 {
     let mut sia = SearchitArgBuf::zeroed();
-    // SAFETY: Caller passes valid `oap`/`pat`/`wrapped` pointers; `sia` matches `searchit_arg_T` layout.
+    // SAFETY: `oap`, `pat`, and `wrapped` are valid Rust refs; `sia` matches `searchit_arg_T` layout.
     unsafe {
         let i = do_search(
-            oap,
+            oap.map_or(ptr::null_mut(), |o| {
+                (o as *mut crate::input::buffer::OperatorArguments).cast()
+            }),
             dir,
             dir,
-            pat.cast(),
-            patlen,
+            pat.as_ptr().cast_mut(),
+            pat.len(),
             count,
             opt | SEARCH_OPT_ECHO_MSG,
             (&raw mut sia).cast(),
         );
-        if !wrapped.is_null() {
-            *wrapped = sia.wrapped;
+        if let Some(w) = wrapped {
+            *w = sia.wrapped;
         }
         i
     }
@@ -385,7 +391,13 @@ pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
     unsafe {
         if *globals::p_hls.get().cast_const().cast::<i32>() != 0
             && !reovim_base::editor_globals::no_hlsearch()
-            && win_hl_attr(curwin(), HLF_LC) != win_hl_attr(curwin(), HLF_L)
+            && win_hl_attr(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin()),
+                HLF_LC,
+            ) != win_hl_attr(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin()),
+                HLF_L,
+            )
         {
             redraw_later(curwin(), UPD_SOME_VALID);
         }
@@ -553,8 +565,9 @@ pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
     unsafe { *ml_get(lnum) == 0 }
 }
-pub(in crate::value::normal_mode) unsafe fn char_len(p: *const c_char) -> i32 {
-    unsafe { utfc_ptr2len(p.cast()) }
+pub(in crate::value::normal_mode) fn char_len(p: &core::ffi::CStr) -> i32 {
+    // SAFETY: `p` is a valid NUL-terminated UTF-8 string.
+    unsafe { utfc_ptr2len(p.as_ptr().cast()) }
 }
 pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -857,8 +870,16 @@ pub(in crate::value::normal_mode) fn ex_input(key: bool, keep: bool) -> bool {
         do_cmdline(ptr::null_mut(), Some(getline), ptr::null_mut(), flags) != 0
     }
 }
-pub(in crate::value::normal_mode) unsafe fn comment_leader(line: *mut u8) -> bool {
-    unsafe { get_leader_len(line.cast(), ptr::null_mut(), false, true) > 0 }
+pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> bool {
+    // SAFETY: `line` is a valid NUL-terminated buffer line and `curbuf` comment options are live.
+    unsafe {
+        get_leader_len(
+            line.as_ptr().cast_mut().cast(),
+            ptr::null_mut(),
+            false,
+            true,
+        ) > 0
+    }
 }
 pub(in crate::value::normal_mode) fn show_search_count() -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.

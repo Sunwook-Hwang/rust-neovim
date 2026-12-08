@@ -308,42 +308,45 @@ fn ascii_iswhite(c: i32) -> bool {
 }
 
 #[inline]
-unsafe fn win_charsize(
+fn win_charsize(
     cstype: bool,
     vcol: i32,
-    p: *mut u8,
+    p: &core::ffi::CStr,
     chr: i32,
-    csarg: *mut CharsizeArg,
+    csarg: &mut CharsizeArg,
 ) -> CharSize {
+    // SAFETY: `p` is NUL-terminated and `csarg` is a valid mutable `CharsizeArg`.
     unsafe {
         if cstype {
-            charsize_fast(csarg, p, vcol, chr)
+            charsize_fast(csarg, p.as_ptr().cast(), vcol, chr)
         } else {
-            charsize_regular(csarg, p, vcol, chr)
+            charsize_regular(csarg, p.as_ptr().cast(), vcol, chr)
         }
     }
 }
 
 #[inline]
-unsafe fn utf_ptr2_str_char_info(p: *mut u8) -> StrCharInfo {
-    unsafe {
-        let first = *p;
-        if first < 0x80 {
-            StrCharInfo {
-                ptr: p,
-                chr: CharInfo {
-                    value: i32::from(first),
-                    len: 1,
-                },
-            }
-        } else {
+fn utf_ptr2_str_char_info(p: &core::ffi::CStr) -> StrCharInfo {
+    let ptr = p.as_ptr().cast_mut().cast::<u8>();
+    let first = p.to_bytes().first().copied().unwrap_or(0);
+    if first < 0x80 {
+        StrCharInfo {
+            ptr,
+            chr: CharInfo {
+                value: i32::from(first),
+                len: 1,
+            },
+        }
+    } else {
+        // SAFETY: `p` is NUL-terminated and `first >= 0x80` indexes the 256-entry `utf8len_tab`.
+        unsafe {
             let mut len = i32::from(utf8len_tab[first as usize]);
-            let code_point = utf_ptr2CharInfo_impl(p, len as usize);
+            let code_point = utf_ptr2CharInfo_impl(ptr, len as usize);
             if code_point < 0 {
                 len = 1;
             }
             StrCharInfo {
-                ptr: p,
+                ptr,
                 chr: CharInfo {
                     value: code_point,
                     len,
@@ -354,7 +357,8 @@ unsafe fn utf_ptr2_str_char_info(p: *mut u8) -> StrCharInfo {
 }
 
 #[inline]
-unsafe fn utfc_next(cur: StrCharInfo) -> StrCharInfo {
+fn utfc_next(cur: StrCharInfo) -> StrCharInfo {
+    // SAFETY: `cur` holds a live grapheme cursor within a NUL-terminated UTF-8 line.
     unsafe {
         let next = cur.ptr.offset(cur.chr.len as isize);
         let first = *next;
@@ -525,9 +529,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
             lnum,
             textstart,
         ) != 0;
-        let mut ci = utf_ptr2_str_char_info(textstart);
+        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(textstart.cast()));
         while ascii_iswhite(ci.chr.value) {
-            let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, &raw mut csarg).width;
+            let incr = win_charsize(
+                cstype,
+                *vcol,
+                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                ci.chr.value,
+                &mut csarg,
+            )
+            .width;
             ci = utfc_next(ci);
             *total += incr;
             *vcol += incr;
@@ -562,9 +573,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
             let incr = win_charsize(
                 cstype,
                 *non_white_col,
-                non_white,
+                core::ffi::CStr::from_ptr(non_white.cast()),
                 i32::from(*non_white),
-                &raw mut csarg,
+                &mut csarg,
             )
             .width;
             *non_white_col += incr;
@@ -589,9 +600,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
             0,
             textstart,
         ) != 0;
-        let mut ci = utf_ptr2_str_char_info(textstart);
+        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(textstart.cast()));
         while *width < destination_col {
-            let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, &raw mut csarg).width;
+            let incr = win_charsize(
+                cstype,
+                *width,
+                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                ci.chr.value,
+                &mut csarg,
+            )
+            .width;
             if *width + incr > destination_col {
                 break;
             }
@@ -1183,10 +1201,17 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
             lnum,
             line,
         ) != 0;
-        let mut ci = utf_ptr2_str_char_info(line);
+        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(line.cast()));
         let mut vcol = (*bdp).start_vcol;
         while vcol < target && *ci.ptr != 0 {
-            let incr = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &raw mut csarg).width;
+            let incr = win_charsize(
+                cstype,
+                vcol,
+                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                ci.chr.value,
+                &mut csarg,
+            )
+            .width;
             *incrp = incr;
             vcol += incr;
             if ascii_iswhite(ci.chr.value) {
@@ -1223,11 +1248,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
             lnum,
             line,
         ) != 0;
-        let mut ci = utf_ptr2_str_char_info(pend);
+        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(pend.cast()));
         let mut vcol = *vcolp;
         while vcol <= target && *ci.ptr != 0 {
             *prev_pend = ci.ptr;
-            *incrp = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &raw mut csarg).width;
+            *incrp = win_charsize(
+                cstype,
+                vcol,
+                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                ci.chr.value,
+                &mut csarg,
+            )
+            .width;
             vcol += *incrp;
             ci = utfc_next(ci);
         }

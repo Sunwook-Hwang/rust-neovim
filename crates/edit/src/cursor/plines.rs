@@ -91,22 +91,24 @@ fn tab(b: BufferRef, col: i32) -> i32 {
         )
     }
 }
-unsafe fn cells(p: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid pointer into a NUL-terminated UTF-8 string.
+fn cells(p: &core::ffi::CStr) -> i32 {
+    let ptr = p.as_ptr().cast::<u8>();
+    let first = p.to_bytes().first().copied().unwrap_or(0);
+    // SAFETY: `p` is a valid NUL-terminated UTF-8 string and chartab/width globals are live.
     unsafe {
-        if *p < 128 {
-            i32::from(*crate::value::expression::text::host::chartab().add(*p as usize) & 7)
+        if first < 128 {
+            i32::from(*crate::value::expression::text::host::chartab().add(first as usize) & 7)
         } else {
             crate::unicode::reovim_unicode_ptr2cells(
-                p,
+                ptr,
                 &width_options(),
                 crate::value::mbyte::retired::reovim_unicode_property,
             )
         }
     }
 }
-pub(crate) unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
-    // SAFETY: Caller supplies a valid `StrCharInfo` pointing into a NUL-terminated UTF-8 line.
+pub(crate) fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+    // SAFETY: `ci` holds a live grapheme cursor within a NUL-terminated UTF-8 line.
     unsafe {
         let following = ci.ptr.add(ci.chr.len as usize);
         if *following < 0x80 {
@@ -119,19 +121,19 @@ pub(crate) unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrC
         )
     }
 }
-pub(crate) unsafe fn init(ctx: *mut Context, w: *mut c_void, n: i32, text: *mut u8) -> bool {
-    // SAFETY: Caller passes valid `ctx`, live `w`, and NUL-terminated `text`.
+pub(crate) fn init(ctx: &mut Context, win: WindowRef, n: i32, text: &core::ffi::CStr) -> bool {
+    let w = win.as_ptr();
+    // SAFETY: `ctx` is a valid mutable `Context`, `win` is a live `WindowRef`, and `text` is NUL-terminated.
     unsafe {
-        let win = WindowRef::from_raw_unchecked(w);
         // The iterator remains uninitialized when there is no inline text, as in C.
-        (*ctx).window = w;
-        (*ctx).line = text;
-        (*ctx).maximum_head = 0;
-        (*ctx).left_width = 0;
-        (*ctx).right_width = 0;
-        (*ctx).virtual_row = -1;
-        (*ctx).indent_width = i32::MIN;
-        (*ctx).tabstop = win.read(win::LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0;
+        ctx.window = w;
+        ctx.line = text.as_ptr().cast_mut().cast();
+        ctx.maximum_head = 0;
+        ctx.left_width = 0;
+        ctx.right_width = 0;
+        ctx.virtual_row = -1;
+        ctx.indent_width = i32::MIN;
+        ctx.tabstop = win.read(win::LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0;
         if n > 0 {
             let tree = BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast())
                 .field(buf::MARKTREE)
@@ -143,12 +145,12 @@ pub(crate) unsafe fn init(ctx: *mut Context, w: *mut c_void, n: i32, text: *mut 
                 n,
                 0,
                 FILTER.as_ptr(),
-                ptr::addr_of_mut!((*ctx).iterator).cast(),
+                ptr::addr_of_mut!(ctx.iterator).cast(),
             ) {
-                (*ctx).virtual_row = n - 1;
+                ctx.virtual_row = n - 1;
             }
         }
-        !((*ctx).virtual_row >= 0
+        !(ctx.virtual_row >= 0
             || (win.read(win::WRAP) != 0
                 && (win.read(win::LINEBREAK) != 0
                     || win.read(win::BREAKINDENT) != 0
@@ -184,21 +186,20 @@ fn border(win: WindowRef, col: i32) -> bool {
         crate::render::reovim_in_win_border(col, first, second)
     }
 }
-unsafe fn fast(w: *mut c_void, p: *const u8, use_tab: bool, col: i32, ch: i32) -> CharSize {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { fast_impl::<false>(w, p, use_tab, col, ch, 0) }
+fn fast(win: WindowRef, p: &core::ffi::CStr, use_tab: bool, col: i32, ch: i32) -> CharSize {
+    fast_impl::<false>(win, p, use_tab, col, ch, 0)
 }
-unsafe fn fast_impl<const DECODED: bool>(
-    w: *mut c_void,
-    p: *const u8,
+fn fast_impl<const DECODED: bool>(
+    win: WindowRef,
+    p: &core::ffi::CStr,
     use_tab: bool,
     col: i32,
     ch: i32,
     len: i32,
 ) -> CharSize {
-    // SAFETY: Caller passes a valid live `win_T` and UTF-8 pointer `p`.
+    let raw = p.as_ptr().cast::<u8>();
+    // SAFETY: `win` is a live `WindowRef` and `p` is a valid NUL-terminated UTF-8 string.
     unsafe {
-        let win = WindowRef::from_raw_unchecked(w);
         if ch == 9 && use_tab {
             return CharSize {
                 width: tab(
@@ -210,9 +211,9 @@ unsafe fn fast_impl<const DECODED: bool>(
         }
         let width = if ch < 0 {
             4
-        } else if DECODED && *p >= 128 {
+        } else if DECODED && p.to_bytes().first().copied().unwrap_or(0) >= 128 {
             crate::unicode::decoded_cells(
-                p,
+                raw,
                 ch,
                 len,
                 &width_options(),
@@ -258,25 +259,25 @@ fn indent(ctx: &mut Context, sbr: &core::ffi::CStr) -> i32 {
     }
     ctx.indent_width
 }
-unsafe fn regular(ctx: *mut Context, cur: *const u8, vcol: i32, ch: i32) -> CharSize {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { regular_impl::<false>(ctx, cur, vcol, ch, 0) }
+fn regular(ctx: &mut Context, cur: &core::ffi::CStr, vcol: i32, ch: i32) -> CharSize {
+    regular_impl::<false>(ctx, cur, vcol, ch, 0)
 }
-unsafe fn regular_impl<const DECODED: bool>(
-    ctx: *mut Context,
-    cur: *const u8,
+fn regular_impl<const DECODED: bool>(
+    ctx: &mut Context,
+    cur_cstr: &core::ffi::CStr,
     vcol: i32,
     ch: i32,
     len: i32,
 ) -> CharSize {
-    // SAFETY: Caller passes a valid `Context` and pointer `cur` into `ctx.line`.
+    let cur = cur_cstr.as_ptr().cast::<u8>();
+    // SAFETY: `ctx` was initialized by `init` and `cur_cstr` points into `ctx.line`.
     unsafe {
-        (*ctx).left_width = 0;
-        (*ctx).right_width = 0;
-        let w = (*ctx).window;
+        ctx.left_width = 0;
+        ctx.right_width = 0;
+        let w = ctx.window;
         let win = WindowRef::from_raw_unchecked(w);
         let b = BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast());
-        let use_tab = ch == 9 && (*ctx).tabstop;
+        let use_tab = ch == 9 && ctx.tabstop;
         let mut size = if use_tab {
             tab(b, vcol)
         } else if *cur == 0 {
@@ -292,15 +293,15 @@ unsafe fn regular_impl<const DECODED: bool>(
                 crate::value::mbyte::retired::reovim_unicode_property,
             )
         } else {
-            cells(cur)
+            cells(cur_cstr)
         };
         let double = !use_tab && *cur != 0 && ch >= 128 && size == 2;
         // Exhausted iterators have no remaining inline marks. Avoid returning a full
         // invalid MarkKey for every subsequent character; the context is unchanged.
-        if (*ctx).virtual_row >= 0 && !(*ctx).iterator[0].node.is_null() {
+        if ctx.virtual_row >= 0 && !ctx.iterator[0].node.is_null() {
             let mut tab_size = size;
-            let col = cur.offset_from((*ctx).line) as i32;
-            let it = ptr::addr_of_mut!((*ctx).iterator).cast::<crate::marktree::Iter>();
+            let col = cur.offset_from(ctx.line) as i32;
+            let it = ptr::addr_of_mut!(ctx.iterator).cast::<crate::marktree::Iter>();
             loop {
                 if (*it).node.is_null() {
                     break;
@@ -308,7 +309,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 // Most characters precede the next inline mark. Read its position
                 // before copying the decoration-bearing key.
                 let pos = crate::marktree::iterator::marktree_itr_pos(it);
-                if pos.row != (*ctx).virtual_row || pos.col > col {
+                if pos.row != ctx.virtual_row || pos.col > col {
                     break;
                 }
                 let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
@@ -328,9 +329,9 @@ unsafe fn regular_impl<const DECODED: bool>(
                     while !vt.is_null() {
                         if (*vt).flags & 1 == 0 && (*vt).position == 2 {
                             if mark.flags & crate::marktree::RIGHT != 0 {
-                                (*ctx).right_width += (*vt).width;
+                                ctx.right_width += (*vt).width;
                             } else {
-                                (*ctx).left_width += (*vt).width;
+                                ctx.left_width += (*vt).width;
                             }
                             size += (*vt).width;
                             if use_tab {
@@ -345,7 +346,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
                     b.field(buf::MARKTREE).cast(),
                     it,
-                    (*ctx).virtual_row + 1,
+                    ctx.virtual_row + 1,
                     0,
                     FILTER.as_ptr(),
                 );
@@ -373,7 +374,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 let (mut prev_off, off2) = crate::cursor::viewport::col_offsets(win);
                 let width2 = view - prev_off + off2;
                 let mut wcol = vcol + prev_off;
-                let max_head = (*ctx).maximum_head;
+                let max_head = ctx.maximum_head;
                 let mut added = 0;
                 let mut prev_head = 0;
                 if wcol >= view {
@@ -436,7 +437,7 @@ unsafe fn regular_impl<const DECODED: bool>(
             && isbreak(*cur)
             && !isbreak(*cur.add(1))
         {
-            let mut t = (*ctx).line;
+            let mut t = ctx.line;
             while isbreak(*t) {
                 t = t.add(1);
             }
@@ -473,7 +474,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 {
                     tab(b, col)
                 } else if c < 128 {
-                    cells(ci.ptr)
+                    cells(core::ffi::CStr::from_ptr(ci.ptr.cast()))
                 } else {
                     crate::unicode::decoded_cells(
                         ci.ptr,
@@ -492,10 +493,12 @@ unsafe fn regular_impl<const DECODED: bool>(
         CharSize { width: size, head }
     }
 }
-unsafe fn chartabsize(win: WindowRef, p: *const u8, col: i32) -> i32 {
-    // SAFETY: `win` is a live `WindowRef`; caller passes a valid pointer `p` into a NUL-terminated line.
+fn chartabsize(win: WindowRef, p: &core::ffi::CStr, col: i32) -> i32 {
+    // SAFETY: `win` is a live `WindowRef` and `p` is a valid NUL-terminated UTF-8 string.
     unsafe {
-        if *p == 9 && (win.read(win::LIST) == 0 || load::<i32>(win.as_ptr(), W_P_LCS_TAB1) != 0) {
+        if p.to_bytes().first() == Some(&9)
+            && (win.read(win::LIST) == 0 || load::<i32>(win.as_ptr(), W_P_LCS_TAB1) != 0)
+        {
             tab(
                 BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast()),
                 col,
@@ -505,46 +508,39 @@ unsafe fn chartabsize(win: WindowRef, p: *const u8, col: i32) -> i32 {
         }
     }
 }
-pub(crate) unsafe fn size(
-    ctx: *mut Context,
+pub(crate) fn size(
+    ctx: &mut Context,
     fast_type: bool,
-    p: *const u8,
+    p: &core::ffi::CStr,
     col: i32,
     ch: i32,
 ) -> CharSize {
-    // SAFETY: Caller passes a valid `Context` and pointer `p` into `ctx.line`.
-    unsafe {
-        if fast_type {
-            fast((*ctx).window, p, (*ctx).tabstop, col, ch)
-        } else {
-            regular(ctx, p, col, ch)
-        }
+    if fast_type {
+        // SAFETY: `ctx.window` is a live `win_T` installed by `init`.
+        let win = unsafe { WindowRef::from_raw_unchecked(ctx.window) };
+        fast(win, p, ctx.tabstop, col, ch)
+    } else {
+        regular(ctx, p, col, ch)
     }
 }
 // Internal callers already decoded this character while advancing the cluster.
 // Preserve public charsize entry points, whose character argument may differ
 // from the bytes and therefore cannot use this shortcut.
 #[inline]
-pub(crate) unsafe fn size_decoded(
-    ctx: *mut Context,
+pub(crate) fn size_decoded(
+    ctx: &mut Context,
     fast_type: bool,
     ci: crate::render::StrCharInfo,
     col: i32,
 ) -> CharSize {
-    // SAFETY: Caller passes a valid `Context` and decoded `StrCharInfo` into `ctx.line`.
-    unsafe {
-        if fast_type {
-            fast_impl::<true>(
-                (*ctx).window,
-                ci.ptr,
-                (*ctx).tabstop,
-                col,
-                ci.chr.value,
-                ci.chr.len,
-            )
-        } else {
-            regular_impl::<true>(ctx, ci.ptr, col, ci.chr.value, ci.chr.len)
-        }
+    // SAFETY: `ci.ptr` points into the NUL-terminated line installed in `ctx`.
+    let p = unsafe { core::ffi::CStr::from_ptr(ci.ptr.cast()) };
+    if fast_type {
+        // SAFETY: `ctx.window` is a live `win_T` installed by `init`.
+        let win = unsafe { WindowRef::from_raw_unchecked(ctx.window) };
+        fast_impl::<true>(win, p, ctx.tabstop, col, ci.chr.value, ci.chr.len)
+    } else {
+        regular_impl::<true>(ctx, p, col, ci.chr.value, ci.chr.len)
     }
 }
 fn linesize(ctx: &mut Context, fast_type: bool, mut column: i32, limit: i32) -> i32 {
@@ -589,7 +585,14 @@ fn linesize(ctx: &mut Context, fast_type: bool, mut column: i32, limit: i32) -> 
         let mut total = i64::from(column);
         while ci.ptr.offset_from(text) < limit as isize && *ci.ptr != 0 {
             total += i64::from(
-                regular_impl::<true>(ctx, ci.ptr, column, ci.chr.value, ci.chr.len).width,
+                regular_impl::<true>(
+                    ctx,
+                    core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                    column,
+                    ci.chr.value,
+                    ci.chr.len,
+                )
+                .width,
             );
             ci = next(ci);
             if total > i64::from(i32::MAX) {
@@ -600,7 +603,13 @@ fn linesize(ctx: &mut Context, fast_type: bool, mut column: i32, limit: i32) -> 
             }
         }
         if !fast_type && limit == i32::MAX && ctx.virtual_row >= 0 && *ci.ptr == 0 {
-            let head = regular(ctx, ci.ptr, column, ci.chr.value).head;
+            let head = regular(
+                ctx,
+                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                column,
+                ci.chr.value,
+            )
+            .head;
             total += i64::from(ctx.left_width + ctx.right_width + head);
             column = total.min(i64::from(i32::MAX)) as i32;
         }
@@ -609,12 +618,9 @@ fn linesize(ctx: &mut Context, fast_type: bool, mut column: i32, limit: i32) -> 
 }
 #[inline(never)]
 fn tabsize(win: WindowRef, n: i32, text: &core::ffi::CStr, column: i32) -> i32 {
-    // SAFETY: `win` is a live `WindowRef` and `text` is a NUL-terminated line.
-    unsafe {
-        let mut ctx = crate::input::empty_character_size_context();
-        let fast_type = init(&mut ctx, win.as_ptr(), n, text.as_ptr().cast_mut().cast());
-        linesize(&mut ctx, fast_type, column, i32::MAX)
-    }
+    let mut ctx = crate::input::empty_character_size_context();
+    let fast_type = init(&mut ctx, win, n, text);
+    linesize(&mut ctx, fast_type, column, i32::MAX)
 }
 fn tabsize_eol(win: WindowRef, n: i32) -> i32 {
     // SAFETY: `win` is a live `WindowRef`; buffer line `n` is valid and NUL-terminated.
@@ -722,9 +728,14 @@ pub(crate) fn vcol(
         let text = line(win, pos.line);
         let end_col = pos.col;
         let mut scratch = crate::input::empty_character_size_context();
-        let ctx = &raw mut scratch;
-        let fast_type = init(ctx, w, pos.line, text);
-        (*ctx).maximum_head = -1;
+        let fast_type = init(
+            &mut scratch,
+            win,
+            pos.line,
+            core::ffi::CStr::from_ptr(text.cast()),
+        );
+        let ctx = &mut scratch;
+        ctx.maximum_head = -1;
         let mut on_nul = false;
         let mut col = 0;
         let mut ci;
@@ -733,7 +744,7 @@ pub(crate) fn vcol(
         if fast_type {
             let mut start_byte: i32 = 0;
             let cache_key = if end_col >= VCOL_CHECKPOINT_STRIDE {
-                vcol_cache_key(win, pos.line, (*ctx).tabstop)
+                vcol_cache_key(win, pos.line, ctx.tabstop)
             } else {
                 None
             };
@@ -791,9 +802,9 @@ pub(crate) fn vcol(
                     } else {
                         ci = crate::render::char_info(p);
                         char_size = fast_impl::<true>(
-                            w,
-                            ci.ptr,
-                            (*ctx).tabstop,
+                            win,
+                            core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                            ctx.tabstop,
                             col,
                             ci.chr.value,
                             ci.chr.len,
@@ -809,9 +820,9 @@ pub(crate) fn vcol(
                 }
                 let step_ci = crate::render::char_info(p);
                 let step_size = fast_impl::<true>(
-                    w,
-                    step_ci.ptr,
-                    (*ctx).tabstop,
+                    win,
+                    core::ffi::CStr::from_ptr(step_ci.ptr.cast()),
+                    ctx.tabstop,
                     col,
                     step_ci.chr.value,
                     step_ci.chr.len,
@@ -838,9 +849,15 @@ pub(crate) fn vcol(
         } else {
             ci = crate::render::char_info(text);
             loop {
-                char_size = regular_impl::<true>(ctx, ci.ptr, col, ci.chr.value, ci.chr.len);
+                char_size = regular_impl::<true>(
+                    ctx,
+                    core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                    col,
+                    ci.chr.value,
+                    ci.chr.len,
+                );
                 if *ci.ptr == 0 {
-                    char_size.width = 1 + (*ctx).left_width + (*ctx).right_width;
+                    char_size.width = 1 + ctx.left_width + ctx.right_width;
                     on_nul = true;
                     break;
                 }
@@ -905,7 +922,7 @@ pub(crate) fn vvcol(
             let p = text.add(pos.col as usize);
             let c = crate::utf8::reovim_utf_ptr2char(p);
             if c != 9 && self::retired::vim_isprintc(c) {
-                endadd = cells(p) - 1;
+                endadd = cells(core::ffi::CStr::from_ptr(p.cast())) - 1;
                 if add > endadd {
                     endadd = 0;
                 } else {
@@ -979,9 +996,9 @@ fn nofold_limited(win: WindowRef, n: i32, limit_lines: Option<i32>) -> i32 {
     unsafe {
         let text = line(win, n);
         let mut scratch = crate::input::empty_character_size_context();
-        let ctx = &raw mut scratch;
-        let fast_type = init(ctx, w, n, text);
-        if *text == 0 && (*ctx).virtual_row < 0 {
+        let fast_type = init(&mut scratch, win, n, core::ffi::CStr::from_ptr(text.cast()));
+        let ctx = &mut scratch;
+        if *text == 0 && ctx.virtual_row < 0 {
             return 1;
         }
         let mut width = win.read(win::VIEW_WIDTH) - crate::cursor::viewport::col_off(win);
@@ -1011,9 +1028,9 @@ fn nofold_limited(win: WindowRef, n: i32, limit_lines: Option<i32>) -> i32 {
             if skipped == line_len {
                 skipped as i64
             } else {
-                (*ctx).line = text.add(skipped);
+                ctx.line = text.add(skipped);
                 let total = linesize(&mut *ctx, true, skipped as i32, i32::MAX);
-                (*ctx).line = text;
+                ctx.line = text;
                 i64::from(total)
             }
         } else {
@@ -1064,11 +1081,11 @@ fn full(
         (if is_folded { 1 } else { nofill(win, n, limit) }) + filler
     }
 }
-export!(reovim_init_charsize_arg,(ctx:*mut Context,w:*mut c_void,n:i32,text:*mut u8)->bool,{init(ctx,w,n,text)});
-export!(reovim_charsize_regular,(ctx:*mut Context,p:*const u8,col:i32,ch:i32)->CharSize,{regular(ctx,p,col,ch)});
-export!(reovim_charsize_fast,(ctx:*mut Context,p:*const u8,col:i32,ch:i32)->CharSize,{fast((*ctx).window,p,(*ctx).tabstop,col,ch)});
-export!(reovim_charsize_nowrap,(b:*mut c_void,p:*const u8,use_tab:bool,col:i32,ch:i32)->i32,{if ch==9&&use_tab {tab(BufferRef::from_raw_unchecked(b),col)} else if ch<0 {4} else {cells(p)}});
-export!(reovim_win_chartabsize,(w:*mut c_void,p:*const u8,col:i32)->i32,{chartabsize(WindowRef::from_raw_unchecked(w),p,col)});
+export!(reovim_init_charsize_arg,(ctx:*mut Context,w:*mut c_void,n:i32,text:*mut u8)->bool,{init(&mut *ctx,WindowRef::from_raw_unchecked(w),n,core::ffi::CStr::from_ptr(text.cast()))});
+export!(reovim_charsize_regular,(ctx:*mut Context,p:*const u8,col:i32,ch:i32)->CharSize,{regular(&mut *ctx,core::ffi::CStr::from_ptr(p.cast()),col,ch)});
+export!(reovim_charsize_fast,(ctx:*mut Context,p:*const u8,col:i32,ch:i32)->CharSize,{fast(WindowRef::from_raw_unchecked((*ctx).window),core::ffi::CStr::from_ptr(p.cast()),(*ctx).tabstop,col,ch)});
+export!(reovim_charsize_nowrap,(b:*mut c_void,p:*const u8,use_tab:bool,col:i32,ch:i32)->i32,{if ch==9&&use_tab {tab(BufferRef::from_raw_unchecked(b),col)} else if ch<0 {4} else {cells(core::ffi::CStr::from_ptr(p.cast()))}});
+export!(reovim_win_chartabsize,(w:*mut c_void,p:*const u8,col:i32)->i32,{chartabsize(WindowRef::from_raw_unchecked(w),core::ffi::CStr::from_ptr(p.cast()),col)});
 export!(reovim_linesize_regular,(ctx:*mut Context,col:i32,limit:i32)->i32,{linesize(&mut *ctx,false,col,limit)});
 export!(reovim_linesize_fast_full,(ctx:*mut Context,col:i32,limit:i32)->i32,{linesize(&mut *ctx,true,col,limit)});
 export!(reovim_linetabsize_col,(col:i32,text:*mut u8)->i32,{tabsize(WindowRef::from_raw_unchecked(*current_win()),0,core::ffi::CStr::from_ptr(text.cast()),col)});
@@ -1112,7 +1129,7 @@ export!(reovim_plines_m_win_fill,(w:*mut c_void,first:i32,last:i32)->i32,{
 export!(reovim_plines_win_col,(w:*mut c_void,n:i32,column:isize)->i32,{
     let win=WindowRef::from_raw_unchecked(w);let mut column=column;let mut lines=fill(win,n);
     if win.read(win::WRAP)==0||win.read(win::VIEW_WIDTH)==0 {return lines+1;}
-    let text=line(win,n);let mut scratch=crate::input::empty_character_size_context();let ctx=&raw mut scratch;let fast_type=init(ctx,w,n,text);
+    let text=line(win,n);let mut scratch=crate::input::empty_character_size_context();let fast_type=init(&mut scratch,win,n,core::ffi::CStr::from_ptr(text.cast()));let ctx=&mut scratch;
     let mut col=0;
     let mut ci = if fast_type && column > 0 {
         let line_len = crate::storage::memline::reovim_ml_get_length(win.read(win::BUFFER).cast(), n) as usize;
@@ -1124,8 +1141,8 @@ export!(reovim_plines_win_col,(w:*mut c_void,n:i32,column:isize)->i32,{
     } else {
         crate::render::char_info(text)
     };
-    while *ci.ptr!=0 {column-=1;if column<0 {break;}col+=size(ctx,fast_type,ci.ptr,col,ci.chr.value).width;ci=next(ci);}
-    if ci.chr.value==9&&*state_ptr()&1!=0&&(*ctx).tabstop {col+=size(ctx,fast_type,ci.ptr,col,ci.chr.value).width-1;}
+    while *ci.ptr!=0 {column-=1;if column<0 {break;}col+=size(ctx,fast_type,core::ffi::CStr::from_ptr(ci.ptr.cast()),col,ci.chr.value).width;ci=next(ci);}
+    if ci.chr.value==9&&*state_ptr()&1!=0&&ctx.tabstop {col+=size(ctx,fast_type,core::ffi::CStr::from_ptr(ci.ptr.cast()),col,ci.chr.value).width-1;}
     let width=win.read(win::VIEW_WIDTH)-crate::cursor::viewport::col_off(win);if width<=0 {return 9999;}
     lines+=1;if col>width {lines+=(col-width)/(width+crate::cursor::viewport::col_off2(win))+1;}lines
 });

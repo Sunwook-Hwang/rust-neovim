@@ -193,10 +193,15 @@ fn coladvance2(
                 }
                 wcol = clamp_wrap_wcol(wcol, width, csize, *state_ptr() & 0x10 != 0);
             }
-            let typ = plines::init(ctx_ptr, w_ptr, pos.line, line);
+            let typ = plines::init(
+                &mut *ctx_ptr,
+                WindowRef::from_raw_unchecked(w_ptr),
+                pos.line,
+                core::ffi::CStr::from_ptr(line.cast()),
+            );
             let mut ci = crate::render::char_info(line);
             while col <= wcol && *ci.ptr != 0 {
-                let size = plines::size_decoded(ctx_ptr, typ, ci, col);
+                let size = plines::size_decoded(&mut *ctx_ptr, typ, ci, col);
                 csize = size.width;
                 head = size.head;
                 col += size.width;
@@ -599,7 +604,14 @@ pub unsafe fn init_size(
     text: *mut u8,
 ) -> bool {
     // SAFETY: Caller supplies valid `CharacterSizeContext`, `win_T`, and NUL-terminated line ptrs.
-    unsafe { plines::init(context.cast(), window, line, text) }
+    unsafe {
+        plines::init(
+            &mut *context.cast(),
+            WindowRef::from_raw_unchecked(window),
+            line,
+            core::ffi::CStr::from_ptr(text.cast()),
+        )
+    }
 }
 pub unsafe fn char_size(
     fast: bool,
@@ -609,7 +621,15 @@ pub unsafe fn char_size(
     context: *mut c_void,
 ) -> CharSize {
     // SAFETY: Caller supplies valid `CharacterSizeContext` and NUL-terminated line pointers.
-    unsafe { plines::size(context.cast(), fast, text, column, character) }
+    unsafe {
+        plines::size(
+            &mut *context.cast(),
+            fast,
+            core::ffi::CStr::from_ptr(text.cast()),
+            column,
+            character,
+        )
+    }
 }
 
 #[cfg(test)]

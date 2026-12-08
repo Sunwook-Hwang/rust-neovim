@@ -894,7 +894,10 @@ use reovim_nv_kundo as nv_kundo;
 pub unsafe fn reovim_nv_mark_move_to(cap: &mut Command, flags: i32, fm: *mut c_void) -> i32 {
     // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
     unsafe {
-        let res = crate::value::normal_mode::retired::callbacks::mark_move(fm, flags);
+        let res = crate::value::normal_mode::retired::callbacks::mark_move(
+            &mut *fm.cast::<crate::value::marks::Mark>(),
+            flags,
+        );
         if res & MARK_MOVE_FAILED != 0 {
             clearop(&mut *cap.operator);
         }
@@ -1270,14 +1273,18 @@ pub unsafe fn reovim_normal_search(
         (*cap.operator).use_register_one = true;
         set_curswant_later(true);
 
+        let pat_slice = if pat.is_null() || patlen == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(pat.cast::<u8>(), patlen)
+        };
         let i = crate::value::normal_mode::retired::callbacks::search(
-            cap.operator.cast(),
+            cap.operator.as_mut(),
             dir,
-            pat,
-            patlen,
+            pat_slice,
             cap.count_one,
             opt,
-            wrapped,
+            wrapped.as_mut(),
         );
         if i == 0 {
             clearop(&mut *cap.operator);
@@ -2086,7 +2093,9 @@ pub fn reovim_nv_left(cap: &mut Command) {
                         let cp = crate::value::normal_mode::retired::get_cursor_pos_ptr();
                         if *cp != 0 {
                             (*cursor()).col +=
-                                crate::value::normal_mode::retired::callbacks::char_len(cp.cast());
+                                crate::value::normal_mode::retired::callbacks::char_len(
+                                    core::ffi::CStr::from_ptr(cp.cast()),
+                                );
                         }
                         cap.result |= CA_NO_ADJ_OP_END;
                     }
@@ -2191,7 +2200,9 @@ pub fn reovim_nv_right(cap: &mut Command) {
                     oneright();
                 } else {
                     (*cursor()).col += crate::value::normal_mode::retired::callbacks::char_len(
-                        crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
+                        core::ffi::CStr::from_ptr(
+                            crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
+                        ),
                     );
                 }
             }

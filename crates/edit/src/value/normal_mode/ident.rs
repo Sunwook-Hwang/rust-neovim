@@ -64,8 +64,11 @@ pub unsafe fn reovim_find_ident_at_pos(
                 crate::input::edit::reovim_input_unicode_property,
             )
         };
-        let width =
-            |p: *const u8| crate::value::normal_mode::retired::callbacks::char_len(p.cast());
+        let width = |p: *const u8| {
+            crate::value::normal_mode::retired::callbacks::char_len(core::ffi::CStr::from_ptr(
+                p.cast(),
+            ))
+        };
         let eval = flags & EVAL != 0;
         let mut pass = i32::from(flags & IDENT == 0);
         let mut col;
@@ -225,16 +228,6 @@ pub(super) fn is_ident_bytes(line: &[u8], offset: usize) -> bool {
     !comment && quote == 0
 }
 
-unsafe fn is_ident(line: *const u8, offset: i32) -> bool {
-    if offset <= 0 {
-        return true;
-    }
-    // SAFETY: Caller passes a valid NUL-terminated buffer line of at least `offset` bytes
-    // (or containing a NUL before `offset`, where `is_ident_bytes` stops).
-    let bytes = unsafe { core::slice::from_raw_parts(line, offset as usize) };
-    is_ident_bytes(bytes, offset as usize)
-}
-
 pub fn reovim_do_nv_ident(first: i32, second: i32) {
     let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
     let mut cmd = Command {
@@ -333,17 +326,23 @@ pub unsafe fn reovim_find_decl(
                     continue;
                 }
             }
+            let cur_line = (crate::value::normal_mode::retired::get_cursor_line_ptr)();
             if crate::value::normal_mode::retired::callbacks::comment_leader(
-                (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast(),
+                core::ffi::CStr::from_ptr(cur_line.cast()),
             ) {
                 (*cursor()).line += 1;
                 (*cursor()).col = 0;
                 continue;
             }
-            let valid = is_ident(
-                (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast(),
-                (*cursor()).col,
-            );
+            let offset = (*cursor()).col;
+            let valid = if offset <= 0 {
+                true
+            } else {
+                is_ident_bytes(
+                    core::slice::from_raw_parts(cur_line.cast(), offset as usize),
+                    offset as usize,
+                )
+            };
             if !valid && let Some(pos) = candidate {
                 *cursor() = pos;
                 break true;
@@ -588,7 +587,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                     command.push(b'\\');
                 }
                 let step = (crate::value::normal_mode::retired::callbacks::char_len(
-                    terminated.as_ptr().add(i).cast(),
+                    core::ffi::CStr::from_ptr(terminated.as_ptr().add(i).cast()),
                 ) as usize)
                     .max(1)
                     .min(len - i);

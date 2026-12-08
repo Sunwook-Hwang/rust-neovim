@@ -168,7 +168,7 @@ pub fn reovim_get_visual_text(
             } else {
                 let diff = ((*last).col - (*first).col) as usize;
                 diff + crate::value::normal_mode::retired::callbacks::char_len(
-                    (*out).add(diff).cast(),
+                    core::ffi::CStr::from_ptr((*out).add(diff).cast()),
                 ) as usize
             };
         }

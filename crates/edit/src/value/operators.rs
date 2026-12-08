@@ -649,17 +649,15 @@ use reovim_get_new_sw_indent as get_new_sw_indent;
 /// @param round      true if new indent is to be to a tabstop
 /// @param amount     number of shifts
 /// @param vts_array  variable tabstop array
-unsafe fn get_new_vts_indent(left: bool, round: bool, amount: i32, vts_array: *mut i32) -> i64 {
-    // SAFETY: `vts_array` is a `'vartabstop'` array with its length in element 0; `ops_hf::indent()`
-    // reads the current line indent on the main editor thread.
-    unsafe {
-        let current = i64::from(ops_hf::indent());
-        let len = (*vts_array).max(0) as usize;
-        let slice = core::slice::from_raw_parts(vts_array.add(1), len);
-        compute_new_vts_indent(current, left, round, amount, slice)
-    }
+fn get_new_vts_indent(left: bool, round: bool, amount: i32, vts: &[i32]) -> i64 {
+    let current = i64::from(ops_hf::indent());
+    compute_new_vts_indent(current, left, round, amount, vts)
 }
-export!(reovim_get_new_vts_indent,get_new_vts_indent,(left:bool,round:bool,amount:i32,vts_array:*mut i32) -> i64);
+export!(reovim_get_new_vts_indent,(left:bool,round:bool,amount:i32,vts_array:*mut i32) -> i64 => {
+    let len = (*vts_array).max(0) as usize;
+    let slice = core::slice::from_raw_parts(vts_array.add(1), len);
+    get_new_vts_indent(left, round, amount, slice)
+});
 
 /// Shift the current line 'amount' shiftwidth(s) left (if 'left' is true) or
 /// right.
@@ -685,7 +683,9 @@ fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
         } else {
             // 'shiftwidth' is zero and 'vartabstop' is defined; use 'vartabstop'
             // to determine the new indent.
-            get_new_vts_indent(left, round, amount, vts_array)
+            let len = (*vts_array).max(0) as usize;
+            let slice = core::slice::from_raw_parts(vts_array.add(1), len);
+            get_new_vts_indent(left, round, amount, slice)
         };
 
         // Set new indent
@@ -1645,16 +1645,17 @@ fn comment_flags_has_com_end(flags: &[u8]) -> bool {
 ///                         comment.
 ///
 /// @return  the character position after the comment leader, or "line".
-unsafe fn skip_comment(
-    line: *mut u8,
+fn skip_comment(
+    line: &core::ffi::CStr,
     process: bool,
     include_space: bool,
-    is_comment: *mut bool,
-) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated buffer line and writable `is_comment` out-ptr.
+    is_comment: &mut bool,
+) -> usize {
+    // SAFETY: `line` is a valid NUL-terminated buffer line and `curbuf` comment options are live.
     unsafe {
+        let raw = line.as_ptr().cast_mut().cast::<u8>();
         let mut comment_flags: *mut u8 = ptr::null_mut();
-        let leader_offset = ops_hf::last_leader_offset(line, &raw mut comment_flags);
+        let leader_offset = ops_hf::last_leader_offset(raw, &raw mut comment_flags);
 
         *is_comment = false;
         if leader_offset != -1 {
@@ -1665,29 +1666,31 @@ unsafe fn skip_comment(
         }
 
         if !process {
-            return line;
+            return 0;
         }
 
         let lead_len = crate::storage::change::retired::get_leader_len(
-            line,
+            raw,
             &raw mut comment_flags,
             false,
             include_space,
         );
 
         if lead_len == 0 {
-            return line;
+            return 0;
         }
 
         let flags = core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes();
         if !comment_flags_has_com_end(flags) {
-            return line.offset(lead_len as isize);
+            return lead_len as usize;
         }
 
-        line
+        0
     }
 }
-export!(reovim_skip_comment,skip_comment,(line:*mut u8,process:bool,include_space:bool,is_comment:*mut bool) -> *mut u8);
+export!(reovim_skip_comment,(line:*mut u8,process:bool,include_space:bool,is_comment:*mut bool) -> *mut u8 => {
+    line.add(skip_comment(core::ffi::CStr::from_ptr(line.cast()), process, include_space, &mut *is_comment))
+});
 
 const OP_INDENT: i32 = 8;
 const OP_FORMAT: i32 = 9;
@@ -2822,9 +2825,19 @@ fn do_join(
                 // We don't want to remove the comment leader if the
                 // previous line is not a comment.
                 if t > 0 && prev_was_comment {
-                    curr = skip_comment(curr, true, insert_space, &raw mut prev_was_comment);
+                    curr = curr.add(skip_comment(
+                        core::ffi::CStr::from_ptr(curr.cast()),
+                        true,
+                        insert_space,
+                        &mut prev_was_comment,
+                    ));
                 } else {
-                    curr = skip_comment(curr, false, insert_space, &raw mut prev_was_comment);
+                    curr = curr.add(skip_comment(
+                        core::ffi::CStr::from_ptr(curr.cast()),
+                        false,
+                        insert_space,
+                        &mut prev_was_comment,
+                    ));
                 }
             }
 
@@ -3005,7 +3018,11 @@ export!(safe reovim_do_join,do_join,(count:usize,insert_space:bool,save_undo:boo
 /// the *_count_cursor variables store running totals for the selection.)
 ///
 /// @param dict  when not NULL, store the info there instead of showing it.
-unsafe fn cursor_pos_info(dict: *mut c_void) {
+fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
+    let dict = dict.map_or(ptr::null_mut(), |d| {
+        (d as *mut crate::value::Dict).cast::<c_void>()
+    });
+    // SAFETY: `dict` is an optional live `Dict` ref; `curbuf`/`curwin`/cursor are live.
     unsafe {
         let b = *ops_hf::current_buf();
         let w = *ops_hf::current_win();
@@ -3266,7 +3283,7 @@ unsafe fn cursor_pos_info(dict: *mut c_void) {
         }
     }
 }
-export!(reovim_cursor_pos_info,cursor_pos_info,(dict:*mut c_void) -> ());
+export!(reovim_cursor_pos_info,(dict:*mut c_void) -> () => cursor_pos_info(dict.cast::<crate::value::Dict>().as_mut()));
 
 fn pos_le(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) <= (b.line, b.col, b.extra)

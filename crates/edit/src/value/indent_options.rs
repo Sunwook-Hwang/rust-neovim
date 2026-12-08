@@ -100,11 +100,11 @@ pub(crate) fn get_sts_value() -> i32 {
     resolve_soft_tabstop(sts, || get_sw_value(curbuf))
 }
 
-unsafe fn buffer_indent(b: BufferRef, line: *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `line` is a valid NUL-terminated buffer line and `b` is live.
+fn buffer_indent(b: BufferRef, line: &core::ffi::CStr) -> i32 {
+    // SAFETY: `line` is a valid NUL-terminated buffer line and `b` is a live `BufferRef`.
     unsafe {
         retired::native_option_size(
-            line,
+            line.as_ptr().cast_mut().cast(),
             b.read(buf::TABSTOP_VALUE),
             load(b.as_ptr(), retired::B_P_VTS_ARRAY),
         )
@@ -116,7 +116,7 @@ pub(crate) fn get_indent() -> i32 {
     unsafe {
         buffer_indent(
             BufferRef::from_raw_unchecked(retired::curbuf()),
-            retired::get_cursor_line_ptr(),
+            core::ffi::CStr::from_ptr(retired::get_cursor_line_ptr().cast()),
         )
     }
 }
@@ -126,14 +126,19 @@ pub(crate) fn get_indent_lnum(line: i32) -> i32 {
     unsafe {
         buffer_indent(
             BufferRef::from_raw_unchecked(retired::curbuf()),
-            retired::ml_get_unwind(line),
+            core::ffi::CStr::from_ptr(retired::ml_get_unwind(line).cast()),
         )
     }
 }
 
 pub(crate) fn get_indent_buf(b: BufferRef, line: i32) -> i32 {
     // SAFETY: `b` is a valid `BufferRef` and `line` is within buffer bounds.
-    unsafe { buffer_indent(b, retired::ml_get_buf_unwind(b.as_ptr(), line)) }
+    unsafe {
+        buffer_indent(
+            b,
+            core::ffi::CStr::from_ptr(retired::ml_get_buf_unwind(b.as_ptr(), line).cast()),
+        )
+    }
 }
 
 /// Whether a '#' line start keeps preprocessor lines at the left margin.

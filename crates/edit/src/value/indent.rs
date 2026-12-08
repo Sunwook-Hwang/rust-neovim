@@ -353,20 +353,15 @@ fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
     }
     col
 }
-unsafe fn indent_size_ts(s: *const u8, ts: i64, vts: *mut i32) -> i32 {
-    // SAFETY: caller passes a NUL-terminated line `s` and either a null/empty `vts`
-    // pointer or a length-prefixed tabstop array whose first element is its count.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        let vts_slice = if vts.is_null() || *vts < 1 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(vts.add(1), *vts as usize)
-        };
-        indent_size_ts_bytes(bytes, ts, vts_slice)
-    }
-}
-export!(reovim_indent_size_ts,indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32);
+export!(reovim_indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32 => {
+    let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+    let vts_slice = if vts.is_null() || *vts < 1 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(vts.add(1), *vts as usize)
+    };
+    indent_size_ts_bytes(bytes, ts, vts_slice)
+});
 fn get_number_indent(line: i32) -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` line and options are live.
     unsafe {
@@ -727,7 +722,7 @@ fn get_breakindent_win(
                     cache.indent = if key.no_tabstop {
                         indent_size_no_ts(line_cstr.to_bytes())
                     } else {
-                        indent_size_ts(line, key.tabstop, vts)
+                        reovim_indent_size_ts(line, key.tabstop, vts)
                     };
                 }
                 cache.update(key, line_bytes, flp_bytes);
@@ -819,19 +814,20 @@ fn lisp_match(line_bytes: &[u8]) -> i32 {
     }
 }
 export!(reovim_lisp_match,(p:*mut u8) -> i32 => lisp_match(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));
-unsafe fn fixthisline(get: unsafe extern "C" fn() -> i32) {
+fn fixthisline(get: impl FnOnce() -> i32) {
+    let amount = get();
+    if amount < 0 {
+        return;
+    }
+    // SAFETY: Single-threaded editor runtime; `curbuf` line and indent state are live.
     unsafe {
-        let amount = get();
-        if amount < 0 {
-            return;
-        }
         retired::entry_change_indent(1, amount, 0, true);
         if retired::linewhite((*cursor()).line) {
             reovim_base::editor_globals::set_did_ai(true);
         }
     }
 }
-export!(reovim_fixthisline,fixthisline,(get:unsafe extern "C" fn() -> i32) -> ());
+export!(reovim_fixthisline,(get:unsafe extern "C" fn() -> i32) -> () => fixthisline(|| get()));
 fn fix_indent() {
     // SAFETY: Single-threaded editor runtime; `curbuf` indent options are live.
     unsafe {
@@ -848,7 +844,7 @@ fn fix_indent() {
             if retired::entry_use_indentexpr_for_lisp() {
                 retired::do_c_expr_indent();
             } else {
-                fixthisline(retired::entry_get_lisp_indent);
+                fixthisline(|| retired::entry_get_lisp_indent());
             }
         } else if retired::cindent_on() {
             retired::do_c_expr_indent();
@@ -856,10 +852,11 @@ fn fix_indent() {
     }
 }
 export!(safe reovim_fix_indent,fix_indent,() -> ());
-unsafe fn f_indent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
+fn f_indent(args: &mut Value, ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid mutable `Value` refs; `curbuf` is live.
     unsafe {
         let n = retired::native_edit_lnum(args);
-        (*ret).data.number = if n >= 1
+        ret.data.number = if n >= 1
             && n <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
                 .read(reovim_state::typed_refs::buf::LINES)
         {
@@ -869,8 +866,9 @@ unsafe fn f_indent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
         };
     }
 }
-export!(reovim_f_indent,f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void) -> ());
-unsafe fn f_lispindent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
+export!(reovim_f_indent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_indent(&mut *args, &mut *ret));
+fn f_lispindent(args: &mut Value, ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid mutable `Value` refs; `curbuf` and cursor are live.
     unsafe {
         let pos = *cursor();
         let n = retired::native_edit_lnum(args);
@@ -879,14 +877,14 @@ unsafe fn f_lispindent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
                 .read(reovim_state::typed_refs::buf::LINES)
         {
             (*cursor()).line = n;
-            (*ret).data.number = i64::from(retired::entry_get_lisp_indent());
+            ret.data.number = i64::from(retired::entry_get_lisp_indent());
             *cursor() = pos;
         } else {
-            (*ret).data.number = -1;
+            ret.data.number = -1;
         }
     }
 }
-export!(reovim_f_lispindent,f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void) -> ());
+export!(reovim_f_lispindent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_lispindent(&mut *args, &mut *ret));
 
 fn get_expr_indent() -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` and `indentexpr` eval state are live.
@@ -912,8 +910,11 @@ fn get_expr_indent() -> i32 {
         } else {
             core::ffi::CStr::from_ptr(expr.cast()).to_bytes()
         };
-        let mut copy = build_nul_prefix(expr_bytes, expr_bytes.len());
-        let mut indent = retired::eval_to_number(copy.as_mut_ptr(), true) as i32;
+        let copy = build_nul_prefix(expr_bytes, expr_bytes.len());
+        let mut indent = retired::eval_to_number(
+            core::ffi::CStr::from_bytes_until_nul(&copy).unwrap_or(c""),
+            true,
+        ) as i32;
         if sandbox {
             *host::sandbox() -= 1;
         }
@@ -1322,7 +1323,8 @@ fn set_indent(size: i32, flags: i32) -> bool {
     }
 }
 export!(safe reovim_set_indent,set_indent,(size:i32,flags:i32) -> bool);
-unsafe fn next_lisp_char(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+fn next_lisp_char(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+    // SAFETY: `ci` holds a live grapheme cursor within a NUL-terminated buffer line.
     unsafe {
         let next = ci.ptr.add(ci.chr.len as usize);
         if *next < 0x80 {
@@ -1336,7 +1338,9 @@ unsafe fn next_lisp_char(ci: crate::render::StrCharInfo) -> crate::render::StrCh
         }
     }
 }
-unsafe fn get_lisp_indent(context: *mut c_void) -> i32 {
+fn get_lisp_indent(context: &mut crate::input::edit::text::CharacterSizeContext) -> i32 {
+    let context = core::ptr::from_mut(context).cast::<c_void>();
+    // SAFETY: `context` is a valid mutable `Context`; `curwin`/`curbuf`/cursor are live.
     unsafe {
         let realpos = *cursor();
         (*cursor()).col = 0;
@@ -1409,8 +1413,14 @@ unsafe fn get_lisp_indent(context: *mut c_void) -> i32 {
         amount
     }
 }
-export!(reovim_get_lisp_indent,get_lisp_indent,(context:*mut c_void) -> i32);
-unsafe fn op_reindent(op: *mut c_void, how: unsafe extern "C" fn() -> i32, context: *mut c_void) {
+export!(reovim_get_lisp_indent,(context:*mut c_void) -> i32 => get_lisp_indent(&mut *context.cast::<crate::input::edit::text::CharacterSizeContext>()));
+fn op_reindent(
+    op: &mut crate::input::buffer::OperatorArguments,
+    how: unsafe extern "C" fn() -> i32,
+    context: &mut crate::input::edit::text::CharacterSizeContext,
+) {
+    let op = core::ptr::from_mut(op).cast::<c_void>();
+    // SAFETY: `op` and `context` are valid mutable refs; `curbuf`/cursor are live.
     unsafe {
         let mut i = 0;
         let mut first_changed = 0;
@@ -1483,8 +1493,16 @@ unsafe fn op_reindent(op: *mut c_void, how: unsafe extern "C" fn() -> i32, conte
         }
     }
 }
-export!(reovim_op_reindent,op_reindent,(op:*mut c_void,how:unsafe extern "C" fn()->i32,context:*mut c_void) -> ());
-unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, context: *mut c_void) {
+export!(reovim_op_reindent,(op:*mut c_void,how:unsafe extern "C" fn()->i32,context:*mut c_void) -> () => op_reindent(&mut *op.cast::<crate::input::buffer::OperatorArguments>(), how, &mut *context.cast::<crate::input::edit::text::CharacterSizeContext>()));
+fn change_indent(
+    typ: i32,
+    amount: i32,
+    round: i32,
+    changed: bool,
+    context: &mut crate::input::edit::text::CharacterSizeContext,
+) {
+    let context = core::ptr::from_mut(context).cast::<c_void>();
+    // SAFETY: `context` is a valid mutable `Context`; `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut original: *mut u8 = ptr::null_mut();
         let mut original_col = 0;
@@ -1627,8 +1645,10 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
         }
     }
 }
-export!(reovim_change_indent,change_indent,(typ:i32,amount:i32,round:i32,changed:bool,context:*mut c_void) -> ());
-unsafe fn ex_retab(ex: *mut c_void, _context: *mut c_void) {
+export!(reovim_change_indent,(typ:i32,amount:i32,round:i32,changed:bool,context:*mut c_void) -> () => change_indent(typ, amount, round, changed, &mut *context.cast::<crate::input::edit::text::CharacterSizeContext>()));
+fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
+    let ex = core::ptr::from_mut(ex).cast::<c_void>();
+    // SAFETY: `ex` is a valid mutable `Exarg`; `curwin`/`curbuf` are live.
     unsafe {
         let mut got_tab = false;
         let mut spaces = 0;
@@ -1812,7 +1832,7 @@ unsafe fn ex_retab(ex: *mut c_void, _context: *mut c_void) {
         retired::native_edit_undo_clear(*host::current_buf());
     }
 }
-export!(reovim_ex_retab,ex_retab,(ex:*mut c_void,context:*mut c_void) -> ());
+export!(reovim_ex_retab,(ex:*mut c_void,_context:*mut c_void) -> () => ex_retab(&mut *ex.cast::<crate::value::abi_types::Exarg>()));
 
 pub mod retired;
 

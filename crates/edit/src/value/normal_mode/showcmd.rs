@@ -258,7 +258,9 @@ fn selection_size() {
             let (mut chars, mut bytes) = (0i32, 0i32);
             while p < end || (p == end && **crate::value::normal_mode::host::selection() != b'e') {
                 chars += 1;
-                let len = crate::value::normal_mode::retired::callbacks::char_len(p.cast());
+                let len = crate::value::normal_mode::retired::callbacks::char_len(
+                    core::ffi::CStr::from_ptr(p.cast()),
+                );
                 if len == 0 {
                     bytes += 1;
                     break;
