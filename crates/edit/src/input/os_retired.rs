@@ -55,13 +55,6 @@ pub(super) static READ_STREAM: SyncCell<ReadStreamStorage> = SyncCell::new(ReadS
     closed: true,
     rest: [0; 463],
 });
-pub(super) static INPUT_EOF: SyncCell<bool> = SyncCell::new(false);
-pub(super) static BLOCKING: SyncCell<bool> = SyncCell::new(false);
-pub(super) static CURSORHOLD_TIME: SyncCell<i32> = SyncCell::new(0);
-pub(super) static CURSORHOLD_TB_CHANGE_CNT: SyncCell<i32> = SyncCell::new(0);
-pub(super) static EVENT_INDEX: SyncCell<i32> = SyncCell::new(0);
-
-pub static reovim_breakcheck_count: SyncCell<i32> = SyncCell::new(0);
 
 pub(super) use crate::event::lifecycle::leave::getout;
 
