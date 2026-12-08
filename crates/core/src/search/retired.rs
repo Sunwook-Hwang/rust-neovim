@@ -132,7 +132,7 @@ static reovim_search_match_position: SyncCell<Position> = SyncCell::new(Position
     extra: 0,
 });
 
-pub(super) unsafe fn reovim_search_infercase() -> bool {
+pub(super) fn reovim_search_infercase() -> bool {
     // SAFETY: Queries completion mode on the editor main thread; `curbuf_live` validates `curbuf`.
     let not_default =
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default() };
@@ -275,7 +275,7 @@ pub(super) unsafe fn emit_path_ui(event: PathUiEvent) {
     }
 }
 
-pub(super) unsafe fn prepare_path_window(action: PathPrepareAction) {
+pub(super) fn prepare_path_window(action: PathPrepareAction) {
     if action == PathPrepareAction::ClearScrollCursorBind {
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
             cw.write(win::SCROLLBIND, 0);
@@ -569,7 +569,7 @@ state_entry_safe!("get_search_pat", entry_get_search_pat, reovim_search_get_comp
 search_entry!("save_re_pat", entry_save_re_pat, reovim_save_re_pat, (idx: i32, pat: *mut u8, patlen: usize, magic: i32) -> ());
 search_entry!("save_search_patterns", entry_save_search_patterns, reovim_save_search_patterns, () -> ());
 search_entry!("restore_search_patterns", entry_restore_search_patterns, reovim_restore_search_patterns, () -> ());
-state_entry!("free_search_patterns", entry_free_search_patterns, reovim_search_free_patterns, () -> ());
+state_entry_safe!("free_search_patterns", entry_free_search_patterns, reovim_search_free_patterns, () -> ());
 search_entry!("save_last_search_pattern", entry_save_last_search_pattern, reovim_save_last_search_pattern, () -> ());
 search_entry!("restore_last_search_pattern", entry_restore_last_search_pattern, reovim_restore_last_search_pattern, () -> ());
 state_entry_safe!("last_search_pattern", entry_last_search_pattern, reovim_search_last_pattern, () -> *mut u8);
@@ -584,7 +584,7 @@ search_entry!("set_last_csearch", entry_set_last_csearch, reovim_set_last_csearc
 state_entry_safe!("set_csearch_direction", entry_set_csearch_direction, reovim_search_set_character_direction, (cdir: i32) -> ());
 state_entry_safe!("set_csearch_until", entry_set_csearch_until, reovim_search_set_character_until, (t_cmd: i32) -> ());
 state_entry_safe!("last_search_pat", entry_last_search_pat, reovim_search_last_used_pattern, () -> *mut u8);
-state_entry!("reset_search_dir", entry_reset_search_dir, reovim_search_reset_direction, () -> ());
+state_entry_safe!("reset_search_dir", entry_reset_search_dir, reovim_search_reset_direction, () -> ());
 search_entry!("set_last_search_pat", entry_set_last_search_pat, reovim_set_last_search_pat, (s: *const u8, idx: i32, magic: i32, setlast: bool) -> ());
 search_entry!("last_pat_prog", entry_last_pat_prog, reovim_last_pat_prog, (regmatch: *mut crate::regex::MultiMatch) -> ());
 search_entry!("searchit", entry_searchit, reovim_searchit, (win: *mut c_void, buf: *mut c_void, pos: *mut Position, end_pos: *mut Position, dir: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, pat_use: i32, extra_arg: *mut SearchArgs) -> i32);
@@ -597,7 +597,7 @@ search_entry!("findmatchlimit", entry_findmatchlimit, reovim_findmatchlimit, (oa
 search_entry!("check_linecomment", entry_check_linecomment, reovim_check_linecomment, (line: *const u8) -> i32);
 search_entry!("showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
 search_entry!("current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
-state_entry!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
+state_entry_safe!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
 state_entry!("get_search_pattern", entry_get_search_pattern, reovim_search_get_pattern, (pat: *mut Pattern) -> ());
 state_entry!("get_substitute_pattern", entry_get_substitute_pattern, reovim_search_get_substitute, (pat: *mut Pattern) -> ());
 state_entry_safe!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp, reovim_search_pattern_timestamp, (substitute: bool) -> u64);

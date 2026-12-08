@@ -693,7 +693,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 if *crate::value::host::got_int()
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
                 {
-                    super::search_error(1, ptr::null());
+                    super::search_error(super::SearchErrorKind::Interrupted);
                 } else {
                     super::retired::emit_path_ui(if kind == 2 {
                         super::retired::PathUiEvent::ErrNoDefinition

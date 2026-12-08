@@ -44,23 +44,32 @@ macro_rules! export {
 pub fn reovim_search_get_compiled() -> *mut u8 {
     super::retired::pattern().load(core::sync::atomic::Ordering::Relaxed)
 }
-export!(reovim_search_free_patterns, () -> (), {
-    for i in 0..2 {
-        super::free_pattern(super::retired::patterns().add(i));
+pub fn reovim_search_free_patterns() {
+    // SAFETY: Called on the editor main thread where search pattern slots are exclusively accessed.
+    unsafe {
+        for i in 0..2 {
+            super::free_pattern(&mut *super::retired::patterns().add(i));
+        }
+        super::retired::clear_pattern_slots();
+        let old = super::retired::pattern().swap(ptr::null_mut(), Ordering::Relaxed);
+        crate::allocation::xfree(old.cast());
+        super::retired::pattern_len().store(0, Ordering::Relaxed);
     }
-    super::retired::clear_pattern_slots();
-    let old = super::retired::pattern().swap(ptr::null_mut(), Ordering::Relaxed);
-    crate::allocation::xfree(old.cast());
-    super::retired::pattern_len().store(0, Ordering::Relaxed);
-});
-export!(reovim_search_save_incremental, () -> (), {
-    super::retired::saved_endcol().store(*super::retired::match_endcol(), Ordering::Relaxed);
-    super::retired::saved_lines().store(*super::retired::match_lines(), Ordering::Relaxed);
-});
-export!(reovim_search_restore_incremental, () -> (), {
-    *super::retired::match_endcol() = super::retired::saved_endcol().load(Ordering::Relaxed);
-    *super::retired::match_lines() = super::retired::saved_lines().load(Ordering::Relaxed);
-});
+}
+pub fn reovim_search_save_incremental() {
+    // SAFETY: Called on the editor main thread where incremental match globals are exclusively accessed.
+    unsafe {
+        super::retired::saved_endcol().store(*super::retired::match_endcol(), Ordering::Relaxed);
+        super::retired::saved_lines().store(*super::retired::match_lines(), Ordering::Relaxed);
+    }
+}
+pub fn reovim_search_restore_incremental() {
+    // SAFETY: Called on the editor main thread where incremental match globals are exclusively accessed.
+    unsafe {
+        *super::retired::match_endcol() = super::retired::saved_endcol().load(Ordering::Relaxed);
+        *super::retired::match_lines() = super::retired::saved_lines().load(Ordering::Relaxed);
+    }
+}
 pub fn reovim_search_last_pattern() -> *mut u8 {
     super::retired::pattern_slot(PatternSlot::Search).pattern
 }
@@ -89,26 +98,33 @@ pub fn reovim_search_last_used_pattern() -> *mut u8 {
     let slot = PatternSlot::from_index(super::retired::last_index().load(Ordering::Relaxed));
     super::retired::pattern_slot(slot).pattern
 }
-export!(reovim_search_reset_direction, () -> (), {
+pub fn reovim_search_reset_direction() {
     super::retired::set_pattern_dir(PatternSlot::Search, b'/');
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(super::retired::VV_SEARCHFORWARD, 1);
-});
+    // SAFETY: `VV_SEARCHFORWARD` is a valid numeric vim variable index on the main thread.
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(super::retired::VV_SEARCHFORWARD, 1);
+    }
+}
 pub fn reovim_search_set_direction(direction: i32) {
     super::retired::set_pattern_dir(PatternSlot::Search, direction as u8);
 }
-export!(reovim_search_set_forward, () -> (), {
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(
-        super::retired::VV_SEARCHFORWARD,
-        i64::from(super::retired::pattern_slot(PatternSlot::Search).offset.dir == b'/'),
-    );
-});
+pub fn reovim_search_set_forward() {
+    let dir = i64::from(super::retired::pattern_slot(PatternSlot::Search).offset.dir == b'/');
+    // SAFETY: `VV_SEARCHFORWARD` is a valid numeric vim variable index on the main thread.
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(super::retired::VV_SEARCHFORWARD, dir);
+    }
+}
 export!(reovim_search_find_match_default, (oap: *mut c_void, initial: i32) -> *mut crate::value::mbyte::Position, {
     super::reovim_findmatchlimit(oap, initial, 0, 0)
 });
-export!(reovim_search_line_white, (line: i32) -> bool, {
-    let p = crate::storage::memline::native::ml_get_buf(*super::retired::current_buf(), line);
-    is_line_white(CStr::from_ptr(p.cast()).to_bytes())
-});
+pub fn reovim_search_line_white(line: i32) -> bool {
+    // SAFETY: Reads NUL-terminated line `line` from the live current buffer on the main thread.
+    unsafe {
+        let p = crate::storage::memline::native::ml_get_buf(*super::retired::current_buf(), line);
+        is_line_white(CStr::from_ptr(p.cast()).to_bytes())
+    }
+}
 export!(reovim_search_copy_line, (line: i32, buffer: *mut u8) -> *mut u8, {
     let source = crate::storage::memline::native::ml_get_buf(*super::retired::current_buf(), line);
     let src = CStr::from_ptr(source.cast()).to_bytes();
@@ -133,7 +149,7 @@ pub fn reovim_search_pattern_cleared(substitute: bool) -> bool {
         .is_null()
 }
 export!(reovim_search_set_pattern, (pat: Pattern) -> (), {
-    super::free_pattern(super::retired::patterns());
+    super::free_pattern(&mut *super::retired::patterns());
     super::retired::write_pattern_slot(PatternSlot::Search, pat);
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(
         super::retired::VV_SEARCHFORWARD,
@@ -141,7 +157,7 @@ export!(reovim_search_set_pattern, (pat: Pattern) -> (), {
     );
 });
 export!(reovim_search_set_substitute, (pat: Pattern) -> (), {
-    super::free_pattern(super::retired::patterns().add(PatternSlot::Substitute as usize));
+    super::free_pattern(&mut *super::retired::patterns().add(PatternSlot::Substitute as usize));
     let mut pat = pat;
     pat.offset = super::retired::ZERO_OFFSET;
     super::retired::write_pattern_slot(PatternSlot::Substitute, pat);
