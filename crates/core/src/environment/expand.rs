@@ -50,7 +50,8 @@ pub(super) fn homedir_ptr() -> *mut u8 {
     HOMEDIR_CACHE.with(|cell| cell.borrow().as_ptr())
 }
 
-unsafe fn vim_is_id_c(c: i32) -> bool {
+fn vim_is_id_c(c: i32) -> bool {
+    // SAFETY: Queries static `g_chartab` table on the main thread.
     unsafe {
         reovim_text_chartab(
             c,
@@ -62,7 +63,8 @@ unsafe fn vim_is_id_c(c: i32) -> bool {
 }
 
 #[cfg(unix)]
-unsafe fn vim_is_file_c(c: i32) -> bool {
+fn vim_is_file_c(c: i32) -> bool {
+    // SAFETY: Queries static `g_chartab` table on the main thread.
     unsafe {
         reovim_text_chartab(
             c,
@@ -86,104 +88,110 @@ fn escape_spaces_tabs(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Vec<u8>, usize)> {
-    // SAFETY: Caller provides NUL-terminated `src` and writable `dst` of at least `max_name + 1` bytes.
-    unsafe {
-        if src[0] == b'$' {
-            let brace = cfg!(unix) && src[1] == b'{';
-            let enclosed = brace && !vim_is_id_c(i32::from(b'{'));
-            let start = if enclosed { 2 } else { 1 };
-            let len = src[start..]
-                .iter()
-                .take(max_name)
-                .take_while(|&&b| {
-                    b != 0
-                        && if enclosed {
-                            b != b'}'
-                        } else {
-                            vim_is_id_c(i32::from(b))
-                        }
-                })
-                .count();
-            ptr::copy_nonoverlapping(src.as_ptr().add(start), dst, len);
-            if brace && src[start + len] != b'}' {
-                return None;
-            }
-            *dst.add(len) = 0;
-            let raw = super::runtime::reovim_vim_getenv(dst);
+fn lookup(src: &[u8], dst: &mut [u8]) -> Option<(Vec<u8>, usize)> {
+    let max_name = dst.len().checked_sub(1)?;
+    if src[0] == b'$' {
+        let brace = cfg!(unix) && src[1] == b'{';
+        let enclosed = brace && !vim_is_id_c(i32::from(b'{'));
+        let start = if enclosed { 2 } else { 1 };
+        let len = src[start..]
+            .iter()
+            .take(max_name)
+            .take_while(|&&b| {
+                b != 0
+                    && if enclosed {
+                        b != b'}'
+                    } else {
+                        vim_is_id_c(i32::from(b))
+                    }
+            })
+            .count();
+        dst[..len].copy_from_slice(&src[start..start + len]);
+        if brace && src[start + len] != b'}' {
+            return None;
+        }
+        dst[len] = 0;
+        // SAFETY: `dst[..=len]` is NUL-terminated; returned pointer (if non-null) is owned and freed below.
+        let bytes = unsafe {
+            let raw = super::runtime::reovim_vim_getenv(dst.as_ptr());
             if raw.is_null() {
                 return None;
             }
             let bytes = CStr::from_ptr(raw.cast()).to_bytes().to_vec();
             xfree(raw.cast());
-            return Some((bytes, start + len + usize::from(brace)));
+            bytes
+        };
+        return Some((bytes, start + len + usize::from(brace)));
+    }
+    if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
+        let home = homedir_ptr();
+        if home.is_null() {
+            return None;
         }
-        if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
-            let home = homedir_ptr();
-            if home.is_null() {
-                return None;
-            }
-            let bytes = CStr::from_ptr(home.cast()).to_bytes().to_vec();
-            return Some((bytes, 1));
-        }
-        #[cfg(unix)]
-        {
-            let len = src
-                .iter()
-                .take(max_name)
-                .take_while(|&&b| {
-                    b != 0 && vim_is_file_c(i32::from(b)) && !is_pathsep(i32::from(b))
-                })
-                .count();
-            ptr::copy_nonoverlapping(src.as_ptr(), dst, len);
-            *dst.add(len) = 0;
-            if len > 0 {
-                let raw = super::users::reovim_os_get_userdir(dst.add(1));
+        // SAFETY: `HOMEDIR_CACHE` stores a NUL-terminated path when non-null.
+        let bytes = unsafe { CStr::from_ptr(home.cast()).to_bytes().to_vec() };
+        return Some((bytes, 1));
+    }
+    #[cfg(unix)]
+    {
+        let len = src
+            .iter()
+            .take(max_name)
+            .take_while(|&&b| b != 0 && vim_is_file_c(i32::from(b)) && !is_pathsep(i32::from(b)))
+            .count();
+        dst[..len].copy_from_slice(&src[..len]);
+        dst[len] = 0;
+        if len > 0 {
+            // SAFETY: `dst[1..=len]` is NUL-terminated; returned pointer (if non-null) is owned and freed below.
+            let bytes = unsafe {
+                let raw = super::users::reovim_os_get_userdir(dst.as_ptr().add(1));
                 if raw.is_null() {
                     return None;
                 }
                 let bytes = CStr::from_ptr(raw.cast()).to_bytes().to_vec();
                 xfree(raw.cast());
-                return Some((bytes, len));
-            }
+                bytes
+            };
+            return Some((bytes, len));
         }
-        None
     }
+    None
 }
 
-unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option<(usize, usize)> {
-    // SAFETY: Caller provides NUL-terminated `src` and writable `dst` of `room` bytes.
-    unsafe {
-        let (mut value, mut consumed) = lookup(src, dst, room - 1)?;
-        if value.is_empty() {
-            return None;
-        }
-        #[cfg(windows)]
-        if *crate::autocmd::retired::p_ssl.get() != 0 {
-            for b in &mut value {
-                if *b == b'\\' {
-                    *b = b'/';
-                }
+fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
+    let room = dst.len();
+    let (mut value, mut consumed) = lookup(src, dst)?;
+    if value.is_empty() {
+        return None;
+    }
+    #[cfg(windows)]
+    // SAFETY: Reads main-thread `'shellslash'` global flag.
+    if unsafe { *crate::autocmd::retired::p_ssl.get() != 0 } {
+        for b in &mut value {
+            if *b == b'\\' {
+                *b = b'/';
             }
         }
-        if esc && value.iter().any(|&b| b == b' ' || b == b'\t') {
-            value = escape_spaces_tabs(&value);
-        }
-        let len = value.len();
-        // The pinned expansion reserves an extra byte beyond the terminating NUL.
-        if len + (src.len() - consumed) >= room {
-            return None;
-        }
-        ptr::copy_nonoverlapping(value.as_ptr(), dst, len);
-        *dst.add(len) = 0;
-        if after_pathsep(dst, dst.add(len))
-            && !(cfg!(windows) && *dst.add(len - 1) == b':')
-            && is_pathsep(i32::from(src[consumed]))
-        {
-            consumed += 1;
-        }
-        Some((consumed, len))
     }
+    if esc && value.iter().any(|&b| b == b' ' || b == b'\t') {
+        value = escape_spaces_tabs(&value);
+    }
+    let len = value.len();
+    // The pinned expansion reserves an extra byte beyond the terminating NUL.
+    if len + (src.len() - consumed) >= room {
+        return None;
+    }
+    dst[..len].copy_from_slice(&value);
+    dst[len] = 0;
+    // SAFETY: `dst[..=len]` is NUL-terminated within `dst`.
+    let trailing_sep = unsafe { after_pathsep(dst.as_ptr(), dst.as_ptr().add(len)) };
+    if trailing_sep
+        && !(cfg!(windows) && dst[len - 1] == b':')
+        && is_pathsep(i32::from(src[consumed]))
+    {
+        consumed += 1;
+    }
+    Some((consumed, len))
 }
 
 pub unsafe extern "C" fn reovim_expand_env_esc(
@@ -216,7 +224,8 @@ pub unsafe extern "C" fn reovim_expand_env_esc(
                 continue;
             }
             if (src[0] == b'$' || (src[0] == b'~' && at_start))
-                && let Some((consumed, copied)) = substitute(src, out, room, esc)
+                && let Some((consumed, copied)) =
+                    substitute(src, core::slice::from_raw_parts_mut(out, room), esc)
             {
                 pos += consumed;
                 written += copied;

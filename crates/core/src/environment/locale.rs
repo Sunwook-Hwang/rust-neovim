@@ -105,42 +105,51 @@ use crate::ffi::libc_ext::setlocale;
 
 use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
 
-unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_prof_time_msg(mesg, start.cast()) }
+fn time_msg(mesg: &CStr, start: *const c_void) {
+    // SAFETY: `mesg` is a valid NUL-terminated C string; `start` is null or a valid profiler timestamp.
+    unsafe {
+        crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
+            mesg.as_ptr().cast(),
+            start.cast(),
+        );
+    }
 }
 
-unsafe fn get_locale_val(category: i32) -> *mut u8 {
+fn get_locale_val(category: i32) -> *mut u8 {
+    // SAFETY: Querying `setlocale(category, NULL)` on the main thread has no memory preconditions.
     unsafe { setlocale(category, ptr::null()).cast_mut() }
 }
 
-unsafe fn is_valid_mess_lang(name: *const u8) -> bool {
-    unsafe {
-        !name.is_null() && (*name).is_ascii_alphabetic() && (*name.add(1)).is_ascii_alphabetic()
-    }
+fn is_valid_mess_lang_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1].is_ascii_alphabetic()
 }
 
 /// # Safety
 /// Returns a static/C-library locale string pointer or NULL per Neovim's `get_mess_lang`.
 pub unsafe extern "C" fn get_mess_lang() -> *mut u8 {
-    unsafe {
-        let name = get_locale_val(if LC_MESSAGES >= 0 {
-            LC_MESSAGES
-        } else {
-            LC_COLLATE
-        });
-        if is_valid_mess_lang(name) {
-            name
-        } else {
-            ptr::null_mut()
-        }
+    let name = get_locale_val(if LC_MESSAGES >= 0 {
+        LC_MESSAGES
+    } else {
+        LC_COLLATE
+    });
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: `setlocale` returns a valid NUL-terminated C string when non-null.
+    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    if is_valid_mess_lang_bytes(bytes) {
+        name
+    } else {
+        ptr::null_mut()
     }
 }
 
-unsafe fn get_mess_env() -> *mut u8 {
+fn get_mess_env() -> *mut u8 {
+    if LC_MESSAGES >= 0 {
+        return get_locale_val(LC_MESSAGES);
+    }
+    // SAFETY: Queries static environment variable names on the main thread.
     unsafe {
-        if LC_MESSAGES >= 0 {
-            return get_locale_val(LC_MESSAGES);
-        }
         for key in [c"LC_ALL", c"LC_MESSAGES"] {
             let value = access::reovim_os_getenv_noalloc(key.as_ptr().cast());
             if !value.is_null() {
@@ -175,11 +184,10 @@ pub unsafe extern "C" fn set_lang_var() {
     }
 }
 
-unsafe fn numeric_c() {
-    unsafe {
-        if LC_NUMERIC >= 0 {
-            setlocale(LC_NUMERIC, c"C".as_ptr().cast());
-        }
+fn numeric_c() {
+    if LC_NUMERIC >= 0 {
+        // SAFETY: Sets `LC_NUMERIC` to static `"C"` locale on the main thread.
+        unsafe { setlocale(LC_NUMERIC, c"C".as_ptr().cast()) };
     }
 }
 
@@ -209,7 +217,7 @@ pub unsafe extern "C" fn init_locale() {
             .cast::<*mut c_void>())
         .is_null()
         {
-            time_msg(c"locale set".as_ptr().cast(), ptr::null());
+            time_msg(c"locale set", ptr::null());
         }
     }
 }
@@ -221,33 +229,23 @@ const CATEGORIES: [(&CStr, &CStr); 4] = [
     (c"collate", c"collate "),
 ];
 
-unsafe fn prefix_eq_ignore_ascii(left: *const u8, right: *const u8, len: usize) -> bool {
-    unsafe {
-        for i in 0..len {
-            let a = *left.add(i);
-            let b = *right.add(i);
-            if !a.eq_ignore_ascii_case(&b) {
-                return false;
-            }
-            if a == 0 {
-                return true;
-            }
-        }
-        true
-    }
+fn prefix_eq_ignore_ascii(left: &[u8], right: &[u8]) -> bool {
+    left.len() <= right.len() && left.eq_ignore_ascii_case(&right[..left.len()])
 }
 
 /// # Safety
 /// `eap` points to a valid `exarg_T` whose first field is `char *arg`.
 pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
+    // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` with NUL-terminated `arg`.
     unsafe {
         let arg = *eap;
         let end = reovim_text_skiptowhite(arg);
         let len = end.offset_from(arg) as usize;
+        let arg_prefix = core::slice::from_raw_parts(arg, len);
         let selection = if len >= 3 {
             CATEGORIES
                 .iter()
-                .position(|(name, _)| prefix_eq_ignore_ascii(arg, name.as_ptr().cast(), len))
+                .position(|(name, _)| prefix_eq_ignore_ascii(arg_prefix, name.to_bytes()))
         } else {
             None
         };
@@ -470,5 +468,19 @@ mod tests {
         cache.clear();
         assert!(cache.entries.is_empty());
         assert!(cache.get_ptr(0).is_null());
+    }
+
+    #[test]
+    fn mess_lang_and_category_prefix_helpers_match_contract() {
+        assert!(is_valid_mess_lang_bytes(b"en_US.UTF-8"));
+        assert!(is_valid_mess_lang_bytes(b"ko"));
+        assert!(!is_valid_mess_lang_bytes(b"C"));
+        assert!(!is_valid_mess_lang_bytes(b"1a"));
+        assert!(!is_valid_mess_lang_bytes(b""));
+
+        assert!(prefix_eq_ignore_ascii(b"MES", b"messages"));
+        assert!(prefix_eq_ignore_ascii(b"messages", b"messages"));
+        assert!(!prefix_eq_ignore_ascii(b"messagesx", b"messages"));
+        assert!(!prefix_eq_ignore_ascii(b"cty", b"messages"));
     }
 }

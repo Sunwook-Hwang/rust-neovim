@@ -110,27 +110,25 @@ unsafe fn metadata(query: Query) -> UvResult<Stat> {
     }
 }
 
-unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
-    // SAFETY: Caller passes valid `Query` path (or null) and writable `out` `Stat` pointer.
-    unsafe {
-        let stat = metadata(query);
-        let found = stat.is_ok();
-        out.write(stat.unwrap_or_default());
-        found
-    }
+unsafe fn fileinfo(query: Query, out: &mut Stat) -> bool {
+    // SAFETY: Caller passes valid `Query` path (or null).
+    let stat = unsafe { metadata(query) };
+    let found = stat.is_ok();
+    *out = stat.unwrap_or_default();
+    found
 }
 
 pub unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
     // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
-    unsafe { fileinfo(Query::Path(path), out) }
+    unsafe { fileinfo(Query::Path(path), &mut *out) }
 }
 pub unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
     // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
-    unsafe { fileinfo(Query::Link(path), out) }
+    unsafe { fileinfo(Query::Link(path), &mut *out) }
 }
 pub unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
     // SAFETY: Caller passes writable `out` `Stat` pointer.
-    unsafe { fileinfo(Query::Fd(fd), out) }
+    unsafe { fileinfo(Query::Fd(fd), &mut *out) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(

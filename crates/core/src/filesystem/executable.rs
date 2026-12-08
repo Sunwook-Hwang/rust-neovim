@@ -213,7 +213,7 @@ unsafe fn reovim_is_executable(name: *const u8, absolute: *mut *mut u8) -> bool 
 }
 
 #[cfg(windows)]
-unsafe fn shell_contains(token: &[u8]) -> bool {
+fn shell_contains(token: &[u8]) -> bool {
     // SAFETY: Reads the global `'shell'` option pointer on the main thread.
     unsafe {
         CStr::from_ptr(

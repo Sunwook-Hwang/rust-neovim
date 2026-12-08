@@ -83,7 +83,7 @@ pub(crate) fn take_dir_for_delete() -> Option<Vec<u8>> {
 }
 
 #[cfg(unix)]
-unsafe fn open_dir() {
+fn open_dir() {
     let dir_ptr = TEMP_DIR.with(|cell| cell.borrow().dir_ptr());
     if dir_ptr.is_null() {
         return;
@@ -104,7 +104,7 @@ unsafe fn open_dir() {
 }
 
 #[cfg(not(unix))]
-unsafe fn open_dir() {}
+fn open_dir() {}
 
 unsafe fn set(name: *const u8) -> bool {
     let mut tmp = vec![0u8; MAXPATHL + 2];
@@ -121,7 +121,7 @@ unsafe fn set(name: *const u8) -> bool {
     true
 }
 
-unsafe fn make() {
+fn make() {
     // SAFETY: Creates the editor's private temp directory on the main thread using valid local buffers.
     unsafe {
         let mut username = [0u8; 40];

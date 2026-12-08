@@ -117,7 +117,7 @@ fn is_complete_runtime_dir(dir: &[u8]) -> bool {
     path.is_dir() && path.join("syntax/syntax.vim").exists() && path.join("lua").is_dir()
 }
 
-unsafe fn installed_path(runtime: bool) -> *mut u8 {
+fn installed_path(runtime: bool) -> *mut u8 {
     // SAFETY: Called on the main thread; `p_hf` and path helpers use valid NUL-terminated buffers.
     unsafe {
         let p_hf = *crate::startup::globals_retired::p_hf

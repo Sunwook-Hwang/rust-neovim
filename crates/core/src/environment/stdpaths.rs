@@ -204,7 +204,7 @@ pub(crate) unsafe extern "C" fn appname_is_valid() -> bool {
     }
 }
 
-unsafe fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
+fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
     // SAFETY: Caller passes a valid XDG index in `0..XDG_ENV_VARS.len()` on the main thread.
     unsafe {
         let env_cstr = XDG_ENV_VARS[index];
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     }
 }
 
-unsafe fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
+fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
     // SAFETY: Caller passes a valid XDG index on the main thread.
     unsafe {
         let dir = stdpaths_get_xdg_var_bytes(index)?;
@@ -306,26 +306,21 @@ pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
     }
 }
 
-unsafe fn user_subpath_bytes(index: usize, name: *const u8) -> Vec<u8> {
-    // SAFETY: Caller passes a valid XDG index and NUL-terminated `name`.
-    unsafe {
-        let base = get_xdg_home_bytes(index).unwrap_or_default();
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        concat_path_bytes(
-            base,
-            name_bytes,
-            crate::paths::native::separator_byte(),
-            crate::paths::native::is_separator,
-        )
-    }
+fn user_subpath_bytes(index: usize, name_bytes: &[u8]) -> Vec<u8> {
+    let base = get_xdg_home_bytes(index).unwrap_or_default();
+    concat_path_bytes(
+        base,
+        name_bytes,
+        crate::paths::native::separator_byte(),
+        crate::paths::native::is_separator,
+    )
 }
 
 pub unsafe extern "C" fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `name`.
-    unsafe {
-        let bytes = user_subpath_bytes(CONFIG, name);
-        xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast()
-    }
+    let bytes = user_subpath_bytes(CONFIG, unsafe { CStr::from_ptr(name.cast()).to_bytes() });
+    // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
+    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
@@ -335,12 +330,10 @@ pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     pathsep: u8,
 ) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `name`.
-    unsafe {
-        let path = user_subpath_bytes(STATE, name);
-        let final_bytes =
-            format_state_subpath(&path, trailing, escape_commas, pathsep).unwrap_or(path);
-        xmemdupz(final_bytes.as_ptr().cast(), final_bytes.len()).cast()
-    }
+    let path = user_subpath_bytes(STATE, unsafe { CStr::from_ptr(name.cast()).to_bytes() });
+    let final_bytes = format_state_subpath(&path, trailing, escape_commas, pathsep).unwrap_or(path);
+    // SAFETY: `final_bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
+    unsafe { xmemdupz(final_bytes.as_ptr().cast(), final_bytes.len()).cast() }
 }
 
 pub(crate) use reovim_get_appname as get_appname;
