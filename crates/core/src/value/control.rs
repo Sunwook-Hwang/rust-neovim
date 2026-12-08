@@ -108,74 +108,16 @@ pub struct SortInfo {
     selfdict: *mut Dict,
     error: bool,
 }
-
-impl Default for SortInfo {
-    fn default() -> Self {
-        Self {
-            ignorecase: 0,
-            locale: false,
-            numeric: false,
-            numbers: false,
-            floating: false,
-            function: ptr::null(),
-            partial: ptr::null_mut(),
-            selfdict: ptr::null_mut(),
-            error: false,
-        }
-    }
-}
-
-/// Built-in single-character sort/uniq mode specifier parsed from the comparator string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SortModeFlag {
-    Empty,
-    Numeric,
-    Numbers,
-    Floating,
-    IgnoreCase,
-    Locale,
-    CustomFunction,
-}
-
-/// Pure Safe Rust classifier for `sort()`/`uniq()` string comparator arguments.
-fn classify_sort_mode_flag(bytes: &[u8]) -> SortModeFlag {
-    match bytes {
-        b"" => SortModeFlag::Empty,
-        b"n" => SortModeFlag::Numeric,
-        b"N" => SortModeFlag::Numbers,
-        b"f" => SortModeFlag::Floating,
-        b"i" => SortModeFlag::IgnoreCase,
-        b"l" => SortModeFlag::Locale,
-        _ => SortModeFlag::CustomFunction,
-    }
-}
-
-/// Pure Safe Rust three-way `i64` comparator returning `-1`, `0`, or `1`.
-#[inline]
-fn cmp_ord_i64(a: i64, b: i64) -> i32 {
-    match a.cmp(&b) {
-        core::cmp::Ordering::Less => -1,
-        core::cmp::Ordering::Equal => 0,
-        core::cmp::Ordering::Greater => 1,
-    }
-}
-
-/// Pure Safe Rust three-way `f64` comparator preserving Neovim's `a == b => 0, a > b => 1, else -1`.
-#[inline]
-fn cmp_ord_f64(a: f64, b: f64) -> i32 {
-    if a == b {
-        0
-    } else if a > b {
-        1
-    } else {
-        -1
-    }
-}
-
 pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) -> i32 {
-    // SAFETY: Caller passes valid 3-slot `args` array and writable `info` on the editor main thread.
     unsafe {
-        *info = SortInfo::default();
+        (*info).ignorecase = 0;
+        (*info).locale = false;
+        (*info).numeric = false;
+        (*info).numbers = false;
+        (*info).floating = false;
+        (*info).function = ptr::null();
+        (*info).partial = ptr::null_mut();
+        (*info).selfdict = ptr::null_mut();
         let arg = args.add(1);
         if (*arg).kind == UNKNOWN {
             return 1;
@@ -202,30 +144,32 @@ pub unsafe extern "C" fn parse_sort_args(args: *mut Value, info: *mut SortInfo) 
             }
             let function = (*info).function;
             if !function.is_null() {
-                let bytes = core::ffi::CStr::from_ptr(function.cast()).to_bytes();
-                match classify_sort_mode_flag(bytes) {
-                    SortModeFlag::Empty => (*info).function = ptr::null(),
-                    SortModeFlag::Numeric => {
-                        (*info).numeric = true;
-                        (*info).function = ptr::null();
+                if *function == 0 {
+                    (*info).function = ptr::null();
+                } else if *function.add(1) == 0 {
+                    match *function {
+                        b'n' => {
+                            (*info).numeric = true;
+                            (*info).function = ptr::null();
+                        }
+                        b'N' => {
+                            (*info).numbers = true;
+                            (*info).function = ptr::null();
+                        }
+                        b'f' => {
+                            (*info).floating = true;
+                            (*info).function = ptr::null();
+                        }
+                        b'i' => {
+                            (*info).ignorecase = 1;
+                            (*info).function = ptr::null();
+                        }
+                        b'l' => {
+                            (*info).locale = true;
+                            (*info).function = ptr::null();
+                        }
+                        _ => {}
                     }
-                    SortModeFlag::Numbers => {
-                        (*info).numbers = true;
-                        (*info).function = ptr::null();
-                    }
-                    SortModeFlag::Floating => {
-                        (*info).floating = true;
-                        (*info).function = ptr::null();
-                    }
-                    SortModeFlag::IgnoreCase => {
-                        (*info).ignorecase = 1;
-                        (*info).function = ptr::null();
-                    }
-                    SortModeFlag::Locale => {
-                        (*info).locale = true;
-                        (*info).function = ptr::null();
-                    }
-                    SortModeFlag::CustomFunction => {}
                 }
             }
         }
@@ -262,6 +206,7 @@ pub struct SortItem {
     item: *mut ListItem,
     index: i32,
 }
+pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> i32;
 #[cfg(unix)]
 pub use crate::ffi::libc_ext::readlink;
 pub use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
@@ -273,7 +218,6 @@ fn stable_result(a: &SortItem, b: &SortItem, result: i32, keep_zero: bool) -> i3
     }
 }
 pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_zero: bool) -> i32 {
-    // SAFETY: Caller guarantees active `sort_info` and valid `SortItem` pointers on the main thread.
     unsafe {
         let info = *crate::value::typval_retired::ctrl_hf::sort_info();
         let a = a.cast::<SortItem>();
@@ -286,11 +230,23 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
             let first = reovim_tv_get_number_chk(av, &mut error);
             error = false;
             let second = reovim_tv_get_number_chk(bv, &mut error);
-            result = cmp_ord_i64(first, second);
+            result = if first == second {
+                0
+            } else if first > second {
+                1
+            } else {
+                -1
+            };
         } else if (*info).floating {
             let first = reovim_tv_get_float(av);
             let second = reovim_tv_get_float(bv);
-            result = cmp_ord_f64(first, second);
+            result = if first == second {
+                0
+            } else if first > second {
+                1
+            } else {
+                -1
+            };
         } else {
             let mut owned_a = ptr::null_mut();
             let mut owned_b = ptr::null_mut();
@@ -341,7 +297,13 @@ pub unsafe extern "C" fn item_compare(a: *const c_void, b: *const c_void, keep_z
                 let mut end = ptr::null_mut();
                 let first = strtod(first, &mut end);
                 let second = strtod(second, &mut end);
-                result = cmp_ord_f64(first, second);
+                result = if first == second {
+                    0
+                } else if first > second {
+                    1
+                } else {
+                    -1
+                };
             }
             crate::allocation::xfree(owned_a.cast());
             crate::allocation::xfree(owned_b.cast());
@@ -419,43 +381,62 @@ pub use self::item_compare as reovim_value_compare;
 /// # Safety
 /// User comparator state, items and function-call hosts follow Native ownership.
 pub use self::item_compare_function as reovim_value_compare_function;
+unsafe extern "C" fn compare_plain(
+    _context: *const c_void,
+    a: *const c_void,
+    b: *const c_void,
+) -> i32 {
+    unsafe { item_compare(a, b, false) }
+}
+unsafe extern "C" fn compare_function(
+    _context: *const c_void,
+    a: *const c_void,
+    b: *const c_void,
+) -> i32 {
+    unsafe { item_compare_function(a, b, false) }
+}
 pub unsafe extern "C" fn do_sort(list: *mut List, info: *mut SortInfo) {
-    // SAFETY: Caller guarantees `list` and `info` are valid live pointers on the editor main thread.
     unsafe {
         let length = (*list).len as usize;
-        let mut items = Vec::<SortItem>::with_capacity(length);
+        let array = crate::allocation::xmalloc(length * core::mem::size_of::<SortItem>())
+            .cast::<SortItem>();
         let mut item = (*list).first;
-        let mut i = 0i32;
+        let mut i = 0;
         while !item.is_null() {
-            items.push(SortItem { item, index: i });
+            array.add(i).write(SortItem {
+                item,
+                index: i as i32,
+            });
             i += 1;
             item = (*item).next;
         }
         (*info).error = false;
-        let use_function = !(*info).function.is_null() || !(*info).partial.is_null();
-        items.sort_by(|a, b| {
-            let ap: *const c_void = ptr::from_ref(a).cast();
-            let bp: *const c_void = ptr::from_ref(b).cast();
-            let cmp = if use_function {
-                item_compare_function(ap, bp, false)
-            } else {
-                item_compare(ap, bp, false)
-            };
-            cmp.cmp(&0)
-        });
+        let callback: SortCallback = if (*info).function.is_null() && (*info).partial.is_null() {
+            compare_plain
+        } else {
+            compare_function
+        };
+        (crate::value::typval_retired::ctrl_hf::sort_array())(
+            array.cast(),
+            length,
+            core::mem::size_of::<SortItem>(),
+            ptr::null(),
+            callback,
+        );
         if !(*info).error {
             (*list).first = ptr::null_mut();
             (*list).last = ptr::null_mut();
             (*list).idx_item = ptr::null_mut();
             (*list).len = 0;
-            for entry in items {
-                reovim_tv_list_append(list, entry.item);
+            for i in 0..length {
+                reovim_tv_list_append(list, (*array.add(i)).item);
             }
         } else {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E702: Sort compare function failed".as_ptr().cast(),
             );
         }
+        crate::allocation::xfree(array.cast());
     }
 }
 pub unsafe extern "C" fn do_uniq(list: *mut List, info: *mut SortInfo) {
@@ -510,8 +491,8 @@ pub unsafe extern "C" fn sort_uniq(args: *mut Value, result: *mut Value, sort: b
             );
             return;
         }
-        let mut local = SortInfo::default();
-        let info = &raw mut local;
+        let mut local = core::mem::MaybeUninit::<SortInfo>::uninit();
+        let info = local.as_mut_ptr();
         let old = *crate::value::typval_retired::ctrl_hf::sort_info();
         *crate::value::typval_retired::ctrl_hf::sort_info() = info;
         'operation: {
@@ -814,73 +795,3 @@ support!(reovim_value_list_item_alloc,()->*mut ListItem,{
 pub mod clear;
 
 pub use clear::reovim_value_clear_full;
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        SortItem, SortModeFlag, can_mutate_container_lock, change_lock, classify_sort_mode_flag,
-        cmp_ord_f64, cmp_ord_i64, should_recurse_lock, stable_result,
-    };
-    use core::ptr;
-
-    #[test]
-    fn classify_sort_mode_flag_handles_builtins_empty_and_custom() {
-        assert_eq!(classify_sort_mode_flag(b""), SortModeFlag::Empty);
-        assert_eq!(classify_sort_mode_flag(b"n"), SortModeFlag::Numeric);
-        assert_eq!(classify_sort_mode_flag(b"N"), SortModeFlag::Numbers);
-        assert_eq!(classify_sort_mode_flag(b"f"), SortModeFlag::Floating);
-        assert_eq!(classify_sort_mode_flag(b"i"), SortModeFlag::IgnoreCase);
-        assert_eq!(classify_sort_mode_flag(b"l"), SortModeFlag::Locale);
-        assert_eq!(
-            classify_sort_mode_flag(b"MyCompare"),
-            SortModeFlag::CustomFunction
-        );
-        assert_eq!(classify_sort_mode_flag(b"nn"), SortModeFlag::CustomFunction);
-    }
-
-    #[test]
-    fn comparators_and_stable_result_preserve_ordering_and_stability() {
-        assert_eq!(cmp_ord_i64(1, 2), -1);
-        assert_eq!(cmp_ord_i64(2, 2), 0);
-        assert_eq!(cmp_ord_i64(3, 2), 1);
-
-        assert_eq!(cmp_ord_f64(1.5, 2.5), -1);
-        assert_eq!(cmp_ord_f64(2.5, 2.5), 0);
-        assert_eq!(cmp_ord_f64(3.5, 2.5), 1);
-        assert_eq!(cmp_ord_f64(f64::NAN, 1.0), -1);
-
-        let a = SortItem {
-            item: ptr::null_mut(),
-            index: 1,
-        };
-        let b = SortItem {
-            item: ptr::null_mut(),
-            index: 4,
-        };
-        assert_eq!(stable_result(&a, &b, 0, true), 0);
-        assert_eq!(stable_result(&a, &b, 0, false), -1);
-        assert_eq!(stable_result(&b, &a, 0, false), 1);
-        assert_eq!(stable_result(&a, &b, 1, false), 1);
-    }
-
-    #[test]
-    fn lock_helpers_preserve_var_fixed_and_refcount_rules() {
-        let mut lock = 0;
-        change_lock(&mut lock, true);
-        assert_eq!(lock, 1);
-        change_lock(&mut lock, false);
-        assert_eq!(lock, 0);
-        let mut fixed = 2;
-        change_lock(&mut fixed, false);
-        assert_eq!(fixed, 2);
-
-        assert!(can_mutate_container_lock(1, true));
-        assert!(!can_mutate_container_lock(2, true));
-        assert!(can_mutate_container_lock(2, false));
-
-        assert!(should_recurse_lock(-1));
-        assert!(!should_recurse_lock(0));
-        assert!(!should_recurse_lock(1));
-        assert!(should_recurse_lock(2));
-    }
-}

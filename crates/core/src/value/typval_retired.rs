@@ -2,10 +2,12 @@
 //! globals, `reovim_value_host`, `reovim_value_control_host`, and static callbacks
 //! now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::control::SortInfo;
+use super::control::{SortCallback, SortInfo};
 use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
 use reovim_base::SyncCell;
+
+use crate::ffi::libc_ext::qsort;
 
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
@@ -59,6 +61,39 @@ static STR_ERRORS: [SyncPtr; 11] = [
     SyncPtr(c"E729: Using a Funcref as a String".as_ptr().cast()),
     SyncPtr(c"E976: Using a Blob as a String".as_ptr().cast()),
 ];
+
+#[repr(C)]
+struct ReovimSortCall {
+    context: *const c_void,
+    compare: SortCallback,
+}
+
+static reovim_sort_call: SyncCell<*mut ReovimSortCall> = SyncCell::new(ptr::null_mut());
+
+unsafe extern "C" fn reovim_sort_compare_bridge(a: *const c_void, b: *const c_void) -> i32 {
+    // SAFETY: `reovim_sort_call` is set to a live stack frame by `reovim_sort_array` for the duration of `qsort`.
+    unsafe {
+        let call = &**reovim_sort_call.get();
+        (call.compare)(call.context, a, b)
+    }
+}
+
+unsafe extern "C" fn reovim_sort_array(
+    array: *mut c_void,
+    count: usize,
+    width: usize,
+    context: *const c_void,
+    compare: SortCallback,
+) {
+    // SAFETY: Caller guarantees `array` holds `count` elements of `width` bytes; `reovim_sort_call` is restored on exit.
+    unsafe {
+        let mut call = ReovimSortCall { context, compare };
+        let saved = *reovim_sort_call.get();
+        *reovim_sort_call.get() = &raw mut call;
+        qsort(array, count, width, reovim_sort_compare_bridge);
+        *reovim_sort_call.get() = saved;
+    }
+}
 
 pub unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
     // SAFETY: Caller guarantees `s` is a valid NUL-terminated function name string.
@@ -343,6 +378,11 @@ pub(crate) mod ctrl_hf {
     #[inline(always)]
     pub(crate) fn compare_fail() -> i32 {
         999
+    }
+    #[inline(always)]
+    pub(crate) fn sort_array()
+    -> unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback) {
+        reovim_sort_array
     }
     #[inline(always)]
     pub(crate) fn list_error() -> *const u8 {
