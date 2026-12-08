@@ -4,12 +4,40 @@ use self::region_builtins_funcs_retired::*;
 use super::*;
 use crate::value::abi_types::{BlockDefinition, OperatorArguments};
 use crate::value::mbyte::{self};
-use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
+use reovim_features::safe_facade::DictRef as FacadeDictRef;
+use reovim_state::typed_refs::{LiveBuffer, win};
 type Pos = mbyte::Position;
 const BUFFER: *mut *mut u8 = curbuf.get().cast();
-const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const VIRTUAL_MODE: *mut i32 = virtual_op.get().cast();
 const SELECTION: *const *const u8 = p_sel.get().cast_const().cast();
+
+/// Pure Safe Rust parser for `getregion()`/`getregionpos()` `{type}` option (`"v"`, `"V"`, or `"\x16[width]"`).
+#[inline]
+pub(crate) fn parse_region_kind(bytes: &[u8]) -> Option<(i32, i32)> {
+    match bytes {
+        b"v" => Some((0, 0)),
+        b"V" => Some((1, 0)),
+        [22] => Some((2, 0)),
+        [22, tail @ ..] => {
+            let trimmed = tail
+                .iter()
+                .position(|b| !b.is_ascii_whitespace())
+                .map_or(&[][..], |i| &tail[i..]);
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut width: i32 = 0;
+            for &b in trimmed {
+                if !b.is_ascii_digit() {
+                    return None;
+                }
+                width = width.checked_mul(10)?.checked_add(i32::from(b - b'0'))?;
+            }
+            (width > 0).then_some((2, width))
+        }
+        _ => None,
+    }
+}
 const fn zero() -> Pos {
     Pos {
         line: 0,
@@ -33,14 +61,15 @@ pub(crate) fn reovim_region_positions(
     kind: &mut i32,
     operator: &mut OperatorArguments,
 ) -> i32 {
-    // SAFETY: `args`, `result`, and out-params are valid references on the editor main thread.
+    safe_tv::ListOut::alloc_ret(result, -3);
+    if args.len() < 2 {
+        return 0;
+    }
+    // SAFETY: `args`, `first`, `last`, and editor globals are valid on the main thread.
     unsafe {
-        crate::value::reovim_tv_list_alloc_ret(result, -3);
-        if args.len() < 2
-            || super::super::reovim_tv_check_for_list_arg(args.as_mut_ptr(), 0) == 0
+        if super::super::reovim_tv_check_for_list_arg(args.as_mut_ptr(), 0) == 0
             || super::super::reovim_tv_check_for_list_arg(args.as_mut_ptr(), 1) == 0
-            || (args.len() >= 3
-                && super::super::reovim_tv_check_for_dict_arg(args.as_mut_ptr(), 2) == 0)
+            || (args.len() >= 3 && !safe_tv::check_dict_arg(args, 2))
         {
             return 0;
         }
@@ -64,66 +93,39 @@ pub(crate) fn reovim_region_positions(
         {
             return 0;
         }
-        let exclusive;
-        let mut selection_type = c"v".as_ptr().cast::<u8>();
-        if let Some(arg2) = args.get(2)
-            && arg2.kind == DICT
+        let default_excl = **SELECTION == b'e';
+        let mut type_buf = [0u8; 65];
+        let (exclusive, sel_type_cstr) = if let Some(arg2) = args.get(2)
+            && let Some(dict) = safe_tv::dict_ref(arg2)
         {
-            let dict = arg2.data.dict;
-            exclusive = crate::value::reovim_tv_dict_get_bool(
-                dict,
-                c"exclusive".as_ptr().cast(),
-                i32::from(**SELECTION == b'e'),
-            ) != 0;
-            let text =
-                funcs_retired::native::tv_dict_get_string(dict, c"type".as_ptr().cast(), false);
-            if !text.is_null() {
-                selection_type = text;
-            }
+            let dict_ref = FacadeDictRef::from_ref(dict);
+            let excl = dict_ref.get_bool(c"exclusive", i32::from(default_excl));
+            let sel = dict_ref.find("type").map_or(c"v", |tv| {
+                safe_tv::get_string_buf(tv.as_raw(), &mut type_buf).unwrap_or(c"")
+            });
+            (excl, sel)
         } else {
-            exclusive = **SELECTION == b'e';
-        }
-        let mut width = 0;
-        if *selection_type == b'v' && *selection_type.add(1) == 0 {
-            *kind = 0;
-        } else if *selection_type == b'V' && *selection_type.add(1) == 0 {
-            *kind = 1;
-        } else if *selection_type == 22 {
-            let mut tail = selection_type.add(1).cast_mut();
-            if *tail != 0 {
-                width = super::super::text::reovim_getdigits_int(&mut tail, false, 0);
-                if width <= 0 || *tail != 0 {
-                    region_builtins_funcs_retired::reovim_region_diagnostic(
-                        3,
-                        0,
-                        Some(core::ffi::CStr::from_ptr(selection_type.cast())),
-                    );
-                    return 0;
-                }
-            }
-            *kind = 2;
-        } else {
-            region_builtins_funcs_retired::reovim_region_diagnostic(
-                3,
-                0,
-                Some(core::ffi::CStr::from_ptr(selection_type.cast())),
-            );
+            (default_excl, c"v")
+        };
+        let Some((parsed_kind, width)) = parse_region_kind(sel_type_cstr.to_bytes()) else {
+            region_builtins_funcs_retired::reovim_region_diagnostic(3, 0, Some(sel_type_cstr));
             return 0;
-        }
+        };
+        *kind = parsed_kind;
         let buffer = if number1 != 0 {
             funcs_retired::native::buflist_findnr(number1).cast()
         } else {
             *BUFFER
         };
-        let Some(buf_ref) = BufferRef::from_raw(buffer.cast()) else {
+        let Some(buf_ref) = LiveBuffer::from_raw(buffer.cast()) else {
             region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, None);
             return 0;
         };
-        if buf_ref.read(buf::MEMFILE).is_null() {
+        if !buf_ref.is_loaded() {
             region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, None);
             return 0;
         }
-        let line_count = buf_ref.read(buf::LINES);
+        let line_count = buf_ref.line_count();
         for position in [&mut *first, &mut *last] {
             if position.line < 1 || position.line > line_count {
                 region_builtins_funcs_retired::reovim_region_diagnostic(1, position.line, None);
@@ -142,8 +144,12 @@ pub(crate) fn reovim_region_positions(
             }
         }
         *BUFFER = buffer;
-        WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::BUFFER, (*BUFFER).cast());
-        *VIRTUAL_MODE = i32::from(funcs_retired::native::virtual_active((*WINDOW).cast()));
+        if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+            cw.write(win::BUFFER, buffer.cast());
+        }
+        let curwin_ptr =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+        *VIRTUAL_MODE = i32::from(funcs_retired::native::virtual_active(curwin_ptr.cast()));
         first.col = first.col.wrapping_sub(1);
         last.col = last.col.wrapping_sub(1);
         if !less(*first, *last) {
@@ -161,14 +167,14 @@ pub(crate) fn reovim_region_positions(
             let (mut start1, mut end1, mut start2, mut end2) = (0, 0, 0, 0);
             let saved = funcs_retired::native::reset_lbr();
             funcs_retired::native::getvvcol(
-                *WINDOW.cast(),
+                curwin_ptr.cast(),
                 ptr::from_mut(first).cast(),
                 &mut start1,
                 ptr::null_mut(),
                 &mut end1,
             );
             funcs_retired::native::getvvcol(
-                *WINDOW.cast(),
+                curwin_ptr.cast(),
                 ptr::from_mut(last).cast(),
                 &mut start2,
                 ptr::null_mut(),
@@ -200,7 +206,7 @@ pub(crate) fn reovim_region_positions(
     }
 }
 pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
+    // SAFETY: `args`, `result`, and buffer globals are valid on the editor main thread.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = *VIRTUAL_MODE;
@@ -221,6 +227,9 @@ pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
         {
             return;
         }
+        let out_list = TypvalRef::from_ref(result)
+            .as_list_ptr()
+            .unwrap_or(ptr::null_mut());
         let mut line = first.line;
         while line <= last.line {
             let data = if kind != 2 && (kind == 1 || (first.line < line && line < last.line)) {
@@ -248,11 +257,13 @@ pub(crate) fn reovim_region_strings(args: &mut [Value], result: &mut Value) {
                 crate::value::builtin::reovim_builtin_block_string(&block).data
             };
             debug_assert!(!data.is_null());
-            crate::value::reovim_tv_list_append_allocated_string(result.data.list, data);
+            crate::value::reovim_tv_list_append_allocated_string(out_list, data);
             line = line.wrapping_add(1);
         }
         *BUFFER = saved;
-        WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::BUFFER, (*BUFFER).cast());
+        if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+            cw.write(win::BUFFER, saved.cast());
+        }
         *VIRTUAL_MODE = virtual_saved;
     }
 }
@@ -293,7 +304,11 @@ const fn empty_block_def() -> BlockDefinition {
 }
 
 pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
+    let allow_eol = args
+        .get(2)
+        .and_then(safe_tv::dict_ref)
+        .is_some_and(|d| FacadeDictRef::from_ref(d).get_bool(c"eol", 0));
+    // SAFETY: `args`, `result`, and buffer globals are valid on the editor main thread.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = *VIRTUAL_MODE;
@@ -314,11 +329,6 @@ pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
         {
             return;
         }
-        let allow_eol = args.get(2).is_some_and(|arg2| {
-            arg2.kind == DICT
-                && crate::value::reovim_tv_dict_get_bool(arg2.data.dict, c"eol".as_ptr().cast(), 0)
-                    != 0
-        });
         let mut line_number = first.line;
         while line_number <= last.line {
             let mut left = zero();
@@ -332,11 +342,10 @@ pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
                 right.extra = 0;
             } else {
                 let mut storage = empty_block_def();
-                let block: *mut BlockDefinition = &mut storage;
                 if kind == 2 {
                     funcs_retired::native::block_prep(
                         (&raw mut operator).cast(),
-                        block.cast(),
+                        (&raw mut storage).cast(),
                         line_number,
                         false,
                     );
@@ -344,51 +353,51 @@ pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
                     funcs_retired::native::charwise_block_prep(
                         first,
                         last,
-                        block.cast(),
+                        (&raw mut storage).cast(),
                         line_number,
                         inclusive,
                     );
                 }
-                if (*block).remaining_fields[5] != 0 {
+                if storage.remaining_fields[5] != 0 {
                     if kind == 2 {
-                        left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)
+                        left.col = (mbyte::reovim_mb_prevptr(line, storage.text).offset_from(line)
                             as i32)
                             .wrapping_add(1);
-                        left.extra = (*block).remaining_fields[9].wrapping_sub(
-                            (*block).remaining_fields[1].wrapping_sub(operator.start_column),
+                        left.extra = storage.remaining_fields[9].wrapping_sub(
+                            storage.remaining_fields[1].wrapping_sub(operator.start_column),
                         );
                     } else {
                         left.col = first.col.wrapping_add(1);
                         left.extra = first.extra;
                     }
-                } else if kind == 2 && operator.start_column > (*block).remaining_fields[1] {
+                } else if kind == 2 && operator.start_column > storage.remaining_fields[1] {
                     left.col = i32::MAX;
                     left.extra = operator
                         .start_column
-                        .wrapping_sub((*block).remaining_fields[1]);
-                    (*block).remaining_fields[5] = 1;
-                } else if (*block).start_spaces > 0 {
-                    left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)
+                        .wrapping_sub(storage.remaining_fields[1]);
+                    storage.remaining_fields[5] = 1;
+                } else if storage.start_spaces > 0 {
+                    left.col = (mbyte::reovim_mb_prevptr(line, storage.text).offset_from(line)
                         as i32)
                         .wrapping_add(1);
-                    left.extra = (*block).remaining_fields[9].wrapping_sub((*block).start_spaces);
+                    left.extra = storage.remaining_fields[9].wrapping_sub(storage.start_spaces);
                 } else {
-                    left.col = (*block).remaining_fields[0].wrapping_add(1);
+                    left.col = storage.remaining_fields[0].wrapping_add(1);
                     left.extra = 0;
                 }
-                if (*block).remaining_fields[5] != 0 {
+                if storage.remaining_fields[5] != 0 {
                     right.col = left.col;
                     right.extra = left
                         .extra
-                        .wrapping_add((*block).start_spaces)
-                        .wrapping_add((*block).end_spaces);
-                } else if (*block).end_spaces > 0 {
-                    right.col = (*block).remaining_fields[0]
-                        .wrapping_add((*block).text_length)
+                        .wrapping_add(storage.start_spaces)
+                        .wrapping_add(storage.end_spaces);
+                } else if storage.end_spaces > 0 {
+                    right.col = storage.remaining_fields[0]
+                        .wrapping_add(storage.text_length)
                         .wrapping_add(1);
-                    right.extra = (*block).end_spaces;
+                    right.extra = storage.end_spaces;
                 } else {
-                    right.col = (*block).remaining_fields[0].wrapping_add((*block).text_length);
+                    right.col = storage.remaining_fields[0].wrapping_add(storage.text_length);
                     right.extra = 0;
                 }
             }
@@ -410,10 +419,28 @@ pub(crate) fn reovim_region_ranges(args: &mut [Value], result: &mut Value) {
             line_number = line_number.wrapping_add(1);
         }
         *BUFFER = saved;
-        WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::BUFFER, (*BUFFER).cast());
+        if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+            cw.write(win::BUFFER, saved.cast());
+        }
         *VIRTUAL_MODE = virtual_saved;
     }
 }
 
 #[path = "region_builtins_funcs_retired.rs"]
 pub(crate) mod region_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::parse_region_kind;
+
+    #[test]
+    fn parse_region_kind_parses_char_line_and_block_widths() {
+        assert_eq!(parse_region_kind(b"v"), Some((0, 0)));
+        assert_eq!(parse_region_kind(b"V"), Some((1, 0)));
+        assert_eq!(parse_region_kind(b"\x16"), Some((2, 0)));
+        assert_eq!(parse_region_kind(b"\x1612"), Some((2, 12)));
+        assert_eq!(parse_region_kind(b"\x160"), None);
+        assert_eq!(parse_region_kind(b"\x16abc"), None);
+        assert_eq!(parse_region_kind(b"x"), None);
+    }
+}

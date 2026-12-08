@@ -3,11 +3,12 @@
 use self::job_start_funcs_retired::*;
 use super::*;
 use crate::decoration::ApiError;
-const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
-const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
-const OFFSETS: [usize; 13] = [
-    208, 12480, 0, 10672, 16, 144, 11160, 504, 500, 56, 32, 1848, 0,
-];
+use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalKind};
+use reovim_state::typed_refs::buf;
+const CHANNEL_ID_OFFSET: usize = 0;
+const CHANNEL_PROC_OFFSET: usize = 32;
+const CHANNEL_PID_OFFSET: usize = 56;
+const CHANNEL_TERM_OFFSET: usize = 1848;
 const MICROSOFT: bool = cfg!(windows);
 const EVENTS: [i32; 2] = [5, 4];
 const NAME_BUFFER: *mut u8 = NameBuff.get().cast();
@@ -65,33 +66,28 @@ pub(crate) fn format_terminal_bufname(
     pos
 }
 fn option(dict: Option<&Dict>, key: &core::ffi::CStr) -> i64 {
-    let Some(dict) = dict else {
-        return 0;
-    };
-    // SAFETY: `dict` is a live `Dict` and `key` is a valid NUL-terminated C string.
-    unsafe { crate::value::reovim_tv_dict_get_number_def(dict, key.as_ptr().cast(), 0) }
+    dict.map_or(0, |d| FacadeDictRef::from_ref(d).get_number_def(key, 0))
 }
 unsafe fn live_terminal(channel: *mut u8) -> bool {
     // SAFETY: `channel` is a live `Channel*` on the editor main thread.
     unsafe {
-        let term = *channel.add(OFFSETS[11]).cast::<*mut u8>();
+        let term = *channel.add(CHANNEL_TERM_OFFSET).cast::<*mut u8>();
         !term.is_null() && funcs_retired::native::terminal_buf(term.cast()) != 0
     }
 }
 
 pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
+    ValueMut::from_value(result).set_number(0);
+    if safe_tv::is_secure() {
+        return;
+    }
     // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        result.kind = NUMBER;
-        result.data.number = 0;
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
         let mut command = ptr::null();
         let mut executable = true;
         let argv = system::reovim_system_argv(&args[0], Some(&mut command), Some(&mut executable));
         if argv.is_null() {
-            result.data.number = if executable { 0 } else { -1 };
+            ValueMut::from_value(result).set_number(if executable { 0 } else { -1 });
             return;
         }
         if args.get(1).is_some_and(|v| v.kind != DICT) {
@@ -118,16 +114,16 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         let mut cwd: *const u8 = ptr::null();
         let mut environment = ptr::null_mut();
         if let Some(arg1) = args.get(1)
-            && arg1.kind == DICT
+            && let Some(dict_ptr) = TypvalRef::from_ref(arg1).as_dict_ptr()
         {
-            options = arg1.data.dict;
-            let opts_ref = options.as_ref();
-            detach = option(opts_ref, c"detach") != 0;
-            rpc = option(opts_ref, c"rpc") != 0;
-            term = option(opts_ref, c"term") != 0;
-            pty = term || option(opts_ref, c"pty") != 0;
-            clear = option(opts_ref, c"clear_env") != 0;
-            overlapped = option(opts_ref, c"overlapped") != 0;
+            options = dict_ptr;
+            let opts_ref = FacadeDictRef::from_ref(&*dict_ptr);
+            detach = opts_ref.get_number_def(c"detach", 0) != 0;
+            rpc = opts_ref.get_number_def(c"rpc", 0) != 0;
+            term = opts_ref.get_number_def(c"term", 0) != 0;
+            pty = term || opts_ref.get_number_def(c"pty", 0) != 0;
+            clear = opts_ref.get_number_def(c"clear_env", 0) != 0;
+            overlapped = opts_ref.get_number_def(c"overlapped", 0) != 0;
             let input =
                 funcs_retired::native::tv_dict_get_string(options, c"stdin".as_ptr().cast(), false);
             if !input.is_null() {
@@ -139,8 +135,10 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                     job_start_funcs_retired::reovim_job_diagnostic(1, Some(input_cstr), 0);
                 }
             }
-            let terminal = crate::value::reovim_tv_dict_find(options, c"term".as_ptr().cast(), 4);
-            let invalid = if !terminal.is_null() && (*terminal).value.kind != BOOL {
+            let invalid = if opts_ref
+                .find("term")
+                .is_some_and(|v| v.kind() != TypvalKind::Bool)
+            {
                 Some(c"'term' must be Boolean")
             } else if pty && rpc {
                 Some(c"job cannot have both 'pty' and 'rpc' options set")
@@ -168,8 +166,11 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                     return;
                 }
             }
-            environment = crate::value::reovim_tv_dict_find(options, c"env".as_ptr().cast(), 3);
-            if !environment.is_null() && (*environment).value.kind != DICT {
+            environment = opts_ref.find_item_ptr("env").unwrap_or(ptr::null_mut());
+            if opts_ref
+                .find("env")
+                .is_some_and(|v| v.kind() != TypvalKind::Dict)
+            {
                 job_start_funcs_retired::reovim_job_diagnostic(0, Some(c"env"), 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
@@ -193,23 +194,23 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            if *(*BUFFER).add(OFFSETS[0]).cast::<i32>() != 0 {
+            let Some(cur_buf) = crate::value::window::host::curbuf_live() else {
+                funcs_retired::native::shell_free_argv(argv);
+                return;
+            };
+            if cur_buf.changed() != 0 {
                 job_start_funcs_retired::reovim_job_diagnostic(2, None, 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            let current_terminal = *(*BUFFER).add(OFFSETS[1]).cast::<*mut u8>();
+            let current_terminal = cur_buf.read(buf::TERMINAL);
             if !current_terminal.is_null() {
                 if funcs_retired::native::terminal_running(current_terminal.cast()) {
-                    job_start_funcs_retired::reovim_job_diagnostic(
-                        3,
-                        None,
-                        *(*BUFFER).add(OFFSETS[2]).cast::<i32>(),
-                    );
+                    job_start_funcs_retired::reovim_job_diagnostic(3, None, cur_buf.number());
                     funcs_retired::native::shell_free_argv(argv);
                     return;
                 }
-                funcs_retired::native::buf_close_terminal((*BUFFER).cast());
+                funcs_retired::native::buf_close_terminal(cur_buf.as_ptr().cast());
             }
             debug_assert!(!rpc);
             term_name = c"xterm-256color".as_ptr().cast();
@@ -219,13 +220,16 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             overlapped = false;
             detach = false;
             stdin = 0;
-            if width == 0 {
-                width = (*(*WINDOW).add(OFFSETS[7]).cast::<i32>())
-                    .wrapping_sub(funcs_retired::native::win_col_off((*WINDOW).cast()))
-                    .max(0) as u16;
-            }
-            if height == 0 {
-                height = *(*WINDOW).add(OFFSETS[8]).cast::<i32>() as u16;
+            if let Some(cur_win) = crate::value::window::host::curwin_live() {
+                if width == 0 {
+                    width = cur_win
+                        .view_width()
+                        .wrapping_sub(funcs_retired::native::win_col_off(cur_win.as_ptr().cast()))
+                        .max(0) as u16;
+                }
+                if height == 0 {
+                    height = cur_win.view_height() as u16;
+                }
             }
         }
         if pty {
@@ -268,19 +272,19 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         if result.data.number <= 0 {
             return;
         }
-        let pid = *channel.add(OFFSETS[9]).cast::<i32>();
-        let buffer = *BUFFER;
-        *buffer.add(OFFSETS[3]).cast::<i32>() = 0;
-        if (*buffer.add(OFFSETS[4]).cast::<*mut u8>()).is_null()
-            && funcs_retired::native::ml_open(buffer.cast()) == 0
-        {
-            funcs_retired::native::proc_stop(channel.add(OFFSETS[10]).cast());
+        let pid = *channel.add(CHANNEL_PID_OFFSET).cast::<i32>();
+        let Some(mut buf_mut) = crate::value::window::host::curbuf_live_mut() else {
+            return;
+        };
+        buf_mut.write(buf::SWAPFILE, 0);
+        if !buf_mut.as_ref().is_loaded() && funcs_retired::native::ml_open(buf_mut.as_ptr()) == 0 {
+            funcs_retired::native::proc_stop(channel.add(CHANNEL_PROC_OFFSET).cast());
             funcs_retired::native::reovim_channel_decref_native(channel);
             return;
         }
         funcs_retired::native::reovim_channel_incref_native(channel);
-        funcs_retired::native::reovim_channel_terminal_alloc_native(buffer.cast(), channel);
-        job_start_funcs_retired::reovim_job_autocmd(EVENTS[0], buffer);
+        funcs_retired::native::reovim_channel_terminal_alloc_native(buf_mut.as_ptr(), channel);
+        job_start_funcs_retired::reovim_job_autocmd(EVENTS[0], buf_mut.as_ptr().cast());
         'terminal: {
             if !live_terminal(channel.cast()) {
                 break 'terminal;
@@ -294,8 +298,8 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             let cmd_slice = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
             let name_slice = core::slice::from_raw_parts_mut(NAME_BUFFER, HOST_NAME_SIZE);
             format_terminal_bufname(name_slice, cwd_slice, pid, cmd_slice);
-            funcs_retired::native::setfname(buffer.cast(), NAME_BUFFER, ptr::null_mut(), true);
-            job_start_funcs_retired::reovim_job_autocmd(EVENTS[1], buffer);
+            funcs_retired::native::setfname(buf_mut.as_ptr(), NAME_BUFFER, ptr::null_mut(), true);
+            job_start_funcs_retired::reovim_job_autocmd(EVENTS[1], buf_mut.as_ptr().cast());
             if !live_terminal(channel.cast()) {
                 break 'terminal;
             }
@@ -303,28 +307,32 @@ pub(crate) fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            *buffer.add(OFFSETS[5]).cast::<i32>() =
-                (*buffer.add(OFFSETS[5]).cast::<i32>()).wrapping_add(1);
+            let prev_locked = buf_mut.read(buf::LOCKED);
+            buf_mut.write(buf::LOCKED, prev_locked.wrapping_add(1));
+            let vars_dict = buf_mut.read(buf::VARS).cast::<Dict>();
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                *buffer.add(OFFSETS[6]).cast::<*mut Dict>(),
+                vars_dict,
                 c"terminal_job_id".as_ptr().cast(),
-                *channel.add(OFFSETS[12]).cast::<u64>() as i64,
+                *channel.add(CHANNEL_ID_OFFSET).cast::<u64>() as i64,
                 &mut error,
             );
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                *buffer.add(OFFSETS[6]).cast::<*mut Dict>(),
+                vars_dict,
                 c"terminal_job_pid".as_ptr().cast(),
                 i64::from(pid),
                 &mut error,
             );
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
-            *buffer.add(OFFSETS[5]).cast::<i32>() =
-                (*buffer.add(OFFSETS[5]).cast::<i32>()).wrapping_sub(1);
+            let cur_locked = buf_mut.read(buf::LOCKED);
+            buf_mut.write(buf::LOCKED, cur_locked.wrapping_sub(1));
             if !live_terminal(channel.cast()) {
                 break 'terminal;
             }
-            funcs_retired::native::terminal_open(channel.add(OFFSETS[11]).cast(), buffer.cast());
+            funcs_retired::native::terminal_open(
+                channel.add(CHANNEL_TERM_OFFSET).cast(),
+                buf_mut.as_ptr(),
+            );
         }
         funcs_retired::native::reovim_channel_create_event_native(channel, ptr::null());
         funcs_retired::native::reovim_channel_decref_native(channel);

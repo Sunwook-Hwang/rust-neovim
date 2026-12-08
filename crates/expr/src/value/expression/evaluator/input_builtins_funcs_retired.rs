@@ -7,8 +7,8 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 thread_local! {
     /// `ga_userinput`: the `inputsave()` stack of `tasave_T` items.
-    static GA_USERINPUT: core::cell::UnsafeCell<GArray> = const {
-        core::cell::UnsafeCell::new(GArray {
+    static GA_USERINPUT: core::cell::Cell<GArray> = const {
+        core::cell::Cell::new(GArray {
             len: 0,
             maxlen: 0,
             itemsize: TASAVE_SIZE,
@@ -22,7 +22,7 @@ thread_local! {
 
 #[inline]
 pub fn ga_userinput_ptr() -> *mut GArray {
-    GA_USERINPUT.with(core::cell::UnsafeCell::get)
+    GA_USERINPUT.with(core::cell::Cell::as_ptr)
 }
 
 #[inline]

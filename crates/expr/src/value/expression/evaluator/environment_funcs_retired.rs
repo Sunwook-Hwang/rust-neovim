@@ -16,8 +16,7 @@ pub use crate::environment::stdpaths::{
 };
 /// `time(NULL)`.
 pub(super) fn environment_time() -> i64 {
-    // SAFETY: `time(NULL)` is a thread-safe libc call taking a null pointer.
-    unsafe { time(ptr::null_mut()) }
+    reovim_base::upcalls::os_time_secs() as i64
 }
 
 funcs_retired::builtin_wrappers!(@ret;

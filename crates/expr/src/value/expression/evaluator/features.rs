@@ -5,7 +5,6 @@ use super::*;
 const PROVIDER: *const provider::ProviderHost = &raw const reovim_provider_host;
 const UNIX: bool = cfg!(unix);
 const STARTING: *const i32 = starting.get().cast_const().cast();
-const WINDOW: *const *mut c_void = curwin.get().cast_const().cast();
 const SHELL_ERROR: i32 = 6;
 
 pub(crate) fn has_wsl() -> bool {
@@ -141,57 +140,57 @@ pub fn provider_feature_alias(name: &[u8], is_unix: bool) -> Option<&'static cor
 }
 
 pub(crate) fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
-        let name = if p.is_null() {
-            crate::value::host::empty()
-        } else {
-            p
-        };
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let found = match classify_feature_query_bytes(name_bytes) {
-            FeatureQuery::Patch(Some(PatchQuery::Versioned { patch, version })) => {
-                funcs_retired::native::has_vim_patch(patch, version)
-            }
-            FeatureQuery::Patch(Some(PatchQuery::Legacy(patch))) => {
-                funcs_retired::native::has_vim_patch(patch, 0)
-            }
-            FeatureQuery::Patch(None) => false,
-            FeatureQuery::NvimVersion => {
-                funcs_retired::native::has_nvim_version(name.add(5).cast())
-            }
-            FeatureQuery::VimStarting => *STARTING != 0,
-            FeatureQuery::TtyIn => reovim_base::editor_globals::stdin_isatty(),
-            FeatureQuery::TtyOut => reovim_base::editor_globals::stdout_isatty(),
-            FeatureQuery::MultiByteEncoding => true,
-            FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
-            FeatureQuery::SyntaxItems => funcs_retired::native::syntax_present(*WINDOW),
-            FeatureQuery::Wsl => has_wsl(),
-            FeatureQuery::LookupTableOrProvider => {
-                if has_static_feature_bytes(name_bytes) {
-                    true
-                } else {
-                    let shell = ptr::addr_of_mut!(
-                        (*crate::value::expression::evaluator::eval_host::variable_slot(
-                            SHELL_ERROR
-                        ))
-                        .value
-                    );
-                    // Native get_vim_var_nr reads the union during Lua bootstrap, before
-                    // all builtin variable type tags have been initialized.
-                    let saved = (*shell).data.number as i32;
-                    let feature = provider_feature_alias(name_bytes, UNIX)
-                        .map_or(name, |alias| alias.as_ptr().cast());
-                    let provider_found = provider::reovim_provider_has(PROVIDER, feature, true);
-                    (*shell).data.number = i64::from(saved);
-                    provider_found
+    let mut buf = [0u8; 65];
+    let name = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    let name_bytes = name.to_bytes();
+    let found = match classify_feature_query_bytes(name_bytes) {
+        FeatureQuery::Patch(None) => false,
+        FeatureQuery::TtyIn => reovim_base::editor_globals::stdin_isatty(),
+        FeatureQuery::TtyOut => reovim_base::editor_globals::stdout_isatty(),
+        FeatureQuery::MultiByteEncoding => true,
+        FeatureQuery::Wsl => has_wsl(),
+        FeatureQuery::LookupTableOrProvider if has_static_feature_bytes(name_bytes) => true,
+        query => {
+            let alias = provider_feature_alias(name_bytes, UNIX);
+            let curwin_ptr =
+                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+            let name_ptr: *const u8 = name.as_ptr().cast();
+            // SAFETY: `name` and `alias` are valid NUL-terminated CStrs and `curwin_ptr` is null or a live `win_T*`.
+            unsafe {
+                match query {
+                    FeatureQuery::Patch(Some(PatchQuery::Versioned { patch, version })) => {
+                        funcs_retired::native::has_vim_patch(patch, version)
+                    }
+                    FeatureQuery::Patch(Some(PatchQuery::Legacy(patch))) => {
+                        funcs_retired::native::has_vim_patch(patch, 0)
+                    }
+                    FeatureQuery::NvimVersion => {
+                        funcs_retired::native::has_nvim_version(name_ptr.add(5).cast())
+                    }
+                    FeatureQuery::VimStarting => *STARTING != 0,
+                    FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
+                    FeatureQuery::SyntaxItems => funcs_retired::native::syntax_present(curwin_ptr),
+                    FeatureQuery::LookupTableOrProvider => {
+                        let shell = ptr::addr_of_mut!(
+                            (*crate::value::expression::evaluator::eval_host::variable_slot(
+                                SHELL_ERROR
+                            ))
+                            .value
+                        );
+                        // Native get_vim_var_nr reads the union during Lua bootstrap, before
+                        // all builtin variable type tags have been initialized.
+                        let saved = (*shell).data.number as i32;
+                        let feature = alias.map_or(name_ptr, |a| a.as_ptr().cast());
+                        let provider_found = provider::reovim_provider_has(PROVIDER, feature, true);
+                        (*shell).data.number = i64::from(saved);
+                        provider_found
+                    }
+                    _ => false,
                 }
             }
-        };
-        ret.data.number = i64::from(found);
-    }
+        }
+    };
+    ValueMut::from_value(ret).set_number(i64::from(found));
 }
 
 #[path = "features_funcs_retired.rs"]

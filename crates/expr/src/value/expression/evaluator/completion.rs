@@ -2,10 +2,12 @@
 use super::*;
 use core::ffi::CStr;
 
-/// `offsetof(expand_T, xp_context)`
-const CONTEXT_OFFSET: usize = 8;
-/// `offsetof(expand_T, xp_pattern)`
-const PATTERN_OFFSET: usize = 0;
+/// Prefix of `expand_T` (`xp_pattern` at offset 0, `xp_context` at offset 8).
+#[repr(C)]
+struct ExpandPrefix {
+    pattern: *mut u8,
+    context: i32,
+}
 /// `CMD_let`, `CMD_const`, `CMD_call`
 const COMMANDS: [i32; 3] = [231, 99, 53];
 /// `EXPAND_USER_VARS`, `EXPAND_FUNCTIONS`, `EXPAND_EXPRESSION`, `EXPAND_NOTHING`,
@@ -164,8 +166,9 @@ pub(crate) unsafe fn reovim_expression_context(xp: *mut c_void, arg: *mut u8, co
     unsafe {
         let bytes = CStr::from_ptr(arg.cast()).to_bytes();
         let (ctx, offset) = resolve_expression_context(bytes, command);
-        *xp.cast::<u8>().add(CONTEXT_OFFSET).cast::<i32>() = ctx;
-        *xp.cast::<u8>().add(PATTERN_OFFSET).cast::<*mut u8>() = arg.add(offset);
+        let prefix = &mut *xp.cast::<ExpandPrefix>();
+        prefix.context = ctx;
+        prefix.pattern = arg.add(offset);
     }
 }
 

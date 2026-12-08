@@ -1,5 +1,10 @@
 //! Remaining name/path builtin bodies share existing Rust value and user-function kernels.
 use super::*;
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
+use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
+
 #[repr(C)]
 pub struct TagCursor {
     tags: *mut u8,
@@ -54,21 +59,13 @@ fn empty_option() -> *mut u8 {
         ptr::null_mut()
     }
 }
-#[inline(always)]
-fn expand_fields() -> *const usize {
-    (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_fields).cast()
-}
-#[inline(always)]
-fn expand_constants() -> *const i32 {
-    (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_constants).cast()
-}
-use reovim_features::safe_facade::tv_string_or_empty as string;
+
 pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index: i32) -> *mut u8 {
+    if index == 0 {
+        remaining_builtins_funcs_retired::set_name_index(-1);
+    }
     // SAFETY: `context` is a live `expand_T*` and `BUILTIN_FUNCTIONS` is NUL-terminated.
     unsafe {
-        if index == 0 {
-            remaining_builtins_funcs_retired::set_name_index(-1);
-        }
         if remaining_builtins_funcs_retired::get_name_index() < 0 {
             let name = userfunc::reovim_user_get_user_func_name(context, index);
             if !name.is_null() {
@@ -86,206 +83,241 @@ pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index:
         if key.is_null() {
             return ptr::null_mut();
         }
-        let length = garray::string_len(key);
-        ptr::copy_nonoverlapping(key, io(), length);
-        *io().add(length) = b'(';
-        if definition.max == 0 {
-            *io().add(length + 1) = b')';
-            *io().add(length + 2) = 0;
-        } else {
-            *io().add(length + 1) = 0;
-        }
+        let key_bytes = CStr::from_ptr(key.cast()).to_bytes();
+        let len = key_bytes.len();
+        let suffix: &[u8] = if definition.max == 0 { b"()\0" } else { b"(\0" };
+        let dst = core::slice::from_raw_parts_mut(io(), len + suffix.len());
+        dst[..len].copy_from_slice(key_bytes);
+        dst[len..].copy_from_slice(suffix);
         io()
     }
 }
 
 pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
-    // SAFETY: `result` is a valid writable `Value` on the editor thread.
+    let mut ret_val = ValueMut::from_value(result);
+    let Some(mut list) = ret_val.alloc_list(-1) else {
+        return;
+    };
+    let mut cursor = TagCursor {
+        tags: ptr::null_mut(),
+        next: ptr::null_mut(),
+        initialized: 0,
+        help_index: 0,
+        search: ptr::null_mut(),
+    };
+    let mut filename = [0u8; PATH_CAPACITY];
+    // SAFETY: `cursor` is valid `TagCursor` storage and `filename` is a `PATH_CAPACITY`-byte writable buffer.
     unsafe {
-        crate::value::reovim_tv_list_alloc_ret(result, -1);
-        let filename = crate::allocation::xmalloc(PATH_CAPACITY).cast::<u8>();
         let mut first = 1;
-        let mut cursor = TagCursor {
-            tags: ptr::null_mut(),
-            next: ptr::null_mut(),
-            initialized: 0,
-            help_index: 0,
-            search: ptr::null_mut(),
-        };
-        while funcs_retired::native::get_tagfname((&raw mut cursor).cast(), first, filename) == 1 {
-            crate::value::reovim_tv_list_append_string(result.data.list, filename, -1);
+        while funcs_retired::native::get_tagfname(
+            (&raw mut cursor).cast(),
+            first,
+            filename.as_mut_ptr(),
+        ) == 1
+        {
+            let bytes = CStr::from_bytes_until_nul(&filename).map_or(&[][..], CStr::to_bytes);
+            list.append_bytes(bytes);
             first = 0;
         }
         funcs_retired::native::tagname_free((&raw mut cursor).cast());
-        crate::allocation::xfree(filename.cast());
     }
 }
+
 pub(crate) fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
-    unsafe {
-        crate::value::reovim_tv_list_alloc_ret(result, -3);
-        let mut modes = MENU_ALL_MODES;
+    let mut ret_val = ValueMut::from_value(result);
+    let Some(mut list) = ret_val.alloc_list(-3) else {
+        return;
+    };
+    let mut modes = MENU_ALL_MODES;
+    if let Some(arg1) = args.get(1)
+        && TypvalRef::from_ref(arg1).kind() == TypvalKind::String
+    {
         let mut mode_buffer = [0u8; 65];
-        if let Some(arg1) = args.get(1)
-            && arg1.kind == STRING
-        {
-            let text = string(arg1, mode_buffer.as_mut_ptr());
-            modes = funcs_retired::native::get_menu_cmd_modes(
-                text,
+        let text = safe_tv::get_string_buf(arg1, &mut mode_buffer).unwrap_or(c"");
+        // SAFETY: `text` is a valid NUL-terminated `CStr` on the editor main thread.
+        modes = unsafe {
+            funcs_retired::native::get_menu_cmd_modes(
+                text.as_ptr().cast(),
                 false,
                 ptr::null_mut(),
                 ptr::null_mut(),
-            );
-        }
-        let mut path_buffer = [0u8; 65];
-        let path = string(&args[0], path_buffer.as_mut_ptr());
-        funcs_retired::native::menu_get(path.cast_mut(), modes, result.data.list);
+            )
+        };
+    }
+    let mut path_buffer = [0u8; 65];
+    let path = safe_tv::get_string_buf(&args[0], &mut path_buffer).unwrap_or(c"");
+    // SAFETY: `path` is a valid NUL-terminated `CStr` and `list` is a live `List`.
+    unsafe {
+        funcs_retired::native::menu_get(path.as_ptr().cast_mut().cast(), modes, list.as_ptr());
     }
 }
+
 pub(crate) fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
+    let silent = !args
+        .get(1)
+        .and_then(safe_tv::dict_ref)
+        .is_some_and(|dict| DictRef::from_ref(dict).get_bool(c"errmsg", 0));
+    let mut buffer = [0u8; 65];
+    let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
+    let mut command = crate::value::duplicate_bytes(text.to_bytes());
+    let mut ex = userfunc::empty_ex_command();
+    ex.command = command;
+    ex.arg = command;
+    ex.index = EXPAND_USER_COMMAND;
+    ex.argument_flags |= WILD_NOSPACE;
+    let mut error = ptr::null();
+    if silent {
+        reovim_base::editor_globals::add_emsg_off(1);
+    }
+    // SAFETY: `ex`, `command`, and `error` are live stack storage; `error`, when non-null, is NUL-terminated.
     unsafe {
-        let silent = !args.get(1).is_some_and(|arg1| {
-            arg1.kind == DICT
-                && crate::value::reovim_tv_dict_get_bool(
-                    arg1.data.dict,
-                    c"errmsg".as_ptr().cast(),
-                    0,
-                ) != 0
-        });
-        result.kind = STRING;
-        let mut buffer = [0u8; 65];
-        let text = string(&args[0], buffer.as_mut_ptr());
-        let mut command = duplicate(text, garray::string_len(text));
-        let mut ex = userfunc::empty_ex_command();
-        ex.command = command;
-        ex.arg = command;
-        ex.index = EXPAND_USER_COMMAND;
-        ex.argument_flags |= WILD_NOSPACE;
-        let mut error = ptr::null();
-        if silent {
-            reovim_base::editor_globals::add_emsg_off(1);
-        }
         if funcs_retired::native::expand_filename((&raw mut ex).cast(), &mut command, &mut error)
             == 0
             && !silent
             && !error.is_null()
             && *error != 0
         {
-            (crate::value::typval_retired::reovim_value_message)(error);
+            safe_tv::emit_error(CStr::from_ptr(error.cast()));
         }
-        if silent {
+    }
+    if silent {
+        reovim_base::editor_globals::add_emsg_off(-1);
+    }
+    ValueMut::from_value(result).set_owned_string(command);
+}
+
+fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
+    // SAFETY: `verbose()` points to main-thread `p_verbose`, `text` is valid `CStr`, and `eval_vars` returns an owned string or null.
+    unsafe {
+        if *verbose() == 0 {
+            reovim_base::editor_globals::add_emsg_off(1);
+        }
+        let mut length = 0;
+        let mut message = ptr::null();
+        let output = funcs_retired::native::eval_vars(
+            text.as_ptr().cast_mut().cast(),
+            text.as_ptr().cast(),
+            &mut length,
+            ptr::null_mut(),
+            &mut message,
+            ptr::null_mut(),
+            false,
+        );
+        if *verbose() == 0 {
             reovim_base::editor_globals::add_emsg_off(-1);
+        } else if !message.is_null() {
+            safe_tv::emit_error(CStr::from_ptr(message.cast()));
         }
-        result.data.string = command;
+        if want_list {
+            if let Some(mut list) =
+                ValueMut::from_value(result).alloc_list(isize::from(!output.is_null()))
+                && !output.is_null()
+            {
+                list.append_bytes(CStr::from_ptr(output.cast()).to_bytes());
+            }
+            crate::allocation::xfree(output.cast());
+        } else {
+            ValueMut::from_value(result).set_owned_string(output);
+        }
     }
 }
+
 pub(crate) fn reovim_remaining_expand(
     args: &mut [Value; 3],
     result: &mut Value,
     context_storage: &mut remaining_builtins_funcs_retired::ExpandStorage,
 ) {
-    let context: *mut c_void = context_storage.as_mut_ptr().cast();
-    // SAFETY: `args`, `result`, and `context_storage` are valid references on the editor main thread.
-    unsafe {
-        let flags = core::slice::from_raw_parts(expand_constants(), 7);
-        let mut options = flags[0];
-        let mut error = false;
-        let saved = if completeslash().is_null() {
+    let flags = &remaining_builtins_funcs_retired::reovim_remaining_expand_constants;
+    let fields = &remaining_builtins_funcs_retired::reovim_remaining_expand_fields;
+    let mut options = flags[0];
+    let mut error = false;
+    // SAFETY: On Windows `completeslash()` reads/writes global `p_csl` on the main thread; no-op on non-Windows.
+    let saved = unsafe {
+        if completeslash().is_null() {
             ptr::null_mut()
         } else {
             let old = *completeslash();
             *completeslash() = empty_option();
             old
-        };
-        result.kind = STRING;
-        if args[1].kind != UNKNOWN
-            && args[2].kind != UNKNOWN
-            && crate::value::reovim_tv_get_number_chk(&args[2], &mut error) != 0
-            && !error
-        {
+        }
+    };
+    ValueMut::from_value(result).set_empty_string();
+    let mut want_list = false;
+    if !TypvalRef::from_ref(&args[1]).is_unknown() && !TypvalRef::from_ref(&args[2]).is_unknown() {
+        let (n, err) = safe_tv::get_number_checked(&args[2]);
+        if err {
+            error = true;
+        } else if n != 0 {
             result.kind = LIST;
             result.data.list = ptr::null_mut();
+            want_list = true;
         }
-        let mut buffer = [0u8; 65];
-        let text = string(&args[0], buffer.as_mut_ptr());
-        if matches!(*text, b'%' | b'#' | b'<') {
-            if *verbose() == 0 {
-                reovim_base::editor_globals::add_emsg_off(1);
+    }
+    let mut buffer = [0u8; 65];
+    let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
+    if matches!(text.to_bytes().first(), Some(b'%' | b'#' | b'<')) {
+        expand_var_expr(text, result, want_list);
+    } else {
+        if !TypvalRef::from_ref(&args[1]).is_unknown() {
+            let (n, err) = safe_tv::get_number_checked(&args[1]);
+            if err {
+                error = true;
             }
-            let mut length = 0;
-            let mut message = ptr::null();
-            let output = funcs_retired::native::eval_vars(
-                text.cast_mut(),
-                text,
-                &mut length,
-                ptr::null_mut(),
-                &mut message,
-                ptr::null_mut(),
-                false,
-            );
-            if *verbose() == 0 {
-                reovim_base::editor_globals::add_emsg_off(-1);
-            } else if !message.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(message);
-            }
-            if result.kind == LIST {
-                crate::value::reovim_tv_list_alloc_ret(result, isize::from(!output.is_null()));
-                if !output.is_null() {
-                    crate::value::reovim_tv_list_append_string(result.data.list, output, -1);
-                }
-                crate::allocation::xfree(output.cast());
-            } else {
-                result.data.string = output;
-            }
-        } else {
-            if args[1].kind != UNKNOWN
-                && crate::value::reovim_tv_get_number_chk(&args[1], &mut error) != 0
-            {
+            if n != 0 {
                 options |= flags[1];
             }
-            if !error {
+        }
+        if !error {
+            let context: *mut c_void = context_storage.as_mut_ptr().cast();
+            // SAFETY: `context_storage` is valid `ExpandStorage` (`392` bytes) and `fields` holds valid `expand_T` offsets.
+            unsafe {
                 funcs_retired::native::ExpandInit(context);
-                *context.byte_add(*expand_fields()).cast::<i32>() = flags[4];
+                *context.byte_add(fields[0]).cast::<i32>() = flags[4];
                 if *wild_ignore_case() != 0 {
                     options = options.wrapping_add(flags[2]);
                 }
-                if result.kind == STRING {
-                    result.data.string = funcs_retired::native::ExpandOne(
+                if !want_list {
+                    let expanded = funcs_retired::native::ExpandOne(
                         context,
-                        text.cast_mut(),
+                        text.as_ptr().cast_mut().cast(),
                         ptr::null_mut(),
                         options,
                         flags[5],
                     );
+                    ValueMut::from_value(result).set_owned_string(expanded);
                 } else {
                     funcs_retired::native::ExpandOne(
                         context,
-                        text.cast_mut(),
+                        text.as_ptr().cast_mut().cast(),
                         ptr::null_mut(),
                         options,
                         flags[6],
                     );
-                    let count = *context.byte_add(*expand_fields().add(1)).cast::<i32>();
-                    crate::value::reovim_tv_list_alloc_ret(result, count as isize);
-                    let mut i = 0;
-                    while i < *context.byte_add(*expand_fields().add(1)).cast::<i32>() {
-                        let files = *context
-                            .byte_add(*expand_fields().add(2))
-                            .cast::<*mut *mut u8>();
-                        crate::value::reovim_tv_list_append_string(
-                            result.data.list,
-                            *files.add(i as usize),
-                            -1,
-                        );
-                        i += 1;
+                    let count = *context.byte_add(fields[1]).cast::<i32>();
+                    if let Some(mut list) = ValueMut::from_value(result).alloc_list(count as isize)
+                    {
+                        let files_ptr = *context.byte_add(fields[2]).cast::<*mut *mut u8>();
+                        let files = if count <= 0 || files_ptr.is_null() {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(files_ptr, count as usize)
+                        };
+                        for &file in files {
+                            let bytes = if file.is_null() {
+                                &[][..]
+                            } else {
+                                CStr::from_ptr(file.cast()).to_bytes()
+                            };
+                            list.append_bytes(bytes);
+                        }
                     }
                     funcs_retired::native::ExpandCleanup(context);
                 }
-            } else {
-                result.data.string = ptr::null_mut();
             }
         }
+    }
+    // SAFETY: Restores `p_csl` saved at function entry.
+    unsafe {
         if !completeslash().is_null() {
             *completeslash() = saved;
         }
@@ -299,20 +331,20 @@ pub(crate) unsafe fn reovim_remaining_find_internal(
     length_count: usize,
     ranges: *const u16,
 ) -> *const Builtin {
-    // SAFETY: `name` is NUL-terminated and bucket tables match `definitions`.
+    // SAFETY: `name` is NUL-terminated and bucket tables (`positions`, `ranges`, `definitions`) match `length_count`.
     unsafe {
-        let length = garray::string_len(name);
-        if length >= length_count {
+        let bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let length = bytes.len();
+        let positions_slice = core::slice::from_raw_parts(positions, length_count);
+        let Some(&position) = positions_slice.get(length) else {
             return ptr::null();
-        }
-        let position = *positions.add(length) as usize;
-        if position >= length {
+        };
+        let Some(&ch) = bytes.get(usize::from(position)) else {
             return ptr::null();
-        }
-        let slot = length * 256 + usize::from(*name.add(position));
+        };
+        let slot = length * 256 + usize::from(ch);
         let low = usize::from(*ranges.add(slot * 2));
         let high = usize::from(*ranges.add(slot * 2 + 1));
-        let bytes = core::slice::from_raw_parts(name, length);
         for i in low..high {
             let candidate = definitions.add(i);
             if bytes == core::slice::from_raw_parts((*candidate).name, length) {
@@ -378,38 +410,41 @@ pub(crate) fn parse_search_flags(
     })
 }
 
+fn set_wrapscan(ws: i32) {
+    // SAFETY: `search_wrapscan()` points to the initialized main-thread `'wrapscan'` option cell.
+    unsafe {
+        *remaining_builtins_funcs_retired::search_wrapscan() = ws;
+    }
+}
+
 pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i32>) -> i32 {
-    if value.kind == UNKNOWN {
+    if TypvalRef::from_ref(value).is_unknown() {
         return 1;
     }
-    // SAFETY: `value` is a live `Value` and `search_wrapscan` is initialized on the editor thread.
-    unsafe {
-        let wrapscan = remaining_builtins_funcs_retired::search_wrapscan();
-        let mut buffer = [0u8; 65];
-        let text = crate::value::reovim_tv_get_string_buf_chk(value, buffer.as_mut_ptr());
-        if text.is_null() {
-            return 0;
+    let mut buffer = [0u8; 65];
+    let Some(text) = safe_tv::get_string_buf(value, &mut buffer) else {
+        return 0;
+    };
+    match parse_search_flags(text.to_bytes(), flags.is_some()) {
+        Ok(parsed) => {
+            if let Some(ws) = parsed.wrapscan {
+                set_wrapscan(ws);
+            }
+            if let Some(flags) = flags {
+                *flags |= parsed.mask;
+            }
+            parsed.direction
         }
-        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        match parse_search_flags(bytes, flags.is_some()) {
-            Ok(parsed) => {
-                if let Some(ws) = parsed.wrapscan {
-                    *wrapscan = ws;
-                }
-                if let Some(flags) = flags {
-                    *flags |= parsed.mask;
-                }
-                parsed.direction
+        Err((ws_opt, bad_offset)) => {
+            if let Some(ws) = ws_opt {
+                set_wrapscan(ws);
             }
-            Err((ws_opt, bad_offset)) => {
-                if let Some(ws) = ws_opt {
-                    *wrapscan = ws;
-                }
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
-                    core::ffi::CStr::from_ptr(text.add(bad_offset).cast()),
-                );
-                0
-            }
+            let bad_cstr =
+                CStr::from_bytes_with_nul(&text.to_bytes_with_nul()[bad_offset..]).unwrap_or(c"");
+            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+                bad_cstr,
+            );
+            0
         }
     }
 }

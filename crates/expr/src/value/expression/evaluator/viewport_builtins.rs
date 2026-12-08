@@ -2,8 +2,8 @@
 #[allow(unused_imports)]
 use self::viewport_builtins_funcs_retired::*;
 use super::*;
-use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
-const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
+use reovim_state::typed_refs::LiveWindow;
+
 /// Pure Safe Rust column clamp for `virtcol()` line bounds.
 #[inline]
 pub(crate) fn clamp_column(col: i32, line_len: i32) -> i32 {
@@ -11,39 +11,49 @@ pub(crate) fn clamp_column(col: i32, line_len: i32) -> i32 {
 }
 
 pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
+    let mut first: i32 = 0;
+    let mut last: i32 = 0;
+    let win_id = args.get(2).map(|arg2| safe_tv::get_number(arg2) as i32);
+    let return_list = args
+        .get(1)
+        .is_some_and(|arg1| safe_tv::get_number(arg1) != 0);
+
+    // SAFETY: `win_id2wp_tp`, `check_cursor`, `reovim_var2fpos`, `ml_get_buf_len`, and `getvvcol`
+    // operate on live main-thread `win_T` / `buf_T` / `Position` values.
     unsafe {
-        let mut first: i32 = 0;
-        let mut last: i32 = 0;
-        let mut window = *WINDOW;
-        'position: {
-            if let Some(arg2) = args.get(2) {
+        let window = match win_id {
+            Some(id) => {
                 let mut tab = ptr::null_mut();
-                window = funcs_retired::native::win_id2wp_tp(
-                    crate::value::reovim_tv_get_number_chk(arg2, ptr::null_mut()) as i32,
-                    &mut tab,
-                );
-                if window.is_null() || tab.is_null() {
-                    break 'position;
+                let wp = funcs_retired::native::win_id2wp_tp(id, &mut tab);
+                if wp.is_null() || tab.is_null() {
+                    None
+                } else {
+                    funcs_retired::native::check_cursor(wp.cast());
+                    LiveWindow::from_raw(wp.cast())
                 }
-                funcs_retired::native::check_cursor(window.cast());
             }
-            let buffer = WindowRef::from_raw_unchecked(window.cast()).read(win::BUFFER);
-            let buf_ref = BufferRef::from_raw_unchecked(buffer);
-            let mut number = buf_ref.read(buf::NUMBER);
-            let pos = position::reovim_var2fpos(&args[0], false, &mut number, false, window);
-            if !pos.is_null()
-                && (*pos).line <= buf_ref.read(buf::LINES)
-                && number == buf_ref.read(buf::NUMBER)
-            {
+            None => crate::value::window::host::curwin_live(),
+        };
+        if let Some(window) = window
+            && let Some(buf_ref) = window.buffer()
+        {
+            let mut number = buf_ref.number();
+            let pos = position::reovim_var2fpos(
+                &args[0],
+                false,
+                &mut number,
+                false,
+                window.as_ptr().cast(),
+            );
+            if !pos.is_null() && (*pos).line <= buf_ref.line_count() && number == buf_ref.number() {
                 let len = if (*pos).column < 0 {
                     0
                 } else {
-                    crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line)
+                    crate::storage::memline::native::ml_get_buf_len(buf_ref.as_ptr(), (*pos).line)
                 };
                 (*pos).column = clamp_column((*pos).column, len);
                 funcs_retired::native::getvvcol(
-                    window.cast(),
+                    window.as_ptr().cast(),
                     pos.cast(),
                     &mut first,
                     ptr::null_mut(),
@@ -53,34 +63,29 @@ pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
                 last = last.wrapping_add(1);
             }
         }
-        if let Some(arg1) = args.get(1)
-            && crate::value::reovim_tv_get_number_chk(arg1, ptr::null_mut()) != 0
-        {
-            crate::value::reovim_tv_list_alloc_ret(result, 2);
-            crate::value::reovim_tv_list_append_number(result.data.list, i64::from(first));
-            crate::value::reovim_tv_list_append_number(result.data.list, i64::from(last));
-        } else {
-            result.data.number = i64::from(last);
-        }
+    }
+
+    if return_list {
+        let mut list = safe_tv::ListOut::alloc_ret(result, 2);
+        list.push_number(i64::from(first));
+        list.push_number(i64::from(last));
+    } else {
+        ValueMut::from_value(result).set_number(i64::from(last));
     }
 }
 
 pub(crate) fn reovim_viewport_highlight_id(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args[0]` is a valid `Value` on the editor main thread.
-    unsafe {
-        result.data.number = i64::from(funcs_retired::native::syn_name2id(
-            funcs_retired::native::tv_get_string(&args[0]),
-        ));
-    }
+    let name = safe_tv::get_string(&args[0]);
+    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
+    let id = unsafe { funcs_retired::native::syn_name2id(name.as_ptr().cast()) };
+    ValueMut::from_value(result).set_number(i64::from(id));
 }
 
 pub(crate) fn reovim_viewport_highlight_exists(args: &mut [Value], result: &mut Value) {
-    // SAFETY: `args[0]` is a valid `Value` on the editor main thread.
-    unsafe {
-        result.data.number = i64::from(funcs_retired::native::highlight_exists(
-            funcs_retired::native::tv_get_string(&args[0]),
-        ));
-    }
+    let name = safe_tv::get_string(&args[0]);
+    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
+    let exists = unsafe { funcs_retired::native::highlight_exists(name.as_ptr().cast()) };
+    ValueMut::from_value(result).set_number(i64::from(exists));
 }
 
 #[path = "viewport_builtins_funcs_retired.rs"]

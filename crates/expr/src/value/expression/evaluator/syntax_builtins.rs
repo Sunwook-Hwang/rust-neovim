@@ -3,13 +3,12 @@
 #[allow(unused_imports)]
 use self::syntax_builtins_funcs_retired::*;
 use super::*;
-use crate::allocation::xmemdupz;
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
 use core::ffi::CStr;
-use reovim_features::safe_facade::{TypvalRef, tv_string_or_empty as string};
-use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
+use reovim_features::safe_facade::TypvalRef;
+use reovim_state::typed_refs::win;
 
-const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
-const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
 const OFF_WIN_CONCEALCHAR: usize = 272;
 
 const ATTRIBUTES: [i32; 15] = [
@@ -26,8 +25,8 @@ fn location(args: &[Value]) -> (i32, i32) {
 }
 
 fn in_lines(line: i32) -> bool {
-    // SAFETY: `curbuf` is live on the editor main thread.
-    unsafe { line >= 1 && line <= BufferRef::from_raw_unchecked((*BUFFER).cast()).read(buf::LINES) }
+    line >= 1
+        && crate::value::window::host::curbuf_live().is_some_and(|buf| line <= buf.line_count())
 }
 
 /// Pure Safe Rust resolver for `synIDattr()`'s optional `{mode}` argument.
@@ -49,26 +48,30 @@ pub(crate) fn resolve_syn_attr_mode(mode_byte: Option<u8>, ui_rgb: bool) -> i32 
 
 pub(crate) fn reovim_f_synID(args: &mut [Value], ret: &mut Value) {
     let (line, col) = location(args);
-    // SAFETY: `curwin` is live on the editor main thread and `line`/`col` are bounds-checked.
-    unsafe {
-        let id = if let Some(trans) = TypvalRef::from_ref(&args[2]).get_number_checked()
-            && in_lines(line)
-            && col >= 0
-            && col < funcs_retired::native::ml_get_len(line)
-        {
-            funcs_retired::native::syn_get_id(
-                (*WINDOW).cast(),
-                line,
-                col,
-                trans as i32,
-                ptr::null_mut(),
-                0,
-            )
-        } else {
-            0
-        };
-        ret.data.number = i64::from(id);
-    }
+    let id = if let Some(trans) = TypvalRef::from_ref(&args[2]).get_number_checked()
+        && in_lines(line)
+        && col >= 0
+        && let Some(cw) = crate::value::window::host::curwin_live()
+    {
+        // SAFETY: `cw` is live on the editor main thread and `line`/`col` are bounds-checked.
+        unsafe {
+            if col < funcs_retired::native::ml_get_len(line) {
+                funcs_retired::native::syn_get_id(
+                    cw.as_ptr(),
+                    line,
+                    col,
+                    trans as i32,
+                    ptr::null_mut(),
+                    0,
+                )
+            } else {
+                0
+            }
+        }
+    } else {
+        0
+    };
+    safe_tv::set_number(ret, i64::from(id));
 }
 
 /// Pure Safe Rust classification of the `{what}` argument to `synIDattr()`.
@@ -135,22 +138,17 @@ pub fn classify_syn_attr_query(what: &[u8]) -> SynAttrQuery {
     }
 }
 
-pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+fn query_highlight_attr(id: i32, what: &CStr, mode: i32) -> Option<Vec<u8>> {
+    let query = classify_syn_attr_query(what.to_bytes());
+    if matches!(query, SynAttrQuery::Unknown) {
+        return None;
+    }
+    // SAFETY: `what` is a valid NUL-terminated `CStr`; highlight lookup returns null or a valid NUL-terminated string.
     unsafe {
-        let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
-        let mut whatbuf = [0u8; 65];
-        let what = string(&args[1], whatbuf.as_mut_ptr());
-        let mode_byte = if let Some(arg2) = args.get(2) {
-            let mut buf = [0u8; 65];
-            Some(*string(arg2, buf.as_mut_ptr()))
-        } else {
-            None
-        };
-        let mode = resolve_syn_attr_mode(mode_byte, funcs_retired::native::ui_rgb_attached());
-        let what_bytes = CStr::from_ptr(what.cast()).to_bytes();
-        let result = match classify_syn_attr_query(what_bytes) {
-            SynAttrQuery::Color => funcs_retired::native::highlight_color(id, what, mode),
+        let result = match query {
+            SynAttrQuery::Color => {
+                funcs_retired::native::highlight_color(id, what.as_ptr().cast(), mode)
+            }
             SynAttrQuery::Name => {
                 syntax_builtins_funcs_retired::syntax_builtin_name(id.wrapping_sub(1))
             }
@@ -159,65 +157,124 @@ pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
             }
             SynAttrQuery::Unknown => ptr::null(),
         };
-        ret.kind = STRING;
-        ret.data.string = if result.is_null() {
-            ptr::null_mut()
-        } else {
-            let len = CStr::from_ptr(result.cast()).to_bytes().len();
-            xmemdupz(result.cast(), len)
-        };
+        (!result.is_null()).then(|| CStr::from_ptr(result.cast()).to_bytes().to_vec())
+    }
+}
+
+pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
+    let mut whatbuf = [0u8; 65];
+    let what = safe_tv::get_string_buf(&args[1], &mut whatbuf).unwrap_or(c"");
+    let mut modebuf = [0u8; 65];
+    let mode_byte = args.get(2).map(|arg2| {
+        safe_tv::get_string_buf(arg2, &mut modebuf)
+            .unwrap_or(c"")
+            .to_bytes()
+            .first()
+            .copied()
+            .unwrap_or(0)
+    });
+    let ui_rgb = if mode_byte.is_none() {
+        // SAFETY: `ui_rgb_attached` reads live UI state on the main editor thread.
+        unsafe { funcs_retired::native::ui_rgb_attached() }
+    } else {
+        false
+    };
+    let mode = resolve_syn_attr_mode(mode_byte, ui_rgb);
+    match query_highlight_attr(id, what, mode) {
+        Some(bytes) => safe_tv::set_string_bytes(ret, &bytes),
+        None => ValueMut::from_value(ret).set_empty_string(),
     }
 }
 
 pub(crate) fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
     let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
-    ret.data.number = i64::from(if id > 0 {
+    let final_id = if id > 0 {
         // SAFETY: `syn_get_final_id` queries highlight table for valid positive `id`.
         unsafe { funcs_retired::native::syn_get_final_id(id) }
     } else {
         0
-    });
+    };
+    safe_tv::set_number(ret, i64::from(final_id));
 }
 
 pub(crate) fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
     let mut flags = 0;
     let mut matchid = 0;
-    ret.kind = LIST;
-    ret.data.list = ptr::null_mut();
+    let mut text = [0u8; 65];
     let (line, col) = location(args);
-    // SAFETY: `curwin` is live on the editor main thread and `ret` is a valid mutable `Value`.
-    unsafe {
-        let mut text = [0u8; 65];
-        let conceallevel = WindowRef::from_raw_unchecked((*WINDOW).cast()).read(win::CONCEAL);
-        if in_lines(line)
-            && col >= 0
-            && col <= funcs_retired::native::ml_get_len(line)
-            && conceallevel > 0
-        {
-            funcs_retired::native::syn_get_id((*WINDOW).cast(), line, col, 0, ptr::null_mut(), 0);
-            flags = funcs_retired::native::get_syntax_info(&mut matchid);
-            if flags & CONCEAL != 0 && conceallevel < 3 {
-                let mut ch = funcs_retired::native::schar_from_char(
-                    funcs_retired::native::syn_get_sub_char(),
-                );
-                if ch == 0 && conceallevel == 1 {
-                    let fallback = *(*WINDOW).add(OFF_WIN_CONCEALCHAR).cast::<u32>();
-                    ch = if fallback == 0 {
-                        u32::from(b' ')
-                    } else {
-                        fallback
-                    };
-                }
-                if ch != 0 {
-                    funcs_retired::native::schar_get(text.as_mut_ptr(), ch);
+    if in_lines(line)
+        && col >= 0
+        && let Some(cw) = crate::value::window::host::curwin_live()
+    {
+        let conceallevel = cw.read(win::CONCEAL);
+        if conceallevel > 0 {
+            // SAFETY: `cw` is live on the main thread and `line` is validated by `in_lines`.
+            unsafe {
+                if col <= funcs_retired::native::ml_get_len(line) {
+                    funcs_retired::native::syn_get_id(
+                        cw.as_ptr(),
+                        line,
+                        col,
+                        0,
+                        ptr::null_mut(),
+                        0,
+                    );
+                    flags = funcs_retired::native::get_syntax_info(&mut matchid);
+                    if flags & CONCEAL != 0 && conceallevel < 3 {
+                        let mut ch = funcs_retired::native::schar_from_char(
+                            funcs_retired::native::syn_get_sub_char(),
+                        );
+                        if ch == 0 && conceallevel == 1 {
+                            let fallback = *cw
+                                .as_ptr()
+                                .cast::<u8>()
+                                .add(OFF_WIN_CONCEALCHAR)
+                                .cast::<u32>();
+                            ch = if fallback == 0 {
+                                u32::from(b' ')
+                            } else {
+                                fallback
+                            };
+                        }
+                        if ch != 0 {
+                            funcs_retired::native::schar_get(text.as_mut_ptr(), ch);
+                        }
+                    }
                 }
             }
         }
-        crate::value::reovim_tv_list_alloc_ret(ret, 3);
-        let list = ret.data.list;
-        crate::value::reovim_tv_list_append_number(list, i64::from(flags & CONCEAL != 0));
-        crate::value::reovim_tv_list_append_string(list, text.as_ptr(), -1);
-        crate::value::reovim_tv_list_append_number(list, i64::from(matchid));
+    }
+    if let Some(mut list) = ValueMut::from_value(ret).alloc_list(3) {
+        list.append_number(i64::from(flags & CONCEAL != 0));
+        let text_bytes = CStr::from_bytes_until_nul(&text).map_or(&[][..], CStr::to_bytes);
+        list.append_bytes(text_bytes);
+        list.append_number(i64::from(matchid));
+    }
+}
+
+fn collect_synstack(
+    cw: reovim_base::typed_refs::LiveWindow<'_>,
+    line: i32,
+    col: i32,
+) -> Option<Vec<i32>> {
+    // SAFETY: `cw` is live on the main thread and `line` is validated by `in_lines`.
+    unsafe {
+        if col > funcs_retired::native::ml_get_len(line) {
+            return None;
+        }
+        funcs_retired::native::syn_get_id(cw.as_ptr(), line, col, 0, ptr::null_mut(), 1);
+        let mut ids = Vec::new();
+        let mut i = 0;
+        loop {
+            let id = funcs_retired::native::syn_get_stack_item(i);
+            i += 1;
+            if id < 0 {
+                break;
+            }
+            ids.push(id);
+        }
+        Some(ids)
     }
 }
 
@@ -225,20 +282,14 @@ pub(crate) fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {
     ret.kind = LIST;
     ret.data.list = ptr::null_mut();
     let (line, col) = location(args);
-    // SAFETY: `curwin` is live on the editor main thread and `ret` is a valid mutable `Value`.
-    unsafe {
-        if in_lines(line) && col >= 0 && col <= funcs_retired::native::ml_get_len(line) {
-            crate::value::reovim_tv_list_alloc_ret(ret, -3);
-            funcs_retired::native::syn_get_id((*WINDOW).cast(), line, col, 0, ptr::null_mut(), 1);
-            let mut i = 0;
-            loop {
-                let id = funcs_retired::native::syn_get_stack_item(i);
-                i += 1;
-                if id < 0 {
-                    break;
-                }
-                crate::value::reovim_tv_list_append_number(ret.data.list, i64::from(id));
-            }
+    if in_lines(line)
+        && col >= 0
+        && let Some(cw) = crate::value::window::host::curwin_live()
+        && let Some(ids) = collect_synstack(cw, line, col)
+        && let Some(mut list) = ValueMut::from_value(ret).alloc_list(-3)
+    {
+        for id in ids {
+            list.append_number(i64::from(id));
         }
     }
 }

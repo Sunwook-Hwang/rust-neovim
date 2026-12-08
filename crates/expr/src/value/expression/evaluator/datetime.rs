@@ -1,11 +1,11 @@
 //! Locale conversion and date builtin control; native code supplies stack tm storage.
 use self::datetime_funcs_retired::{TM_ISDST, Tm};
 use super::*;
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
 use crate::value::mbyte::{self, Conversion};
 use core::ffi::CStr;
 const DST_OFFSET: usize = TM_ISDST;
-use crate::allocation::reovim_xstrdup as duplicate;
-use reovim_features::safe_facade::tv_string_or_empty;
 
 fn setup(c: &mut Conversion, from: Option<&CStr>, to: Option<&CStr>) {
     let from_ptr = from.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
@@ -28,30 +28,17 @@ fn convert(c: &Conversion, p: &CStr) -> *mut u8 {
     }
 }
 
-pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
-    // SAFETY: `args`, `ret`, and `tm` are valid references on the editor main thread.
+fn with_locale_conversion<R>(
+    f: impl FnOnce(&mut Conversion, Option<&CStr>, Option<&CStr>) -> R,
+) -> R {
+    const CONV_WORDS: usize =
+        core::mem::size_of::<Conversion>().div_ceil(core::mem::size_of::<usize>());
+    const _: () = assert!(core::mem::align_of::<Conversion>() <= core::mem::align_of::<usize>());
+    let mut conv_buf = [0usize; CONV_WORDS];
+    let enc = mbyte::reovim_enc_locale();
+    // SAFETY: `conv_buf` provides aligned zeroed storage for `Conversion`; `p_enc` and `enc` are null or valid NUL-terminated C strings.
     unsafe {
-        ret.kind = STRING;
-        let mut buffer = [0u8; 65];
-        let mut format = tv_string_or_empty(&args[0], buffer.as_mut_ptr()).cast_mut();
-        let seconds = match args.get(1) {
-            Some(arg1) => crate::value::reovim_tv_get_number_chk(arg1, ptr::null_mut()),
-            None => datetime_funcs_retired::datetime_now(),
-        };
-        let local = datetime_funcs_retired::datetime_local(seconds, tm);
-        if local.is_null() {
-            ret.data.string = duplicate(crate::value::typval_retired::reovim_value_translate(
-                c"(Invalid)".as_ptr().cast(),
-            ));
-            return;
-        }
-        const CONV_WORDS: usize =
-            core::mem::size_of::<Conversion>().div_ceil(core::mem::size_of::<usize>());
-        const _: () =
-            assert!(core::mem::align_of::<Conversion>() <= core::mem::align_of::<usize>());
-        let mut conv_buf = [0usize; CONV_WORDS];
         let conv = &mut *conv_buf.as_mut_ptr().cast::<Conversion>();
-        let enc = mbyte::reovim_enc_locale();
         let p_enc_ptr = *crate::startup::globals_retired::p_enc
             .get()
             .cast_const()
@@ -59,75 +46,103 @@ pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm
         let p_enc_cstr = (!p_enc_ptr.is_null()).then(|| CStr::from_ptr(p_enc_ptr.cast()));
         let enc_cstr = (!enc.is_null()).then(|| CStr::from_ptr(enc.cast()));
         setup(conv, p_enc_cstr, enc_cstr);
-        if conv.kind != 0 {
-            format = convert(conv, CStr::from_ptr(format.cast()));
-        }
-        let mut output = [0u8; 256];
-        if format.is_null()
-            || datetime_funcs_retired::reovim_datetime_format(
-                output.as_mut_ptr(),
-                256,
-                format,
-                local,
-            ) == 0
-        {
-            output[0] = 0;
-        }
-        if conv.kind != 0 {
-            crate::allocation::xfree(format.cast());
-        }
-        setup(conv, enc_cstr, p_enc_cstr);
-        ret.data.string = if conv.kind != 0 {
-            convert(conv, CStr::from_ptr(output.as_ptr().cast()))
-        } else {
-            duplicate(output.as_ptr())
-        };
+        let result = f(conv, enc_cstr, p_enc_cstr);
         setup(conv, None, None);
         crate::allocation::xfree(enc.cast());
+        result
+    }
+}
+
+pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
+    let mut buffer = [0u8; 65];
+    let format_cstr = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
+    let seconds = match args.get(1) {
+        Some(arg1) => safe_tv::get_number(arg1),
+        None => datetime_funcs_retired::datetime_now(),
+    };
+    let local = datetime_funcs_retired::datetime_local(seconds, tm);
+    if local.is_null() {
+        safe_tv::set_string_bytes(ret, b"(Invalid)");
+        return;
+    }
+    enum StrftimeOut {
+        Owned(*mut u8),
+        Bytes(Vec<u8>),
+    }
+    let converted_out = with_locale_conversion(|conv, enc_cstr, p_enc_cstr| {
+        let mut output = [0u8; 256];
+        // SAFETY: `format_cstr` is a valid `CStr`, `local` is a valid `struct tm` pointer, and `output` has 256 writable bytes.
+        unsafe {
+            let format = if conv.kind != 0 {
+                convert(conv, format_cstr)
+            } else {
+                format_cstr.as_ptr().cast_mut().cast()
+            };
+            if format.is_null()
+                || datetime_funcs_retired::reovim_datetime_format(
+                    output.as_mut_ptr(),
+                    256,
+                    format,
+                    local,
+                ) == 0
+            {
+                output[0] = 0;
+            }
+            if conv.kind != 0 {
+                crate::allocation::xfree(format.cast());
+            }
+        }
+        setup(conv, enc_cstr, p_enc_cstr);
+        if conv.kind != 0 {
+            let out_cstr = CStr::from_bytes_until_nul(&output).unwrap_or(c"");
+            StrftimeOut::Owned(convert(conv, out_cstr))
+        } else {
+            let bytes = CStr::from_bytes_until_nul(&output).map_or(&[][..], CStr::to_bytes);
+            StrftimeOut::Bytes(bytes.to_vec())
+        }
+    });
+    match converted_out {
+        StrftimeOut::Owned(owned_ptr) => ValueMut::from_value(ret).set_owned_string(owned_ptr),
+        StrftimeOut::Bytes(bytes) => safe_tv::set_string_bytes(ret, &bytes),
     }
 }
 
 pub(crate) fn reovim_f_strptime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
-    // SAFETY: `args`, `ret`, and `tm` are valid references on the editor main thread.
-    unsafe {
-        tm.fill(0);
+    tm.fill(0);
+    let mut fmtbuf = [0u8; 65];
+    let mut textbuf = [0u8; 65];
+    let fmt_cstr = safe_tv::get_string_buf(&args[0], &mut fmtbuf).unwrap_or(c"");
+    let text_cstr = safe_tv::get_string_buf(&args[1], &mut textbuf).unwrap_or(c"");
+    let epoch = with_locale_conversion(|conv, _, _| {
         let tm_ptr: *mut c_void = tm.as_mut_ptr().cast();
-        tm_ptr.cast::<u8>().add(DST_OFFSET).cast::<i32>().write(-1);
-        let mut fmtbuf = [0u8; 65];
-        let mut textbuf = [0u8; 65];
-        let mut fmt = tv_string_or_empty(&args[0], fmtbuf.as_mut_ptr()).cast_mut();
-        let text = tv_string_or_empty(&args[1], textbuf.as_mut_ptr()).cast_mut();
-        const CONV_WORDS: usize =
-            core::mem::size_of::<Conversion>().div_ceil(core::mem::size_of::<usize>());
-        const _: () =
-            assert!(core::mem::align_of::<Conversion>() <= core::mem::align_of::<usize>());
-        let mut conv_buf = [0usize; CONV_WORDS];
-        let conv = &mut *conv_buf.as_mut_ptr().cast::<Conversion>();
-        let enc = mbyte::reovim_enc_locale();
-        let p_enc_ptr = *crate::startup::globals_retired::p_enc
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let p_enc_cstr = (!p_enc_ptr.is_null()).then(|| CStr::from_ptr(p_enc_ptr.cast()));
-        let enc_cstr = (!enc.is_null()).then(|| CStr::from_ptr(enc.cast()));
-        setup(conv, p_enc_cstr, enc_cstr);
-        if conv.kind != 0 {
-            fmt = convert(conv, CStr::from_ptr(fmt.cast()));
+        // SAFETY: `tm_ptr` points to 56-byte `struct tm` storage (`DST_OFFSET` in bounds); `fmt_cstr`/`text_cstr` are valid `CStr`s.
+        unsafe {
+            tm_ptr.cast::<u8>().add(DST_OFFSET).cast::<i32>().write(-1);
+            let fmt = if conv.kind != 0 {
+                convert(conv, fmt_cstr)
+            } else {
+                fmt_cstr.as_ptr().cast_mut().cast()
+            };
+            let result = if fmt.is_null()
+                || datetime_funcs_retired::reovim_datetime_parse(
+                    text_cstr.as_ptr().cast_mut().cast(),
+                    fmt,
+                    tm_ptr,
+                )
+                .is_null()
+            {
+                0
+            } else {
+                let epoch = datetime_funcs_retired::reovim_datetime_epoch(tm_ptr);
+                if epoch == -1 { 0 } else { epoch }
+            };
+            if conv.kind != 0 {
+                crate::allocation::xfree(fmt.cast());
+            }
+            result
         }
-        if fmt.is_null()
-            || datetime_funcs_retired::reovim_datetime_parse(text, fmt, tm_ptr).is_null()
-        {
-            ret.data.number = 0;
-        } else {
-            let epoch = datetime_funcs_retired::reovim_datetime_epoch(tm_ptr);
-            ret.data.number = if epoch == -1 { 0 } else { epoch };
-        }
-        if conv.kind != 0 {
-            crate::allocation::xfree(fmt.cast());
-        }
-        setup(conv, None, None);
-        crate::allocation::xfree(enc.cast());
-    }
+    });
+    safe_tv::set_number(ret, epoch);
 }
 
 #[path = "datetime_funcs_retired.rs"]

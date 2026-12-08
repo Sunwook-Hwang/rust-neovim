@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::Watch;
 use core::ffi::CStr;
+use reovim_features::safe_facade::TypvalKind;
 
 pub struct ForInfo {
     semicolon: i32,
@@ -75,44 +76,41 @@ pub(crate) fn reovim_iteration_eval(
             reovim_base::editor_globals::add_emsg_skip(1);
         }
         let expr = crate::text::reovim_text_skipwhite(expr.add(2));
-        let mut tv_storage = userfunc::empty_value();
-        let tv: *mut Value = &mut tv_storage;
-        if reovim_eval0(expr, tv, cmd_ptr, context) == 1 {
+        let mut tv_val = userfunc::empty_value();
+        if reovim_eval0(expr, &mut tv_val, cmd_ptr, context) == 1 {
             *error = false;
             if !skip {
-                match (*tv).kind {
-                    LIST => {
-                        let list = (*tv).data.list;
-                        if list.is_null() {
-                            crate::value::typval_retired::entry_tv_clear(tv);
-                        } else {
+                let tv_ref = TypvalRef::from_ref(&tv_val);
+                match tv_ref.kind() {
+                    TypvalKind::List => {
+                        if let Some(list) = tv_ref.as_list_ptr() {
                             fi.list = list;
                             crate::value::reovim_tv_list_watch_add(list, &raw mut fi.watch);
                             fi.watch.item = (*list).first;
+                        } else {
+                            safe_tv::clear_val(&mut tv_val);
                         }
                     }
-                    BLOB => {
-                        if !(*tv).data.blob.is_null() {
+                    TypvalKind::Blob => {
+                        if !tv_val.data.blob.is_null() {
                             let mut copy = userfunc::empty_value();
-                            crate::value::reovim_tv_blob_copy((*tv).data.blob, &mut copy);
+                            crate::value::reovim_tv_blob_copy(tv_val.data.blob, &mut copy);
                             fi.blob = copy.data.blob;
                         }
-                        crate::value::typval_retired::entry_tv_clear(tv);
+                        safe_tv::clear_val(&mut tv_val);
                     }
-                    STRING => {
+                    TypvalKind::String => {
                         let mut owned = Vec::new();
-                        if !(*tv).data.string.is_null() {
-                            owned.extend_from_slice(
-                                CStr::from_ptr((*tv).data.string.cast()).to_bytes(),
-                            );
+                        if let Some(bytes) = tv_ref.as_nonnull_str_bytes() {
+                            owned.extend_from_slice(bytes);
                         }
                         owned.push(0);
                         fi.string = Some(owned);
-                        crate::value::typval_retired::entry_tv_clear(tv);
+                        safe_tv::clear_val(&mut tv_val);
                     }
                     _ => {
                         super::retired::hosts::reovim_iteration_diagnostic(1);
-                        crate::value::typval_retired::entry_tv_clear(tv);
+                        safe_tv::clear_val(&mut tv_val);
                     }
                 }
             }
@@ -129,21 +127,15 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
     // SAFETY: `fi` is an active `ForInfo` owned by the enclosing `:for` loop and `arg_ptr` is a valid C string.
     unsafe {
         if !fi.blob.is_null() {
-            if fi.blob_index >= (*fi.blob).array.len {
+            let b = &*fi.blob;
+            if b.array.len <= 0 || fi.blob_index >= b.array.len {
                 return false;
             }
-            let byte = *(*fi.blob)
-                .array
-                .data
-                .cast::<u8>()
-                .add(fi.blob_index as usize);
-            let mut tv = Value {
-                kind: NUMBER,
-                lock: 2,
-                data: Payload {
-                    number: i64::from(byte),
-                },
-            };
+            let bytes = core::slice::from_raw_parts(b.array.data, b.array.len as usize);
+            let byte = bytes[fi.blob_index as usize];
+            let mut tv = userfunc::empty_value();
+            tv.lock = 2;
+            ValueMut::from_value(&mut tv).set_number(i64::from(byte));
             fi.blob_index += 1;
             return super::retired::hosts::ex_let_vars(
                 arg_ptr,

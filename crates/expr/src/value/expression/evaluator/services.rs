@@ -21,88 +21,102 @@ pub(crate) const fn parse_dialog_kind(first_byte: u8, fallback: i32) -> i32 {
 }
 
 pub(crate) fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let mut msgbuf = [0u8; 65];
-        let mut buttonbuf = [0u8; 65];
-        let mut typebuf = [0u8; 65];
-        let mut buttons = ptr::null();
-        let mut default = 1;
-        let mut kind = DIALOG_GENERIC;
-        let mut error = false;
-        let message = crate::value::reovim_tv_get_string_buf_chk(&args[0], msgbuf.as_mut_ptr());
-        if message.is_null() {
+    let mut msgbuf = [0u8; 65];
+    let mut buttonbuf = [0u8; 65];
+    let mut typebuf = [0u8; 65];
+    let mut default = 1;
+    let mut kind = DIALOG_GENERIC;
+    let mut error = false;
+
+    let msg_cstr = safe_tv::get_string_buf(&args[0], &mut msgbuf);
+    if msg_cstr.is_none() {
+        error = true;
+    }
+    let mut btn_cstr = None;
+    if let Some(arg1) = args.get(1) {
+        btn_cstr = safe_tv::get_string_buf(arg1, &mut buttonbuf);
+        if btn_cstr.is_none() {
             error = true;
         }
-        if args.len() > 1 {
-            buttons = crate::value::reovim_tv_get_string_buf_chk(&args[1], buttonbuf.as_mut_ptr());
-            if buttons.is_null() {
+        if let Some(arg2) = args.get(2) {
+            let (val, err) = safe_tv::get_number_checked(arg2);
+            default = val as i32;
+            if err {
                 error = true;
             }
-            if args.len() > 2 {
-                default = crate::value::reovim_tv_get_number_chk(&args[2], &mut error) as i32;
-                if args.len() > 3 {
-                    let type_string =
-                        crate::value::reovim_tv_get_string_buf_chk(&args[3], typebuf.as_mut_ptr());
-                    if type_string.is_null() {
-                        error = true;
-                    } else {
-                        kind = parse_dialog_kind(*type_string, kind);
-                    }
+            if let Some(arg3) = args.get(3) {
+                if let Some(type_str) = safe_tv::get_string_buf(arg3, &mut typebuf) {
+                    kind =
+                        parse_dialog_kind(type_str.to_bytes().first().copied().unwrap_or(0), kind);
+                } else {
+                    error = true;
                 }
             }
         }
-        if buttons.is_null() || *buttons == 0 {
-            buttons = crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast());
-        }
-        if !error {
-            let msg_cstr = (!message.is_null()).then(|| core::ffi::CStr::from_ptr(message.cast()));
-            let btn_cstr = (!buttons.is_null()).then(|| core::ffi::CStr::from_ptr(buttons.cast()));
-            ret.data.number = i64::from(services_funcs_retired::service_dialog(
-                kind, msg_cstr, btn_cstr, default,
-            ));
-        }
+    }
+    if btn_cstr.is_none_or(|b| b.to_bytes().is_empty()) {
+        // SAFETY: `c"&Ok"` is a static NUL-terminated string; translation returns a live C string.
+        let ok = unsafe {
+            core::ffi::CStr::from_ptr(
+                crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast()).cast(),
+            )
+        };
+        btn_cstr = Some(ok);
+    }
+    if !error {
+        let choice = services_funcs_retired::service_dialog(kind, msg_cstr, btn_cstr, default);
+        ValueMut::from_value(ret).set_number(i64::from(choice));
     }
 }
 
 fn libcall_common(args: &[Value], ret: &mut Value, output_kind: i32) {
-    ret.kind = output_kind;
-    if output_kind != NUMBER {
-        ret.data.string = ptr::null_mut();
+    let mut ret_mut = ValueMut::from_value(ret);
+    if output_kind == NUMBER {
+        ret_mut.set_number(0);
+    } else {
+        ret_mut.set_empty_string();
     }
-    // SAFETY: `args` (3 slots per builtin arity) and `ret` are valid Values on the editor main thread.
-    unsafe {
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        if args[0].kind != STRING || args[1].kind != STRING {
-            return;
-        }
-        let library = args[0].data.string;
-        let function = args[1].data.string;
-        let string = if args[2].kind == STRING {
-            args[2].data.string
-        } else {
-            ptr::null_mut()
-        };
-        let input = args[2].data.number as i32;
-        let output = if output_kind == STRING {
-            ptr::addr_of_mut!(ret.data.string)
-        } else {
-            ptr::null_mut()
-        };
-        let mut number = 0;
-        if !funcs_retired::native::os_libcall(library, function, string, input, output, &mut number)
-        {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E364: Library call failed for \"%s()\"".as_ptr().cast(),
-                function,
-            );
-            return;
-        }
-        if output_kind == NUMBER {
-            ret.data.number = i64::from(number);
-        }
+    if safe_tv::is_secure() {
+        return;
+    }
+    let arg0 = TypvalRef::from_ref(&args[0]);
+    let arg1 = TypvalRef::from_ref(&args[1]);
+    if arg0.kind() != reovim_features::safe_facade::TypvalKind::String
+        || arg1.kind() != reovim_features::safe_facade::TypvalKind::String
+    {
+        return;
+    }
+    let library = arg0.as_str_ptr().unwrap_or(ptr::null()).cast_mut();
+    let function = arg1.as_str_ptr().unwrap_or(ptr::null()).cast_mut();
+    let arg2 = TypvalRef::from_ref(&args[2]);
+    let string = arg2.as_str_ptr().unwrap_or(ptr::null()).cast_mut();
+    let input = match args[2].scalar_snapshot() {
+        Some(crate::value::ScalarSnapshot::Number(n)) => n as i32,
+        Some(crate::value::ScalarSnapshot::Bool(b)) => b,
+        _ => 0,
+    };
+    let mut out_str: *mut u8 = ptr::null_mut();
+    let output = if output_kind == STRING {
+        &raw mut out_str
+    } else {
+        ptr::null_mut()
+    };
+    let mut number = 0;
+    // SAFETY: `library`, `function`, and `string` are null or valid C string pointers from `TypvalRef`.
+    let ok = unsafe {
+        funcs_retired::native::os_libcall(library, function, string, input, output, &mut number)
+    };
+    if !ok {
+        safe_tv::emit_string_error(
+            c"E364: Library call failed for \"%s()\"",
+            safe_tv::get_string(&args[1]),
+        );
+        return;
+    }
+    if output_kind == NUMBER {
+        ret_mut.set_number(i64::from(number));
+    } else {
+        ret_mut.set_owned_string(out_str);
     }
 }
 

@@ -1,6 +1,9 @@
 //! Provider dispatch preserves caller scope across reentrant Vimscript calls.
 use super::*;
+use crate::value::ListMut;
 pub use crate::value::expr_types::StackEntry;
+use crate::value::expression::safe_tv;
+use reovim_features::safe_facade::TypvalRef;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,19 +63,20 @@ pub unsafe extern "C" fn reovim_provider_has(
     throw_fast: bool,
 ) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated `feature` string on the main thread.
+    let bytes = unsafe { std::ffi::CStr::from_ptr(feature.cast()).to_bytes() };
+    let Some(norm_slice) = normalize_provider_feature(bytes) else {
+        return false;
+    };
+    let mut normalized = [0u8; 32];
+    format_provider_name(&mut normalized, b"", norm_slice, b"");
+    let mut buffer = [0u8; 256];
+    let mut tv = userfunc::empty_value();
+    // SAFETY: `norm_slice` is ASCII provider identifier; evaluator/autoload globals are live on the main thread.
     unsafe {
-        let bytes = std::ffi::CStr::from_ptr(feature.cast()).to_bytes();
-        let Some(norm_slice) = normalize_provider_feature(bytes) else {
-            return false;
-        };
         if throw_fast && !super::retired::hosts::nlua_is_deferred_safe() {
             super::retired::hosts::reovim_provider_diagnostic(0, ptr::null(), ptr::null());
             return false;
         }
-        let mut normalized = [0u8; 32];
-        format_provider_name(&mut normalized, b"", norm_slice, b"");
-        let mut buffer = [0u8; 256];
-        let mut tv = userfunc::empty_value();
         let mut len = format_provider_name(&mut buffer, b"g:loaded_", norm_slice, b"_provider");
         if reovim_eval_variable(buffer.as_ptr(), len, &mut tv, ptr::null_mut(), false, true) == 0 {
             let native = false;
@@ -101,7 +105,7 @@ pub unsafe extern "C" fn reovim_provider_has(
                 return false;
             }
         }
-        let mut ok = tv.kind == NUMBER && tv.data.number == 2;
+        let mut ok = TypvalRef::from_ref(&tv).as_number() == Some(2);
         if ok {
             format_provider_name(&mut buffer, b"provider#", norm_slice, b"#Call");
             if userfunc::reovim_user_find_func(buffer.as_ptr()).is_null() {
@@ -126,9 +130,9 @@ pub unsafe extern "C" fn reovim_provider_call(
     arguments: *mut List,
     discard: bool,
 ) -> Value {
+    use super::retired::hosts;
     // SAFETY: Caller supplies valid NUL-terminated `key`/`method` and optional `arguments` list.
-    unsafe {
-        use super::retired::hosts;
+    let mut ret = unsafe {
         if !reovim_provider_has(ptr::null(), key, false) {
             hosts::reovim_provider_diagnostic(3, key, ptr::null());
             return Value {
@@ -175,17 +179,9 @@ pub unsafe extern "C" fn reovim_provider_call(
                 lock: 0,
                 data: Payload { list: arguments },
             },
-            Value {
-                kind: UNKNOWN,
-                lock: 0,
-                data: Payload { number: 0 },
-            },
+            userfunc::empty_value(),
         ];
-        let mut ret = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut ret = userfunc::empty_value();
         if !arguments.is_null() {
             (*arguments).refs += 1;
         }
@@ -210,37 +206,39 @@ pub unsafe extern "C" fn reovim_provider_call(
             reovim_base::editor_globals::provider_call_nesting() - 1,
         );
         assert!(reovim_base::editor_globals::provider_call_nesting() >= 0);
-        if discard {
-            crate::value::typval_retired::entry_tv_clear(&mut ret);
-        }
         ret
+    };
+    if discard {
+        safe_tv::clear_val(&mut ret);
     }
+    ret
 }
 
 pub(crate) fn script_host_eval(key: &core::ffi::CStr, arg0: &Value, ret: &mut Value) {
-    // SAFETY: `key`, `arg0`, and `ret` are valid references on the editor main thread.
-    unsafe {
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        if arg0.kind != STRING {
-            (crate::value::typval_retired::reovim_value_message)(
-                crate::value::typval_retired::reovim_value_translate(
-                    c"E474: Invalid argument".as_ptr().cast(),
-                ),
-            );
-            return;
-        }
-        let list = crate::value::reovim_tv_list_alloc(1);
-        crate::value::reovim_tv_list_append_string(list, arg0.data.string, -1);
-        *ret = reovim_provider_call(
+    if safe_tv::is_secure() {
+        return;
+    }
+    let Some(bytes) = TypvalRef::from_ref(arg0).as_str_bytes() else {
+        safe_tv::emit_error(c"E474: Invalid argument");
+        return;
+    };
+    // SAFETY: `reovim_tv_list_alloc(1)` returns a fresh live `List` on the editor main thread.
+    let list_ptr = unsafe { crate::value::reovim_tv_list_alloc(1) };
+    // SAFETY: `list_ptr` was just returned by `reovim_tv_list_alloc(1)` and is live for this call.
+    let Some(mut list) = (unsafe { ListMut::from_raw(list_ptr) }) else {
+        return;
+    };
+    list.append_bytes(bytes);
+    // SAFETY: `key` is a valid NUL-terminated `CStr`, `eval` is static, and `list` is a live `List`.
+    *ret = unsafe {
+        reovim_provider_call(
             ptr::null(),
             key.as_ptr().cast_mut().cast(),
             c"eval".as_ptr().cast_mut().cast(),
-            list,
+            list.as_ptr(),
             false,
-        );
-    }
+        )
+    };
 }
 
 pub(crate) fn reovim_f_py3eval(args: &mut [Value], ret: &mut Value) {

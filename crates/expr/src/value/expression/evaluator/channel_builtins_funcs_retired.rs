@@ -27,10 +27,7 @@ pub(super) fn jobwait_queue() -> *mut c_void {
 }
 /// `emsg(_(e_invarg))`.
 pub(super) fn jobwait_invalid() {
-    // SAFETY: `e_invarg` is a static NUL-terminated error format string.
-    unsafe {
-        crate::message::emsg((&raw const e_invarg).cast());
-    }
+    crate::value::expression::safe_tv::emit_error(c"E474: Invalid argument");
 }
 
 /// `main_loop.events`, the queue job-wait drains while it blocks.

@@ -34,18 +34,15 @@ pub(crate) fn remaining_after_elapsed(remaining_ms: i64, before_ns: u64, now_ns:
 }
 
 pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
-    result.kind = NUMBER;
-    result.data.number = -1;
-    if args[0].kind != NUMBER {
+    ValueMut::from_value(result).set_number(-1);
+    let Some(timeout_num) = TypvalRef::from_ref(&args[0]).as_number() else {
         wait_builtin_funcs_retired::wait_invalid(c"1");
         return;
-    }
+    };
     let (interval_kind, interval_val) = match args.get(2) {
         Some(arg2) => (
             arg2.kind,
-            reovim_features::safe_facade::TypvalRef::from_ref(arg2)
-                .as_number()
-                .unwrap_or(0),
+            TypvalRef::from_ref(arg2).as_number().unwrap_or(0),
         ),
         None => (UNKNOWN, 0),
     };
@@ -53,10 +50,15 @@ pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
         wait_builtin_funcs_retired::wait_invalid(c"3");
         return;
     };
-    // SAFETY: `args` and `result` are valid references on the editor main thread; `main_loop` is live.
-    unsafe {
-        let timeout = args[0].data.number as i32;
-        let expression = args[1];
+    let timeout = timeout_num as i32;
+    let expression = args[1];
+    let mut argv = crate::value::expression::empty_value();
+    let mut value = argv;
+    let before_errors = reovim_base::editor_globals::called_emsg();
+    let mut remaining = i64::from(timeout);
+
+    // SAFETY: `main_loop` and `watcher` are valid on the editor main thread; `argv`/`value` are initialized `Value`s.
+    let status = unsafe {
         let watcher = crate::allocation::xmalloc(WATCHER_SIZE);
         funcs_retired::native::time_watcher_init(LOOP_POINTER, watcher, ptr::null_mut());
         *watcher.byte_add(WATCHER_EVENTS).cast::<*mut c_void>() = ptr::null_mut();
@@ -66,27 +68,23 @@ pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
             interval as u64,
             interval as u64,
         );
-        let mut argv = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        let mut value = argv;
         let mut error = false;
-        let before_errors = reovim_base::editor_globals::called_emsg();
         funcs_retired::native::ui_flush();
-        let mut remaining = i64::from(timeout);
         let mut before = if remaining > 0 {
             funcs_retired::native::os_hrtime()
         } else {
             0
         };
         loop {
-            if reovim_eval_expr_typval(&expression, false, &mut argv, 0, &mut value) != 1
-                || crate::value::reovim_tv_get_number_chk(&value, &mut error) != 0
+            if reovim_eval_expr_typval(&expression, false, &mut argv, 0, &mut value) != 1 {
+                break;
+            }
+            let (val_num, val_err) = safe_tv::get_number_checked(&value);
+            error = val_err;
+            if val_num != 0
                 || reovim_base::editor_globals::called_emsg() > before_errors
                 || error
-                || *GOT_INT
+                || safe_tv::got_int_flag()
             {
                 break;
             }
@@ -107,21 +105,27 @@ pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
                 }
             }
         }
-        if reovim_base::editor_globals::called_emsg() > before_errors || error {
-            result.data.number = -3;
-        } else if *GOT_INT {
+        let status = if reovim_base::editor_globals::called_emsg() > before_errors || error {
+            Some(-3)
+        } else if safe_tv::got_int_flag() {
             *GOT_INT = false;
             funcs_retired::native::vgetc();
-            result.data.number = -2;
-        } else if crate::value::reovim_tv_get_number_chk(&value, &mut error) != 0 {
-            result.data.number = 0;
-        }
+            Some(-2)
+        } else if safe_tv::get_number_checked(&value).0 != 0 {
+            Some(0)
+        } else {
+            None
+        };
         // Original expression result cleanup belongs to its evaluator; no new clear is added here.
         funcs_retired::native::time_watcher_stop(watcher);
         funcs_retired::native::time_watcher_close(
             watcher,
             wait_builtin_funcs_retired::reovim_wait_timer_closed,
         );
+        status
+    };
+    if let Some(code) = status {
+        ValueMut::from_value(result).set_number(code);
     }
 }
 

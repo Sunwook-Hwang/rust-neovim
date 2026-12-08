@@ -2,34 +2,20 @@
 //! callbacks, and the `getregion()`/`getregionpos()` table wrappers.
 #![allow(non_upper_case_globals)]
 pub(super) use super::*;
-pub(super) use crate::message::FormatArg;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// Reports an invalid `getregion()` argument.
 pub(super) fn reovim_region_diagnostic(kind: i32, number: i32, text: Option<&core::ffi::CStr>) {
-    // SAFETY: Static error formats and optional valid C string `text` on the main thread.
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::emsg((&raw const e_buffer_is_not_loaded).cast());
-            }
-            1 => {
-                let n = FormatArg::Signed(i64::from(number));
-                crate::message::semsg_fmt((&raw const e_invalid_line_number_nr).cast(), &[n]);
-            }
-            2 => {
-                let n = FormatArg::Signed(i64::from(number));
-                crate::message::semsg_fmt((&raw const e_invalid_column_number_nr).cast(), &[n]);
-            }
-            _ => {
-                let args = [
-                    FormatArg::Str(c"type".as_ptr().cast()),
-                    FormatArg::Str(text.map_or(ptr::null(), |s| s.as_ptr().cast())),
-                ];
-                crate::message::semsg_fmt((&raw const e_invargNval).cast(), &args);
-            }
-        }
+    use crate::value::expression::safe_tv;
+    match kind {
+        0 => safe_tv::emit_error(c"E681: Buffer is not loaded"),
+        1 => safe_tv::emit_number_error(c"E966: Invalid line number: %ld", i64::from(number)),
+        2 => safe_tv::emit_number_error(c"E964: Invalid column number: %ld", i64::from(number)),
+        _ => safe_tv::emit_string_error(
+            c"E475: Invalid value for argument type: %s",
+            text.unwrap_or(c"[NULL]"),
+        ),
     }
 }
 

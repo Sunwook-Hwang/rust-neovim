@@ -2,11 +2,7 @@
 use super::*;
 
 pub(crate) fn reovim_f_copy(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
-    unsafe {
-        parser::var_item_copy(&frame, ptr::null(), &args[0], ret, false, 0);
-    }
+    safe_tv::deep_copy_into(&mut args[0], ret, false, false);
 }
 
 pub(crate) fn reovim_f_flatten(args: &mut [Value], ret: &mut Value) {
@@ -40,9 +36,9 @@ pub(crate) fn reovim_f_min(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_json_encode(args: &mut [Value], ret: &mut Value) {
-    ret.kind = STRING;
     // SAFETY: `args[0]` is a valid `Value` reference on the editor main thread.
-    ret.data.string = unsafe { parser::reovim_encode_tv2json(&mut args[0], ptr::null_mut()) };
+    let encoded = unsafe { parser::reovim_encode_tv2json(&mut args[0], ptr::null_mut()) };
+    ValueMut::from_value(ret).set_owned_string(encoded);
 }
 
 pub(crate) fn reovim_f_match(args: &mut [Value], ret: &mut Value) {
@@ -71,9 +67,10 @@ pub(crate) fn reovim_f_matchstrpos(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args[0]` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let format = c"%p".as_ptr().cast();
+    let format = c"%p".as_ptr().cast();
+    let mut buf = Vec::new();
+    // SAFETY: `args[0]` is a valid `Value` on the editor main thread; `buf` is sized to `len + 1`.
+    let written = unsafe {
         let len = crate::format::output::reovim_vsnprintf_typval(
             ptr::null_mut(),
             0,
@@ -81,14 +78,16 @@ pub(crate) fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
             ptr::null_mut(),
             &mut args[0],
         );
-        ret.kind = STRING;
-        ret.data.string = crate::allocation::xmalloc(len as usize + 1).cast();
+        let buf_len = usize::try_from(len).unwrap_or(0);
+        buf.resize(buf_len + 1, 0);
         crate::format::output::reovim_vsnprintf_typval(
-            ret.data.string,
-            len as usize + 1,
+            buf.as_mut_ptr(),
+            buf.len(),
             format,
             ptr::null_mut(),
             &mut args[0],
         );
-    }
+        buf_len
+    };
+    ValueMut::from_value(ret).set_bytes(&buf[..written]);
 }

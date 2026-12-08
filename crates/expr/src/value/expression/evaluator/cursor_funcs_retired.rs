@@ -7,7 +7,7 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `setmark_pos(name, position.cast(), number, NULL.cast())`.
 pub(crate) fn set_mark(name: i32, position: &mut Position, number: i32) -> i32 {
-    // SAFETY: `position` is a valid mutable `Position` and `setmark_pos` accepts a null `fnum` override.
+    // SAFETY: `position` is a valid mutable `Position` and `setmark_pos` accepts a null `view` override.
     unsafe {
         setmark_pos(
             name,
