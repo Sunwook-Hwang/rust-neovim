@@ -174,7 +174,7 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffch
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcdrain;
-use crate::ffi::libc_ext::{fprintf, fputs, setbuf, stderr, stdout};
+use crate::ffi::libc_ext::{setbuf, stderr, stdout};
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
 use crate::options::option_retired::{
     c_set_option_direct as set_option_direct,
@@ -489,28 +489,19 @@ pub(super) fn scan_api_info() {
 
 pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>) -> ! {
     if kind == ScanError::DuplicateScript {
-        let opt_ptr = opt.map_or(ptr::null(), CStr::as_ptr);
-        let arg_ptr = arg.map_or(ptr::null(), CStr::as_ptr);
-        // SAFETY: `opt_ptr`/`arg_ptr` are valid NUL-terminated C strings; `IObuff` has capacity `IOSIZE`.
-        unsafe {
-            crate::message::format_to_buf(
-                globals_retired::IObuff.get().cast(),
-                IOSIZE,
-                c"Attempt to open script file again: \"%s %s\"\n"
-                    .as_ptr()
-                    .cast(),
-                &[
-                    crate::message::FormatArg::Str(opt_ptr.cast()),
-                    crate::message::FormatArg::Str(arg_ptr.cast()),
-                ],
-            );
-            fprintf(
-                c_stderr(),
-                c"%s".as_ptr().cast(),
-                globals_retired::IObuff.get().cast_const().cast::<c_char>(),
-            );
-            os_exit(2);
+        use std::io::Write;
+        let mut out = std::io::stderr();
+        let _ = out.write_all(b"Attempt to open script file again: \"");
+        if let Some(opt) = opt {
+            let _ = out.write_all(opt.to_bytes());
         }
+        let _ = out.write_all(b" ");
+        if let Some(arg) = arg {
+            let _ = out.write_all(arg.to_bytes());
+        }
+        let _ = out.write_all(b"\"\n");
+        // SAFETY: Exits with status 2 after reporting duplicate script error.
+        unsafe { os_exit(2) }
     }
     let msg = scan_error_message(kind).unwrap_or(ERR_OPT_UNKNOWN);
     diagnostics::mainerr(msg, opt, None)
@@ -558,10 +549,8 @@ pub(super) fn entry_missing_lua_arg(arg: Option<&CStr>) {
 }
 
 pub(super) fn entry_stderr_text(message: &CStr) {
-    // SAFETY: `message` is a valid NUL-terminated C string.
-    unsafe {
-        fputs(message.as_ptr().cast(), c_stderr());
-    }
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(message.to_bytes());
 }
 
 pub(super) fn entry_stdio_channel() -> bool {
@@ -645,14 +634,11 @@ pub(super) fn entry_open_script_output(path: &CStr, append: bool) -> bool {
 }
 
 pub(super) fn entry_script_output_error(path: &CStr) {
-    // SAFETY: `path` is a valid NUL-terminated CStr matching the `%s` format specifier.
-    unsafe {
-        fprintf(
-            c_stderr(),
-            c"Cannot open for script output: \"".as_ptr().cast(),
-        );
-        fprintf(c_stderr(), c"%s\"\n".as_ptr().cast(), path.as_ptr());
-    }
+    use std::io::Write;
+    let mut out = std::io::stderr();
+    let _ = out.write_all(b"Cannot open for script output: \"");
+    let _ = out.write_all(path.to_bytes());
+    let _ = out.write_all(b"\"\n");
 }
 
 pub(super) fn entry_mark_init() {
@@ -945,10 +931,8 @@ pub(crate) fn exit_restore_title() {
 }
 
 pub(crate) fn exit_stderr(message: &CStr) {
-    // SAFETY: `message` is a valid NUL-terminated C string.
-    unsafe {
-        fputs(message.as_ptr().cast(), c_stderr());
-    }
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(message.to_bytes());
 }
 
 #[cfg(test)]
