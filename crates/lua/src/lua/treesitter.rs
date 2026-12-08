@@ -132,6 +132,11 @@ fn node_check_opt(lua: LuaStack, index: i32) -> Option<Node> {
     }
 }
 
+/// Validates and reads a `treesitter_node` userdata at `index` (raising Lua arg error on mismatch).
+fn node_check(lua: LuaStack, index: i32) -> Node {
+    node_check_opt(lua, index).expect("check_udata raises on invalid treesitter_node")
+}
+
 /// # Safety
 /// Lua stack slot is node userdata with the original treesitter_node metatable.
 pub unsafe extern "C-unwind" fn reovim_ts_node_check(state: *mut State, index: i32) -> Node {
@@ -1152,6 +1157,7 @@ unsafe fn step_gc_for_large_tree(state: *mut State, tree: *const c_void) {
     }
 }
 pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
+    let node = node_check(lua, 1);
     let query = reovim_ts_query_check(lua, 2);
     if lua.get_top() >= 3 && lua.type_at(3) != NIL && lua.type_at(3) != TABLE {
         lua.arg_error(3, c"table expected");
@@ -1180,9 +1186,8 @@ pub extern "C-unwind" fn reovim_ts_push_querycursor(lua: LuaStack) -> i32 {
     };
     lua.pop(1);
     let s = lua.as_ptr();
-    // SAFETY: `s` is a live `lua_State*` passed by LuaJIT; node/query userdata are validated.
+    // SAFETY: `s` is a live `lua_State*` passed by LuaJIT; `node` and `query` are validated above.
     unsafe {
-        let node = reovim_ts_node_check(s, 1);
         let cursor = ts_query_cursor_new();
         ts_query_cursor_set_point_range(
             cursor,
