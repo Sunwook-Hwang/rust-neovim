@@ -19,9 +19,6 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, MemfileTag, buf, memfile, win};
 
-// Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
-const LOOP_EVENTS_OFFSET: usize = crate::event::runtime::LOOP_EVENTS;
-
 pub(super) const VV_PROGNAME: c_int = 27;
 const VV_SWAPCOMMAND: c_int = 49;
 const VV_OLDFILES: c_int = 58;
@@ -384,16 +381,7 @@ pub(super) fn startup_set_shortmess(value: &CStr) {
 }
 
 fn event_teardown() -> bool {
-    // SAFETY: `main_loop` is initialized before teardown and `LOOP_EVENTS_OFFSET` is its events queue field.
-    unsafe {
-        let events = *(globals_retired::main_loop
-            .get()
-            .cast_const()
-            .cast::<u8>()
-            .add(LOOP_EVENTS_OFFSET)
-            .cast::<*mut c_void>());
-        reovim_event_teardown(globals_retired::main_loop.get().cast(), events)
-    }
+    reovim_event_teardown()
 }
 
 fn reovim_exit_drain_output() {
@@ -751,20 +739,7 @@ pub(super) fn entry_unnamed_clipboard() -> bool {
 // ============================================================================
 
 pub(super) fn event_init() {
-    // SAFETY: `main_loop` and `resize_events` are static globals initialized on the main thread.
-    unsafe {
-        let events_ptr = globals_retired::main_loop
-            .get()
-            .cast_const()
-            .cast::<u8>()
-            .add(LOOP_EVENTS_OFFSET)
-            .cast::<*mut c_void>();
-        reovim_event_init(
-            globals_retired::main_loop.get().cast(),
-            events_ptr,
-            globals_retired::resize_events.get().cast(),
-        );
-    }
+    reovim_event_init();
     startup_time_msg(c"event init");
 }
 

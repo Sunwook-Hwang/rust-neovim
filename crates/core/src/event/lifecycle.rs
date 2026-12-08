@@ -59,19 +59,21 @@ fn used_stdin() -> bool {
     reovim_base::editor_globals::used_stdin()
 }
 
-/// # Safety
-/// The three pointers refer to the native main loop, its events field and the resize queue slot.
-pub unsafe extern "C" fn reovim_event_init(
-    main_loop: *mut c_void,
-    events: *const *mut c_void,
-    resize_events: *mut *mut c_void,
-) {
-    // SAFETY: Called once during main-thread startup with valid loop and queue pointers.
+pub fn reovim_event_init() {
+    let main_loop: *mut c_void = crate::startup::globals_retired::main_loop.get().cast();
+    let resize_events: *mut *mut c_void =
+        crate::startup::globals_retired::resize_events.get().cast();
+    // SAFETY: Called once during main-thread startup with valid static loop and queue globals.
     unsafe {
         let _host = runtime::native_host();
         loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut());
         reovim_env_init();
-        *resize_events = multiqueue::reovim_multiqueue_new_child((*events).cast()).cast();
+        let events = main_loop
+            .cast::<u8>()
+            .add(runtime::LOOP_EVENTS)
+            .cast::<*mut c_void>()
+            .read();
+        *resize_events = multiqueue::reovim_multiqueue_new_child(events.cast()).cast();
         autocmd_commands::init();
         reovim_signal_init();
         channel::reovim_channel_channel_init();
@@ -80,12 +82,7 @@ pub unsafe extern "C" fn reovim_event_init(
     }
 }
 
-/// # Safety
-/// The caller owns the main loop and passes its current event queue, possibly null during startup.
-pub unsafe extern "C" fn reovim_event_teardown(
-    main_loop: *mut c_void,
-    events: *mut c_void,
-) -> bool {
+pub fn reovim_event_teardown() -> bool {
     // SAFETY: Exit-time L3 stats dump has no preconditions.
     unsafe { crate::upcalls_l3::reovim_upcall_l3_dump_exit_stats() };
     // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
@@ -104,8 +101,14 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::autocmd::engine::dump_fire_stats();
     // SAFETY: Exit-time L5 cinkeys stats dump has no preconditions.
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_dump_cinkeys_stats() };
+    let main_loop: *mut c_void = crate::startup::globals_retired::main_loop.get().cast();
     // SAFETY: Called once during main-thread teardown with exclusive ownership of `main_loop`.
     unsafe {
+        let events = main_loop
+            .cast::<u8>()
+            .add(runtime::LOOP_EVENTS)
+            .cast::<*mut c_void>()
+            .read();
         if events.is_null() {
             crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
             multiqueue::drain_item_freelist();
