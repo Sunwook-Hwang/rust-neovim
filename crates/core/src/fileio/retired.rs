@@ -1,13 +1,12 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
 use super::{encoding, names, patterns, read, reload, stdio};
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::reovim_xmemdupz,
     filesystem::{
         Stat,
         operations::{
-            reovim_os_closedir as os_closedir, reovim_os_copy, reovim_os_remove,
-            reovim_os_rename as os_rename, reovim_os_rmdir as os_rmdir,
-            reovim_os_scandir as os_scandir,
+            reovim_os_copy, reovim_os_remove, reovim_os_rename as os_rename,
+            reovim_os_rmdir as os_rmdir,
         },
         reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
         reovim_os_fileinfo_link,
@@ -116,14 +115,7 @@ pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
 #[allow(non_upper_case_globals)]
 pub static vim_tempdir_dp: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 
-pub(crate) static VIM_TEMPDIR: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static ALREADY_WARNED: SyncCell<bool> = SyncCell::new(false);
-
-// The scan writes an inline uv_fs_t and uv_dirent_t into this storage.
-#[repr(C, align(16))]
-struct Request {
-    data: [u8; 512],
-}
 
 #[inline]
 pub(super) fn msg_listdo_overwrite() -> i32 {
@@ -496,6 +488,59 @@ fn rename_temp_candidate(from: &[u8], suffix_idx: u8) -> Vec<u8> {
     tmp
 }
 
+#[cfg(unix)]
+fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::path::Path::new(std::ffi::OsStr::from_bytes(
+        path_bytes,
+    )))
+}
+
+#[cfg(not(unix))]
+fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
+    std::str::from_utf8(path_bytes)
+        .ok()
+        .map(std::path::Path::new)
+}
+
+/// Pure Safe Rust directory scanner replacing `MaybeUninit<Request>` + `os_scandir` +
+/// `GArray`/`reovim_sort_strings`. Returns lexicographically sorted entry basenames.
+/// `filter` receives each NUL-terminated entry name: `< 0` stops scanning, `0` skips, `> 0` keeps.
+fn read_dir_entries_filtered(
+    path_bytes: &[u8],
+    mut filter: impl FnMut(&[u8]) -> i32,
+) -> std::io::Result<Vec<Vec<u8>>> {
+    let path = bytes_to_path(path_bytes).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid UTF-8 path")
+    })?;
+    let iter = std::fs::read_dir(path)?;
+    let mut entries = Vec::with_capacity(20);
+    let mut scratch = Vec::new();
+    for item in iter {
+        let Ok(entry) = item else {
+            continue;
+        };
+        let file_name = entry.file_name();
+        let bytes = file_name.as_encoded_bytes();
+        if is_dot_or_dotdot(bytes) {
+            continue;
+        }
+        scratch.clear();
+        scratch.extend_from_slice(bytes);
+        scratch.push(0);
+        let verdict = filter(&scratch);
+        if verdict < 0 {
+            break;
+        }
+        if verdict == 0 {
+            continue;
+        }
+        entries.push(bytes.to_vec());
+    }
+    entries.sort();
+    Ok(entries)
+}
+
 pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated path pointer.
     unsafe {
@@ -503,29 +548,18 @@ pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
         if !(reovim_os_fileinfo_link(name, st.as_mut_ptr()) && is_mode_dir(st.assume_init().mode)) {
             return if reovim_os_remove(name) == 0 { 0 } else { -1 };
         }
-        let mut gap = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
-        };
-        if c_readdir_core(&raw mut gap, name, ptr::null_mut(), None) == 0 {
-            return -1;
-        }
-        let mut ret = 0;
         let base = CStr::from_ptr(name.cast()).to_bytes();
-        let count = usize::try_from(gap.len).unwrap_or(0);
-        for i in 0..count {
-            let entry = *gap.data.cast::<*mut u8>().add(i);
-            let ebytes = CStr::from_ptr(entry.cast()).to_bytes();
-            let full = join_child_path_nul(base, ebytes);
+        let Ok(entries) = read_dir_entries_filtered(base, |_| 1) else {
+            directory_error(name);
+            return -1;
+        };
+        let mut ret = 0;
+        for entry in &entries {
+            let full = join_child_path_nul(base, entry);
             if remove_recursive(full.as_ptr()) != 0 {
                 ret = -1;
             }
-            reovim_xfree(entry.cast());
         }
-        reovim_xfree(gap.data.cast());
         if os_rmdir(name) != 0 {
             ret = -1;
         }
@@ -612,40 +646,21 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
     // SAFETY: Caller passes valid `gap`, NUL-terminated `path`, and optional `checkitem` callback.
     unsafe {
         reovim_ga_init(gap, size_of::<*mut u8>() as i32, 20);
-        let mut request = MaybeUninit::<Request>::uninit();
-        let dir = request.as_mut_ptr().cast();
-        if !os_scandir(dir, path) {
+        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
+        let Ok(entries) = read_dir_entries_filtered(path_bytes, |nul_name| {
+            checkitem.map_or(1, |check| check(context, nul_name.as_ptr()))
+        }) else {
             directory_error(path);
             return 0;
-        }
-        loop {
-            let name = crate::filesystem::operations::os_scandir_next(dir);
-            if name.is_null() {
-                break;
+        };
+        if !entries.is_empty() {
+            reovim_ga_grow(gap, entries.len() as i32);
+            let out = (*gap).data.cast::<*mut u8>();
+            for (i, entry) in entries.iter().enumerate() {
+                out.add(i)
+                    .write(reovim_xmemdupz(entry.as_ptr().cast(), entry.len()).cast());
             }
-            if is_dot_or_dotdot(CStr::from_ptr(name.cast()).to_bytes()) {
-                continue;
-            }
-            if let Some(check) = checkitem {
-                let result = check(context, name);
-                if result < 0 {
-                    break;
-                }
-                if result == 0 {
-                    continue;
-                }
-            }
-            reovim_ga_grow(gap, 1);
-            (*gap)
-                .data
-                .cast::<*mut u8>()
-                .add((*gap).len as usize)
-                .write(reovim_xstrdup(name));
-            (*gap).len += 1;
-        }
-        os_closedir(dir);
-        if (*gap).len > 0 {
-            crate::text::reovim_sort_strings((*gap).data.cast(), (*gap).len);
+            (*gap).len = entries.len() as i32;
         }
         1
     }
@@ -701,21 +716,17 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
     }
 }
 pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
-    // SAFETY: Global `VIM_TEMPDIR` and `vim_tempdir_dp` are owned by this module.
+    let Some(dir) = crate::filesystem::tempdir::take_dir_for_delete() else {
+        return;
+    };
+    // SAFETY: `vim_tempdir_dp` is owned by this module and `dir` is NUL-terminated.
     unsafe {
-        let dir = *VIM_TEMPDIR.get();
-        if dir.is_null() {
-            return;
-        }
         #[cfg(unix)]
         if !(*vim_tempdir_dp.get()).is_null() {
             closedir(*vim_tempdir_dp.get());
             *vim_tempdir_dp.get() = ptr::null_mut();
         }
-        *crate::paths::native::tail(dir).sub(1) = 0;
-        remove_recursive(dir);
-        reovim_xfree(dir.cast());
-        *VIM_TEMPDIR.get() = ptr::null_mut();
+        remove_recursive(dir.as_ptr());
     }
 }
 pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
@@ -833,5 +844,36 @@ mod tests {
             assert_eq!(valid_symlink_len(16, 16), None);
             assert_eq!(valid_symlink_len(5, 16), Some(5));
         }
+    }
+
+    #[test]
+    fn read_dir_entries_filtered_sorts_and_filters_entries() {
+        let dir =
+            std::env::temp_dir().join(format!("rvim_b113_readdir_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zebra.txt"), b"z").unwrap();
+        std::fs::write(dir.join("alpha.txt"), b"a").unwrap();
+        std::fs::write(dir.join("skip.tmp"), b"s").unwrap();
+
+        let dir_bytes = dir.as_os_str().as_encoded_bytes();
+        let all = read_dir_entries_filtered(dir_bytes, |_| 1).unwrap();
+        assert_eq!(
+            all,
+            vec![
+                b"alpha.txt".to_vec(),
+                b"skip.tmp".to_vec(),
+                b"zebra.txt".to_vec(),
+            ]
+        );
+
+        let filtered = read_dir_entries_filtered(dir_bytes, |nul_name| {
+            assert_eq!(nul_name.last(), Some(&0));
+            i32::from(nul_name.ends_with(b".txt\0"))
+        })
+        .unwrap();
+        assert_eq!(filtered, vec![b"alpha.txt".to_vec(), b"zebra.txt".to_vec()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,28 +3,94 @@ use super::{
     operations::{reovim_os_mkdir, reovim_os_mkdtemp, reovim_os_rmdir},
     reovim_os_file_owned, reovim_os_getperm, reovim_os_isdir,
 };
+use crate::allocation::reovim_xmemdupz;
 use crate::environment::{reovim_expand_env, reovim_os_env_exists, reovim_os_get_username};
-use crate::{
-    allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
-    text::length,
+use crate::fileio::retired::{
+    MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, temp_log as log, temp_mask, vim_tempdir_dp,
 };
-use core::{ffi::CStr, ptr};
-use reovim_base::SyncCell;
+use core::{cell::RefCell, ffi::CStr, ptr};
 use std::io::Write;
 
-use crate::fileio::retired::{
-    MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, VIM_TEMPDIR, temp_log as log, temp_mask,
-    vim_tempdir_dp,
-};
+/// Safe Rust state for the per-editor private temporary directory, replacing raw
+/// `VIM_TEMPDIR: SyncCell<*mut u8>`, `DISAPPEARED`, and `COUNT` globals.
+#[derive(Debug, Default)]
+struct TempDirState {
+    /// NUL-terminated directory path ending with the native path separator.
+    /// Stored as a boxed slice so its address remains stable while live.
+    dir: Option<Box<[u8]>>,
+    disappeared: i32,
+    count: u64,
+}
 
-static DISAPPEARED: SyncCell<i32> = SyncCell::new(0);
-static COUNT: SyncCell<u64> = SyncCell::new(0);
+impl TempDirState {
+    fn dir_ptr(&self) -> *mut u8 {
+        self.dir
+            .as_deref()
+            .map_or(ptr::null_mut(), |b| b.as_ptr().cast_mut())
+    }
+
+    fn set_dir(&mut self, full_path: &[u8], trailing_sep: Option<u8>) {
+        let mut buf = Vec::with_capacity(full_path.len() + usize::from(trailing_sep.is_some()) + 1);
+        buf.extend_from_slice(full_path);
+        if let Some(sep) = trailing_sep {
+            buf.push(sep);
+        }
+        buf.push(0);
+        self.dir = Some(buf.into_boxed_slice());
+    }
+
+    fn record_disappeared(&mut self) -> i32 {
+        self.disappeared += 1;
+        self.disappeared
+    }
+
+    fn clear_dir(&mut self) {
+        self.dir = None;
+    }
+
+    fn take_dir_without_trailing_sep(&mut self) -> Option<Vec<u8>> {
+        let boxed = self.dir.take()?;
+        let mut bytes = boxed.into_vec();
+        if bytes.last() == Some(&0) {
+            bytes.pop();
+        }
+        if bytes.last().is_some_and(|&b| b == b'/' || b == b'\\') {
+            bytes.pop();
+        }
+        bytes.push(0);
+        Some(bytes)
+    }
+
+    fn next_tempname_bytes(&mut self) -> Option<Vec<u8>> {
+        let dir = self.dir.as_deref()?;
+        let prefix = &dir[..dir.len().saturating_sub(1)];
+        let counter = self.count;
+        self.count = counter.wrapping_add(1);
+        let mut name = Vec::with_capacity(prefix.len() + 20);
+        name.extend_from_slice(prefix);
+        write!(name, "{counter}").ok()?;
+        Some(name)
+    }
+}
+
+thread_local! {
+    static TEMP_DIR: RefCell<TempDirState> = RefCell::new(TempDirState::default());
+}
+
+pub(crate) fn take_dir_for_delete() -> Option<Vec<u8>> {
+    TEMP_DIR.with(|cell| cell.borrow_mut().take_dir_without_trailing_sep())
+}
 
 #[cfg(unix)]
 unsafe fn open_dir() {
+    let dir_ptr = TEMP_DIR.with(|cell| cell.borrow().dir_ptr());
+    if dir_ptr.is_null() {
+        return;
+    }
+    // SAFETY: `vim_tempdir_dp` is main-thread module state and `dir_ptr` is NUL-terminated.
     unsafe {
         if (*vim_tempdir_dp.get()).is_null() {
-            let dir = crate::ffi::libc_ext::opendir(*VIM_TEMPDIR.get());
+            let dir = crate::ffi::libc_ext::opendir(dir_ptr);
             if !dir.is_null() {
                 *vim_tempdir_dp.get() = dir;
                 crate::fileio::retired::temp_lock(dir);
@@ -37,23 +103,18 @@ unsafe fn open_dir() {
 unsafe fn open_dir() {}
 
 unsafe fn set(name: *const u8) -> bool {
+    let mut tmp = vec![0u8; MAXPATHL + 2];
+    // SAFETY: Caller passes a valid NUL-terminated `name`; `tmp` has capacity `MAXPATHL + 2`.
     unsafe {
-        let tmp = reovim_verbose_try_malloc(MAXPATHL + 2).cast::<u8>();
-        if tmp.is_null() {
-            return false;
-        }
-        crate::paths::native::full_into(name, tmp, MAXPATHL);
-        let mut n = length(tmp);
-        if !crate::paths::native::after_separator(tmp, tmp.add(n)) {
-            *tmp.add(n) = crate::paths::native::native_separator();
-            n += 1;
-            *tmp.add(n) = 0;
-        }
-        *VIM_TEMPDIR.get() = reovim_xmemdupz(tmp.cast(), n).cast();
+        crate::paths::native::full_into(name, tmp.as_mut_ptr(), MAXPATHL);
+        let len = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes().len();
+        let trailing_sep =
+            (!crate::paths::native::after_separator(tmp.as_ptr(), tmp.as_ptr().add(len)))
+                .then(|| crate::paths::native::native_separator());
+        TEMP_DIR.with(|cell| cell.borrow_mut().set_dir(&tmp[..len], trailing_sep));
         open_dir();
-        reovim_xfree(tmp.cast());
-        true
     }
+    true
 }
 
 unsafe fn make() {
@@ -137,38 +198,66 @@ unsafe fn make() {
 
 /// `vim_gettempdir()`: the private temp directory, created on first use.
 pub unsafe fn get() -> *mut u8 {
+    let cur = TEMP_DIR.with(|cell| cell.borrow().dir_ptr());
+    // SAFETY: `cur` is either null or a live NUL-terminated path owned by `TEMP_DIR`.
     unsafe {
-        if (*VIM_TEMPDIR.get()).is_null() || !reovim_os_isdir(*VIM_TEMPDIR.get()) {
-            if !(*VIM_TEMPDIR.get()).is_null() {
-                *DISAPPEARED.get() += 1;
-                log(
-                    if *DISAPPEARED.get() == 1 { 6 } else { 7 },
-                    *VIM_TEMPDIR.get(),
-                    ptr::null(),
-                    *DISAPPEARED.get(),
-                );
-                reovim_xfree((*VIM_TEMPDIR.get()).cast());
-                *VIM_TEMPDIR.get() = ptr::null_mut();
+        if cur.is_null() || !reovim_os_isdir(cur) {
+            if !cur.is_null() {
+                let count = TEMP_DIR.with(|cell| cell.borrow_mut().record_disappeared());
+                log(if count == 1 { 6 } else { 7 }, cur, ptr::null(), count);
+                TEMP_DIR.with(|cell| cell.borrow_mut().clear_dir());
             }
             make();
         }
-        *VIM_TEMPDIR.get()
     }
+    TEMP_DIR.with(|cell| cell.borrow().dir_ptr())
 }
 
 /// `vim_tempname()`: a fresh name inside the private temp directory.
 pub unsafe fn tempname() -> *mut u8 {
+    // SAFETY: Ensures `TEMP_DIR` is initialized and returns a caller-owned NUL-terminated copy.
     unsafe {
-        let dir = get();
-        if dir.is_null() {
+        if get().is_null() {
             return ptr::null_mut();
         }
-        let prefix = CStr::from_ptr(dir.cast()).to_bytes();
-        let mut name = Vec::with_capacity(prefix.len() + 20);
-        name.extend_from_slice(prefix);
-        let counter = *COUNT.get();
-        *COUNT.get() = counter.wrapping_add(1);
-        write!(name, "{counter}").unwrap();
+        let Some(name) = TEMP_DIR.with(|cell| cell.borrow_mut().next_tempname_bytes()) else {
+            return ptr::null_mut();
+        };
         reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TempDirState;
+
+    #[test]
+    fn temp_dir_state_tracks_path_counter_disappearance_and_delete_strip() {
+        let mut state = TempDirState::default();
+        assert!(state.dir_ptr().is_null());
+        assert!(state.next_tempname_bytes().is_none());
+        assert!(state.take_dir_without_trailing_sep().is_none());
+
+        state.set_dir(b"/tmp/nvim.user/abc", Some(b'/'));
+        assert!(!state.dir_ptr().is_null());
+        assert_eq!(
+            state.next_tempname_bytes().as_deref(),
+            Some(b"/tmp/nvim.user/abc/0".as_slice())
+        );
+        assert_eq!(
+            state.next_tempname_bytes().as_deref(),
+            Some(b"/tmp/nvim.user/abc/1".as_slice())
+        );
+
+        assert_eq!(state.record_disappeared(), 1);
+        assert_eq!(state.record_disappeared(), 2);
+
+        let del = state.take_dir_without_trailing_sep().unwrap();
+        assert_eq!(del, b"/tmp/nvim.user/abc\0");
+        assert!(state.dir_ptr().is_null());
+
+        state.set_dir(b"/tmp/already/", None);
+        state.clear_dir();
+        assert!(state.dir_ptr().is_null());
     }
 }
