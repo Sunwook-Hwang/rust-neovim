@@ -304,6 +304,83 @@ impl Scrollback {
 thread_local! {
     static SCROLLBACK: core::cell::RefCell<Scrollback> =
         core::cell::RefCell::new(Scrollback::default());
+    static SOURCE_TRACKER: core::cell::RefCell<SourceTracker> =
+        core::cell::RefCell::new(SourceTracker::default());
+    static CONFIRM: core::cell::RefCell<ConfirmState> =
+        core::cell::RefCell::new(ConfirmState::default());
+}
+
+/// Safe Rust error-source location tracker replacing `LAST_SOURCING_NAME` (`xstrdup`/`free`)
+/// and `LAST_SOURCING_LNUM`.
+#[derive(Debug, Default)]
+struct SourceTracker {
+    last_name: Option<Vec<u8>>,
+    last_line: i32,
+}
+
+impl SourceTracker {
+    fn reset(&mut self) {
+        self.last_name = None;
+        self.last_line = 0;
+    }
+
+    fn is_different_name(&self, name: &[u8]) -> bool {
+        self.last_name.as_deref() != Some(name)
+    }
+
+    fn needs_line(&self, name: &[u8], line: i32) -> bool {
+        line != 0 && (self.is_different_name(name) || line != self.last_line)
+    }
+
+    fn set_line(&mut self, line: i32) {
+        self.last_line = line;
+    }
+
+    fn set_name(&mut self, name: Option<&[u8]>) {
+        self.last_name = name.map(|n| n.to_vec());
+    }
+}
+
+/// Safe Rust confirm-dialog state replacing `CONFIRM_MSG`, `CONFIRM_BUTTONS` (`malloc`/`free`),
+/// and `CONFIRM_MSG_USED`.
+#[derive(Debug, Default)]
+struct ConfirmState {
+    /// Optional NUL-terminated dialog prompt text.
+    text: Option<Vec<u8>>,
+    /// NUL-terminated formatted buttons prompt (e.g. `"[Y]es, (N)o: \0"`).
+    buttons: Vec<u8>,
+    /// Nesting depth while displaying the confirm message.
+    used: i32,
+}
+
+impl ConfirmState {
+    fn has_text(&self) -> bool {
+        self.text.is_some()
+    }
+
+    fn is_used(&self) -> bool {
+        self.used != 0
+    }
+
+    fn set_dialog(&mut self, text_bytes: &[u8], ext_messages: bool, buttons: Vec<u8>) {
+        let mut text = vec![0u8; text_bytes.len() + 3];
+        let len = format_confirm_text(text_bytes, ext_messages, &mut text);
+        text.truncate(len + 1);
+        self.text = Some(text);
+        self.buttons = buttons;
+    }
+
+    fn clear_text(&mut self) {
+        self.text = None;
+    }
+
+    fn buttons_or_empty(&self) -> Vec<u8> {
+        if self.buttons.is_empty() {
+            vec![0]
+        } else {
+            self.buttons.clone()
+        }
+    }
 }
 #[repr(C)]
 pub struct SourceFrame {
@@ -1831,6 +1908,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
             reovim_base::editor_globals::redrawing_cmdline(),
         );
         let mut pending = -1;
+        let mut confirm_buttons_buf: Vec<u8>;
         loop {
             if reovim_base::editor_globals::msg_col() >= *host::columns() {
                 if *host::more() != 0 && !recurse {
@@ -1872,7 +1950,8 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                         && !reovim_base::editor_globals::exmode_active()
                     {
                         if more_prompt(0) {
-                            cursor = *host::confirm_buttons();
+                            confirm_buttons_buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
+                            cursor = confirm_buttons_buf.as_ptr();
                         }
                         if *host::quit_more() {
                             return;
@@ -2198,7 +2277,8 @@ unsafe fn more_prompt(typed: i32) -> bool {
             } else if code == i32::from(b':') || code == i32::from(b'q') || code == 3 || code == 27
             {
                 scroll = 0;
-                if code == i32::from(b':') && *host::confirm_used() == 0 {
+                let confirm_used = CONFIRM.with(|c| c.borrow().is_used());
+                if code == i32::from(b':') && !confirm_used {
                     crate::upcalls_l5_input::reovim_upcall_l5i_buf_typeahead_noflush(i32::from(
                         b':',
                     ));
@@ -2206,7 +2286,7 @@ unsafe fn more_prompt(typed: i32) -> bool {
                     reovim_base::editor_globals::set_skip_redraw(true);
                     *host::wait_return() = false;
                 }
-                if *host::confirm_used() != 0 {
+                if confirm_used {
                     result = true;
                 } else {
                     *host::interrupt() = true;
@@ -2856,13 +2936,8 @@ export!(reovim_msg,(text:*const u8,highlight:i32)->bool, {message(text,highlight
 export!(reovim_verb_msg,(text:*const u8)->i32, {verbose_enter();let result=message(text,0,false,false);verbose_leave();i32::from(result)});
 export!(reovim_msg_trunc,(text:*mut u8,force:bool,highlight:i32)->*mut u8, {add_history(text,-1,highlight);let text=may_truncate(force,text);reovim_base::editor_globals::set_msg_hist_off(true);let ok=message(text,highlight,false,false);reovim_base::editor_globals::set_msg_hist_off(false);if ok{text}else{ptr::null_mut()}});
 
-unsafe fn reset_source() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        reovim_base::allocation::ops::free((*host::last_source()).cast());
-        *host::last_source() = ptr::null_mut();
-        *host::last_source_line() = 0;
-    }
+fn reset_source() {
+    SOURCE_TRACKER.with(|s| s.borrow_mut().reset());
 }
 unsafe fn hit_return(newline: bool) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
@@ -3074,7 +3149,11 @@ unsafe fn wait_return(redraw: i32) {
         }
     }
 }
-export!(reovim_reset_last_sourcing,()->(), {reset_source()});
+/// # Safety
+/// Editor main-thread ABI entry point for resetting last error-source tracking.
+pub unsafe extern "C-unwind" fn reovim_reset_last_sourcing() {
+    reset_source();
+}
 export!(reovim_hit_return_msg,(newline:bool)->(), {hit_return(newline)});
 export!(reovim_wait_return,(redraw:i32)->(), {wait_return(redraw)});
 
@@ -3095,15 +3174,14 @@ unsafe fn other_source() -> bool {
         if !stack.data.is_null() && stack.len > 0 {
             let name = (*source_frame()).name;
             if !name.is_null() {
-                return (*host::last_source()).is_null()
-                    || core::ffi::CStr::from_ptr(name.cast())
-                        != core::ffi::CStr::from_ptr((*host::last_source()).cast());
+                let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+                return SOURCE_TRACKER.with(|s| s.borrow().is_different_name(bytes));
             }
         }
         false
     }
 }
-unsafe fn error_source() -> *mut u8 {
+unsafe fn error_source_bytes() -> Option<Vec<u8>> {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let stack = &*host::source_stack();
@@ -3120,29 +3198,30 @@ unsafe fn error_source() -> *mut u8 {
             };
             let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
             let capacity = name_bytes.len() + b"Error in :".len() + 1;
-            let buffer = reovim_base::allocation::ops::malloc(capacity).cast::<u8>();
-            let out = core::slice::from_raw_parts_mut(buffer, capacity);
-            let _ = format_error_in_name(name_bytes, out);
+            let mut out = vec![0u8; capacity];
+            let len = format_error_in_name(name_bytes, &mut out);
+            out.truncate(len + 1);
             reovim_base::allocation::ops::free(owned.cast());
-            return buffer;
+            return Some(out);
         }
-        ptr::null_mut()
+        None
     }
 }
-unsafe fn error_line() -> *mut u8 {
+unsafe fn error_line_bytes() -> Option<Vec<u8>> {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if !(*source_frame()).name.is_null()
-            && (other_source() || (*source_frame()).line != *host::last_source_line())
-            && (*source_frame()).line != 0
-        {
-            let capacity = 32usize;
-            let buffer = reovim_base::allocation::ops::malloc(capacity).cast::<u8>();
-            let out = core::slice::from_raw_parts_mut(buffer, capacity);
-            let _ = format_error_line_num((*source_frame()).line, out);
-            return buffer;
+        let name = (*source_frame()).name;
+        let line = (*source_frame()).line;
+        if !name.is_null() {
+            let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+            if SOURCE_TRACKER.with(|s| s.borrow().needs_line(bytes, line)) {
+                let mut out = vec![0u8; 32];
+                let len = format_error_line_num(line, &mut out);
+                out.truncate(len + 1);
+                return Some(out);
+            }
         }
-        ptr::null_mut()
+        None
     }
 }
 unsafe fn source(highlight: i32) {
@@ -3155,24 +3234,22 @@ unsafe fn source(highlight: i32) {
         *crate::startup::globals_retired::no_wait_return
             .get()
             .cast::<i32>() += 1;
-        let text = error_source();
-        if !text.is_null() {
+        if let Some(text) = error_source_bytes() {
             reovim_base::editor_globals::set_msg_scroll(1);
-            message(text, highlight, false, false);
-            reovim_base::allocation::ops::free(text.cast());
+            message(text.as_ptr(), highlight, false, false);
         }
-        let text = error_line();
-        if !text.is_null() {
-            message(text, retired::HLF_N, false, false);
-            reovim_base::allocation::ops::free(text.cast());
-            *host::last_source_line() = (*source_frame()).line;
+        if let Some(text) = error_line_bytes() {
+            message(text.as_ptr(), retired::HLF_N, false, false);
+            let line = (*source_frame()).line;
+            SOURCE_TRACKER.with(|s| s.borrow_mut().set_line(line));
         }
         if (*source_frame()).name.is_null() || other_source() {
-            reovim_base::allocation::ops::free((*host::last_source()).cast());
-            *host::last_source() = ptr::null_mut();
             let name = (*source_frame()).name;
-            if !name.is_null() {
-                *host::last_source() = crate::allocation::reovim_xstrdup(name);
+            if name.is_null() {
+                SOURCE_TRACKER.with(|s| s.borrow_mut().set_name(None));
+            } else {
+                let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+                SOURCE_TRACKER.with(|s| s.borrow_mut().set_name(Some(bytes)));
                 if !redirecting() {
                     put_character(10, highlight);
                 }
@@ -3184,9 +3261,6 @@ unsafe fn source(highlight: i32) {
         *host::source_recursive() = false;
     }
 }
-export!(reovim_other_sourcing_name,()->bool, {other_source()});
-export!(reovim_get_emsg_source,()->*mut u8, {error_source()});
-export!(reovim_get_emsg_lnum,()->*mut u8, {error_line()});
 export!(reovim_msg_source,(highlight:i32)->(), {source(highlight)});
 
 fn error_not_now() -> bool {
@@ -3237,19 +3311,17 @@ unsafe fn error(text: *const u8, kind: *const u8, highlight: i32, multiple: bool
             if *host::error_silent() != 0 {
                 if !reovim_base::editor_globals::emsg_noredir() {
                     start();
-                    let p = error_source();
-                    if !p.is_null() {
-                        let len = crate::garray::string_len(p);
-                        *p.add(len) = 10;
-                        redirect(p, (len + 1) as isize);
-                        reovim_base::allocation::ops::free(p.cast());
+                    if let Some(mut buf) = error_source_bytes() {
+                        if let Some(last) = buf.last_mut() {
+                            *last = b'\n';
+                        }
+                        redirect(buf.as_ptr(), buf.len() as isize);
                     }
-                    let p = error_line();
-                    if !p.is_null() {
-                        let len = crate::garray::string_len(p);
-                        *p.add(len) = 10;
-                        redirect(p, (len + 1) as isize);
-                        reovim_base::allocation::ops::free(p.cast());
+                    if let Some(mut buf) = error_line_bytes() {
+                        if let Some(last) = buf.last_mut() {
+                            *last = b'\n';
+                        }
+                        redirect(buf.as_ptr(), buf.len() as isize);
                     }
                     redirect(text, crate::garray::string_len(text) as isize);
                 }
@@ -3870,12 +3942,13 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool) {
 unsafe fn confirm_message() {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        *host::confirm_used() += 1;
-        if !(*host::confirm_text()).is_null() {
+        CONFIRM.with(|c| c.borrow_mut().used += 1);
+        let text = CONFIRM.with(|c| c.borrow().text.clone());
+        if let Some(text) = text {
             set_kind(c"confirm".as_ptr().cast());
-            puts(*host::confirm_text(), retired::HLF_M, false);
+            puts(text.as_ptr(), retired::HLF_M, false);
         }
-        *host::confirm_used() -= 1;
+        CONFIRM.with(|c| c.borrow_mut().used -= 1);
     }
 }
 unsafe fn repeat() {
@@ -3887,7 +3960,9 @@ unsafe fn repeat() {
         if *host::state() == retired::MODE_ASKMORE {
             more_message(true);
             *host::message_row() = *host::rows() - 1;
-        } else if *host::state() & host::command_mode() != 0 && !(*host::confirm_text()).is_null() {
+        } else if *host::state() & host::command_mode() != 0
+            && CONFIRM.with(|c| c.borrow().has_text())
+        {
             confirm_message();
             *host::message_row() = *host::rows() - 1;
         } else if *host::state() == retired::MODE_EXTERNCMD {
@@ -3931,7 +4006,6 @@ unsafe fn show_scroll() {
     }
 }
 export!(reovim_give_warning,(text:*const u8,highlight:bool,history:bool)->(), {warning(text,highlight,history)});
-export!(reovim_display_confirm_msg,()->(), {confirm_message()});
 export!(reovim_repeat_message,()->(), {repeat()});
 export!(reovim_show_sb_text,()->(), {show_scroll()});
 
@@ -3991,92 +4065,99 @@ fn measure_dialog_buttons(
     (button_length, hotkey_length)
 }
 
-unsafe fn dialog_alloc(text: *const u8, buttons: *const u8, hotkeys: *mut bool) -> *mut u8 {
+/// Pure Safe Rust formatter building both the display prompt (e.g. `"[Y]es, (N)o: \0"`)
+/// and the NUL-terminated lowercased hotkeys byte list for `:confirm` dialogs.
+fn format_confirm_buttons_and_hotkeys(
+    buttons: &[u8],
+    mut default: i32,
+    hotkeys_present: &[bool; 30],
+    char_len: impl Fn(&[u8]) -> usize,
+    mut copy_char: impl FnMut(&[u8], bool, &mut Vec<u8>),
+) -> (Vec<u8>, Vec<u8>) {
+    let mut formatted = Vec::with_capacity(buttons.len() + 16);
+    let mut hotkeys = Vec::with_capacity(32);
+    let mut current_hotkey_start = 0usize;
+    if !buttons.is_empty() {
+        copy_char(buttons, true, &mut hotkeys);
+    }
+    let mut first = !hotkeys_present[0];
+    let mut index = 0usize;
+    let mut pos = 0usize;
+    while pos < buttons.len() {
+        let b = buttons[pos];
+        if b == b'\n' {
+            formatted.extend_from_slice(b", ");
+            current_hotkey_start = hotkeys.len();
+            if pos + 1 < buttons.len() {
+                copy_char(&buttons[pos + 1..], true, &mut hotkeys);
+            }
+            if default != 0 {
+                default -= 1;
+            }
+            if index < 29 {
+                index += 1;
+                if !hotkeys_present[index] {
+                    first = true;
+                }
+            }
+        } else if b == b'&' || first {
+            if b == b'&' {
+                pos += 1;
+                if pos >= buttons.len() {
+                    break;
+                }
+            }
+            first = false;
+            if buttons[pos] == b'&' {
+                formatted.push(b'&');
+            } else {
+                formatted.push(if default == 1 { b'[' } else { b'(' });
+                copy_char(&buttons[pos..], false, &mut formatted);
+                formatted.push(if default == 1 { b']' } else { b')' });
+                hotkeys.truncate(current_hotkey_start);
+                copy_char(&buttons[pos..], true, &mut hotkeys);
+            }
+        } else {
+            copy_char(&buttons[pos..], false, &mut formatted);
+        }
+        let step = char_len(&buttons[pos..]).clamp(1, buttons.len() - pos);
+        pos += step;
+    }
+    formatted.extend_from_slice(b": \0");
+    hotkeys.push(0);
+    (formatted, hotkeys)
+}
+
+unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> Vec<u8> {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
         let buttons_bytes = core::ffi::CStr::from_ptr(buttons.cast()).to_bytes();
-        let hotkeys_arr = &mut *hotkeys.cast::<[bool; 30]>();
-        let (button_length, hotkey_length) = measure_dialog_buttons(
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        let mut hotkeys_present = [false; 30];
+        let _ = measure_dialog_buttons(
             buttons_bytes,
-            hotkeys_arr,
+            &mut hotkeys_present,
             retired::MB_MAXBYTES as usize,
             |s| crate::utf8::reovim_utf_ptr2len(s.as_ptr()) as usize,
         );
-        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        let text_length = text_bytes.len() + 3;
-        let confirm_buf = reovim_base::allocation::ops::malloc(text_length).cast::<u8>();
-        *host::confirm_text() = confirm_buf;
-        let out = core::slice::from_raw_parts_mut(confirm_buf, text_length);
-        let _ = format_confirm_text(text_bytes, *host::ui_ext().add(4), out);
-        reovim_base::allocation::ops::free((*host::confirm_buttons()).cast());
-        *host::confirm_buttons() = reovim_base::allocation::ops::malloc(button_length).cast();
-        reovim_base::allocation::ops::malloc(hotkey_length).cast()
-    }
-}
-unsafe fn confirm_hotkeys(
-    buttons: *const u8,
-    mut default: i32,
-    hotkeys: *const bool,
-    mut output: *mut u8,
-) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        *output.add(copy_character(buttons, output, true) as usize) = 0;
-        let mut first = !*hotkeys;
-        let mut message = *host::confirm_buttons();
-        let mut index = 0;
-        let mut cursor = buttons;
-        while *cursor != 0 {
-            if *cursor == 10 {
-                *message = b',';
-                message = message.add(1);
-                *message = b' ';
-                message = message.add(1);
-                output = output.add(crate::garray::string_len(output));
-                *output.add(copy_character(cursor.add(1), output, true) as usize) = 0;
-                if default != 0 {
-                    default -= 1;
-                }
-                if index < 29 {
-                    index += 1;
-                    if !*hotkeys.add(index) {
-                        first = true;
-                    }
-                }
-            } else if *cursor == b'&' || first {
-                if *cursor == b'&' {
-                    cursor = cursor.add(1);
-                }
-                first = false;
-                if *cursor == b'&' {
-                    *message = *cursor;
-                    message = message.add(1);
-                } else {
-                    *message = if default == 1 { b'[' } else { b'(' };
-                    message = message.add(1);
-                    message = message.add(copy_character(cursor, message, false) as usize);
-                    *message = if default == 1 { b']' } else { b')' };
-                    message = message.add(1);
-                    *output.add(copy_character(cursor, output, true) as usize) = 0;
-                }
-            } else {
-                message = message.add(copy_character(cursor, message, false) as usize);
-            }
-            cursor = cursor.add(crate::utf8::reovim_utf_ptr2len(cursor) as usize);
-        }
-        *message = b':';
-        *message.add(1) = b' ';
-        *message.add(2) = 0;
-    }
-}
-unsafe fn show_dialog(text: *const u8, buttons: *const u8, default: i32) -> *mut u8 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let mut hotkeys = [false; 30];
-        let output = dialog_alloc(text, buttons, hotkeys.as_mut_ptr());
-        confirm_hotkeys(buttons, default, hotkeys.as_ptr(), output);
+        let (formatted_buttons, hotkeys) = format_confirm_buttons_and_hotkeys(
+            buttons_bytes,
+            default,
+            &hotkeys_present,
+            |s| crate::utf8::reovim_utf_ptr2len(s.as_ptr()) as usize,
+            |s, lower, out| {
+                let mut tmp = [0u8; 32];
+                let n = copy_character(s.as_ptr(), tmp.as_mut_ptr(), lower).max(0) as usize;
+                out.extend_from_slice(&tmp[..n.min(tmp.len())]);
+            },
+        );
+        let ext_messages = *host::ui_ext().add(4);
+        CONFIRM.with(|c| {
+            c.borrow_mut()
+                .set_dialog(text_bytes, ext_messages, formatted_buttons)
+        });
         confirm_message();
-        output
+        hotkeys
     }
 }
 unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: bool) -> i32 {
@@ -4100,8 +4181,9 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
                 result = default;
                 break;
             }
+            let mut buttons_buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
             let code = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                *host::confirm_buttons(),
+                buttons_buf.as_mut_ptr(),
                 retired::HLF_M,
                 true,
                 ptr::null_mut(),
@@ -4125,7 +4207,7 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
                 break;
             }
             let code = crate::value::mbyte::reovim_mb_tolower(code);
-            let hotkeys_bytes = core::ffi::CStr::from_ptr(hotkeys.cast()).to_bytes();
+            let hotkeys_bytes = &hotkeys[..hotkeys.len().saturating_sub(1)];
             if let Some(selected) = find_dialog_hotkey(
                 hotkeys_bytes,
                 code,
@@ -4138,9 +4220,7 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
             reovim_base::editor_globals::set_msg_didout(false);
             reovim_base::editor_globals::set_msg_didany(false);
         }
-        reovim_base::allocation::ops::free(hotkeys.cast());
-        reovim_base::allocation::ops::free((*host::confirm_text()).cast());
-        *host::confirm_text() = ptr::null_mut();
+        CONFIRM.with(|c| c.borrow_mut().clear_text());
         reovim_base::editor_globals::set_msg_silent(saved_silent);
         *host::state() = old_state;
         host::set_mouse();
@@ -4178,9 +4258,6 @@ unsafe fn yesno(text: *const u8, default: i32, kind: usize) -> i32 {
     }
 }
 export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32, {copy_character(text,output,lower)});
-export!(reovim_console_dialog_alloc,(text:*const u8,buttons:*const u8,hotkeys:*mut bool)->*mut u8, {dialog_alloc(text,buttons,hotkeys)});
-export!(reovim_copy_confirm_hotkeys,(buttons:*const u8,default:i32,hotkeys:*const bool,output:*mut u8)->(), {confirm_hotkeys(buttons,default,hotkeys,output)});
-export!(reovim_msg_show_console_dialog,(text:*const u8,buttons:*const u8,default:i32)->*mut u8, {show_dialog(text,buttons,default)});
 export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32, {dialog(text,buttons,default,ex_command!=0)});
 export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,0)});
 export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,1)});
@@ -5818,5 +5895,51 @@ mod tests {
         assert!(hist.entries.is_empty());
         assert_eq!(hist.non_temp_len, 0);
         assert_eq!(hist.temp_start, 0);
+    }
+
+    #[test]
+    fn source_tracker_and_confirm_dialog_formatting_work() {
+        let mut tracker = super::SourceTracker::default();
+        assert!(tracker.is_different_name(b"init.lua"));
+        assert!(tracker.needs_line(b"init.lua", 10));
+        assert!(!tracker.needs_line(b"init.lua", 0));
+
+        tracker.set_name(Some(b"init.lua"));
+        tracker.set_line(10);
+        assert!(!tracker.is_different_name(b"init.lua"));
+        assert!(!tracker.needs_line(b"init.lua", 10));
+        assert!(tracker.needs_line(b"init.lua", 11));
+        assert!(tracker.needs_line(b"other.vim", 10));
+
+        tracker.reset();
+        assert!(tracker.is_different_name(b"init.lua"));
+        assert!(tracker.needs_line(b"init.lua", 10));
+
+        // Confirm dialog formatting with default=1, explicit `&` hotkey, escaped `&&`, and implicit first-char hotkey.
+        let buttons = b"&Yes\n&No\nSave &All\nA&&B\nCancel";
+        let mut hotkeys_present = [false; 30];
+        let _ = super::measure_dialog_buttons(buttons, &mut hotkeys_present, 6, |_| 1);
+        let (formatted, hotkeys) = super::format_confirm_buttons_and_hotkeys(
+            buttons,
+            1,
+            &hotkeys_present,
+            |_| 1,
+            |s, lower, out| {
+                let b = s[0];
+                out.push(if lower { b.to_ascii_lowercase() } else { b });
+            },
+        );
+        assert_eq!(formatted, b"[Y]es, (N)o, Save (A)ll, A&B, (C)ancel: \0");
+        assert_eq!(hotkeys, b"ynaac\0".iter().copied().collect::<Vec<u8>>());
+
+        let mut confirm = super::ConfirmState::default();
+        assert!(!confirm.has_text());
+        assert_eq!(confirm.buttons_or_empty(), b"\0");
+        confirm.set_dialog(b"Save?", false, formatted.clone());
+        assert!(confirm.has_text());
+        assert_eq!(confirm.text.as_deref(), Some(b"\nSave?\n\0".as_slice()));
+        assert_eq!(confirm.buttons_or_empty(), formatted);
+        confirm.clear_text();
+        assert!(!confirm.has_text());
     }
 }

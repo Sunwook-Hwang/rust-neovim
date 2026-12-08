@@ -85,9 +85,6 @@ static PROGRESS_MSG_TARGET: SyncCell<i32> = SyncCell::new(PROGRESS_TARGET_CMD);
 static VERBOSE_FD: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static VERBOSE_DID_OPEN: SyncCell<bool> = SyncCell::new(false);
 static KEEP_MSG_MORE: SyncCell<bool> = SyncCell::new(false);
-static CONFIRM_MSG_USED: SyncCell<i32> = SyncCell::new(0);
-static CONFIRM_MSG: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static CONFIRM_BUTTONS: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static MSG_EXT_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
 static MSG_EXT_TRIGGER: SyncCell<*const u8> = SyncCell::new(ptr::null());
 static MSG_EXT_ID: SyncCell<ApiObject> = SyncCell::new(ApiObject {
@@ -111,8 +108,6 @@ static MSG_ID_NEXT: SyncCell<i64> = SyncCell::new(1);
 static IS_MULTIHL: SyncCell<i32> = SyncCell::new(0);
 static PRE_VERBOSE_KIND: SyncCell<*const u8> = SyncCell::new(ptr::null());
 static VERBOSE_KIND_PTR: SyncCell<*const u8> = SyncCell::new(c"verbose".as_ptr().cast());
-static LAST_SOURCING_NAME: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static LAST_SOURCING_LNUM: SyncCell<i32> = SyncCell::new(0);
 static REDIR_COL: SyncCell<i32> = SyncCell::new(0);
 static MESSAGE_SPECIAL_BUFFER: SyncCell<[u8; 7]> = SyncCell::new([0; 7]);
 static MESSAGE_SHOWMODE_CLEAR: SyncCell<bool> = SyncCell::new(false);
@@ -524,10 +519,6 @@ pub mod host_fns {
         super::quit_more.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn confirm_buttons() -> *mut *mut u8 {
-        super::CONFIRM_BUTTONS.get()
-    }
-    #[inline(always)]
     pub(crate) fn shell_bell() -> u32 {
         K_OPT_BO_FLAG_SHELL
     }
@@ -550,10 +541,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn pager_entered() -> *mut bool {
         super::MESSAGE_MORE_ENTERED.get()
-    }
-    #[inline(always)]
-    pub(crate) fn confirm_used() -> *mut i32 {
-        super::CONFIRM_MSG_USED.get()
     }
     #[inline(always)]
     pub(crate) fn resize_events() -> *const *mut c_void {
@@ -602,14 +589,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 12] {
         IGNORED_KEYS
-    }
-    #[inline(always)]
-    pub(crate) fn last_source() -> *mut *mut u8 {
-        super::LAST_SOURCING_NAME.get()
-    }
-    #[inline(always)]
-    pub(crate) fn last_source_line() -> *mut i32 {
-        super::LAST_SOURCING_LNUM.get()
     }
     #[inline(always)]
     pub(crate) fn source_stack() -> *const crate::garray::GArray {
@@ -681,10 +660,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
         (&raw const super::e_invarg).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn confirm_text() -> *mut *mut u8 {
-        super::CONFIRM_MSG.get()
     }
     #[inline(always)]
     pub(crate) fn warning_index() -> i32 {
