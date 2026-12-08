@@ -82,8 +82,8 @@ pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, 
     }
 }
 /// `HL_ATTR(HLF_MSG)`
-pub(crate) unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
-    // HLF_MSG
+pub(crate) fn reovim_screen_message_highlight() -> i32 {
+    // SAFETY: `hl_attr_active` global table is live on the main editor thread.
     unsafe {
         *(*globals::hl_attr_active
             .get()
@@ -93,7 +93,7 @@ pub(crate) unsafe extern "C" fn reovim_screen_message_highlight() -> i32 {
     }
 }
 /// `ui_call_win_extmark(grid, win, ns, (Integer)mark, row, column);`
-pub(super) unsafe extern "C" fn reovim_screen_send_window_extmark(
+pub(super) fn reovim_screen_send_window_extmark(
     grid: i32,
     win: i32,
     ns: i32,
@@ -101,6 +101,7 @@ pub(super) unsafe extern "C" fn reovim_screen_send_window_extmark(
     row: i32,
     column: i32,
 ) {
+    // SAFETY: UI extmark event dispatch runs on the main editor thread.
     unsafe {
         ui_call_win_extmark(
             i64::from(grid),
@@ -142,6 +143,17 @@ pub(super) unsafe extern "C" fn reovim_screen_draw_line(
 /// One retained C entry point of the retired `drawscreen.c`: `$c` forwards to the Rust
 /// implementation `$rust` with the screen host appended.
 macro_rules! entry {
+    (safe $(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
+        #[doc = concat!("`", stringify!($c), "` of the retired `drawscreen.c`.")]
+        ///
+        /// # Safety
+        /// Retains the C entry point; Native editor state is live.
+        #[unsafe(export_name = stringify!($c))]
+        $(#[$meta])*
+        pub unsafe extern "C" fn $c($($arg: $ty),*) $(-> $ret)? {
+            $rust($($arg),*)
+        }
+    };
     ($(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
         #[doc = concat!("`", stringify!($c), "` of the retired `drawscreen.c`.")]
         ///
@@ -150,27 +162,28 @@ macro_rules! entry {
         #[unsafe(export_name = stringify!($c))]
         $(#[$meta])*
         pub unsafe extern "C" fn $c($($arg: $ty),*) $(-> $ret)? {
+            // SAFETY: C entry caller upholds the `drawscreen.c` pointer contract.
             unsafe { $rust($($arg),*) }
         }
     };
 }
 
-entry!(conceal_check_cursor_line => reovim_conceal_check_cursor_line, ());
-entry!(default_grid_alloc => super::reovim_default_grid_alloc, () -> bool);
-entry!(screenclear => super::reovim_screenclear, ());
-entry!(screen_resize => super::reovim_screen_resize, (width: i32, height: i32));
-entry!(update_screen => super::reovim_update_screen, () -> i32);
-entry!(start_search_hl => super::reovim_start_search_hl, ());
-entry!(end_search_hl => super::reovim_end_search_hl, ());
-entry!(setcursor => super::reovim_setcursor, ());
+entry!(safe conceal_check_cursor_line => reovim_conceal_check_cursor_line, ());
+entry!(safe default_grid_alloc => super::reovim_default_grid_alloc, () -> bool);
+entry!(safe screenclear => super::reovim_screenclear, ());
+entry!(safe screen_resize => super::reovim_screen_resize, (width: i32, height: i32));
+entry!(safe update_screen => super::reovim_update_screen, () -> i32);
+entry!(safe start_search_hl => super::reovim_start_search_hl, ());
+entry!(safe end_search_hl => super::reovim_end_search_hl, ());
+entry!(safe setcursor => super::reovim_setcursor, ());
 entry!(setcursor_mayforce => super::reovim_setcursor_mayforce, (wp: *mut c_void, force: bool));
-entry!(redraw_custom_title_later => reovim_redraw_custom_title_later, () -> bool);
-entry!(show_cursor_info_later => super::reovim_show_cursor_info_later, (force: bool));
-entry!(skip_showmode => super::reovim_skip_showmode, () -> bool);
-entry!(showmode => super::reovim_showmode, () -> i32);
-entry!(unshowmode => super::reovim_unshowmode, (force: bool));
-entry!(clearmode => super::reovim_clearmode, ());
-entry!(comp_col => reovim_comp_col, ());
+entry!(safe redraw_custom_title_later => reovim_redraw_custom_title_later, () -> bool);
+entry!(safe show_cursor_info_later => super::reovim_show_cursor_info_later, (force: bool));
+entry!(safe skip_showmode => super::reovim_skip_showmode, () -> bool);
+entry!(safe showmode => super::reovim_showmode, () -> i32);
+entry!(safe unshowmode => super::reovim_unshowmode, (force: bool));
+entry!(safe clearmode => super::reovim_clearmode, ());
+entry!(safe comp_col => reovim_comp_col, ());
 entry!(win_scroll_lines => super::reovim_win_scroll_lines,
     (wp: *mut c_void, row: i32, line_count: i32));
 entry!(win_draw_end => super::reovim_win_draw_end,
@@ -178,10 +191,10 @@ entry!(win_draw_end => super::reovim_win_draw_end,
 entry!(compute_foldcolumn => reovim_compute_foldcolumn, (wp: *mut c_void, col: i32) -> i32);
 entry!(number_width => reovim_number_width, (wp: *mut c_void) -> i32);
 entry!(redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
-entry!(redraw_all_later => reovim_redraw_all_later, (kind: i32));
-entry!(set_must_redraw => reovim_set_must_redraw, (kind: i32));
-entry!(screen_invalidate_highlights => super::reovim_screen_invalidate_highlights, ());
-entry!(redraw_curbuf_later => reovim_redraw_curbuf_later, (kind: i32));
+entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
+entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
+entry!(safe screen_invalidate_highlights => super::reovim_screen_invalidate_highlights, ());
+entry!(safe redraw_curbuf_later => reovim_redraw_curbuf_later, (kind: i32));
 entry!(redraw_buf_later => reovim_redraw_buf_later, (buf: *mut c_void, kind: i32));
 entry!(redraw_buf_line_later => reovim_redraw_buf_line_later,
     (buf: *mut c_void, line: i32, force: bool));
@@ -191,10 +204,10 @@ entry!(#[allow(non_snake_case)] redrawWinline => reovim_redraw_winline, (wp: *mu
 entry!(redraw_buf_range_later => reovim_redraw_buf_range_later,
     (buf: *mut c_void, first: i32, last: i32));
 entry!(redraw_buf_status_later => reovim_redraw_buf_status_later, (buf: *mut c_void));
-entry!(status_redraw_all => reovim_status_redraw_all, ());
-entry!(status_redraw_curbuf => super::reovim_status_redraw_curbuf, ());
+entry!(safe status_redraw_all => reovim_status_redraw_all, ());
+entry!(safe status_redraw_curbuf => super::reovim_status_redraw_curbuf, ());
 entry!(status_redraw_buf => reovim_status_redraw_buf, (buf: *mut c_void));
-entry!(redraw_statuslines => reovim_redraw_statuslines, ());
+entry!(safe redraw_statuslines => reovim_redraw_statuslines, ());
 entry!(win_redraw_last_status => reovim_win_redraw_last_status, (frp: *const c_void));
 entry!(conceal_cursor_line => reovim_conceal_cursor_line, (wp: *const c_void) -> bool);
 entry!(win_cursorline_standout => reovim_win_cursorline_standout, (wp: *const c_void) -> bool);
