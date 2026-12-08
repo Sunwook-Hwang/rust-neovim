@@ -514,25 +514,22 @@ pub(crate) use retired::def_host_fns as def_host;
 pub(crate) use retired::user_host as fn_host;
 
 macro_rules! function {
-    ($name:ident, $symbol:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments)]
-        unsafe fn $name($($arg:$ty),*) -> $ret { $body }
-        /// # Safety
-        /// Native objects and host services obey the pinned user-function contract.
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller satisfies the user-function ABI contract.
-            unsafe { $name($($arg),*) }
-        }
+    (safe $name:ident, $symbol:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
+        pub fn $symbol($($arg:$ty),*) -> $ret { $body }
+        use $symbol as $name;
     };
-    ($name:ident, $symbol:ident, ($host:ident $($arg:ident:$ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        unsafe fn $name($($arg:$ty),*) -> $ret { let $host: () = (); $body }
+    (extern $name:ident, $symbol:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Native objects and host services obey the pinned user-function contract.
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller satisfies the user-function ABI contract.
-            unsafe { $name($($arg),*) }
-        }
+        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret { $body }
+        use $symbol as $name;
+    };
+    ($name:ident, $symbol:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
+        /// # Safety
+        /// Native objects and host services obey the pinned user-function contract.
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret { $body }
+        use $symbol as $name;
     };
 }
 #[inline]
@@ -557,11 +554,11 @@ fn referenced(fc: &Call) -> bool {
         || fc.args.refs != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
         || fc.refs > 0
 }
-function!(func_init,reovim_user_func_init,()->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe func_init,reovim_user_func_init,()->(),{
+    // SAFETY: Initializes the main-thread user-function hash table.
     unsafe {crate::hashtab::reovim_hash_init(fn_host::table())}
 });
-function!(func_tbl_get,reovim_user_func_tbl_get,()->*mut HashTable,{fn_host::table()});
+function!(safe func_tbl_get,reovim_user_func_tbl_get,()->*mut HashTable,{fn_host::table()});
 function!(find_func,reovim_user_find_func,(key:*const u8)->*mut Function,{
     unsafe {
         let item=find_item(key);
@@ -755,8 +752,8 @@ function!(create_funccal,reovim_user_create_funccal,(fp:*mut Function,result:*mu
         func_ptr_ref(fp);(*fc).result=result;fc
     }
 });
-function!(remove_funccal,reovim_user_remove_funccal,()->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe remove_funccal,reovim_user_remove_funccal,()->(),{
+    // SAFETY: Pops and frees the active `Call` frame on the editor main thread.
     unsafe {let fc=*fn_host::current();*fn_host::current()=(*fc).caller;free_funccal(fc);}
 });
 function!(register_closure,reovim_user_register_closure,(fp:*mut Function)->(),{
@@ -772,14 +769,17 @@ function!(save_funccal,reovim_user_save_funccal,(entry:*mut SavedCall)->(),{
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {(*entry).top= *fn_host::current();(*entry).next= *fn_host::stack();*fn_host::stack()=entry;*fn_host::current()=ptr::null_mut();}
 });
-function!(restore_funccal,reovim_user_restore_funccal,()->(),{
+function!(safe restore_funccal,reovim_user_restore_funccal,()->(),{
+    // SAFETY: Restores the saved `funccal` stack head on the editor main thread.
     unsafe {
         if (*fn_host::stack()).is_null() {crate::message::reovim_iemsg(c"INTERNAL: restore_funccal()".as_ptr().cast());}
         else {*fn_host::current()=(**fn_host::stack()).top;*fn_host::stack()=(**fn_host::stack()).next;}
     }
 });
-// SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-function!(get_current_funccal,reovim_user_get_current_funccal,()->*mut Call,{unsafe {*fn_host::current()}});
+function!(safe get_current_funccal,reovim_user_get_current_funccal,()->*mut Call,{
+    // SAFETY: Reads the editor main thread's current `funccal` pointer.
+    unsafe {*fn_host::current()}
+});
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 function!(set_current_funccal,reovim_user_set_current_funccal,(fc:*mut Call)->(),{unsafe {*fn_host::current()=fc;}});
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -791,7 +791,8 @@ function!(can_free_funccal,reovim_user_can_free_funccal,(fc:*mut Call,id:i32)->b
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {(*fc).varargs.copy_id!=id && (*fc).locals.copy_id!=id && (*fc).args.copy_id!=id && (*fc).copy_id!=id}
 });
-function!(free_unref_funccal,reovim_user_free_unref_funccal,(id:i32,testing:i32)->bool,{
+function!(safe free_unref_funccal,reovim_user_free_unref_funccal,(id:i32,testing:i32)->bool,{
+    // SAFETY: Walks the main-thread `previous_funccal` list during GC sweep.
     unsafe {
         let mut freed=false;let mut link=fn_host::previous();
         while !(*link).is_null() {
@@ -802,7 +803,8 @@ function!(free_unref_funccal,reovim_user_free_unref_funccal,(id:i32,testing:i32)
         if freed {gc::reovim_gc_collect(fn_host::gc(), testing != 0);}freed
     }
 });
-function!(get_funccal,reovim_user_get_funccal,()->*mut Call,{
+function!(safe get_funccal,reovim_user_get_funccal,()->*mut Call,{
+    // SAFETY: Walks the main-thread `current_funccal` stack up to `debug_backtrace_level`.
     unsafe {
         let mut fc=*fn_host::current();
         if reovim_base::editor_globals::debug_backtrace_level()>0 {
@@ -839,8 +841,8 @@ function!(func_level,reovim_user_func_level,(cookie:*mut core::ffi::c_void)->i32
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {(*cookie.cast::<Call>()).level}
 });
-function!(current_func_returned,reovim_user_current_func_returned,()->i32,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe current_func_returned,reovim_user_current_func_returned,()->i32,{
+    // SAFETY: Reads `returned` from the active `current_funccal` on the main thread.
     unsafe {(**fn_host::current()).returned}
 });
 
@@ -961,28 +963,28 @@ function!(get_function_args,reovim_user_get_function_args,(argp:*mut *mut u8,end
         *argp=p.add(1);1
     }
 });
-function!(get_funccal_local_dict,reovim_user_get_funccal_local_dict,()->*mut Dict,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe get_funccal_local_dict,reovim_user_get_funccal_local_dict,()->*mut Dict,{
+    // SAFETY: Reads the active `funccal`'s `locals` dict on the editor main thread.
     unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).locals)}}
 });
-function!(get_funccal_args_dict,reovim_user_get_funccal_args_dict,()->*mut Dict,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe get_funccal_args_dict,reovim_user_get_funccal_args_dict,()->*mut Dict,{
+    // SAFETY: Reads the active `funccal`'s `args` dict on the editor main thread.
     unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).args)}}
 });
-function!(get_funccal_local_ht,reovim_user_get_funccal_local_ht,()->*mut HashTable,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe get_funccal_local_ht,reovim_user_get_funccal_local_ht,()->*mut HashTable,{
+    // SAFETY: Returns the hash table of `get_funccal_local_dict()` when non-null.
     unsafe {let dict=get_funccal_local_dict();if dict.is_null(){ptr::null_mut()}else{ptr::addr_of_mut!((*dict).table)}}
 });
-function!(get_funccal_args_ht,reovim_user_get_funccal_args_ht,()->*mut HashTable,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe get_funccal_args_ht,reovim_user_get_funccal_args_ht,()->*mut HashTable,{
+    // SAFETY: Returns the hash table of `get_funccal_args_dict()` when non-null.
     unsafe {let dict=get_funccal_args_dict();if dict.is_null(){ptr::null_mut()}else{ptr::addr_of_mut!((*dict).table)}}
 });
-function!(get_funccal_local_var,reovim_user_get_funccal_local_var,()->*mut DictItem,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe get_funccal_local_var,reovim_user_get_funccal_local_var,()->*mut DictItem,{
+    // SAFETY: Returns `local_scope` of the active `funccal` on the editor main thread.
     unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).local_scope).cast()}}
 });
-function!(get_funccal_args_var,reovim_user_get_funccal_args_var,()->*mut DictItem,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe get_funccal_args_var,reovim_user_get_funccal_args_var,()->*mut DictItem,{
+    // SAFETY: Returns `arg_scope` of the active `funccal` on the editor main thread.
     unsafe {if (*fn_host::current()).is_null() || (**fn_host::current()).locals.refs==0 {ptr::null_mut()}else{ptr::addr_of_mut!((*get_funccal()).arg_scope).cast()}}
 });
 function!(get_current_funccal_dict,reovim_user_get_current_funccal_dict,(table:*mut HashTable)->*mut Dict,{
@@ -1076,7 +1078,8 @@ function!(find_var_in_scoped_ht,reovim_user_find_var_in_scoped_ht,(key:*const u8
         item
     }
 });
-function!(set_ref_in_previous_funccal,reovim_user_set_ref_in_previous_funccal,(id:i32)->bool,{
+function!(safe set_ref_in_previous_funccal,reovim_user_set_ref_in_previous_funccal,(id:i32)->bool,{
+    // SAFETY: Walks the main-thread `previous_funccal` list during GC marking.
     unsafe {
         let mark=id+1;let mut fc=*fn_host::previous();
         while !fc.is_null() {
@@ -1102,7 +1105,8 @@ function!(set_ref_in_funccal,reovim_user_set_ref_in_funccal,(fc:*mut Call,id:i32
         false
     }
 });
-function!(set_ref_in_call_stack,reovim_user_set_ref_in_call_stack,(id:i32)->bool,{
+function!(safe set_ref_in_call_stack,reovim_user_set_ref_in_call_stack,(id:i32)->bool,{
+    // SAFETY: Walks live `current_funccal` and saved call stacks during GC marking.
     unsafe {
         let mut fc=*fn_host::current();
         while !fc.is_null(){if set_ref_in_funccal(fc,id){return true;}fc=(*fc).caller;}
@@ -1115,7 +1119,8 @@ function!(set_ref_in_call_stack,reovim_user_set_ref_in_call_stack,(id:i32)->bool
         false
     }
 });
-function!(set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
+function!(safe set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
+    // SAFETY: Walks the main-thread user-function table during GC marking.
     unsafe {
         let mut remaining=(*fn_host::table()).used as i32;let mut item=(*fn_host::table()).array;
         while remaining>0 && !*crate::value::host::got_int() {
@@ -1129,7 +1134,7 @@ function!(set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
         false
     }
 });
-function!(set_ref_in_func_args,reovim_user_set_ref_in_func_args,(id:i32)->bool,{
+function!(safe set_ref_in_func_args,reovim_user_set_ref_in_func_args,(id:i32)->bool,{
     // SAFETY: `fn_host::funcargs()` holds live `*mut Value` pointers during GC marking.
     unsafe {
         for &value in ga_ptrs::<Value>(&*fn_host::funcargs()) {
@@ -1183,8 +1188,8 @@ impl Default for ExceptionState {
         }
     }
 }
-function!(can_add_defer,reovim_user_can_add_defer,()->bool,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe can_add_defer,reovim_user_can_add_defer,()->bool,{
+    // SAFETY: Checks `current_funccal` on the editor main thread and reports E1286 if null.
     unsafe {if (*fn_host::current()).is_null(){argument_error(FuncArgError::DeferOutsideFunc,ptr::null());false}else{true}}
 });
 function!(add_defer,reovim_user_add_defer,(key:*mut u8,count:i32,args:*mut Value)->(),{
@@ -1224,7 +1229,8 @@ function!(handle_defer_one,reovim_user_handle_defer_one,(fc:*mut Call)->(),{
         garray::reovim_ga_clear(ptr::addr_of_mut!((*fc).defer));
     }
 });
-function!(invoke_all_defer,reovim_user_invoke_all_defer,()->(),{
+function!(safe invoke_all_defer,reovim_user_invoke_all_defer,()->(),{
+    // SAFETY: Runs deferred calls across active and saved `funccal` stacks on the main thread.
     unsafe {
         let mut fc=*fn_host::current();
         while !fc.is_null(){handle_defer_one(fc);fc=(*fc).caller;}
@@ -1386,7 +1392,7 @@ function!(function_exists,reovim_user_function_exists,(key:*const u8,no_deref:bo
         !owned.is_null() && matches!(*cursor,0|b'(') && translated_function_exists(owned.as_ptr())
     }
 });
-function!(get_lambda_name,reovim_user_get_lambda_name,()->NativeString,{
+function!(safe get_lambda_name,reovim_user_get_lambda_name,()->NativeString,{
     // SAFETY: `fn_host::lambda_buffer()` has at least 30 writable bytes on the main thread.
     unsafe {
         *fn_host::lambda_counter()=(*fn_host::lambda_counter()).wrapping_add(1);
@@ -1424,8 +1430,8 @@ pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut
     }
 }
 
-function!(function_list_modified,reovim_user_function_list_modified,(previous:i32)->i32,{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+function!(safe function_list_modified,reovim_user_function_list_modified,(previous:i32)->i32,{
+    // SAFETY: Compares `fn_host::table().changed` on the editor main thread.
     unsafe {if previous!=(*fn_host::table()).changed{(crate::value::typval_retired::reovim_value_message)(fn_host::modified_error());1}else{0}}
 });
 
@@ -1445,7 +1451,7 @@ pub fn dump_userfunc_stats() {
     }
 }
 
-function!(get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
+function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
     unsafe {
         let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;
         if (*fc).debug_tick!=reovim_base::editor_globals::debug_tick() {
@@ -1723,7 +1729,8 @@ function!(ex_defer_inner,reovim_user_ex_defer_inner,(key:*mut u8,cursor:*mut *mu
     }
 });
 
-function!(free_all_functions,reovim_user_free_all_functions,()->(),{
+function!(safe free_all_functions,reovim_user_free_all_functions,()->(),{
+    // SAFETY: Tears down all active `funccal`s and user functions during EXITFREE.
     unsafe {
         while !(*fn_host::current()).is_null(){
             crate::value::typval_retired::entry_tv_clear((**fn_host::current()).result);cleanup_function_call(*fn_host::current());

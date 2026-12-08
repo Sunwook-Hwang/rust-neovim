@@ -152,14 +152,13 @@ impl Drop for OwnedByteGArray {
 
 /// Runs `f` with the current `funccal` saved on this stack frame and guaranteed restored on return.
 #[inline]
-unsafe fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
+fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
     let mut saved = SavedCall::default();
     struct RestoreFunccal;
     impl Drop for RestoreFunccal {
         #[inline]
         fn drop(&mut self) {
-            // SAFETY: Paired with `reovim_user_save_funccal` while `saved` is still alive on stack.
-            unsafe { userfunc::reovim_user_restore_funccal() };
+            userfunc::reovim_user_restore_funccal();
         }
     }
     // SAFETY: `saved` remains pinned on this stack frame until after `_restore` drops.

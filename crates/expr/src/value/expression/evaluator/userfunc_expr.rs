@@ -10,7 +10,7 @@ use super::*;
 use crate::value::expression::evaluator::retired::hosts;
 use crate::value::typval_retired::{entry_tv_clear, entry_tv_copy};
 use core::cell::Cell;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use reovim_features::safe_facade::TypvalMut;
 
 pub(super) const MAX_LOCALS: usize = 16;
@@ -558,27 +558,33 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
 
 pub(super) struct EvalCtx {
     /// `MAX_LOCALS` slots; garbage collection reads them too (`set_ref_in_slots`).
-    pub(super) locals: *mut Value,
+    locals: *mut Value,
     /// The call's argument array; every parameter without a default is present.
-    pub(super) args: *const Value,
+    args: *const Value,
 }
 
-/// # Safety
-/// `out` is writable; `s` is NUL-terminated.
-unsafe fn set_string(out: *mut Value, s: &[u8]) {
-    // SAFETY: `p` has room for `s`, terminator included; caller passes a writable `out`.
-    unsafe {
-        let p = crate::allocation::xmalloc(s.len()).cast::<u8>();
-        ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
-        (*out).kind = STRING;
-        (*out).lock = 0;
-        (*out).data.string = p;
+impl EvalCtx {
+    /// # Safety
+    /// Main editor thread; `locals` points to `MAX_LOCALS` live slots for the duration of
+    /// the call and `args` points to the call's argument array covering every fixed parameter.
+    pub(super) unsafe fn new(locals: *mut Value, args: *const Value) -> Self {
+        Self { locals, args }
     }
 }
 
-/// # Safety
-/// `name` is NUL-terminated.
-unsafe fn undefined(name: &[u8]) {
+fn set_string(out: &mut Value, s: &[u8]) {
+    // SAFETY: `p` has room for `s`, terminator included.
+    let p = unsafe {
+        let p = crate::allocation::xmalloc(s.len()).cast::<u8>();
+        ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
+        p
+    };
+    out.kind = STRING;
+    out.lock = 0;
+    out.data.string = p;
+}
+
+fn undefined(name: &[u8]) {
     // SAFETY: Message and `name` are NUL-terminated.
     unsafe {
         crate::value::typval_retired::reovim_value_string_error(
@@ -594,13 +600,9 @@ pub(super) fn take_number(v: &mut Value) -> Option<i64> {
 }
 
 /// Evaluates `expr` into `out`; `false` where `eval1` would return FAIL.
-///
-/// # Safety
-/// Main editor thread, inside the call whose slots and arguments `ctx` borrows;
-/// `out` is writable and is left initialized only on success.
 #[inline(never)]
-pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bool {
-    // SAFETY: `ctx`, `out` and the evaluator host are valid on the editor thread; every
+pub(super) fn eval(ctx: &mut EvalCtx, expr: &Expr, out: &mut Value) -> bool {
+    // SAFETY: `ctx` invariants are established by `EvalCtx::new` on the editor thread; every
     // temporary `Value` is initialized by `eval` before it is read or cleared.
     unsafe {
         match expr {
@@ -633,7 +635,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 false
             }),
             Expr::Int(n) => {
-                TypvalMut::from_mut(&mut *out).set_number(*n);
+                TypvalMut::from_mut(out).set_number(*n);
                 true
             }
             Expr::Str(s) => {
@@ -654,7 +656,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 true
             }
             Expr::VimVar(i) => {
-                TypvalMut::from_mut(&mut *out).set_number(vars::retired::entry_get_vim_var_nr(*i));
+                TypvalMut::from_mut(out).set_number(vars::retired::entry_get_vim_var_nr(*i));
                 true
             }
             Expr::Leader(op, rhs) => {
@@ -683,14 +685,14 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                     };
                     result = n != 0;
                 }
-                TypvalMut::from_mut(&mut *out).set_number(i64::from(result));
+                TypvalMut::from_mut(out).set_number(i64::from(result));
                 true
             }
             Expr::Arith(op, lhs, rhs) => {
                 if !eval(ctx, lhs, out) {
                     return false;
                 }
-                let (op, kind) = (*op, (*out).kind);
+                let (op, kind) = (*op, out.kind);
                 // eval5 rejects a wrong left operand before evaluating the right one.
                 let left_ok = match arith_left_check(op, kind) {
                     LeftOperandCheck::None => true,
@@ -738,8 +740,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 ok
             }
             Expr::OptIc => {
-                TypvalMut::from_mut(&mut *out)
-                    .set_number(i64::from(*super::eval_host::ignorecase()));
+                TypvalMut::from_mut(out).set_number(i64::from(*super::eval_host::ignorecase()));
                 true
             }
             Expr::Call { def, name, args } => {
@@ -754,7 +755,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                         return false;
                     }
                 }
-                invoke(ctx, *def, name, &mut argv, args.len(), out)
+                invoke(ctx, def.as_ref(), name, &mut argv, args.len(), out)
             }
             Expr::Regex {
                 kind,
@@ -768,12 +769,12 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                     return false;
                 }
                 // Other subjects take the generic path (List items, conversion errors).
-                if !matches!((*out).kind, STRING | NUMBER) {
+                if !matches!(out.kind, STRING | NUMBER) {
                     let mut argv = [super::empty_value(); MAX_CALL_ARGS + 1];
-                    argv[0] = ptr::read(out);
+                    argv[0] = *out;
                     set_string(&mut argv[1], pat);
                     if *kind == 0 {
-                        return invoke(ctx, *def, b"match\0", &mut argv, 2, out);
+                        return invoke(ctx, def.as_ref(), b"match\0", &mut argv, 2, out);
                     }
                     *out = argv[0];
                     let ok = reovim_typval_compare(out, &mut argv[1], *kind, cmp_ic(*ic)) != 0;
@@ -783,13 +784,13 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 let mut buf = [0u8; 65];
                 let text = crate::value::reovim_tv_get_string_buf_chk(out, buf.as_mut_ptr());
                 let text = if text.is_null() {
-                    c"".as_ptr().cast()
+                    c""
                 } else {
-                    text
+                    CStr::from_ptr(text.cast())
                 };
                 let found = regex_find(pat, prog, text, cmp_ic(*ic));
                 entry_tv_clear(out);
-                TypvalMut::from_mut(&mut *out).set_number(regex_result_number(*kind, found));
+                TypvalMut::from_mut(out).set_number(regex_result_number(*kind, found));
                 true
             }
         }
@@ -831,25 +832,20 @@ const fn regex_result_number(kind: i32, found: Option<i64>) -> i64 {
 }
 
 /// `#`/`?` suffix, else `'ignorecase'`.
-///
-/// # Safety
-/// `e` is the live evaluator host.
-unsafe fn cmp_ic(ic: u8) -> bool {
+fn cmp_ic(ic: u8) -> bool {
     match ic {
         b'#' => false,
         b'?' => true,
-        // SAFETY: Caller passes the live evaluator host.
+        // SAFETY: Editor main thread; `'ignorecase'` option storage is always live.
         _ => unsafe { *super::eval_host::ignorecase() != 0 },
     }
 }
 
 /// `pattern_match`/`find_some_match` with the program kept in `prog`: byte offset of
 /// the first match in `text`.
-///
-/// # Safety
-/// `e` is the live evaluator host; `pat` and `text` are NUL-terminated.
 #[inline(never)]
-unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) -> Option<i64> {
+fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i64> {
+    let text_ptr = text.as_ptr().cast::<u8>();
     // SAFETY: 'cpoptions' is emptied around compile and exec as both callers do, then
     // restored; the engine may replace the program, so it is stored back after exec.
     unsafe {
@@ -874,10 +870,10 @@ unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) 
             let mut reg = RegMatch::new(program, ic);
             if crate::regex::boundaries::reovim_regex_exec_newlines(
                 ptr::addr_of_mut!(reg).cast(),
-                text,
+                text_ptr,
                 0,
             ) {
-                found = Some(reg.start[0].offset_from(text) as i64);
+                found = Some(reg.start[0].offset_from(text_ptr) as i64);
             }
             program = reg.program;
         }
@@ -889,18 +885,14 @@ unsafe fn regex_find(pat: &[u8], prog: &CachedRegex, text: *const u8, ic: bool) 
 
 /// `get_func_tv` after its arguments are evaluated: `call_func`, then the `eval_func`
 /// abort check. Clears `argv[..n]`.
-///
-/// # Safety
-/// Same contract as [`eval`]; `argv[..n]` is initialized and a non-null `def` is a
-/// builtin table entry.
 #[inline(never)]
-unsafe fn invoke(
+fn invoke(
     ctx: &mut EvalCtx,
-    def: *const Builtin,
+    def: Option<&Builtin>,
     name: &[u8],
     argv: &mut [Value; MAX_CALL_ARGS + 1],
     n: usize,
-    out: *mut Value,
+    out: &mut Value,
 ) -> bool {
     use super::super::retired::{function_arguments, reovim_user_testing};
     // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of
@@ -928,34 +920,35 @@ unsafe fn invoke(
     }
 }
 
-/// # Safety
-/// Same contract as [`invoke`].
-unsafe fn invoke_call(
+fn invoke_call(
     _ctx: &mut EvalCtx,
-    def: *const Builtin,
+    def: Option<&Builtin>,
     name: &[u8],
     argv: &mut [Value; MAX_CALL_ARGS + 1],
     n: usize,
-    out: *mut Value,
+    out: &mut Value,
 ) -> bool {
     // SAFETY: `argv[..n]` is initialized and `argv[n]` is the terminator slot.
     unsafe {
-        let ok = if def.is_null() {
-            let line = super::eval_host::cursor_line();
-            let mut exec = FuncExec {
-                firstline: line,
-                lastline: line,
-                ..FuncExec::evaluated()
-            };
-            let argc = n as i32;
-            call_func(name.as_ptr(), -1, out, argc, argv.as_mut_ptr(), &mut exec) == 1
-        } else {
-            // call_func's builtin branch: the result defaults to 0, then call_internal_func.
-            TypvalMut::from_mut(&mut *out).set_number(0);
-            argv[n].kind = UNKNOWN;
-            ((*def).function)(argv.as_mut_ptr(), out, (*def).data);
-            retired::update_force_abort();
-            true
+        let ok = match def {
+            None => {
+                let line = super::eval_host::cursor_line();
+                let mut exec = FuncExec {
+                    firstline: line,
+                    lastline: line,
+                    ..FuncExec::evaluated()
+                };
+                let argc = n as i32;
+                call_func(name.as_ptr(), -1, out, argc, argv.as_mut_ptr(), &mut exec) == 1
+            }
+            Some(def) => {
+                // call_func's builtin branch: the result defaults to 0, then call_internal_func.
+                TypvalMut::from_mut(out).set_number(0);
+                argv[n].kind = UNKNOWN;
+                (def.function)(argv.as_mut_ptr(), out, def.data);
+                retired::update_force_abort();
+                true
+            }
         };
         argv[..n].iter_mut().for_each(|v| entry_tv_clear(v));
         // eval_func: an error that aborts, or an uncaught exception, fails the expression.
@@ -970,11 +963,8 @@ unsafe fn invoke_call(
 }
 
 /// `:let` into a slot, as `ex_let` + `set_var_lval` would assign `l:name`.
-///
-/// # Safety
-/// Same contract as [`eval`].
 #[inline(never)]
-pub(super) unsafe fn assign(ctx: &mut EvalCtx, let_: &LetLocal) {
+pub(super) fn assign(ctx: &mut EvalCtx, let_: &LetLocal) {
     // SAFETY: Slot values are initialized or UNKNOWN; `val` and `cur` are initialized
     // by `eval`/`entry_tv_copy` before they are read or cleared.
     unsafe {

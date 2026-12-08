@@ -88,10 +88,7 @@ thread_local! {
 }
 
 /// Marks `fc`'s slot locals for garbage collection, as `set_ref_in_funccal` marks `l:`.
-///
-/// # Safety
-/// Main editor thread, during a mark phase; registered slots belong to live calls.
-pub(super) unsafe fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
+pub(super) fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
     SLOT_FRAMES.with(|f| {
         f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
             // SAFETY: `slots` stays registered only while its `try_run` frame owns the
@@ -468,13 +465,10 @@ fn compile_lines<'a>(
     Some(stmts)
 }
 
-/// # Safety
-/// `fp` is a live user function whose lines and parameter names are C strings.
 #[inline(never)]
-unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
-    let key = fp as usize;
-    // SAFETY: Caller passes a live `fp`; only its line array header is read.
-    let (data_ptr, len) = unsafe { ((*fp).lines.data as usize, (*fp).lines.len) };
+fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
+    let key = core::ptr::from_ref(fp) as usize;
+    let (data_ptr, len) = (fp.lines.data as usize, fp.lines.len);
     let hit = COMPILED.with(|c| {
         let cache = c.borrow();
         cache
@@ -491,8 +485,8 @@ unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
     let count = len.max(0) as usize;
     let mut slices: Vec<&[u8]> = Vec::with_capacity(count);
     for i in 0..count {
-        // SAFETY: `(*fp).lines.data` holds `count` C-string pointers (or null).
-        let p = unsafe { *(*fp).lines.data.cast::<*mut u8>().add(i) };
+        // SAFETY: `fp.lines.data` holds `count` C-string pointers (or null).
+        let p = unsafe { *fp.lines.data.cast::<*mut u8>().add(i) };
         if p.is_null() {
             slices.push(&[]);
         } else {
@@ -500,10 +494,10 @@ unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
             slices.push(unsafe { core::slice::from_raw_parts(p, garray::string_len(p)) });
         }
     }
-    // SAFETY: `(*fp).args` holds the parameter names; those with a default come last.
+    // SAFETY: `fp.args` holds the parameter names; those with a default come last.
     let params = unsafe {
-        let names = (*fp).args.data.cast::<*mut u8>();
-        let fixed = (*fp).args.len - (*fp).defaults.len.max(0);
+        let names = fp.args.data.cast::<*mut u8>();
+        let fixed = fp.args.len - fp.defaults.len.max(0);
         (0..fixed.max(0) as usize)
             .map(|i| *names.add(i))
             .map(|p| core::slice::from_raw_parts(p, garray::string_len(p)))
@@ -511,8 +505,7 @@ unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
     };
     let mut env = expr::CompileEnv::new(params);
     // FC_CLOSURE: its `l:` names may live in the outer call (find_var_in_scoped_ht).
-    // SAFETY: Caller passes a live `fp`.
-    let closure = unsafe { (*fp).flags & 8 != 0 };
+    let closure = fp.flags & 8 != 0;
     let compiled = match (!closure)
         .then(|| compile_lines(&slices, Some(&mut env)))
         .flatten()
@@ -624,7 +617,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
         {
             return false;
         }
-        let Some(compiled) = get_or_compile(fp) else {
+        let Some(compiled) = get_or_compile(&*fp) else {
             return false;
         };
         let Some(mut body) = CompiledBody::begin(fc.cast()) else {
@@ -640,10 +633,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
         let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
         let slots = locals.as_mut_ptr();
         let slot_guard = SlotFrameGuard::push(fc, slots);
-        let mut ctx = expr::EvalCtx {
-            locals: slots,
-            args,
-        };
+        let mut ctx = expr::EvalCtx::new(slots, args);
         // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
         let mut tries: Vec<(usize, Option<PendingTry>)> = Vec::new();
         let mut returning = false;
@@ -831,7 +821,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
 
 #[cfg(test)]
 mod userfunc_vm_safe_tests {
-    use super::empty_ex_command;
+    use super::{empty_ex_command, has_unquoted_bar_or_heredoc, nul_box, trim_ascii};
 
     #[test]
     fn empty_ex_command_zero_initializes_fields() {
@@ -842,6 +832,19 @@ mod userfunc_vm_safe_tests {
         assert_eq!(cmd.index, 0);
         assert_eq!(cmd.firstline, 0);
         assert_eq!(cmd.lastline, 0);
+    }
+
+    #[test]
+    fn vm_line_helpers_handle_quotes_bars_and_heredocs() {
+        assert_eq!(trim_ascii(b" \t foo \t "), b"foo");
+        assert_eq!(trim_ascii(b" \t "), b"");
+        assert_eq!(&*nul_box(b"abc"), b"abc\0");
+        assert!(!has_unquoted_bar_or_heredoc(b"let x = a || b"));
+        assert!(has_unquoted_bar_or_heredoc(b"let x = 1 | return x"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = 'a | b'"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = \"a | b\""));
+        assert!(has_unquoted_bar_or_heredoc(b"let lines =<< END"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = '=<<'"));
     }
 }
 
@@ -872,9 +875,7 @@ mod compiled_body {
             (!body.is_null()).then_some(Self(body))
         }
 
-        /// # Safety
-        /// Main thread, between `begin` and `end`.
-        pub(super) unsafe fn run(&mut self, name: &CStr, f: impl FnOnce()) -> bool {
+        pub(super) fn run(&mut self, name: &CStr, f: impl FnOnce()) -> bool {
             // SAFETY: live handle from `begin`; `name` is NUL-terminated.
             unsafe {
                 up::reovim_upcall_l4e_cmd_body_run_pre(self.0);
@@ -883,27 +884,17 @@ mod compiled_body {
             }
         }
 
-        /// # Safety
-        /// Main thread, between `begin` and `end`.
-        pub(super) unsafe fn enter_try(&mut self) {
+        pub(super) fn enter_try(&mut self) {
             // SAFETY: live handle from `begin`.
             unsafe { up::reovim_upcall_l4e_cmd_body_enter_try(self.0) }
         }
 
-        /// # Safety
-        /// Main thread, between `begin` and `end`.
-        pub(super) unsafe fn enter_finally(&mut self) -> PendingTry {
+        pub(super) fn enter_finally(&mut self) -> PendingTry {
             // SAFETY: live handle from `begin`.
             PendingTry(unsafe { up::reovim_upcall_l4e_cmd_body_enter_finally(self.0) })
         }
 
-        /// # Safety
-        /// Main thread, between `begin` and `end`, once per `enter_try`.
-        pub(super) unsafe fn leave_try(
-            &mut self,
-            pending: Option<PendingTry>,
-            resume: bool,
-        ) -> bool {
+        pub(super) fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
             let pending = pending.map_or(core::ptr::null_mut(), |p| {
                 let raw = p.0;
                 core::mem::forget(p);
@@ -913,9 +904,7 @@ mod compiled_body {
             unsafe { up::reovim_upcall_l4e_cmd_body_leave_try(self.0, pending, resume) }
         }
 
-        /// # Safety
-        /// Main thread; consumes the handle.
-        pub(super) unsafe fn end(self) {
+        pub(super) fn end(self) {
             // SAFETY: live handle from `begin`; the command side frees it.
             unsafe { up::reovim_upcall_l4e_cmd_body_end(self.0) }
         }
