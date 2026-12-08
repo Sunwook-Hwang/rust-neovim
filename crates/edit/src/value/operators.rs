@@ -106,6 +106,113 @@ fn build_shift_right_line(
     out
 }
 
+/// Pure Safe Rust builder for joined lines in `do_join`, assembling the merged line in
+/// `XmallocLineBuf` while recording `(col_amount, spaces_removed)` mark-shift tuples.
+struct JoinLineBuilder {
+    buf: XmallocLineBuf,
+    shifts: Vec<(i32, i32)>,
+}
+
+impl JoinLineBuilder {
+    fn with_count(count: usize) -> Self {
+        Self {
+            buf: XmallocLineBuf::with_capacity(0),
+            shifts: Vec::with_capacity(count),
+        }
+    }
+
+    fn push_segment(&mut self, trimmed_line: &[u8], spaces: i32, trimmed_prefix: i32) {
+        let offset_before_spaces = self.buf.len() as i32;
+        if spaces > 0 {
+            self.buf.push_repeat(b' ', spaces as usize);
+        }
+        self.buf.push_slice(trimmed_line);
+        let spaces_removed = trimmed_prefix - spaces;
+        let col_amount = offset_before_spaces - spaces_removed;
+        self.shifts.push((col_amount, spaces_removed));
+    }
+
+    fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    fn finish(self) -> (XmallocLineBuf, Vec<(i32, i32)>) {
+        (self.buf, self.shifts)
+    }
+}
+
+/// Result of assembling a block-mode replacement line in `op_replace`.
+struct BlockReplaceLine {
+    line: XmallocLineBuf,
+    /// Trailing split line (NUL-terminated) when replacing with a literal CR/NL split.
+    split_tail: Option<Vec<u8>>,
+    newrows: i32,
+    newcols: i32,
+}
+
+/// Input specification for assembling a block-mode replacement line in `op_replace`.
+struct BlockReplaceSpec<'a> {
+    old_line: &'a [u8],
+    textcol: usize,
+    textlen: usize,
+    startspaces: usize,
+    endspaces: usize,
+    is_short: bool,
+    replace_chars: bool,
+    replacement_char: &'a [u8],
+    num_chars: i32,
+}
+
+/// Pure Safe Rust builder for block-mode `op_replace` lines.
+fn build_block_replace_line(spec: BlockReplaceSpec<'_>) -> BlockReplaceLine {
+    let prefix_end = spec.textcol.min(spec.old_line.len());
+    let tail_start = (spec.textcol + spec.textlen).min(spec.old_line.len());
+    let tail = &spec.old_line[tail_start..];
+    let repeat_count = spec.num_chars.max(0) as usize;
+
+    if spec.replace_chars {
+        let mut out = XmallocLineBuf::with_capacity(
+            prefix_end
+                + spec.startspaces
+                + repeat_count * spec.replacement_char.len()
+                + if spec.is_short {
+                    0
+                } else {
+                    spec.endspaces + tail.len()
+                },
+        );
+        out.push_slice(&spec.old_line[..prefix_end]);
+        out.push_repeat(b' ', spec.startspaces);
+        for _ in 0..repeat_count {
+            out.push_slice(spec.replacement_char);
+        }
+        let newp_len = out.len() + if spec.is_short { 0 } else { spec.endspaces };
+        if !spec.is_short {
+            out.push_repeat(b' ', spec.endspaces);
+            out.push_slice(tail);
+        }
+        BlockReplaceLine {
+            line: out,
+            split_tail: None,
+            newrows: 0,
+            newcols: (newp_len - spec.textcol) as i32,
+        }
+    } else {
+        let mut out = XmallocLineBuf::with_capacity(prefix_end + spec.startspaces);
+        out.push_slice(&spec.old_line[..prefix_end]);
+        out.push_repeat(b' ', spec.startspaces);
+        let mut split_tail = Vec::with_capacity(tail.len() + 1);
+        split_tail.extend_from_slice(tail);
+        split_tail.push(0);
+        BlockReplaceLine {
+            line: out,
+            split_tail: Some(split_tail),
+            newrows: 1,
+            newcols: 0,
+        }
+    }
+}
+
 /// Pure Safe Rust builder for left-shifted block lines in `shift_block`.
 fn build_shift_left_line(
     old_line: &[u8],
@@ -2596,8 +2703,6 @@ unsafe fn do_join(
     setmark: bool,
 ) -> i32 {
     unsafe {
-        let mut curr: *mut u8 = ptr::null_mut();
-        let mut curr_start: *mut u8 = ptr::null_mut();
         let mut endcurr1 = 0i32;
         let mut endcurr2 = 0i32;
         let mut currsize = 0i32; // size of the current line
@@ -2616,19 +2721,18 @@ unsafe fn do_join(
         // line.  We will use it to pre-compute the length of the new line and the
         // proper placement of each original line in the new one.
         let mut spaces = vec![0i32; count];
-        let mut comments = vec![0i32; if remove_comments { count } else { 0 }];
+        let mut join_builder = JoinLineBuilder::with_count(count);
+        let mut first_line_len = 0i32;
         let back =
             |start: *mut u8, p: *mut u8| p.sub(ops_hf::head_off(start, p.sub(1)) as usize + 1);
 
-        // Don't move anything yet, just compute the final line length
-        // and setup the array of space strings lengths
-        // This loops forward over joined lines, excluding the last line, that
-        // works on in reverse order.
+        // Compute the final joined line, spaces inserted before each line,
+        // and mark-shift offsets in a single forward pass.
         let mut t = 0i32;
         while t < count as i32 {
             let ti = t as usize;
-            curr_start = ops_hf::line((*cur).line + t);
-            curr = curr_start;
+            let curr_start = ops_hf::line((*cur).line + t);
+            let mut curr = curr_start;
             if t == 0
                 && setmark
                 && !((*(crate::startup::globals_retired::cmdmod
@@ -2650,10 +2754,7 @@ unsafe fn do_join(
                 // We don't want to remove the comment leader if the
                 // previous line is not a comment.
                 if t > 0 && prev_was_comment {
-                    let new_curr =
-                        skip_comment(curr, true, insert_space, &raw mut prev_was_comment);
-                    comments[ti] = new_curr.offset_from(curr) as i32;
-                    curr = new_curr;
+                    curr = skip_comment(curr, true, insert_space, &raw mut prev_was_comment);
                 } else {
                     curr = skip_comment(curr, false, insert_space, &raw mut prev_was_comment);
                 }
@@ -2689,28 +2790,31 @@ unsafe fn do_join(
                 }
             }
 
+            let trimmed_prefix = curr.offset_from(curr_start) as i32;
             if t > 0 && reovim_base::editor_globals::curbuf_splice_pending() == 0 {
-                let removed = curr.offset_from(curr_start) as i32;
-                {
-                    let __rem = removed;
-                    let __sp = spaces[ti];
-                    crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                        *crate::startup::globals_retired::curbuf
-                            .get()
-                            .cast::<*mut c_void>(),
-                        (*cur).line - 1,
-                        sumsize,
-                        1,
-                        __rem,
-                        __rem as isize + 1,
-                        0,
-                        __sp,
-                        __sp as isize,
-                        1,
-                    );
-                }
+                let __rem = trimmed_prefix;
+                let __sp = spaces[ti];
+                crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
+                    *crate::startup::globals_retired::curbuf
+                        .get()
+                        .cast::<*mut c_void>(),
+                    (*cur).line - 1,
+                    sumsize,
+                    1,
+                    __rem,
+                    __rem as isize + 1,
+                    0,
+                    __sp,
+                    __sp as isize,
+                    1,
+                );
             }
             currsize = strlen(curr) as i32;
+            if t == 0 {
+                first_line_len = currsize;
+            }
+            let curr_slice = core::slice::from_raw_parts(curr, currsize as usize);
+            join_builder.push_segment(curr_slice, spaces[ti], trimmed_prefix);
             sumsize += currsize + spaces[ti];
             endcurr1 = 0;
             endcurr2 = 0;
@@ -2744,57 +2848,13 @@ unsafe fn do_join(
         // store the column position before last line
         let col = sumsize - currsize - spaces[count - 1];
 
-        // allocate the space for the new line
-        let newp_len = sumsize as usize;
-        let newp = crate::foundations::memory_retired::xmalloc(newp_len + 1).cast::<u8>();
-        *newp.add(newp_len) = 0;
-        let mut cend = newp.offset(sumsize as isize);
-
-        // Move affected lines to the new long one.
-        // This loops backwards over the joined lines, including the original line.
-        //
-        // Move marks from each deleted line to the joined line, adjusting the
-        // column.  This is not Vi compatible, but Vi deletes the marks, thus that
-        // should not really be a problem.
-
         reovim_base::editor_globals::set_curbuf_splice_pending(
             reovim_base::editor_globals::curbuf_splice_pending() + 1,
         );
 
-        let mut shifts = vec![(0i32, 0i32); count];
-        let mut t = count as i32 - 1;
-        loop {
-            let ti = t as usize;
-            cend = cend.sub(currsize as usize);
-            ptr::copy(curr, cend, currsize as usize);
-
-            if spaces[ti] > 0 {
-                cend = cend.sub(spaces[ti] as usize);
-                ptr::write_bytes(cend, b' ', spaces[ti] as usize);
-            }
-
-            // If deleting more spaces than adding, the cursor moves no more than
-            // what is added if it is inside these spaces.
-            let spaces_removed = curr.offset_from(curr_start) as i32 - spaces[ti];
-            let col_amount = cend.offset_from(newp) as i32 - spaces_removed;
-
-            shifts[ti] = (col_amount, spaces_removed);
-
-            if t == 0 {
-                break;
-            }
-
-            curr_start = ops_hf::line((*cur).line + t - 1);
-            curr = curr_start;
-            if remove_comments {
-                curr = curr.offset(comments[ti - 1] as isize);
-            }
-            if insert_space && t > 1 {
-                curr = skipwhite(curr);
-            }
-            currsize = strlen(curr) as i32;
-            t -= 1;
-        }
+        let newp_len = join_builder.len();
+        let (joined_buf, shifts) = join_builder.finish();
+        let newp = joined_buf.into_xmalloc_cstr();
         // One walk of the mark tables for the whole join (RS-041).
         crate::value::marks::retired::mark_join_adjust((*cur).line, &shifts);
 
@@ -2819,7 +2879,7 @@ unsafe fn do_join(
 
         // Only report the change in the first line here, del_lines() will report
         // the deleted line.
-        ops_hf::changed_lines_col((*cur).line, currsize, (*cur).line + 1);
+        ops_hf::changed_lines_col((*cur).line, first_line_len, (*cur).line + 1);
 
         // Delete following lines. To do this we move the cursor there
         // briefly, and then move it back. After del_lines() the cursor may
@@ -3154,7 +3214,6 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
         let motion_type: i32 = load(oap, ops_hf::op_motion_type());
         let mut n;
         let mut bd: BlockDef = core::mem::zeroed();
-        let mut after_p: *mut u8 = ptr::null_mut();
         let mut had_ctrl_v_cr = false;
 
         if (*(*crate::startup::globals_retired::curbuf
@@ -3250,89 +3309,49 @@ unsafe fn op_replace(oap: *mut c_void, mut c: i32) -> i32 {
                     }
                     let _ = n;
 
-                    // Compute bytes needed, move character count to num_chars.
-                    let mut num_chars = numc;
-                    numc *= ops_hf::char2len(c);
-
-                    let mut oldp = ops_hf::cursor_line();
+                    let num_chars = numc;
+                    let oldp = ops_hf::cursor_line();
                     let oldlen = ops_hf::cursor_line_len();
+                    let old_line = core::slice::from_raw_parts(oldp, oldlen as usize);
 
-                    let mut newp_size = bd.textcol as usize + bd.startspaces as usize;
                     let replace_chars =
                         had_ctrl_v_cr || (c != i32::from(b'\r') && c != i32::from(b'\n'));
-                    if replace_chars {
-                        newp_size = newp_size.wrapping_add(numc as usize);
-                        if bd.is_short == 0 {
-                            newp_size = newp_size.wrapping_add(
-                                (bd.endspaces + oldlen - bd.textcol - bd.textlen) as usize,
-                            );
-                        }
-                    }
-                    let newp =
-                        crate::foundations::memory_retired::xmalloc(newp_size + 1).cast::<u8>();
-                    *newp.add(newp_size) = 0;
-                    // copy up to deleted part
-                    ptr::copy(oldp, newp, bd.textcol as usize);
-                    oldp = oldp.offset((bd.textcol + bd.textlen) as isize);
-                    // insert pre-spaces
-                    ptr::write_bytes(
-                        newp.offset(bd.textcol as isize),
-                        b' ',
-                        bd.startspaces as usize,
-                    );
-                    // insert replacement chars CHECK FOR ALLOCATED SPACE
-                    // REPLACE_CR_NCHAR/REPLACE_NL_NCHAR is used for entering CR literally.
-                    let mut after_p_len = 0usize;
-                    let col = oldlen - bd.textcol - bd.textlen + 1;
-                    let mut newrows = 0;
-                    let mut newcols = 0;
-                    if replace_chars {
-                        // strlen(newp) at this point
-                        let mut newp_len = bd.textcol + bd.startspaces;
-                        loop {
-                            num_chars -= 1;
-                            if num_chars < 0 {
-                                break;
-                            }
-                            newp_len += ops_hf::char2bytes(c, newp.offset(newp_len as isize));
-                        }
-                        if bd.is_short == 0 {
-                            // insert post-spaces
-                            ptr::write_bytes(
-                                newp.offset(newp_len as isize),
-                                b' ',
-                                bd.endspaces as usize,
-                            );
-                            newp_len += bd.endspaces;
-                            // copy the part after the changed part
-                            ptr::copy(oldp, newp.offset(newp_len as isize), col as usize);
-                        }
-                        newcols = newp_len - bd.textcol;
+                    let mut char_buf = [0u8; 6];
+                    let char_len = if replace_chars {
+                        ops_hf::char2bytes(c, char_buf.as_mut_ptr()) as usize
                     } else {
-                        // Replacing with \r or \n means splitting the line.
-                        after_p_len = col as usize;
-                        after_p =
-                            crate::foundations::memory_retired::xmalloc(after_p_len).cast::<u8>();
-                        ptr::copy(oldp, after_p, after_p_len);
-                        newrows = 1;
-                    }
+                        0
+                    };
+                    let built = build_block_replace_line(BlockReplaceSpec {
+                        old_line,
+                        textcol: bd.textcol as usize,
+                        textlen: bd.textlen as usize,
+                        startspaces: bd.startspaces as usize,
+                        endspaces: bd.endspaces as usize,
+                        is_short: bd.is_short != 0,
+                        replace_chars,
+                        replacement_char: &char_buf[..char_len],
+                        num_chars,
+                    });
+                    let newp = built.line.into_xmalloc_cstr();
+                    let newrows = built.newrows;
+                    let newcols = built.newcols;
                     // replace the line
                     let _ = crate::storage::memline::native::ml_replace((*cur).line, newp, false);
                     reovim_base::editor_globals::set_curbuf_splice_pending(
                         reovim_base::editor_globals::curbuf_splice_pending() + 1,
                     );
                     let baselnum = (*cur).line;
-                    if !after_p.is_null() {
+                    if let Some(mut after_buf) = built.split_tail {
                         let _ = crate::storage::memline::native::ml_append(
                             (*cur).line,
-                            after_p,
-                            after_p_len as i32,
+                            after_buf.as_mut_ptr(),
+                            after_buf.len() as i32,
                             false,
                         );
                         (*cur).line += 1;
                         ops_hf::appended_lines_mark((*cur).line, 1);
                         (*oend).line += 1;
-                        ops_hf::xfree(after_p.cast());
                     }
                     reovim_base::editor_globals::set_curbuf_splice_pending(
                         reovim_base::editor_globals::curbuf_splice_pending() - 1,
@@ -5249,5 +5268,66 @@ mod tests {
 
         let deleted = build_block_delete_line(b"abcdef", 1, 3, 2);
         assert_eq!(deleted.as_slice(), b"a  ef");
+    }
+
+    #[test]
+    fn join_line_builder_and_block_replace_line_match_c_layout() {
+        let mut jb = JoinLineBuilder::with_count(3);
+        jb.push_segment(b"hello", 0, 0);
+        jb.push_segment(b"world", 1, 4);
+        jb.push_segment(b"!", 2, 1);
+        assert_eq!(jb.len(), 14);
+        let (joined, shifts) = jb.finish();
+        assert_eq!(joined.as_slice(), b"hello world  !");
+        assert_eq!(shifts, vec![(0, 0), (2, 3), (12, -1)]);
+
+        // Block replace with multibyte char, start/end spaces, non-short line.
+        let rep = build_block_replace_line(BlockReplaceSpec {
+            old_line: b"abcdef",
+            textcol: 1,
+            textlen: 3,
+            startspaces: 1,
+            endspaces: 2,
+            is_short: false,
+            replace_chars: true,
+            replacement_char: "é".as_bytes(),
+            num_chars: 2,
+        });
+        assert_eq!(rep.line.as_slice(), "a éé  ef".as_bytes());
+        assert!(rep.split_tail.is_none());
+        assert_eq!(rep.newrows, 0);
+        assert_eq!(rep.newcols, 1 + 4 + 2);
+
+        // Block replace on a short line omits endspaces and tail.
+        let short_rep = build_block_replace_line(BlockReplaceSpec {
+            old_line: b"ab",
+            textcol: 2,
+            textlen: 0,
+            startspaces: 2,
+            endspaces: 3,
+            is_short: true,
+            replace_chars: true,
+            replacement_char: b"X",
+            num_chars: 2,
+        });
+        assert_eq!(short_rep.line.as_slice(), b"ab  XX");
+        assert_eq!(short_rep.newcols, 4);
+
+        // Block replace with CR/NL splits into prefix+startspaces and NUL-terminated tail.
+        let split = build_block_replace_line(BlockReplaceSpec {
+            old_line: b"abcdef",
+            textcol: 2,
+            textlen: 2,
+            startspaces: 1,
+            endspaces: 0,
+            is_short: false,
+            replace_chars: false,
+            replacement_char: b"",
+            num_chars: 0,
+        });
+        assert_eq!(split.line.as_slice(), b"ab ");
+        assert_eq!(split.split_tail.as_deref(), Some(b"ef\0".as_slice()));
+        assert_eq!(split.newrows, 1);
+        assert_eq!(split.newcols, 0);
     }
 }

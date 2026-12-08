@@ -7,7 +7,82 @@ pub mod shape_retired;
 pub mod upcall_exports;
 pub mod viewport;
 use crate::value::mbyte::Position;
+use crate::value::operators::XmallocLineBuf;
 use core::{ffi::c_void, ptr};
+
+/// Pure Safe Rust builder for padding a line with spaces at EOL during virtualedit `coladvance2`.
+fn build_virtualedit_eol_pad(line: &[u8], idx: usize, pad_spaces: usize) -> XmallocLineBuf {
+    let prefix = &line[..idx.min(line.len())];
+    let mut out = XmallocLineBuf::with_capacity(prefix.len() + pad_spaces);
+    out.push_slice(prefix);
+    out.push_repeat(b' ', pad_spaces);
+    out
+}
+
+/// Pure Safe Rust builder for expanding a single character (typically TAB) into spaces during
+/// virtualedit `coladvance2`.
+fn build_virtualedit_tab_expand(line: &[u8], idx: usize, tab_cells: usize) -> XmallocLineBuf {
+    let prefix_end = idx.min(line.len());
+    let tail = line.get(prefix_end + 1..).unwrap_or(&[]);
+    let mut out = XmallocLineBuf::with_capacity(prefix_end + tab_cells + tail.len());
+    out.push_slice(&line[..prefix_end]);
+    out.push_repeat(b' ', tab_cells);
+    out.push_slice(tail);
+    out
+}
+
+/// Pure Safe Rust wrap-clamped target column calculation for `coladvance2` when `finetune` is set.
+fn clamp_wrap_wcol(wcol: i32, width: i32, line_vcol_max: i32, in_insert: bool) -> i32 {
+    if width > 0 && wcol / width > line_vcol_max / width && (!in_insert || wcol > line_vcol_max + 1)
+    {
+        (line_vcol_max / width + 1) * width - 1
+    } else {
+        wcol
+    }
+}
+
+/// Pure Safe Rust virtualedit `coladd` (`extra`) calculation for `coladvance2` finetuning.
+fn compute_virtualedit_extra(wcol: i32, col: i32, view_width: i32) -> i32 {
+    let diff = wcol - col;
+    if diff > 0 && diff < MAXCOL - 2 * view_width {
+        diff
+    } else {
+        0
+    }
+}
+
+/// Pure Safe Rust cursor-column bounds clamp for `check_cursor_col`.
+/// Returns `(clamped_col, needs_mb_adjust)`.
+fn clamp_cursor_col_bounds(col: i32, len: i32, allow_past_eol: bool) -> (i32, bool) {
+    if len == 0 {
+        (0, false)
+    } else if col >= len {
+        if allow_past_eol {
+            (len, false)
+        } else {
+            (len - 1, true)
+        }
+    } else if col < 0 {
+        (0, false)
+    } else {
+        (col, false)
+    }
+}
+
+/// Pure Safe Rust visual-start bounds clamp for `check_visual_pos`.
+fn clamp_visual_pos(pos: &mut Position, line_count: i32, line_len: impl FnOnce(i32) -> i32) {
+    if pos.line > line_count {
+        pos.line = line_count;
+        pos.col = 0;
+        pos.extra = 0;
+    } else {
+        let len = line_len(pos.line);
+        if pos.col > len {
+            pos.col = len;
+            pos.extra = 0;
+        }
+    }
+}
 #[repr(C)]
 pub struct CharSize {
     pub width: i32,
@@ -129,9 +204,7 @@ unsafe fn coladvance2(
                 if csize > 0 {
                     csize -= 1;
                 }
-                if wcol / width > csize / width && (*state_ptr() & 0x10 == 0 || wcol > csize + 1) {
-                    wcol = (csize / width + 1) * width - 1;
-                }
+                wcol = clamp_wrap_wcol(wcol, width, csize, *state_ptr() & 0x10 != 0);
             }
             let typ = plines::init(context.cast(), w, (*pos).line, line);
             let mut ci = crate::render::char_info(line);
@@ -163,12 +236,12 @@ unsafe fn coladvance2(
                 && wcol >= 0
                 && ((col != wcol && col != wcol + 1) || csize > 1)
             {
+                let line_slice = core::slice::from_raw_parts(line, linelen.max(0) as usize);
                 if *line.add(idx as usize) == 0 {
                     let correct = wcol - col;
-                    let size = (idx as usize) + (correct as usize);
-                    let newline = crate::allocation::xcalloc(size + 1, 1).cast::<u8>();
-                    ptr::copy_nonoverlapping(line, newline, idx as usize);
-                    ptr::write_bytes(newline.add(idx as usize), b' ', correct as usize);
+                    let newline =
+                        build_virtualedit_eol_pad(line_slice, idx as usize, correct as usize)
+                            .into_xmalloc_cstr();
                     crate::storage::memline::native::ml_replace((*pos).line, newline, false);
                     crate::storage::change::retired::inserted_bytes((*pos).line, idx, 0, correct);
                     idx += correct;
@@ -178,15 +251,9 @@ unsafe fn coladvance2(
                     if -correct > csize {
                         return 0;
                     }
-                    let size = (linelen - 1) as usize + csize as usize;
-                    let newline = crate::allocation::xcalloc(size + 1, 1).cast::<u8>();
-                    ptr::copy_nonoverlapping(line, newline, idx as usize);
-                    ptr::write_bytes(newline.add(idx as usize), b' ', csize as usize);
-                    ptr::copy_nonoverlapping(
-                        line.add(idx as usize + 1),
-                        newline.add((idx + csize) as usize),
-                        (linelen - idx - 1) as usize,
-                    );
+                    let newline =
+                        build_virtualedit_tab_expand(line_slice, idx as usize, csize as usize)
+                            .into_xmalloc_cstr();
                     crate::storage::memline::native::ml_replace((*pos).line, newline, false);
                     crate::storage::change::retired::inserted_bytes((*pos).line, idx, 1, csize);
                     idx += csize - 1 + correct;
@@ -204,16 +271,10 @@ unsafe fn coladvance2(
                     (*pos).extra = e - s;
                 }
             } else {
-                let diff = wcol - col;
-                if diff > 0
-                    && diff
-                        < MAXCOL
-                            - 2 * reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-                {
-                    (*pos).extra = diff;
-                }
-                col += diff;
+                let view_width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH);
+                (*pos).extra = compute_virtualedit_extra(wcol, col, view_width);
+                col += wcol - col;
             }
         }
         crate::value::marks::retired::entry_mark_mb_adjustpos(b, pos);
@@ -315,17 +376,12 @@ unsafe fn check_cursor_col(w: *mut c_void) {
             .read(reovim_state::typed_refs::win::BUFFER)
             .cast();
         let len = crate::storage::memline::reovim_ml_get_length(b, (*p).line);
-        if len == 0 {
-            (*p).col = 0;
-        } else if (*p).col >= len {
-            if one_more(w, 0, flags) || crate::foundations::state_retired::entry_virtual_active(w) {
-                (*p).col = len;
-            } else {
-                (*p).col = len - 1;
-                crate::value::marks::retired::entry_mark_mb_adjustpos(b, p);
-            }
-        } else if (*p).col < 0 {
-            (*p).col = 0;
+        let allow_past_eol =
+            one_more(w, 0, flags) || crate::foundations::state_retired::entry_virtual_active(w);
+        let (clamped_col, needs_mb_adjust) = clamp_cursor_col_bounds((*p).col, len, allow_past_eol);
+        (*p).col = clamped_col;
+        if needs_mb_adjust {
+            crate::value::marks::retired::entry_mark_mb_adjustpos(b, p);
         }
         if oldcol == MAXCOL {
             (*p).extra = 0;
@@ -346,20 +402,12 @@ unsafe fn check_cursor_col(w: *mut c_void) {
 export!(reovim_check_cursor_col,check_cursor_col,(w:*mut c_void) -> ());
 unsafe fn check_visual_pos() {
     unsafe {
-        let p = visual_ptr();
+        let p = &mut *visual_ptr();
         let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current_buf())
             .read(reovim_state::typed_refs::buf::LINES);
-        if (*p).line > count {
-            (*p).line = count;
-            (*p).col = 0;
-            (*p).extra = 0;
-        } else {
-            let len = crate::storage::memline::reovim_ml_get_length(*current_buf(), (*p).line);
-            if (*p).col > len {
-                (*p).col = len;
-                (*p).extra = 0;
-            }
-        }
+        clamp_visual_pos(p, count, |line| {
+            crate::storage::memline::reovim_ml_get_length(*current_buf(), line)
+        });
     }
 }
 export!(reovim_check_visual_pos,check_visual_pos,() -> ());
@@ -593,4 +641,55 @@ pub unsafe fn char_size(
     context: *mut c_void,
 ) -> CharSize {
     unsafe { plines::size(context.cast(), fast, text, column, character) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virtualedit_line_builders_pad_eol_and_expand_tabs() {
+        let padded = build_virtualedit_eol_pad(b"hello", 5, 3);
+        assert_eq!(padded.as_slice(), b"hello   ");
+
+        let expanded = build_virtualedit_tab_expand(b"a\tbc", 1, 4);
+        assert_eq!(expanded.as_slice(), b"a    bc");
+
+        let expanded_end = build_virtualedit_tab_expand(b"a\t", 1, 3);
+        assert_eq!(expanded_end.as_slice(), b"a   ");
+    }
+
+    #[test]
+    fn cursor_bounds_wrap_and_visual_clamps_are_pure_safe_rust() {
+        assert_eq!(clamp_wrap_wcol(25, 10, 14, false), 19);
+        assert_eq!(clamp_wrap_wcol(15, 10, 14, true), 15);
+        assert_eq!(clamp_wrap_wcol(25, 10, 14, true), 19);
+        assert_eq!(clamp_wrap_wcol(8, 10, 14, false), 8);
+
+        assert_eq!(compute_virtualedit_extra(15, 10, 80), 5);
+        assert_eq!(compute_virtualedit_extra(10, 10, 80), 0);
+        assert_eq!(compute_virtualedit_extra(MAXCOL, 0, 80), 0);
+
+        assert_eq!(clamp_cursor_col_bounds(5, 0, false), (0, false));
+        assert_eq!(clamp_cursor_col_bounds(5, 5, false), (4, true));
+        assert_eq!(clamp_cursor_col_bounds(5, 5, true), (5, false));
+        assert_eq!(clamp_cursor_col_bounds(-2, 5, false), (0, false));
+        assert_eq!(clamp_cursor_col_bounds(2, 5, false), (2, false));
+
+        let mut pos = Position {
+            line: 10,
+            col: 5,
+            extra: 2,
+        };
+        clamp_visual_pos(&mut pos, 8, |_| 99);
+        assert_eq!((pos.line, pos.col, pos.extra), (8, 0, 0));
+
+        let mut pos2 = Position {
+            line: 4,
+            col: 12,
+            extra: 3,
+        };
+        clamp_visual_pos(&mut pos2, 8, |_| 6);
+        assert_eq!((pos2.line, pos2.col, pos2.extra), (4, 6, 0));
+    }
 }
