@@ -28,14 +28,14 @@ macro_rules! entry {
     };
 }
 entry!(
-    "init_normal_cmds",
+    safe "init_normal_cmds",
     entry_init_normal_cmds,
     () -> (),
     init_normal_cmds_index()
 );
-entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast()));
+entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast::<crate::input::buffer::OperatorArguments>().as_mut()));
 entry!(safe "op_pending",entry_op_pending,()->bool,super::reovim_op_pending());
-entry!("normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode));
+entry!(safe "normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode));
 entry!(safe "end_visual_mode",entry_end_visual_mode,()->(),super::reovim_end_visual_mode());
 entry!(safe "reset_VIsual_and_resel",entry_reset_VIsual_and_resel,()->(),super::reovim_reset_VIsual_and_resel());
 entry!(safe "reset_VIsual",entry_reset_VIsual,()->(),super::reovim_reset_VIsual());
@@ -44,8 +44,8 @@ entry!("find_ident_under_cursor",entry_find_ident_under_cursor,(text:*mut *mut c
 entry!("find_ident_at_pos",entry_find_ident_at_pos,(wp:*mut c_void,lnum:i32,startcol:i32,text:*mut *mut c_char,textcol:*mut i32,find_type:i32)->usize,super::ident::reovim_find_ident_at_pos(wp.cast(), lnum, startcol, text.cast(), textcol.cast(), find_type));
 entry!(safe "prep_redo",entry_prep_redo,(regname:i32,num:i32,cmd1:i32,cmd2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo(regname, num, cmd1, cmd2, cmd3, cmd4, cmd5));
 entry!(safe "prep_redo_num2",entry_prep_redo_num2,(regname:i32,num1:i32,cmd1:i32,cmd2:i32,num2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo_num2(regname, num1, cmd1, cmd2, num2, cmd3, cmd4, cmd5));
-entry!("clearop",entry_clearop,(oap:*mut c_void)->(),super::reovim_clearop(oap.cast()));
-entry!("clearopbeep",entry_clearopbeep,(oap:*mut c_void)->(),super::reovim_clearopbeep(oap.cast()));
+entry!("clearop",entry_clearop,(oap:*mut c_void)->(),super::reovim_clearop(&mut *oap.cast()));
+entry!("clearopbeep",entry_clearopbeep,(oap:*mut c_void)->(),super::reovim_clearopbeep(&mut *oap.cast()));
 entry!(safe "may_clear_cmdline",entry_may_clear_cmdline,()->(),super::reovim_may_clear_cmdline());
 entry!(safe "clear_showcmd",entry_clear_showcmd,()->(),super::showcmd::reovim_clear_showcmd());
 entry!(safe "add_to_showcmd",entry_add_to_showcmd,(c:i32)->bool,super::showcmd::reovim_add_to_showcmd(c));
@@ -56,17 +56,17 @@ entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind
 entry!(safe "do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check));
 entry!(safe "check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff));
 entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::reovim_find_decl(ptr.cast(), len, locally, thisblock, flags_arg));
-entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(oap.cast(), dir, dist, skip_conceal));
+entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(&mut *oap.cast(), dir, dist, skip_conceal));
 entry!("nv_scroll_line",entry_nv_scroll_line,(cap:*mut c_void)->(),super::reovim_nv_scroll_line(cap.cast()));
-entry!("do_nv_ident",entry_do_nv_ident,(c1:i32,c2:i32)->(),super::ident::reovim_do_nv_ident(c1, c2));
+entry!(safe "do_nv_ident",entry_do_nv_ident,(c1:i32,c2:i32)->(),super::ident::reovim_do_nv_ident(c1, c2));
 entry!("get_visual_text",entry_get_visual_text,(cap:*mut c_void,pp:*mut *mut c_char,lenp:*mut usize)->bool,super::visual_commands::reovim_get_visual_text(cap.cast(), pp.cast(), lenp.cast()));
 entry!(safe "start_selection",entry_start_selection,()->(),super::reovim_start_selection());
 entry!(safe "may_start_select",entry_may_start_select,(c:i32)->(),super::reovim_may_start_select(c));
 entry!("nv_g_home_m_cmd",entry_nv_g_home_m_cmd,(cap:*mut c_void)->(),super::screen_motion::reovim_nv_g_home_m_cmd(cap.cast()));
 entry!(safe "unadjust_for_sel",entry_unadjust_for_sel,()->bool,super::reovim_unadjust_for_sel());
-entry!("unadjust_for_sel_inner",entry_unadjust_for_sel_inner,(pp:*mut Pos)->bool,super::reovim_unadjust_for_sel_inner(pp.cast()));
+entry!("unadjust_for_sel_inner",entry_unadjust_for_sel_inner,(pp:*mut Pos)->bool,super::reovim_unadjust_for_sel_inner(&mut *pp));
 entry!(safe "set_cursor_for_append_to_line",entry_set_cursor_for_append_to_line,()->(),super::reovim_set_cursor_for_append_to_line());
-entry!("normal_cmd",entry_normal_cmd,(oap:*mut c_void,toplevel:bool)->(),super::state::reovim_normal_cmd(oap.cast(), toplevel));
+entry!("normal_cmd",entry_normal_cmd,(oap:*mut c_void,toplevel:bool)->(),super::state::reovim_normal_cmd(&mut *oap.cast(), toplevel));
 
 // The static C functions `normal.c` named in `nv_cmds` and the host table.
 pub(super) unsafe extern "C" fn normal_execute(state: *mut VimState, key: i32) -> i32 {
@@ -1470,7 +1470,7 @@ static NV_CMD_INDEX: std::sync::LazyLock<([i16; NV_CMDS_SIZE], i32)> =
         (index, max_linear)
     });
 
-unsafe fn init_normal_cmds_index() {
+fn init_normal_cmds_index() {
     let _ = std::sync::LazyLock::force(&NV_CMD_INDEX);
 }
 

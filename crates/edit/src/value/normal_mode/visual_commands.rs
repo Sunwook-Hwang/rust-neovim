@@ -141,7 +141,7 @@ pub(super) unsafe fn get_visual_text(
         let cur = cursor();
         if (*crate::value::normal_mode::host::visual()).line != (*cur).line {
             if !cap.is_null() {
-                clearopbeep((*cap).operator.cast());
+                clearopbeep(&mut *(*cap).operator);
             }
             return false;
         }
@@ -174,15 +174,18 @@ pub(super) unsafe fn get_visual_text(
 }
 export!(reovim_get_visual_text,get_visual_text,(cap:*mut Command,out:*mut *mut u8,length:*mut usize)->bool);
 
-pub(super) unsafe fn nv_object(cap: *mut Command) {
+pub(super) fn nv_object(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and `curbuf`/textobject globals are initialized.
     unsafe {
-        let count = (*cap).count_one;
-        let include = (*cap).character != i32::from(b'i');
-        let op = (*cap).operator.cast();
+        let count = cap.count_one;
+        let include = cap.character != i32::from(b'i');
+        let oa = cap.operator;
+        let op = oa.cast();
         let saved =
             field::<*const u8>(*crate::value::normal_mode::host::current_buf(), 10568_usize)
                 .replace(c"(:),{:},[:],<:>".as_ptr().cast());
-        let ok = match u8::try_from((*cap).next) {
+        let ok = match u8::try_from(cap.next) {
             Ok(c @ (b'w' | b'W')) => {
                 textobject::reovim_current_word(op, count, include, c == b'W') != 0
             }
@@ -197,40 +200,41 @@ pub(super) unsafe fn nv_object(cap: *mut Command) {
                     != 0
             }
             Ok(b't') => {
-                (*cap).result |= 2;
+                cap.result |= 2;
                 textobject::reovim_current_tagblock(op, count, include) != 0
             }
             Ok(b'p') => textobject::reovim_current_par(op, count, include, i32::from(b'p')) != 0,
             Ok(b's') => textobject::reovim_current_sent(op, count, include) != 0,
             Ok(b'"' | b'\'' | b'`') => {
-                textobject::reovim_current_quote(op, count, include, (*cap).next)
+                textobject::reovim_current_quote(op, count, include, cap.next)
             }
             _ => false,
         };
         *field::<*const u8>(*crate::value::normal_mode::host::current_buf(), 10568_usize) = saved;
         if !ok {
-            clearopbeep(op);
+            clearopbeep(&mut *oa);
         }
         crate::cursor::reovim_adjust_cursor_col();
         set_curswant_later(true);
     }
 }
-export!(reovim_nv_object,nv_object,(cap:*mut Command)->());
 
-pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
+pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and `curwin`/`curbuf`/register/visual globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         let fold_offset = crate::fold::host::enabled();
         let saved_fold = load::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset);
         if (*oa).operation != OP_NOP {
-            if (*oa).operation == OP_DELETE && (*cap).character == i32::from(b'p') {
-                clearop(oa.cast());
+            if (*oa).operation == OP_DELETE && cap.character == i32::from(b'p') {
+                clearop(&mut *oa);
                 crate::value::normal_mode::retired::nv_diffgetput(
                     true,
-                    (*cap).operator_count as usize,
+                    cap.operator_count as usize,
                 );
             } else {
-                clearopbeep(oa.cast());
+                clearopbeep(&mut *oa);
             }
             return;
         }
@@ -238,15 +242,15 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
             let start =
                 load::<Position>(*crate::value::normal_mode::host::current_buf(), 11224_usize);
             if (*cursor()).line != start.line {
-                clearopbeep(oa.cast());
+                clearopbeep(&mut *oa);
                 return;
             }
             (*cursor()).col = start.col;
-            (*cap).character = i32::from(b'P');
+            cap.character = i32::from(b'P');
         }
         // All put command and register names are single-byte ASCII.
-        let cmd = (*cap).character as u8;
-        let next = (*cap).next;
+        let cmd = cap.character as u8;
+        let next = cap.next;
         let mut flags = if fix_indent { PUT_FIXINDENT } else { 0 };
         let mut dir = if fix_indent {
             if cmd == b']' && next == i32::from(b'p') {
@@ -259,7 +263,7 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
         } else {
             FORWARD
         };
-        prep_redo_cmd(cap.cast());
+        prep_redo_cmd(cap);
         if cmd == b'g' {
             flags |= PUT_CURSEND;
         } else if cmd == b'z' {
@@ -280,12 +284,16 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
                 || reovim_base::editor_globals::visual_mode() == VISUAL_LINE
                 || name != i32::from(b'.')
             {
-                (*cap).character = i32::from(b'd');
-                (*cap).next = 0;
+                cap.character = i32::from(b'd');
+                cap.next = 0;
                 (*oa).register = if cmd == b'P' { i32::from(b'_') } else { 0 };
                 reovim_base::editor_globals::add_msg_silent(1);
-                nv_operator(cap.cast());
-                crate::value::operators::reovim_do_pending_operator(cap.cast(), 0, false);
+                nv_operator(cap);
+                crate::value::operators::reovim_do_pending_operator(
+                    (cap as *mut Command).cast(),
+                    0,
+                    false,
+                );
                 empty =
                     load::<i32>(*crate::value::normal_mode::host::current_buf(), 40_usize) & 1 != 0;
                 reovim_base::editor_globals::add_msg_silent(-(1));
@@ -311,7 +319,7 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
             };
             *crate::value::normal_mode::host::visual_active() = true;
         }
-        register::put::reovim_do_put((*oa).register, saved, dir, (*cap).count_one, flags);
+        register::put::reovim_do_put((*oa).register, saved, dir, cap.count_one, flags);
         if !saved.is_null() {
             register::reovim_free_register(saved);
             crate::allocation::reovim_xfree(saved.cast());
@@ -343,4 +351,3 @@ pub(super) unsafe fn nv_put_opt(cap: *mut Command, fix_indent: bool) {
         (crate::value::operators::retired::reovim_ops_auto_format)();
     }
 }
-export!(reovim_nv_put_opt,nv_put_opt,(cap:*mut Command,fix_indent:bool)->());

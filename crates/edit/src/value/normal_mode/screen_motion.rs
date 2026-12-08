@@ -12,12 +12,8 @@ fn row_end(length: i32, first: i32, continuation: i32) -> i32 {
     }
 }
 
-pub(super) unsafe fn nv_screengo(
-    oa: *mut OperatorArguments,
-    dir: i32,
-    dist: i32,
-    skip: bool,
-) -> bool {
+pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curwin`, cursor, fold, and option globals are live.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
         let pos = cursor();
@@ -30,8 +26,8 @@ pub(super) unsafe fn nv_screengo(
         let cont = first + vp::reovim_win_col_off2(w);
         let cont = if cont == 0 { 1 } else { cont };
         let at_end = width != 0 && *want == MAXCOL;
-        (*oa).motion = 0;
-        (*oa).inclusive = *want == MAXCOL;
+        oa.motion = 0;
+        oa.inclusive = *want == MAXCOL;
         let mut length = plines::reovim_linetabsize(w, (*pos).line);
         let mut success = true;
         let folded = |line| crate::fold::reovim_fold_has(w, line, ptr::null_mut(), ptr::null_mut());
@@ -123,7 +119,7 @@ pub(super) unsafe fn nv_screengo(
         success
     }
 }
-export!(reovim_nv_screengo,nv_screengo,(oa:*mut OperatorArguments,dir:i32,dist:i32,skip:bool)->bool);
+pub(super) use reovim_nv_screengo as nv_screengo;
 
 pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
     unsafe {
@@ -195,17 +191,19 @@ pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
 }
 export!(reovim_nv_g_home_m_cmd,nv_g_home_m_cmd,(cap:*mut Command)->());
 
-pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
+pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and `curwin`/cursor globals are initialized.
     unsafe {
         let w = *crate::value::normal_mode::host::current_win();
-        let oa = (*cap).operator;
-        (*oa).motion = 0;
-        (*oa).inclusive = true;
+        let oa = &mut *cap.operator;
+        oa.motion = 0;
+        oa.inclusive = true;
         let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w);
         let pos = cursor();
-        let count = (*cap).count_one;
+        let count = cap.count_one;
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .read(reovim_state::typed_refs::win::WRAP)
             != 0
@@ -227,7 +225,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
                     (*pos).col -= 1;
                 }
             } else if !nv_screengo(oa, FORWARD, count - 1, false) {
-                clearopbeep(oa.cast());
+                clearopbeep(oa);
             }
         } else {
             if count > 1 {
@@ -254,7 +252,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
             }
             vp::reovim_update_curswant_force();
         }
-        if (*cap).next == 4294953152_usize as i32 || (*cap).next == 4294953909_usize as i32 {
+        if cap.next == 4294953152_usize as i32 || cap.next == 4294953909_usize as i32 {
             while matches!(
                 crate::value::normal_mode::retired::gchar_cursor(),
                 0 | 9 | 32
@@ -265,7 +263,6 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
         }
     }
 }
-export!(reovim_nv_g_dollar_cmd,nv_g_dollar_cmd,(cap:*mut Command)->());
 
 unsafe fn nv_scroll(cap: *mut Command) {
     unsafe {

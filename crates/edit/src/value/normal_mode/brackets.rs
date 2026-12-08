@@ -2,31 +2,29 @@
 use super::*;
 use crate::{cursor::mouse::control::Command, input::buffer, search::patterns, spell::navigation};
 
-unsafe fn nv_bracket_block(cap: *mut Command, old: *const Position) {
+fn nv_bracket_block(cap: &mut Command, old: Position) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and `curwin`/cursor/fold globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
-        if (*cap).next == i32::from(b'*') {
-            (*cap).next = i32::from(b'/');
+        let oa = cap.operator;
+        if cap.next == i32::from(b'*') {
+            cap.next = i32::from(b'/');
         }
-        let backward = (*cap).character == i32::from(b'[');
-        let method = matches!(u8::try_from((*cap).next), Ok(b'm' | b'M'));
+        let backward = cap.character == i32::from(b'[');
+        let method = matches!(u8::try_from(cap.next), Ok(b'm' | b'M'));
         let brace = if backward { b'{' } else { b'}' };
-        let target = if method {
-            i32::from(brace)
-        } else {
-            (*cap).next
-        };
-        let find = || {
+        let target = if method { i32::from(brace) } else { cap.next };
+        let find = move || {
             let p =
                 patterns::reovim_findmatchlimit(oa.cast(), target, if backward { 1 } else { 2 }, 0);
             p.as_ref().copied()
         };
         let mut last = None;
         let mut previous = None;
-        for _ in 0..if method { 9999 } else { (*cap).count_one } {
+        for _ in 0..if method { 9999 } else { cap.count_one } {
             let Some(pos) = find() else {
                 if last.is_none() && !method {
-                    clearopbeep(oa.cast());
+                    clearopbeep(&mut *oa);
                 }
                 break;
             };
@@ -34,13 +32,13 @@ unsafe fn nv_bracket_block(cap: *mut Command, old: *const Position) {
             last = Some(pos);
             *cursor() = pos;
         }
-        *cursor() = *old;
+        *cursor() = old;
 
         let mut destination = last;
         if method {
             // [m and ]M need one fewer search when already inside a method.
-            let near = backward == ((*cap).next == i32::from(b'm'));
-            let mut count = (*cap).count_one;
+            let near = backward == (cap.next == i32::from(b'm'));
+            let mut count = cap.count_one;
             destination = previous;
             if let Some(pos) = previous {
                 *cursor() = pos;
@@ -54,7 +52,7 @@ unsafe fn nv_bracket_block(cap: *mut Command, old: *const Position) {
                 };
                 if stepped < 0 {
                     if destination.is_none() {
-                        clearopbeep(oa.cast());
+                        clearopbeep(&mut *oa);
                     }
                     break;
                 }
@@ -77,9 +75,9 @@ unsafe fn nv_bracket_block(cap: *mut Command, old: *const Position) {
                 }
                 count -= 1;
             }
-            *cursor() = *old;
+            *cursor() = old;
             if destination.is_none() && last.is_some() {
-                clearopbeep(oa.cast());
+                clearopbeep(&mut *oa);
             }
         }
         if let Some(pos) = destination {
@@ -94,7 +92,6 @@ unsafe fn nv_bracket_block(cap: *mut Command, old: *const Position) {
         }
     }
 }
-export!(reovim_nv_bracket_block,nv_bracket_block,(cap:*mut Command,old:*const Position)->());
 
 unsafe fn nv_brackets(cap: *mut Command) {
     unsafe {
@@ -109,12 +106,12 @@ unsafe fn nv_brackets(cap: *mut Command) {
         let key = u8::try_from(code).unwrap_or(0);
         let count = (*cap).count_one;
         match key {
-            b'f' => ex_commands::nv_gotofile(cap),
+            b'f' => ex_commands::nv_gotofile(&mut *cap),
             b'i' | b'I' | 9 | b'd' | b'D' | 4 => {
                 let mut word = ptr::null_mut();
                 let len = ident::find_ident_under_cursor(&mut word, 1, ptr::null_mut());
                 if len == 0 {
-                    clearop(oa.cast());
+                    clearop(&mut *oa);
                 } else {
                     // The path search can replace the buffer containing the identifier.
                     let mut pattern = core::slice::from_raw_parts(word, len).to_vec();
@@ -144,9 +141,9 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     set_curswant_later(true);
                 }
             }
-            b'{' | b'(' if backwards => nv_bracket_block(cap, &old),
-            b'}' | b')' if !backwards => nv_bracket_block(cap, &old),
-            b'*' | b'/' | b'#' | b'm' | b'M' => nv_bracket_block(cap, &old),
+            b'{' | b'(' if backwards => nv_bracket_block(&mut *cap, old),
+            b'}' | b')' if !backwards => nv_bracket_block(&mut *cap, old),
+            b'*' | b'/' | b'#' | b'm' | b'M' => nv_bracket_block(&mut *cap, old),
             b'[' | b']' => {
                 let flag = if code == (*cap).character { b'{' } else { b'}' };
                 set_curswant_later(true);
@@ -158,7 +155,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     i32::from(flag),
                     both,
                 ) {
-                    clearopbeep(oa.cast());
+                    clearopbeep(&mut *oa);
                 } else if (*oa).operation == OP_NOP {
                     crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
                     if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
@@ -168,7 +165,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     }
                 }
             }
-            b'p' | b'P' => visual_commands::nv_put_opt(cap, true),
+            b'p' | b'P' => visual_commands::nv_put_opt(&mut *cap, true),
             b'\'' | b'`' => {
                 use crate::value::marks;
                 let beginning = key == b'\'';
@@ -197,7 +194,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                     crate::value::normal_mode::retired::diff_move_to(direction, count)
                 };
                 if moved == 0 {
-                    clearopbeep(oa.cast());
+                    clearopbeep(&mut *oa);
                 }
             }
             b'r' | b's' | b'S' => {
@@ -216,7 +213,7 @@ unsafe fn nv_brackets(cap: *mut Command) {
                         ptr::null_mut(),
                     ) == 0
                     {
-                        clearopbeep(oa.cast());
+                        clearopbeep(&mut *oa);
                         break;
                     }
                     set_curswant_later(true);
@@ -233,15 +230,17 @@ unsafe fn nv_brackets(cap: *mut Command) {
             _ if (super::RIGHT_RELEASE as i32..=super::LEFT_MOUSE as i32).contains(&code) => {
                 crate::cursor::mouse::click::reovim_do_mouse(oa, code, direction, count, true);
             }
-            _ => clearopbeep(oa.cast()),
+            _ => clearopbeep(&mut *oa),
         }
     }
 }
 export!(reovim_nv_brackets,nv_brackets,(cap:*mut Command)->());
 
-pub(super) unsafe fn nv_zg_zw(cap: *mut Command, mut key: i32) -> i32 {
+pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and spell/input globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
+        let oa = cap.operator;
         let undo = key == i32::from(b'u');
         if undo {
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
@@ -251,11 +250,11 @@ pub(super) unsafe fn nv_zg_zw(cap: *mut Command, mut key: i32) -> i32 {
             *crate::input::buffer::buffer_hf::allow_keys() -= 1;
             showcmd::add_to_showcmd(key);
             if !matches!(u8::try_from(key), Ok(b'g' | b'G' | b'w' | b'W')) {
-                clearopbeep(oa.cast());
+                clearopbeep(&mut *oa);
                 return 1;
             }
         }
-        if checkclearop(oa.cast()) {
+        if checkclearop(&mut *oa) {
             return 1;
         }
         let mut word = ptr::null_mut();
@@ -291,7 +290,7 @@ pub(super) unsafe fn nv_zg_zw(cap: *mut Command, mut key: i32) -> i32 {
         let index = if matches!(u8::try_from(key), Ok(b'G' | b'W')) {
             0
         } else {
-            (*cap).count_one
+            cap.count_one
         };
         crate::spell::wordlist::reovim_spell_wordlist_add(
             word,
@@ -303,4 +302,3 @@ pub(super) unsafe fn nv_zg_zw(cap: *mut Command, mut key: i32) -> i32 {
         1
     }
 }
-export!(reovim_nv_zg_zw,nv_zg_zw,(cap:*mut Command,key:i32)->i32);

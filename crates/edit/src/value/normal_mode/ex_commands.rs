@@ -32,14 +32,14 @@ pub(super) unsafe fn nv_colon(cap: *mut Command) {
         };
         crate::message::reovim_msg_ext_set_trigger(c"".as_ptr().cast());
         if !ok {
-            clearop(oa.cast());
+            clearop(&mut *oa);
         } else if (*oa).operation != OP_NOP
             && ((*oa).start.line > line_count()
                 || (*oa).start.col
                     > crate::value::normal_mode::retired::callbacks::line_len((*oa).start.line)
                 || *crate::message::host::did_error() != 0)
         {
-            clearopbeep(oa.cast());
+            clearopbeep(&mut *oa);
         }
     }
 }
@@ -47,7 +47,7 @@ export!(reovim_nv_colon,nv_colon,(cap:*mut Command)->());
 
 unsafe fn nv_zet_upper(cap: *mut Command) {
     unsafe {
-        if checkclearopq((*cap).operator.cast()) {
+        if checkclearopq(&mut *(*cap).operator) {
             return;
         }
         let command = match u8::try_from((*cap).next) {
@@ -59,7 +59,7 @@ unsafe fn nv_zet_upper(cap: *mut Command) {
                 _ => c"restart",
             },
             _ => {
-                clearopbeep((*cap).operator.cast());
+                clearopbeep(&mut *(*cap).operator);
                 return;
             }
         };
@@ -68,10 +68,12 @@ unsafe fn nv_zet_upper(cap: *mut Command) {
 }
 export!(reovim_nv_Zet,nv_zet_upper,(cap:*mut Command)->());
 
-pub(super) unsafe fn nv_z_get_count(cap: *mut Command, key: *mut i32) -> bool {
+pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and input/window globals are initialized.
     unsafe {
-        let oa = (*cap).operator;
-        if checkclearop(oa.cast()) {
+        let oa = cap.operator;
+        if checkclearop(&mut *oa) {
             return false;
         }
         let mut count = *key - i32::from(b'0');
@@ -88,7 +90,7 @@ pub(super) unsafe fn nv_z_get_count(cap: *mut Command, key: *mut i32) -> bool {
                 count /= 10;
             } else if (48..=57).contains(&c) {
                 if crate::text::reovim_number_append(&mut count, c - 48) == 0 {
-                    clearopbeep(oa.cast());
+                    clearopbeep(&mut *oa);
                     break;
                 }
             } else if c == 13 {
@@ -102,12 +104,12 @@ pub(super) unsafe fn nv_z_get_count(cap: *mut Command, key: *mut i32) -> bool {
                 || c == *crate::value::normal_mode::host::keys().add(K_RIGHT)
             {
                 if count != 0 {
-                    (*cap).count_one = count.wrapping_mul((*cap).count_one);
+                    cap.count_one = count.wrapping_mul(cap.count_one);
                 }
                 *key = c;
                 return true;
             } else {
-                clearopbeep(oa.cast());
+                clearopbeep(&mut *oa);
                 break;
             }
         }
@@ -115,21 +117,22 @@ pub(super) unsafe fn nv_z_get_count(cap: *mut Command, key: *mut i32) -> bool {
         false
     }
 }
-export!(reovim_nv_z_get_count,nv_z_get_count,(cap:*mut Command,key:*mut i32)->bool);
 
-pub(super) unsafe fn nv_gotofile(cap: *mut Command) {
+pub(super) fn nv_gotofile(cap: &mut Command) {
+    // SAFETY: Single-threaded editor runtime; `cap.operator` is a valid `OperatorArguments`
+    // and `curbuf`/`curwin` are initialized.
     unsafe {
-        let oa = (*cap).operator;
-        if state::check_text_or_curbuf_locked(oa.cast()) {
+        let oa = cap.operator;
+        if state::check_text_or_curbuf_locked(Some(&mut *oa)) {
             return;
         }
         if !crate::value::window::reovim_check_can_set_curbuf_disabled() {
             return;
         }
         let mut line = -1;
-        let path = crate::value::normal_mode::retired::grab_file_name((*cap).count_one, &mut line);
+        let path = crate::value::normal_mode::retired::grab_file_name(cap.count_one, &mut line);
         if path.is_null() {
-            clearop(oa.cast());
+            clearop(&mut *oa);
             return;
         }
         if crate::options::host::buffer_is_changed()
@@ -154,7 +157,7 @@ pub(super) unsafe fn nv_gotofile(cap: *mut Command) {
             )),
             *crate::value::normal_mode::host::current_win(),
         );
-        if result == 1 && (*cap).next == i32::from(b'F') && line >= 0 {
+        if result == 1 && cap.next == i32::from(b'F') && line >= 0 {
             (*cursor()).line = line;
             crate::value::normal_mode::retired::callbacks::check_lnum();
             crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
@@ -162,4 +165,3 @@ pub(super) unsafe fn nv_gotofile(cap: *mut Command) {
         crate::allocation::reovim_xfree(path.cast());
     }
 }
-export!(reovim_nv_gotofile,nv_gotofile,(cap:*mut Command)->());

@@ -9,11 +9,11 @@ use crate::{
 pub(super) unsafe fn nv_replace(cap: *mut Command) {
     unsafe {
         let oa = (*cap).operator;
-        if checkclearop(oa.cast()) {
+        if checkclearop(&mut *oa) {
             return;
         }
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            clearopbeep(oa.cast());
+            clearopbeep(&mut *oa);
             return;
         }
         let mut literal = 0;
@@ -25,7 +25,7 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
         }
         let c = (*cap).next;
         if c < 0 {
-            clearopbeep(oa.cast());
+            clearopbeep(&mut *oa);
             return;
         }
         if *crate::value::normal_mode::host::visual_active() {
@@ -63,12 +63,16 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
             ) < count
         {
-            clearopbeep(oa.cast());
+            clearopbeep(&mut *oa);
             return;
         }
         if literal == 0
             && c == 9
-            && (load::<i32>(*crate::value::normal_mode::host::current_buf(), 10388_usize) != 0
+            && (reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::normal_mode::host::current_buf(),
+            )
+            .read(reovim_state::typed_refs::buf::EXPANDTAB)
+                != 0
                 || *crate::value::normal_mode::host::smarttab() != 0)
         {
             crate::value::normal_mode::retired::stuffnumReadbuff(count);

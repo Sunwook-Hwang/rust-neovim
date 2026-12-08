@@ -1502,7 +1502,7 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
         crate::value::operators::reovim_clear_oparg((&raw mut operator).cast());*crate::input::state::state_hf::finish_operation().cast_mut()=false;
         let old_script = retired::with_getchar_state(|s| s.curscript);
         loop {
-            host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd((&raw mut operator).cast(),false);reovim_vpeekc();
+            host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd(&mut operator,false);reovim_vpeekc();
             if retired::with_getchar_state(|s| s.curscript < old_script) {break;}
         }
         *crate::input::state::state_hf::mode().cast_mut()=saved_mode;reovim_base::editor_globals::set_msg_scroll(saved_scroll);reovim_base::editor_globals::set_restart_edit(saved_restart);*crate::input::state::state_hf::finish_operation().cast_mut()=saved_operation;

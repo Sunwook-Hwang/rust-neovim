@@ -30,11 +30,6 @@ const _: () = assert!(offset_of!(OperatorArguments, use_register_one) == 16);
 const _: () = assert!(offset_of!(OperatorArguments, inclusive) == 17);
 const _: () = assert!(offset_of!(OperatorArguments, start) == 20);
 
-#[inline(always)]
-fn op_ptr(oap: *mut c_void) -> *mut OperatorArguments {
-    oap.cast()
-}
-
 /// Pure Safe Rust reset of the pending-operator fields on `OperatorArguments`.
 fn clear_op_fields(op: &mut OperatorArguments) {
     op.operation = OP_NOP;
@@ -79,54 +74,47 @@ const OP_NOP: i32 = 0;
 const CA_COMMAND_BUSY: i32 = 1;
 
 /// Clear the pending operator.
-unsafe fn clearop(oap: *mut c_void) {
-    // SAFETY: Caller passes a valid `oparg_T` pointer (`OperatorArguments`).
-    unsafe {
-        clear_op_fields(&mut *op_ptr(oap));
-        reovim_base::editor_globals::set_motion_force(0);
-    }
+pub fn reovim_clearop(oap: &mut OperatorArguments) {
+    clear_op_fields(oap);
+    reovim_base::editor_globals::set_motion_force(0);
 }
-export!(reovim_clearop,clearop,(oap:*mut c_void) -> ());
+use reovim_clearop as clearop;
 
 /// Clear the pending operator and beep.
-unsafe fn clearopbeep(oap: *mut c_void) {
+pub fn reovim_clearopbeep(oap: &mut OperatorArguments) {
+    clearop(oap);
+    // SAFETY: Single-threaded editor runtime; `beep_flush` is always valid.
     unsafe {
-        clearop(oap);
         (crate::value::normal_mode::retired::beep_flush)();
     }
 }
-export!(reovim_clearopbeep,clearopbeep,(oap:*mut c_void) -> ());
+use reovim_clearopbeep as clearopbeep;
 
-/// Remove the shift modifier from a special key.
 /// Check for operator active and clear it.
 ///
 /// Beep and return true if an operator was active.
-unsafe fn checkclearop(oap: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `oparg_T` pointer (`OperatorArguments`).
-    unsafe {
-        if (*op_ptr(oap)).operation == OP_NOP {
-            return false;
-        }
-        clearopbeep(oap);
-        true
+pub fn reovim_checkclearop(oap: &mut OperatorArguments) -> bool {
+    if oap.operation == OP_NOP {
+        return false;
     }
+    clearopbeep(oap);
+    true
 }
-export!(reovim_checkclearop,checkclearop,(oap:*mut c_void) -> bool);
+use reovim_checkclearop as checkclearop;
 
 /// Check for operator or Visual active.  Clear active operator.
 ///
 /// Beep and return true if an operator or Visual was active.
-unsafe fn checkclearopq(oap: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `oparg_T` pointer (`OperatorArguments`).
-    unsafe {
-        if (*op_ptr(oap)).operation == OP_NOP && !*host::visual_active() {
-            return false;
-        }
-        clearopbeep(oap);
-        true
+pub fn reovim_checkclearopq(oap: &mut OperatorArguments) -> bool {
+    // SAFETY: Single-threaded editor runtime; `VIsual_active` is a live bool global.
+    let visual = unsafe { *host::visual_active() };
+    if oap.operation == OP_NOP && !visual {
+        return false;
     }
+    clearopbeep(oap);
+    true
 }
-export!(reovim_checkclearopq,checkclearopq,(oap:*mut c_void) -> bool);
+use reovim_checkclearopq as checkclearopq;
 
 /// Prepare for redo of a normal command.
 #[allow(clippy::too_many_arguments)]
@@ -155,8 +143,8 @@ export!(reovim_nv_ignore,nv_ignore,(cap: *mut Command) -> ());
 
 /// Command character doesn't exist.
 unsafe fn nv_error(cap: *mut Command) {
-    // SAFETY: Caller passes a valid `cmdarg_T` pointer (`Command`).
-    unsafe { clearopbeep((*cap).operator.cast()) }
+    // SAFETY: Caller passes a valid `cmdarg_T` pointer (`Command`) with valid `operator`.
+    unsafe { clearopbeep(&mut *(*cap).operator) }
 }
 export!(reovim_nv_error,nv_error,(cap: *mut Command) -> ());
 
@@ -236,29 +224,30 @@ use reovim_reset_VIsual as reset_visual;
 /// Backup the cursor (or VIsual) for an exclusive selection, see unadjust_for_sel().
 ///
 /// @return  true when backed up to the previous line.
-unsafe fn unadjust_for_sel_inner(pp: *mut Pos) -> bool {
-    unsafe {
-        reovim_base::editor_globals::set_visual_select_exclu_adj(0);
+pub fn reovim_unadjust_for_sel_inner(pp: &mut Pos) -> bool {
+    reovim_base::editor_globals::set_visual_select_exclu_adj(0);
 
-        if (*pp).extra > 0 {
-            (*pp).extra -= 1;
-        } else if (*pp).col > 0 {
-            (*pp).col -= 1;
+    if pp.extra > 0 {
+        pp.extra -= 1;
+    } else if pp.col > 0 {
+        pp.col -= 1;
+        // SAFETY: Single-threaded editor runtime; `pp` is a valid position in the current buffer.
+        unsafe {
             crate::value::normal_mode::retired::callbacks::adjust_pos(pp);
             if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
                 // Put the cursor on the last cell of the character.
-                (*pp).extra =
-                    crate::value::normal_mode::retired::callbacks::char_cells_minus_one(pp);
+                pp.extra = crate::value::normal_mode::retired::callbacks::char_cells_minus_one(pp);
             }
-        } else if (*pp).line > 1 {
-            (*pp).line -= 1;
-            (*pp).col = crate::value::normal_mode::retired::callbacks::line_len((*pp).line);
-            return true;
         }
-        false
+    } else if pp.line > 1 {
+        pp.line -= 1;
+        // SAFETY: Single-threaded editor runtime; `pp.line` is a valid 1-based line number.
+        pp.col = unsafe { crate::value::normal_mode::retired::callbacks::line_len(pp.line) };
+        return true;
     }
+    false
 }
-export!(reovim_unadjust_for_sel_inner,unadjust_for_sel_inner,(pp:*mut Pos) -> bool);
+use reovim_unadjust_for_sel_inner as unadjust_for_sel_inner;
 
 /// Exclude last character at end of Visual area for 'selection' == "exclusive".
 /// Should check VIsual_mode before calling this.
@@ -271,7 +260,7 @@ pub fn reovim_unadjust_for_sel() -> bool {
         let v = host::visual();
         let key = |p: *mut Pos| ((*p).line, (*p).col, (*p).extra);
         if **host::selection() == b'e' && key(v) != key(cur) {
-            return unadjust_for_sel_inner(if key(v) < key(cur) { cur } else { v });
+            return unadjust_for_sel_inner(&mut *if key(v) < key(cur) { cur } else { v });
         }
         false
     }
@@ -372,9 +361,9 @@ const K_S_RIGHT: usize = 0;
 const K_DEL: usize = 12;
 const K_KDEL: usize = 13;
 
-unsafe fn oap(cap: *mut Command) -> *mut c_void {
+unsafe fn oap(cap: *mut Command) -> *mut OperatorArguments {
     // SAFETY: Caller passes a valid `cmdarg_T` pointer (`Command`).
-    unsafe { (*cap).operator.cast() }
+    unsafe { (*cap).operator }
 }
 unsafe fn cmdchar(cap: *mut Command) -> *mut i32 {
     // SAFETY: Caller passes a valid `cmdarg_T` pointer (`Command`).
@@ -510,15 +499,14 @@ use reovim_op_pending as op_pending;
 
 /// Set v:count and v:count1 according to "cap".
 /// Set v:prevcount only when "set_prevcount" is true.
-unsafe fn set_vcount_ca(cap: *mut Command, set_prevcount: *mut bool) {
-    // SAFETY: Caller passes valid `cmdarg_T` and writable `set_prevcount` pointers.
+fn set_vcount_ca(cap: &Command, set_prevcount: &mut bool) {
+    let (count, count1) = compute_vcount(cap.count, cap.operator_count);
+    // SAFETY: Single-threaded editor runtime; `set_vcount` updates v:count/v:count1/v:prevcount.
     unsafe {
-        let (count, count1) = compute_vcount(count0(cap), (*cap).operator_count);
         crate::value::normal_mode::retired::set_vcount(count, count1, *set_prevcount);
-        *set_prevcount = false; // only set v:prevcount once
     }
+    *set_prevcount = false; // only set v:prevcount once
 }
-export!(reovim_set_vcount_ca,set_vcount_ca,(cap: *mut Command,set_prevcount:*mut bool) -> ());
 
 /// Undo the Visual mode change made by an uppercase Visual operator.
 pub fn reovim_restore_visual_mode() {
@@ -551,7 +539,6 @@ unsafe fn prep_redo_cmd(cap: *mut Command) {
         }
     }
 }
-export!(reovim_prep_redo_cmd,prep_redo_cmd,(cap: *mut Command) -> ());
 
 /// Remove the shift modifier from a special key.
 unsafe fn unshift_special(cap: *mut Command) {
@@ -575,7 +562,7 @@ export!(reovim_nv_nop,nv_nop,(cap: *mut Command) -> ());
 /// <Help> and <F1> commands.
 unsafe fn nv_help(cap: *mut Command) {
     unsafe {
-        if !checkclearopq(oap(cap)) {
+        if !checkclearopq(&mut *oap(cap)) {
             crate::value::normal_mode::retired::callbacks::help();
         }
     }
@@ -620,15 +607,15 @@ unsafe fn nv_addsub(cap: *mut Command) {
         match classify_addsub_action(
             crate::value::normal_mode::retired::callbacks::prompt_not_editable(),
             *host::visual_active(),
-            load::<i32>(o, 0_usize),
+            (*o).operation,
             *cmdchar(cap),
         ) {
-            AddSubAction::ClearOpBeep => clearopbeep(o),
+            AddSubAction::ClearOpBeep => clearopbeep(&mut *o),
             AddSubAction::Execute { op } => {
                 prep_redo_cmd(cap);
-                *field::<i32>(o, 0_usize) = op;
+                (*o).operation = op;
                 crate::value::normal_mode::retired::op_addsub(
-                    oap(cap),
+                    o.cast(),
                     *count1(cap),
                     *arg(cap) != 0,
                 );
@@ -637,7 +624,7 @@ unsafe fn nv_addsub(cap: *mut Command) {
             AddSubAction::VisualOperator => {
                 crate::value::normal_mode::retired::nv_operator(cap);
             }
-            AddSubAction::ClearOp => clearop(o),
+            AddSubAction::ClearOp => clearop(&mut *o),
         }
     }
 }
@@ -668,7 +655,7 @@ const fn classify_page_command(mod_mask: i32, arg: i32, count0: i32, count1: i32
 /// CTRL-F, CTRL-B, etc: Scroll page up or down.
 unsafe fn nv_page(cap: *mut Command) {
     unsafe {
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
 
@@ -693,7 +680,7 @@ export!(reovim_nv_page,nv_page,(cap: *mut Command) -> ());
 /// cap->arg must be true for CTRL-E.
 unsafe fn nv_scroll_line(cap: *mut Command) {
     unsafe {
-        if !checkclearop(oap(cap)) {
+        if !checkclearop(&mut *oap(cap)) {
             crate::value::normal_mode::retired::scroll_redraw(*arg(cap), *count1(cap));
         }
     }
@@ -703,7 +690,7 @@ export!(reovim_nv_scroll_line,nv_scroll_line,(cap: *mut Command) -> ());
 /// "Q" command.
 unsafe fn nv_regreplay(cap: *mut Command) {
     unsafe {
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
 
@@ -715,7 +702,7 @@ unsafe fn nv_regreplay(cap: *mut Command) {
                 break;
             }
             if !crate::value::normal_mode::retired::callbacks::exec_recorded() {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
                 break;
             }
             crate::value::normal_mode::retired::line_breakcheck();
@@ -732,7 +719,7 @@ unsafe fn nv_ctrlg(cap: *mut Command) {
             *host::visual_select() = !*host::visual_select();
             crate::value::normal_mode::retired::may_trigger_modechanged();
             crate::value::normal_mode::retired::callbacks::show_mode();
-        } else if !checkclearop(oap(cap)) {
+        } else if !checkclearop(&mut *oap(cap)) {
             // print full name if count given or :cd used
             crate::value::normal_mode::retired::callbacks::file_info(count0(cap));
         }
@@ -756,7 +743,7 @@ export!(reovim_nv_ctrlh,nv_ctrlh,(cap: *mut Command) -> ());
 /// CTRL-L: clear screen and redraw.
 unsafe fn nv_clear(cap: *mut Command) {
     unsafe {
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
         // Clear all syntax states to force resyncing.
@@ -786,7 +773,7 @@ export!(reovim_nv_ctrlo,nv_ctrlo,(cap: *mut Command) -> ());
 /// not named.
 unsafe fn nv_hat(cap: *mut Command) {
     unsafe {
-        if !checkclearopq(oap(cap)) {
+        if !checkclearopq(&mut *oap(cap)) {
             crate::value::normal_mode::retired::callbacks::edit_alternate(count0(cap));
         }
     }
@@ -796,7 +783,7 @@ export!(reovim_nv_hat,nv_hat,(cap: *mut Command) -> ());
 /// CTRL-T: backwards in tag stack
 unsafe fn nv_tagpop(cap: *mut Command) {
     unsafe {
-        if !checkclearopq(oap(cap)) {
+        if !checkclearopq(&mut *oap(cap)) {
             crate::value::normal_mode::retired::callbacks::tag_pop(*count1(cap));
         }
     }
@@ -815,12 +802,12 @@ unsafe fn nv_up(cap: *mut Command) {
         }
 
         let o = oap(cap);
-        *field::<i32>(o, 8_usize) = MT_LINE_WISE;
+        (*o).motion = MT_LINE_WISE;
         if !(crate::value::normal_mode::retired::callbacks::cursor_up_cb)(
             *count1(cap),
-            load::<i32>(o, 0_usize) == OP_NOP,
+            (*o).operation == OP_NOP,
         ) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         } else if *arg(cap) != 0 {
             crate::value::normal_mode::retired::callbacks::beginline_white_fix();
         }
@@ -845,12 +832,12 @@ export!(reovim_nv_end,nv_end,(cap: *mut Command) -> ());
 /// Handle "m" mark command.
 unsafe fn nv_mark(cap: *mut Command) {
     unsafe {
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
 
         if !crate::value::normal_mode::retired::callbacks::set_mark((*cap).next) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         }
     }
 }
@@ -861,16 +848,16 @@ export!(reovim_nv_mark,nv_mark,(cap: *mut Command) -> ());
 unsafe fn nv_findpar(cap: *mut Command) {
     unsafe {
         let o = oap(cap);
-        *field::<i32>(o, 8_usize) = MT_CHAR_WISE;
-        *field::<bool>(o, 17_usize) = false;
-        *field::<bool>(o, 16_usize) = true;
+        (*o).motion = MT_CHAR_WISE;
+        (*o).inclusive = false;
+        (*o).use_register_one = true;
         *field::<i32>(*host::current_win(), 152_usize) = 1;
         if !crate::value::normal_mode::retired::callbacks::find_par(
-            field::<bool>(o, 17_usize),
+            &raw mut (*o).inclusive,
             *arg(cap),
             *count1(cap),
         ) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             return;
         }
         (*field::<Pos>(*host::current_win(), 136_usize)).extra = 0;
@@ -917,7 +904,7 @@ export!(reovim_nv_undo,nv_undo,(cap: *mut Command) -> ());
 /// <Undo> command.
 unsafe fn nv_kundo(cap: *mut Command) {
     unsafe {
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -934,18 +921,18 @@ unsafe fn nv_mark_move_to(cap: *mut Command, flags: i32, fm: *mut c_void) -> i32
     unsafe {
         let res = crate::value::normal_mode::retired::callbacks::mark_move(fm, flags);
         if res & MARK_MOVE_FAILED != 0 {
-            clearop(oap(cap));
+            clearop(&mut *oap(cap));
         }
         let o = oap(cap);
-        *field::<i32>(o, 8_usize) = if flags & MARK_BEGIN_LINE != 0 {
+        (*o).motion = if flags & MARK_BEGIN_LINE != 0 {
             MT_LINE_WISE
         } else {
             MT_CHAR_WISE
         };
         if *cmdchar(cap) == i32::from(b'`') {
-            *field::<bool>(o, 16_usize) = true;
+            (*o).use_register_one = true;
         }
-        *field::<bool>(o, 17_usize) = false; // ignored if not kMTCharWise
+        (*o).inclusive = false; // ignored if not kMTCharWise
         *field::<i32>(*host::current_win(), 152_usize) = 1;
         res
     }
@@ -999,7 +986,7 @@ export!(reovim_v_visop,v_visop,(cap: *mut Command) -> ());
 unsafe fn nv_subst(cap: *mut Command) {
     unsafe {
         if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             return;
         }
         if *host::visual_active() {
@@ -1049,7 +1036,7 @@ fn translate_optrans_cmd(cmd: u8) -> &'static core::ffi::CStr {
 unsafe fn nv_optrans(cap: *mut Command) {
     // SAFETY: Caller passes a valid `cmdarg_T` on the main editor thread.
     unsafe {
-        if !checkclearopq(oap(cap)) {
+        if !checkclearopq(&mut *oap(cap)) {
             if count0(cap) != 0 {
                 crate::value::normal_mode::retired::stuffnumReadbuff(count0(cap));
             }
@@ -1162,7 +1149,7 @@ unsafe fn nv_down(cap: *mut Command) {
                     *count1(cap),
                     op_type(cap) == OP_NOP,
                 ) {
-                    clearopbeep(oap(cap));
+                    clearopbeep(&mut *oap(cap));
                 } else if *arg(cap) != 0 {
                     crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
                 }
@@ -1190,7 +1177,7 @@ unsafe fn nv_dollar(cap: *mut Command) {
             *count1(cap) - 1,
             op_type(cap) == OP_NOP,
         ) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         } else if fold_open_wanted(cap, FDO_HOR) {
             crate::value::normal_mode::retired::foldOpenCursor();
         }
@@ -1205,7 +1192,7 @@ unsafe fn nv_search(cap: *mut Command) {
         let o = oap(cap);
         let save_cursor = *cursor();
 
-        if *cmdchar(cap) == i32::from(b'?') && load::<i32>(o, 0_usize) == OP_ROT13 {
+        if *cmdchar(cap) == i32::from(b'?') && (*o).operation == OP_ROT13 {
             // Translate "g??" to "g?g?"
             *cmdchar(cap) = i32::from(b'g');
             (*cap).next = i32::from(b'?');
@@ -1220,7 +1207,7 @@ unsafe fn nv_search(cap: *mut Command) {
         (*cap).search = buf.cast();
 
         if buf.is_null() {
-            clearop(o);
+            clearop(&mut *o);
             return;
         }
 
@@ -1296,7 +1283,7 @@ unsafe fn normal_search(
         set_curswant_later(true);
 
         let i = crate::value::normal_mode::retired::callbacks::search(
-            oap(cap),
+            oap(cap).cast(),
             dir,
             pat,
             patlen,
@@ -1305,7 +1292,7 @@ unsafe fn normal_search(
             wrapped,
         );
         if i == 0 {
-            clearop(oap(cap));
+            clearop(&mut *oap(cap));
         } else {
             if i == 2 {
                 set_motion(cap, MT_LINE_WISE);
@@ -1359,7 +1346,7 @@ unsafe fn nv_csearch(cap: *mut Command) {
         if (*cap).next < 0
             || !crate::value::normal_mode::retired::callbacks::search_char(cap, t_cmd)
         {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             // Revert unadjust when failed.
             if cursor_dec {
                 adjust_for_sel(cap);
@@ -1397,7 +1384,7 @@ unsafe fn nv_percent(cap: *mut Command) {
         if n != 0 {
             // {cnt}% : goto {cnt} percentage in file
             if n > 100 {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
             } else {
                 set_motion(cap, MT_LINE_WISE);
                 crate::value::normal_mode::retired::setpcmark();
@@ -1417,9 +1404,9 @@ unsafe fn nv_percent(cap: *mut Command) {
             // "%" : go to matching paren
             set_motion(cap, MT_CHAR_WISE);
             (*(*cap).operator).use_register_one = true;
-            let pos = crate::value::normal_mode::retired::callbacks::find_match(oap(cap));
+            let pos = crate::value::normal_mode::retired::callbacks::find_match(oap(cap).cast());
             if pos.is_null() {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
             } else {
                 crate::value::normal_mode::retired::setpcmark();
                 *cursor() = *pos;
@@ -1452,13 +1439,13 @@ unsafe fn nv_brace(cap: *mut Command) {
         set_curswant_later(true);
 
         if !crate::value::normal_mode::retired::callbacks::find_sent(*arg(cap), *count1(cap)) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             return;
         }
 
         // Don't leave the cursor on the NUL past end of line. Unless we
         // didn't move it forward.
-        adjust_cursor(oap(cap));
+        adjust_cursor(&mut *oap(cap));
         (*cursor()).extra = 0;
         if crate::value::normal_mode::retired::callbacks::fdo_block_typed()
             && op_type(cap) == OP_NOP
@@ -1484,7 +1471,7 @@ unsafe fn nv_replace_mode(cap: *mut Command) {
             return;
         }
 
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -1520,7 +1507,7 @@ unsafe fn nv_vreplace(cap: *mut Command) {
             return;
         }
 
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -1611,13 +1598,13 @@ unsafe fn nv_pcmark(cap: *mut Command) {
         let mut move_res = 0; // Result from moving to the mark
         let old_key_typed = crate::value::normal_mode::retired::callbacks::key_typed(); // getting file may reset it.
 
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
         if *cmdchar(cap) == TAB && reovim_base::editor_globals::mod_mask() == MOD_MASK_CTRL {
             if !crate::value::normal_mode::retired::goto_tabpage_lastused() {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
             }
             return;
         }
@@ -1638,7 +1625,7 @@ unsafe fn nv_pcmark(cap: *mut Command) {
         } else if *cmdchar(cap) == i32::from(b'g') {
             crate::value::normal_mode::retired::callbacks::changelist_error(*count1(cap));
         } else {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         }
 
         if op_type(cap) == OP_NOP
@@ -1657,7 +1644,7 @@ export!(reovim_nv_pcmark,nv_pcmark,(cap: *mut Command) -> ());
 /// Handle '"' command.
 unsafe fn nv_regname(cap: *mut Command) {
     unsafe {
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
         let nchar = &raw mut (*cap).next;
@@ -1670,7 +1657,7 @@ unsafe fn nv_regname(cap: *mut Command) {
             (*cap).operator_count = count0(cap); // remember count before '"'
             crate::value::normal_mode::retired::set_reg_var((*(*cap).operator).register);
         } else {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         }
     }
 }
@@ -1684,7 +1671,7 @@ unsafe fn nv_window(cap: *mut Command) {
             *cmdchar(cap) = i32::from(b':');
             (*cap).next = 0;
             ex_commands::nv_colon(cap.cast());
-        } else if !checkclearop(oap(cap)) {
+        } else if !checkclearop(&mut *oap(cap)) {
             crate::value::normal_mode::retired::do_window((*cap).next, count0(cap), 0); // everything is in window.c
         }
     }
@@ -1694,7 +1681,7 @@ export!(reovim_nv_window,nv_window,(cap: *mut Command) -> ());
 /// CTRL-Z: Suspend
 unsafe fn nv_suspend(cap: *mut Command) {
     unsafe {
-        clearop(oap(cap));
+        clearop(&mut *oap(cap));
         if *host::visual_active() {
             end_visual_mode(); // stop Visual mode
         }
@@ -1706,7 +1693,7 @@ export!(reovim_nv_suspend,nv_suspend,(cap: *mut Command) -> ());
 /// "." command: redo last change.
 unsafe fn nv_dot(cap: *mut Command) {
     unsafe {
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -1718,7 +1705,7 @@ unsafe fn nv_dot(cap: *mut Command) {
             reovim_base::editor_globals::restart_edit() != 0
                 && !reovim_base::editor_globals::arrow_used(),
         ) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         }
     }
 }
@@ -1733,7 +1720,7 @@ unsafe fn nv_redo_or_register(cap: *mut Command) {
             return;
         }
 
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -1755,7 +1742,7 @@ unsafe fn nv_undo_line(cap: *mut Command) {
             return;
         }
 
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -1774,7 +1761,7 @@ unsafe fn nv_tilde(cap: *mut Command) {
             && op_type(cap) != OP_TILDE
         {
             if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
                 return;
             }
             crate::value::normal_mode::retired::n_swapchar(cap);
@@ -1795,14 +1782,14 @@ unsafe fn nv_operator(cap: *mut Command) {
             && crate::value::normal_mode::retired::callbacks::is_change(op)
             && !crate::value::normal_mode::retired::callbacks::curpos_editable()
         {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             return;
         }
 
         if op == op_type(cap) {
             // double operator works on lines
             nv_lineop(cap);
-        } else if !checkclearop(oap(cap)) {
+        } else if !checkclearop(&mut *oap(cap)) {
             (*(*cap).operator).start = *cursor();
             (*(*cap).operator).operation = op;
             set_op_var(op);
@@ -1843,16 +1830,16 @@ unsafe fn nv_lineop(cap: *mut Command) {
             *count1(cap) - 1,
             op_type(cap) == OP_NOP,
         ) {
-            clearopbeep(oap(cap));
-        } else if (load::<i32>(o, 0_usize) == OP_DELETE
-            && load::<i32>(o, 12_usize) != i32::from(b'v')
-            && load::<i32>(o, 12_usize) != CTRL_V)
-            || load::<i32>(o, 0_usize) == OP_LSHIFT
-            || load::<i32>(o, 0_usize) == OP_RSHIFT
+            clearopbeep(&mut *oap(cap));
+        } else if ((*o).operation == OP_DELETE
+            && (*o).force != i32::from(b'v')
+            && (*o).force != CTRL_V)
+            || (*o).operation == OP_LSHIFT
+            || (*o).operation == OP_RSHIFT
         {
             // only with linewise motions
             crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
-        } else if load::<i32>(o, 0_usize) != OP_YANK {
+        } else if (*o).operation != OP_YANK {
             // 'Y' does not move cursor
             crate::value::normal_mode::retired::beginline(BL_WHITE | BL_FIX);
         }
@@ -1903,7 +1890,7 @@ unsafe fn nv_bck_word(cap: *mut Command) {
         set_inclusive(cap, false);
         set_curswant_later(true);
         if !crate::value::normal_mode::retired::callbacks::back_word(*count1(cap), *arg(cap) != 0) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         } else if fold_open_wanted(cap, FDO_HOR) {
             crate::value::normal_mode::retired::foldOpenCursor();
         }
@@ -1914,7 +1901,9 @@ export!(reovim_nv_bck_word,nv_bck_word,(cap: *mut Command) -> ());
 /// Used after a movement command: If the cursor ends up on the NUL after the
 /// end of the line, may move it back to the last character and make the motion
 /// inclusive.
-unsafe fn adjust_cursor(o: *mut c_void) {
+fn adjust_cursor(o: &mut OperatorArguments) {
+    // SAFETY: Single-threaded editor runtime; `curwin`, `VIsual_active`, `'selection'`, and
+    // `'virtualedit'` are initialized editor state.
     unsafe {
         // The cursor cannot remain on the NUL when:
         // - the column is > 0
@@ -1929,11 +1918,10 @@ unsafe fn adjust_cursor(o: *mut c_void) {
             (*cursor()).col -= 1;
             // prevent cursor from moving on the trail byte
             crate::value::normal_mode::retired::mb_adjust_cursor();
-            *field::<bool>(o, 17_usize) = true;
+            o.inclusive = true;
         }
     }
 }
-export!(reovim_adjust_cursor,adjust_cursor,(oap:*mut c_void) -> ());
 
 /// "0" and "^" commands.
 /// cap->arg is the argument for beginline().
@@ -1994,7 +1982,7 @@ unsafe fn nv_normal(cap: *mut Command) {
     unsafe {
         let nchar = (*cap).next;
         if nchar == CTRL_N || nchar == CTRL_G {
-            clearop(oap(cap));
+            clearop(&mut *oap(cap));
             if reovim_base::editor_globals::restart_edit() != 0
                 && reovim_base::editor_globals::mode_displayed()
             {
@@ -2009,7 +1997,7 @@ unsafe fn nv_normal(cap: *mut Command) {
                 crate::value::normal_mode::retired::callbacks::redraw_inverted();
             }
         } else {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         }
     }
 }
@@ -2160,8 +2148,8 @@ unsafe fn nv_right(cap: *mut Command) {
                     // Set cap->oap->inclusive when last char in the line is
                     // included, move to next line after that
                     let o = oap(cap);
-                    if load::<i32>(o, 0_usize) != OP_NOP
-                        && !load::<bool>(o, 17_usize)
+                    if (*o).operation != OP_NOP
+                        && !(*o).inclusive
                         && !crate::value::normal_mode::retired::callbacks::line_empty(
                             (*cursor()).line,
                         )
@@ -2210,7 +2198,7 @@ export!(reovim_nv_right,nv_right,(cap: *mut Command) -> ());
 /// Handle CTRL-U and CTRL-D commands.
 unsafe fn nv_halfpage(cap: *mut Command) {
     unsafe {
-        if !checkclearop(oap(cap)) {
+        if !checkclearop(&mut *oap(cap)) {
             crate::value::normal_mode::retired::callbacks::halfpage(
                 if *cmdchar(cap) == CTRL_D {
                     FORWARD
@@ -2233,7 +2221,7 @@ unsafe fn nv_join(cap: *mut Command) {
             return;
         }
 
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
 
@@ -2242,7 +2230,7 @@ unsafe fn nv_join(cap: *mut Command) {
         if (*cursor()).line + *c0 - 1 > line_count() {
             // can't join when on the last line
             if *c0 <= 2 {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
                 return;
             }
             *c0 = line_count() - (*cursor()).line + 1;
@@ -2265,7 +2253,8 @@ export!(reovim_nv_join,nv_join,(cap: *mut Command) -> ());
 
 /// "P", "gP", "p" and "gp" commands.
 unsafe fn nv_put(cap: *mut Command) {
-    unsafe { visual_commands::nv_put_opt(cap.cast(), false) }
+    // SAFETY: Caller passes a valid `cmdarg_T` pointer (`Command`) with valid `operator`.
+    unsafe { visual_commands::nv_put_opt(&mut *cap, false) }
 }
 export!(reovim_nv_put,nv_put,(cap: *mut Command) -> ());
 
@@ -2274,7 +2263,7 @@ unsafe fn nv_open(cap: *mut Command) {
     unsafe {
         // "do" is ":diffget"
         if op_type(cap) == OP_DELETE && *cmdchar(cap) == i32::from(b'o') {
-            clearop(oap(cap));
+            clearop(&mut *oap(cap));
             crate::value::normal_mode::retired::nv_diffgetput(
                 false,
                 (*cap).operator_count as usize,
@@ -2283,7 +2272,7 @@ unsafe fn nv_open(cap: *mut Command) {
             // switch start and end of visual/
             crate::value::normal_mode::retired::v_swap_corners(*cmdchar(cap));
         } else if crate::value::normal_mode::retired::callbacks::prompt_before_start() {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         } else {
             n_opencmd(cap);
         }
@@ -2300,7 +2289,7 @@ export!(reovim_nv_paste,nv_paste,(cap: *mut Command) -> ());
 /// "@" command.
 unsafe fn nv_at(cap: *mut Command) {
     unsafe {
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
         if (*cap).next == i32::from(b'=')
@@ -2316,7 +2305,7 @@ unsafe fn nv_at(cap: *mut Command) {
                 break;
             }
             if !crate::value::normal_mode::retired::callbacks::exec_register((*cap).next) {
-                clearopbeep(oap(cap));
+                clearopbeep(&mut *oap(cap));
                 break;
             }
             crate::value::normal_mode::retired::line_breakcheck();
@@ -2337,7 +2326,7 @@ unsafe fn nv_record(cap: *mut Command) {
             return;
         }
 
-        if checkclearop(oap(cap)) {
+        if checkclearop(&mut *oap(cap)) {
             return;
         }
 
@@ -2354,7 +2343,7 @@ unsafe fn nv_record(cap: *mut Command) {
         {
             // (stop) recording into a named register, unless executing a
             // register.
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         }
     }
 }
@@ -2438,7 +2427,7 @@ export!(reovim_invoke_edit,invoke_edit,(cap: *mut Command,repl:i32,cmd:i32,start
 /// Handle "o" and "O" commands.
 unsafe fn n_opencmd(cap: *mut Command) {
     unsafe {
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
@@ -2496,7 +2485,7 @@ unsafe fn nv_g_underscore_cmd(cap: *mut Command) {
             *count1(cap) - 1,
             op_type(cap) == OP_NOP,
         ) {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             return;
         }
 
@@ -2578,11 +2567,11 @@ unsafe fn nv_wordcmd(cap: *mut Command) {
         // Don't leave the cursor on the NUL past the end of line. Unless we
         // didn't move it forward.
         if pos_before(startpos, *cursor()) {
-            adjust_cursor(oap(cap));
+            adjust_cursor(&mut *oap(cap));
         }
 
         if !moved && op_type(cap) == OP_NOP {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
         } else {
             adjust_for_sel(cap);
             if fold_open_wanted(cap, FDO_HOR) {
@@ -2649,14 +2638,14 @@ unsafe fn n_swapchar(cap: *mut Command) {
     unsafe {
         let mut did_change = false;
 
-        if checkclearopq(oap(cap)) {
+        if checkclearopq(&mut *oap(cap)) {
             return;
         }
 
         if crate::value::normal_mode::retired::callbacks::line_empty((*cursor()).line)
             && !crate::value::normal_mode::retired::callbacks::whichwrap_has(i32::from(b'~'))
         {
-            clearopbeep(oap(cap));
+            clearopbeep(&mut *oap(cap));
             return;
         }
 
@@ -2716,10 +2705,10 @@ export!(reovim_n_swapchar,n_swapchar,(cap: *mut Command) -> ());
 unsafe fn nv_esc(cap: *mut Command) {
     unsafe {
         let o = oap(cap);
-        let no_reason = load::<i32>(o, 0_usize) == OP_NOP
+        let no_reason = (*o).operation == OP_NOP
             && (*cap).operator_count == 0
             && count0(cap) == 0
-            && load::<i32>(o, 4_usize) == 0;
+            && (*o).register == 0;
 
         if *arg(cap) != 0 {
             // true for CTRL-C
@@ -2759,7 +2748,7 @@ unsafe fn nv_esc(cap: *mut Command) {
         } else if no_reason {
             crate::value::normal_mode::retired::callbacks::beep_esc();
         }
-        clearop(oap(cap));
+        clearop(&mut *oap(cap));
     }
 }
 export!(reovim_nv_esc,nv_esc,(cap: *mut Command) -> ());
@@ -2780,11 +2769,11 @@ unsafe fn nv_edit(cap: *mut Command) {
             && (op_type(cap) != OP_NOP || *host::visual_active())
         {
             // in Visual mode and after an operator "a" and "i" are for text objects
-            visual_commands::nv_object(cap.cast());
+            visual_commands::nv_object(&mut *cap);
         } else if !crate::value::normal_mode::retired::callbacks::can_insert() {
             crate::value::normal_mode::retired::callbacks::emsg_modifiable();
-            clearop(oap(cap));
-        } else if !checkclearopq(oap(cap)) {
+            clearop(&mut *oap(cap));
+        } else if !checkclearopq(&mut *oap(cap)) {
             let c = *cmdchar(cap);
             if c == i32::from(b'A') {
                 // "A"ppend after the line
@@ -3076,5 +3065,33 @@ mod tests {
         assert_eq!(op.force, 0);
         assert!(!op.use_register_one);
         assert!(op.inclusive);
+    }
+
+    #[test]
+    fn is_ident_bytes_tracks_strings_and_comments() {
+        assert!(ident::is_ident_bytes(b"int foo = 1;", 4));
+        assert!(!ident::is_ident_bytes(b"const char *s = \"foo\";", 17));
+        assert!(ident::is_ident_bytes(
+            b"const char *s = \"a\\\"b\" + foo;",
+            25
+        ));
+        assert!(!ident::is_ident_bytes(b"/* foo */ bar", 3));
+        assert!(ident::is_ident_bytes(b"/* foo */ bar", 10));
+        assert!(!ident::is_ident_bytes(b"// foo", 3));
+        assert!(ident::is_ident_bytes(b"x\0// ignored", 6));
+    }
+
+    #[test]
+    fn normal_state_count_arithmetic_saturates_at_nine_digits() {
+        assert_eq!(state::accumulate_count_digit(0, 5), 5);
+        assert_eq!(state::accumulate_count_digit(12, 3), 123);
+        assert_eq!(state::accumulate_count_digit(99_999_999, 9), 999_999_999);
+        assert_eq!(state::accumulate_count_digit(100_000_000, 1), 999_999_999);
+
+        assert_eq!(state::combine_operator_count(0, 0), 0);
+        assert_eq!(state::combine_operator_count(3, 0), 3);
+        assert_eq!(state::combine_operator_count(0, 4), 4);
+        assert_eq!(state::combine_operator_count(3, 4), 12);
+        assert_eq!(state::combine_operator_count(100_000, 20_000), 999_999_999);
     }
 }

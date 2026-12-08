@@ -50,7 +50,11 @@ unsafe fn find_ident_at_pos(
             .cast();
         let line = crate::storage::memline::reovim_ml_get_buf(buffer, lnum);
         // 'iskeyword' always comes from the current buffer, even for another window.
-        let chartab = field::<u64>(*crate::value::normal_mode::host::current_buf(), 5592_usize);
+        let chartab = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::normal_mode::host::current_buf(),
+        )
+        .field(reovim_state::typed_refs::buf::CHARTAB)
+        .cast::<u64>();
         let class = |p| {
             crate::unicode::reovim_mb_class(
                 p,
@@ -186,52 +190,61 @@ pub(super) unsafe fn find_ident_under_cursor(
 }
 export!(reovim_find_ident_under_cursor,find_ident_under_cursor,(text:*mut *mut u8,flags:i32,offset:*mut i32) -> usize);
 
-unsafe fn is_ident(line: *const u8, offset: i32) -> bool {
-    unsafe {
-        let mut comment = false;
-        let mut quote = 0;
-        let mut prev = 0;
-        for i in 0..offset {
-            let c = *line.add(i as usize);
-            if c == 0 {
-                break;
-            }
-            if quote != 0 {
-                if prev != b'\\' && c == quote {
-                    quote = 0;
-                }
-            } else if comment {
-                if prev == b'*' && c == b'/' {
-                    comment = false;
-                }
-            } else if matches!(c, b'\'' | b'"') {
-                quote = c;
-            } else if prev == b'/' {
-                if c == b'/' {
-                    return false;
-                }
-                comment = c == b'*';
-            }
-            prev = c;
+/// Pure Safe Rust check that byte `offset` in `line` is not inside a C-style
+/// string literal or comment (`/* ... */` or `//`).
+pub(super) fn is_ident_bytes(line: &[u8], offset: usize) -> bool {
+    let mut comment = false;
+    let mut quote = 0u8;
+    let mut prev = 0u8;
+    for &c in line.iter().take(offset) {
+        if c == 0 {
+            break;
         }
-        !comment && quote == 0
+        if quote != 0 {
+            if prev != b'\\' && c == quote {
+                quote = 0;
+            }
+        } else if comment {
+            if prev == b'*' && c == b'/' {
+                comment = false;
+            }
+        } else if matches!(c, b'\'' | b'"') {
+            quote = c;
+        } else if prev == b'/' {
+            if c == b'/' {
+                return false;
+            }
+            comment = c == b'*';
+        }
+        prev = c;
     }
+    !comment && quote == 0
+}
+
+unsafe fn is_ident(line: *const u8, offset: i32) -> bool {
+    if offset <= 0 {
+        return true;
+    }
+    // SAFETY: Caller passes a valid NUL-terminated buffer line of at least `offset` bytes
+    // (or containing a NUL before `offset`, where `is_ident_bytes` stops).
+    let bytes = unsafe { core::slice::from_raw_parts(line, offset as usize) };
+    is_ident_bytes(bytes, offset as usize)
 }
 export!(reovim_is_ident,is_ident,(line:*const u8,offset:i32) -> bool);
 
-unsafe fn do_nv_ident(first: i32, second: i32) {
+pub fn reovim_do_nv_ident(first: i32, second: i32) {
+    let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
+    let mut cmd = Command {
+        operator: &mut operator,
+        character: first,
+        next: second,
+        ..Command::default()
+    };
+    // SAFETY: `cmd` and `cmd.operator` are valid stack locals for the duration of `nv_ident`.
     unsafe {
-        let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
-        let mut cmd = Command {
-            operator: &mut operator,
-            character: first,
-            next: second,
-            ..Command::default()
-        };
         nv_ident(&mut cmd);
     }
 }
-export!(reovim_do_nv_ident,do_nv_ident,(first:i32,second:i32) -> ());
 
 unsafe fn find_decl(
     word: *mut u8,
@@ -358,18 +371,19 @@ unsafe fn find_decl(
 }
 export!(reovim_find_decl,find_decl,(word:*mut u8,len:usize,local:bool,this_block:bool,flags:i32)->bool);
 
-pub(super) unsafe fn nv_gd(oa: *mut OperatorArguments, next: i32, this_block: i32) {
+pub(super) fn nv_gd(oa: &mut OperatorArguments, next: i32, this_block: i32) {
+    // SAFETY: Single-threaded editor runtime; cursor, fold, and search globals are live.
     unsafe {
         let mut word = ptr::null_mut();
         let len = find_ident_under_cursor(&mut word, IDENT, ptr::null_mut());
         if len == 0 || !find_decl(word, len, next == i32::from(b'd'), this_block != 0, 0x100) {
-            clearopbeep(oa.cast());
+            clearopbeep(oa);
             return;
         }
         if crate::value::normal_mode::retired::callbacks::fdo_has(
             *crate::value::normal_mode::host::fdo_ids().add(1),
         ) && crate::value::normal_mode::retired::callbacks::key_typed()
-            && (*oa).operation == OP_NOP
+            && oa.operation == OP_NOP
         {
             crate::value::normal_mode::retired::foldOpenCursor();
         }
@@ -378,7 +392,6 @@ pub(super) unsafe fn nv_gd(oa: *mut OperatorArguments, next: i32, this_block: i3
         }
     }
 }
-export!(reovim_nv_gd,nv_gd,(oa:*mut OperatorArguments,next:i32,this_block:i32)->());
 
 // Build the keyword command while the selected text and 'keywordprg' are owned by
 // the caller. Opening a terminal tab can run autocommands that replace either.
@@ -429,39 +442,6 @@ unsafe fn keyword_prefix(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-unsafe fn nv_k_getcmd(
-    cap: *mut Command,
-    kp: *const u8,
-    help: bool,
-    ex: bool,
-    word: *mut *mut u8,
-    n: usize,
-    buf: *mut u8,
-    size: usize,
-    used: *mut usize,
-) -> usize {
-    unsafe {
-        let program = core::ffi::CStr::from_ptr(kp.cast()).to_bytes().to_vec();
-        let bytes = core::slice::from_raw_parts(*word, n).to_vec();
-        let mut prefix = Vec::new();
-        let Some(skip) = keyword_prefix((*cap).count, &program, help, ex, &bytes, &mut prefix)
-        else {
-            *word = (*word).wrapping_add(n);
-            crate::allocation::reovim_xfree(buf.cast());
-            return 0;
-        };
-        // nv_ident reserves twice the selected byte count plus the program and numeric prefix.
-        debug_assert!(prefix.len() < size);
-        ptr::copy_nonoverlapping(prefix.as_ptr(), buf, prefix.len());
-        *buf.add(prefix.len()) = 0;
-        *used = prefix.len();
-        *word = (*word).wrapping_add(skip);
-        n - skip
-    }
-}
-export!(reovim_nv_K_getcmd,nv_k_getcmd,(cap:*mut Command,kp:*const u8,help:bool,ex:bool,word:*mut *mut u8,n:usize,buf:*mut u8,size:usize,used:*mut usize)->usize);
-
 pub(super) unsafe fn nv_ident(cap: *mut Command) {
     unsafe {
         use core::ffi::CStr;
@@ -479,7 +459,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             {
                 return;
             }
-            if checkclearopq((*cap).operator.cast()) {
+            if checkclearopq(&mut *(*cap).operator) {
                 return;
             }
         }
@@ -492,7 +472,7 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
                 &mut offset,
             );
             if len == 0 {
-                clearop((*cap).operator.cast());
+                clearop(&mut *(*cap).operator);
                 return;
             }
         }
