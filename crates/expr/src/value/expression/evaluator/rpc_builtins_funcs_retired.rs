@@ -14,13 +14,15 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(super) const VIML_INTERNAL_CALL: u64 = 1 << 63;
 
 /// `semsg(_(e_invarg2), text)`.
-pub unsafe extern "C" fn reovim_rpc_invalid(text: *const u8) {
+pub(crate) unsafe fn rpc_invalid(text: *const u8) {
+    // SAFETY: `e_invarg2` is static and `text` is a valid NUL-terminated string.
     unsafe {
         crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
     }
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
-pub unsafe extern "C" fn reovim_rpc_api_error(text: *const u8) {
+pub(super) unsafe fn rpc_api_error(text: *const u8) {
+    // SAFETY: `e_api_error` is static and `text` is a valid NUL-terminated string.
     unsafe {
         let format = CStr::from_ptr((&raw const e_api_error).cast());
         funcs_retired::semsg_multiline(c"emsg", format, &[FormatArg::Str(text)]);
@@ -59,12 +61,13 @@ pub unsafe extern "C" fn reovim_rpc_error(
     }
 }
 /// The peers `vim._core.server` lists.
-pub unsafe extern "C" fn reovim_server_peers(
+pub(super) unsafe fn server_peers(
     args: ApiArray,
-    arena: *mut Arena,
-    err: *mut ApiError,
+    arena: &mut Arena,
+    err: &mut ApiError,
 ) -> ApiObject {
     const CODE: &CStr = c"return require('vim._core.server').serverlist(...)";
+    // SAFETY: `args`, `arena`, and `err` satisfy the `nlua_exec` contract on the main thread.
     unsafe {
         crate::upcalls::nlua_exec(
             ApiString {
@@ -80,7 +83,8 @@ pub unsafe extern "C" fn reovim_server_peers(
     }
 }
 /// `ELOG("vim._core.serverlist failed: %s", text)`.
-pub unsafe extern "C" fn reovim_server_log_error(text: *const u8) {
+pub(super) unsafe fn server_log_error(text: *const u8) {
+    // SAFETY: `text` is a valid NUL-terminated error string.
     unsafe {
         crate::logging::log_fmt(
             // LOGLVL_ERR

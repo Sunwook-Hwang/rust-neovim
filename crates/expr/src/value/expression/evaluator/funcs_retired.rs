@@ -405,6 +405,17 @@ use native::*;
 /// Defines the `eval/funcs.c` table wrappers `f_X(argvars, rettv, fptr)` that forward to
 /// `target(host, argvars, rettv)` (or, after `@last`, `target(argvars, rettv, host)`).
 macro_rules! builtin_wrappers {
+    (@safe; $($c:ident => $target:path),* $(,)?) => {$(
+        /// The retired `eval/funcs.c` table wrapper; delegates to a safe Rust entrypoint.
+        #[unsafe(no_mangle)]
+        pub extern "C-unwind" fn $c(
+            args: *mut $crate::value::Value,
+            ret: *mut $crate::value::Value,
+            _: $crate::value::expression::evaluator::funcs_retired::Data,
+        ) {
+            $target(args, ret)
+        }
+    )*};
     (@nohost; $($c:ident => $target:path),* $(,)?) => {$(
         /// # Safety
         /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
@@ -593,11 +604,13 @@ builtin_wrappers!(@nohost;
     f_perleval => provider::reovim_f_perleval,
     f_rubyeval => provider::reovim_f_rubyeval,
 );
-builtin_wrappers!(&raw const reovim_timer_host;
+builtin_wrappers!(@nohost;
     f_timer_info => timer::reovim_f_timer_info,
     f_timer_pause => timer::reovim_f_timer_pause,
     f_timer_start => timer::reovim_f_timer_start,
     f_timer_stop => timer::reovim_f_timer_stop,
+);
+builtin_wrappers!(@safe;
     f_timer_stopall => timer::reovim_f_timer_stopall,
 );
 builtin_wrappers!(@nohost;

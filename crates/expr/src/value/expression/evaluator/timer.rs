@@ -104,9 +104,7 @@ pub fn reovim_timer_find(number: i64) -> *mut u8 {
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_info(_host: *const TimerHost, ret: *mut Value, t: *mut u8) {
+pub(crate) unsafe fn reovim_timer_info(ret: *mut Value, t: *mut u8) {
     // SAFETY: `ret` holds an initialized `LIST` and `t` is a live `TimerRecord*`.
     unsafe {
         let timer = &mut *t.cast::<TimerRecord>();
@@ -137,9 +135,7 @@ pub unsafe extern "C" fn reovim_timer_info(_host: *const TimerHost, ret: *mut Va
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_info_all(host: *const TimerHost, ret: *mut Value) {
+pub(crate) unsafe fn reovim_timer_info_all(ret: *mut Value) {
     // SAFETY: Global `timers` map is live and `ret` is writable on the editor main thread.
     unsafe {
         let map = timer_map();
@@ -152,15 +148,13 @@ pub unsafe extern "C" fn reovim_timer_info_all(host: *const TimerHost, ret: *mut
         };
         for &raw in values {
             if !raw.is_null() && (*raw).is_visible() {
-                reovim_timer_info(host, ret, raw.cast());
+                reovim_timer_info(ret, raw.cast());
             }
         }
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_stop(_host: *const TimerHost, t: *mut u8) {
+pub(crate) unsafe fn reovim_timer_stop(t: *mut u8) {
     // SAFETY: `t` is a live `TimerRecord*` on the editor main thread.
     unsafe {
         let timer = &mut *t.cast::<TimerRecord>();
@@ -174,13 +168,7 @@ pub unsafe extern "C" fn reovim_timer_stop(_host: *const TimerHost, t: *mut u8) 
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_closed(
-    _host: *const TimerHost,
-    _watcher: *mut c_void,
-    data: *mut c_void,
-) {
+pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_void) {
     // SAFETY: `data` is the `TimerRecord*` associated with the closed watcher.
     unsafe {
         let t = data.cast::<TimerRecord>();
@@ -204,10 +192,7 @@ pub unsafe extern "C" fn reovim_timer_closed(
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_start(
-    _host: *const TimerHost,
+pub(crate) unsafe fn reovim_timer_start(
     timeout: i64,
     repeat: i32,
     callback: *const Callback,
@@ -252,13 +237,7 @@ pub unsafe extern "C" fn reovim_timer_start(
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_due(
-    host: *const TimerHost,
-    _watcher: *mut c_void,
-    data: *mut c_void,
-) {
+pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) {
     // SAFETY: `data` is the `TimerRecord*` firing on the editor main thread.
     unsafe {
         let t = data.cast::<TimerRecord>();
@@ -270,7 +249,7 @@ pub unsafe extern "C" fn reovim_timer_due(
         }
         (*t).refs += 1;
         if tick_repeat_should_stop(&mut (*t).repeat) {
-            reovim_timer_stop(host, t.cast());
+            reovim_timer_stop(t.cast());
         }
         let mut argv = [Value {
             kind: UNKNOWN,
@@ -298,7 +277,7 @@ pub unsafe extern "C" fn reovim_timer_due(
         *hosts::did_emsg_ptr() = saved;
         hosts::set_pressedreturn(pressed);
         if (*t).errors >= 3 {
-            reovim_timer_stop(host, t.cast());
+            reovim_timer_stop(t.cast());
         }
         crate::value::typval_retired::entry_tv_clear(&mut ret);
         if !(*t).stopped && (*t).timeout == 0 {
@@ -316,9 +295,6 @@ pub unsafe extern "C" fn reovim_timer_due(
 pub fn reovim_timer_stop_all() {
     // SAFETY: Global `timers` map is live on the editor main thread.
     unsafe {
-        let host =
-            (&raw const crate::value::expression::evaluator::retired::hosts::reovim_timer_host)
-                .cast::<TimerHost>();
         let map = timer_map();
         let count = (*map).set.hash.keys as usize;
         let values = if count == 0 {
@@ -327,28 +303,20 @@ pub fn reovim_timer_stop_all() {
             core::slice::from_raw_parts((*map).values.cast::<*mut u8>(), count)
         };
         for &raw in values {
-            reovim_timer_stop(host, raw);
+            reovim_timer_stop(raw);
         }
     }
 }
 
-/// # Safety
-/// Entry-point bridge for the C-exported `timer_teardown` symbol.
-pub unsafe fn reovim_timer_teardown() {
+pub(crate) fn reovim_timer_teardown() {
     reovim_timer_stop_all();
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_f_timer_info(
-    host: *const TimerHost,
-    args: *mut Value,
-    ret: *mut Value,
-) {
+pub(crate) unsafe fn reovim_f_timer_info(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
     unsafe {
         if (*args).kind == UNKNOWN {
-            reovim_timer_info_all(host, ret);
+            reovim_timer_info_all(ret);
             return;
         }
         crate::value::reovim_tv_list_alloc_ret(ret, -1);
@@ -358,18 +326,12 @@ pub unsafe extern "C" fn reovim_f_timer_info(
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
         let raw = reovim_timer_find(id).cast::<TimerRecord>();
         if !raw.is_null() && (*raw).is_visible() {
-            reovim_timer_info(host, ret, raw.cast());
+            reovim_timer_info(ret, raw.cast());
         }
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_f_timer_pause(
-    _host: *const TimerHost,
-    args: *mut Value,
-    _ret: *mut Value,
-) {
+pub(crate) unsafe fn reovim_f_timer_pause(args: *mut Value, _ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` (2 slots) on the editor thread.
     unsafe {
         if (*args).kind != NUMBER {
@@ -400,13 +362,7 @@ pub unsafe extern "C" fn reovim_f_timer_pause(
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_f_timer_start(
-    host: *const TimerHost,
-    args: *mut Value,
-    ret: *mut Value,
-) {
+pub(crate) unsafe fn reovim_f_timer_start(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` (3 slots) and `ret` on the editor thread.
     unsafe {
         let mut repeat = 1;
@@ -429,17 +385,11 @@ pub unsafe extern "C" fn reovim_f_timer_start(
             return;
         }
         let timeout = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        (*ret).data.number = reovim_timer_start(host, timeout, repeat, &cb) as i64;
+        (*ret).data.number = reovim_timer_start(timeout, repeat, &cb) as i64;
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_f_timer_stop(
-    host: *const TimerHost,
-    args: *mut Value,
-    _ret: *mut Value,
-) {
+pub(crate) unsafe fn reovim_f_timer_stop(args: *mut Value, _ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` on the editor thread.
     unsafe {
         if crate::value::expression::reovim_tv_check_for_number_arg(args, 0) == 0 {
@@ -448,18 +398,12 @@ pub unsafe extern "C" fn reovim_f_timer_stop(
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
         let t = reovim_timer_find(id);
         if !t.is_null() {
-            reovim_timer_stop(host, t);
+            reovim_timer_stop(t);
         }
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_f_timer_stopall(
-    _host: *const TimerHost,
-    _args: *mut Value,
-    _ret: *mut Value,
-) {
+pub(crate) fn reovim_f_timer_stopall(_args: *mut Value, _ret: *mut Value) {
     reovim_timer_stop_all();
 }
 

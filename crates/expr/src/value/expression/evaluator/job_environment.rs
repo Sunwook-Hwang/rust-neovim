@@ -68,7 +68,7 @@ pub unsafe extern "C" fn reovim_job_environment(
         if !custom.is_null() {
             if MICROSOFT {
                 crate::value::each_dict((*custom).value.data.dict, |_, item| {
-                    let key = crate::value::expression::evaluator::environment::environment_funcs_retired::reovim_environment_uppercase(crate::value::dict_key(item));
+                    let key = crate::value::expression::evaluator::environment::environment_funcs_retired::environment_uppercase(crate::value::dict_key(item));
                     let len = crate::garray::string_len(key);
                     let old = crate::value::reovim_tv_dict_find(env, key, len as isize);
                     if !old.is_null() {

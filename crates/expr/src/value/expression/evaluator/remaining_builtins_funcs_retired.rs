@@ -9,17 +9,21 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `expand_T` stack storage for `expand()`: `sizeof(expand_T)`, 8-byte aligned.
 pub(crate) const EXPAND_SIZE: usize = 392;
-type ExpandStorage = [u64; EXPAND_SIZE / 8];
+pub(super) type ExpandStorage = [u64; EXPAND_SIZE / 8];
 
 // The completion cursor of `get_function_name()`.
 thread_local! {
-    static REMAINING_NAME_INDEX: core::cell::UnsafeCell<i32> =
-        const { core::cell::UnsafeCell::new(-1) };
+    static REMAINING_NAME_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
 }
 
 #[inline]
-pub fn remaining_name_index_ptr() -> *mut i32 {
-    REMAINING_NAME_INDEX.with(core::cell::UnsafeCell::get)
+pub(super) fn get_name_index() -> i32 {
+    REMAINING_NAME_INDEX.with(core::cell::Cell::get)
+}
+
+#[inline]
+pub(super) fn set_name_index(value: i32) {
+    REMAINING_NAME_INDEX.with(|cell| cell.set(value));
 }
 /// `offsetof(expand_T, xp_context / xp_numfiles / xp_files)`.
 pub static reovim_remaining_expand_fields: [usize; 3] = [8, 80, 104];
@@ -32,7 +36,7 @@ pub(super) fn search_wrapscan() -> *mut i32 {
     p_ws.get().cast()
 }
 
-pub use super::reovim_remaining_function_name as get_function_name;
+pub(crate) use super::reovim_remaining_function_name as get_function_name;
 
 /// `"expand({expr} [, {nosuf} [, {list}]])"` function.
 ///
@@ -40,8 +44,8 @@ pub use super::reovim_remaining_function_name as get_function_name;
 /// As every builtin.
 pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
     let mut context: ExpandStorage = [0; EXPAND_SIZE / 8];
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { super::reovim_remaining_expand(args, ret, context.as_mut_ptr().cast()) }
+    // SAFETY: Caller supplies valid `args` and `ret` pointers; `context` is aligned `expand_T` storage.
+    unsafe { super::reovim_remaining_expand(args, ret, &mut context) }
 }
 
 /// `"tagfiles()"` function.
@@ -49,6 +53,7 @@ pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: Data) {
+    // SAFETY: Caller supplies a valid writable `ret` Value on the editor thread.
     unsafe { super::reovim_remaining_tagfiles(ret) }
 }
 

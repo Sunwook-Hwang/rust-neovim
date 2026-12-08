@@ -48,9 +48,7 @@ pub fn split_env_entry_bytes(entry: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&entry[..eq], &entry[eq + 1..]))
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_environ(_args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_environ(_args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller passes valid `ret`; `os_copy_fullenv` populates `size` NUL-terminated entries.
     unsafe {
         crate::value::reovim_tv_dict_alloc_ret(ret);
@@ -71,7 +69,7 @@ pub unsafe extern "C" fn reovim_f_environ(_args: *mut Value, ret: *mut Value) {
             if MICROSOFT {
                 let saved = *text.add(len);
                 *text.add(len) = 0;
-                let key = environment_funcs_retired::reovim_environment_uppercase(text);
+                let key = environment_funcs_retired::environment_uppercase(text);
                 *text.add(len) = saved;
                 if crate::value::reovim_tv_dict_find((*ret).data.dict, key, len as isize).is_null()
                 {
@@ -93,9 +91,7 @@ pub unsafe extern "C" fn reovim_f_environ(_args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_getenv(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_getenv(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
     unsafe {
         let mut buf = [0u8; 65];
@@ -111,9 +107,7 @@ pub unsafe extern "C" fn reovim_f_getenv(args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_setenv(args: *mut Value, _ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_setenv(args: *mut Value, _ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` (2 slots) on the editor thread.
     unsafe {
         let mut namebuf = [0u8; 65];
@@ -130,14 +124,12 @@ pub unsafe extern "C" fn reovim_f_setenv(args: *mut Value, _ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_xdg_var_list(kind: i32, ret: *mut Value) {
+unsafe fn xdg_var_list(kind: i32, ret: &mut Value) {
     // SAFETY: Caller supplies a valid writable `ret` on the editor thread.
     unsafe {
         let list = crate::value::reovim_tv_list_alloc(-2);
-        (*ret).kind = LIST;
-        (*ret).data.list = list;
+        ret.kind = LIST;
+        ret.data.list = list;
         (*list).refs += 1;
         let dirs = environment_funcs_retired::reovim_environment_xdg(kind);
         if dirs.is_null() {
@@ -166,9 +158,7 @@ pub unsafe extern "C" fn reovim_xdg_var_list(kind: i32, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_stdpath(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_stdpath(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
     unsafe {
         (*ret).kind = STRING;
@@ -185,7 +175,7 @@ pub unsafe extern "C" fn reovim_f_stdpath(args: *mut Value, ret: *mut Value) {
             Some(StdpathTarget::XdgSingle(kind)) => {
                 (*ret).data.string = environment_funcs_retired::reovim_environment_xdg(kind);
             }
-            Some(StdpathTarget::XdgList(kind)) => reovim_xdg_var_list(kind, ret),
+            Some(StdpathTarget::XdgList(kind)) => xdg_var_list(kind, &mut *ret),
             None => (crate::value::typval_retired::reovim_value_string_error)(
                 c"E6100: \"%s\" is not a valid stdpath".as_ptr().cast(),
                 key,
@@ -194,9 +184,7 @@ pub unsafe extern "C" fn reovim_f_stdpath(args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_hostname(_args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_hostname(_args: *mut Value, ret: *mut Value) {
     // SAFETY: `buf` is a 256-byte writable stack buffer and `ret` is a valid writable `Value`.
     unsafe {
         let mut buf = [0u8; 256];
@@ -207,21 +195,17 @@ pub unsafe extern "C" fn reovim_f_hostname(_args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_getpid(_args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_getpid(_args: *mut Value, ret: *mut Value) {
     // SAFETY: `ret` is a valid writable `Value` on the editor thread.
     unsafe {
         (*ret).data.number = funcs_retired::native::os_get_pid();
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_localtime(_args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_localtime(_args: *mut Value, ret: *mut Value) {
     // SAFETY: `ret` is a valid writable `Value` on the editor thread.
     unsafe {
-        (*ret).data.number = environment_funcs_retired::reovim_environment_time();
+        (*ret).data.number = environment_funcs_retired::environment_time();
     }
 }
 
@@ -249,51 +233,44 @@ pub fn proftime_to_seconds(time: u64) -> f64 {
     (time as i64) as f64 / 1_000_000_000.0
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_list2proftime(arg: *mut Value, time: *mut u64) -> i32 {
-    // SAFETY: Caller supplies valid `arg` and writable `time` on the editor thread.
+fn list_to_proftime(arg: &Value) -> Option<u64> {
+    if arg.kind != LIST {
+        return None;
+    }
+    // SAFETY: `arg.kind == LIST` guarantees `arg.data.list` is null or a valid `List*`.
     unsafe {
-        if (*arg).kind != LIST {
-            return 0;
-        }
-        let list = (*arg).data.list;
+        let list = arg.data.list;
         if list.is_null() || (*list).len != 2 {
-            return 0;
+            return None;
         }
         let mut error = false;
         let high = crate::value::reovim_tv_list_find_nr(list, 0, &mut error) as i32;
         let low = crate::value::reovim_tv_list_find_nr(list, 1, &mut error) as i32;
         if error {
-            return 0;
+            return None;
         }
-        *time = proftime_from_words(high, low);
-        1
+        Some(proftime_from_words(high, low))
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_reltime(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_reltime(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
-        let mut result = 0;
-        if (*args).kind == UNKNOWN {
-            result = funcs_retired::native::profile_start();
+        let result = if (*args).kind == UNKNOWN {
+            funcs_retired::native::profile_start()
         } else if (*args.add(1)).kind == UNKNOWN {
-            if reovim_list2proftime(args, &mut result) == 0 {
+            let Some(start) = list_to_proftime(&*args) else {
                 return;
-            }
-            result = funcs_retired::native::profile_end(result);
+            };
+            funcs_retired::native::profile_end(start)
         } else {
-            let mut start = 0;
-            if reovim_list2proftime(args, &mut start) == 0
-                || reovim_list2proftime(args.add(1), &mut result) == 0
-            {
+            let (Some(start), Some(end)) =
+                (list_to_proftime(&*args), list_to_proftime(&*args.add(1)))
+            else {
                 return;
-            }
-            result = result.wrapping_sub(start);
-        }
+            };
+            end.wrapping_sub(start)
+        };
         let (high, low) = proftime_to_words(result);
         crate::value::reovim_tv_list_alloc_ret(ret, 2);
         crate::value::reovim_tv_list_append_number((*ret).data.list, i64::from(high));
@@ -301,15 +278,12 @@ pub unsafe extern "C" fn reovim_f_reltime(args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_reltimestr(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_reltimestr(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        let mut time = 0;
-        if reovim_list2proftime(args, &mut time) == 1 {
+        if let Some(time) = list_to_proftime(&*args) {
             let text = funcs_retired::native::profile_msg(time);
             let len = CStr::from_ptr(text.cast()).to_bytes().len();
             (*ret).data.string = xmemdupz(text.cast(), len);
@@ -317,15 +291,12 @@ pub unsafe extern "C" fn reovim_f_reltimestr(args: *mut Value, ret: *mut Value) 
     }
 }
 
-/// # Safety
-/// Native values, OS environment services and allocations obey builtin contracts.
-pub unsafe extern "C" fn reovim_f_reltimefloat(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_reltimefloat(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         (*ret).kind = FLOAT;
         (*ret).data.float = 0.0;
-        let mut time = 0;
-        if reovim_list2proftime(args, &mut time) == 1 {
+        if let Some(time) = list_to_proftime(&*args) {
             (*ret).data.float = proftime_to_seconds(time);
         }
     }

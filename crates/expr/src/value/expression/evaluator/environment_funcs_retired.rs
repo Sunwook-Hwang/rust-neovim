@@ -6,7 +6,8 @@ pub(super) use super::*;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `strcase_save(key, true)`.
-pub unsafe extern "C" fn reovim_environment_uppercase(key: *const u8) -> *mut u8 {
+pub(crate) unsafe fn environment_uppercase(key: *const u8) -> *mut u8 {
+    // SAFETY: Caller supplies a valid NUL-terminated string `key`.
     unsafe { strcase_save(key, true) }
 }
 pub use crate::environment::stdpaths::{
@@ -14,7 +15,8 @@ pub use crate::environment::stdpaths::{
     entry_stdpaths_get_xdg_var as reovim_environment_xdg,
 };
 /// `time(NULL)`.
-pub unsafe extern "C" fn reovim_environment_time() -> i64 {
+pub(super) fn environment_time() -> i64 {
+    // SAFETY: `time(NULL)` is a thread-safe libc call taking a null pointer.
     unsafe { time(ptr::null_mut()) }
 }
 

@@ -21,10 +21,6 @@ fn definitions() -> *const Builtin {
     funcs_retired::BUILTIN_FUNCTIONS
 }
 #[inline(always)]
-fn name_index() -> *mut i32 {
-    remaining_builtins_funcs_retired::remaining_name_index_ptr()
-}
-#[inline(always)]
 fn io() -> *mut u8 {
     funcs_retired::native::IObuff.get().cast()
 }
@@ -67,17 +63,13 @@ fn expand_constants() -> *const i32 {
     (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_constants).cast()
 }
 use reovim_features::safe_facade::tv_string_or_empty as string;
-/// # Safety
-/// Completion context is a Native expand_T and definition table ends with a null name.
-pub unsafe extern "C" fn reovim_remaining_function_name(
-    context: *mut c_void,
-    index: i32,
-) -> *mut u8 {
+pub(crate) unsafe fn reovim_remaining_function_name(context: *mut c_void, index: i32) -> *mut u8 {
+    // SAFETY: `context` is a live `expand_T*` and `BUILTIN_FUNCTIONS` is NUL-terminated.
     unsafe {
         if index == 0 {
-            *name_index() = -1;
+            remaining_builtins_funcs_retired::set_name_index(-1);
         }
-        if *name_index() < 0 {
+        if remaining_builtins_funcs_retired::get_name_index() < 0 {
             let name = userfunc::reovim_user_get_user_func_name(context, index);
             if !name.is_null() {
                 let pattern = *context.cast::<*const u8>();
@@ -87,8 +79,9 @@ pub unsafe extern "C" fn reovim_remaining_function_name(
                 return name;
             }
         }
-        *name_index() = (*name_index()).wrapping_add(1);
-        let definition = &*definitions().add(*name_index() as usize);
+        let next_idx = remaining_builtins_funcs_retired::get_name_index().wrapping_add(1);
+        remaining_builtins_funcs_retired::set_name_index(next_idx);
+        let definition = &*definitions().add(next_idx as usize);
         let key = definition.name;
         if key.is_null() {
             return ptr::null_mut();
@@ -105,9 +98,9 @@ pub unsafe extern "C" fn reovim_remaining_function_name(
         io()
     }
 }
-/// # Safety
-/// Return list owns copied tag paths; cursor storage follows Native tagname_T layout.
-pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value) {
+
+pub(crate) unsafe fn reovim_remaining_tagfiles(result: *mut Value) {
+    // SAFETY: `result` is a valid writable `Value` on the editor thread.
     unsafe {
         crate::value::reovim_tv_list_alloc_ret(result, -1);
         let filename = crate::allocation::xmalloc(PATH_CAPACITY).cast::<u8>();
@@ -127,9 +120,8 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value) {
         crate::allocation::xfree(filename.cast());
     }
 }
-/// # Safety
-/// Values follow menu_get's optional string mode and Native menu tree contract.
-pub unsafe extern "C" fn reovim_remaining_menu(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_remaining_menu(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
         crate::value::reovim_tv_list_alloc_ret(result, -3);
         let mut modes = MENU_ALL_MODES;
@@ -148,9 +140,8 @@ pub unsafe extern "C" fn reovim_remaining_menu(args: *mut Value, result: *mut Va
         funcs_retired::native::menu_get(path.cast_mut(), modes, (*result).data.list);
     }
 }
-/// # Safety
-/// Local Ex command owns its duplicated command string; expansion may replace that allocation.
-pub unsafe extern "C" fn reovim_remaining_expandcmd(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_remaining_expandcmd(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
         let silent = (*args.add(1)).kind != DICT
             || crate::value::reovim_tv_dict_get_bool(
@@ -185,13 +176,13 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(args: *mut Value, result: *m
         (*result).data.string = command;
     }
 }
-/// # Safety
-/// Native caller provides aligned expand_T scratch storage and platform field offsets.
-pub unsafe extern "C" fn reovim_remaining_expand(
+pub(crate) unsafe fn reovim_remaining_expand(
     args: *mut Value,
     result: *mut Value,
-    context: *mut c_void,
+    context_storage: &mut remaining_builtins_funcs_retired::ExpandStorage,
 ) {
+    let context: *mut c_void = context_storage.as_mut_ptr().cast();
+    // SAFETY: Caller supplies valid `args`/`result` pointers and aligned `ExpandStorage`.
     unsafe {
         let flags = core::slice::from_raw_parts(expand_constants(), 7);
         let mut options = flags[0];
@@ -297,16 +288,14 @@ pub unsafe extern "C" fn reovim_remaining_expand(
     }
 }
 
-/// # Safety
-/// Generated bucket tables describe the current Native builtin definition table;
-/// every candidate has the requested length and the supplied name is NUL terminated.
-pub unsafe extern "C" fn reovim_remaining_find_internal(
+pub(crate) unsafe fn reovim_remaining_find_internal(
     name: *const u8,
     definitions: *const Builtin,
     positions: *const u8,
     length_count: usize,
     ranges: *const u16,
 ) -> *const Builtin {
+    // SAFETY: `name` is NUL-terminated and bucket tables match `definitions`.
     unsafe {
         let length = garray::string_len(name);
         if length >= length_count {
@@ -332,61 +321,121 @@ pub unsafe extern "C" fn reovim_remaining_find_internal(
 
 /// SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
 const SEARCH_FLAG_MASKS: [i32; 8] = [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80];
-/// # Safety
-/// Search flags are a Native value; optional output mask accumulates in caller storage.
-pub unsafe extern "C" fn reovim_remaining_search_flags(
-    value: *const Value,
-    flags: *mut i32,
-) -> i32 {
+
+/// Pure Safe Rust result of parsing `search()` / `searchpair()` flag characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ParsedSearchFlags {
+    pub(crate) direction: i32,
+    pub(crate) wrapscan: Option<i32>,
+    pub(crate) mask: i32,
+}
+
+/// Pure Safe Rust parser for Vimscript search flags; returns `Err((wrapscan, byte_offset))` on invalid flag.
+pub(crate) fn parse_search_flags(
+    bytes: &[u8],
+    allow_flags: bool,
+) -> Result<ParsedSearchFlags, (Option<i32>, usize)> {
+    let mut direction = 1;
+    let mut wrapscan = None;
+    let mut mask = 0;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'b' => direction = -1,
+            b'w' => wrapscan = Some(1),
+            b'W' => wrapscan = Some(0),
+            other => {
+                let index = match other {
+                    b'c' => Some(0),
+                    b'e' => Some(1),
+                    b'm' => Some(2),
+                    b'n' => Some(3),
+                    b'p' => Some(4),
+                    b'r' => Some(5),
+                    b's' => Some(6),
+                    b'z' => Some(7),
+                    _ => None,
+                };
+                let bit = if allow_flags {
+                    index.map_or(0, |i| SEARCH_FLAG_MASKS[i])
+                } else {
+                    0
+                };
+                if bit == 0 {
+                    return Err((wrapscan, idx));
+                }
+                mask |= bit;
+            }
+        }
+    }
+    Ok(ParsedSearchFlags {
+        direction,
+        wrapscan,
+        mask,
+    })
+}
+
+pub(crate) unsafe fn reovim_remaining_search_flags(value: *const Value, flags: *mut i32) -> i32 {
+    // SAFETY: `value` is a valid `Value*` and `flags` is null or writable on the editor thread.
     unsafe {
         if (*value).kind == UNKNOWN {
             return 1;
         }
         let wrapscan = remaining_builtins_funcs_retired::search_wrapscan();
         let mut buffer = [0u8; 65];
-        let mut text = crate::value::reovim_tv_get_string_buf_chk(value, buffer.as_mut_ptr());
+        let text = crate::value::reovim_tv_get_string_buf_chk(value, buffer.as_mut_ptr());
         if text.is_null() {
             return 0;
         }
-        let mut direction = 1;
-        while *text != 0 {
-            match *text {
-                b'b' => direction = -1,
-                b'w' => *wrapscan = 1,
-                b'W' => *wrapscan = 0,
-                byte => {
-                    let index = match byte {
-                        b'c' => Some(0),
-                        b'e' => Some(1),
-                        b'm' => Some(2),
-                        b'n' => Some(3),
-                        b'p' => Some(4),
-                        b'r' => Some(5),
-                        b's' => Some(6),
-                        b'z' => Some(7),
-                        _ => None,
-                    };
-                    let mask = if flags.is_null() {
-                        0
-                    } else {
-                        index.map_or(0, |i| SEARCH_FLAG_MASKS[i])
-                    };
-                    if mask == 0 {
-                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(text);
-                        direction = 0;
-                    } else {
-                        *flags |= mask;
-                    }
+        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        match parse_search_flags(bytes, !flags.is_null()) {
+            Ok(parsed) => {
+                if let Some(ws) = parsed.wrapscan {
+                    *wrapscan = ws;
                 }
+                if !flags.is_null() {
+                    *flags |= parsed.mask;
+                }
+                parsed.direction
             }
-            if direction == 0 {
-                break;
+            Err((ws_opt, bad_offset)) => {
+                if let Some(ws) = ws_opt {
+                    *wrapscan = ws;
+                }
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+                    text.add(bad_offset),
+                );
+                0
             }
-            text = text.add(1);
         }
-        direction
     }
 }
 
 #[path = "remaining_builtins_funcs_retired.rs"]
 pub mod remaining_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{ParsedSearchFlags, parse_search_flags};
+
+    #[test]
+    fn parse_search_flags_decodes_direction_wrapscan_and_masks() {
+        assert_eq!(
+            parse_search_flags(b"bcnW", true),
+            Ok(ParsedSearchFlags {
+                direction: -1,
+                wrapscan: Some(0),
+                mask: 0x10 | 0x01,
+            })
+        );
+        assert_eq!(
+            parse_search_flags(b"w", false),
+            Ok(ParsedSearchFlags {
+                direction: 1,
+                wrapscan: Some(1),
+                mask: 0,
+            })
+        );
+        assert_eq!(parse_search_flags(b"wc", false), Err((Some(1), 1)));
+        assert_eq!(parse_search_flags(b"bX", true), Err((None, 1)));
+    }
+}
