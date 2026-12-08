@@ -1,6 +1,8 @@
 //! Layer composition borrows native grids and keeps their event order.
 use crate::decoration::ApiString;
 use crate::ui::RemoteUi;
+use core::cell::{Cell, RefCell};
+use core::ops::{Deref, DerefMut};
 use core::ptr;
 use reovim_state::typed_refs::{WindowRef, win as win_fields};
 pub(crate) mod retired;
@@ -55,18 +57,6 @@ impl Compositor {
         retired::msg_sep_char.get()
     }
     #[inline(always)]
-    pub(crate) fn buffer_size(&self) -> *mut usize {
-        retired::bufsize.get()
-    }
-    #[inline(always)]
-    pub(crate) fn chars(&self) -> *mut *mut u32 {
-        retired::linebuf.get()
-    }
-    #[inline(always)]
-    pub(crate) fn attrs(&self) -> *mut *mut i32 {
-        retired::attrbuf.get()
-    }
-    #[inline(always)]
     pub(crate) fn rows(&self) -> *const i32 {
         crate::startup::globals_retired::Rows
             .get()
@@ -111,6 +101,175 @@ impl Compositor {
         retired::dbghl_recompose.get().cast_const()
     }
 }
+/// Owned scratch line buffers for UI layer composition, replacing the raw
+/// `xmalloc`/`xfree` `linebuf`/`attrbuf`/`bufsize` globals.
+struct ComposeLineBuffer {
+    chars: Vec<u32>,
+    attrs: Vec<i32>,
+}
+
+impl ComposeLineBuffer {
+    const fn new() -> Self {
+        Self {
+            chars: Vec::new(),
+            attrs: Vec::new(),
+        }
+    }
+
+    fn resize(&mut self, len: usize) {
+        self.chars.resize(len, 0);
+        self.attrs.resize(len, 0);
+    }
+
+    fn ensure_len(&mut self, min_len: usize) {
+        if self.chars.len() < min_len {
+            self.resize(min_len);
+        }
+    }
+
+    fn fill_separator(&mut self, output: usize, count: usize, sep_char: u32, attr: i32) {
+        self.chars[output..output + count].fill(sep_char);
+        self.attrs[output..output + count].fill(attr);
+    }
+
+    fn copy_span(
+        &mut self,
+        output: usize,
+        src_chars: &[u32],
+        src_attrs: &[i32],
+        split_wide_at_end: bool,
+        is_start_single: bool,
+        skip_start: &mut i64,
+    ) {
+        let n = src_chars.len();
+        self.chars[output..output + n].copy_from_slice(src_chars);
+        self.attrs[output..output + n].copy_from_slice(src_attrs);
+        if split_wide_at_end && n > 0 {
+            self.chars[output + n - 1] = retired::SPACE;
+            if is_start_single {
+                *skip_start = 0;
+            }
+        }
+    }
+
+    fn blend_span(
+        &mut self,
+        output: usize,
+        span_end: usize,
+        line_len: usize,
+        bg_chars: &[u32],
+        bg_attrs: &[i32],
+        mut blend_attr: impl FnMut(i32, i32, &mut bool) -> i32,
+    ) {
+        let mut i = output;
+        while i < span_end {
+            let mut width = 1;
+            let cell = self.chars[i];
+            let mut thru =
+                (cell == retired::SPACE || cell == retired::BRAILLE_SPACE) && bg_chars[i] != 0;
+            if i + 1 < line_len && bg_chars[i + 1] == 0 {
+                width = 2;
+                let next = self.chars[i + 1];
+                thru &= next == retired::SPACE || next == retired::BRAILLE_SPACE;
+            }
+            self.attrs[i] = blend_attr(bg_attrs[i], self.attrs[i], &mut thru);
+            if width == 2 {
+                self.attrs[i + 1] = blend_attr(bg_attrs[i + 1], self.attrs[i + 1], &mut thru);
+            }
+            if thru {
+                self.chars[i..i + width].copy_from_slice(&bg_chars[i..i + width]);
+            }
+            i += width;
+        }
+    }
+
+    fn fixup_span_wide_char(
+        &mut self,
+        output: usize,
+        count: usize,
+        col: i64,
+        range: &mut LineComposeRange,
+    ) {
+        if self.chars[output] == 0 {
+            self.chars[output] = retired::SPACE;
+            if col == range.end - 1 {
+                range.skip_end = 0;
+            }
+        } else if col == range.start && count > 1 && self.chars[1] == 0 {
+            range.skip_start = 0;
+        }
+    }
+
+    fn finalize_end_wide_char(&self, line_len: usize, skip_end: &mut i64) {
+        if line_len > 0 && self.chars[line_len - 1] == 0 {
+            *skip_end = 0;
+        }
+    }
+}
+
+std::thread_local! {
+    static COMPOSE_LINE_BUF: RefCell<Option<ComposeLineBuffer>> = const { RefCell::new(None) };
+    static COMPOSE_LINE_TARGET_LEN: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Re-entrancy-safe RAII guard over the thread-local `ComposeLineBuffer`.
+struct ComposeLineGuard(Option<ComposeLineBuffer>);
+
+impl ComposeLineGuard {
+    fn acquire(min_len: usize) -> Self {
+        let target = COMPOSE_LINE_TARGET_LEN.with(Cell::get).max(min_len);
+        let mut buf = COMPOSE_LINE_BUF
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(ComposeLineBuffer::new);
+        buf.ensure_len(target);
+        Self(Some(buf))
+    }
+}
+
+impl Deref for ComposeLineGuard {
+    type Target = ComposeLineBuffer;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("active compose line buffer")
+    }
+}
+
+impl DerefMut for ComposeLineGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("active compose line buffer")
+    }
+}
+
+impl Drop for ComposeLineGuard {
+    fn drop(&mut self) {
+        let Some(buf) = self.0.take() else {
+            return;
+        };
+        let _ = COMPOSE_LINE_BUF.try_with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.is_none() {
+                *guard = Some(buf);
+            }
+        });
+    }
+}
+
+fn compose_line_buf_resize(width: usize) {
+    COMPOSE_LINE_TARGET_LEN.with(|len| len.set(width));
+    COMPOSE_LINE_BUF.with(|slot| {
+        if let Some(buf) = slot.borrow_mut().as_mut() {
+            buf.resize(width);
+        }
+    });
+}
+
+fn compose_line_buf_release() {
+    COMPOSE_LINE_TARGET_LEN.with(|len| len.set(0));
+    COMPOSE_LINE_BUF.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GridRect {
     row: i32,
@@ -330,6 +489,7 @@ unsafe fn compose_debug(
         if delay {
             debug_delay(h, end_row - start_row);
         }
+        let buf = ComposeLineGuard::acquire(0);
         let mut row = start_row as i32;
         while (row as i64) < end_row {
             retired::ui_composed_call_raw_line(
@@ -340,8 +500,8 @@ unsafe fn compose_debug(
                 end,
                 attr as i64,
                 0,
-                *h.chars(),
-                *h.attrs(),
+                buf.chars.as_ptr(),
+                buf.attrs.as_ptr(),
             );
             row += 1;
         }
@@ -353,16 +513,23 @@ unsafe fn compose_debug(
 unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags: i32) {
     // SAFETY: Compositor grids, layers, and line/attr scratch buffers are live and sized for `default_grid`.
     unsafe {
-        let range = compute_line_compose_range(start, end, (*h.default_grid()).cols as i64, flags);
+        let mut range =
+            compute_line_compose_range(start, end, (*h.default_grid()).cols as i64, flags);
         let start = range.start;
         let end = range.end;
-        let mut skip_start = range.skip_start;
-        let mut skip_end = range.skip_end;
+        let line_len = (end - start).max(0) as usize;
+        let mut buf = ComposeLineGuard::acquire(line_len);
         let mut col = start as i32;
         let mut grid: *mut Grid = ptr::null_mut();
         let off = (*(*h.default_grid()).line_offset.add(row as usize)).wrapping_add(start as usize);
-        let bg_chars = (*h.default_grid()).chars.add(off);
-        let bg_attrs = (*h.default_grid()).attrs.add(off);
+        let (bg_chars, bg_attrs) = if line_len == 0 {
+            (&[][..], &[][..])
+        } else {
+            (
+                core::slice::from_raw_parts((*h.default_grid()).chars.add(off), line_len),
+                core::slice::from_raw_parts((*h.default_grid()).attrs.add(off), line_len),
+            )
+        };
         while (col as i64) < end {
             let mut until = 0;
             for i in 0..(*h.layers()).size {
@@ -393,67 +560,41 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
             {
                 grid = h.message_grid();
                 let attr = retired::reovim_compositor_separator_highlight();
-                for i in output..output + n {
-                    (*h.chars()).add(i).write(*h.separator_char());
-                    (*h.attrs()).add(i).write(attr);
-                }
+                buf.fill_separator(output, n, *h.separator_char(), attr);
             } else {
                 let offset = (*(*grid)
                     .line_offset
                     .add((row - (*grid).comp_row as i64) as usize))
                 .wrapping_add((col - (*grid).comp_col) as usize);
-                ptr::copy_nonoverlapping((*grid).chars.add(offset), (*h.chars()).add(output), n);
-                ptr::copy_nonoverlapping((*grid).attrs.add(offset), (*h.attrs()).add(output), n);
-                if (*grid).comp_col + (*grid).cols > until && *(*grid).chars.add(offset + n) == 0 {
-                    *(*h.chars()).add((until as i64 - 1 - start) as usize) = retired::SPACE;
-                    if col as i64 == start && n == 1 {
-                        skip_start = 0;
-                    }
-                }
+                let src_chars = core::slice::from_raw_parts((*grid).chars.add(offset), n);
+                let src_attrs = core::slice::from_raw_parts((*grid).attrs.add(offset), n);
+                let split_wide_at_end =
+                    (*grid).comp_col + (*grid).cols > until && *(*grid).chars.add(offset + n) == 0;
+                buf.copy_span(
+                    output,
+                    src_chars,
+                    src_attrs,
+                    split_wide_at_end,
+                    col as i64 == start && n == 1,
+                    &mut range.skip_start,
+                );
             }
             if (*grid).blending {
-                let mut i = output;
-                while i < (until as i64 - start) as usize {
-                    let mut width = 1;
-                    let cell = *(*h.chars()).add(i);
-                    let mut thru = (cell == retired::SPACE || cell == retired::BRAILLE_SPACE)
-                        && *bg_chars.add(i) != 0;
-                    if i + 1 < (end - start) as usize && *bg_chars.add(i + 1) == 0 {
-                        width = 2;
-                        let next = *(*h.chars()).add(i + 1);
-                        thru &= next == retired::SPACE || next == retired::BRAILLE_SPACE;
-                    }
-                    *(*h.attrs()).add(i) = crate::highlight::core::hl_blend_attrs(
-                        *bg_attrs.add(i),
-                        *(*h.attrs()).add(i),
-                        &mut thru,
-                    );
-                    if width == 2 {
-                        *(*h.attrs()).add(i + 1) = crate::highlight::core::hl_blend_attrs(
-                            *bg_attrs.add(i + 1),
-                            *(*h.attrs()).add(i + 1),
-                            &mut thru,
-                        );
-                    }
-                    if thru {
-                        ptr::copy_nonoverlapping(bg_chars.add(i), (*h.chars()).add(i), width);
-                    }
-                    i += width;
-                }
+                buf.blend_span(
+                    output,
+                    (until as i64 - start) as usize,
+                    line_len,
+                    bg_chars,
+                    bg_attrs,
+                    |bg, fg, thru| crate::highlight::core::hl_blend_attrs(bg, fg, thru),
+                );
             }
-            if *(*h.chars()).add(output) == 0 {
-                *(*h.chars()).add(output) = retired::SPACE;
-                if col as i64 == end - 1 {
-                    skip_end = 0;
-                }
-            } else if col as i64 == start && n > 1 && *(*h.chars()).add(1) == 0 {
-                skip_start = 0;
-            }
+            buf.fixup_span_wide_char(output, n, col as i64, &mut range);
             col = until;
         }
-        if *(*h.chars()).add((end - start - 1) as usize) == 0 {
-            skip_end = 0;
-        }
+        buf.finalize_end_wide_char(line_len, &mut range.skip_end);
+        let skip_start = range.skip_start;
+        let skip_end = range.skip_end;
         retired::reovim_compositor_check_size(row, end);
         flags = if grid.is_null() {
             flags & !1
@@ -466,10 +607,12 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
                 *h.columns(),
             )
         };
+        let attr_start = skip_start as usize;
         let attr_len = (end - skip_end - start - skip_start).max(0) as usize;
-        let attr_slice =
-            core::slice::from_raw_parts_mut((*h.attrs()).add(skip_start as usize), attr_len);
-        if sanitize_line_attrs(attr_slice, (*h.debug_flags() & retired::RDB_INVALID) != 0) {
+        if sanitize_line_attrs(
+            &mut buf.attrs[attr_start..attr_start + attr_len],
+            (*h.debug_flags() & retired::RDB_INVALID) != 0,
+        ) {
             std::process::abort();
         }
         retired::ui_composed_call_raw_line(
@@ -480,8 +623,8 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
             end - skip_end,
             0,
             flags,
-            (*h.chars()).add(skip_start as usize),
-            (*h.attrs()).add(skip_start as usize),
+            buf.chars[attr_start..].as_ptr(),
+            buf.attrs[attr_start..].as_ptr(),
         );
     }
 }
@@ -590,9 +733,7 @@ macro_rules! internal {
 internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), h, {
     *h.composed_uis() -= 1;
     if *h.composed_uis() == 0 {
-        crate::allocation::reovim_xfree((*h.chars()).cast()); *h.chars() = ptr::null_mut();
-        crate::allocation::reovim_xfree((*h.attrs()).cast()); *h.attrs() = ptr::null_mut();
-        *h.buffer_size() = 0;
+        compose_line_buf_release();
     }
     (*ui).composed = false;
 });
@@ -780,16 +921,10 @@ internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left:
         if (*h.debug_flags() & retired::RDB_COMPOSITOR) != 0 { debug_delay(h, 2); }
     }
 });
-internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), h, {
+internal!(reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), _h, {
     if handle == 1 {
         retired::ui_composed_call_grid_resize(1, width, height); retired::reovim_compositor_resized(width as i32, height as i32);
-        let size = width as usize;
-        if *h.buffer_size() != size {
-            crate::allocation::reovim_xfree((*h.chars()).cast()); crate::allocation::reovim_xfree((*h.attrs()).cast());
-            *h.chars() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<u32>())).cast();
-            *h.attrs() = crate::allocation::reovim_xmalloc(size.wrapping_mul(core::mem::size_of::<i32>())).cast();
-            *h.buffer_size() = size;
-        }
+        compose_line_buf_resize(width as usize);
     }
 });
 // Support bodies share the same kernels without adding to the original-function count.
@@ -800,7 +935,7 @@ internal!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); })
 export!(reovim_ui_comp_init, () -> (), h, {
  let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;*h.current()=h.default_grid();
 });
-export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast());crate::allocation::reovim_xfree((*h.chars()).cast());crate::allocation::reovim_xfree((*h.attrs()).cast()); });
+export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast()); compose_line_buf_release(); });
 export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis()+=1;(*ui).composed=true; });
 export!(reovim_ui_comp_should_draw, () -> bool, h, { should_draw(h) });
 /// # Safety
@@ -918,5 +1053,92 @@ mod tests {
         assert!(layer_covers_row(2, 5, 3, false, 4));
         assert!(!layer_covers_row(2, 5, 3, false, 5));
         assert!(!layer_covers_row(2, 5, 3, true, 3));
+    }
+
+    #[test]
+    fn compose_line_buffer_separator_and_copy_span_wide_char() {
+        let mut buf = ComposeLineBuffer::new();
+        buf.ensure_len(6);
+        buf.fill_separator(0, 2, 0x2500, 7);
+        assert_eq!(&buf.chars[0..2], &[0x2500, 0x2500]);
+        assert_eq!(&buf.attrs[0..2], &[7, 7]);
+
+        let mut skip_start = 1;
+        buf.copy_span(0, &[0x41], &[11], true, true, &mut skip_start);
+        assert_eq!(buf.chars[0], retired::SPACE);
+        assert_eq!(buf.attrs[0], 11);
+        assert_eq!(skip_start, 0);
+
+        let mut skip_start2 = 1;
+        buf.copy_span(
+            2,
+            &[0x61, 0x62, 0x63],
+            &[1, 2, 3],
+            true,
+            false,
+            &mut skip_start2,
+        );
+        assert_eq!(&buf.chars[2..5], &[0x61, 0x62, retired::SPACE]);
+        assert_eq!(&buf.attrs[2..5], &[1, 2, 3]);
+        assert_eq!(skip_start2, 1);
+    }
+
+    #[test]
+    fn compose_line_buffer_blend_span_narrow_and_wide() {
+        let mut buf = ComposeLineBuffer::new();
+        buf.ensure_len(4);
+        buf.chars[0..4].copy_from_slice(&[
+            retired::SPACE,
+            retired::BRAILLE_SPACE,
+            retired::SPACE,
+            0x42,
+        ]);
+        buf.attrs[0..4].copy_from_slice(&[10, 20, 30, 40]);
+
+        // Cells 0..2 are a 2-cell wide bg char (bg_chars[0] != 0, bg_chars[1] == 0).
+        // Cell 2 is a 1-cell bg char, cell 3 has non-space fg so thru = false.
+        let bg_chars = [0x3042, 0, 0x78, 0x79];
+        let bg_attrs = [1, 2, 3, 4];
+
+        buf.blend_span(0, 4, 4, &bg_chars, &bg_attrs, |bg, fg, thru| {
+            if *thru { bg + fg } else { fg }
+        });
+
+        assert_eq!(&buf.chars[0..4], &[0x3042, 0, 0x78, 0x42]);
+        assert_eq!(&buf.attrs[0..4], &[11, 22, 33, 40]);
+    }
+
+    #[test]
+    fn compose_line_buffer_fixup_and_guard_reentrancy() {
+        let mut buf = ComposeLineBuffer::new();
+        buf.ensure_len(4);
+        buf.chars[0..4].copy_from_slice(&[0x3042, 0, 0x41, 0]);
+        let mut range = LineComposeRange {
+            start: 5,
+            end: 9,
+            skip_start: 1,
+            skip_end: 1,
+        };
+        buf.fixup_span_wide_char(0, 2, 5, &mut range);
+        assert_eq!(range.skip_start, 0);
+        assert_eq!(range.skip_end, 1);
+
+        buf.fixup_span_wide_char(3, 1, 8, &mut range);
+        assert_eq!(buf.chars[3], retired::SPACE);
+        assert_eq!(range.skip_end, 0);
+
+        buf.chars[3] = 0;
+        let mut end_skip = 1;
+        buf.finalize_end_wide_char(4, &mut end_skip);
+        assert_eq!(end_skip, 0);
+
+        compose_line_buf_resize(12);
+        let g1 = ComposeLineGuard::acquire(4);
+        assert!(g1.chars.len() >= 12);
+        let g2 = ComposeLineGuard::acquire(16);
+        assert!(g2.chars.len() >= 16);
+        drop(g2);
+        drop(g1);
+        compose_line_buf_release();
     }
 }

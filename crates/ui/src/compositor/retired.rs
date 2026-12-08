@@ -47,9 +47,6 @@ pub static layers: SyncCell<Layers> = SyncCell::new(Layers {
     capacity: 0,
     items: ptr::null_mut(),
 });
-pub(super) static bufsize: SyncCell<usize> = SyncCell::new(0);
-pub(super) static linebuf: SyncCell<*mut u32> = SyncCell::new(ptr::null_mut());
-pub(super) static attrbuf: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static CHK_WIDTH: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 static CHK_HEIGHT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 pub(super) static curgrid: SyncCell<*mut Grid> = SyncCell::new(ptr::null_mut());
