@@ -128,13 +128,11 @@ fn init_live(rs: LiveRStream<'_>) {
     rs.write_field(stream_host::CLOSE_CB_DATA, rs.as_ptr());
 }
 fn init_fd_live(loop_: *mut c_void, rs: LiveRStream<'_>, fd: i32) {
-    // SAFETY: Caller passes valid `Loop` and `rs` pointers on the main thread.
-    unsafe { stream::init(loop_, rs.as_ptr(), fd, ptr::null_mut()) };
+    stream::init_live(loop_, rs.as_live_stream(), fd, ptr::null_mut());
     init_live(rs);
 }
 fn init_stream_live(rs: LiveRStream<'_>, uv: *mut c_void) {
-    // SAFETY: Caller passes valid `rs` and `uv_stream_t` pointers on the main thread.
-    unsafe { stream::init(ptr::null_mut(), rs.as_ptr(), -1, uv) };
+    stream::init_live(ptr::null_mut(), rs.as_live_stream(), -1, uv);
     init_live(rs);
 }
 fn start_inner_live(rs: LiveRStream<'_>) {

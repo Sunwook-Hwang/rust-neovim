@@ -321,7 +321,9 @@ fn accept_live(sw: LiveSocketWatcher<'_>, s: *mut c_void) -> i32 {
             legacy::close_handle(client, None);
             return status;
         }
-        stream::init(ptr::null_mut(), s, -1, client);
+        if let Some(st) = stream::LiveStream::from_raw(s) {
+            stream::init_live(ptr::null_mut(), st, -1, client);
+        }
         0
     }
 }
@@ -463,7 +465,9 @@ unsafe fn connect(
                     legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
                     legacy::connect_pipe(req, uv, address, legacy::socket_connect_complete);
                 }
-                stream::init(ptr::null_mut(), s, -1, uv);
+                if let Some(st) = stream::LiveStream::from_raw(s) {
+                    stream::init_live(ptr::null_mut(), st, -1, uv);
+                }
                 let mut is_closed = false;
                 let closed_ptr = ptr::addr_of_mut!(is_closed);
                 write(

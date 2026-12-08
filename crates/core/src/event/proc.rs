@@ -394,7 +394,9 @@ fn spawn_live(lp: LiveProc<'_>, input: bool, out: bool, err: bool) -> i32 {
         ] {
             if enabled {
                 let s = lp.field_ptr(offset);
-                stream::init(ptr::null_mut(), s, -1, s.byte_add(stream_host::UV));
+                if let Some(st) = stream::LiveStream::from_raw(s) {
+                    stream::init_live(ptr::null_mut(), st, -1, s.byte_add(stream_host::UV));
+                }
                 write(s, stream_host::INTERNAL_DATA, lp.as_ptr());
                 write(
                     s,

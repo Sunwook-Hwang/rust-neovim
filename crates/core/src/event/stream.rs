@@ -56,18 +56,15 @@ impl<'a> LiveStream<'a> {
     }
 }
 
-pub(crate) unsafe fn init(loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream: *mut c_void) {
-    // SAFETY: Caller passes valid `Loop` (when `uvstream` is null) and writable `Stream` storage.
+pub(crate) fn init_live(loop_: *mut c_void, st: LiveStream<'_>, fd: i32, uvstream: *mut c_void) {
+    assert!(if uvstream.is_null() {
+        fd >= 0 && !loop_.is_null()
+    } else {
+        fd < 0 && loop_.is_null()
+    });
+    st.write_field(stream_host::UVSTREAM, uvstream);
+    // SAFETY: `st` is live writable `Stream` storage; `loop_` is live when `uvstream` is null.
     unsafe {
-        let Some(st) = LiveStream::from_raw(s) else {
-            return;
-        };
-        assert!(if uvstream.is_null() {
-            fd >= 0 && !loop_.is_null()
-        } else {
-            fd < 0 && loop_.is_null()
-        });
-        st.write_field(stream_host::UVSTREAM, uvstream);
         if fd >= 0 {
             let kind = legacy::guess_handle(fd);
             st.write_field(stream_host::FD, fd);
@@ -88,25 +85,25 @@ pub(crate) unsafe fn init(loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream:
         if !uv.is_null() {
             legacy::set_handle_data(uv, st.as_ptr());
         }
-        st.write_field(stream_host::FPOS, 0i64);
-        st.write_field(stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
-        for offset in [
-            stream_host::CURMEM,
-            stream_host::MAXMEM,
-            stream_host::PENDING_REQS,
-        ] {
-            st.write_field(offset, 0usize);
-        }
-        // cb_data, before_close_cb and close_cb_data intentionally retain Native initialization semantics.
-        st.write_field(
-            stream_host::WRITE_CB,
-            None::<unsafe extern "C" fn(*mut c_void, *mut c_void, i32)>,
-        );
-        st.write_field(stream_host::CLOSE_CB, None::<Callback>);
-        st.write_field(stream_host::INTERNAL_CLOSE_CB, None::<Callback>);
-        st.write_field(stream_host::CLOSED, false);
-        st.write_field(stream_host::EVENTS, ptr::null_mut::<c_void>());
     }
+    st.write_field(stream_host::FPOS, 0i64);
+    st.write_field(stream_host::INTERNAL_DATA, ptr::null_mut::<c_void>());
+    for offset in [
+        stream_host::CURMEM,
+        stream_host::MAXMEM,
+        stream_host::PENDING_REQS,
+    ] {
+        st.write_field(offset, 0usize);
+    }
+    // cb_data, before_close_cb and close_cb_data intentionally retain Native initialization semantics.
+    st.write_field(
+        stream_host::WRITE_CB,
+        None::<unsafe extern "C" fn(*mut c_void, *mut c_void, i32)>,
+    );
+    st.write_field(stream_host::CLOSE_CB, None::<Callback>);
+    st.write_field(stream_host::INTERNAL_CLOSE_CB, None::<Callback>);
+    st.write_field(stream_host::CLOSED, false);
+    st.write_field(stream_host::EVENTS, ptr::null_mut::<c_void>());
 }
 pub(crate) fn may_close_live(st: LiveStream<'_>) {
     if st.read_field::<bool>(stream_host::CLOSED) {
@@ -157,12 +154,6 @@ pub(crate) fn close_live(st: LiveStream<'_>) {
         }
     }
 }
-pub(crate) unsafe fn close_handle(s: *mut c_void) {
-    // SAFETY: Caller passes a live initialized `Stream` ready to close on the event loop thread.
-    if let Some(st) = unsafe { LiveStream::from_raw(s) } {
-        close_live(st);
-    }
-}
 pub(crate) unsafe fn handle_stream_closed(handle: *mut c_void) {
     // SAFETY: Invoked by libuv once the stream handle finishes closing.
     unsafe {
@@ -185,26 +176,34 @@ pub use legacy::set_blocking;
 /// Retains Neovim's C `stream_set_blocking` entry point contract.
 pub use self::set_blocking as entry_stream_set_blocking;
 
-unsafe fn may_close_entry(s: *mut c_void) {
-    // SAFETY: Caller passes a live initialized `Stream` on the event loop thread.
-    unsafe { may_close(s, &0) }
-}
-
 macro_rules! export {
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
-        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*));
+    (init $c_name:literal, $entry:ident, $kernel:ident) => {
+        export!(@emit $c_name, $entry, (loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream: *mut c_void), {
+            // SAFETY: Caller passes valid `Loop` (when `uvstream` is null) and writable `Stream` storage.
+            if let Some(st) = unsafe { LiveStream::from_raw(s) } {
+                $kernel(loop_, st, fd, uvstream);
+            }
+        });
+    };
+    (op $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
+        export!(op $c_name, $entry, $kernel);
         pub use $entry as $helper;
     };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+    (op $c_name:literal, $entry:ident, $kernel:ident) => {
+        export!(@emit $c_name, $entry, (s: *mut c_void), {
+            // SAFETY: Caller passes a live initialized `Stream` on the event loop thread.
+            if let Some(st) = unsafe { LiveStream::from_raw(s) } {
+                $kernel(st);
+            }
+        });
+    };
+    (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*), $body:block) => {
         /// # Safety
         /// Retains Neovim's C stream entry point contract.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) {
-            // SAFETY: Caller upholds the `# Safety` contract for this stream entry point.
-            unsafe { $kernel($($arg),*) }
-        }
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) $body
     };
 }
-export!(entry "stream_init", entry_stream_init, init, (loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream: *mut c_void));
-export!(entry "stream_may_close", entry_stream_may_close, reovim_event_stream_stream_may_close, may_close_entry, (s: *mut c_void));
-export!(entry "stream_close_handle", entry_stream_close_handle, close_handle, (s: *mut c_void));
+export!(init "stream_init", entry_stream_init, init_live);
+export!(op "stream_may_close", entry_stream_may_close, reovim_event_stream_stream_may_close, may_close_live);
+export!(op "stream_close_handle", entry_stream_close_handle, close_live);

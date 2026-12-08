@@ -58,35 +58,17 @@ fn can_try_write_fast(
 fn init_live(st: LiveStream<'_>, maxmem: usize) {
     st.write_field(stream_host::MAXMEM, effective_maxmem(maxmem));
 }
-unsafe fn init(s: *mut c_void, maxmem: usize) {
-    // SAFETY: Caller passes a valid initialized `Stream` pointer `s`.
-    if let Some(st) = unsafe { LiveStream::from_raw(s) } {
-        init_live(st, maxmem);
-    }
+fn init_fd_live(loop_: *mut c_void, st: LiveStream<'_>, fd: i32, maxmem: usize) {
+    stream::init_live(loop_, st, fd, ptr::null_mut());
+    init_live(st, maxmem);
 }
-unsafe fn init_fd(loop_: *mut c_void, s: *mut c_void, fd: i32, maxmem: usize) {
-    // SAFETY: Caller passes valid `Loop` and `Stream` pointers on the main thread.
-    unsafe {
-        stream::init(loop_, s, fd, ptr::null_mut());
-        init(s, maxmem);
-    }
-}
-unsafe fn init_stream(s: *mut c_void, uv: *mut c_void, maxmem: usize) {
-    // SAFETY: Caller passes valid `Stream` and `uv_stream_t` pointers on the main thread.
-    unsafe {
-        stream::init(ptr::null_mut(), s, -1, uv);
-        init(s, maxmem);
-    }
+fn init_stream_live(st: LiveStream<'_>, uv: *mut c_void, maxmem: usize) {
+    stream::init_live(ptr::null_mut(), st, -1, uv);
+    init_live(st, maxmem);
 }
 fn set_callback_live(st: LiveStream<'_>, cb: WriteCallback, data: *mut c_void) {
     st.write_field(stream_host::WRITE_CB, Some(cb));
     st.write_field(stream_host::CB_DATA, data);
-}
-unsafe fn set_callback(s: *mut c_void, cb: WriteCallback, data: *mut c_void) {
-    // SAFETY: Caller passes a valid initialized `Stream` pointer `s`.
-    if let Some(st) = unsafe { LiveStream::from_raw(s) } {
-        set_callback_live(st, cb, data);
-    }
 }
 fn new_buffer(
     data: *mut c_void,
@@ -113,9 +95,8 @@ unsafe fn release(buffer: *mut Buffer) {
         }
     }
 }
-unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer) -> i32 {
-    // SAFETY: Caller passes a valid `Stream` and `Buffer` owned for this write.
-    unsafe { write_buffer_inner(s, buffer, false) }
+fn write_buffer_sync(st: LiveStream<'_>, buffer: *mut Buffer) -> i32 {
+    write_buffer_live(st, buffer, false)
 }
 /// Fast-path `wstream_write` for RPC/UI channels that never register a `write_cb` after
 /// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
@@ -123,16 +104,16 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer) -> i32 {
 /// after `wstream_write` to close child stdin on completion.
 pub unsafe fn reovim_event_wstream_wstream_write_try(s: *mut c_void, buffer: *mut Buffer) -> i32 {
     // SAFETY: Caller provides initialized stream and buffer matching `wstream_write`.
-    unsafe { write_buffer_inner(s, buffer, true) }
+    match unsafe { LiveStream::from_raw(s) } {
+        Some(st) => write_buffer_live(st, buffer, true),
+        None => UNKNOWN,
+    }
 }
-unsafe fn write_buffer_inner(s: *mut c_void, buffer: *mut Buffer, allow_try_write: bool) -> i32 {
-    // SAFETY: Caller passes an open `Stream` and valid `Buffer` on the event loop thread.
+fn write_buffer_live(st: LiveStream<'_>, buffer: *mut Buffer, allow_try_write: bool) -> i32 {
+    assert!(st.read_field::<usize>(stream_host::MAXMEM) != 0);
+    assert!(!st.read_field::<bool>(stream_host::CLOSED));
+    // SAFETY: `st` is an open `Stream` and `buffer` is a live `Buffer` on the event loop thread.
     unsafe {
-        let Some(st) = LiveStream::from_raw(s) else {
-            return UNKNOWN;
-        };
-        assert!(st.read_field::<usize>(stream_host::MAXMEM) != 0);
-        assert!(!st.read_field::<bool>(stream_host::CLOSED));
         let uv = st.read_field::<*mut c_void>(stream_host::UVSTREAM);
         if uv.is_null() {
             let (error, result) = legacy::write_file(
@@ -238,36 +219,64 @@ pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32)
     }
 }
 macro_rules! export {
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret);
+    (init_fd $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
+        export!(@emit $c_name, $entry, (loop_: *mut c_void, s: *mut c_void, fd: i32, maxmem: usize) -> (), {
+            // SAFETY: Caller passes valid `Loop` and writable `Stream` storage on the main thread.
+            if let Some(st) = unsafe { LiveStream::from_raw(s) } {
+                $kernel(loop_, st, fd, maxmem);
+            }
+        });
         pub use $entry as $helper;
     };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C write stream entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+    (void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        export!(void $c_name, $entry, $kernel, ($($arg: $ty),*));
+        pub use $entry as $helper;
+    };
+    (void $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        export!(@emit $c_name, $entry, (s: *mut c_void $(, $arg: $ty)*) -> (), {
+            // SAFETY: Caller passes a live initialized `Stream` on the event loop thread.
+            if let Some(st) = unsafe { LiveStream::from_raw(s) } {
+                $kernel(st $(, $arg)*);
+            }
+        });
+    };
+    (ret $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
+        export!(@emit $c_name, $entry, (s: *mut c_void $(, $arg: $ty)*) -> $ret, {
+            // SAFETY: Caller passes a live initialized `Stream` on the event loop thread.
+            match unsafe { LiveStream::from_raw(s) } {
+                Some(st) => $kernel(st $(, $arg)*),
+                None => $default,
+            }
+        });
+        pub use $entry as $helper;
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
             // SAFETY: Caller upholds the `# Safety` contract for this write stream entry point.
             unsafe { $kernel($($arg),*) }
-        }
+        });
+        pub use $entry as $helper;
     };
     (safe_entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
+            $kernel($($arg),*)
+        });
+        pub use $entry as $helper;
+    };
+    (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C write stream entry point contract.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-        pub use $entry as $helper;
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
-export!(entry "wstream_init_fd", entry_wstream_init_fd, reovim_event_wstream_wstream_init_fd, init_fd, (loop_: *mut c_void, s: *mut c_void, fd: i32, maxmem: usize) -> ());
-export!(entry "wstream_init_stream", entry_wstream_init_stream, init_stream, (s: *mut c_void, uv: *mut c_void, maxmem: usize) -> ());
-export!(entry "wstream_init", entry_wstream_init, reovim_event_wstream_wstream_init, init, (s: *mut c_void, maxmem: usize) -> ());
-export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_wstream_wstream_set_write_cb, set_callback, (s: *mut c_void, cb: WriteCallback, data: *mut c_void) -> ());
+export!(init_fd "wstream_init_fd", entry_wstream_init_fd, reovim_event_wstream_wstream_init_fd, init_fd_live);
+export!(void "wstream_init_stream", entry_wstream_init_stream, init_stream_live, (uv: *mut c_void, maxmem: usize));
+export!(void "wstream_init", entry_wstream_init, reovim_event_wstream_wstream_init, init_live, (maxmem: usize));
+export!(void "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_wstream_wstream_set_write_cb, set_callback_live, (cb: WriteCallback, data: *mut c_void));
 export!(safe_entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
 export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
-export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
+export!(ret "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer_sync, (buffer: *mut Buffer) -> i32, UNKNOWN);
 
 #[cfg(test)]
 mod tests {
