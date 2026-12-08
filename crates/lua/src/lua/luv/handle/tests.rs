@@ -1,4 +1,5 @@
 use super::*;
+use crate::ffi::luajit as lua;
 use crate::lua::converter::State;
 use crate::lua::luv::{context, set_loop};
 use crate::lua::stack::OwnedLuaState;

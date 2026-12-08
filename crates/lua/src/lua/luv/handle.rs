@@ -3,7 +3,7 @@
 use super::{
     CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, REFNIL, RawHandle, SafeMethod,
 };
-use crate::ffi::{libc_ext as mem, luajit as lua};
+use crate::ffi::libc_ext as mem;
 use crate::runtime_rs::uv::luv_handle as uv;
 use core::{
     ffi::{CStr, c_void},
@@ -12,7 +12,6 @@ use core::{
 
 use super::REGISTRY;
 
-#[repr(C)]
 pub(super) struct HandleData {
     reference: LuaRef,
     callbacks: [LuaRef; 2],
@@ -94,24 +93,16 @@ pub(super) unsafe fn setup(
     s.set_metatable(-2);
     s.push_value(-1);
     let reference = s.ref_registry();
-    // SAFETY: caller passes alloc's handle and matching top userdata; context outlives all handles.
-    let data = unsafe {
-        let data = mem::malloc(size_of::<HandleData>()).cast::<HandleData>();
-        if data.is_null() {
-            s.inner().unref_registry(REGISTRY, reference);
-            s.raise_error("Can't allocate luv handle");
-        }
-        data.write(HandleData {
-            reference,
-            callbacks: [NOREF; 2],
-            ctx,
-            extra: ptr::null_mut(),
-            extra_gc: None,
-            rooted_userdata: reference,
-        });
-        uv::set_handle_data(h, data.cast());
-        data
-    };
+    let data = Box::into_raw(Box::new(HandleData {
+        reference,
+        callbacks: [NOREF; 2],
+        ctx,
+        extra: ptr::null_mut(),
+        extra_gc: None,
+        rooted_userdata: reference,
+    }));
+    // SAFETY: caller passes alloc's handle and matching top userdata; `data` is an owned `Box<HandleData>`.
+    unsafe { uv::set_handle_data(h, data.cast()) };
     s.get_registry_field(c"LUV_HANDLES");
     s.inner().push_lightuserdata(data.cast());
     s.push_bool(true);
@@ -196,16 +187,16 @@ pub(super) unsafe fn call_callback(data: *mut HandleData, slot: CallbackSlot, na
     // SAFETY: data remains rooted through the call and nargs arguments are already on ctx.state.
     unsafe {
         let ctx = (*data).ctx;
-        let l = (*ctx).state;
+        let s = LuvStack::from_raw((*ctx).state);
         let reference = (*data).callbacks[slot as usize];
         if reference == NOREF {
-            lua::lua_settop(l, -nargs - 1);
+            s.set_top(-nargs - 1);
         } else {
-            lua::lua_rawgeti(l, REGISTRY, reference);
+            s.raw_geti(REGISTRY, reference);
             if nargs > 0 {
-                lua::lua_insert(l, -1 - nargs);
+                s.inner().insert(-1 - nargs);
             }
-            ((*ctx).event_pcall.expect("initialized luv event hook"))(l, nargs, 0, 0);
+            ((*ctx).event_pcall.expect("initialized luv event hook"))(s.raw(), nargs, 0, 0);
         }
     }
 }
@@ -244,28 +235,29 @@ unsafe extern "C-unwind" fn free_handle(h: RawHandle) {
     unsafe {
         let data = data(h);
         if !data.is_null() {
-            let l = (*(*data).ctx).state;
-            if (*data).reference == REFNIL {
+            let owned = Box::from_raw(data);
+            let s = LuvStack::from_raw((*owned.ctx).state);
+            if owned.reference == REFNIL {
                 // Early __gc leaves the userdata rooted, so methods can still close it.
                 // Clear the slot as its native allocation is actually being freed.
-                lua::lua_rawgeti(l, REGISTRY, (*data).rooted_userdata);
-                if lua::lua_type(l, -1) == 7 && lua::lua_objlen(l, -1) == size_of::<RawHandle>() {
-                    let slot = lua::lua_touserdata(l, -1).cast::<RawHandle>();
+                s.raw_geti(REGISTRY, owned.rooted_userdata);
+                if s.type_at(-1) == 7 && s.obj_len(-1) == size_of::<RawHandle>() {
+                    let slot = s.inner().to_userdata(-1).cast::<RawHandle>();
                     if slot.read() == h {
                         slot.write(ptr::null_mut());
                     }
                 }
-                lua::lua_settop(l, -2);
+                s.pop(1);
             }
-            lua::lua_getfield(l, REGISTRY, c"LUV_HANDLES".as_ptr().cast());
-            lua::lua_pushlightuserdata(l, data.cast());
-            lua::lua_pushnil(l);
-            lua::lua_rawset(l, -3);
-            lua::lua_settop(l, -2);
-            if let Some(gc) = (*data).extra_gc {
-                gc((*data).extra);
+            s.get_registry_field(c"LUV_HANDLES");
+            s.inner().push_lightuserdata(data.cast());
+            s.push_nil();
+            s.raw_set(-3);
+            s.pop(1);
+            if let Some(gc) = owned.extra_gc {
+                gc(owned.extra);
             }
-            mem::free(data.cast());
+            drop(owned);
         }
         mem::free(h);
     }
@@ -275,9 +267,9 @@ fn gc(s: LuvStack) -> i32 {
     if s.type_at(1) != 7 || s.obj_len(1) != size_of::<RawHandle>() {
         return 0;
     }
+    let slot = s.inner().to_userdata(1).cast::<RawHandle>();
     // SAFETY: concrete handle metatables install this finalizer on pointer-sized full userdata.
     unsafe {
-        let slot = lua::lua_touserdata(s.raw(), 1).cast::<RawHandle>();
         if slot.read().is_null() {
             return 0;
         }

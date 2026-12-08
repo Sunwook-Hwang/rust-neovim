@@ -156,9 +156,10 @@ unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
                 native_thread::uv_thread_join(&raw mut (*n.thread).tid);
                 (*n.thread).tid = 0;
             }
-            release_parent_refs(LuvStack::from_raw(n.owner_l), &n.parent_refs);
+            let s = LuvStack::from_raw(n.owner_l);
+            release_parent_refs(s, &n.parent_refs);
             if n.thread_ref != NOREF {
-                luajit::luaL_unref(n.owner_l, REGISTRY, n.thread_ref);
+                s.inner().unref_registry(REGISTRY, n.thread_ref);
             }
         }
     }
@@ -227,6 +228,7 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
         let vm = super::hooks::WorkerVm::acquire();
         if let Some(vm) = vm.as_ref() {
             let l = vm.state();
+            let s = LuvStack::from_lua(vm.stack());
             if luajit::luaL_loadbuffer(
                 l,
                 start.code.as_ptr(),
@@ -239,14 +241,10 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
                 if let Some(pcall) = (*ctx).thread_pcall {
                     pcall(l, nargs, 0, 0);
                 }
-                clear_pushed_userdata(LuvStack::from_raw(l), &cloned);
+                clear_pushed_userdata(s, &cloned);
             } else {
-                let message = luajit::lua_tolstring(l, -1, ptr::null_mut());
-                libc_ext::fprintf(
-                    libc_ext::stderr,
-                    c"Uncaught Error in thread: %s\n".as_ptr().cast(),
-                    message,
-                );
+                let message = String::from_utf8_lossy(s.bytes_at(-1));
+                eprintln!("Uncaught Error in thread: {message}");
             }
         }
         libuv::uv_async_send(start.notify);
@@ -356,13 +354,13 @@ fn luv_thread_equal(s: LuvStack) -> i32 {
 }
 
 fn finish_thread(s: LuvStack, detach: bool) -> i32 {
+    let th = match check_live_thread(s, 1) {
+        Ok(th) => th,
+        Err(ret) => return ret,
+    };
     // SAFETY: Lua checks the `ThreadHandle`; `check_live_thread` rejects a released ID
     // before it reaches `pthread_join`/`pthread_detach`.
     unsafe {
-        let th = match check_live_thread(s, 1) {
-            Ok(th) => th,
-            Err(ret) => return ret,
-        };
         let status = if detach {
             native_thread::uv_thread_detach(&raw mut (*th).tid)
         } else {
@@ -386,15 +384,13 @@ fn luv_thread_detach(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getpriority(s: LuvStack) -> i32 {
-    let mut prio = 0i32;
-    // SAFETY: `s.raw()` is a live Lua state with a `uv_thread` userdata at index 1.
-    let ret = unsafe {
-        let th = match check_live_thread(s, 1) {
-            Ok(th) => th,
-            Err(ret) => return ret,
-        };
-        native_thread::uv_thread_getpriority((*th).tid, &mut prio)
+    let th = match check_live_thread(s, 1) {
+        Ok(th) => th,
+        Err(ret) => return ret,
     };
+    let mut prio = 0i32;
+    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` userdata.
+    let ret = unsafe { native_thread::uv_thread_getpriority((*th).tid, &mut prio) };
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -404,14 +400,12 @@ fn luv_thread_getpriority(s: LuvStack) -> i32 {
 
 fn luv_thread_setpriority(s: LuvStack) -> i32 {
     let prio = s.check_integer(2) as i32;
-    // SAFETY: `s.raw()` is a live Lua state with a `uv_thread` userdata at index 1.
-    let ret = unsafe {
-        let th = match check_live_thread(s, 1) {
-            Ok(th) => th,
-            Err(ret) => return ret,
-        };
-        native_thread::uv_thread_setpriority((*th).tid, prio)
+    let th = match check_live_thread(s, 1) {
+        Ok(th) => th,
+        Err(ret) => return ret,
     };
+    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` userdata.
+    let ret = unsafe { native_thread::uv_thread_setpriority((*th).tid, prio) };
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -514,13 +508,13 @@ fn luv_thread_getcpu(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_getname(s: LuvStack) -> i32 {
+    let th = match check_live_thread(s, 1) {
+        Ok(th) => th,
+        Err(ret) => return ret,
+    };
     let mut buf = [0u8; 64];
-    // SAFETY: `s.raw()` is a live Lua state with a `uv_thread` userdata at index 1.
+    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` userdata.
     let ret = unsafe {
-        let th = match check_live_thread(s, 1) {
-            Ok(th) => th,
-            Err(ret) => return ret,
-        };
         native_thread::uv_thread_getname(&raw mut (*th).tid, buf.as_mut_ptr().cast(), buf.len())
     };
     if ret < 0 {
@@ -560,7 +554,9 @@ fn luv_new_sem(s: LuvStack) -> i32 {
             let _ = Box::from_raw(storage);
             return s.push_error(ret);
         }
-        let ud = luajit::lua_newuserdata(s.raw(), size_of::<*mut SemStorage>())
+        let ud = s
+            .inner()
+            .new_userdata(size_of::<*mut SemStorage>())
             .cast::<*mut SemStorage>();
         ud.write(storage);
     }
@@ -602,10 +598,9 @@ fn luv_sem_wait(s: LuvStack) -> i32 {
 }
 
 fn luv_sem_trywait(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state with `uv_sem` userdata at index 1.
+    let ud = s.inner().check_udata(1, SEM_MT).cast::<*mut SemStorage>();
+    // SAFETY: `check_udata` validated `uv_sem` userdata at index 1.
     let ret = unsafe {
-        let ud =
-            luajit::luaL_checkudata(s.raw(), 1, SEM_MT.as_ptr().cast()).cast::<*mut SemStorage>();
         if (*ud).is_null() {
             -libc::EINVAL
         } else {

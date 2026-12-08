@@ -13,7 +13,7 @@ use crate::ffi::luajit::{
     lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfield,
     lua_setmetatable, lua_tocfunction, lua_tointeger, luaL_checkinteger, luaL_checklstring,
     luaL_checknumber, luaL_checktype, luaL_error, luaL_getmetafield, luaL_loadbuffer,
-    luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
+    luaL_newstate, luaL_openlibs, luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, SafeLuaFn};
@@ -168,24 +168,20 @@ fn pcall_lua(lua: LuaStack, nargs: i32, mut nresults: i32) -> i32 {
     status
 }
 
-unsafe fn reference(state: *mut State, refs: *mut RefState, index: i32) -> i32 {
-    unsafe {
-        lua_pushvalue(state, index);
-        let reference = luaL_ref(state, REGISTRY);
-        if reference > 0 {
-            (*refs).count = (*refs).count.wrapping_add(1);
-            retired::reovim_lua_track_ref(refs, reference, true);
-        }
-        reference
+fn reference(lua: LuaStack, refs: &mut RefState, index: i32) -> i32 {
+    lua.push_value(index);
+    let reference = lua.ref_registry(REGISTRY);
+    if reference > 0 {
+        refs.count = refs.count.wrapping_add(1);
+        retired::reovim_lua_track_ref(refs, reference, true);
     }
+    reference
 }
-unsafe fn unreference(state: *mut State, refs: *mut RefState, reference: i32) {
-    unsafe {
-        if reference > 0 {
-            (*refs).count = (*refs).count.wrapping_sub(1);
-            retired::reovim_lua_track_ref(refs, reference, false);
-            luaL_unref(state, REGISTRY, reference);
-        }
+fn unreference(lua: LuaStack, refs: &mut RefState, reference: i32) {
+    if reference > 0 {
+        refs.count = refs.count.wrapping_sub(1);
+        retired::reovim_lua_track_ref(refs, reference, false);
+        lua.unref_registry(REGISTRY, reference);
     }
 }
 unsafe fn duplicate_error(text: *const u8) -> *mut u8 {
@@ -385,8 +381,8 @@ unsafe fn pop_result(
             }
             2 => {
                 let reference = reference(
-                    state,
-                    *crate::startup::globals_retired::nlua_global_refs
+                    LuaStack::from_raw(state),
+                    &mut **crate::startup::globals_retired::nlua_global_refs
                         .get()
                         .cast::<*mut crate::lua::converter::executor::RefState>(),
                     -1,
@@ -460,23 +456,23 @@ runtime!(reovim_lua_thread_c_call,(_h,state:*mut State,function:unsafe extern "C
     thread_call(state, 1, 0, flags, false)
 });
 runtime!(reovim_lua_ref,(_h,state:*mut State,refs:*mut RefState,index:i32)->i32,{
-    reference(state, refs, index)
+    reference(LuaStack::from_raw(state), &mut *refs, index)
 });
 runtime!(reovim_lua_ref_global,(_h,state:*mut State,index:i32)->i32,{
-    reference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), index)
+    reference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), index)
 });
 runtime!(reovim_lua_unref,(_h,state:*mut State,refs:*mut RefState,ref_:i32)->(),{
-    unreference(state, refs, ref_)
+    unreference(LuaStack::from_raw(state), &mut *refs, ref_)
 });
 runtime!(reovim_lua_unref_global,(_h,state:*mut State,ref_:i32)->(),{
-    unreference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
+    unreference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
 });
 runtime!(reovim_lua_free_ref,(_h,ref_:i32)->(),{
     let state = *crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
         return;
     }
-    unreference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
+    unreference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
 });
 runtime!(reovim_lua_push_ref,(h,state:*mut State,ref_:i32)->(),{
     let _ = h;
@@ -491,7 +487,7 @@ runtime!(reovim_lua_copy_ref,(_h,original:i32)->i32,{
         return -2;
     }
     lua_rawgeti(state, REGISTRY, original);
-    let copy = reference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), -1);
+    let copy = reference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), -1);
     pop(state, 1);
     copy
 });
@@ -591,7 +587,7 @@ runtime!(reovim_lua_table_callable,(_h,value:*const Value)->*mut u8,{
         return ptr::null_mut();
     }
     pop(state, 2);
-    let ref_ = reference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), -1);
+    let ref_ = reference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), -1);
     let name = userfunc::reovim_user_register_luafunc(ref_);
     pop(state, 1);
     debug_assert_eq!(top, lua_gettop(state));
@@ -765,7 +761,7 @@ runtime!(reovim_lua_schedule,(_h,state:*mut State)->i32,{
         lua_pushstring(state, c"main loop is closing".as_ptr().cast());
         return 2;
     }
-    let callback = reference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), 1);
+    let callback = reference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), 1);
     retired::queue(false, retired::nlua_schedule_event, callback as isize as *mut c_void, (*crate::startup::globals_retired::ui_event_ns_id.get().cast_const().cast::<u32>()) as isize as *mut c_void);
     lua_pushnil(state);
     2
@@ -776,7 +772,7 @@ runtime!(reovim_lua_schedule_event,(_h,args:*mut *mut c_void)->(),{
     let namespace = *args.add(1) as usize as u32;
     let state = ensure_global_lstate();
     lua_rawgeti(state, REGISTRY, callback);
-    unreference(state, *crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), callback);
+    unreference(LuaStack::from_raw(state), &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), callback);
     let expression = reovim_base::editor_globals::expr_map_lock();
     let textlock = *crate::startup::globals_retired::textlock.get().cast::<i32>();
     if namespace > 0 {
@@ -1846,7 +1842,7 @@ runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:b
         retired::nlua_nil_index,
     );
     lua_setmetatable(state, -2);
-    (*refs).nil = reference(state, refs, -1);
+    (*refs).nil = reference(lua, &mut *refs, -1);
     lua_pushvalue(state, -1);
     lua_setfield(state, REGISTRY, c"mpack.NIL".as_ptr().cast());
     lua_setfield(state, -2, c"NIL".as_ptr().cast());
@@ -1857,7 +1853,7 @@ runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:b
         c"__tostring".as_ptr().cast(),
         retired::nlua_empty_dict_tostring,
     );
-    (*refs).empty_dict = reference(state, refs, -1);
+    (*refs).empty_dict = reference(lua, &mut *refs, -1);
     lua_pushvalue(state, -1);
     lua_setfield(state, REGISTRY, c"mpack.empty_dict".as_ptr().cast());
     lua_setfield(state, -2, c"_empty_dict_mt".as_ptr().cast());
@@ -1982,9 +1978,10 @@ runtime!(reovim_lua_thread_acquire_vm,(h)->*mut State,{
     reovim_lua_init_state(true)
 });
 runtime!(reovim_lua_common_free_all_mem,(h,state:*mut State)->(),{
+    let lua = LuaStack::from_raw(state);
     let refs = reovim_lua_get_ref_state(state);
-    unreference(state, refs, (*refs).nil);
-    unreference(state, refs, (*refs).empty_dict);
+    unreference(lua, &mut *refs, (*refs).nil);
+    unreference(lua, &mut *refs, (*refs).empty_dict);
     if !TRACK_REFS.is_null() {
         if (*refs).count != 0 {
             retired::fprintf(retired::stderr, retired::s(c"%d lua references were leaked!"), (*refs).count);

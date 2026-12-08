@@ -5,7 +5,7 @@ use core::{
     ptr,
 };
 
-use crate::ffi::{libc_ext, libuv, luajit};
+use crate::ffi::{libc_ext, libuv};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_loop;
 
@@ -204,29 +204,26 @@ unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
     // SAFETY: The synchronous walk keeps the caller's Lua stack alive.
     // Only sidecars registered in that stack's VM belong to luv.
     unsafe {
-        let l = arg.cast::<State>();
+        let s = LuvStack::from_raw(arg.cast::<State>());
         let data = handle::data(raw);
-        luajit::lua_pushlightuserdata(l, data.cast());
-        luajit::lua_rawget(l, 2);
-        let registered = luajit::lua_type(l, -1) != NIL;
-        luajit::lua_settop(l, 2);
+        s.inner().push_lightuserdata(data.cast());
+        s.raw_get(2);
+        let registered = s.type_at(-1) != NIL;
+        s.set_top(2);
         if !registered {
             return;
         }
 
-        luajit::lua_pushvalue(l, 1);
-        handle::push_handle(LuvStack::from_raw(l), &*data);
-        let slot = luajit::lua_touserdata(l, -1).cast::<RawHandle>();
-        if slot.is_null()
-            || luajit::lua_objlen(l, -1) != size_of::<RawHandle>()
-            || slot.read() != raw
-        {
-            luajit::lua_settop(l, 2);
+        s.push_value(1);
+        handle::push_handle(s, &*data);
+        let slot = s.inner().to_userdata(-1).cast::<RawHandle>();
+        if slot.is_null() || s.obj_len(-1) != size_of::<RawHandle>() || slot.read() != raw {
+            s.set_top(2);
             return;
         }
         ((*(*data).ctx)
             .event_pcall
-            .expect("initialized luv event hook"))(l, 1, 0, 0);
+            .expect("initialized luv event hook"))(s.raw(), 1, 0, 0);
     }
 }
 

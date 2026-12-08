@@ -51,15 +51,19 @@ impl WorkerVm {
         if state.is_null() {
             return None;
         }
-        // SAFETY: This worker exclusively owns the returned Lua state.
-        unsafe {
-            lua::lua_pushboolean(state, 1);
-            lua::lua_setfield(state, GLOBALS, c"_THREAD".as_ptr().cast());
-        }
-        Some(Self {
+        let vm = Self {
             state,
             release: release.unwrap_or(lua::lua_close),
-        })
+        };
+        let lua = vm.stack();
+        lua.push_bool(true);
+        lua.set_field(GLOBALS, c"_THREAD");
+        Some(vm)
+    }
+
+    pub(super) fn stack(&self) -> LuaStack {
+        // SAFETY: `WorkerVm` exclusively owns a live non-null `lua_State*` until `Drop`.
+        unsafe { LuaStack::from_raw(self.state) }
     }
 
     pub(super) fn state(&self) -> *mut State {
