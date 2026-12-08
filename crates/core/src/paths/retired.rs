@@ -15,10 +15,7 @@ pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) const MAXPATHL: usize = 4096;
 use crate::options::ids::K_OPT_SUFFIXES;
 
-#[cfg(unix)]
-pub(super) const PLATFORM: u32 = UNIX;
-#[cfg(windows)]
-pub(super) const PLATFORM: u32 = BACKSLASH | WINDOWS;
+pub(super) const PLATFORM: u32 = HOST_PATH_FLAGS;
 
 #[cfg(unix)]
 pub(super) const PATHSEP_STR: *const u8 = c"/".as_ptr().cast();

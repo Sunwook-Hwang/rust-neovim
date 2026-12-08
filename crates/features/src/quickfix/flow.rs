@@ -13,6 +13,7 @@ use crate::{
 use core::{ffi::CStr, ptr};
 
 const BUFFER_ENTRY: usize = 10168;
+<<<<<<< HEAD
 const PATH_FLAGS: u32 = 1;
 
 /// Semantic classification of a Vim `errorformat` prefix code byte.
@@ -43,6 +44,15 @@ impl FormatPrefix {
             b'O' => Self::FileOpen,
             _ => Self::Standard,
         }
+=======
+const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
+unsafe fn duplicate(p: *const u8) -> *mut u8 {
+    unsafe {
+        let n = crate::text::length(p) + 1;
+        let out = crate::allocation::xmalloc(n).cast();
+        ptr::copy_nonoverlapping(p, out, n);
+        out
+>>>>>>> e54c9f7a (fix(options,paths): structural fix for P0 Bugs #56 and #57)
     }
 }
 

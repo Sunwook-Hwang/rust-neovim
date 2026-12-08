@@ -745,8 +745,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
 /// returning `true` when the new buffer is empty and ready for dumping.
 #[unsafe(export_name = "reovim_upcall_l3_out_ex_dump_open_new_buf")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
-    const OPT_SPELL: i32 = 283;
-    const OPT_SPELLLANG: i32 = 286;
+    const OPT_SPELL: i32 = crate::options::ids::K_OPT_SPELL;
+    const OPT_SPELLLANG: i32 = crate::options::ids::K_OPT_SPELLLANG;
     // SAFETY: Mirrors the original `spell::output::ex_dump` option and buffer setup.
     unsafe {
         let language = crate::options::reovim_get_option_value(OPT_SPELLLANG, 2);

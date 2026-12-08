@@ -51,7 +51,7 @@ const CALLBACK_NONE: Callback = Callback {
     kind: 0,
 };
 const OPT_VAL_STRING: i32 = 2;
-const OPT_INCCOMMAND: i32 = 144;
+const OPT_INCCOMMAND: i32 = crate::options::ids::K_OPT_INCCOMMAND;
 const SID_NONE: i32 = -6;
 const EXPAND_NOTHING: i32 = 0;
 const HLF_R: i32 = 18;

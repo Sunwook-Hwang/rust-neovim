@@ -26,7 +26,7 @@ thread_local! {
     static CTX_STACK: core::cell::RefCell<Vec<Context>> = const { core::cell::RefCell::new(Vec::new()) };
 }
 
-const OPT_SHADA: i32 = 254;
+const OPT_SHADA: i32 = crate::options::ids::K_OPT_SHADA;
 const OPT_GLOBAL: i32 = 1;
 const SHADA_READ_FLAGS: i32 = 5;
 const NO_ERROR: i32 = -1;

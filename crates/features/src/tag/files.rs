@@ -9,10 +9,7 @@ pub struct NameState {
     pub help_index: i32,
     pub context: *mut c_void,
 }
-#[cfg(unix)]
-const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-const PATH_FLAGS: u32 = 6;
+const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 pub(super) const BUFFER_HELP: usize = 11170;
 pub(super) const MAX_PATH: usize = 4096;
 fn adjust_slashes_bytes(path: &mut [u8], normal: u8) {

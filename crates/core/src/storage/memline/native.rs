@@ -61,7 +61,7 @@ const UPD_NOT_VALID: i32 = 40;
 /// `OPT_LOCAL`
 const OPT_LOCAL: i32 = 2;
 /// `kOptFileencoding`
-const OPT_FILEENCODING: i32 = 92;
+const OPT_FILEENCODING: i32 = crate::options::ids::K_OPT_FILEENCODING;
 /// `kOptValTypeString`
 const OPT_VAL_STRING: i32 = 2;
 /// `HLF_E`

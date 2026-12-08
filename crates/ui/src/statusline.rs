@@ -45,7 +45,7 @@ pub(crate) const INACTIVE_HIGHLIGHT: i32 = 20;
 /// `HLF_C`
 pub(crate) const SEPARATOR_HIGHLIGHT: i32 = 21;
 /// `kOptStatuscolumn`
-pub(crate) const STATUSCOLUMN_OPTION: i32 = 293;
+pub(crate) const STATUSCOLUMN_OPTION: i32 = crate::options::ids::K_OPT_STATUSCOLUMN;
 /// `OPT_LOCAL`
 pub(crate) const LOCAL_OPTION: i32 = 2;
 /// `offsetof(buf_T, b_ffname)`

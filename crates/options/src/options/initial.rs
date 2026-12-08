@@ -3,15 +3,15 @@ use super::*;
 
 // Batch 24 z2: former `InitialHost` scalar fields, initialized in `option_retired.rs`.
 /// `kOptHelplang`
-pub(crate) const HELP_INDEX: i32 = 130;
+pub(crate) const HELP_INDEX: i32 = ids::K_OPT_HELPLANG;
 /// `kOptShell`
-pub(crate) const SHELL_INDEX: i32 = 256;
+pub(crate) const SHELL_INDEX: i32 = ids::K_OPT_SHELL;
 /// `kOptBackupskip`
-pub(crate) const BACKUP_INDEX: i32 = 19;
+pub(crate) const BACKUP_INDEX: i32 = ids::K_OPT_BACKUPSKIP;
 /// `kOptCdpath`
-pub(crate) const CDPATH_INDEX: i32 = 33;
+pub(crate) const CDPATH_INDEX: i32 = ids::K_OPT_CDPATH;
 /// 1: UNIX, 2: BACKSLASH_IN_FILENAME, 4: MSWIN.
-pub(crate) const PATH_FLAGS: u32 = if cfg!(windows) { 2 | 4 } else { 1 };
+pub(crate) const PATH_FLAGS: u32 = reovim_base::paths::HOST_PATH_FLAGS;
 const SEPARATOR: *const u8 = if cfg!(windows) {
     c"\\".as_ptr().cast()
 } else {

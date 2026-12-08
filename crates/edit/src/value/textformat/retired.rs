@@ -135,7 +135,7 @@ pub(super) const UPD_INVERTED: i32 = 20;
 /// `BL_WHITE | BL_FIX` (move.h).
 pub(super) const BL_WHITE_FIX: i32 = 5;
 /// `kOptFormatexpr` (generated options_enum.generated.h).
-pub(super) const OPT_FORMATEXPR: i32 = 114;
+pub(super) const OPT_FORMATEXPR: i32 = crate::options::ids::K_OPT_FORMATEXPR;
 /// `OPT_LOCAL` (option_defs.h).
 pub(super) const OPT_LOCAL: i32 = 2;
 /// `VV_LNUM`, `VV_COUNT` and `VV_CHAR` (eval_defs.h).

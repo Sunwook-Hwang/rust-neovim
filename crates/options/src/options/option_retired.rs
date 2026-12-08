@@ -159,8 +159,19 @@ pub static p_vfile: SyncCell<*mut u8> = SyncCell::new(empty_string_option.get().
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
 /// kOptTtyfast, kOptTermbidi, kOptWindow, kOptShellpipe, kOptShellredir.
-pub(super) static STARTUP_INDICES: [i32; 11] =
-    [17, 341, 75, 331, 242, 211, 330, 312, 358, 258, 260];
+pub(super) static STARTUP_INDICES: [i32; 11] = [
+    ids::K_OPT_BACKUPDIR,
+    ids::K_OPT_VIEWDIR,
+    ids::K_OPT_DIRECTORY,
+    ids::K_OPT_UNDODIR,
+    ids::K_OPT_RUNTIMEPATH,
+    ids::K_OPT_PACKPATH,
+    ids::K_OPT_TTYFAST,
+    ids::K_OPT_TERMBIDI,
+    ids::K_OPT_WINDOW,
+    ids::K_OPT_SHELLPIPE,
+    ids::K_OPT_SHELLREDIR,
+];
 /// offsetof(buf_T,b_p_ac), offsetof(buf_T,b_p_ar), offsetof(buf_T,b_p_fs).
 pub(super) static STARTUP_SENTINELS: [usize; 3] = [10104, 10848, 10532];
 pub(super) static STARTUP_CLEAR_STRINGS: crate::value::abi_types::SyncWrap<[*mut *mut u8; 3]> =

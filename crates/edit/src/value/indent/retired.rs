@@ -68,8 +68,8 @@ use crate::search::patterns::retired::entry_findmatch as findmatch;
 pub(super) use crate::search::patterns::retired::entry_linewhite as linewhite;
 
 /// `kOptIndentexpr` and `kOptVartabstop` (options_enum.generated.h), `OPT_LOCAL`.
-const OPT_INDENTEXPR: i32 = 148;
-const OPT_VARTABSTOP: i32 = 338;
+const OPT_INDENTEXPR: i32 = crate::options::ids::K_OPT_INDENTEXPR;
+const OPT_VARTABSTOP: i32 = crate::options::ids::K_OPT_VARTABSTOP;
 const OPT_LOCAL: i32 = 2;
 /// `kOptValTypeString` (option_defs.h).
 const OPT_VAL_STRING: i32 = 2;

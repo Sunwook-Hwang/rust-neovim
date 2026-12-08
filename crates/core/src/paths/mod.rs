@@ -105,4 +105,25 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn host_path_flags_match_retired_platform_and_native_is_pathsep() {
+        assert_eq!(HOST_PATH_FLAGS, retired::PLATFORM);
+        assert_eq!(HOST_PATH_FLAGS, crate::value::abi_types::PATH_FLAGS);
+        for c in [b'/', b'\\', b':', b';', b'a', b'.', 0] {
+            assert_eq!(
+                reovim_base::paths::is_pathsep(i32::from(c)),
+                native::is_pathsep(i32::from(c)),
+                "mismatch for byte {c:?}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            assert!(!reovim_base::paths::is_pathsep(i32::from(b':')));
+            assert_eq!(
+                tail_bytes(b"/tmp/a:b", HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic()),
+                b"a:b"
+            );
+        }
+    }
 }

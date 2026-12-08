@@ -375,7 +375,13 @@ unsafe extern "C" fn ascii_alpha_c(c: i32) -> i32 {
     i32::from((c as u8).is_ascii_alphabetic() && (0..=127).contains(&c))
 }
 
-const HOST_PATH_FLAGS: u32 = if cfg!(windows) { 1 } else { 0 };
+pub const HOST_PATH_FLAGS: u32 = if cfg!(windows) {
+    WINDOWS | BACKSLASH
+} else if cfg!(unix) {
+    UNIX
+} else {
+    0
+};
 
 /// Returns `true` if `c` is a path separator on the current host platform.
 #[inline]
@@ -699,5 +705,31 @@ mod tests {
             &b"/usr/local/bin/nvim --headless"[last..last + len],
             b"nvim"
         );
+    }
+
+    #[test]
+    fn host_path_flags_and_colon_in_filename_parity() {
+        #[cfg(unix)]
+        {
+            assert_eq!(HOST_PATH_FLAGS, UNIX);
+            assert!(is_pathsep(i32::from(b'/')));
+            assert!(!is_pathsep(i32::from(b':')));
+            assert!(!is_pathsep(i32::from(b'\\')));
+            assert_eq!(
+                tail_bytes(b"/tmp/a:b", HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic()),
+                b"a:b"
+            );
+            assert_eq!(
+                tail_sep_bytes(b"/tmp/a:b", HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic()),
+                b"/a:b"
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(HOST_PATH_FLAGS, WINDOWS | BACKSLASH);
+            assert!(is_pathsep(i32::from(b'/')));
+            assert!(is_pathsep(i32::from(b'\\')));
+            assert!(is_pathsep(i32::from(b':')));
+        }
     }
 }

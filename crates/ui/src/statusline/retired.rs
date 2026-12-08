@@ -201,12 +201,7 @@ pub(super) fn builder_ptr() -> *mut StatusBuilder {
 pub(super) static STL_ALL: [u8; 45] = *b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@\0";
 
 /// `0 | 1 (UNIX) | 2 (BACKSLASH_IN_FILENAME) | 4 (MSWIN)`.
-#[cfg(unix)]
-pub(super) const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-pub(super) const PATH_FLAGS: u32 = 2 | 4;
-#[cfg(not(any(unix, windows)))]
-pub(super) const PATH_FLAGS: u32 = 0;
+pub(super) const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).

@@ -9,11 +9,11 @@ pub(crate) const VIRTUAL_MASK: u32 = 48;
 /// `NO_SCREEN`
 pub(crate) const NO_SCREEN: i32 = 2;
 /// `kOptTitle`
-pub(crate) const TITLE_INDEX: i32 = 324;
+pub(crate) const TITLE_INDEX: i32 = ids::K_OPT_TITLE;
 /// `kOptIcon`
-pub(crate) const ICON_INDEX: i32 = 137;
+pub(crate) const ICON_INDEX: i32 = ids::K_OPT_ICON;
 /// `kOptCmdheight`
-pub const COMMAND_HEIGHT_INDEX: i32 = 44;
+pub const COMMAND_HEIGHT_INDEX: i32 = ids::K_OPT_CMDHEIGHT;
 option_safe!(reovim_get_option,(index:i32)->*mut c_void,{
     assert!((0..super::OPTION_COUNT as i32).contains(&index));
     super::option_retired::options_table_ptr().add(index as usize * STRIDE).cast()

@@ -259,7 +259,7 @@ pub use up::reovim_upcall_opt_vimrc_found as vimrc_found;
 
 pub mod lifecycle {
     use super::*;
-    pub const COMMAND_HEIGHT_INDEX: i32 = 43;
+    pub const COMMAND_HEIGHT_INDEX: i32 = ids::K_OPT_CMDHEIGHT;
     pub use up::reovim_upcall_opt_lc_reovim_check_blending as reovim_check_blending;
     pub use up::reovim_upcall_opt_lc_reovim_get_bkc_flags as reovim_get_bkc_flags;
     pub use up::reovim_upcall_opt_lc_reovim_get_sidescrolloff_value as reovim_get_sidescrolloff_value;
@@ -384,3 +384,34 @@ pub mod retired {
         text
     }
 }
+
+// Compile-time guard: every hardcoded option index constant in `reovim_base::options_consts`
+// and `options_facade` MUST match the authoritative generated `ids::K_OPT_*` table.
+const _: () = {
+    assert!(VIEW_INDEX == ids::K_OPT_VIEWOPTIONS);
+    assert!(SESSION_INDEX == ids::K_OPT_SESSIONOPTIONS);
+    assert!(FILEFORMATS_INDEX == ids::K_OPT_FILEFORMATS);
+    assert!(FILEFORMAT_INDEX == ids::K_OPT_FILEFORMAT);
+    assert!(AMBIWIDTH_INDEX == ids::K_OPT_AMBIWIDTH);
+    assert!(MODELINE_INDEX == ids::K_OPT_MODELINE);
+    assert!(AUTOCOMPLETE_INDEX == ids::K_OPT_AUTOCOMPLETE);
+    assert!(AUTOREAD_INDEX == ids::K_OPT_AUTOREAD);
+    assert!(FSYNC_INDEX == ids::K_OPT_FSYNC);
+    assert!(SCROLLOFF_INDEX == ids::K_OPT_SCROLLOFF);
+    assert!(SIDESCROLLOFF_INDEX == ids::K_OPT_SIDESCROLLOFF);
+    assert!(UNDOLEVELS_INDEX == ids::K_OPT_UNDOLEVELS);
+    assert!(COMMENTS_INDEX == ids::K_OPT_COMMENTS);
+    assert!(STATUSLINE_INDEX == ids::K_OPT_STATUSLINE);
+    assert!(OPTION_COUNT == ids::K_OPT_COUNT);
+    assert!(WRAP_INDEX == ids::K_OPT_WRAP);
+    assert!(LINES_INDEX == ids::K_OPT_LINES);
+    assert!(COLUMNS_INDEX == ids::K_OPT_COLUMNS);
+    assert!(PUMBLEND_INDEX == ids::K_OPT_PUMBLEND);
+    assert!(SCROLLJUMP_INDEX == ids::K_OPT_SCROLLJUMP);
+    assert!(SCROLL_INDEX == ids::K_OPT_SCROLL);
+    assert!(WINDOW_INDEX == ids::K_OPT_WINDOW);
+    assert!(KEYMAP_INDEX == ids::K_OPT_KEYMAP);
+    assert!(CMDPREVIEW_OPTION_INDEX == ids::K_OPT_INCCOMMAND);
+    assert!(FOLDMETHOD_INDEX == ids::K_OPT_FOLDMETHOD);
+    assert!(lifecycle::COMMAND_HEIGHT_INDEX == ids::K_OPT_CMDHEIGHT);
+};

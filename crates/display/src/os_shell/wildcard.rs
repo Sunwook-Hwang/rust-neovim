@@ -66,7 +66,7 @@ unsafe extern "C" fn reovim_have_wildcard(count: i32, list: *mut *mut u8) -> boo
     unsafe {
         patterns(count, list)
             .iter()
-            .any(|&p| reovim_path_wild(p, u32::from(cfg!(unix)), 0))
+            .any(|&p| reovim_path_wild(p, crate::paths::HOST_PATH_FLAGS, 0))
     }
 }
 fn has_dollar_in_patterns(pats: &[&[u8]]) -> bool {

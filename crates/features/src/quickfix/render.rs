@@ -6,7 +6,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_NAME: usize = 176;
-const PATH_FLAGS: u32 = 1;
+const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 use crate::options::field;
 /// # Safety
 /// Editor-thread scratch `GArray` is initialized once and reused exclusively on the main thread.

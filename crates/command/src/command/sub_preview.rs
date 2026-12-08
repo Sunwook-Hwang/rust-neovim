@@ -37,7 +37,7 @@ pub(super) struct OptVal {
 }
 
 const OPT_VAL_STRING: i32 = 2;
-const OPT_SHORTMESS: i32 = 267;
+const OPT_SHORTMESS: i32 = crate::options::ids::K_OPT_SHORTMESS;
 const SID_NONE: i32 = -6;
 
 use super::ex_cmds_retired::{buf_ensure_loaded, set_option_direct};

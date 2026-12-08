@@ -268,12 +268,7 @@ pub struct TerminalOptions {
     pub force_crlf: bool,
 }
 
-#[cfg(unix)]
-pub const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-pub const PATH_FLAGS: u32 = 2 | 4;
-#[cfg(not(any(unix, windows)))]
-pub const PATH_FLAGS: u32 = 0;
+pub const PATH_FLAGS: u32 = reovim_base::paths::HOST_PATH_FLAGS;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

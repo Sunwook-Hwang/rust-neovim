@@ -13,7 +13,7 @@ use core::{
 };
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
-const CPO_OPTION: i32 = 61;
+const CPO_OPTION: i32 = crate::options::ids::K_OPT_CPOPTIONS;
 use crate::options::field;
 unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {

@@ -129,7 +129,7 @@ pub(super) const WINDOW_CONFIG: usize = 10424;
 // VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
 pub(super) const VV_CMDBANG: i32 = 33;
 pub(super) const VV_TERMRESPONSE: i32 = 11;
-const OPT_EVENTIGNORE: i32 = 88;
+const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
 const OPT_VAL_STRING: i32 = 2;
 const SID_NONE: i32 = -6;
 

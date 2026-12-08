@@ -619,7 +619,7 @@ static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
 
 // Immutable tables (values of the C initializers; `kOptCount` = 374,
 // `CMD_SIZE` = 557).
-const OPTION_COUNT: usize = 374;
+const OPTION_COUNT: usize = super::ids::K_OPT_COUNT;
 const COMMAND_COUNT: usize = crate::EX_COMMAND_COUNT as usize;
 const NO_LOCAL_OPTION_FIELD: LocalOptionField = local(0, 0, 0);
 const NO_NUMBER_RULE: NumberRule = number(0, 0, 0);
@@ -655,7 +655,23 @@ const fn key(key: i32, action: i32) -> CommandKeyRule {
 /// kOptRedrawdebug, kOptTagcase, kOptTermpastefilter, kOptVirtualedit, kOptSwitchbuf,
 /// kOptTabclose, kOptWildoptions, kOptClipboard
 pub(crate) static STRING_OPTION_INDICES: [i32; STRING_OPTION_COUNT] = [
-    31, 16, 20, 54, 253, 342, 112, 76, 157, 231, 306, 315, 343, 298, 301, 353, 43,
+    super::ids::K_OPT_CASEMAP,
+    super::ids::K_OPT_BACKUPCOPY,
+    super::ids::K_OPT_BELLOFF,
+    super::ids::K_OPT_COMPLETEOPT,
+    super::ids::K_OPT_SESSIONOPTIONS,
+    super::ids::K_OPT_VIEWOPTIONS,
+    super::ids::K_OPT_FOLDOPEN,
+    super::ids::K_OPT_DISPLAY,
+    super::ids::K_OPT_JUMPOPTIONS,
+    super::ids::K_OPT_REDRAWDEBUG,
+    super::ids::K_OPT_TAGCASE,
+    super::ids::K_OPT_TERMPASTEFILTER,
+    super::ids::K_OPT_VIRTUALEDIT,
+    super::ids::K_OPT_SWITCHBUF,
+    super::ids::K_OPT_TABCLOSE,
+    super::ids::K_OPT_WILDOPTIONS,
+    super::ids::K_OPT_CLIPBOARD,
 ];
 /// `reovim_buffer_strings_before_cino`: offsetof(buf_T,b_p_bh), offsetof(buf_T,b_p_bt),
 /// offsetof(buf_T,b_p_fenc), offsetof(buf_T,b_p_ff), offsetof(buf_T,b_p_def),
@@ -759,14 +775,20 @@ static SEARCH_ADDRESS_OFFSETS: [usize; 3] = [84, 88, 80];
 /// `reovim_cmdline_trigger_key`: K_SPECIAL, KS_EXTRA, KE_WILD, 0
 static CMDLINE_TRIGGER_KEY: [u8; 4] = [128, 253, 108, 0];
 /// `reovim_option_guard_indices`: kOptSyntax, kOptFiletype
-pub(crate) static OPTION_GUARD_INDICES: [i32; 2] = [300, 97];
+pub(crate) static OPTION_GUARD_INDICES: [i32; 2] =
+    [super::ids::K_OPT_SYNTAX, super::ids::K_OPT_FILETYPE];
 /// `reovim_buffer_help_contexts`: offsetof(buf_T,b_p_script_ctx[kBufOptIskeyword]),
 /// offsetof(buf_T,b_p_script_ctx[kBufOptTabstop]),
 /// offsetof(buf_T,b_p_script_ctx[kBufOptVartabstop]),
 /// offsetof(buf_T,b_p_script_ctx[kBufOptModifiable])
 pub(crate) static BUFFER_HELP_CONTEXTS: [usize; 4] = [9096, 9816, 10056, 9336];
 /// `reovim_buffer_help_indices`: kOptIskeyword, kOptTabstop, kOptVartabstop, kOptModifiable
-pub(crate) static BUFFER_HELP_INDICES: [i32; 4] = [154, 304, 338, 194];
+pub(crate) static BUFFER_HELP_INDICES: [i32; 4] = [
+    super::ids::K_OPT_ISKEYWORD,
+    super::ids::K_OPT_TABSTOP,
+    super::ids::K_OPT_VARTABSTOP,
+    super::ids::K_OPT_MODIFIABLE,
+];
 /// `reovim_command_mouse_release_keys`: K_LEFTRELEASE, K_RIGHTRELEASE
 static COMMAND_MOUSE_RELEASE_KEYS: [i32; 2] = [-12029, -13565];
 /// `reovim_cmdline_history_layout`: sizeof(histentry_T), offsetof(histentry_T,hisstr),
@@ -1314,14 +1336,14 @@ pub(crate) static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT
     copy(416, 1224, 0),
 ];
 pub(crate) static OPTION_FOLD_FIELDS: [OptionFoldField; 8] = [
-    fold(109, 888),
-    fold(104, 920),
-    fold(108, 936),
-    fold(105, 864),
-    fold(106, 872),
-    fold(110, 904),
-    fold(111, 912),
-    fold(103, 856),
+    fold(super::ids::K_OPT_FOLDMETHOD, 888),
+    fold(super::ids::K_OPT_FOLDEXPR, 920),
+    fold(super::ids::K_OPT_FOLDMARKER, 936),
+    fold(super::ids::K_OPT_FOLDIGNORE, 864),
+    fold(super::ids::K_OPT_FOLDLEVEL, 872),
+    fold(super::ids::K_OPT_FOLDMINLINES, 904),
+    fold(super::ids::K_OPT_FOLDNESTMAX, 912),
+    fold(super::ids::K_OPT_FOLDENABLE, 856),
 ];
 static CMDLINE_KEY_RULES: [CommandKeyRule; CMDLINE_KEY_RULE_COUNT] = [
     key(-25195, 1),

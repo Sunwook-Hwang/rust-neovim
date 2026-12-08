@@ -8,12 +8,7 @@ use core::{ffi::c_void, ptr};
 const AENTRY_SIZE: usize = 16;
 /// `MAXPATHL`
 pub(super) const MAXPATHL: usize = 4096;
-#[cfg(unix)]
-const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-const PATH_FLAGS: u32 = 2 | 4;
-#[cfg(not(any(unix, windows)))]
-const PATH_FLAGS: u32 = 0;
+const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
 unsafe fn buffer_name(buffer: *const c_void, index: usize) -> *mut u8 {
     unsafe {

@@ -13,7 +13,7 @@ const IDS: [i32; 18] = [
     65, 68, 51, 233, 236, 218, 55, 69, 49, 221, 237, 217, 64, 70, 50, 232, 238, 216,
 ];
 pub(super) const EVENTS: [i32; 2] = [90, 89];
-const ERRORFILE_OPTION: i32 = 86;
+const ERRORFILE_OPTION: i32 = crate::options::ids::K_OPT_ERRORFILE;
 
 fn intake_error_message(code: i32) -> Option<&'static core::ffi::CStr> {
     match code {
