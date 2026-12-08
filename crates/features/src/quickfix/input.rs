@@ -2,9 +2,16 @@
 use super::retired;
 use crate::{
     storage::memline,
-    value::{ListItem, Value, mbyte::Conversion},
+    tag::stream::Conversion,
+    value::{ListItem, Value},
 };
 use core::{ffi::c_void, ptr};
+
+const _: () = assert!(
+    core::mem::size_of::<Conversion>() == core::mem::size_of::<crate::value::mbyte::Conversion>()
+        && core::mem::align_of::<Conversion>()
+            == core::mem::align_of::<crate::value::mbyte::Conversion>()
+);
 
 const MAX_LINE: usize = 4096;
 const EINTR: i32 = 4;
@@ -84,14 +91,12 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new() -> Self {
-        // SAFETY: `Conversion` is a `#[repr(C)]` POD struct whose all-zero state represents no conversion.
-        let conversion = unsafe { core::mem::zeroed() };
         Self {
             line: ptr::null_mut(),
             length: 0,
             growing: Vec::new(),
             source: InputSource::None,
-            conversion,
+            conversion: Conversion::default(),
         }
     }
 
@@ -278,7 +283,7 @@ impl State {
                 && crate::text::reovim_text_nonascii(self.line, usize::MAX, true)
             {
                 let p = crate::value::mbyte::reovim_string_convert_ext(
-                    &raw const self.conversion,
+                    (&raw const self.conversion).cast(),
                     self.line,
                     &raw mut self.length,
                     ptr::null_mut(),
@@ -336,7 +341,7 @@ impl State {
             self.conversion.kind = 0;
             if !enc.is_null() && *enc != 0 {
                 crate::value::mbyte::reovim_convert_setup_ext(
-                    &raw mut self.conversion,
+                    (&raw mut self.conversion).cast(),
                     enc,
                     true,
                     *crate::startup::globals_retired::p_enc
@@ -404,7 +409,7 @@ impl State {
             self.growing.clear();
             if self.conversion.kind != 0 {
                 crate::value::mbyte::reovim_convert_setup_ext(
-                    &raw mut self.conversion,
+                    (&raw mut self.conversion).cast(),
                     ptr::null_mut(),
                     true,
                     ptr::null_mut(),

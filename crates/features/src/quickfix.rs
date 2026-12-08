@@ -304,11 +304,11 @@ pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;
 #[inline(always)]
 pub(crate) fn actual() -> *mut Stack {
-    retired::ql_info_actual.get()
+    retired::ql_info_actual_ptr()
 }
 #[inline(always)]
 pub(crate) fn global() -> *mut *mut Stack {
-    retired::ql_info.get()
+    retired::ql_info_ptr()
 }
 #[inline(always)]
 pub(crate) fn next_list_id() -> u32 {
@@ -329,10 +329,6 @@ fn decrement_busy_count() -> i32 {
     retired::quickfix_busy
         .fetch_sub(1, Ordering::Relaxed)
         .wrapping_sub(1)
-}
-#[inline(always)]
-fn delete_queue() -> *mut Vec<*mut Stack> {
-    retired::qf_delq.get()
 }
 #[inline(always)]
 pub(crate) const fn abort_on_internal() -> bool {
@@ -540,7 +536,7 @@ pub unsafe extern "C" fn reovim_qf_free_location(slot: *mut *mut Stack) {
         }
         *slot = ptr::null_mut();
         if busy_count() > 0 {
-            (*delete_queue()).push(stack);
+            retired::push_delete_queue(stack);
             return;
         }
         (*stack).refs -= 1;
@@ -556,13 +552,7 @@ pub unsafe extern "C" fn reovim_qf_free_location(slot: *mut *mut Stack) {
 pub unsafe extern "C" fn reovim_qf_decrement_busy() {
     let remaining = decrement_busy_count();
     if remaining == 0 {
-        loop {
-            // SAFETY: `delete_queue()` is a main-thread `SyncCell<Vec<*mut Stack>>`; popping
-            // one pointer per iteration avoids holding a `&mut Vec` across `reovim_qf_free_location`.
-            let next = unsafe { (*delete_queue()).pop() };
-            let Some(mut stack) = next else {
-                break;
-            };
+        while let Some(mut stack) = retired::pop_delete_queue() {
             // SAFETY: `stack` was queued by `reovim_qf_free_location` while `quickfix_busy > 0`.
             unsafe { reovim_qf_free_location(&mut stack) };
         }

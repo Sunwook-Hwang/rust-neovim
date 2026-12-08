@@ -11,46 +11,60 @@ const SCRATCH_INITIAL_CAP: usize = 256;
 const SCRATCH_MAX_RETAIN_CAP: usize = 1000;
 use crate::options::field;
 
-/// Runs `f` with exclusive access to the main-thread quickfix scratch buffer.
-#[inline]
-fn with_scratch<R>(f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
-    // SAFETY: `qf_render_buf` is owned exclusively by the editor main thread and `f` does not re-enter.
-    let buf = unsafe { &mut *retired::qf_render_buf.get() };
-    f(buf)
-}
+/// RAII handle owning the reusable thread-local quickfix render scratch buffer.
+/// Automatically returns the buffer to thread-local storage on drop (releasing it if oversized).
+pub(super) struct ScratchBuf(Vec<u8>);
 
-/// Returns the cleared main-thread quickfix scratch buffer, reserving initial capacity on first use.
-///
-/// # Safety
-/// Must be called exclusively on the editor main thread without overlapping borrows of `qf_render_buf`.
-pub(super) unsafe fn scratch_buf() -> &'static mut Vec<u8> {
-    // SAFETY: `qf_render_buf` is owned exclusively by the editor main thread.
-    unsafe {
-        let buf = &mut *retired::qf_render_buf.get();
+impl ScratchBuf {
+    pub(super) fn take() -> Self {
+        let mut buf = retired::take_render_buf();
         if buf.capacity() == 0 {
             buf.reserve(SCRATCH_INITIAL_CAP);
         }
         buf.clear();
-        buf
+        Self(buf)
+    }
+}
+
+impl core::ops::Deref for ScratchBuf {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ScratchBuf {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ScratchBuf {
+    fn drop(&mut self) {
+        let mut buf = core::mem::take(&mut self.0);
+        if buf.capacity() > SCRATCH_MAX_RETAIN_CAP {
+            buf = Vec::new();
+        } else {
+            buf.clear();
+        }
+        retired::return_render_buf(buf);
     }
 }
 
 /// Clears the main-thread quickfix scratch buffer, releasing memory if it grew past 1000 bytes.
 pub(super) fn scratch_clear() {
-    with_scratch(|buf| {
-        if buf.capacity() > SCRATCH_MAX_RETAIN_CAP {
-            *buf = Vec::new();
-        } else {
-            buf.clear();
-        }
-    });
+    let mut buf = retired::take_render_buf();
+    if buf.capacity() > SCRATCH_MAX_RETAIN_CAP {
+        buf = Vec::new();
+    } else {
+        buf.clear();
+    }
+    retired::return_render_buf(buf);
 }
 
 /// Releases the main-thread quickfix scratch buffer completely (used on editor teardown).
 pub(super) fn scratch_release() {
-    with_scratch(|buf| {
-        *buf = Vec::new();
-    });
+    retired::return_render_buf(Vec::new());
 }
 
 /// Appends `input` into `out`, replacing each `\n` (plus any immediately following
@@ -191,7 +205,7 @@ pub unsafe extern "C" fn reovim_qf_render_line(
 ) -> i32 {
     // SAFETY: Caller passes valid main-thread buffer, quickfix entry, and optional C-string pointers.
     unsafe {
-        let buf = scratch_buf();
+        let mut buf = ScratchBuf::take();
         if !custom.is_null() && *custom != 0 {
             buf.extend_from_slice(CStr::from_ptr(custom.cast()).to_bytes());
         } else {
@@ -232,7 +246,7 @@ pub unsafe extern "C" fn reovim_qf_render_line(
             }
             buf.push(b'|');
             if entry.line > 0 {
-                append_qf_range(buf, entry);
+                append_qf_range(&mut buf, entry);
                 let mut type_buf = [0u8; 32];
                 let type_len =
                     format_qf_type_label(i32::from(entry.kind), entry.number, &mut type_buf);
@@ -240,18 +254,16 @@ pub unsafe extern "C" fn reovim_qf_render_line(
                     buf.extend_from_slice(&type_buf[..type_len]);
                 }
             } else if !entry.pattern.is_null() {
-                append_collapsed_cstr(buf, entry.pattern);
+                append_collapsed_cstr(&mut buf, entry.pattern);
             }
             buf.push(b'|');
             buf.push(b' ');
-            append_collapsed_cstr(
-                buf,
-                if buf.len() > 3 {
-                    crate::text::reovim_text_skipwhite(entry.text)
-                } else {
-                    entry.text
-                },
-            );
+            let text_ptr = if buf.len() > 3 {
+                crate::text::reovim_text_skipwhite(entry.text)
+            } else {
+                entry.text
+            };
+            append_collapsed_cstr(&mut buf, text_ptr);
         }
         buf.push(0);
         i32::from(
@@ -276,15 +288,14 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
 ) -> *mut value::List {
     // SAFETY: `l` is a valid quickfix `List*` and callback evaluation runs on the editor main thread.
     unsafe {
-        if *retired::reovim_qf_render_recursive.get() {
+        let Some(_render_guard) = retired::QfRenderRecursiveGuard::try_enter() else {
             return ptr::null_mut();
-        }
-        *retired::reovim_qf_render_recursive.get() = true;
+        };
         let mut result = ptr::null_mut();
         let cb: *mut Callback = if (*l).callback.kind != 0 {
             &raw mut (*l).callback
         } else {
-            retired::qftf_cb.get().cast()
+            retired::qftf_cb_ptr()
         };
         if (*cb).kind != 0 {
             let d = value::reovim_tv_dict_alloc_lock(2);
@@ -303,26 +314,25 @@ pub unsafe extern "C" fn reovim_qf_render_callback(
                 lock: 0,
                 data: Payload { dict: d },
             };
-            let mut ret = core::mem::MaybeUninit::<Value>::uninit();
+            let mut ret = retired::empty_value();
             *retired::textlock_ptr() += 1;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                 cb,
                 1,
                 &mut argument,
-                ret.as_mut_ptr(),
+                &raw mut ret,
             ) {
-                if (*ret.as_ptr()).kind == 4 {
-                    result = (*ret.as_ptr()).data.list;
+                if ret.kind == 4 {
+                    result = ret.data.list;
                     if !result.is_null() {
                         (*result).refs += 1;
                     }
                 }
-                value::clear_value(ret.as_mut_ptr());
+                value::clear_value(&raw mut ret);
             }
             *retired::textlock_ptr() -= 1;
             value::reovim_tv_dict_unref(d);
         }
-        *retired::reovim_qf_render_recursive.get() = false;
         result
     }
 }

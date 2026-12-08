@@ -198,7 +198,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
             emit_error(QfCommandError::ListRequired);
             return;
         }
-        if *retired::reovim_qf_command_recursive.get() != 0 {
+        if retired::command_recursive_depth() != 0 {
             emit_error(QfCommandError::Recursive);
             return;
         }
@@ -248,7 +248,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
                 c":setloclist()".as_ptr().cast()
             };
         }
-        *retired::reovim_qf_command_recursive.get() += 1;
+        let _recursive_guard = retired::QfCommandRecursiveGuard::enter();
         if lifecycle::reovim_qf_set_errors(
             w,
             (*args).data.list,
@@ -259,7 +259,6 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
         {
             (*ret).data.number = 0;
         }
-        *retired::reovim_qf_command_recursive.get() -= 1;
     }
 }
 
@@ -323,7 +322,7 @@ pub unsafe extern "C" fn reovim_qf_command_option(_args: *mut c_void) -> *const 
     unsafe {
         if crate::options::reovim_option_set_callback_func(
             *retired::p_qftf_ptr(),
-            retired::qftf_cb.get().cast(),
+            retired::qftf_cb_ptr().cast(),
         ) == 0
         {
             c"E474: Invalid argument".as_ptr().cast()
@@ -391,7 +390,7 @@ pub unsafe extern "C" fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated command string; `reovim_qf_command_title_buffer`
     // is an editor-thread static buffer of `IOSIZE` bytes.
     unsafe {
-        let buf = retired::reovim_qf_command_title_buffer.get().cast::<u8>();
+        let buf = retired::command_title_buffer_ptr();
         let out = core::slice::from_raw_parts_mut(buf, retired::IOSIZE);
         let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
         format_qf_title(cmd_bytes, out);

@@ -7,7 +7,7 @@ use crate::options::field;
 unsafe fn separator() {
     // SAFETY: `qfSep_hl_id` is a main-thread highlight ID static and `":"` is NUL-terminated.
     unsafe {
-        message::reovim_msg_puts_hl(c":".as_ptr().cast(), *retired::qfSep_hl_id.get(), false);
+        message::reovim_msg_puts_hl(c":".as_ptr().cast(), retired::hl_sep_id(), false);
     }
 }
 
@@ -183,16 +183,16 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             if selected {
                 FALLBACK[2]
             } else {
-                *retired::qfFile_hl_id.get()
+                retired::hl_file_id()
             },
             false,
         );
         if (*e).line != 0 {
             separator();
         }
-        let mut buf = render::scratch_buf();
+        let mut buf = render::ScratchBuf::take();
         if (*e).line != 0 {
-            render::append_qf_range(buf, &*e);
+            render::append_qf_range(&mut buf, &*e);
         }
         let mut type_buf = [0u8; 32];
         let type_len =
@@ -202,24 +202,24 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         }
         buf.push(0);
         if buf[0] != 0 {
-            message::reovim_msg_puts_hl(buf.as_ptr(), *retired::qfLine_hl_id.get(), false);
+            message::reovim_msg_puts_hl(buf.as_ptr(), retired::hl_line_id(), false);
         }
         separator();
         if !(*e).pattern.is_null() {
-            buf = render::scratch_buf();
-            render::append_collapsed_cstr(buf, (*e).pattern);
+            buf.clear();
+            render::append_collapsed_cstr(&mut buf, (*e).pattern);
             buf.push(0);
             message::reovim_msg_puts(buf.as_ptr());
             separator();
         }
         message::reovim_msg_puts(c" ".as_ptr().cast());
-        buf = render::scratch_buf();
+        buf.clear();
         let value = if !fname.is_null() || (*e).line != 0 {
             text::reovim_text_skipwhite((*e).text)
         } else {
             (*e).text
         };
-        render::append_collapsed_cstr(buf, value);
+        render::append_collapsed_cstr(&mut buf, value);
         buf.push(0);
         message::reovim_msg_prt_line(buf.as_ptr(), false);
     }
@@ -256,11 +256,8 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
         let l = (*s).current_list_ptr();
         let (first, last) = resolve_list_range(plus, first, last, (*l).index, (*l).count);
         crate::value::window::eval_retired::reovim_window_shorten_names();
-        let highlights = [
-            retired::qfFile_hl_id.get(),
-            retired::qfSep_hl_id.get(),
-            retired::qfLine_hl_id.get(),
-        ];
+        let (file_hl, sep_hl, line_hl) = retired::hl_id_ptrs();
+        let highlights = [file_hl, sep_hl, line_hl];
         for (i, name) in [c"qfFileName", c"qfSeparator", c"qfLineNr"]
             .into_iter()
             .enumerate()
@@ -299,7 +296,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
 ) {
     // SAFETY: `s`, `e`, and `old` are valid main-thread quickfix/buffer pointers.
     unsafe {
-        let buf = render::scratch_buf();
+        let mut buf = render::ScratchBuf::take();
         if *crate::message::host::scrolled() == 0 {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
                 *crate::value::window::host::current_win(),
@@ -322,7 +319,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
             &type_buf[..type_len],
         );
         buf.extend_from_slice(&io_buf[..length]);
-        render::append_collapsed_cstr(buf, text::reovim_text_skipwhite((*e).text));
+        render::append_collapsed_cstr(&mut buf, text::reovim_text_skipwhite((*e).text));
         buf.push(0);
         let scroll = reovim_base::editor_globals::msg_scroll();
         if *crate::value::window::host::current_buf() == old

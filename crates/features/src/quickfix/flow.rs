@@ -199,15 +199,14 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
             name
         };
         let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-        let cache_ref = retired::qf_last_bufref.get();
-        let last_name = &mut *retired::qf_last_bufname.get();
-        let b = if last_name.as_deref() == Some(text_bytes)
-            && window::reovim_bufref_valid(cache_ref.cast())
-        {
+        let cache_ref = retired::last_bufref_ptr();
+        let cache_hit = retired::with_last_bufname_mut(|last| last.as_deref() == Some(text_bytes))
+            && window::reovim_bufref_valid(cache_ref.cast());
+        let b = if cache_hit {
             (*cache_ref).buffer
         } else {
             let b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
-            *last_name = Some(text_bytes.to_vec());
+            retired::with_last_bufname_mut(|last| *last = Some(text_bytes.to_vec()));
             buffer::reovim_buffer_reference(cache_ref.cast(), b);
             b
         };
@@ -310,7 +309,7 @@ unsafe fn line(
         let mut tail = ptr::null_mut();
         let mut code = 0;
         loop {
-            let start_idx = (*retired::fmt_start_idx.get()).take().unwrap_or(0);
+            let start_idx = retired::take_fmt_start_idx().unwrap_or(0);
             f.valid = true;
             let mut matched_idx = None;
             for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
@@ -358,7 +357,7 @@ unsafe fn line(
                 }
             } else if let Some(idx) = matched_idx {
                 if formats[idx].continue_here != 0 {
-                    *retired::fmt_start_idx.get() = Some(idx);
+                    retired::set_fmt_start_idx(Some(idx));
                 }
                 match prefix {
                     FormatPrefix::MultilineStart => {

@@ -5,7 +5,7 @@ use crate::{
     storage::memline::Lines,
     value::{ListItem, abi_types::AutoCommandSave, mbyte::Position},
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
@@ -295,9 +295,9 @@ pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry)
                 .field(reovim_state::typed_refs::win::HANDLE);
         }
         super::reovim_qf_increment_busy();
-        let mut save = MaybeUninit::<AutoCommandSave>::uninit();
+        let mut save = retired::empty_autocmd_save();
         if old.is_null() {
-            crate::autocmd::context::aucmd_prepbuf(save.as_mut_ptr(), b);
+            crate::autocmd::context::aucmd_prepbuf(&raw mut save, b);
         }
         reovim_qf_buffer_titles(s);
         reovim_qf_buffer_fill((*s).current_list_ptr(), b, old, winid);
@@ -345,7 +345,7 @@ pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry)
             .field(reovim_state::typed_refs::buf::CHANGED) = 0;
         if old.is_null() {
             reovim_qf_buffer_position(s, 0);
-            crate::autocmd::context::aucmd_restbuf(save.as_mut_ptr());
+            crate::autocmd::context::aucmd_restbuf(&raw mut save);
         }
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null()

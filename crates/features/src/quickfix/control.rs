@@ -36,7 +36,7 @@ pub unsafe extern "C" fn reovim_qf_initialize(
         let mut fields = Fields::new();
         let mut old = ptr::null_mut();
         let mut result = -1;
-        *retired::qf_last_bufname.get() = None;
+        retired::clear_last_bufname();
         if state.setup(encoding, file, value, buffer, first, last) {
             let list;
             let adding;
@@ -60,19 +60,19 @@ pub unsafe extern "C" fn reovim_qf_initialize(
                 format
             };
             let format_bytes = CStr::from_ptr(format.cast()).to_bytes();
-            let cache = &mut *retired::qf_format_cache.get();
-            let cache_hit = cache
+            let mut cached = retired::take_format_cache();
+            let cache_hit = cached
                 .as_ref()
                 .is_some_and(|(cached_fmt, _)| cached_fmt.as_slice() == format_bytes);
             if !cache_hit {
-                *cache = None;
-                *retired::fmt_start_idx.get() = None;
+                cached = None;
+                retired::set_fmt_start_idx(None);
                 if let Some(parsed) = parser::parse_efm_list(format) {
-                    *cache = Some((format_bytes.to_vec(), parsed));
+                    cached = Some((format_bytes.to_vec(), parsed));
                 }
             }
-            let mut failed = cache.is_none();
-            if let Some((_, formats)) = cache.as_mut() {
+            let mut failed = cached.is_none();
+            if let Some((_, formats)) = cached.as_mut() {
                 ptr::write_volatile(retired::got_int_ptr(), false);
                 while !ptr::read_volatile(retired::got_int_ptr()) {
                     match flow::reovim_qf_process_line(list, formats, &mut state, &mut fields) {
@@ -104,6 +104,7 @@ pub unsafe extern "C" fn reovim_qf_initialize(
                     }
                 }
             }
+            retired::set_format_cache(cached);
             if failed && !adding {
                 super::reovim_qf_free_list(list);
                 (*stack).count = (*stack).count.wrapping_sub(1);

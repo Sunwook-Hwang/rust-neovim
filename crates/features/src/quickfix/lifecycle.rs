@@ -181,7 +181,7 @@ pub unsafe extern "C" fn reovim_qf_mark(id: i32) -> bool {
         assert!(!s.is_null());
         if mark_stack_roots(s, id)
             || crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
-                retired::qftf_cb.get().cast::<Callback>(),
+                retired::qftf_cb_ptr(),
                 id,
                 ptr::null_mut(),
                 ptr::null_mut(),

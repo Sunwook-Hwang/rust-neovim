@@ -138,15 +138,13 @@ struct Arguments {
 
 impl Arguments {
     fn new() -> Self {
-        // SAFETY: `MultiMatch` is a `#[repr(C)]` POD struct whose zero state is empty/uncompiled.
-        let matched = unsafe { mem::zeroed() };
         Self {
             maximum: 0,
             pattern: ptr::null_mut(),
             flags: 0,
             names: ptr::null_mut(),
             count: 0,
-            matched,
+            matched: retired::empty_multi_match(),
             title: Vec::new(),
         }
     }
@@ -437,7 +435,7 @@ unsafe fn jump_match(
         if *crate::value::window::host::current_buf() == first
             && let Some(dir_buf) = dir
         {
-            let mut e: Exarg = mem::zeroed();
+            let mut e = retired::empty_exarg();
             e.arg = dir_buf.as_mut_ptr();
             e.cmdidx = dummy::IDS[1];
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
@@ -578,8 +576,8 @@ unsafe fn files(
                             *target =
                                 Some(to_nul_vec(CStr::from_ptr(now.as_ptr().cast()).to_bytes()));
                         }
-                        let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
-                        context::reovim_autocmd_prepare(saved.as_mut_ptr(), b);
+                        let mut saved = retired::empty_autocmd_save();
+                        context::reovim_autocmd_prepare(&raw mut saved, b);
                         dispatch::reovim_autocmd_apply(
                             EVENT_FILETYPE,
                             *field(b, crate::value::window::BUFFER_FILETYPE),
@@ -588,7 +586,7 @@ unsafe fn files(
                             b,
                         );
                         window::reovim_do_modelines(ML_ALL);
-                        context::reovim_autocmd_restore(saved.as_mut_ptr());
+                        context::reovim_autocmd_restore(&raw mut saved);
                     }
                 }
             }

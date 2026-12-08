@@ -2,10 +2,7 @@
 use super::{Entry, List, Stack, control, flow, retired};
 use crate::safe_facade::{DictMut, DictRef, TypvalKind, TypvalRef};
 use crate::value::{self, Callback, Dict, DictItem, List as Values, Value};
-use core::{
-    mem::{MaybeUninit, size_of},
-    ptr,
-};
+use core::{mem::size_of, ptr};
 
 /// Pure Safe Rust comparison checking whether `e` is closer than `other` to `(file, line, col)`.
 pub(crate) fn entry_is_closer(e: &Entry, other: &Entry, file: i32, line: i32, col: i32) -> bool {
@@ -127,12 +124,12 @@ unsafe fn set_callback(l: *mut List, di: *mut DictItem) -> i32 {
             return 0;
         }
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*l).callback);
-        let mut cb = MaybeUninit::<Callback>::uninit();
+        let mut cb = retired::empty_callback();
         if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(
-            cb.as_mut_ptr(),
+            &raw mut cb,
             &raw const (*di).value,
         ) {
-            (*l).callback = cb.assume_init();
+            (*l).callback = cb;
         }
         1
     }
@@ -142,7 +139,7 @@ unsafe fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mu
     // SAFETY: `l` and `d_ptr` are valid main-thread quickfix/dict pointers.
     unsafe {
         if first {
-            *retired::reovim_qf_buffer_error_seen.get() = false;
+            retired::set_buffer_error_seen(false);
         }
         let mut dict = DictMut::from_mut_ptr(d_ptr).expect("non-null entry dict");
         let d = dict.as_ref();
@@ -162,13 +159,13 @@ unsafe fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mu
         if message.is_null() {
             message = crate::allocation::xcalloc(1, 1).cast();
         }
-        let mut user: Value = core::mem::zeroed();
+        let mut user = retired::empty_value();
         dict.get_tv_into(c"user_data", &mut user);
         let d = dict.as_ref();
         let mut valid = !((filename.is_null() && buffer == 0) || (line == 0 && pattern.is_null()));
         if buffer != 0 && value::window::reovim_buflist_findnr(buffer).is_null() {
-            if !*retired::reovim_qf_buffer_error_seen.get() {
-                *retired::reovim_qf_buffer_error_seen.get() = true;
+            if !retired::buffer_error_seen() {
+                retired::set_buffer_error_seen(true);
                 crate::message::semsg_bytes(format!("E92: Buffer {buffer} not found").as_bytes());
             }
             valid = false;

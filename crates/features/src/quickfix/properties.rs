@@ -442,11 +442,10 @@ unsafe fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
     }
     // SAFETY: `l.callback` is active; `v` is initialized by `cb_put` before `add_tv` and `clear_value`.
     unsafe {
-        let mut v = core::mem::MaybeUninit::<Value>::uninit();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(&raw mut l.callback, v.as_mut_ptr());
-        let val = v.assume_init_ref();
-        let ok = out.add_tv("quickfixtextfunc", val);
-        value::clear_value(v.as_mut_ptr());
+        let mut v = retired::empty_value();
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(&raw mut l.callback, &raw mut v);
+        let ok = out.add_tv("quickfixtextfunc", &v);
+        value::clear_value(&raw mut v);
         i32::from(ok)
     }
 }

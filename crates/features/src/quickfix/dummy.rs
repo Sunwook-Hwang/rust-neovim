@@ -32,7 +32,7 @@ unsafe fn restore(start: *mut u8) {
         crate::filesystem::operations::reovim_os_dirname(now.as_mut_ptr(), now.len());
         if CStr::from_ptr(start.cast()).to_bytes() != CStr::from_ptr(now.as_ptr().cast()).to_bytes()
         {
-            let mut e: Exarg = mem::zeroed();
+            let mut e = retired::empty_exarg();
             e.arg = start;
             e.cmdidx = IDS[usize::from(
                 !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -77,10 +77,10 @@ pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
             }
         }
         if *crate::value::window::host::current_buf() != b && *field::<i32>(b, nw) == 0 {
-            let mut saved = mem::MaybeUninit::<crate::value::abi_types::ExCleanup>::uninit();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup(saved.as_mut_ptr().cast());
+            let mut saved = retired::empty_ex_cleanup();
+            crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup((&raw mut saved).cast());
             window::reovim_wipe_buffer(b, true);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup(saved.as_mut_ptr().cast());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup((&raw mut saved).cast());
             if !start.is_null() {
                 restore(start);
             }
@@ -121,8 +121,8 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
         if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .field(reovim_state::typed_refs::buf::LOCKED) += 1;
-            let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
-            context::reovim_autocmd_prepare(saved.as_mut_ptr(), b);
+            let mut saved = retired::empty_autocmd_save();
+            context::reovim_autocmd_prepare(&raw mut saved, b);
             window::reovim_setfname(
                 *crate::value::window::host::current_buf(),
                 name,
@@ -166,7 +166,7 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
                     b = *crate::value::window::host::current_buf();
                 }
             }
-            context::reovim_autocmd_restore(saved.as_mut_ptr());
+            context::reovim_autocmd_restore(&raw mut saved);
             if !to_wipe.buffer.is_null()
                 && window::reovim_bufref_valid((&mut to_wipe as *mut BufferReference).cast())
             {

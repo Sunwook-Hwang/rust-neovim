@@ -214,7 +214,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_help(e: *mut Exarg) {
         }
         super::reovim_qf_increment_busy();
         let lang = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language((*e).arg);
-        let mut m: Match = mem::zeroed();
+        let mut m = retired::empty_match();
         m.prog = regex::reovim_vim_regcomp((*e).arg, FLAGS[1]);
         let updated = !m.prog.is_null();
         if updated {

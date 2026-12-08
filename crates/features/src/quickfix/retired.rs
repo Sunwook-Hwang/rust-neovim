@@ -19,23 +19,24 @@ pub(super) use crate::upcalls_l6_screen::{
 pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
 pub(super) use crate::value::window::retired::check_lnums;
 use crate::{
-    filesystem::reovim_os_fileinfo_link,
+    filesystem::{Stat, reovim_os_fileinfo_link},
+    regex::{Match, MultiMatch},
     startup::globals_retired,
     storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
-    value::abi_types::Exarg,
     value::{
-        Callback, CallbackPayload, Value, abi_types::EvalFuncData,
+        Callback, CallbackPayload, Payload, Value,
+        abi_types::{AutoCommandSave, EvalFuncData, ExCleanup, Exarg},
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
 };
 use core::{
+    cell::{Cell, RefCell, UnsafeCell},
     ffi::c_void,
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     ptr,
     sync::atomic::{AtomicI32, AtomicU32},
 };
-use reovim_base::SyncCell;
 
 #[inline]
 pub(super) unsafe fn get_region_bytecount(
@@ -95,36 +96,351 @@ const K_EXTMARK_NO_UNDO: i32 = 2;
 const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
-pub(super) static ql_info_actual: SyncCell<Stack> = SyncCell::new(Stack::const_empty());
-pub(super) static ql_info: SyncCell<*mut Stack> = SyncCell::new(ptr::null_mut());
 pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
 pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);
-pub(super) static qf_delq: SyncCell<Vec<*mut Stack>> = SyncCell::new(Vec::new());
-pub(super) static fmt_start_idx: SyncCell<Option<usize>> = SyncCell::new(None);
-pub(super) static qf_last_bufname: SyncCell<Option<Vec<u8>>> = SyncCell::new(None);
-pub(super) static qf_last_bufref: SyncCell<buffer::Reference> = SyncCell::new(buffer::Reference {
-    buffer: ptr::null_mut(),
-    number: 0,
-    free_count: 0,
-});
-pub(super) static qf_format_cache: SyncCell<Option<(Vec<u8>, Vec<Format>)>> = SyncCell::new(None);
-pub(super) static reovim_qf_buffer_error_seen: SyncCell<bool> = SyncCell::new(false);
-pub(super) static qftf_cb: SyncCell<Callback> = SyncCell::new(Callback {
-    data: CallbackPayload {
-        pointer: ptr::null_mut(),
-    },
-    kind: 0,
-});
-pub(super) static qf_render_buf: SyncCell<Vec<u8>> = SyncCell::new(Vec::new());
-pub(super) static reovim_qf_render_recursive: SyncCell<bool> = SyncCell::new(false);
-pub(super) static reovim_qf_command_recursive: SyncCell<i32> = SyncCell::new(0);
-pub(super) static reovim_qf_command_title_buffer: SyncCell<[u8; IOSIZE]> =
-    SyncCell::new([0; IOSIZE]);
-pub(super) static qfFile_hl_id: SyncCell<i32> = SyncCell::new(0);
-pub(super) static qfSep_hl_id: SyncCell<i32> = SyncCell::new(0);
-pub(super) static qfLine_hl_id: SyncCell<i32> = SyncCell::new(0);
-pub(super) static reovim_qf_make_start: SyncCell<i32> = SyncCell::new(-1);
-pub(super) static reovim_qf_make_offset: SyncCell<i32> = SyncCell::new(0);
+
+/// Thread-local runtime state for the quickfix subsystem (replacing the retired C file-scope globals).
+struct QuickfixRuntimeState {
+    ql_info_actual: UnsafeCell<Stack>,
+    ql_info: Cell<*mut Stack>,
+    qf_delq: RefCell<Vec<*mut Stack>>,
+    fmt_start_idx: Cell<Option<usize>>,
+    qf_last_bufname: RefCell<Option<Vec<u8>>>,
+    qf_last_bufref: Cell<buffer::Reference>,
+    qf_format_cache: RefCell<Option<(Vec<u8>, Vec<Format>)>>,
+    buffer_error_seen: Cell<bool>,
+    qftf_cb: Cell<Callback>,
+    qf_render_buf: RefCell<Vec<u8>>,
+    render_recursive: Cell<bool>,
+    command_recursive: Cell<i32>,
+    command_title_buffer: UnsafeCell<[u8; IOSIZE]>,
+    qf_file_hl_id: Cell<i32>,
+    qf_sep_hl_id: Cell<i32>,
+    qf_line_hl_id: Cell<i32>,
+    make_start: Cell<i32>,
+    make_offset: Cell<i32>,
+}
+
+impl QuickfixRuntimeState {
+    const fn new() -> Self {
+        Self {
+            ql_info_actual: UnsafeCell::new(Stack::const_empty()),
+            ql_info: Cell::new(ptr::null_mut()),
+            qf_delq: RefCell::new(Vec::new()),
+            fmt_start_idx: Cell::new(None),
+            qf_last_bufname: RefCell::new(None),
+            qf_last_bufref: Cell::new(buffer::Reference {
+                buffer: ptr::null_mut(),
+                number: 0,
+                free_count: 0,
+            }),
+            qf_format_cache: RefCell::new(None),
+            buffer_error_seen: Cell::new(false),
+            qftf_cb: Cell::new(empty_callback()),
+            qf_render_buf: RefCell::new(Vec::new()),
+            render_recursive: Cell::new(false),
+            command_recursive: Cell::new(0),
+            command_title_buffer: UnsafeCell::new([0; IOSIZE]),
+            qf_file_hl_id: Cell::new(0),
+            qf_sep_hl_id: Cell::new(0),
+            qf_line_hl_id: Cell::new(0),
+            make_start: Cell::new(-1),
+            make_offset: Cell::new(0),
+        }
+    }
+}
+
+std::thread_local! {
+    static QF_STATE: QuickfixRuntimeState = const { QuickfixRuntimeState::new() };
+}
+
+#[inline]
+pub(super) fn ql_info_actual_ptr() -> *mut Stack {
+    QF_STATE.with(|s| s.ql_info_actual.get())
+}
+
+#[inline]
+pub(super) fn ql_info_ptr() -> *mut *mut Stack {
+    QF_STATE.with(|s| s.ql_info.as_ptr())
+}
+
+#[inline]
+pub(super) fn push_delete_queue(stack: *mut Stack) {
+    QF_STATE.with(|s| s.qf_delq.borrow_mut().push(stack));
+}
+
+#[inline]
+pub(super) fn pop_delete_queue() -> Option<*mut Stack> {
+    QF_STATE.with(|s| s.qf_delq.borrow_mut().pop())
+}
+
+#[inline]
+pub(super) fn take_fmt_start_idx() -> Option<usize> {
+    QF_STATE.with(|s| s.fmt_start_idx.take())
+}
+
+#[inline]
+pub(super) fn set_fmt_start_idx(idx: Option<usize>) {
+    QF_STATE.with(|s| s.fmt_start_idx.set(idx));
+}
+
+#[inline]
+pub(super) fn clear_last_bufname() {
+    QF_STATE.with(|s| *s.qf_last_bufname.borrow_mut() = None);
+}
+
+#[inline]
+pub(super) fn with_last_bufname_mut<R>(f: impl FnOnce(&mut Option<Vec<u8>>) -> R) -> R {
+    QF_STATE.with(|s| f(&mut s.qf_last_bufname.borrow_mut()))
+}
+
+#[inline]
+pub(super) fn last_bufref_ptr() -> *mut buffer::Reference {
+    QF_STATE.with(|s| s.qf_last_bufref.as_ptr())
+}
+
+#[inline]
+pub(super) fn take_format_cache() -> Option<(Vec<u8>, Vec<Format>)> {
+    QF_STATE.with(|s| s.qf_format_cache.borrow_mut().take())
+}
+
+#[inline]
+pub(super) fn set_format_cache(cache: Option<(Vec<u8>, Vec<Format>)>) {
+    QF_STATE.with(|s| *s.qf_format_cache.borrow_mut() = cache);
+}
+
+#[inline]
+pub(super) fn buffer_error_seen() -> bool {
+    QF_STATE.with(|s| s.buffer_error_seen.get())
+}
+
+#[inline]
+pub(super) fn set_buffer_error_seen(seen: bool) {
+    QF_STATE.with(|s| s.buffer_error_seen.set(seen));
+}
+
+#[inline]
+pub(super) fn qftf_cb_ptr() -> *mut Callback {
+    QF_STATE.with(|s| s.qftf_cb.as_ptr())
+}
+
+#[inline]
+pub(super) fn take_render_buf() -> Vec<u8> {
+    QF_STATE.with(|s| core::mem::take(&mut *s.qf_render_buf.borrow_mut()))
+}
+
+#[inline]
+pub(super) fn return_render_buf(buf: Vec<u8>) {
+    QF_STATE.with(|s| *s.qf_render_buf.borrow_mut() = buf);
+}
+
+/// Unwind-safe guard that prevents re-entrant `quickfixtextfunc` rendering.
+pub(super) struct QfRenderRecursiveGuard;
+
+impl QfRenderRecursiveGuard {
+    pub(super) fn try_enter() -> Option<Self> {
+        QF_STATE.with(|s| {
+            if s.render_recursive.get() {
+                None
+            } else {
+                s.render_recursive.set(true);
+                Some(Self)
+            }
+        })
+    }
+}
+
+impl Drop for QfRenderRecursiveGuard {
+    fn drop(&mut self) {
+        QF_STATE.with(|s| s.render_recursive.set(false));
+    }
+}
+
+#[inline]
+pub(super) fn command_recursive_depth() -> i32 {
+    QF_STATE.with(|s| s.command_recursive.get())
+}
+
+/// Unwind-safe guard that tracks nested quickfix command recursion depth.
+pub(super) struct QfCommandRecursiveGuard;
+
+impl QfCommandRecursiveGuard {
+    pub(super) fn enter() -> Self {
+        QF_STATE.with(|s| s.command_recursive.set(s.command_recursive.get() + 1));
+        Self
+    }
+}
+
+impl Drop for QfCommandRecursiveGuard {
+    fn drop(&mut self) {
+        QF_STATE.with(|s| s.command_recursive.set(s.command_recursive.get() - 1));
+    }
+}
+
+#[inline]
+pub(super) fn command_title_buffer_ptr() -> *mut u8 {
+    QF_STATE.with(|s| s.command_title_buffer.get().cast::<u8>())
+}
+
+#[inline]
+pub(super) fn hl_file_id() -> i32 {
+    QF_STATE.with(|s| s.qf_file_hl_id.get())
+}
+
+#[inline]
+pub(super) fn hl_sep_id() -> i32 {
+    QF_STATE.with(|s| s.qf_sep_hl_id.get())
+}
+
+#[inline]
+pub(super) fn hl_line_id() -> i32 {
+    QF_STATE.with(|s| s.qf_line_hl_id.get())
+}
+
+#[inline]
+pub(super) fn hl_id_ptrs() -> (*mut i32, *mut i32, *mut i32) {
+    QF_STATE.with(|s| {
+        (
+            s.qf_file_hl_id.as_ptr(),
+            s.qf_sep_hl_id.as_ptr(),
+            s.qf_line_hl_id.as_ptr(),
+        )
+    })
+}
+
+#[inline]
+pub(super) fn make_start() -> i32 {
+    QF_STATE.with(|s| s.make_start.get())
+}
+
+#[inline]
+pub(super) fn set_make_start(start: i32) {
+    QF_STATE.with(|s| s.make_start.set(start));
+}
+
+#[inline]
+pub(super) fn bump_make_offset() -> i32 {
+    QF_STATE.with(|s| {
+        let next = s.make_offset.get().wrapping_add(19);
+        s.make_offset.set(next);
+        next
+    })
+}
+
+#[inline]
+pub(super) fn make_offset() -> i32 {
+    QF_STATE.with(|s| s.make_offset.get())
+}
+
+#[inline]
+pub(super) const fn empty_callback() -> Callback {
+    Callback {
+        data: CallbackPayload {
+            pointer: ptr::null_mut(),
+        },
+        kind: 0,
+    }
+}
+
+#[inline]
+pub(super) const fn empty_value() -> Value {
+    Value {
+        kind: 0,
+        lock: 0,
+        data: Payload { number: 0 },
+    }
+}
+
+#[inline]
+pub(super) const fn empty_exarg() -> Exarg {
+    Exarg {
+        arg: ptr::null_mut(),
+        args: ptr::null_mut(),
+        arglens: ptr::null_mut(),
+        argc: 0,
+        nextcmd: ptr::null_mut(),
+        cmd: ptr::null_mut(),
+        cmdlinep: ptr::null_mut(),
+        cmdline_tofree: ptr::null_mut(),
+        cmdidx: 0,
+        argt: 0,
+        skip: 0,
+        forceit: 0,
+        addr_count: 0,
+        line1: 0,
+        line2: 0,
+        addr_type: 0,
+        flags: 0,
+        do_ecmd_cmd: ptr::null_mut(),
+        do_ecmd_lnum: 0,
+        append: 0,
+        usefilter: 0,
+        amount: 0,
+        regname: 0,
+        force_bin: 0,
+        read_edit: 0,
+        mkdir_p: 0,
+        force_ff: 0,
+        force_enc: 0,
+        bad_char: 0,
+        useridx: 0,
+        errmsg: ptr::null_mut(),
+        ea_getline: ptr::null(),
+        cookie: ptr::null_mut(),
+        cstack: ptr::null_mut(),
+    }
+}
+
+#[inline]
+pub(super) const fn empty_ex_cleanup() -> ExCleanup {
+    ExCleanup {
+        pending: 0,
+        exception: ptr::null_mut(),
+    }
+}
+
+#[inline]
+pub(super) const fn empty_autocmd_save() -> AutoCommandSave {
+    AutoCommandSave {
+        window_index: 0,
+        window_handle: 0,
+        new_window: 0,
+        previous_window: 0,
+        buffer: crate::value::abi_types::BufferReference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        },
+        tab_dir: ptr::null_mut(),
+        global_dir: ptr::null_mut(),
+        visual: false,
+        prompt: 0,
+    }
+}
+
+#[inline]
+pub(super) const fn empty_match() -> Match {
+    Match {
+        prog: ptr::null_mut(),
+        start: [ptr::null_mut(); 10],
+        end: [ptr::null_mut(); 10],
+        col: 0,
+        ic: false,
+    }
+}
+
+#[inline]
+pub(super) const fn empty_multi_match() -> MultiMatch {
+    const ZERO_POS: crate::regex::Pos = crate::regex::Pos { line: 0, col: 0 };
+    MultiMatch {
+        prog: ptr::null_mut(),
+        start: [ZERO_POS; 10],
+        end: [ZERO_POS; 10],
+        col: 0,
+        ic: 0,
+        maxcol: 0,
+    }
+}
 
 // Static callback shims matching the retired `quickfix.c` helpers.
 pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
@@ -192,8 +508,9 @@ pub(super) unsafe fn reovim_qf_buffer_splice(
 }
 
 pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
-    let mut info = MaybeUninit::<crate::filesystem::Stat>::uninit();
-    unsafe { reovim_os_fileinfo_link(name, info.as_mut_ptr()) }
+    let mut info = Stat::default();
+    // SAFETY: Caller passes a valid NUL-terminated path and `info` is initialized `Stat` storage.
+    unsafe { reovim_os_fileinfo_link(name, &raw mut info) }
 }
 
 // Exported C entry points and stateful startup shim of the retired `quickfix.c`.
@@ -256,5 +573,59 @@ pub unsafe extern "C" fn qf_init_stack() {
     // SAFETY: Runs on the editor thread during startup with initialized `p_chi`.
     unsafe {
         super::reovim_qf_init_stack(*globals_retired::p_chi.get().cast_const().cast::<i64>() as i32)
+    }
+}
+
+#[cfg(test)]
+mod runtime_state_tests {
+    use super::*;
+    use crate::quickfix::render::ScratchBuf;
+
+    #[test]
+    fn quickfix_runtime_state_guards_and_scratch_buf_are_safe() {
+        set_fmt_start_idx(Some(4));
+        assert_eq!(take_fmt_start_idx(), Some(4));
+        assert_eq!(take_fmt_start_idx(), None);
+
+        set_buffer_error_seen(true);
+        assert!(buffer_error_seen());
+        set_buffer_error_seen(false);
+        assert!(!buffer_error_seen());
+
+        with_last_bufname_mut(|b| *b = Some(b"foo.rs".to_vec()));
+        assert!(with_last_bufname_mut(
+            |b| b.as_deref() == Some(&b"foo.rs"[..])
+        ));
+        clear_last_bufname();
+        assert!(with_last_bufname_mut(|b| b.is_none()));
+
+        assert_eq!(command_recursive_depth(), 0);
+        {
+            let _g1 = QfCommandRecursiveGuard::enter();
+            assert_eq!(command_recursive_depth(), 1);
+            {
+                let _g2 = QfCommandRecursiveGuard::enter();
+                assert_eq!(command_recursive_depth(), 2);
+            }
+            assert_eq!(command_recursive_depth(), 1);
+        }
+        assert_eq!(command_recursive_depth(), 0);
+
+        {
+            let _rg = QfRenderRecursiveGuard::try_enter().expect("first render enter succeeds");
+            assert!(QfRenderRecursiveGuard::try_enter().is_none());
+        }
+        assert!(QfRenderRecursiveGuard::try_enter().is_some());
+
+        {
+            let mut s1 = ScratchBuf::take();
+            s1.extend_from_slice(b"hello");
+            let mut s2 = ScratchBuf::take();
+            s2.extend_from_slice(b"reentrant");
+            assert_eq!(&s1[..], b"hello");
+            assert_eq!(&s2[..], b"reentrant");
+        }
+        let s3 = ScratchBuf::take();
+        assert!(s3.is_empty());
     }
 }

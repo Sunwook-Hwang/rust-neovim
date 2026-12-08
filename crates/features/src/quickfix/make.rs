@@ -85,19 +85,17 @@ unsafe fn errorfile() -> Option<Vec<u8>> {
         };
         let mut candidate = vec![0u8; template.len() + 30];
         loop {
-            if *retired::reovim_qf_make_start.get() == -1 {
-                *retired::reovim_qf_make_start.get() =
-                    crate::environment::identity::reovim_os_get_pid() as i32;
+            if retired::make_start() == -1 {
+                retired::set_make_start(crate::environment::identity::reovim_os_get_pid() as i32);
             } else {
-                *retired::reovim_qf_make_offset.get() =
-                    (*retired::reovim_qf_make_offset.get()).wrapping_add(19);
+                retired::bump_make_offset();
             }
             format_errorfile_candidate(
                 &mut candidate,
                 template,
                 index,
-                *retired::reovim_qf_make_start.get(),
-                *retired::reovim_qf_make_offset.get(),
+                retired::make_start(),
+                retired::make_offset(),
             );
             if !retired::reovim_qf_make_exists(candidate.as_ptr()) {
                 return Some(candidate);
