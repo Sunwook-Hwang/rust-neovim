@@ -691,6 +691,23 @@ fn decode_special_prefix(bytes: &[u8]) -> (i32, i32, usize, bool) {
     (code, modifiers, offset, special)
 }
 
+/// Static NUL-terminated 1-byte C strings for every byte value `0..=255`.
+/// Replaces the former mutable global `MESSAGE_SPECIAL_BUFFER` in `special_text`.
+const SINGLE_BYTE_CSTRS: [[u8; 2]; 256] = {
+    let mut table = [[0u8; 2]; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        table[i] = [i as u8, 0];
+        i += 1;
+    }
+    table
+};
+
+#[inline]
+const fn single_byte_cstr(byte: u8) -> &'static [u8; 2] {
+    &SINGLE_BYTE_CSTRS[byte as usize]
+}
+
 #[inline]
 fn needs_special_key_name(code: i32, special: bool, spaces: bool, less: bool) -> bool {
     special || code < 32 || (spaces && code == 32) || (less && code == 60)
@@ -737,9 +754,7 @@ unsafe fn special_text(cursor: *mut *const u8, spaces: bool, less: bool) -> *con
         if needs_special_key_name(code, special, spaces, less) {
             return crate::keycodes::reovim_get_special_key_name(code, modifiers);
         }
-        *host::special_buffer() = code as u8;
-        *host::special_buffer().add(1) = 0;
-        host::special_buffer()
+        single_byte_cstr(code as u8).as_ptr()
     }
 }
 unsafe fn special_save(text: *const u8, spaces: bool, less: bool) -> *mut u8 {
@@ -1261,10 +1276,56 @@ unsafe fn array_push(
         (*array).size += 1;
     }
 }
-fn integer(value: i64) -> crate::script::api_object::ApiObject {
+#[inline]
+const fn nil_object() -> crate::script::api_object::ApiObject {
     crate::script::api_object::ApiObject {
-        kind: 2,
+        kind: retired::K_OBJECT_TYPE_NIL,
+        data: crate::script::api_object::ApiData { integer: 0 },
+    }
+}
+
+#[inline]
+const fn integer(value: i64) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
+        kind: retired::K_OBJECT_TYPE_INTEGER,
         data: crate::script::api_object::ApiData { integer: value },
+    }
+}
+
+#[inline]
+const fn dict_object(
+    dict: crate::script::api_object::ApiDict,
+) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
+        kind: retired::K_OBJECT_TYPE_DICT,
+        data: crate::script::api_object::ApiData { dict },
+    }
+}
+
+#[inline]
+fn api_object_integer(obj: crate::script::api_object::ApiObject) -> Option<i64> {
+    if obj.kind == retired::K_OBJECT_TYPE_INTEGER {
+        // SAFETY: `kind == K_OBJECT_TYPE_INTEGER` guarantees `data.integer` is the active union arm.
+        Some(unsafe { obj.data.integer })
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn next_ext_message_id(
+    current: crate::script::api_object::ApiObject,
+    cur_next: i64,
+) -> (i64, crate::script::api_object::ApiObject) {
+    let updated_next = cur_next + i64::from(api_object_integer(current) == Some(cur_next));
+    (updated_next, integer(updated_next))
+}
+
+#[inline]
+fn api_string_cstr(text: &'static core::ffi::CStr) -> ApiString {
+    ApiString {
+        data: text.as_ptr().cast::<u8>().cast_mut(),
+        size: text.to_bytes().len(),
     }
 }
 unsafe fn api_string(text: *const u8) -> ApiString {
@@ -1351,7 +1412,7 @@ unsafe fn flush_external() {
                     reovim_base::editor_globals::msg_ext_overwrite(),
                     host::history_added().load(core::sync::atomic::Ordering::Relaxed),
                     host::append().load(core::sync::atomic::Ordering::Relaxed),
-                    *host::message_id(),
+                    host::get_message_id(),
                     api_string(
                         host::trigger()
                             .load(core::sync::atomic::Ordering::Relaxed)
@@ -1374,9 +1435,9 @@ unsafe fn flush_external() {
             host::append().store(false, core::sync::atomic::Ordering::Relaxed);
             host::kind().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
             let cur_next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
-            let updated_next = cur_next + i64::from((*host::message_id()).data.integer == cur_next);
+            let (updated_next, next_obj) = next_ext_message_id(host::get_message_id(), cur_next);
             host::next_id().store(updated_next, core::sync::atomic::Ordering::Relaxed);
-            *host::message_id() = integer(updated_next);
+            host::set_message_id(next_obj);
         }
     }
 }
@@ -3627,60 +3688,99 @@ unsafe fn equals(text: *const u8, wanted: &core::ffi::CStr) -> bool {
     // SAFETY: Caller guarantees pointer is a valid NUL-terminated C string.
     unsafe { !text.is_null() && core::ffi::CStr::from_ptr(text.cast()) == wanted }
 }
+/// Typed status for `nvim_echo` / `:echomsg` progress notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgressStatus {
+    Success,
+    Failed,
+    Running,
+    Cancel,
+}
+
+impl ProgressStatus {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"success" => Some(Self::Success),
+            b"failed" => Some(Self::Failed),
+            b"running" => Some(Self::Running),
+            b"cancel" => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+
+    const fn highlight_group(self) -> &'static [u8] {
+        match self {
+            Self::Success => b"OkMsg",
+            Self::Failed => b"ErrorMsg",
+            Self::Running => b"MoreMsg",
+            Self::Cancel => b"WarningMsg",
+        }
+    }
+}
+
+/// Views a `Highlighted` chunk list as a safe slice when non-empty.
+///
+/// # Safety
+/// If `message.size > 0`, `message.items` must be valid for `message.size` contiguous `Chunk`s.
+unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
+    if message.size == 0 || message.items.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `message.items` points to `message.size` valid `Chunk`s.
+        unsafe { core::slice::from_raw_parts(message.items, message.size) }
+    }
+}
+
 unsafe fn progress_format(message: Highlighted, data: *mut MessageData) -> Highlighted {
+    // SAFETY: Caller guarantees `data` is a valid `MessageData` pointer and `message` holds valid chunks.
     unsafe {
+        let d = &*data;
         let mut updated = Highlighted {
             size: 0,
             capacity: 0,
             items: ptr::null_mut(),
         };
-        if (*data).title.size != 0 {
-            let status = (*data).status.data;
-            let name = if equals(status, c"success") {
-                Some(c"OkMsg")
-            } else if equals(status, c"failed") {
-                Some(c"ErrorMsg")
-            } else if equals(status, c"running") {
-                Some(c"MoreMsg")
-            } else if equals(status, c"cancel") {
-                Some(c"WarningMsg")
+        if d.title.size != 0 {
+            let status_bytes = if d.status.data.is_null() {
+                &[][..]
             } else {
-                None
+                core::ffi::CStr::from_ptr(d.status.data.cast()).to_bytes()
             };
-            let highlight = name.map_or(0, |name| {
+            let highlight = ProgressStatus::parse(status_bytes).map_or(0, |st| {
+                let group = st.highlight_group();
                 crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                    name.as_ptr().cast(),
-                    name.to_bytes().len(),
+                    group.as_ptr(),
+                    group.len(),
                 )
             });
             highlighted_push(
                 &mut updated,
                 Chunk {
-                    text: copied_string((*data).title),
+                    text: copied_string(d.title),
                     highlight,
                 },
             );
             highlighted_push(
                 &mut updated,
                 Chunk {
-                    text: copied_string(api_string(c": ".as_ptr().cast())),
+                    text: copied_string(api_string_cstr(c": ")),
                     highlight: 0,
                 },
             );
         }
-        if (*data).percent > 0 {
+        if d.percent > 0 {
             let mut buffer = [0u8; 10];
-            let _ = format_progress_percent((*data).percent, &mut buffer);
+            let _ = format_progress_percent(d.percent, &mut buffer);
             let text = copied_string(api_string(buffer.as_ptr()));
+            let warn = b"WarningMsg";
             let highlight = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                c"WarningMsg".as_ptr().cast(),
-                10,
+                warn.as_ptr(),
+                warn.len(),
             );
             highlighted_push(&mut updated, Chunk { text, highlight });
         }
         if updated.size != 0 {
-            for i in 0..message.size {
-                let chunk = *message.items.add(i);
+            for chunk in highlighted_chunks(&message) {
                 highlighted_push(
                     &mut updated,
                     Chunk {
@@ -3707,12 +3807,11 @@ unsafe fn multihl(
 ) -> crate::script::api_object::ApiObject {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if id.kind == 0 {
+        if id.kind == retired::K_OBJECT_TYPE_NIL {
             let next = host::next_id().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             id = integer(next);
-        } else if id.kind == 2
-            && !(id.data.integer > 0
-                && id.data.integer < host::next_id().load(core::sync::atomic::Ordering::Relaxed))
+        } else if let Some(id_val) = api_object_integer(id)
+            && !(id_val > 0 && id_val < host::next_id().load(core::sync::atomic::Ordering::Relaxed))
         {
             std::process::abort();
         }
@@ -3735,7 +3834,7 @@ unsafe fn multihl(
             set_kind(kind);
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
-        *host::message_id() = id;
+        host::set_message_id(id);
         if progress && !data.is_null() {
             let formatted = progress_format(chunks, data);
             if formatted.items != chunks.items {
@@ -4357,30 +4456,56 @@ unsafe fn dialog(text: *const u8, buttons: *const u8, default: i32, ex_command: 
         result
     }
 }
-unsafe fn yesno(text: *const u8, default: i32, kind: usize) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let labels = match kind {
-            0 => c"&Yes\n&No",
-            1 => c"&Yes\n&No\n&Cancel",
-            _ => c"&Yes\n&No\nSave &All\n&Discard All\n&Cancel",
-        };
-        let result = dialog(text, labels.as_ptr().cast(), default, false);
-        match result {
-            1 => retired::DIALOG_RESULTS[0],
-            2 => retired::DIALOG_RESULTS[1],
-            3 if kind == 2 => retired::DIALOG_RESULTS[3],
-            4 if kind == 2 => retired::DIALOG_RESULTS[4],
-            _ if kind == 0 => retired::DIALOG_RESULTS[1],
-            _ => retired::DIALOG_RESULTS[2],
+/// Typed prompt variants for `vim_dialog_yesno*` confirmations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum YesNoDialog {
+    Binary,
+    WithCancel,
+    WithAllCancel,
+}
+
+/// Typed Neovim `VIM_*` return codes for confirmation dialogs.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogResult {
+    Yes = 2,
+    No = 3,
+    Cancel = 4,
+    All = 5,
+    DiscardAll = 6,
+}
+
+impl YesNoDialog {
+    const fn labels(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::Binary => c"&Yes\n&No",
+            Self::WithCancel => c"&Yes\n&No\n&Cancel",
+            Self::WithAllCancel => c"&Yes\n&No\nSave &All\n&Discard All\n&Cancel",
+        }
+    }
+
+    const fn map_selection(self, choice: i32) -> DialogResult {
+        match (self, choice) {
+            (_, 1) => DialogResult::Yes,
+            (_, 2) => DialogResult::No,
+            (Self::WithAllCancel, 3) => DialogResult::All,
+            (Self::WithAllCancel, 4) => DialogResult::DiscardAll,
+            (Self::Binary, _) => DialogResult::No,
+            (Self::WithCancel | Self::WithAllCancel, _) => DialogResult::Cancel,
         }
     }
 }
+
+unsafe fn yesno(text: *const u8, default: i32, kind: YesNoDialog) -> i32 {
+    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    let choice = unsafe { dialog(text, kind.labels().as_ptr().cast(), default, false) };
+    kind.map_selection(choice) as i32
+}
 export!(reovim_copy_char,(text:*const u8,output:*mut u8,lower:bool)->i32, {copy_character(text,output,lower)});
 export!(reovim_do_dialog,(_kind:i32,_title:*const u8,text:*const u8,buttons:*const u8,default:i32,_field:*const u8,ex_command:i32)->i32, {dialog(text,buttons,default,ex_command!=0)});
-export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,0)});
-export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,1)});
-export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,2)});
+export!(reovim_vim_dialog_yesno,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,YesNoDialog::Binary)});
+export!(reovim_vim_dialog_yesnocancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,YesNoDialog::WithCancel)});
+export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,default:i32)->i32, {yesno(text,default,YesNoDialog::WithAllCancel)});
 
 fn ascii_character(byte: u8) -> u32 {
     u32::from_ne_bytes([byte, 0, 0, 0])
@@ -4869,6 +4994,49 @@ unsafe fn progress(
         text
     }
 }
+/// Assembles the `Progress` autocmd `v:event` key-value pairs and optional source C string.
+fn build_progress_pairs(
+    id: crate::script::api_object::ApiObject,
+    messages: crate::script::api_object::ApiArray,
+    data: Option<&MessageData>,
+) -> ([crate::script::api_object::ApiPair; 7], usize, *const u8) {
+    let empty_pair = crate::script::api_object::ApiPair {
+        key: api_string_cstr(c""),
+        value: nil_object(),
+    };
+    let mut pairs = [empty_pair; 7];
+    pairs[0] = crate::script::api_object::ApiPair {
+        key: api_string_cstr(c"id"),
+        value: id,
+    };
+    pairs[1] = crate::script::api_object::ApiPair {
+        key: api_string_cstr(c"text"),
+        value: array_object(messages),
+    };
+    let Some(d) = data else {
+        return (pairs, 2, c"".as_ptr().cast());
+    };
+    let extra = [
+        (c"percent", integer(d.percent)),
+        (c"source", string_object(d.source)),
+        (c"status", string_object(d.status)),
+        (c"title", string_object(d.title)),
+        (c"data", dict_object(d.data)),
+    ];
+    for (i, (key, value)) in extra.into_iter().enumerate() {
+        pairs[i + 2] = crate::script::api_object::ApiPair {
+            key: api_string_cstr(key),
+            value,
+        };
+    }
+    let source = if d.source.size > 0 {
+        d.source.data.cast_const()
+    } else {
+        c"".as_ptr().cast()
+    };
+    (pairs, 7, source)
+}
+
 unsafe fn progress_autocmd(
     id: crate::script::api_object::ApiObject,
     message: Highlighted,
@@ -4879,68 +5047,23 @@ unsafe fn progress_autocmd(
         if !retired::reovim_message_has_progress() {
             return;
         }
-        let mut messages = crate::script::api_object::ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
+        let mut message_objs: Vec<crate::script::api_object::ApiObject> =
+            highlighted_chunks(&message)
+                .iter()
+                .map(|chunk| string_object(chunk.text))
+                .collect();
+        let messages = crate::script::api_object::ApiArray {
+            size: message_objs.len(),
+            capacity: message_objs.capacity(),
+            items: message_objs.as_mut_ptr(),
         };
-        for i in 0..message.size {
-            array_push(&mut messages, string_object((*message.items.add(i)).text));
-        }
-        let nil = crate::script::api_object::ApiObject {
-            kind: 0,
-            data: crate::script::api_object::ApiData { integer: 0 },
-        };
-        let mut pairs = [crate::script::api_object::ApiPair {
-            key: api_string(c"".as_ptr().cast()),
-            value: nil,
-        }; 7];
-        pairs[0] = crate::script::api_object::ApiPair {
-            key: api_string(c"id".as_ptr().cast()),
-            value: id,
-        };
-        pairs[1] = crate::script::api_object::ApiPair {
-            key: api_string(c"text".as_ptr().cast()),
-            value: array_object(messages),
-        };
-        let mut size = 2;
-        let mut source = c"".as_ptr().cast();
-        if !data.is_null() {
-            let d = &*data;
-            let values = [
-                integer(d.percent),
-                string_object(d.source),
-                string_object(d.status),
-                string_object(d.title),
-                crate::script::api_object::ApiObject {
-                    kind: 6,
-                    data: crate::script::api_object::ApiData { dict: d.data },
-                },
-            ];
-            let keys = [c"percent", c"source", c"status", c"title", c"data"];
-            for i in 0..5 {
-                pairs[i + 2] = crate::script::api_object::ApiPair {
-                    key: api_string(keys[i].as_ptr().cast()),
-                    value: values[i],
-                };
-            }
-            size = 7;
-            if d.source.size > 0 {
-                source = d.source.data;
-            }
-        }
-        let mut event = crate::script::api_object::ApiObject {
-            kind: 6,
-            data: crate::script::api_object::ApiData {
-                dict: crate::script::api_object::ApiDict {
-                    size,
-                    capacity: 7,
-                    items: pairs.as_mut_ptr(),
-                },
-            },
-        };
+        let (mut pairs, size, source) = build_progress_pairs(id, messages, data.as_ref());
+        let mut event = dict_object(crate::script::api_object::ApiDict {
+            size,
+            capacity: pairs.len(),
+            items: pairs.as_mut_ptr(),
+        });
         retired::reovim_message_progress_event(source, &mut event);
-        reovim_base::allocation::ops::free(messages.items.cast());
     }
 }
 export!(reovim_emsg_invreg,(name:i32)->(), {let text=translated(name,false);typed_error(c"E354: Invalid register name: '%s'".as_ptr().cast(),text,false)});
@@ -6270,5 +6393,87 @@ mod tests {
             super::format_scrollstart(Some(b"init.lua"), 17),
             b"init.lua line 17\0"
         );
+    }
+
+    #[test]
+    fn single_byte_cstrs_progress_status_dialog_and_ext_id_are_safe() {
+        for b in 0u8..=255 {
+            let entry = super::single_byte_cstr(b);
+            assert_eq!(entry[0], b);
+            assert_eq!(entry[1], 0);
+        }
+
+        assert_eq!(
+            super::ProgressStatus::parse(b"success").map(super::ProgressStatus::highlight_group),
+            Some(&b"OkMsg"[..])
+        );
+        assert_eq!(
+            super::ProgressStatus::parse(b"failed").map(super::ProgressStatus::highlight_group),
+            Some(&b"ErrorMsg"[..])
+        );
+        assert_eq!(
+            super::ProgressStatus::parse(b"running").map(super::ProgressStatus::highlight_group),
+            Some(&b"MoreMsg"[..])
+        );
+        assert_eq!(
+            super::ProgressStatus::parse(b"cancel").map(super::ProgressStatus::highlight_group),
+            Some(&b"WarningMsg"[..])
+        );
+        assert_eq!(super::ProgressStatus::parse(b"unknown"), None);
+
+        use super::{DialogResult, YesNoDialog};
+        assert_eq!(YesNoDialog::Binary.labels(), c"&Yes\n&No");
+        assert_eq!(YesNoDialog::WithCancel.labels(), c"&Yes\n&No\n&Cancel");
+        assert_eq!(
+            YesNoDialog::WithAllCancel.labels(),
+            c"&Yes\n&No\nSave &All\n&Discard All\n&Cancel"
+        );
+        assert_eq!(YesNoDialog::Binary.map_selection(1), DialogResult::Yes);
+        assert_eq!(YesNoDialog::Binary.map_selection(2), DialogResult::No);
+        assert_eq!(YesNoDialog::Binary.map_selection(0), DialogResult::No);
+        assert_eq!(
+            YesNoDialog::WithCancel.map_selection(0),
+            DialogResult::Cancel
+        );
+        assert_eq!(
+            YesNoDialog::WithAllCancel.map_selection(3),
+            DialogResult::All
+        );
+        assert_eq!(
+            YesNoDialog::WithAllCancel.map_selection(4),
+            DialogResult::DiscardAll
+        );
+        assert_eq!(
+            YesNoDialog::WithAllCancel.map_selection(99),
+            DialogResult::Cancel
+        );
+
+        let (next, obj) = super::next_ext_message_id(super::integer(7), 7);
+        assert_eq!(next, 8);
+        assert_eq!(super::api_object_integer(obj), Some(8));
+        let (same_next, same_obj) = super::next_ext_message_id(super::integer(3), 7);
+        assert_eq!(same_next, 7);
+        assert_eq!(super::api_object_integer(same_obj), Some(7));
+        let (nil_next, _) = super::next_ext_message_id(super::nil_object(), 7);
+        assert_eq!(nil_next, 7);
+
+        let saved = super::host::get_message_id();
+        super::host::set_message_id(super::integer(42));
+        assert_eq!(
+            super::api_object_integer(super::host::get_message_id()),
+            Some(42)
+        );
+        super::host::set_message_id(saved);
+
+        let empty_arr = crate::script::api_object::ApiArray {
+            size: 0,
+            capacity: 0,
+            items: core::ptr::null_mut(),
+        };
+        let (pairs, size, source) = super::build_progress_pairs(super::integer(5), empty_arr, None);
+        assert_eq!(size, 2);
+        assert_eq!(pairs[0].key.size, 2);
+        assert_eq!(pairs[1].key.size, 4);
+        assert!(!source.is_null());
     }
 }

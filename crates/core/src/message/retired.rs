@@ -2,6 +2,7 @@
 
 use super::{Highlighted, MessageData};
 use crate::script::api_object::{ApiData, ApiObject, ApiString};
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
@@ -49,7 +50,6 @@ pub(super) const K_OPT_MOPT_FLAG_HISTORY: i32 = 4;
 pub(super) const K_OPT_MOPT_FLAG_PROGRESS: i32 = 8;
 pub(super) const FLUSH_MINIMAL: i32 = 0;
 pub(super) const MB_MAXBYTES: i32 = 21;
-pub(super) const DIALOG_RESULTS: [i32; 5] = [2, 3, 4, 5, 6];
 pub(super) const TRUNCATE_FLAGS: [i32; 2] = [SHM_TRUNCALL, SHM_TRUNC];
 pub(super) const REDRAW_KINDS: [i32; 2] = [UPD_VALID, UPD_NOT_VALID];
 pub(super) const POLICY_FLAGS: [i32; 4] = [
@@ -63,7 +63,9 @@ pub(super) const IOSIZE: usize = 1025;
 pub(super) const MSG_BUF_LEN: usize = 480;
 const EVENT_PROGRESS: i32 = 88;
 const AUGROUP_ALL: i32 = -3;
-const K_OBJECT_TYPE_INTEGER: i32 = 2;
+pub(super) const K_OBJECT_TYPE_NIL: i32 = 0;
+pub(super) const K_OBJECT_TYPE_INTEGER: i32 = 2;
+pub(super) const K_OBJECT_TYPE_DICT: i32 = 6;
 const PROGRESS_TARGET_CMD: i32 = 0x01;
 
 // File-static state previously defined in `message.c`.
@@ -76,10 +78,14 @@ static VERBOSE_DID_OPEN: AtomicBool = AtomicBool::new(false);
 static KEEP_MSG_MORE: AtomicBool = AtomicBool::new(false);
 static MSG_EXT_KIND: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static MSG_EXT_TRIGGER: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-static MSG_EXT_ID: SyncCell<ApiObject> = SyncCell::new(ApiObject {
-    kind: K_OBJECT_TYPE_INTEGER,
-    data: ApiData { integer: 1 },
-});
+thread_local! {
+    static MSG_EXT_ID: Cell<ApiObject> = const {
+        Cell::new(ApiObject {
+            kind: K_OBJECT_TYPE_INTEGER,
+            data: ApiData { integer: 1 },
+        })
+    };
+}
 static MSG_EXT_HISTORY: AtomicBool = AtomicBool::new(false);
 static MSG_EXT_APPEND: AtomicBool = AtomicBool::new(false);
 static MSG_GRID_POS_AT_FLUSH: AtomicI32 = AtomicI32::new(0);
@@ -88,7 +94,6 @@ static IS_MULTIHL: AtomicI32 = AtomicI32::new(0);
 static PRE_VERBOSE_KIND: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static VERBOSE_KIND_CSTR: &core::ffi::CStr = c"verbose";
 static REDIR_COL: AtomicI32 = AtomicI32::new(0);
-static MESSAGE_SPECIAL_BUFFER: SyncCell<[u8; 7]> = SyncCell::new([0; 7]);
 static MESSAGE_SHOWMODE_CLEAR: AtomicBool = AtomicBool::new(false);
 static MESSAGE_MORE_ENTERED: AtomicBool = AtomicBool::new(false);
 static MESSAGE_KEEP_ENTERED: AtomicI32 = AtomicI32::new(0);
@@ -266,10 +271,6 @@ pub mod host_fns {
         &super::MSG_EXT_HISTORY
     }
     #[inline(always)]
-    pub(crate) fn special_buffer() -> *mut u8 {
-        super::MESSAGE_SPECIAL_BUFFER.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn unescape_buffer() -> *mut u8 {
         super::reovim_mb_unescape_buffer.get().cast()
     }
@@ -356,8 +357,12 @@ pub mod host_fns {
         [HLF_8, HLF_T]
     }
     #[inline(always)]
-    pub(crate) fn message_id() -> *mut crate::script::api_object::ApiObject {
-        super::MSG_EXT_ID.get()
+    pub(crate) fn get_message_id() -> crate::script::api_object::ApiObject {
+        super::MSG_EXT_ID.with(Cell::get)
+    }
+    #[inline(always)]
+    pub(crate) fn set_message_id(id: crate::script::api_object::ApiObject) {
+        super::MSG_EXT_ID.with(|cell| cell.set(id));
     }
     #[inline(always)]
     pub(crate) fn next_id() -> &'static AtomicI64 {
