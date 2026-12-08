@@ -22,6 +22,8 @@ pub mod registry;
 pub mod retired;
 pub mod triggers;
 
+pub(crate) use groups::opt_cstr;
+
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }

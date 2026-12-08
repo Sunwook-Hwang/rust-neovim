@@ -325,7 +325,7 @@ fn map_delete_bytes(id: i32, name: Option<&[u8]>) {
         .map_delete(id, name);
 }
 
-fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
+pub(crate) fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
     if text.is_null() {
         None
     } else {
