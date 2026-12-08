@@ -8,14 +8,10 @@
     clippy::missing_safety_doc
 )]
 
-use super::{MouseClicks, reovim_cursorhold_event, reovim_input_read_cb};
+use super::{reovim_cursorhold_event, reovim_input_read_cb};
 use crate::event::multiqueue::Event;
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
-
-const READ_BUFFER_SIZE: usize = 0xfff;
-const MAX_KEY_CODE_LEN: usize = 6;
-const INPUT_BUFFER_SIZE: usize = (READ_BUFFER_SIZE * 4) + MAX_KEY_CODE_LEN;
 
 pub(super) const EVENT_CURSORHOLD: i32 = 37;
 pub(super) const EVENT_CURSORHOLDI: i32 = 38;
@@ -59,22 +55,10 @@ pub(super) static READ_STREAM: SyncCell<ReadStreamStorage> = SyncCell::new(ReadS
     closed: true,
     rest: [0; 463],
 });
-pub(super) static INPUT_BUFFER: SyncCell<[u8; INPUT_BUFFER_SIZE]> =
-    SyncCell::new([0; INPUT_BUFFER_SIZE]);
-pub(super) static INPUT_READ_POS: SyncCell<*mut u8> = SyncCell::new(INPUT_BUFFER.get().cast());
-pub(super) static INPUT_WRITE_POS: SyncCell<*mut u8> = SyncCell::new(INPUT_BUFFER.get().cast());
 pub(super) static INPUT_EOF: SyncCell<bool> = SyncCell::new(false);
 pub(super) static BLOCKING: SyncCell<bool> = SyncCell::new(false);
 pub(super) static CURSORHOLD_TIME: SyncCell<i32> = SyncCell::new(0);
 pub(super) static CURSORHOLD_TB_CHANGE_CNT: SyncCell<i32> = SyncCell::new(0);
-pub(super) static MOUSE_CLICKS: SyncCell<MouseClicks> = SyncCell::new(MouseClicks {
-    count: 0,
-    code: 0,
-    grid: 0,
-    column: 0,
-    row: 0,
-    time: 0,
-});
 pub(super) static EVENT_INDEX: SyncCell<i32> = SyncCell::new(0);
 
 pub static reovim_breakcheck_count: SyncCell<i32> = SyncCell::new(0);
@@ -121,7 +105,7 @@ pub(super) unsafe fn reovim_os_queue_hold() {
     }
 }
 
-pub(super) unsafe fn reovim_os_is_terminal(descriptor: i32) -> bool {
+pub(super) fn reovim_os_is_terminal(descriptor: i32) -> bool {
     legacy::guess_handle(descriptor) == UV_TTY
 }
 
