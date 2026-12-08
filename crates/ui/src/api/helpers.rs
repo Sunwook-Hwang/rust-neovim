@@ -2003,17 +2003,17 @@ unsafe fn set_formatted_error(err: &mut Error, kind: i32, fmt: *const u8, args: 
     }
 }
 /// # Safety
-/// Host and arguments follow the original Native API's layout and ownership contract.
-pub use arena_dict as reovim_api_arena_dict;
-/// # Safety
-/// Host and arguments follow the original Native API's layout and ownership contract.
-pub use copy_string as reovim_api_copy_string;
-/// # Safety
 /// Pointer is NULL or a readable NUL-terminated borrowed string.
 pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
 /// # Safety
+/// Host and arguments follow the original Native API's layout and ownership contract.
+pub use arena_dict as reovim_api_arena_dict;
+/// # Safety
 /// Follow the original Native bounded string contract.
 pub use borrowed_n as reovim_api_cstrn_as_string;
+/// # Safety
+/// Host and arguments follow the original Native API's layout and ownership contract.
+pub use copy_string as reovim_api_copy_string;
 /// # Safety
 /// Host/current handle/error pointers follow the original Native API.
 pub use entry_find_buffer_by_handle as reovim_api_find_buffer_by_handle;
@@ -2100,10 +2100,10 @@ pub unsafe extern "C" fn entry_cbuf_to_string(p: *const u8, n: usize) -> String 
     };
     cbuf_slice(slice)
 }
-pub use lines as entry_string_to_array;
 pub use arena_array as entry_arena_array;
 pub use arena_dict as entry_arena_dict;
 pub use arena_string as entry_arena_string;
+pub use lines as entry_string_to_array;
 /// # Safety
 /// Retains Neovim's `arena_take_arraybuilder` C entry point contract.
 pub unsafe extern "C" fn entry_arena_take_arraybuilder(
@@ -2113,18 +2113,18 @@ pub unsafe extern "C" fn entry_arena_take_arraybuilder(
     // SAFETY: Caller supplies null or valid writable `Arena` and valid writable `Builder`.
     unsafe { take_builder(arena.as_mut(), &mut *b) }
 }
-pub use free_object as entry_api_free_object;
+pub use clear_error as entry_api_clear_error;
 pub use free_array as entry_api_free_array;
 pub use free_dict as entry_api_free_dict;
-pub use clear_error as entry_api_clear_error;
+pub use free_object as entry_api_free_object;
 /// Retains Neovim's `api_metadata` C entry point.
 pub extern "C" fn entry_api_metadata() -> Object {
     metadata_cached()
 }
-pub use copy_string as entry_copy_string;
 pub use copy_array as entry_copy_array;
 pub use copy_dict as entry_copy_dict;
 pub use copy_object as entry_copy_object;
+pub use copy_string as entry_copy_string;
 /// # Safety
 /// Retains Neovim's `api_dict_to_keydict` C entry point contract.
 pub unsafe extern "C" fn entry_api_dict_to_keydict(
@@ -2137,9 +2137,9 @@ pub unsafe extern "C" fn entry_api_dict_to_keydict(
     unsafe { dict_to_key(v, hash, d, &mut *err) }
 }
 pub use key_to_dict as entry_api_keydict_to_dict;
-pub use luarefs_object as entry_api_luarefs_free_object;
-pub use luarefs_key as entry_api_luarefs_free_keydict;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
+pub use luarefs_key as entry_api_luarefs_free_keydict;
+pub use luarefs_object as entry_api_luarefs_free_object;
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers.

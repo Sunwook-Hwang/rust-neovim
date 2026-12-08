@@ -1685,7 +1685,11 @@ pub(crate) fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, at
         let Some(mut lb) = s.planes_mut() else {
             return 0;
         };
-        if col < max && !bytes.is_empty() && col > first && col < last && lb.chars[col as usize] == 0
+        if col < max
+            && !bytes.is_empty()
+            && col > first
+            && col < last
+            && lb.chars[col as usize] == 0
         {
             lb.chars[(col - 1) as usize] = ascii(b'>');
         }
@@ -2466,7 +2470,8 @@ mod tests {
         let mut old_attrs = [1, 2, 3, 4];
         let old_vcols = [10, 11, 12, 13];
         let old_offsets = [0, 2];
-        let old_ref = GridPlanesRef::from_slices(&old_chars, &old_attrs, &old_vcols, &old_offsets, 2, 2);
+        let old_ref =
+            GridPlanesRef::from_slices(&old_chars, &old_attrs, &old_vcols, &old_offsets, 2, 2);
 
         let mut new_chars = [0u32; 9];
         let mut new_attrs = [0i32; 9];
@@ -2480,8 +2485,14 @@ mod tests {
         };
         init_allocated_planes(&mut new_planes, Some(&old_ref), 3, 3, true);
         assert_eq!(new_planes.line_offsets, &[0, 3, 6]);
-        assert_eq!(&new_planes.chars[0..3], &[b'A' as u32, b'B' as u32, ascii(b' ')]);
-        assert_eq!(&new_planes.chars[3..6], &[b'C' as u32, b'D' as u32, ascii(b' ')]);
+        assert_eq!(
+            &new_planes.chars[0..3],
+            &[b'A' as u32, b'B' as u32, ascii(b' ')]
+        );
+        assert_eq!(
+            &new_planes.chars[3..6],
+            &[b'C' as u32, b'D' as u32, ascii(b' ')]
+        );
         assert_eq!(&new_planes.chars[6..9], &[ascii(b' '); 3]);
         assert_eq!(&new_planes.attrs[6..9], &[0; 3]);
 

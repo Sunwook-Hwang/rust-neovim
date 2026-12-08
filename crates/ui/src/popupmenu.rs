@@ -335,9 +335,7 @@ fn ascii_printable_width_bytes(bytes: &[u8]) -> Option<i32> {
 
 #[inline]
 fn cached_item_width(bytes: &[u8], has_cellwidths: bool, cache: &mut PumSizeCache) -> i32 {
-    if !has_cellwidths
-        && let Some(w) = ascii_printable_width_bytes(bytes)
-    {
+    if !has_cellwidths && let Some(w) = ascii_printable_width_bytes(bytes) {
         return w;
     }
     if let Some(&w) = cache.non_ascii.get(bytes) {
@@ -402,11 +400,12 @@ fn compute_size_cached(changed: bool) {
                         base = base.max(cached_item_width(text.to_bytes(), has_cellwidths, cache));
                     }
                     if let Some(text) = item.kind {
-                        kind = kind.max(cached_item_width(text.to_bytes(), has_cellwidths, cache) + 1);
+                        kind =
+                            kind.max(cached_item_width(text.to_bytes(), has_cellwidths, cache) + 1);
                     }
                     if let Some(text) = item.extra {
-                        extra =
-                            extra.max(cached_item_width(text.to_bytes(), has_cellwidths, cache) + 1);
+                        extra = extra
+                            .max(cached_item_width(text.to_bytes(), has_cellwidths, cache) + 1);
                     }
                 }
                 (base, kind, extra)
@@ -1018,7 +1017,8 @@ fn fill_text_attrs(
                     } else {
                         unmatched_attr
                     };
-                    let cells = crate::grid::controller::slice_ptr2cells(tail, table).max(0) as usize;
+                    let cells =
+                        crate::grid::controller::slice_ptr2cells(tail, table).max(0) as usize;
                     let end = (cell_index + cells).min(attrs_row.len());
                     attrs_row[cell_index..end].fill(attr);
                     cell_index += cells;
@@ -1194,11 +1194,7 @@ fn with_pum_item<R>(index: i32, f: impl FnOnce(Option<PumItemView<'_>>) -> R) ->
     };
     with_pum_item_views(|iter| f(iter.nth(idx)))
 }
-fn with_pum_item_field<R>(
-    index: i32,
-    kind: i32,
-    f: impl FnOnce(Option<&CStr>) -> R,
-) -> R {
+fn with_pum_item_field<R>(index: i32, kind: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
     let Some(field) = PumItemField::from_raw(kind) else {
         return f(None);
     };
@@ -1374,9 +1370,7 @@ fn select_mouse() {
         match bounds.hit_test(row, col) {
             None => s.selected.set(-1),
             Some(index) => {
-                if with_pum_item_field(index, 0, |f| {
-                    f.is_some_and(|c| !c.to_bytes().is_empty())
-                }) {
+                if with_pum_item_field(index, 0, |f| f.is_some_and(|c| !c.to_bytes().is_empty())) {
                     s.selected.set(index);
                 }
             }
@@ -2273,9 +2267,8 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
             s.selected.set(selected);
             let flags = crate::input::complete::tail::reovim_get_cot_flags();
             let floating = flags & PREVIEW_FLAGS[1] != 0;
-            let selected_info_null = with_pum_item(selected, |item| {
-                item.is_none_or(|it| it.info.is_none())
-            });
+            let selected_info_null =
+                with_pum_item(selected, |item| item.is_none_or(|it| it.info.is_none()));
             if floating && selected_info_null {
                 let window = crate::value::window::reovim_win_float_find_preview();
                 if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
@@ -2293,7 +2286,8 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                     s.height.get(),
                     s.size.get(),
                 ));
-                let has_info = with_pum_item(selected, |item| item.is_some_and(|it| it.info.is_some()));
+                let has_info =
+                    with_pum_item(selected, |item| item.is_some_and(|it| it.info.is_some()));
                 if has_info
                     && crate::value::window::host::rows_val() > 10
                     && repeat <= 1
@@ -2336,7 +2330,8 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                     let cur_win = crate::value::window::host::curwin_live().expect("live curwin");
                     if cur_win.read(win::PREVIEW) != 0 || cur_win.read(win::FLOAT_INFO) {
                         let mut result = 1;
-                        let live_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+                        let live_buf =
+                            crate::value::window::host::curbuf_live().expect("live curbuf");
                         let buffer = live_buf.as_ptr();
                         if !resized
                             && live_buf.read(buf::WINDOWS) == 1
@@ -2376,16 +2371,16 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                         if result == 1 {
                             let mut line = 0;
                             let mut width = 0;
-                            let mut preview_win = crate::value::window::host::curwin_live_mut()
-                                .expect("live curwin");
+                            let mut preview_win =
+                                crate::value::window::host::curwin_live_mut().expect("live curwin");
                             with_pum_item(s.selected.get(), |item| {
                                 let info_cstr = item.and_then(|it| it.info);
                                 preview_text(&mut preview_win, info_cstr, &mut line, &mut width);
                             });
                             if repeat == 0 && !floating {
                                 line = line.min(p_pvh as i32);
-                                let cur = crate::value::window::host::curwin_live()
-                                    .expect("live curwin");
+                                let cur =
+                                    crate::value::window::host::curwin_live().expect("live curwin");
                                 if cur.read(win::HEIGHT) < line {
                                     crate::value::window::reovim_win_setheight_win(
                                         line,
@@ -2424,7 +2419,8 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                 let cur_ptr = crate::value::window::host::curwin_live()
                                     .map_or(ptr::null_mut(), LiveWindow::as_ptr);
                                 crate::cursor::viewport::reovim_validate_cursor(cur_ptr);
-                                if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+                                if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
+                                {
                                     crate::screen::redraw_live_later(&mut cw, REDRAW_SOME_VALID);
                                 }
                                 if resized && valid_window(saved_window) {
@@ -2509,7 +2505,10 @@ fn draw_rtl_segment(
             |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
         );
         let mut offset = 0usize;
-        let nul_pos = reversed.iter().position(|&b| b == 0).unwrap_or(reversed.len());
+        let nul_pos = reversed
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(reversed.len());
         let mut cells = utf_string_cells_slice(&reversed[..nul_pos]);
         let padding = if seg.next_empty { 0 } else { 2 };
         if seg.limit - seg.total < cells + padding {
@@ -2639,10 +2638,7 @@ fn draw_pum_truncation_marker(style: PumTruncStyle, col: i32, needs_trunc: bool)
             };
             crate::grid::controller::with_linebuf_mut(|chars, attrs, _vcols| {
                 if let Ok(idx) = usize::try_from(right - 1) {
-                    if style.width > 1
-                        && idx > 0
-                        && chars.get(idx).copied() == Some(0)
-                    {
+                    if style.width > 1 && idx > 0 && chars.get(idx).copied() == Some(0) {
                         chars[idx - 1] = style.fill;
                     }
                     if let Some(slot) = chars.get_mut(idx) {

@@ -172,11 +172,7 @@ fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWin
                 tab.first_win_mut()
             };
             while let Some(mut win) = win_opt {
-                if win
-                    .as_ref()
-                    .buffer()
-                    .is_some_and(|wb| wb.raw() == b.raw())
-                {
+                if win.as_ref().buffer().is_some_and(|wb| wb.raw() == b.raw()) {
                     f(&mut win);
                 }
                 win_opt = win.into_next();
@@ -498,15 +494,7 @@ pub(crate) fn get_lines(
     };
     let mut sink = LineSink::for_output(state, &mut out);
     init_lines(&mut sink, size, arena);
-    collect_into(
-        b,
-        size,
-        start,
-        0,
-        c != (1u64 << 63),
-        Some(&mut sink),
-        arena,
-    );
+    collect_into(b, size, start, 0, c != (1u64 << 63), Some(&mut sink), arena);
     out
 }
 
@@ -1086,13 +1074,7 @@ fn set_text(
                 let pos = win.read(win_fields::CURSOR);
                 if pos.line >= sr as i32 && pos.line <= er as i32 {
                     fix_columns(
-                        win,
-                        sr as i32,
-                        sc as i32,
-                        er as i32,
-                        ec as i32,
-                        n as i32,
-                        last_cols,
+                        win, sr as i32, sc as i32, er as i32, ec as i32, n as i32, last_cols,
                     );
                 } else {
                     fix_cursor(win, sr as i32, er as i32, extra);
@@ -1342,10 +1324,7 @@ fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: *mut Arena, e: &mut Error
     } else {
         (0, 0)
     };
-    let items = [
-        helpers::integer(line as i64),
-        helpers::integer(col as i64),
-    ];
+    let items = [helpers::integer(line as i64), helpers::integer(col as i64)];
     // SAFETY: `arena` is null or valid writable on the main thread.
     unsafe { helpers::arena_array_from_slice(arena, &items) }
 }
@@ -1437,12 +1416,32 @@ fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
     // SAFETY: `u` (when non-null) is a live undo header on the main thread and `arena` is null or valid writable.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 7);
-        put(&mut out, c"flush_count", helpers::integer(flush_count as i64));
-        put(&mut out, c"current_lnum", helpers::integer(current_lnum as i64));
+        put(
+            &mut out,
+            c"flush_count",
+            helpers::integer(flush_count as i64),
+        );
+        put(
+            &mut out,
+            c"current_lnum",
+            helpers::integer(current_lnum as i64),
+        );
         put(&mut out, c"line_dirty", helpers::boolean(line_dirty));
-        put(&mut out, c"dirty_bytes", helpers::integer(dirty_bytes as i64));
-        put(&mut out, c"dirty_bytes2", helpers::integer(dirty_bytes2 as i64));
-        put(&mut out, c"virt_blocks", helpers::integer(virt_blocks as i64));
+        put(
+            &mut out,
+            c"dirty_bytes",
+            helpers::integer(dirty_bytes as i64),
+        );
+        put(
+            &mut out,
+            c"dirty_bytes2",
+            helpers::integer(dirty_bytes2 as i64),
+        );
+        put(
+            &mut out,
+            c"virt_blocks",
+            helpers::integer(virt_blocks as i64),
+        );
         if !u.is_null() {
             put(
                 &mut out,

@@ -973,7 +973,13 @@ fn get_many(
     );
     let to_entry = |mark: Pair| array(mark_to_array(mark, true, opts.details, hl_name, arena));
     let out: Vec<Object> = if reverse && !backwards {
-        marks.iter().copied().rev().take(rv_limit).map(to_entry).collect()
+        marks
+            .iter()
+            .copied()
+            .rev()
+            .take(rv_limit)
+            .map(to_entry)
+            .collect()
     } else {
         marks.iter().copied().map(to_entry).collect()
     };
@@ -1675,14 +1681,7 @@ fn clamp_set_mark_coords(
     Ok((line as i32, col as i32, line2, col2))
 }
 
-fn set_mark(
-    buf: i32,
-    ns: i64,
-    line: i64,
-    col: i64,
-    o: &SetOptions,
-    err: &mut Error,
-) -> i64 {
+fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Error) -> i64 {
     let mut spec = ExtmarkDecorSpec::new();
 
     let result = (|| -> Result<u32, ()> {
@@ -1786,13 +1785,7 @@ fn set_mark(
         if o.has(set_bits::BIT_VIRT_LINES_OVERFLOW) {
             let overflow_bytes = helpers::truncate_at_nul(api_str_bytes(&o.virt_lines_overflow));
             let Some(extra) = parse_virt_lines_overflow(overflow_bytes) else {
-                helpers::invalid_cstr(
-                    err,
-                    c"virt_lines_overflow",
-                    Some(overflow_bytes),
-                    0,
-                    true,
-                );
+                helpers::invalid_cstr(err, c"virt_lines_overflow", Some(overflow_bytes), 0, true);
                 return Err(());
             };
             vl_flags |= extra;
@@ -2937,11 +2930,10 @@ pub fn apply_diag_show_batch(
 mod tests {
     use super::{
         GetMany, GetOne, MANY_HL_NAME_BIT, NamespaceTable, ONE_HL_NAME_BIT, OffsetEncoding,
-        OwnedError, clamp_semantic_token_coords, clamp_set_mark_coords, empty_virt_text,
-        helpers, inline_highlight, materialize_virt_decorations, parse_extmark_filter,
-        parse_hl_mode, parse_virt_lines_overflow, parse_virt_text_pos,
-        resolve_diag_location_coords, set_bits, sign_from_inline, str_byteindex, str_utfindex,
-        validate_underline_bounds,
+        OwnedError, clamp_semantic_token_coords, clamp_set_mark_coords, empty_virt_text, helpers,
+        inline_highlight, materialize_virt_decorations, parse_extmark_filter, parse_hl_mode,
+        parse_virt_lines_overflow, parse_virt_text_pos, resolve_diag_location_coords, set_bits,
+        sign_from_inline, str_byteindex, str_utfindex, validate_underline_bounds,
     };
     use core::ffi::CStr;
 

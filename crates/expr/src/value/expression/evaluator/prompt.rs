@@ -57,8 +57,9 @@ pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
     let Some(live_buf) = (unsafe { LiveBuffer::from_raw(b.cast()) }) else {
         return ptr::null_mut();
     };
-    prompt_input_bytes(live_buf)
-        .map_or(ptr::null_mut(), |bytes| crate::value::duplicate_bytes(&bytes))
+    prompt_input_bytes(live_buf).map_or(ptr::null_mut(), |bytes| {
+        crate::value::duplicate_bytes(&bytes)
+    })
 }
 
 pub(crate) fn prompt_invoke_callback() {

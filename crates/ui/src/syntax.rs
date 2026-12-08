@@ -8133,7 +8133,11 @@ mod tests {
         apply_syn_sync_option(&mut block, SynSyncArg::MaxLines(100));
         apply_syn_sync_option(&mut block, SynSyncArg::LineBreaks(3));
         assert_eq!(
-            (block.sync_minlines, block.sync_maxlines, block.sync_linebreaks),
+            (
+                block.sync_minlines,
+                block.sync_maxlines,
+                block.sync_linebreaks
+            ),
             (25, 100, 3)
         );
         apply_syn_sync_option(&mut block, SynSyncArg::FromStart);
