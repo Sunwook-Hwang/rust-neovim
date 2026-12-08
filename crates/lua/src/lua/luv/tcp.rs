@@ -38,37 +38,29 @@ pub(super) const METHODS: &[SafeMethod] = &[
     (c"write_queue_size", luv_tcp_write_queue_size),
 ];
 
-/// Register `uv_tcp` metatable (inheriting `uv_stream` + `uv_handle`) and module functions.
-///
-/// Parse an IPv4 or IPv6 address + port into a `libc::sockaddr_storage`.
-#[inline(never)]
-pub(super) unsafe fn parse_sockaddr(
-    ip: *const core::ffi::c_char,
-    port: i32,
-    out: *mut libc::sockaddr_storage,
-) -> i32 {
-    // SAFETY: `out` is writable `sockaddr_storage` (large enough for both `sockaddr_in` and `sockaddr_in6`).
-    unsafe {
-        let mut ret = libuv::uv_ip4_addr(ip, port, out.cast());
-        if ret < 0 {
-            ret = libuv::uv_ip6_addr(ip, port, out.cast());
-        }
-        ret
-    }
-}
-
 #[inline(never)]
 pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sockaddr_storage {
     let host = s.check_cstr_ptr(host_idx);
     let mut out = MaybeUninit::<libc::sockaddr_storage>::zeroed();
     // SAFETY: `host` is a NUL-terminated Lua string and `out` is writable `sockaddr_storage`.
-    let rc = unsafe { parse_sockaddr(host.cast(), port, out.as_mut_ptr()) };
-    if rc < 0 {
-        let host_str = String::from_utf8_lossy(s.bytes_at(host_idx));
-        s.raise_error(&format!("Invalid IP address or port [{host_str}:{port}]"));
+    let parsed = unsafe {
+        let mut ret = libuv::uv_ip4_addr(host.cast(), port, out.as_mut_ptr().cast());
+        if ret < 0 {
+            ret = libuv::uv_ip6_addr(host.cast(), port, out.as_mut_ptr().cast());
+        }
+        if ret < 0 {
+            None
+        } else {
+            Some(out.assume_init())
+        }
+    };
+    match parsed {
+        Some(addr) => addr,
+        None => {
+            let host_str = String::from_utf8_lossy(s.bytes_at(host_idx));
+            s.raise_error(&format!("Invalid IP address or port [{host_str}:{port}]"));
+        }
     }
-    // SAFETY: `parse_sockaddr` returned 0, initializing `out`.
-    unsafe { out.assume_init() }
 }
 
 /// Push a Lua `{ ip = ..., family = "inet"|"inet6", port = ... }` table from `sockaddr_storage`.
@@ -110,21 +102,25 @@ pub(super) fn push_sockaddr(s: LuvStack, storage: &libc::sockaddr_storage) -> i3
 }
 
 /// Query a socket address (`getsockname` / `getpeername`) on a validated TCP or UDP handle.
-pub(super) fn query_sockname(
-    s: LuvStack,
-    kind: HandleKind,
-    op: unsafe extern "C" fn(*const c_void, *mut c_void, *mut i32) -> i32,
-) -> i32 {
+pub(super) fn query_sockname(s: LuvStack, kind: HandleKind, peer: bool) -> i32 {
     let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
     let mut len = size_of::<libc::sockaddr_storage>() as i32;
     let raw = handle::check_kind(s, 1, kind);
-    // SAFETY: `check_kind` validated `raw` and `storage` is writable for `len` bytes.
-    let ret = unsafe { op(raw, storage.as_mut_ptr().cast(), &mut len) };
-    if ret < 0 {
-        return s.push_error(ret);
-    }
-    // SAFETY: `op` returned 0, initializing `storage`.
-    let storage = unsafe { storage.assume_init() };
+    // SAFETY: `check_kind` validated `raw` and `storage` is writable for `len` bytes; initialized on 0.
+    let storage = unsafe {
+        let out = storage.as_mut_ptr().cast();
+        let ret = match (kind, peer) {
+            (HandleKind::Tcp, false) => libuv::uv_tcp_getsockname(raw, out, &mut len),
+            (HandleKind::Tcp, true) => libuv::uv_tcp_getpeername(raw, out, &mut len),
+            (HandleKind::Udp, false) => libuv::uv_udp_getsockname(raw, out, &mut len),
+            (HandleKind::Udp, true) => libuv::uv_udp_getpeername(raw, out, &mut len),
+            _ => -libc::EINVAL,
+        };
+        if ret < 0 {
+            return s.push_error(ret);
+        }
+        storage.assume_init()
+    };
     push_sockaddr(s, &storage)
 }
 
@@ -148,22 +144,10 @@ fn parse_af_flags(s: LuvStack, idx: i32) -> Option<u32> {
 }
 
 fn luv_new_tcp(s: LuvStack) -> i32 {
-    let flags = parse_af_flags(s, 1);
-    // SAFETY: `s.raw()` is a live Lua state; `handle::alloc` and `uv_tcp_init*` initialize the handle.
-    unsafe {
-        let ctx = context(s.raw());
-        let raw = handle::alloc(s.raw(), HandleKind::Tcp);
-        let ret = match flags {
-            Some(f) => libuv::uv_tcp_init_ex((*ctx).loop_, raw, f),
-            None => libuv::uv_tcp_init((*ctx).loop_, raw),
-        };
-        if ret < 0 {
-            handle::discard_uninitialized(s.raw(), raw);
-            return s.push_error(ret);
-        }
-        handle::setup(s.raw(), ctx, raw, HandleKind::Tcp);
+    match parse_af_flags(s, 1) {
+        Some(f) => handle::init_handle_arg(s, HandleKind::Tcp, f, libuv::uv_tcp_init_ex),
+        None => handle::init_simple_handle(s, HandleKind::Tcp, libuv::uv_tcp_init),
     }
-    1
 }
 
 fn luv_tcp_open(s: LuvStack) -> i32 {
@@ -226,21 +210,11 @@ fn luv_tcp_bind(s: LuvStack) -> i32 {
 }
 
 fn luv_tcp_getsockname(s: LuvStack) -> i32 {
-    let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
-    let mut len = size_of::<libc::sockaddr_storage>() as i32;
-    let raw = handle::check_kind(s, 1, HandleKind::Tcp);
-    // SAFETY: `check_kind` validated `raw` and `storage` is writable for `len` bytes.
-    let ret = unsafe { libuv::uv_tcp_getsockname(raw, storage.as_mut_ptr().cast(), &mut len) };
-    if ret < 0 {
-        return s.push_error(ret);
-    }
-    // SAFETY: `uv_tcp_getsockname` returned 0, initializing `storage`.
-    let storage = unsafe { storage.assume_init() };
-    push_sockaddr(s, &storage)
+    query_sockname(s, HandleKind::Tcp, false)
 }
 
 fn luv_tcp_getpeername(s: LuvStack) -> i32 {
-    query_sockname(s, HandleKind::Tcp, libuv::uv_tcp_getpeername)
+    query_sockname(s, HandleKind::Tcp, true)
 }
 
 fn luv_tcp_connect(s: LuvStack) -> i32 {
@@ -288,10 +262,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
 }
 
 fn luv_tcp_write_queue_size(s: LuvStack) -> i32 {
-    // SAFETY: `stream::check` validates the live stream handle.
-    let size = unsafe { libuv::uv_stream_get_write_queue_size(stream::check(s, 1)) };
-    s.push_integer(size as isize);
-    1
+    stream::queue_size(s)
 }
 
 fn parse_socketpair_args(s: LuvStack) -> (i32, i32, [i32; 2]) {

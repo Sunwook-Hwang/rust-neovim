@@ -235,19 +235,23 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
     1
 }
 
-/// `uv.os_unsetenv(name) -> true | (nil, err, name)`
-pub(super) fn luv_os_unsetenv(s: LuvStack) -> i32 {
-    let nbytes = s.check_lstring(1);
-    let Ok(cname) = CString::new(nbytes) else {
+fn run_cstr_status_op<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> i32 {
+    let bytes = s.check_lstring(1);
+    let Ok(cstr) = CString::new(bytes) else {
         return s.push_uv_error(-libc::EINVAL, None);
     };
-    // SAFETY: `cname` is a valid NUL-terminated C string.
-    let status = unsafe { os::unsetenv(cname.as_ptr().cast()) };
+    // SAFETY: `cstr` is a valid NUL-terminated C string.
+    let status = unsafe { op(cstr.as_ptr().cast()) };
     if status < 0 {
-        return s.push_uv_error(status as c_int, None);
+        return s.push_uv_error(status, None);
     }
     s.push_bool(true);
     1
+}
+
+/// `uv.os_unsetenv(name) -> true | (nil, err, name)`
+pub(super) fn luv_os_unsetenv(s: LuvStack) -> i32 {
+    run_cstr_status_op(s, crate::ffi::libuv::uv_os_unsetenv)
 }
 
 /// `uv.os_uname() -> table | (nil, err, name)`
@@ -460,17 +464,7 @@ pub(super) fn luv_get_process_title(s: LuvStack) -> i32 {
 
 /// `uv.set_process_title(title) -> true | (nil, err, name)`
 pub(super) fn luv_set_process_title(s: LuvStack) -> i32 {
-    let title = s.check_lstring(1);
-    let Ok(ctitle) = CString::new(title) else {
-        return s.push_uv_error(-libc::EINVAL, None);
-    };
-    // SAFETY: `ctitle` is a valid NUL-terminated C string.
-    let status = unsafe { crate::ffi::libuv::uv_set_process_title(ctitle.as_ptr()) };
-    if status < 0 {
-        return s.push_uv_error(status, None);
-    }
-    s.push_bool(true);
-    1
+    run_cstr_status_op(s, crate::ffi::libuv::uv_set_process_title)
 }
 
 /// `uv.os_getpriority(pid) -> integer | (nil, err, name)`
@@ -569,16 +563,21 @@ pub(super) fn luv_if_indextoiid(s: LuvStack) -> i32 {
     if_index_query(s, crate::ffi::libuv::uv_if_indextoiid)
 }
 
+#[cfg(unix)]
+fn set_posix_id<T>(s: LuvStack, id: T, op: unsafe extern "C" fn(T) -> c_int, err_msg: &str) -> i32 {
+    // SAFETY: `op` (`setuid`/`setgid`) takes a scalar POSIX ID.
+    let rc = unsafe { op(id) };
+    if rc == -1 {
+        s.raise_error(err_msg);
+    }
+    0
+}
+
 /// `uv.setgid(gid)`
 #[cfg(unix)]
 pub(super) fn luv_setgid(s: LuvStack) -> i32 {
     let gid = s.check_integer(1) as libc::gid_t;
-    // SAFETY: `libc::setgid` takes a scalar `gid_t`.
-    let rc = unsafe { libc::setgid(gid) };
-    if rc == -1 {
-        s.raise_error("Error setting GID");
-    }
-    0
+    set_posix_id(s, gid, libc::setgid, "Error setting GID")
 }
 
 #[repr(C)]
@@ -807,12 +806,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
 #[cfg(unix)]
 pub(super) fn luv_setuid(s: LuvStack) -> i32 {
     let uid = s.check_integer(1) as libc::uid_t;
-    // SAFETY: `libc::setuid` takes a scalar `uid_t`.
-    let rc = unsafe { libc::setuid(uid) };
-    if rc == -1 {
-        s.raise_error("Error setting UID");
-    }
-    0
+    set_posix_id(s, uid, libc::setuid, "Error setting UID")
 }
 
 #[cfg(test)]

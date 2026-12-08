@@ -70,22 +70,21 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
     s.push_result(ret)
 }
 
-fn luv_print_all_handles(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state; `uv_print_all_handles` writes to stderr.
+fn loop_print_handles(s: LuvStack, op: unsafe extern "C" fn(*mut c_void, *mut c_void)) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state; `op` writes to stderr.
     unsafe {
         let ctx = context(s.raw());
-        libuv::uv_print_all_handles((*ctx).loop_, libc_ext::stderr);
+        op((*ctx).loop_, libc_ext::stderr);
     }
     0
 }
 
+fn luv_print_all_handles(s: LuvStack) -> i32 {
+    loop_print_handles(s, libuv::uv_print_all_handles)
+}
+
 fn luv_print_active_handles(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state; `uv_print_active_handles` writes to stderr.
-    unsafe {
-        let ctx = context(s.raw());
-        libuv::uv_print_active_handles((*ctx).loop_, libc_ext::stderr);
-    }
-    0
+    loop_print_handles(s, libuv::uv_print_active_handles)
 }
 
 fn luv_run(s: LuvStack) -> i32 {
@@ -134,9 +133,32 @@ fn luv_loop_mode(s: LuvStack) -> i32 {
     1
 }
 
+fn loop_i32_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
+    unsafe { op((*context(s.raw())).loop_) }
+}
+
+#[derive(Clone, Copy)]
+enum LoopU64Metric {
+    Now,
+    MetricsIdleTime,
+}
+
+fn loop_u64_query(s: LuvStack, metric: LoopU64Metric) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
+    let val = unsafe {
+        let loop_ = (*context(s.raw())).loop_;
+        match metric {
+            LoopU64Metric::Now => libuv::uv_now(loop_),
+            LoopU64Metric::MetricsIdleTime => libuv::uv_metrics_idle_time(loop_),
+        }
+    };
+    s.push_number(val as f64);
+    1
+}
+
 fn luv_loop_alive(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    let ret = unsafe { libuv::uv_loop_alive((*context(s.raw())).loop_) };
+    let ret = loop_i32_query(s, libuv::uv_loop_alive);
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -155,8 +177,7 @@ fn luv_stop(s: LuvStack) -> i32 {
 }
 
 fn luv_backend_fd(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    let fd = unsafe { libuv::uv_backend_fd((*context(s.raw())).loop_) };
+    let fd = loop_i32_query(s, libuv::uv_backend_fd);
     if fd < 0 {
         s.push_nil();
     } else {
@@ -166,17 +187,13 @@ fn luv_backend_fd(s: LuvStack) -> i32 {
 }
 
 fn luv_backend_timeout(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    let timeout = unsafe { libuv::uv_backend_timeout((*context(s.raw())).loop_) };
+    let timeout = loop_i32_query(s, libuv::uv_backend_timeout);
     s.push_integer(timeout as isize);
     1
 }
 
 fn luv_now(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    let now = unsafe { libuv::uv_now((*context(s.raw())).loop_) };
-    s.push_number(now as f64);
-    1
+    loop_u64_query(s, LoopU64Metric::Now)
 }
 
 fn luv_update_time(s: LuvStack) -> i32 {
@@ -225,10 +242,7 @@ fn luv_walk(s: LuvStack) -> i32 {
 }
 
 fn luv_metrics_idle_time(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state.
-    let idle = unsafe { libuv::uv_metrics_idle_time((*context(s.raw())).loop_) };
-    s.push_number(idle as f64);
-    1
+    loop_u64_query(s, LoopU64Metric::MetricsIdleTime)
 }
 
 fn luv_metrics_info(s: LuvStack) -> i32 {

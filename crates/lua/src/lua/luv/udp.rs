@@ -296,11 +296,11 @@ fn luv_udp_connect(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_getsockname(s: LuvStack) -> i32 {
-    query_sockname(s, HandleKind::Udp, libuv::uv_udp_getsockname)
+    query_sockname(s, HandleKind::Udp, false)
 }
 
 fn luv_udp_getpeername(s: LuvStack) -> i32 {
-    query_sockname(s, HandleKind::Udp, libuv::uv_udp_getpeername)
+    query_sockname(s, HandleKind::Udp, true)
 }
 
 fn membership(s: LuvStack, index: i32) -> i32 {
@@ -361,13 +361,7 @@ fn luv_udp_set_multicast_ttl(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_set_multicast_interface(s: LuvStack) -> i32 {
-    // SAFETY: `s.raw()` is a live Lua state and `iface` is a NUL-terminated Lua string.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let iface = s.check_cstr_ptr(2);
-        libuv::uv_udp_set_multicast_interface(raw, iface.cast())
-    };
-    s.push_result(status)
+    handle::run_handle_cstr_op(s, HandleKind::Udp, 2, libuv::uv_udp_set_multicast_interface)
 }
 
 fn luv_udp_set_broadcast(s: LuvStack) -> i32 {

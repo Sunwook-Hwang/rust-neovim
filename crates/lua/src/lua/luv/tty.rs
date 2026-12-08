@@ -1,6 +1,6 @@
 //! Lua terminal handles and virtual-terminal state.
 
-use super::{HandleKind, LuvStack, SafeMethod, context, handle};
+use super::{HandleKind, LuvStack, SafeMethod, handle};
 use crate::runtime_rs::uv::luv_pipe_tty as uv;
 use core::ffi::CStr;
 
@@ -60,18 +60,7 @@ fn new(s: LuvStack) -> i32 {
     let fd = s.check_integer(1) as i32;
     s.check_type(2, 1); // LUA_TBOOLEAN
     let readable = i32::from(s.to_bool(2));
-    // SAFETY: Lua validates the args before creating aligned UV_TTY storage.
-    unsafe {
-        let ctx = context(s.raw());
-        let h = handle::alloc(s.raw(), KIND);
-        let status = uv::tty_init((*ctx).loop_, h, fd, readable);
-        if status < 0 {
-            handle::discard_uninitialized(s.raw(), h);
-            return s.push_error(status);
-        }
-        handle::setup(s.raw(), ctx, h, KIND);
-    }
-    1
+    handle::init_handle_arg2(s, KIND, fd, readable, uv::tty_init)
 }
 
 fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {

@@ -325,7 +325,7 @@ fn set_blocking(s: LuvStack) -> i32 {
     s.push_result(status)
 }
 
-fn queue_size(s: LuvStack) -> i32 {
+pub(super) fn queue_size(s: LuvStack) -> i32 {
     // SAFETY: the native query receives a live checked stream.
     let pending = unsafe { uv::pending_write_bytes(check(s, 1)) };
     s.push_integer(pending as isize);

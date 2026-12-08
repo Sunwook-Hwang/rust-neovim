@@ -337,22 +337,27 @@ fn close(s: LuvStack) -> i32 {
     0
 }
 
-macro_rules! predicate {
-    ($name:ident, $query:ident) => {
-        fn $name(s: LuvStack) -> i32 {
-            // SAFETY: the query receives a validated native handle and writes no Lua-owned memory.
-            let status = unsafe { uv::$query(check(s, 1)) };
-            if status < 0 {
-                return s.push_error(status);
-            }
-            s.push_bool(status != 0);
-            1
-        }
-    };
+fn handle_predicate(s: LuvStack, query: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
+    // SAFETY: the query receives a validated native handle and writes no Lua-owned memory.
+    let status = unsafe { query(check(s, 1)) };
+    if status < 0 {
+        return s.push_error(status);
+    }
+    s.push_bool(status != 0);
+    1
 }
-predicate!(is_active, is_active);
-predicate!(is_closing, handle_is_closing);
-predicate!(has_ref, has_ref);
+
+fn is_active(s: LuvStack) -> i32 {
+    handle_predicate(s, uv::is_active)
+}
+
+fn is_closing(s: LuvStack) -> i32 {
+    handle_predicate(s, uv::handle_is_closing)
+}
+
+fn has_ref(s: LuvStack) -> i32 {
+    handle_predicate(s, uv::has_ref)
+}
 
 fn handle_void_op(s: LuvStack, op: unsafe extern "C" fn(RawHandle)) -> i32 {
     // SAFETY: `check` validates the live libuv handle before invoking `op`.
@@ -460,7 +465,7 @@ pub(super) unsafe extern "C" fn simple_event_cb(raw: *mut c_void) {
     }
 }
 
-/// Allocate and initialize a simple loop handle (`idle`, `check`, `prepare`, `timer`).
+/// Allocate and initialize a simple loop handle (`idle`, `check`, `prepare`, `timer`, `tcp`).
 pub(super) fn init_simple_handle(
     s: LuvStack,
     kind: HandleKind,
@@ -480,18 +485,18 @@ pub(super) fn init_simple_handle(
     1
 }
 
-/// Allocate and initialize a handle taking an integer fd/socket argument (`poll`, `socket_poll`).
-pub(super) fn init_fd_handle(
+/// Allocate and initialize a handle taking one scalar argument (`poll`, `pipe`, `tcp_ex`).
+pub(super) fn init_handle_arg<T>(
     s: LuvStack,
     kind: HandleKind,
-    init: unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> i32,
+    arg: T,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void, T) -> i32,
 ) -> i32 {
-    let fd = s.check_integer(1) as i32;
     // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
     unsafe {
         let ctx = super::context(s.raw());
         let raw = alloc(s.raw(), kind);
-        let ret = init((*ctx).loop_, raw, fd);
+        let ret = init((*ctx).loop_, raw, arg);
         if ret < 0 {
             discard_uninitialized(s.raw(), raw);
             return s.push_error(ret);
@@ -499,6 +504,38 @@ pub(super) fn init_fd_handle(
         setup(s.raw(), ctx, raw, kind);
     }
     1
+}
+
+/// Allocate and initialize a handle taking two scalar arguments (`tty`).
+pub(super) fn init_handle_arg2<A, B>(
+    s: LuvStack,
+    kind: HandleKind,
+    a: A,
+    b: B,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void, A, B) -> i32,
+) -> i32 {
+    // SAFETY: `s.raw()` is a live Lua state; `alloc` and `init` initialize the handle.
+    unsafe {
+        let ctx = super::context(s.raw());
+        let raw = alloc(s.raw(), kind);
+        let ret = init((*ctx).loop_, raw, a, b);
+        if ret < 0 {
+            discard_uninitialized(s.raw(), raw);
+            return s.push_error(ret);
+        }
+        setup(s.raw(), ctx, raw, kind);
+    }
+    1
+}
+
+/// Allocate and initialize a handle taking an integer fd/socket argument (`poll`, `socket_poll`).
+pub(super) fn init_fd_handle(
+    s: LuvStack,
+    kind: HandleKind,
+    init: unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> i32,
+) -> i32 {
+    let fd = s.check_integer(1) as i32;
+    init_handle_arg(s, kind, fd, init)
 }
 
 /// Start a simple 0-argument event handle (`idle`, `check`, `prepare`).
@@ -527,6 +564,20 @@ pub(super) fn run_handle_op(
         let raw = check_kind(s, 1, kind);
         op(raw)
     };
+    s.push_result(status)
+}
+
+/// Invoke a libuv handle operation taking a NUL-terminated string argument (`pipe_bind`, `udp_set_multicast_interface`).
+pub(super) fn run_handle_cstr_op(
+    s: LuvStack,
+    kind: HandleKind,
+    arg_idx: i32,
+    op: unsafe extern "C" fn(*mut c_void, *const core::ffi::c_char) -> i32,
+) -> i32 {
+    let raw = check_kind(s, 1, kind);
+    let arg = s.check_cstr_ptr(arg_idx);
+    // SAFETY: `check_kind` validates `raw` and `check_cstr_ptr` returns a NUL-terminated Lua string.
+    let status = unsafe { op(raw, arg.cast()) };
     s.push_result(status)
 }
 

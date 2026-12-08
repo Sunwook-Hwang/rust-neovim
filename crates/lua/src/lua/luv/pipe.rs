@@ -16,18 +16,7 @@ fn new(s: LuvStack) -> i32 {
         s.arg_error(1, c"Expected boolean or nil");
     }
     let ipc = i32::from(s.to_bool(1));
-    // SAFETY: The Lua stack owns all arguments and the userdata anchors aligned pipe storage.
-    unsafe {
-        let ctx = context(s.raw());
-        let h = handle::alloc(s.raw(), KIND);
-        let status = uv::pipe_init((*ctx).loop_, h, ipc);
-        if status < 0 {
-            handle::discard_uninitialized(s.raw(), h);
-            return s.push_error(status);
-        }
-        handle::setup(s.raw(), ctx, h, KIND);
-    }
-    1
+    handle::init_handle_arg(s, KIND, ipc, uv::pipe_init)
 }
 
 fn open(s: LuvStack) -> i32 {
@@ -36,11 +25,7 @@ fn open(s: LuvStack) -> i32 {
 }
 
 fn bind(s: LuvStack) -> i32 {
-    let h = handle::check_kind(s, 1, KIND);
-    let name = s.check_cstr_ptr(2);
-    // SAFETY: The live pipe and its NUL-terminated name remain valid through the native call.
-    let status = unsafe { uv::pipe_bind(h, name) };
-    s.push_result(status)
+    handle::run_handle_cstr_op(s, KIND, 2, crate::ffi::libuv::uv_pipe_bind)
 }
 
 fn connect(s: LuvStack) -> i32 {

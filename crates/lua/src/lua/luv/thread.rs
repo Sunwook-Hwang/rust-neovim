@@ -177,18 +177,22 @@ fn check_thread(s: LuvStack, index: i32) -> *mut ThreadHandle {
     s.inner().check_udata(index, THREAD_MT).cast()
 }
 
+fn check_thread_tid(s: LuvStack, index: i32) -> usize {
+    let th = check_thread(s, index);
+    // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
+    unsafe { (*th).tid }
+}
+
 /// Returns the thread handle at `index`, or raises `ESRCH` once its native ID was released.
 ///
 /// `join`, `detach`, and the exit notification clear `tid` to 0. Passing that 0 (or the
 /// stale ID) to `pthread_join`/`pthread_detach`/`pthread_*sched*`/`pthread_*affinity_np` is
 /// undefined: macOS returns `ESRCH`, glibc dereferences the descriptor and faults.
 fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
-    let th = check_thread(s, index);
-    // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
-    if unsafe { (*th).tid } == 0 {
+    if check_thread_tid(s, index) == 0 {
         return Err(s.push_error(-libc::ESRCH));
     }
-    Ok(th)
+    Ok(check_thread(s, index))
 }
 
 fn new_thread_userdata(s: LuvStack, id: usize) -> *mut ThreadHandle {
@@ -204,9 +208,7 @@ fn new_thread_userdata(s: LuvStack, id: usize) -> *mut ThreadHandle {
 }
 
 fn luv_thread_tostring(s: LuvStack) -> i32 {
-    let th = check_thread(s, 1);
-    // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
-    let tid = unsafe { (*th).tid };
+    let tid = check_thread_tid(s, 1);
     let formatted = format!("uv_thread_t: {:p}", tid as *const c_void);
     s.push_bytes(formatted.as_bytes());
     1
