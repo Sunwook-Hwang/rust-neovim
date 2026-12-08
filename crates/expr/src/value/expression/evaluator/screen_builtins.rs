@@ -54,61 +54,55 @@ fn decode_cell_codepoints(bytes: &[u8]) -> Vec<i64> {
 }
 
 fn screen_grid_at(row: i32, col: i32) -> Option<(&'static Grid, i32, i32)> {
-    // SAFETY: Flushes pending message scroll and resolves the live screen grid at `(row, col)` on the main thread.
-    unsafe {
+    // SAFETY: Flushes pending message scroll and borrows the live `ScreenGrid` at `(row, col)` on the main thread.
+    let g = unsafe {
         funcs_retired::native::msg_scroll_flush();
-        let grid = funcs_retired::native::ui_comp_get_grid_at_coord(row, col);
-        if grid.is_null() {
-            return None;
-        }
-        let g = &*grid;
-        let adj_row = row - g.comp_row;
-        let adj_col = col - g.comp_col;
-        grid_in_bounds(g, adj_row, adj_col).then_some((g, adj_row, adj_col))
-    }
+        funcs_retired::native::ui_comp_get_grid_at_coord(row, col).as_ref()?
+    };
+    let adj_row = row.checked_sub(g.comp_row)?;
+    let adj_col = col.checked_sub(g.comp_col)?;
+    grid_in_bounds(g, adj_row, adj_col).then_some((g, adj_row, adj_col))
 }
 
-fn read_cell_cstr<'a>(grid: &Grid, row: i32, col: i32, buf: &'a mut [u8; 33]) -> &'a CStr {
-    // SAFETY: `grid` is live and bounds-checked by `screen_grid_at`; `buf` holds up to 32 bytes + NUL.
+fn read_screen_cell<'a>(
+    grid: &Grid,
+    row: i32,
+    col: i32,
+    mut buf: Option<&'a mut [u8; 33]>,
+) -> (i32, &'a [u8]) {
+    let mut attr = -1;
+    // SAFETY: `grid` is live and bounds-checked by `screen_grid_at`; `attr` is writable stack
+    // storage, and any supplied `buf` holds 32 UTF-8 bytes plus a trailing NUL.
     unsafe {
         let ch = funcs_retired::native::grid_getchar(
             ptr::from_ref(grid).cast_mut(),
             row,
             col,
-            ptr::null_mut(),
+            &raw mut attr,
         );
-        funcs_retired::native::schar_get(buf.as_mut_ptr(), ch);
+        if let Some(out) = buf.as_deref_mut() {
+            funcs_retired::native::schar_get(out.as_mut_ptr(), ch);
+        }
     }
-    CStr::from_bytes_until_nul(buf).unwrap_or(c"")
+    let bytes = buf.map_or(&[][..], |b| {
+        CStr::from_bytes_until_nul(b).unwrap_or(c"").to_bytes()
+    });
+    (attr, bytes)
 }
 
 pub(crate) fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
-    let attr = match screen_grid_at(row, col) {
-        None => -1,
-        Some((grid, r, c)) => {
-            // SAFETY: `screen_grid_at` verified `0 <= r < grid.rows` and `0 <= c < grid.cols`.
-            unsafe {
-                i64::from(
-                    *grid
-                        .attrs
-                        .add(*grid.line_offset.add(r as usize) + c as usize),
-                )
-            }
-        }
-    };
+    let attr = screen_grid_at(row, col)
+        .map_or(-1, |(grid, r, c)| i64::from(read_screen_cell(grid, r, c, None).0));
     safe_tv::set_number(ret, attr);
 }
 
 pub(crate) fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
-    let ch = match screen_grid_at(row, col) {
-        None => -1,
-        Some((grid, r, c)) => {
-            let mut buf = [0u8; 33];
-            first_cell_codepoint(read_cell_cstr(grid, r, c, &mut buf).to_bytes())
-        }
-    };
+    let ch = screen_grid_at(row, col).map_or(-1, |(grid, r, c)| {
+        let mut buf = [0u8; 33];
+        first_cell_codepoint(read_screen_cell(grid, r, c, Some(&mut buf)).1)
+    });
     safe_tv::set_number(ret, ch);
 }
 
@@ -119,8 +113,7 @@ pub(crate) fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let mut buf = [0u8; 33];
-    let bytes = read_cell_cstr(grid, r, c, &mut buf).to_bytes();
-    for cp in decode_cell_codepoints(bytes) {
+    for cp in decode_cell_codepoints(read_screen_cell(grid, r, c, Some(&mut buf)).1) {
         out.push_number(cp);
     }
 }
@@ -132,8 +125,7 @@ pub(crate) fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let mut buf = [0u8; 33];
-    let bytes = read_cell_cstr(grid, r, c, &mut buf).to_bytes();
-    safe_tv::set_string_bytes(ret, bytes);
+    safe_tv::set_string_bytes(ret, read_screen_cell(grid, r, c, Some(&mut buf)).1);
 }
 
 pub(crate) fn reovim_f_screencol(ret: &mut Value) {

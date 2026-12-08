@@ -2,10 +2,10 @@
 #[allow(unused_imports)]
 use self::environment_funcs_retired::*;
 use super::*;
-use crate::allocation::xmemdupz;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalRef};
+use std::collections::HashSet;
 
 const MICROSOFT: bool = cfg!(windows);
 const SEPARATOR: i8 = if cfg!(windows) {
@@ -61,6 +61,20 @@ fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
     }
 }
 
+/// Pure Safe Rust UTF-8 uppercase conversion used for Windows environment keys.
+fn uppercase_utf8_bytes(source: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(source.len());
+    let mut rest = source;
+    while !rest.is_empty() {
+        let (step, c) = reovim_base::utf8::decode_with_length_slice(rest);
+        let mapped = reovim_base::utf8proc::toupper(c);
+        let mut buf = [0u8; 7];
+        out.extend_from_slice(safe_tv::encode_utf_char(mapped, &mut buf));
+        rest = &rest[step..];
+    }
+    out
+}
+
 pub(crate) fn reovim_f_environ(ret: &mut Value) {
     let entries: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
         .map(|(k, v)| (os_str_bytes(&k), os_str_bytes(&v)))
@@ -69,50 +83,21 @@ pub(crate) fn reovim_f_environ(ret: &mut Value) {
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
     };
-    let dict_ptr = dict.as_ptr();
-    let mut key_buf = Vec::new();
-    let mut val_buf = Vec::new();
-    // SAFETY: `dict_ptr` is a live `Dict` allocated into `ret`, and `key_buf`/`val_buf` are NUL-terminated.
-    unsafe {
-        for (key_bytes, val_bytes) in entries.into_iter().rev() {
-            if key_bytes.is_empty() {
-                continue;
-            }
-            let len = key_bytes.len();
-            key_buf.clear();
-            key_buf.extend_from_slice(&key_bytes);
-            key_buf.push(0);
-            val_buf.clear();
-            val_buf.extend_from_slice(&val_bytes);
-            val_buf.push(0);
-            if MICROSOFT {
-                let Ok(key_cstr) = CStr::from_bytes_with_nul(&key_buf) else {
-                    continue;
-                };
-                let key = environment_funcs_retired::environment_uppercase(key_cstr);
-                if crate::value::reovim_tv_dict_find(dict_ptr, key, len as isize).is_null() {
-                    crate::value::reovim_tv_dict_add_str_len(
-                        dict_ptr,
-                        key,
-                        len,
-                        val_buf.as_ptr(),
-                        -1,
-                    );
-                }
-                crate::allocation::xfree(key.cast());
-            } else {
-                let key = key_buf.as_ptr();
-                if crate::value::reovim_tv_dict_find(dict_ptr, key, len as isize).is_null() {
-                    crate::value::reovim_tv_dict_add_str_len(
-                        dict_ptr,
-                        key,
-                        len,
-                        val_buf.as_ptr(),
-                        -1,
-                    );
-                }
-            }
+    let mut seen = HashSet::with_capacity(entries.len());
+    for (key_bytes, val_bytes) in entries.into_iter().rev() {
+        if key_bytes.is_empty() {
+            continue;
         }
+        let key = if MICROSOFT {
+            uppercase_utf8_bytes(&key_bytes)
+        } else {
+            key_bytes
+        };
+        if key.contains(&0) || seen.contains(&key) {
+            continue;
+        }
+        safe_tv::dict_add_bytes(&mut dict, &key, &val_bytes);
+        seen.insert(key);
     }
 }
 
@@ -152,38 +137,42 @@ pub(crate) fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
+/// Pure Safe Rust path concatenation for `xdg_var_list` entries.
+fn join_xdg_entry(dir: &[u8], app: &[u8], path_sep: u8) -> Vec<u8> {
+    let mut entry = Vec::with_capacity(dir.len() + 1 + app.len());
+    entry.extend_from_slice(dir);
+    if !reovim_base::paths::ends_with_separator(dir, reovim_base::paths::HOST_PATH_FLAGS) {
+        entry.push(path_sep);
+    }
+    entry.extend_from_slice(app);
+    entry
+}
+
 fn xdg_var_list(kind: i32, ret: &mut Value) {
     let mut ret_val = crate::value::ValueMut::from_value(ret);
     let Some(mut list) = ret_val.alloc_list(-2) else {
         return;
     };
-    let list_ptr = list.as_ptr();
-    // SAFETY: `list_ptr` is a live `List` allocated into `ret` on the editor main thread.
-    unsafe {
+    // SAFETY: `reovim_environment_xdg` returns null or an `xfree`-owned C string, and
+    // `reovim_environment_app` returns a live NUL-terminated C string on the editor main thread.
+    let Some((dirs_bytes, app_bytes)) = (unsafe {
         let dirs = environment_funcs_retired::reovim_environment_xdg(kind);
         if dirs.is_null() {
-            return;
+            None
+        } else {
+            let dirs_vec = CStr::from_ptr(dirs.cast()).to_bytes().to_vec();
+            crate::allocation::xfree(dirs.cast());
+            let app = environment_funcs_retired::reovim_environment_app(false);
+            let app_vec = CStr::from_ptr(app.cast()).to_bytes().to_vec();
+            Some((dirs_vec, app_vec))
         }
-        let mut cursor = ptr::null();
-        let app = environment_funcs_retired::reovim_environment_app(false);
-        loop {
-            let mut len = 0;
-            let mut dir = ptr::null();
-            cursor =
-                funcs_retired::native::vim_env_iter(SEPARATOR, dirs, cursor, &mut dir, &mut len);
-            if !dir.is_null() && len > 0 {
-                let entry = funcs_retired::native::concat_fnames_realloc(
-                    xmemdupz(dir.cast(), len),
-                    app,
-                    true,
-                );
-                crate::value::reovim_tv_list_append_allocated_string(list_ptr, entry);
-            }
-            if cursor.is_null() {
-                break;
-            }
-        }
-        crate::allocation::xfree(dirs.cast());
+    }) else {
+        return;
+    };
+    let sep = SEPARATOR as u8;
+    let path_sep = if MICROSOFT { b'\\' } else { b'/' };
+    for dir in dirs_bytes.split(|&b| b == sep).filter(|d| !d.is_empty()) {
+        list.append_bytes(&join_xdg_entry(dir, &app_bytes, path_sep));
     }
 }
 
@@ -372,5 +361,16 @@ mod tests {
             Some(StdpathTarget::XdgList(6))
         );
         assert_eq!(StdpathTarget::from_bytes(b"invalid"), None);
+    }
+
+    #[test]
+    fn uppercase_utf8_bytes_and_join_xdg_entry_are_pure_safe() {
+        assert_eq!(uppercase_utf8_bytes(b"path_Var1"), b"PATH_VAR1");
+        assert_eq!(uppercase_utf8_bytes("äöü".as_bytes()), "ÄÖÜ".as_bytes());
+        assert_eq!(join_xdg_entry(b"/etc/xdg", b"rvim", b'/'), b"/etc/xdg/rvim");
+        assert_eq!(
+            join_xdg_entry(b"/etc/xdg/", b"rvim", b'/'),
+            b"/etc/xdg/rvim"
+        );
     }
 }
