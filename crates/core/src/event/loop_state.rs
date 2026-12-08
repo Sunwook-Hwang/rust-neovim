@@ -2,14 +2,10 @@
 use super::{multiqueue as q, runtime};
 pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
-use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
-    os_time::reovim_os_hrtime,
-};
+use crate::{allocation::reovim_xfree, os_time::reovim_os_hrtime};
 use core::{
     ffi::c_void,
     marker::PhantomData,
-    mem,
     ptr::{self, NonNull},
 };
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
@@ -123,9 +119,12 @@ pub(crate) unsafe fn handle_loop_poll_timeout(handle: *mut c_void) {
     }
 }
 pub(crate) unsafe fn handle_loop_poll_timer_closed(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv when the poll timer handle finishes closing; frees its owned `bool`.
+    // SAFETY: Invoked by libuv when the poll timer handle finishes closing; drops its owned `Box<bool>`.
     unsafe {
-        reovim_xfree(legacy::handle_data(handle));
+        let ptr = legacy::handle_data(handle).cast::<bool>();
+        if !ptr.is_null() {
+            drop(Box::from_raw(ptr));
+        }
     }
 }
 pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_void) {
@@ -137,14 +136,13 @@ pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_v
     }
 }
 unsafe extern "C" fn deferred_native(argv: *mut *mut c_void) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0] = Loop*` and `argv[1] = heap Event*`.
+    // SAFETY: Dispatched from `MultiQueue` with `argv[0] = Loop*` and `argv[1] = Box<q::Event>`.
     unsafe {
+        let event = *Box::from_raw((*argv.add(1)).cast::<q::Event>());
         let Some(lp) = LiveEventLoop::from_raw(*argv) else {
             return;
         };
-        let eventp = (*argv.add(1)).cast::<q::Event>();
-        q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_EVENTS), eventp.read());
-        reovim_xfree(eventp.cast());
+        q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_EVENTS), event);
     }
 }
 unsafe fn init(loop_: *mut c_void, _data: *mut c_void) {
@@ -181,7 +179,7 @@ unsafe fn init(loop_: *mut c_void, _data: *mut c_void) {
         ] {
             legacy::init_timer(uv, lp.field_ptr(offset));
         }
-        let timeout = reovim_xmalloc(mem::size_of::<bool>());
+        let timeout = Box::into_raw(Box::new(false)).cast::<c_void>();
         legacy::set_handle_data(lp.field_ptr(runtime::POLL_TIMER), timeout);
         crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
     }
@@ -270,10 +268,9 @@ unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event) {
     }
 }
 unsafe fn schedule_deferred(loop_: *mut c_void, event: q::Event) {
-    // SAFETY: Caller passes a live initialized `Loop`; `eventp` ownership transfers to `deferred_native`.
+    // SAFETY: Caller passes a live initialized `Loop`; `Box<q::Event>` ownership transfers to `deferred_native`.
     unsafe {
-        let eventp = reovim_xmalloc(mem::size_of::<q::Event>()).cast::<q::Event>();
-        eventp.write(event);
+        let eventp = Box::into_raw(Box::new(event));
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = loop_;
         argv[1] = eventp.cast();

@@ -17,7 +17,6 @@ use crate::runtime_rs::uv::error::UvError;
 use crate::{
     event::socket,
     ffi::libc_ext::snprintf,
-    garray::GArray,
     startup::{
         globals_retired as globals,
         main_retired::{os_exit, preserve_exit},
@@ -48,14 +47,6 @@ const VV_SEND_SERVER: i32 = 28;
 // File-scope statics previously defined in `event/libuv_proc.c`.
 pub(crate) static REOVIM_PROC_IS_TEARING_DOWN: SyncCell<bool> = SyncCell::new(false);
 pub(crate) static REOVIM_EXIT_NEED_DELAY: SyncCell<i32> = SyncCell::new(0);
-pub(crate) static REOVIM_SERVER_WATCHERS: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 0,
-    data: ptr::null_mut(),
-});
-pub(crate) static REOVIM_SERVER_COUNT: SyncCell<u32> = SyncCell::new(0);
 
 // Static callbacks previously defined in `event/libuv_proc.c`.
 
