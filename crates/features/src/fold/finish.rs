@@ -163,7 +163,7 @@ unsafe fn put_open_tree(file: *mut c_void, w: *mut c_void, array: *mut GArray, o
                     return 0;
                 }
             } else {
-                let depth = level(w, offset + (*f).top);
+                let depth = reovim_fold_level_window(w, offset + (*f).top);
                 let limit = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::FOLDLEVEL);
                 if (((*f).flags == 1 && limit >= depth as i64)

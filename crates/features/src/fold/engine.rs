@@ -189,7 +189,7 @@ unsafe fn recurse(
             && (*info).start <= (*info).level - depth
             && (*info).level > 0
         {
-            find(array, start_line - 1, &mut fold);
+            reovim_fold_find(array, start_line - 1, &mut fold);
             if !fold.is_null()
                 && (fold >= (*array).data.cast::<Fold>().add((*array).len as usize)
                     || (*fold).top >= start_line)
@@ -224,13 +224,13 @@ unsafe fn recurse(
                 let mut next = fold;
                 if level >= depth {
                     let mut relative = (*info).line - (*fold).top;
-                    while find(ptr::addr_of!((*next).nested), relative, &mut next) {
+                    while reovim_fold_find(ptr::addr_of!((*next).nested), relative, &mut next) {
                         count += 1;
                         relative -= (*next).top;
                     }
                 }
                 if level < depth + count {
-                    find(
+                    reovim_fold_find(
                         ptr::addr_of!((*fold).nested),
                         (*info).line - (*fold).top,
                         &mut next,
@@ -255,10 +255,10 @@ unsafe fn recurse(
                     let concatenate = i32::from((*info).start == 0 && (*info).previous_end > 20);
                     // Keep the C short-circuit search order: each failed find updates fold.
                     let reusable = (*array).len > 0
-                        && (find(array, start_line, &mut fold)
+                        && (reovim_fold_find(array, start_line, &mut fold)
                             || (fold < (*array).data.cast::<Fold>().add((*array).len as usize)
                                 && (*fold).top <= first_line)
-                            || find(array, first_line - concatenate, &mut fold)
+                            || reovim_fold_find(array, first_line - concatenate, &mut fold)
                             || (fold < (*array).data.cast::<Fold>().add((*array).len as usize)
                                 && ((level < depth && (*fold).top < (*info).line)
                                     || (level >= depth && (*fold).top <= (*info).saved_line))));
@@ -267,7 +267,8 @@ unsafe fn recurse(
                             if (*fold).top == first_line {
                             } else if (*fold).top >= start_line {
                                 if (*fold).top > first_line {
-                                    adjust(
+                                    reovim_fold_adjust_tree(
+                                        window,
                                         ptr::addr_of_mut!((*fold).nested),
                                         0,
                                         i32::MAX,
@@ -275,7 +276,8 @@ unsafe fn recurse(
                                         0,
                                     );
                                 } else {
-                                    adjust(
+                                    reovim_fold_adjust_tree(
+                                        window,
                                         ptr::addr_of_mut!((*fold).nested),
                                         0,
                                         first_line - (*fold).top - 1,
@@ -295,13 +297,14 @@ unsafe fn recurse(
                                 } else {
                                     ((*info).line, (*info).line)
                                 };
-                                remove(
+                                reovim_fold_remove(
+                                    window,
                                     ptr::addr_of_mut!((*fold).nested),
                                     first - (*fold).top,
                                     last - (*fold).top,
                                 );
                                 let index = fold.offset_from((*array).data.cast()) as i32;
-                                split(array, index, first, last - 1);
+                                reovim_fold_split(ptr::null_mut(), array, index, first, last - 1);
                                 fold = (*array).data.cast::<Fold>().add((index + 1) as usize);
                                 if getter.extends() {
                                     finish = true;
@@ -312,7 +315,7 @@ unsafe fn recurse(
                                 if index != 0 {
                                     let previous = fold.sub(1);
                                     if (*previous).top + (*previous).len == (*fold).top {
-                                        merge(previous, array, fold);
+                                        reovim_fold_merge(window, previous, array, fold);
                                         fold = previous;
                                     }
                                 }
@@ -320,14 +323,16 @@ unsafe fn recurse(
                             break;
                         }
                         if (*fold).top >= start_line {
-                            delete_entry(
+                            reovim_fold_delete_entry(
+                                window,
                                 array,
                                 fold.offset_from((*array).data.cast()) as i32,
                                 true,
                             );
                         } else {
                             (*fold).len = start_line - (*fold).top;
-                            adjust(
+                            reovim_fold_adjust_tree(
+                                window,
                                 ptr::addr_of_mut!((*fold).nested),
                                 (*fold).len,
                                 i32::MAX,
@@ -342,7 +347,7 @@ unsafe fn recurse(
                         } else {
                             fold.offset_from((*array).data.cast()) as i32
                         };
-                        insert(array, index);
+                        reovim_fold_insert(array, index);
                         fold = (*array).data.cast::<Fold>().add(index as usize);
                         (*fold).top = first_line;
                         (*fold).len = bottom - first_line + 1;
@@ -425,7 +430,8 @@ unsafe fn recurse(
         } else if (*fold).top + (*fold).len > line_count {
             (*fold).len = line_count - (*fold).top + 1;
         }
-        remove(
+        reovim_fold_remove(
+            window,
             ptr::addr_of_mut!((*fold).nested),
             nested_start - (*fold).top,
             (*info).line - 1 - (*fold).top,
@@ -437,7 +443,7 @@ unsafe fn recurse(
                     (*fold).len = (*info).line - (*fold).top;
                 } else {
                     let index = fold.offset_from((*array).data.cast()) as i32;
-                    split(array, index, (*info).line, bottom);
+                    reovim_fold_split(ptr::null_mut(), array, index, (*info).line, bottom);
                     fold = (*array).data.cast::<Fold>().add(index as usize);
                 }
             } else {
@@ -454,7 +460,8 @@ unsafe fn recurse(
             }
             if (*next).top + (*next).len > (*info).line {
                 if (*next).top < (*info).line {
-                    adjust(
+                    reovim_fold_adjust_tree(
+                        window,
                         ptr::addr_of_mut!((*next).nested),
                         0,
                         (*info).line - (*next).top - 1,
@@ -466,12 +473,17 @@ unsafe fn recurse(
                     *super::host::changed() = true;
                 }
                 if level >= depth {
-                    merge(fold, array, next);
+                    reovim_fold_merge(window, fold, array, next);
                 }
                 break;
             }
             *super::host::changed() = true;
-            delete_entry(array, next.offset_from((*array).data.cast()) as i32, true);
+            reovim_fold_delete_entry(
+                window,
+                array,
+                next.offset_from((*array).data.cast()) as i32,
+                true,
+            );
         }
         bottom.max((*info).line - 1)
     }
@@ -533,7 +545,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             getter = Getter::Marker;
             parse_markers(window);
             if top > 1 {
-                let previous = level(window, top - 1);
+                let previous = reovim_fold_level_window(window, top - 1);
                 info.line = top - 1;
                 info.level = previous;
                 get_level(getter, &mut info);
@@ -581,7 +593,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             let mut start = 0;
             let mut relative = info.line;
             while depth < info.level {
-                if !find(array, relative, &mut fold) {
+                if !reovim_fold_find(array, relative, &mut fold) {
                     break;
                 }
                 depth += 1;
@@ -622,14 +634,15 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                     .cast::<GArray>();
                 let mut fold = ptr::null_mut();
                 if (start <= end
-                    && find(array, end, &mut fold)
+                    && reovim_fold_find(array, end, &mut fold)
                     && (*fold).top + (*fold).len - 1 > end)
                     || (info.level == 0
-                        && find(array, info.line, &mut fold)
+                        && reovim_fold_find(array, info.line, &mut fold)
                         && (*fold).top < info.line)
                 {
                     end = (*fold).top + (*fold).len - 1;
-                } else if matches!(getter, Getter::Syntax) && level(window, info.line) != info.level
+                } else if matches!(getter, Getter::Syntax)
+                    && reovim_fold_level_window(window, info.line) != info.level
                 {
                     end = info.line;
                 } else {
@@ -665,7 +678,8 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 get_level(getter, &mut info);
             }
         }
-        remove(
+        reovim_fold_remove(
+            window,
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::FOLDS)
                 .cast(),
