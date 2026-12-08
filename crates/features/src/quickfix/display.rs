@@ -1,19 +1,97 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
 use super::{Entry, Stack, command, render, retired};
-use crate::ffi::libc_ext::snprintf;
-use crate::{
-    garray::{self, GArray},
-    message, text,
-    value::abi_types::Exarg,
-    value::window,
-};
+use crate::{garray, message, text, value::abi_types::Exarg, value::window};
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
 unsafe fn separator() {
+    // SAFETY: `qfSep_hl_id` is a main-thread highlight ID static and `":"` is NUL-terminated.
     unsafe {
         message::reovim_msg_puts_hl(c":".as_ptr().cast(), *retired::qfSep_hl_id.get(), false);
     }
+}
+
+/// Pure Safe Rust range resolution for `:clist` / `:llist` (`+N` relative or signed bounds).
+pub(crate) fn resolve_list_range(
+    plus: bool,
+    mut first: i32,
+    mut last: i32,
+    current_idx: i32,
+    count: i32,
+) -> (i32, i32) {
+    if plus {
+        last = current_idx.wrapping_add(first);
+        first = current_idx;
+    } else {
+        if first < 0 {
+            first = if first.wrapping_neg() > count {
+                0
+            } else {
+                first.wrapping_add(count).wrapping_add(1)
+            };
+        }
+        if last < 0 {
+            last = if last.wrapping_neg() > count {
+                0
+            } else {
+                last.wrapping_add(count).wrapping_add(1)
+            };
+        }
+    }
+    (first, last)
+}
+
+/// Pure Safe Rust formatter for the `"(index of count)[ (line deleted)]<types>: "` jump header.
+/// Writes a NUL-terminated string into `dst` and returns the byte length excluding the NUL.
+pub(crate) fn format_qf_jump_header(
+    dst: &mut [u8],
+    index: i32,
+    count: i32,
+    cleared: bool,
+    type_label: &[u8],
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let fmt_i32 = |n: i32, tmp: &mut [u8; 16]| -> usize {
+        let mut start = tmp.len();
+        let mut mag = i64::from(n).unsigned_abs();
+        loop {
+            start -= 1;
+            tmp[start] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            if mag == 0 {
+                break;
+            }
+        }
+        if n < 0 {
+            start -= 1;
+            tmp[start] = b'-';
+        }
+        start
+    };
+    let mut tmp = [0u8; 16];
+    push(b"(");
+    let s = fmt_i32(index, &mut tmp);
+    push(&tmp[s..]);
+    push(b" of ");
+    let s = fmt_i32(count, &mut tmp);
+    push(&tmp[s..]);
+    push(b")");
+    if cleared {
+        push(b" (line deleted)");
+    }
+    push(type_label);
+    push(b": ");
+    dst[pos] = 0;
+    pos
 }
 fn format_qf_entry_prefix(dst: &mut [u8], index: i32, label: Option<&[u8]>) -> usize {
     if dst.is_empty() {
@@ -116,8 +194,12 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         if (*e).line != 0 {
             render::reovim_qf_render_range(a, e);
         }
-        let types = render::reovim_qf_render_types(i32::from((*e).kind), (*e).number);
-        garray::concat(a, types, garray::string_len(types));
+        let mut type_buf = [0u8; 32];
+        let type_len =
+            render::format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
+        if type_len > 0 {
+            garray::concat(a, type_buf.as_ptr(), type_len);
+        }
         garray::reovim_ga_append(a, 0);
         if *(*a).data != 0 {
             message::reovim_msg_puts_hl((*a).data, *retired::qfLine_hl_id.get(), false);
@@ -142,7 +224,10 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         message::reovim_msg_prt_line((*a).data, false);
     }
 }
-unsafe fn list(e: *mut Exarg) {
+/// # Safety
+/// Native Exarg, quickfix stack, and message state obey their live-editor contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let s = command::reovim_qf_command_stack(e, true);
         if s.is_null() {
@@ -169,26 +254,7 @@ unsafe fn list(e: *mut Exarg) {
             return;
         }
         let l = (*s).lists.add((*s).current as usize);
-        if plus {
-            last = (*l).index.wrapping_add(first);
-            first = (*l).index;
-        } else {
-            let count = (*l).count;
-            if first < 0 {
-                first = if first.wrapping_neg() > count {
-                    0
-                } else {
-                    first.wrapping_add(count).wrapping_add(1)
-                };
-            }
-            if last < 0 {
-                last = if last.wrapping_neg() > count {
-                    0
-                } else {
-                    last.wrapping_add(count).wrapping_add(1)
-                };
-            }
-        }
+        let (first, last) = resolve_list_range(plus, first, last, (*l).index, (*l).count);
         crate::value::window::eval_retired::reovim_window_shorten_names();
         let highlights = [
             retired::qfFile_hl_id.get(),
@@ -222,7 +288,16 @@ unsafe fn list(e: *mut Exarg) {
         render::reovim_qf_render_clear();
     }
 }
-unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_void, line: i32) {
+/// # Safety
+/// Native entries, scratch buffers, message state and live windows obey their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
+    s: *mut Stack,
+    index: i32,
+    e: *mut Entry,
+    old: *mut c_void,
+    line: i32,
+) {
+    // SAFETY: `s`, `e`, and `old` are valid main-thread quickfix/buffer pointers.
     unsafe {
         let a = render::reovim_qf_render_get();
         if *crate::message::host::scrolled() == 0 {
@@ -234,23 +309,19 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
             }
         }
         let io = retired::iobuff_ptr();
-        let deleted: *const u8 = if (*e).cleared != 0 {
-            c" (line deleted)".as_ptr().cast()
-        } else {
-            c"".as_ptr().cast()
-        };
-        let types = render::reovim_qf_render_types(i32::from((*e).kind), (*e).number);
-        let length = snprintf(
-            io,
-            retired::IOSIZE,
-            c"(%d of %d)%s%s: ".as_ptr().cast(),
+        let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
+        let mut type_buf = [0u8; 32];
+        let type_len =
+            render::format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
+        let count = (*(*s).lists.add((*s).current as usize)).count;
+        let length = format_qf_jump_header(
+            io_buf,
             index,
-            (*(*s).lists.add((*s).current as usize)).count,
-            deleted,
-            types,
-        )
-        .max(0) as usize;
-        garray::concat(a, io, length.min(retired::IOSIZE - 1));
+            count,
+            (*e).cleared != 0,
+            &type_buf[..type_len],
+        );
+        garray::concat(a, io, length);
         render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
         garray::reovim_ga_append(a, 0);
         let scroll = reovim_base::editor_globals::msg_scroll();
@@ -276,18 +347,10 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         render::reovim_qf_render_clear();
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*))=>{
-/// # Safety
-/// Native entries, scratch buffers, message state and live windows obey their original contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*){unsafe{$inner($($a),*)}}
-};}
-export!(reovim_qf_display_entry,list_entry,(e:*mut Entry,index:i32,selected:bool));
-export!(reovim_qf_display_list,list,(e:*mut Exarg));
-export!(reovim_qf_display_jump,jump_message,(s:*mut Stack,index:i32,e:*mut Entry,old:*mut c_void,line:i32));
 
 #[cfg(test)]
 mod qf_display_prefix_tests {
-    use super::format_qf_entry_prefix;
+    use super::{format_qf_entry_prefix, format_qf_jump_header, resolve_list_range};
 
     #[test]
     fn format_qf_entry_prefix_handles_index_and_optional_label() {
@@ -305,5 +368,27 @@ mod qf_display_prefix_tests {
         // Non-UTF-8 raw filename bytes are preserved verbatim without U+FFFD.
         let n = format_qf_entry_prefix(&mut buf, 4, Some(&[0xfe, b'/', 0xff]));
         assert_eq!(&buf[..n + 1], b" 4 \xfe/\xff\0");
+    }
+
+    #[test]
+    fn resolve_list_range_handles_plus_and_negative_bounds() {
+        assert_eq!(resolve_list_range(true, 3, -1, 5, 10), (5, 8));
+        assert_eq!(resolve_list_range(false, 1, -1, 1, 10), (1, 10));
+        assert_eq!(resolve_list_range(false, -3, -1, 1, 10), (8, 10));
+        assert_eq!(resolve_list_range(false, -20, -20, 1, 10), (0, 0));
+    }
+
+    #[test]
+    fn format_qf_jump_header_formats_normal_cleared_and_truncated() {
+        let mut buf = [0xffu8; 64];
+        let n = format_qf_jump_header(&mut buf, 2, 7, false, b" error  42");
+        assert_eq!(&buf[..n + 1], b"(2 of 7) error  42: \0");
+
+        let n = format_qf_jump_header(&mut buf, 1, 3, true, b"");
+        assert_eq!(&buf[..n + 1], b"(1 of 3) (line deleted): \0");
+
+        let mut tiny = [0xffu8; 8];
+        let n = format_qf_jump_header(&mut tiny, 12, 34, false, b" warn");
+        assert_eq!(&tiny[..n + 1], b"(12 of \0");
     }
 }

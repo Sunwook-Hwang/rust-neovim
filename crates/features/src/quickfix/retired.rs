@@ -112,8 +112,6 @@ pub(super) static qftf_cb: SyncCell<MaybeUninit<Callback>> = SyncCell::new(Maybe
 pub(super) static qfga: SyncCell<MaybeUninit<GArray>> = SyncCell::new(MaybeUninit::zeroed());
 pub(super) static reovim_qf_render_initialized: SyncCell<bool> = SyncCell::new(false);
 pub(super) static reovim_qf_render_recursive: SyncCell<bool> = SyncCell::new(false);
-pub(super) static reovim_qf_render_short: SyncCell<[u8; 3]> = SyncCell::new([0; 3]);
-pub(super) static reovim_qf_render_number: SyncCell<[u8; 20]> = SyncCell::new([0; 20]);
 pub(super) static reovim_qf_command_recursive: SyncCell<i32> = SyncCell::new(0);
 pub(super) static reovim_qf_command_title_buffer: SyncCell<[u8; IOSIZE]> =
     SyncCell::new([0; IOSIZE]);

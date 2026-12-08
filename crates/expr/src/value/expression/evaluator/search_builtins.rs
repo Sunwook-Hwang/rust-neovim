@@ -16,7 +16,6 @@ const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER: *const *mut c_void = curbuf.get().cast_const().cast();
 const CURSOR: usize = 136;
 const WANTED: usize = 152;
-use crate::ffi::libc_ext::snprintf;
 const NOMOVE: i32 = 1;
 const REPEAT: i32 = 2;
 const COUNT: i32 = 4;
@@ -71,6 +70,74 @@ fn skip_is_trivially_false(skip: Option<TypvalRef<'_>>) -> bool {
         _ => false,
     }
 }
+
+/// Pure Safe Rust mapping from Vim `search()` flag bits to `searchit()` option bits.
+#[inline]
+pub(crate) fn search_options_from_flags(flags: i32) -> i32 {
+    let mut options = KEEP;
+    if flags & START != 0 {
+        options |= SEARCH_START;
+    }
+    if flags & END != 0 {
+        options |= SEARCH_END;
+    }
+    if flags & COLUMN != 0 {
+        options |= SEARCH_COLUMN;
+    }
+    options
+}
+
+/// Pure Safe Rust validation of mutually exclusive/unsupported `search()` flags.
+#[inline]
+pub(crate) fn invalid_search_flags(flags: i32) -> bool {
+    flags & (REPEAT | COUNT) != 0 || (flags & NOMOVE != 0 && flags & MARK != 0)
+}
+
+/// Pure Safe Rust validation of mutually exclusive/unsupported `searchpair()` flags.
+#[inline]
+pub(crate) fn invalid_pair_flags(flags: i32) -> bool {
+    flags & (END | SUBPAT) != 0 || (flags & NOMOVE != 0 && flags & MARK != 0)
+}
+
+/// Pure Safe Rust builder for `searchpair()`'s compiled regex patterns:
+/// - `pair`: `\m\(<start>\m\)\|\(<end>\m\)\0` (NUL-padded to `outer.len()` so `searchit` with
+///   the original `outer_len` never reads out of bounds when switching to `pair`)
+/// - `outer`: `\m\(<start>\m\)\|\(<end>\m\)\|\(<middle>\m\)\0` when `middle` is non-empty,
+///   otherwise identical to `pair`
+///
+/// Returns `(pair, outer, outer_len)` where `outer_len == outer.len() - 1`.
+pub(crate) fn build_pair_patterns(
+    start: &[u8],
+    middle: &[u8],
+    end: &[u8],
+) -> (Vec<u8>, Vec<u8>, usize) {
+    let pair_len = 16 + start.len() + end.len();
+    let mut pair = Vec::with_capacity(pair_len + 1);
+    pair.extend_from_slice(b"\\m\\(");
+    pair.extend_from_slice(start);
+    pair.extend_from_slice(b"\\m\\)\\|\\(");
+    pair.extend_from_slice(end);
+    pair.extend_from_slice(b"\\m\\)");
+    pair.push(0);
+
+    let outer = if middle.is_empty() {
+        pair.clone()
+    } else {
+        let outer_len = pair_len + 8 + middle.len();
+        let mut out = Vec::with_capacity(outer_len + 1);
+        out.extend_from_slice(&pair[..pair_len]);
+        out.extend_from_slice(b"\\|\\(");
+        out.extend_from_slice(middle);
+        out.extend_from_slice(b"\\m\\)");
+        out.push(0);
+        // Keep `pair` NUL-terminated at `pair_len` while guaranteeing at least `outer.len()`
+        // readable bytes because Native `searchit` retains `outer_len` after switching to `pair`.
+        pair.resize(out.len(), 0);
+        out
+    };
+    let outer_len = outer.len() - 1;
+    (pair, outer, outer_len)
+}
 #[allow(clippy::too_many_arguments)]
 unsafe fn fast_search_pair_ascii(
     s_byte: u8,
@@ -105,11 +172,11 @@ unsafe fn fast_search_pair_ascii(
                 while lnum <= max_line {
                     let mut text = funcs_retired::native::ml_get(lnum);
                     let mut len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
-                    while col < len {
-                        let b = *text.add(col);
+                    let mut line_bytes = core::slice::from_raw_parts(text, len);
+                    while col < line_bytes.len() {
+                        let b = line_bytes[col];
                         if b == s_byte || b == e_byte {
-                            if col + 1 < len
-                                && *text.add(col + 1) >= 0x80
+                            if line_bytes.get(col + 1).is_some_and(|&next| next >= 0x80)
                                 && funcs_retired::native::utfc_ptr2len(text.add(col)) > 1
                             {
                                 col += 1;
@@ -136,6 +203,7 @@ unsafe fn fast_search_pair_ascii(
                                 }
                                 text = funcs_retired::native::ml_get(lnum);
                                 len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
+                                line_bytes = core::slice::from_raw_parts(text, len);
                                 if skipped {
                                     col += 1;
                                     continue;
@@ -174,18 +242,18 @@ unsafe fn fast_search_pair_ascii(
                 while lnum >= min_line {
                     let mut text = funcs_retired::native::ml_get(lnum);
                     let mut len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
+                    let mut line_bytes = core::slice::from_raw_parts(text, len);
                     let mut col = if first_line {
                         first_line = false;
-                        (saved_cursor.column.max(0) as usize).min(len)
+                        (saved_cursor.column.max(0) as usize).min(line_bytes.len())
                     } else {
-                        len
+                        line_bytes.len()
                     };
                     while col > 0 {
                         col -= 1;
-                        let b = *text.add(col);
+                        let b = line_bytes[col];
                         if b == s_byte || b == e_byte {
-                            if col + 1 < len
-                                && *text.add(col + 1) >= 0x80
+                            if line_bytes.get(col + 1).is_some_and(|&next| next >= 0x80)
                                 && funcs_retired::native::utfc_ptr2len(text.add(col)) > 1
                             {
                                 continue;
@@ -211,8 +279,9 @@ unsafe fn fast_search_pair_ascii(
                                 }
                                 text = funcs_retired::native::ml_get(lnum);
                                 len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
-                                if col > len {
-                                    col = len;
+                                line_bytes = core::slice::from_raw_parts(text, len);
+                                if col > line_bytes.len() {
+                                    col = line_bytes.len();
                                 }
                                 if skipped {
                                     continue;
@@ -272,16 +341,7 @@ pub unsafe extern "C" fn reovim_search_common(
                 break 'search;
             }
             let flags = *output_flags;
-            let mut options = KEEP;
-            if flags & START != 0 {
-                options |= SEARCH_START;
-            }
-            if flags & END != 0 {
-                options |= SEARCH_END;
-            }
-            if flags & COLUMN != 0 {
-                options |= SEARCH_COLUMN;
-            }
+            let mut options = search_options_from_flags(flags);
             let mut stop = 0;
             let mut limit = 0;
             let mut use_skip = false;
@@ -300,7 +360,7 @@ pub unsafe extern "C" fn reovim_search_common(
             }
             let mut time =
                 crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
-            if flags & (REPEAT | COUNT) != 0 || (flags & NOMOVE != 0 && flags & MARK != 0) {
+            if invalid_search_flags(flags) {
                 crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(1)));
                 break 'search;
             }
@@ -435,37 +495,11 @@ pub unsafe extern "C" fn reovim_search_pair(
             }
             return returned;
         }
-        let start_len = garray::string_len(start);
-        let end_len = garray::string_len(end);
-        let pair_size = start_len.wrapping_add(end_len).wrapping_add(17);
-        let outer_size = start_len
-            .wrapping_add(garray::string_len(middle))
-            .wrapping_add(end_len)
-            .wrapping_add(25);
-        let pair = crate::allocation::xmalloc(pair_size).cast::<u8>();
-        let outer = crate::allocation::xmalloc(outer_size).cast::<u8>();
-        let pair_len = snprintf(
-            pair,
-            pair_size,
-            c"\\m\\(%s\\m\\)\\|\\(%s\\m\\)".as_ptr().cast(),
-            start,
-            end,
-        );
-        let outer_len = if *middle == 0 {
-            ptr::copy_nonoverlapping(pair, outer, garray::string_len(pair) + 1);
-            pair_len
-        } else {
-            snprintf(
-                outer,
-                outer_size,
-                c"\\m\\(%s\\m\\)\\|\\(%s\\m\\)\\|\\(%s\\m\\)"
-                    .as_ptr()
-                    .cast(),
-                start,
-                end,
-                middle,
-            )
-        };
+        let start_bytes = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
+        let middle_bytes = core::ffi::CStr::from_ptr(middle.cast()).to_bytes();
+        let end_bytes = core::ffi::CStr::from_ptr(end.cast()).to_bytes();
+        let (mut pair_buf, mut outer_buf, length) =
+            build_pair_patterns(start_bytes, middle_bytes, end_bytes);
         if flags & START != 0 {
             options |= SEARCH_START;
         }
@@ -474,15 +508,18 @@ pub unsafe extern "C" fn reovim_search_pair(
         let mut position = saved_cursor;
         let mut first = zero();
         let mut found = zero();
-        let mut pattern = outer;
-        search_builtins_funcs_retired::reovim_search_assert(outer_len >= 0);
-        let length = outer_len as usize;
+        let mut use_pair = false;
         loop {
             let mut extra = Arguments {
                 stop,
                 time: &mut time,
                 timed_out: 0,
                 wrapped: 0,
+            };
+            let pattern = if use_pair {
+                pair_buf.as_mut_ptr()
+            } else {
+                outer_buf.as_mut_ptr()
             };
             // Native intentionally keeps the original outer length after selecting pair.
             let n = funcs_retired::native::searchit(
@@ -530,11 +567,11 @@ pub unsafe extern "C" fn reovim_search_pair(
             }
             if (direction == -1 && n == 3) || (direction == 1 && n == 2) {
                 nesting = nesting.wrapping_add(1);
-                pattern = pair;
+                use_pair = true;
             } else {
                 nesting = nesting.wrapping_sub(1);
                 if nesting == 1 {
-                    pattern = outer;
+                    use_pair = false;
                 }
             }
             if nesting == 0 {
@@ -560,8 +597,6 @@ pub unsafe extern "C" fn reovim_search_pair(
         if flags & NOMOVE != 0 || returned == 0 {
             *cursor() = saved_cursor;
         }
-        crate::allocation::xfree(pair.cast());
-        crate::allocation::xfree(outer.cast());
         if *CPOPTIONS == EMPTY_OPTION {
             *CPOPTIONS = saved_option;
         } else {
@@ -599,7 +634,7 @@ pub unsafe extern "C" fn reovim_search_pair_common(
             if direction == 0 {
                 break 'pair;
             }
-            if flags & (END | SUBPAT) != 0 || (flags & NOMOVE != 0 && flags & MARK != 0) {
+            if invalid_pair_flags(flags) {
                 crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(3)));
                 break 'pair;
             }
@@ -687,8 +722,44 @@ pub mod search_builtins_funcs_retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{NUMBER, Payload, STRING, TypvalRef, Value, skip_is_trivially_false};
+    use super::{
+        COLUMN, COUNT, END, KEEP, MARK, NOMOVE, NUMBER, Payload, REPEAT, SEARCH_COLUMN, SEARCH_END,
+        SEARCH_START, START, STRING, SUBPAT, TypvalRef, Value, build_pair_patterns,
+        invalid_pair_flags, invalid_search_flags, search_options_from_flags,
+        skip_is_trivially_false,
+    };
     use core::ptr;
+
+    #[test]
+    fn build_pair_patterns_formats_empty_and_non_empty_middle() {
+        let (pair, outer, len) = build_pair_patterns(b"\\<if\\>", b"", b"\\<endif\\>");
+        assert_eq!(pair, b"\\m\\(\\<if\\>\\m\\)\\|\\(\\<endif\\>\\m\\)\0");
+        assert_eq!(outer, pair);
+        assert_eq!(len, outer.len() - 1);
+
+        let (pair, outer, len) = build_pair_patterns(b"{", b"else", b"}");
+        assert_eq!(outer, b"\\m\\({\\m\\)\\|\\(}\\m\\)\\|\\(else\\m\\)\0");
+        assert_eq!(len, outer.len() - 1);
+        assert!(pair.starts_with(b"\\m\\({\\m\\)\\|\\(}\\m\\)\0"));
+        assert_eq!(pair.len(), outer.len());
+    }
+
+    #[test]
+    fn search_flag_helpers_match_vim_rules() {
+        assert_eq!(search_options_from_flags(0), KEEP);
+        assert_eq!(
+            search_options_from_flags(START | END | COLUMN),
+            KEEP | SEARCH_START | SEARCH_END | SEARCH_COLUMN
+        );
+        assert!(invalid_search_flags(REPEAT));
+        assert!(invalid_search_flags(COUNT));
+        assert!(invalid_search_flags(NOMOVE | MARK));
+        assert!(!invalid_search_flags(NOMOVE | START));
+        assert!(invalid_pair_flags(END));
+        assert!(invalid_pair_flags(SUBPAT));
+        assert!(invalid_pair_flags(NOMOVE | MARK));
+        assert!(!invalid_pair_flags(REPEAT | COUNT));
+    }
 
     #[test]
     fn skip_is_trivially_false_checks_none_zero_and_empty_strings() {
