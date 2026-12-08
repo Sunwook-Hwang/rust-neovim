@@ -204,6 +204,30 @@ pub mod host_fns {
         }
     }
     #[inline]
+    pub(crate) fn with_aucmd_buf<R>(
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        struct RestoreGuard([usize; 16]);
+        impl Drop for RestoreGuard {
+            fn drop(&mut self) {
+                // SAFETY: `self.0` was initialized by `reovim_buffer_prep_buffer` on the main thread.
+                unsafe {
+                    super::eval_retired::reovim_buffer_restore_buffer(self.0.as_mut_ptr().cast());
+                }
+            }
+        }
+        let mut guard = RestoreGuard([0usize; 16]);
+        // SAFETY: `buf` is a live `buf_T` and `guard.0` is an aligned `aco_save_T` buffer on the main thread.
+        unsafe {
+            super::eval_retired::reovim_buffer_prep_buffer(
+                guard.0.as_mut_ptr().cast(),
+                buf.as_ptr(),
+            );
+        }
+        f()
+    }
+    #[inline]
     pub(crate) fn slash_adjust_buf(buf: reovim_base::typed_refs::LiveBuffer<'_>) {
         #[cfg(windows)]
         {

@@ -957,15 +957,7 @@ fn buf_ensure_loaded(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) 
     if live_buf.is_loaded() {
         return true;
     }
-    let mut context = [0usize; 16];
-    let context = context.as_mut_ptr().cast();
-    // SAFETY: `live_buf` is a live `buf_T` and `context` is an aligned `aco_save_T` buffer on the main thread.
-    unsafe {
-        crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, live_buf.as_ptr());
-        let status = open_buffer(false, None, 0);
-        crate::value::window::eval_retired::reovim_buffer_restore_buffer(context);
-        status != 0
-    }
+    super::host::with_aucmd_buf(live_buf, || open_buffer(false, None, 0) != 0)
 }
 export!(live_buf reovim_buf_ensure_loaded,buf_ensure_loaded,()->bool);
 fn do_autochdir() {

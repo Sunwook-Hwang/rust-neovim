@@ -771,36 +771,24 @@ fn buf_write_do_post_autocmds(
     if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
         cur_buf.write(reovim_base::typed_refs::buf::NOEOL_LINE, 0);
     }
-    let mut context = [0usize; 16];
-    // SAFETY: `buffer` is a live `buf_T` and `context` is an aligned `aco_save_T` buffer on the main thread.
-    unsafe {
-        crate::value::window::eval_retired::reovim_buffer_prep_buffer(
-            context.as_mut_ptr().cast(),
-            buffer.as_ptr(),
+    super::host::with_aucmd_buf(buffer, || {
+        let event = if append {
+            super::EVENT_FILEAPPENDPOST
+        } else if filtering {
+            super::EVENT_FILTERWRITEPOST
+        } else if reset_changed && whole {
+            super::EVENT_BUFWRITEPOST
+        } else {
+            super::EVENT_FILEWRITEPOST
+        };
+        super::host::write_event(
+            event,
+            if filtering && !append { None } else { filename },
+            filename,
+            super::host::curbuf_live(),
+            args,
         );
-    }
-    let event = if append {
-        super::EVENT_FILEAPPENDPOST
-    } else if filtering {
-        super::EVENT_FILTERWRITEPOST
-    } else if reset_changed && whole {
-        super::EVENT_BUFWRITEPOST
-    } else {
-        super::EVENT_FILEWRITEPOST
-    };
-    super::host::write_event(
-        event,
-        if filtering && !append { None } else { filename },
-        filename,
-        super::host::curbuf_live(),
-        args,
-    );
-    // SAFETY: Restores the `aco_save_T` context initialized by `reovim_buffer_prep_buffer` above.
-    unsafe {
-        crate::value::window::eval_retired::reovim_buffer_restore_buffer(
-            context.as_mut_ptr().cast(),
-        );
-    }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
