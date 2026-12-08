@@ -187,7 +187,6 @@ pub mod host_fns {
         // SAFETY: `path` is a valid NUL-terminated directory path on the editor main thread.
         unsafe { crate::filesystem::executable::reovim_os_chdir(path.as_ptr().cast(), 0) }
     }
-    pub(crate) use crate::filesystem::reovim_os_fileid as file_id;
     pub(crate) use crate::paths::native::fnamecmp as compare_filename;
     #[inline]
     pub(crate) fn full_name(name: &CStr) -> Option<std::ffi::CString> {
