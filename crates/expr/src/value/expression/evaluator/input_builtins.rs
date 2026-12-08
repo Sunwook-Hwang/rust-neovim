@@ -15,16 +15,7 @@ macro_rules! input_builtin{
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
-        if p.is_null() {
-            crate::value::host::empty()
-        } else {
-            p
-        }
-    }
-}
+use reovim_features::safe_facade::tv_string_or_empty as string;
 input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
  unsafe{crate::completion::reovim_get_user_input(args,ret,false,inputsecret_get())}

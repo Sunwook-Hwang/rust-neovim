@@ -1,16 +1,7 @@
 //! Scalar/string builtin conversion and ownership; SHA uses the adopted Rust codec.
 use super::*;
 use crate::codec::sha256;
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
-        if p.is_null() {
-            crate::value::host::empty()
-        } else {
-            p
-        }
-    }
-}
+use reovim_features::safe_facade::tv_string_or_empty as string;
 macro_rules! text_builtin {
     ($name:ident,$symbol:ident,$body:block) => {
         unsafe fn $name(args: *mut Value, ret: *mut Value) {

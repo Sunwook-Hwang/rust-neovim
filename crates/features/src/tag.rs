@@ -29,10 +29,7 @@ use crate::ffi::libc_ext::strstr;
 unsafe fn find(text: *const u8, byte: u8) -> *mut u8 {
     unsafe { crate::text_unicode::entry_vim_strchr(text, byte as i32) }
 }
-#[inline]
-unsafe fn length(text: *const u8) -> usize {
-    unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes().len() }
-}
+use crate::garray::string_len as length;
 fn parse_tag_line_spans(line: &[u8]) -> Option<(usize, usize, usize)> {
     let name_end = line.iter().position(|&b| b == b'\t')?;
     let filename_start = name_end + 1;

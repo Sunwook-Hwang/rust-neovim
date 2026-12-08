@@ -174,6 +174,33 @@ impl<'a> TypvalRef<'a> {
         let n = unsafe { value::reovim_tv_get_number_chk(self.0, &mut error) };
         if error { None } else { Some(n) }
     }
+
+    /// Coerces the value to a NUL-terminated C string pointer using `buf` as scratch space,
+    /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
+    #[inline]
+    pub fn to_cstr_ptr(&self, buf: &mut [u8; 65]) -> Option<*const u8> {
+        // SAFETY: `self.0` is a valid `Value` reference and `buf` is a 65-byte writable scratch buffer.
+        let p = unsafe { value::reovim_tv_get_string_buf_chk(self.0, buf.as_mut_ptr()) };
+        if p.is_null() { None } else { Some(p) }
+    }
+
+    /// Coerces the value to a NUL-terminated C string pointer, falling back to `""` on error.
+    #[inline]
+    pub fn to_cstr_or_empty(&self, buf: &mut [u8; 65]) -> *const u8 {
+        self.to_cstr_ptr(buf)
+            .unwrap_or_else(crate::value::host::empty)
+    }
+}
+
+/// Coerces a borrowed `*const Value` to a NUL-terminated C string pointer (or `""` on error),
+/// using `buf` (`>= 65` bytes) as scratch space.
+///
+/// # Safety
+/// `tv` must point to a valid initialized `Value` and `buf` must point to at least 65 writable bytes.
+#[inline]
+pub unsafe fn tv_string_or_empty(tv: *const Value, buf: *mut u8) -> *const u8 {
+    // SAFETY: Caller guarantees `tv` is a valid `Value` and `buf` is a 65-byte writable buffer.
+    unsafe { TypvalRef::from_ref(&*tv).to_cstr_or_empty(&mut *buf.cast::<[u8; 65]>()) }
 }
 
 /// Safe read-only view over a borrowed Vimscript `Dict` (`dict_T`).

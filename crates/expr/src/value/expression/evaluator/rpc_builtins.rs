@@ -15,16 +15,7 @@ pub struct Handler {
     return_allocated: bool,
 }
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
-unsafe fn string(value: *const Value, buffer: *mut u8) -> *const u8 {
-    unsafe {
-        let text = crate::value::reovim_tv_get_string_buf_chk(value, buffer);
-        if text.is_null() {
-            crate::value::host::empty()
-        } else {
-            text
-        }
-    }
-}
+use reovim_features::safe_facade::tv_string_or_empty as string;
 unsafe fn convert_arguments(
     args: *mut Value,
     arena: *mut Arena,

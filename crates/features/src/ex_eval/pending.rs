@@ -5,13 +5,11 @@ use super::{
     lifecycle::{Exception, reovim_discard_current_exception},
 };
 use crate::allocation::{reovim_xmalloc, reovim_xrealloc, reovim_xstrdup};
+use crate::garray::string_len as length;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-unsafe fn length(s: *const u8) -> usize {
-    unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
-}
 /// # Safety
 /// Native globals, mutable messages and ignore pointer obey cause_errthrow's contract.
 pub unsafe extern "C-unwind" fn reovim_cause_errthrow(

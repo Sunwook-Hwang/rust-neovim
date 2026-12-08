@@ -19,16 +19,7 @@ macro_rules! environment {
  };
 }
 use crate::allocation::xmemdupz;
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
-        if p.is_null() {
-            crate::value::host::empty()
-        } else {
-            p
-        }
-    }
-}
+use reovim_features::safe_facade::tv_string_or_empty as string;
 /// Pure Safe Rust split of a `KEY=VALUE` environment string into `(key, value)` slices.
 /// Preserves leading `=` on Windows drive-current-directory entries (e.g. `=C:=C:\`).
 pub fn split_env_entry_bytes(entry: &[u8]) -> Option<(&[u8], &[u8])> {

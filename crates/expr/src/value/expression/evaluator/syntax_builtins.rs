@@ -20,16 +20,7 @@ macro_rules! syntax_builtin{
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
-        if p.is_null() {
-            crate::value::host::empty()
-        } else {
-            p
-        }
-    }
-}
+use reovim_features::safe_facade::tv_string_or_empty as string;
 unsafe fn location(args: *mut Value) -> (i32, i32) {
     unsafe {
         (

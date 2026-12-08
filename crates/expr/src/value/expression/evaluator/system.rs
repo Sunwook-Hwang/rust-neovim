@@ -31,19 +31,12 @@ unsafe fn string(tv: *const Value, buf: *mut u8, checked: bool) -> *const u8 {
         }
     }
 }
-unsafe fn duplicate(text: *const u8, n: usize) -> *mut u8 {
-    unsafe {
-        let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, n);
-        *p.add(n) = 0;
-        p
-    }
-}
+use crate::allocation::xmemdupz;
 system!(save_tv_as_string,reovim_system_save_string,(tv:*mut Value,length:*mut isize,endnl:bool,crlf:bool)->*mut u8,{
  unsafe{
   *length=0;if (*tv).kind==UNKNOWN{return ptr::null_mut();}
   let mut buf=[0u8;65];
-  if !matches!((*tv).kind,LIST|NUMBER){let text=string(tv,buf.as_mut_ptr(),true);if text.is_null(){*length= -1;return ptr::null_mut();}*length=garray::string_len(text) as isize;return duplicate(text,*length as usize);}
+  if !matches!((*tv).kind,LIST|NUMBER){let text=string(tv,buf.as_mut_ptr(),true);if text.is_null(){*length= -1;return ptr::null_mut();}*length=garray::string_len(text) as isize;return xmemdupz(text.cast(),*length as usize);}
   if (*tv).kind==NUMBER{
    let b=hosts::buflist_findnr((*tv).data.number as i32);if b.is_null(){hosts::reovim_system_missing_buffer((*tv).data.number);*length= -1;return ptr::null_mut();}
    let mut line=1;while line<=hosts::reovim_system_lines(b){*length+=garray::string_len(crate::storage::memline::native::ml_get_buf(b,line)) as isize+1;line+=1;}
@@ -78,7 +71,7 @@ system!(tv_to_argv,reovim_system_argv,(tv:*mut Value,command:*mut *const u8,exec
   if first.is_null() || !crate::filesystem::executable::reovim_os_can_exe(first,&mut resolved,true){if !first.is_null() && !executable.is_null(){hosts::reovim_system_diagnostic(2,first);*executable=false;}return ptr::null_mut();}
   if !command.is_null(){*command=resolved;}
   let argv=crate::allocation::xcalloc(count as usize+1,core::mem::size_of::<*mut u8>()).cast::<*mut u8>();let mut item=(*list).first;let mut i=0;
-  while !item.is_null(){let text=string(ptr::addr_of!((*item).value),buf.as_mut_ptr(),true);if text.is_null(){hosts::shell_free_argv(argv);crate::allocation::xfree(resolved.cast());return ptr::null_mut();}*argv.add(i)=duplicate(text,garray::string_len(text));i+=1;item=(*item).next;}
+  while !item.is_null(){let text=string(ptr::addr_of!((*item).value),buf.as_mut_ptr(),true);if text.is_null(){hosts::shell_free_argv(argv);crate::allocation::xfree(resolved.cast());return ptr::null_mut();}*argv.add(i)=xmemdupz(text.cast(),garray::string_len(text));i+=1;item=(*item).next;}
   crate::allocation::xfree((*argv).cast());*argv=resolved;argv
  }
 });
@@ -93,7 +86,7 @@ system!(get_system_output_as_rettv,reovim_system_output,(args:*mut Value,ret:*mu
   let mut wait=core::mem::MaybeUninit::<u64>::uninit();if profiling{crate::profile_retired::prof_child_enter(wait.as_mut_ptr());}
   let mut read=0;let mut result=ptr::null_mut();let status=hosts::os_system(argv,input,len as usize,&mut result,&mut read);
   if profiling{crate::profile_retired::prof_child_exit(wait.as_mut_ptr());}crate::allocation::xfree(input.cast());hosts::reovim_system_shell_error(i64::from(status));
-  if result.is_null(){if retlist{crate::value::reovim_tv_list_alloc_ret(ret,0);}else{(*ret).data.string=duplicate(c"".as_ptr().cast(),0);}return;}
+  if result.is_null(){if retlist{crate::value::reovim_tv_list_alloc_ret(ret,0);}else{(*ret).data.string=xmemdupz(c"".as_ptr().cast(),0);}return;}
   if retlist{let keep=if (*args.add(1)).kind!=UNKNOWN && (*args.add(2)).kind!=UNKNOWN{crate::value::reovim_tv_get_number_chk(args.add(2),ptr::null_mut()) as i32}else{0};let list=crate::value::expression::reovim_string_to_list(result,read,keep!=0);(*ret).data.list=list;if !list.is_null(){(*list).refs+=1;}(*ret).kind=LIST;crate::allocation::xfree(result.cast());}
   else{crate::text::reovim_text_memsub(result,0,1,read);if CRNL{let mut out=result;let mut text=result;while *text!=0{if *text==b'\r' && *text.add(1)==b'\n'{text=text.add(1);}*out= *text;out=out.add(1);text=text.add(1);}*out=0;}(*ret).data.string=result;}
  }

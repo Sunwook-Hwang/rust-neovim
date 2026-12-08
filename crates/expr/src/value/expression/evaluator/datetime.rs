@@ -5,17 +5,8 @@ use super::*;
 use crate::value::mbyte::{self, Conversion};
 const HOST_TM_SIZE: usize = TM_SIZE;
 const DST_OFFSET: usize = TM_ISDST;
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *mut u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
-        if p.is_null() {
-            crate::value::host::empty().cast_mut()
-        } else {
-            p.cast_mut()
-        }
-    }
-}
 use crate::allocation::reovim_xstrdup as duplicate;
+use reovim_features::safe_facade::tv_string_or_empty;
 unsafe fn setup(c: *mut Conversion, from: *mut u8, to: *mut u8) {
     unsafe {
         mbyte::reovim_convert_setup_ext(c, from, true, to, true);
@@ -30,7 +21,7 @@ pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm
     unsafe {
         (*ret).kind = STRING;
         let mut buffer = [0u8; 65];
-        let mut format = string(args, buffer.as_mut_ptr());
+        let mut format = tv_string_or_empty(args, buffer.as_mut_ptr()).cast_mut();
         let seconds = if (*args.add(1)).kind == UNKNOWN {
             datetime_funcs_retired::reovim_datetime_now()
         } else {
@@ -96,8 +87,8 @@ pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm
         tm.cast::<u8>().add(DST_OFFSET).cast::<i32>().write(-1);
         let mut fmtbuf = [0u8; 65];
         let mut textbuf = [0u8; 65];
-        let mut fmt = string(args, fmtbuf.as_mut_ptr());
-        let text = string(args.add(1), textbuf.as_mut_ptr());
+        let mut fmt = tv_string_or_empty(args, fmtbuf.as_mut_ptr()).cast_mut();
+        let text = tv_string_or_empty(args.add(1), textbuf.as_mut_ptr()).cast_mut();
         let mut conv = core::mem::MaybeUninit::<Conversion>::zeroed();
         let enc = mbyte::reovim_enc_locale();
         setup(

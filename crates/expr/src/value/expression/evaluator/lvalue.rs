@@ -12,14 +12,7 @@ macro_rules! lvalue {
         pub unsafe extern "C" fn $symbol(_host:*const LValueHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
     };
 }
-unsafe fn copy_key(key: *const u8, len: usize) -> *mut u8 {
-    unsafe {
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(key, out, len);
-        *out.add(len) = 0;
-        out
-    }
-}
+use crate::allocation::xmemdupz;
 unsafe fn lua_value(tv: *const Value) -> bool {
     unsafe {
         (*tv).kind == PARTIAL
@@ -42,7 +35,7 @@ if wrong{return 0;}
         if (*lp).dict_item.is_null(){
             if (*lp).dict==hosts::get_vimvar_dict() || ptr::addr_of_mut!((*(*lp).dict).table)==userfunc::reovim_user_get_funccal_args_ht(){hosts::reovim_lvalue_diagnostic(0,name,0);return 0;}
             if matches!(*p,b'['|b'.') || unlet{if flags&2==0{hosts::reovim_lvalue_diagnostic(1,key,0);}return 0;}
-            (*lp).key=copy_key(key,if length==-1{garray::string_len(key)}else{length as usize});*end=p;return 2;
+            (*lp).key=xmemdupz(key.cast(),if length==-1{garray::string_len(key)}else{length as usize});*end=p;return 2;
         }
         if flags&16==0 && (reovim_var_check_ro(i32::from((*(*lp).dict_item).flags),name,p.offset_from(name) as usize) || reovim_var_check_lock(i32::from((*(*lp).dict_item).flags),name,p.offset_from(name) as usize)){return 0;}
         (*lp).tv=ptr::addr_of_mut!((*(*lp).dict_item).value);1

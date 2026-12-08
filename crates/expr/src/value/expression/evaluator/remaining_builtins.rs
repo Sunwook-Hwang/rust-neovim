@@ -66,16 +66,7 @@ fn expand_fields() -> *const usize {
 fn expand_constants() -> *const i32 {
     (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_constants).cast()
 }
-unsafe fn string(value: *const Value, buffer: *mut u8) -> *const u8 {
-    unsafe {
-        let text = crate::value::reovim_tv_get_string_buf_chk(value, buffer);
-        if text.is_null() {
-            crate::value::host::empty()
-        } else {
-            text
-        }
-    }
-}
+use reovim_features::safe_facade::tv_string_or_empty as string;
 /// # Safety
 /// Completion context is a Native expand_T and definition table ends with a null name.
 pub unsafe extern "C" fn reovim_remaining_function_name(
