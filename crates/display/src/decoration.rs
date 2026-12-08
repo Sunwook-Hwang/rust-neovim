@@ -98,6 +98,76 @@ impl Provider {
 
 /// `LUA_NOREF`.
 const LUA_NOREF: i32 = -2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProviderArg {
+    Bool(bool),
+    Int(i64),
+    Other,
+}
+
+fn decode_provider_arg(obj: &ApiObject) -> ProviderArg {
+    // SAFETY: `obj.kind` tags the active variant of the `ApiData` C union (1=boolean, 2=integer).
+    unsafe {
+        match obj.kind {
+            1 => ProviderArg::Bool(obj.data.boolean),
+            2 => ProviderArg::Int(obj.data.integer),
+            _ => ProviderArg::Other,
+        }
+    }
+}
+
+/// Pure Safe Rust parser for decoration provider `on_win` / `on_line` Lua return arrays.
+fn parse_provider_line_result(status: bool, items: &[ApiObject]) -> Option<Result<(i32, i32), ()>> {
+    if !status {
+        return Some(Err(()));
+    }
+    match decode_provider_arg(items.first()?) {
+        ProviderArg::Bool(ok) => (!ok).then_some(Err(())),
+        ProviderArg::Int(row) => {
+            let col = match items.get(1).map(decode_provider_arg) {
+                Some(ProviderArg::Int(c)) => c as i32,
+                _ => 0,
+            };
+            Some(Ok((row as i32, col)))
+        }
+        ProviderArg::Other => None,
+    }
+}
+
+/// Safe slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
+unsafe fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
+    if vec.size == 0 || vec.items.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `vec.items` is valid for `vec.size` initialized `T` elements.
+        unsafe { core::slice::from_raw_parts(vec.items, vec.size) }
+    }
+}
+
+/// Safe mutable slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
+unsafe fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
+    if vec.size == 0 || vec.items.is_null() {
+        &mut []
+    } else {
+        // SAFETY: Caller guarantees `vec.items` is uniquely valid for `vec.size` initialized `T` elements.
+        unsafe { core::slice::from_raw_parts_mut(vec.items, vec.size) }
+    }
+}
+
+/// Run `drop_item` on every initialized element of `vec`, free its backing buffer, and reset it.
+unsafe fn clear_native_vec<T>(vec: &mut NativeVec<T>, mut drop_item: impl FnMut(&mut T)) {
+    // SAFETY: Caller guarantees `vec` owns `vec.size` elements in an `xmalloc`-allocated buffer.
+    unsafe {
+        for item in native_vec_slice_mut(vec) {
+            drop_item(item);
+        }
+        crate::allocation::reovim_xfree(vec.items.cast());
+        vec.items = ptr::null_mut();
+        vec.size = 0;
+        vec.capacity = 0;
+    }
+}
 // `MarkTree` field offset.
 const TREE_KEYS: usize = 32;
 
@@ -598,27 +668,12 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     ],
                     &mut result,
                 );
-                let result_update = if !status {
-                    Some(Err(()))
-                } else if result.size >= 1 {
-                    let first = *result.items;
-                    if first.kind == 1 {
-                        (!first.data.boolean).then_some(Err(()))
-                    } else if first.kind == 2 {
-                        let mut col = 0;
-                        if result.size >= 2 {
-                            let second = *result.items.add(1);
-                            if second.kind == 2 {
-                                col = second.data.integer;
-                            }
-                        }
-                        Some(Ok((first.data.integer as i32, col as i32)))
-                    } else {
-                        None
-                    }
+                let result_items = if result.size == 0 || result.items.is_null() {
+                    &[]
                 } else {
-                    None
+                    core::slice::from_raw_parts(result.items, result.size)
                 };
+                let result_update = parse_provider_line_result(status, result_items);
                 if let Some(update) = result_update {
                     crate::decoration_provider::with_provider_mut(i, |p| match update {
                         Err(()) => p.state = WIN_DISABLED,
@@ -860,49 +915,49 @@ pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
         }
     }
 }
-unsafe fn clear_text(_h: &Decorations, text: *mut NativeVec<VirtChunk>) {
+unsafe fn free_owned_range(range: *mut DecorRange) {
+    // SAFETY: `range` points to a live `DecorRange` whose owned allocations are freed once.
     unsafe {
-        for i in 0..(*text).size {
-            crate::allocation::reovim_xfree((*(*text).items.add(i)).text.cast());
+        if !(*range).owned {
+            return;
         }
-        crate::allocation::reovim_xfree((*text).items.cast());
-        (*text).items = ptr::null_mut();
-        (*text).size = 0;
-        (*text).capacity = 0;
-    }
-}
-unsafe fn clear_lines(h: &Decorations, lines: *mut NativeVec<VirtLine>) {
-    unsafe {
-        for i in 0..(*lines).size {
-            clear_text(h, ptr::addr_of_mut!((*(*lines).items.add(i)).line));
+        if (*range).kind == 0 && !(*range).data.sign.url.is_null() {
+            crate::allocation::reovim_xfree((*range).data.sign.url.cast_mut().cast());
+        } else if (*range).kind == 2 {
+            let vt = (*range).data.virtual_text;
+            reovim_clear_virttext(ptr::addr_of_mut!((*vt).data.text));
+            crate::allocation::reovim_xfree(vt.cast());
         }
-        crate::allocation::reovim_xfree((*lines).items.cast());
-        (*lines).items = ptr::null_mut();
-        (*lines).size = 0;
-        (*lines).capacity = 0;
     }
 }
 /// # Safety
 /// Text points to a native-owned vector of native-owned chunks.
 pub unsafe extern "C" fn reovim_clear_virttext(text: *mut NativeVec<VirtChunk>) {
+    // SAFETY: `text` points to a valid `NativeVec<VirtChunk>` owning its chunk strings and array.
     unsafe {
-        clear_text(&Decorations, text);
+        clear_native_vec(&mut *text, |chunk| {
+            crate::allocation::reovim_xfree(chunk.text.cast());
+        });
     }
 }
 /// # Safety
 /// Lines points to a native-owned vector of native-owned virtual lines.
 pub unsafe extern "C" fn reovim_clear_virtlines(lines: *mut NativeVec<VirtLine>) {
+    // SAFETY: `lines` points to a valid `NativeVec<VirtLine>` owning its inner `VirtChunk` vectors.
     unsafe {
-        clear_lines(&Decorations, lines);
+        clear_native_vec(&mut *lines, |vl| {
+            reovim_clear_virttext(&raw mut vl.line);
+        });
     }
 }
 unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
+    // SAFETY: `vt` and `first` reference live decoration chains owned by the editor.
     unsafe {
         while !vt.is_null() {
             if (*vt).flags & 1 != 0 {
-                clear_lines(h, ptr::addr_of_mut!((*vt).data.lines));
+                reovim_clear_virtlines(ptr::addr_of_mut!((*vt).data.lines));
             } else {
-                clear_text(h, ptr::addr_of_mut!((*vt).data.text));
+                reovim_clear_virttext(ptr::addr_of_mut!((*vt).data.text));
             }
             let old = vt;
             vt = (*vt).next;
@@ -1005,12 +1060,9 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
     position: *mut usize,
     attr: *mut i32,
 ) -> *mut u8 {
+    // SAFETY: `text` backing items and output pointers are valid for the duration of this call.
     unsafe {
-        let chunks = if text.size == 0 || text.items.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text.items, text.size)
-        };
+        let chunks = native_vec_slice(&text);
         next_virt_text_chunk_slice(chunks, &mut *position, &mut *attr, |cur, hl| {
             crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
                 cur,
@@ -1720,11 +1772,7 @@ unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut Dec
         let row = (*range).start_row;
         let col = (*range).start_col;
         let count = (*state).indices.size;
-        let indices_slice = if count == 0 || (*state).indices.items.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*state).indices.items, count)
-        };
+        let indices_slice = native_vec_slice(&(*state).indices);
         let begin = find_range_insert_pos(
             indices_slice,
             (*state).future_begin.max(0) as usize,
@@ -1921,18 +1969,14 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         let h = &Decorations;
         (*state).row = -1;
         (*state).window = window;
+        let indices = native_vec_slice(&(*state).indices);
         for (start, end) in [
-            (0, (*state).current_end),
-            ((*state).future_begin, (*state).indices.size as i32),
+            (0usize, (*state).current_end.max(0) as usize),
+            ((*state).future_begin.max(0) as usize, indices.len()),
         ] {
-            for i in start..end {
-                let range = slot_range(state, *(*state).indices.items.add(i as usize));
-                if (*range).owned && (*range).kind == 0 && !(*range).data.sign.url.is_null() {
-                    crate::allocation::reovim_xfree((*range).data.sign.url.cast_mut().cast());
-                } else if (*range).owned && (*range).kind == 2 {
-                    let vt = (*range).data.virtual_text;
-                    clear_text(h, ptr::addr_of_mut!((*vt).data.text));
-                    crate::allocation::reovim_xfree(vt.cast());
+            if let Some(slice) = indices.get(start..end) {
+                for &idx in slice {
+                    free_owned_range(slot_range(state, idx));
                 }
             }
         }
@@ -2111,8 +2155,9 @@ pub unsafe extern "C" fn reovim_decor_recheck_draw_col(
     state: *mut DecorState,
 ) {
     unsafe {
-        for i in 0..(*state).current_end {
-            let range = slot_range(state, *(*state).indices.items.add(i as usize));
+        let indices = native_vec_slice(&(*state).indices);
+        for &idx in &indices[..((*state).current_end.max(0) as usize).min(indices.len())] {
+            let range = slot_range(state, idx);
             if (*range).draw_col == -3 {
                 init_draw_col(win_col, hidden, range);
             }
@@ -2286,15 +2331,7 @@ unsafe fn redraw_col(
                 *indices.add(new_current as usize) = index;
                 new_current += 1;
             } else {
-                if (*range).owned {
-                    if (*range).kind == 2 {
-                        let vt = (*range).data.virtual_text;
-                        clear_text(h, ptr::addr_of_mut!((*vt).data.text));
-                        crate::allocation::reovim_xfree(vt.cast());
-                    } else if (*range).kind == 0 {
-                        crate::allocation::reovim_xfree((*range).data.sign.url.cast_mut().cast());
-                    }
-                }
+                free_owned_range(range);
                 (*slot).next_free = (*state).free_slot;
                 (*state).free_slot = index;
             }
@@ -2383,8 +2420,9 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
         }
         (*state).eol_col = col;
         let mut virtual_pos = false;
-        for i in 0..(*state).current_end {
-            let range = slot_range(state, *(*state).indices.items.add(i as usize));
+        let indices = native_vec_slice(&(*state).indices);
+        for &idx in &indices[..((*state).current_end.max(0) as usize).min(indices.len())] {
+            let range = slot_range(state, idx);
             virtual_pos |= (*range).start_row == (*state).row && virtual_position(&*range);
             if (*range).kind == 0 && (*range).data.sign.flags & 2 != 0 {
                 *attr = crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
@@ -2521,24 +2559,19 @@ pub unsafe extern "C" fn reovim_sign_item_cmp(first: *const c_void, second: *con
         )
     }
 }
-unsafe fn find_sign(h: &Decorations, decor: InlineDecoration) -> *mut SignHighlight {
+/// # Safety
+/// Decoration and host reference live native sign chains.
+pub unsafe extern "C" fn reovim_decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {
+    // SAFETY: `Decorations.items()` references the live global sign highlight vector.
     unsafe {
         if !decor.ext {
             return ptr::null_mut();
         }
-        let vec = &*h.items();
-        if vec.size == 0 || vec.items.is_null() {
-            return ptr::null_mut();
-        }
-        let items = core::slice::from_raw_parts(vec.items, vec.size);
+        let vec = &*Decorations.items();
+        let items = native_vec_slice(vec);
         find_sign_index(items, decor.data.ext.sign_index)
             .map_or(ptr::null_mut(), |idx| vec.items.add(idx))
     }
-}
-/// # Safety
-/// Decoration and host reference live native sign chains.
-pub unsafe extern "C" fn reovim_decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {
-    unsafe { find_sign(&Decorations, decor) }
 }
 /// # Safety
 /// Inputs and output pointers reference live native editor sign/grid storage.
@@ -2581,7 +2614,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
                 && mark.flags & ((1 << 9) | (1 << 10)) != 0
                 && crate::decoration_retired::visible_namespace(mark.namespace, window)
             {
-                let sh = find_sign(h, inline_mark(mark));
+                let sh = reovim_decor_find_sign(inline_mark(mark));
                 num_text += i32::from((*sh).text[0] != 0);
                 signs.push(SignItem {
                     sign: sh,
@@ -2603,7 +2636,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
                 && mark.flags & ((1 << 9) | (1 << 10)) != 0
                 && crate::decoration_retired::visible_namespace(mark.namespace, window)
             {
-                let sh = find_sign(h, inline_mark(mark));
+                let sh = reovim_decor_find_sign(inline_mark(mark));
                 num_text += i32::from((*sh).text[0] != 0);
                 signs.push(SignItem {
                     sign: sh,
@@ -3053,17 +3086,17 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
             priority = (*text).priority as i32;
         }
         if !lines.is_null() {
+            let virt_lines = native_vec_slice(&(*lines).data.lines);
             let mut chunks = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
                 arena.cast(),
-                (*lines).data.lines.size,
+                virt_lines.len(),
             );
             let mut flags = 0;
-            for i in 0..(*lines).data.lines.size {
-                let line = (*lines).data.lines.items.add(i);
-                flags = (*line).flags;
+            for line in virt_lines {
+                flags = line.flags;
                 let value =
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
-                        (*line).line,
+                        line.line,
                         highlight_name,
                         arena.cast(),
                     );
@@ -3563,5 +3596,32 @@ mod layout_tests {
         );
         assert!(state.slots.items.is_null() && state.indices.items.is_null());
         assert!(state.window.is_null() && !state.iterator_valid);
+    }
+
+    #[test]
+    fn parse_provider_line_result_handles_status_bool_and_skip_coords() {
+        assert_eq!(parse_provider_line_result(false, &[]), Some(Err(())));
+        assert_eq!(parse_provider_line_result(true, &[]), None);
+        assert_eq!(
+            parse_provider_line_result(true, &[boolean(false)]),
+            Some(Err(()))
+        );
+        assert_eq!(parse_provider_line_result(true, &[boolean(true)]), None);
+        assert_eq!(
+            parse_provider_line_result(true, &[integer(2, 12)]),
+            Some(Ok((12, 0)))
+        );
+        assert_eq!(
+            parse_provider_line_result(true, &[integer(2, 12), integer(2, 5)]),
+            Some(Ok((12, 5)))
+        );
+        assert_eq!(
+            parse_provider_line_result(true, &[integer(2, 12), boolean(true)]),
+            Some(Ok((12, 0)))
+        );
+        assert_eq!(
+            parse_provider_line_result(true, &[string_object_cstr(c"ignored")]),
+            None
+        );
     }
 }
