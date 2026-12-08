@@ -6631,12 +6631,12 @@ fn ui_ext_win_position(live_win: Option<LiveWindowMut<'_>>, validate: bool) {
 }
 export!(live_win_mut reovim_ui_ext_win_position,ui_ext_win_position,(validate:bool)->());
 
-fn win_new_float_live(
-    window: Option<LiveWindowMut<'_>>,
+fn win_new_float_live<'a>(
+    window: Option<LiveWindowMut<'a>>,
     last: bool,
     cfg: &crate::value::abi_types::Config,
     error: &mut ApiError,
-) -> *mut c_void {
+) -> Option<LiveWindowMut<'a>> {
     use reovim_base::typed_refs::{LiveTabpage, tab as tb, win};
     let error_ptr: *mut ApiError = error;
     // SAFETY: Caller passes optional live writable `win_T`, initialized `Config`, and writable `ApiError`.
@@ -6657,11 +6657,11 @@ fn win_new_float_live(
                         error_ptr.cast(),
                     );
                     if parent.is_null() {
-                        return ptr::null_mut();
+                        return None;
                     }
                     let tab = win_find_tabpage(parent);
                     if tab.is_null() {
-                        return ptr::null_mut();
+                        return None;
                     }
                     tail = lastwin_nofloating(if tab == *super::host::current_tab() {
                         ptr::null_mut()
@@ -6708,7 +6708,7 @@ fn win_new_float_live(
                         error_ptr.cast(),
                         true,
                     );
-                    return ptr::null_mut();
+                    return None;
                 } else if LiveWindow::from_raw(*super::host::command_win())
                     .is_some_and(|cw| !cw.is_floating())
                 {
@@ -6730,7 +6730,7 @@ fn win_new_float_live(
                             error_ptr.cast(),
                             false,
                         );
-                        return ptr::null_mut();
+                        return None;
                     }
                 }
                 let tab = if owner == *super::host::current_tab() {
@@ -6780,7 +6780,7 @@ fn win_new_float_live(
         } else {
             redraw_level_live(None, super::UPDATE_VALID);
         }
-        win_ptr
+        LiveWindowMut::from_raw(win_ptr)
     }
 }
 
@@ -6800,9 +6800,8 @@ pub unsafe fn reovim_win_new_float(
             &mut *error,
         )
     };
-    win_new_float_live(live_win, last, cfg, err)
+    win_new_float_live(live_win, last, cfg, err).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
-use reovim_win_new_float as win_new_float;
 
 fn win_split_ins(
     size: i32,
@@ -7846,7 +7845,7 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
                             &cfg,
                             &mut error,
                         )
-                        .is_null()
+                        .is_none()
                         {
                             super::host::show_api_error_ref(&mut error);
                             super::host::buf_beep_flush();
@@ -7916,7 +7915,7 @@ include!("write.rs");
 // Preserve Native by-value WinConfig snapshot before any callbacks in float creation.
 fn new_aucmd_float(source: &crate::value::abi_types::Config, error: &mut ApiError) -> *mut c_void {
     let cfg = *source;
-    win_new_float_live(None, true, &cfg, error)
+    win_new_float_live(None, true, &cfg, error).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 fn text_screenpos(
     window: LiveWindow<'_>,
