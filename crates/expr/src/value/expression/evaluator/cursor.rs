@@ -27,38 +27,55 @@ enum BufIndexConv {
     CharToByte,
 }
 
+fn first_win_in_tab<'a>(tp: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
+    if crate::value::window::host::curtab_live() == Some(tp) {
+        crate::value::window::host::firstwin_live()
+    } else {
+        tp.first_win()
+    }
+}
+
 fn find_tab_live<'a>(n: i32) -> Option<LiveTabpage<'a>> {
     if n == 0 {
         return crate::value::window::host::curtab_live();
     }
-    let mut cur = crate::value::window::host::firsttab_live();
-    let mut i = 1;
-    while let Some(tp) = cur {
-        if i == n {
-            return Some(tp);
-        }
-        i += 1;
-        cur = tp.next();
+    if n < 0 {
+        return None;
     }
-    None
+    crate::value::window::host::tabpages_live_iter().nth((n - 1) as usize)
 }
 
-fn find_win_live<'a>(arg: &mut Value) -> Option<LiveWindow<'a>> {
-    // SAFETY: `arg` is a live `Value` reference; `find_win_by_nr_or_id` returns null or a live `win_T*`.
-    unsafe { LiveWindow::from_raw(funcs_retired::native::find_win_by_nr_or_id(arg).cast()) }
+fn find_win_live<'a>(arg: &Value) -> Option<LiveWindow<'a>> {
+    let val = crate::value::ValueRef::from_value(arg);
+    let nr = val.number_strict() as i32;
+    if nr >= 1000 {
+        return win_by_id_live(val.number_or_zero() as i32);
+    }
+    if nr < 0 {
+        return None;
+    }
+    if nr == 0 {
+        return crate::value::window::host::curwin_live();
+    }
+    crate::value::window::host::curtab_live()?;
+    crate::value::window::host::windows_live_iter().nth((nr - 1) as usize)
 }
 
 fn win_by_id_live<'a>(id: i32) -> Option<LiveWindow<'a>> {
-    let mut tab = ptr::null_mut();
-    // SAFETY: `win_id2wp_tp` returns null or a live `win_T*` and populates `tab` on the main thread.
-    unsafe {
-        let window = funcs_retired::native::win_id2wp_tp(id, &mut tab);
-        if window.is_null() || tab.is_null() {
-            None
-        } else {
-            LiveWindow::from_raw(window.cast())
-        }
-    }
+    crate::value::window::host::tabpages_live_iter()
+        .flat_map(|tab| core::iter::successors(first_win_in_tab(tab), |w| w.next()))
+        .find(|w| w.handle() == id)
+}
+
+fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {
+    let lookup = if buf_nr == 0 {
+        crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM))
+    } else {
+        buf_nr
+    };
+    (lookup > 0)
+        .then(|| crate::value::window::host::buffers_live_iter().find(|b| b.number() == lookup))
+        .flatten()
 }
 
 #[inline]
@@ -68,15 +85,33 @@ fn tv_get_lnum(arg: &Value) -> i32 {
 }
 
 fn list2fpos(
-    arg: &mut Value,
+    arg: &Value,
     pos: &mut Position,
     number: Option<&mut i32>,
     wanted: &mut i32,
     charcol: bool,
 ) -> bool {
-    let num_ptr = number.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `arg`, `pos`, `wanted`, and optional `number` are live main-thread references.
-    unsafe { reovim_list2fpos(arg, pos, num_ptr, wanted, charcol) == 1 }
+    let curbuf_nr = crate::value::window::host::curbuf_live().map_or(0, |b| b.number());
+    let resolve = |buf_nr: i32, line: i32, column: i32| -> Option<i32> {
+        let buf = find_buf_live(buf_nr)?;
+        if buf.read(buf::MEMFILE).is_null() {
+            return None;
+        }
+        let target_line = if line == 0 {
+            super::eval_host::cursor_line()
+        } else {
+            line
+        };
+        Some(buf_convert_idx(buf, target_line, column, BufIndexConv::CharToByte).wrapping_add(1))
+    };
+    super::list2fpos_val(
+        arg,
+        pos,
+        number,
+        Some(wanted),
+        curbuf_nr,
+        charcol.then_some(&resolve as &dyn Fn(i32, i32, i32) -> Option<i32>),
+    )
 }
 
 #[inline]
@@ -112,56 +147,72 @@ fn ml_find_line_or_offset_buf(buf: LiveBuffer<'_>, line: i32, offset: Option<&mu
     unsafe { funcs_retired::native::ml_find_line_or_offset(buf.as_ptr(), line, off_ptr, false) }
 }
 
-fn buf_line_bytes(buf: LiveBuffer<'_>, line: i32) -> &[u8] {
-    // SAFETY: `buf` is live and `ml_get_buf` returns a NUL-terminated line buffer on the main thread.
-    unsafe {
-        let p = crate::storage::memline::native::ml_get_buf(buf.as_ptr(), line);
-        core::ffi::CStr::from_ptr(p.cast()).to_bytes()
+/// Pure Safe Rust grapheme cluster length at the start of `bytes` (`utfc_ptr2len` equivalent).
+#[inline]
+fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first == 0 {
+        return 0;
     }
+    if first < 0x80 && bytes.get(1).copied().unwrap_or(0) < 0x80 {
+        return 1;
+    }
+    reovim_base::grapheme::cluster_len_slice::<true>(bytes, arabic, |a, b, state| {
+        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
+    })
+    .min(bytes.len())
+    .max(1)
 }
 
 fn buf_convert_idx(buf: LiveBuffer<'_>, line: i32, col: i32, conv: BufIndexConv) -> i32 {
-    // SAFETY: `buf` is a live `buf_T*` on the editor main thread.
-    unsafe {
-        match conv {
-            BufIndexConv::ByteToChar => {
-                parser::reovim_buf_byteidx_to_charidx(buf.as_ptr(), line, col)
-            }
-            BufIndexConv::CharToByte => {
-                parser::reovim_buf_charidx_to_byteidx(buf.as_ptr(), line, col)
-            }
-        }
+    if buf.read(buf::MEMFILE).is_null() {
+        return -1;
     }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let clamped_line = line.min(buf.line_count());
+    crate::storage::memline::native::with_buf_line(buf, clamped_line, |bytes| match conv {
+        BufIndexConv::ByteToChar => {
+            parser::byteidx_to_charidx_bytes(bytes, col, |rest| cluster_len_bytes(rest, arabic))
+        }
+        BufIndexConv::CharToByte => {
+            parser::charidx_to_byteidx_bytes(bytes, col, |rest| cluster_len_bytes(rest, arabic))
+        }
+    })
 }
 
 fn virtual_col_extra(win: LiveWindow<'_>, buf: LiveBuffer<'_>, pos: Position) -> i32 {
-    let tail = buf_line_bytes(buf, pos.line)
-        .get(pos.column as usize..)
-        .unwrap_or(b"");
-    if tail.is_empty() {
-        return 0;
-    }
-    let virtcol = win.read(win::VIRTUAL_COLUMN);
-    // SAFETY: `win` is live and `tail` is a NUL-terminated slice within `ml_get_buf`'s line buffer.
-    unsafe {
-        if !funcs_retired::native::virtual_active(win.as_ptr()) {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::storage::memline::native::with_buf_line(buf, pos.line, |line| {
+        let Some(tail) = line.get(pos.column as usize..) else {
+            return 0;
+        };
+        if tail.is_empty() {
             return 0;
         }
-        let tab_size = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(
-            win.as_ptr(),
-            tail.as_ptr().cast_mut(),
-            virtcol - pos.added,
-        );
+        let virtcol = win.read(win::VIRTUAL_COLUMN);
+        // SAFETY: `win` is live and `tail` is within `ml_get_buf`'s NUL-terminated line buffer.
+        let tab_size = unsafe {
+            if !funcs_retired::native::virtual_active(win.as_ptr()) {
+                return 0;
+            }
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(
+                win.as_ptr(),
+                tail.as_ptr().cast_mut(),
+                virtcol - pos.added,
+            )
+        };
         if pos.added < tab_size {
             return 0;
         }
-        let length = funcs_retired::native::utfc_ptr2len(tail.as_ptr());
-        if tail.len() == length as usize {
-            length
+        let length = cluster_len_bytes(tail, arabic);
+        if tail.len() == length {
+            length as i32
         } else {
             0
         }
-    }
+    })
 }
 
 /// Parsed target for `setpos()` / `setcharpos()`.
@@ -229,7 +280,7 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
     let mut window = curwin;
     let mut number = -1;
     let resolved_pos = if current_only {
-        window = match args.first_mut() {
+        window = match args.first() {
             Some(arg0) => find_win_live(arg0),
             None => curwin,
         };
@@ -375,7 +426,7 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
     if args[0].kind == LIST {
         let mut pos = Position::default();
         let mut wanted = -1;
-        if !list2fpos(&mut args[0], &mut pos, None, &mut wanted, charcol) {
+        if !list2fpos(&args[0], &mut pos, None, &mut wanted, charcol) {
             safe_tv::emit_error(c"E474: Invalid argument");
             return;
         }
@@ -470,7 +521,9 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
     {
         if pos.column == i32::MAX {
             col = if pos.line <= buf.line_count() {
-                buf_line_bytes(buf, pos.line).len() as i32 + 1
+                crate::storage::memline::native::with_buf_line(buf, pos.line, |line| {
+                    line.len() as i32 + 1
+                })
             } else {
                 i32::MAX
             };
@@ -488,7 +541,7 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
 /// Native window layouts and builtin `args` array satisfy `index` bounds.
 pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32) -> *mut u8 {
     // SAFETY: Caller supplies valid builtin `args` array with at least `index + 1` elements.
-    let arg = unsafe { &mut *args.offset(index as isize) };
+    let arg = unsafe { &*args.offset(index as isize) };
     if arg.kind == UNKNOWN {
         return crate::value::window::host::curwin_live()
             .map_or(ptr::null_mut(), |w| w.as_ptr().cast());
@@ -564,31 +617,26 @@ pub(crate) fn reovim_f_col(args: &mut [Value], ret: &mut Value) {
 }
 
 fn blank_line(buf: LiveBuffer<'_>, line: i32) -> bool {
-    is_blank_bytes(buf_line_bytes(buf, line))
+    crate::storage::memline::native::with_buf_line(buf, line, is_blank_bytes)
 }
 
 fn scan_nonblank_line(arg: &Value, forward: bool) -> i32 {
     let Some(buf) = crate::value::window::host::curbuf_live() else {
         return 0;
     };
-    let mut line = tv_get_lnum(arg);
+    let line = tv_get_lnum(arg);
     let count = buf.line_count();
     if forward {
-        while line >= 0 && line <= count {
-            if !blank_line(buf, line) {
-                return line;
-            }
-            line += 1;
+        if line < 0 {
+            return 0;
         }
-    } else if line >= 1 && line <= count {
-        while line >= 1 {
-            if !blank_line(buf, line) {
-                return line;
-            }
-            line -= 1;
+        (line..=count).find(|&l| !blank_line(buf, l)).unwrap_or(0)
+    } else {
+        if line < 1 || line > count {
+            return 0;
         }
+        (1..=line).rev().find(|&l| !blank_line(buf, l)).unwrap_or(0)
     }
-    0
 }
 
 pub(crate) fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
@@ -604,7 +652,7 @@ pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
     };
-    let window = match args.first_mut() {
+    let window = match args.first() {
         Some(arg0) => find_win_live(arg0),
         None => crate::value::window::host::curwin_live(),
     };
@@ -617,7 +665,7 @@ pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
 
 pub(crate) fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
-    let Some(win) = find_win_live(&mut args[0]) else {
+    let Some(win) = find_win_live(&args[0]) else {
         return;
     };
     if !safe_tv::check_dict_arg(args, 1) {
@@ -656,27 +704,18 @@ pub(crate) fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
             let Some(tp) = find_tab_live(safe_tv::get_number(arg0) as i32) else {
                 return;
             };
-            let is_cur = crate::value::window::host::curtab_live().is_some_and(|ct| ct == tp);
-            if is_cur {
-                crate::value::window::host::firstwin_live()
-            } else {
-                tp.first_win()
-            }
+            first_win_in_tab(tp)
         }
         None => crate::value::window::host::firstwin_live(),
     };
-    let Some(mut cur) = first_win else {
+    let Some(first) = first_win else {
         return;
     };
     let mut out = safe_tv::ListOut::alloc_ret(ret, -3);
-    loop {
-        if let Some(buf) = cur.buffer() {
+    for win in core::iter::successors(Some(first), |w| w.next()) {
+        if let Some(buf) = win.buffer() {
             out.push_number(i64::from(buf.number()));
         }
-        let Some(next) = cur.next() else {
-            break;
-        };
-        cur = next;
     }
 }
 
@@ -721,8 +760,8 @@ pub mod cursor_funcs_retired;
 #[cfg(test)]
 mod tests {
     use super::{
-        PositionTarget, clamp_one_based_col, format_one_based_col, is_blank_bytes,
-        is_valid_line_for_byte, parse_position_target, parse_tagstack_action,
+        PositionTarget, clamp_one_based_col, cluster_len_bytes, format_one_based_col,
+        is_blank_bytes, is_valid_line_for_byte, parse_position_target, parse_tagstack_action,
     };
 
     #[test]
@@ -773,5 +812,14 @@ mod tests {
         assert!(is_valid_line_for_byte(1, 10));
         assert!(is_valid_line_for_byte(11, 10));
         assert!(!is_valid_line_for_byte(12, 10));
+    }
+
+    #[test]
+    fn cluster_len_bytes_handles_empty_ascii_and_multibyte() {
+        assert_eq!(cluster_len_bytes(b"", false), 0);
+        assert_eq!(cluster_len_bytes(b"\0x", false), 0);
+        assert_eq!(cluster_len_bytes(b"abc", false), 1);
+        assert_eq!(cluster_len_bytes("éx".as_bytes(), false), "é".len());
+        assert_eq!(cluster_len_bytes("😀x".as_bytes(), false), "😀".len());
     }
 }
