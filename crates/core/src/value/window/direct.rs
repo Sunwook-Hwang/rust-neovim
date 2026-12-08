@@ -795,18 +795,18 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw as must_redraw;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
     #[inline]
-    pub(crate) unsafe fn put_grid(
-        g: *mut c_void,
+    pub(crate) fn put_grid(
+        g: reovim_base::typed_refs::LiveScreenGridMut<'_>,
         row: i32,
         col: i32,
         height: i32,
         width: i32,
         valid: bool,
     ) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+        // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
         unsafe {
             crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
-                g.cast(),
+                g.as_ptr().cast(),
                 row,
                 col,
                 height,
@@ -817,9 +817,15 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn adjust_grid(g: *mut c_void, r: *mut i32, c: *mut i32) -> *mut c_void {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.cast(), r, c).cast() }
+    pub(crate) fn adjust_grid(
+        g: reovim_base::typed_refs::LiveScreenGrid<'_>,
+        r: &mut i32,
+        c: &mut i32,
+    ) -> *mut c_void {
+        // SAFETY: `g` is a live `ScreenGrid` and `r`/`c` are writable references on the main thread.
+        unsafe {
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.as_ptr().cast(), r, c).cast()
+        }
     }
 
     // --- Options ---
@@ -966,15 +972,15 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_copy_jumplist as copy_jumps;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_jumplist as free_jumps;
     #[inline]
-    pub(crate) unsafe fn restore_mark_view(m: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(m.cast()) }
+    pub(crate) fn restore_mark_view(m: reovim_base::typed_refs::LiveFMark<'_>) {
+        // SAFETY: `m` is a live `fmark_T` on the editor main thread.
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(m.as_ptr().cast()) }
     }
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_fmarks_check_names as check_mark_names;
     #[inline]
-    pub(crate) unsafe fn clear_buffer_mark(m: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clear_fmark(m.cast(), 0) }
+    pub(crate) fn clear_buffer_mark(m: reovim_base::typed_refs::LiveFMarkMut<'_>) {
+        // SAFETY: `m` is a live writable `fmark_T` on the editor main thread.
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clear_fmark(m.as_ptr().cast(), 0) }
     }
     #[inline]
     pub(crate) fn clear_all_buffer_marks(b: reovim_base::typed_refs::LiveBuffer<'_>) {
@@ -1158,10 +1164,18 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn regex_execute(matched: *mut c_void, name: *mut u8) -> bool {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn regex_execute(
+        matched: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
+        name: &CStr,
+    ) -> bool {
+        // SAFETY: `matched` is a live writable `regmatch_T` and `name` is a NUL-terminated `CStr`.
         unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(matched.cast(), name, 0, false)
+            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(
+                matched.as_ptr().cast(),
+                name.as_ptr().cast_mut().cast(),
+                0,
+                false,
+            )
         }
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_extmark_free_all as free_extmarks;
@@ -1371,10 +1385,10 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) unsafe fn free_grid(g: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn free_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
+        // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
         unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g.cast());
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g.as_ptr().cast());
         }
     }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_ui_flush as popup_flush;
@@ -1401,10 +1415,10 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext as clear_virttext;
     #[inline]
-    pub(crate) unsafe fn assign_grid(g: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    pub(crate) fn assign_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
+        // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
         unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g.cast());
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g.as_ptr().cast());
         }
     }
     #[inline]

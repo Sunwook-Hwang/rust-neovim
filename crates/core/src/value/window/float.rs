@@ -304,7 +304,11 @@ fn win_config_float_live(
         {
             row += parent.read(win::ROW);
             col += parent.read(win::COL);
-            super::host::adjust_grid(parent.field_ptr(win::GRIDVIEW), &mut row, &mut col);
+            if let Some(grid) =
+                reovim_base::typed_refs::LiveScreenGrid::from_raw(parent.field_ptr(win::GRIDVIEW))
+            {
+                super::host::adjust_grid(grid, &mut row, &mut col);
+            }
             if dest.bufpos.line >= 0 {
                 let max_line = parent
                     .buffer()

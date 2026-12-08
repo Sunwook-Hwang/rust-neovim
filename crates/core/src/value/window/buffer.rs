@@ -325,7 +325,7 @@ fn buflist_getfpos() {
             cur_win.write(win::SET_CURSWANT, 1);
         }
         if *super::JUMP_OPTIONS & super::JUMP_VIEW != 0 {
-            super::host::restore_mark_view(mark.as_ptr());
+            super::host::restore_mark_view(mark);
         }
     }
 }
@@ -1764,12 +1764,13 @@ unsafe fn fname_match(regex: *mut c_void, name: *mut u8, ignore_case: bool) -> *
             regmatch::IGNORE_CASE,
             *super::host::file_ignore_case() != 0 || ignore_case,
         );
-        if super::host::regex_execute(rm.as_ptr(), name) {
+        if super::host::regex_execute(&mut rm, CStr::from_ptr(name.cast())) {
             return name;
         }
         if !rm.read(regmatch::PROGRAM).is_null() {
             let home = eval_retired::reovim_buffer_replace_home(ptr::null_mut(), name);
-            let matches = super::host::regex_execute(rm.as_ptr(), home);
+            let matches =
+                !home.is_null() && super::host::regex_execute(&mut rm, CStr::from_ptr(home.cast()));
             crate::allocation::xfree(home.cast());
             if matches {
                 return name;
@@ -1983,8 +1984,11 @@ fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 
                 cur_win.write(win::SET_CURSWANT, 1);
             }
         }
-        if *super::JUMP_OPTIONS & super::JUMP_VIEW != 0 && restore_view {
-            super::host::restore_mark_view(mark);
+        if *super::JUMP_OPTIONS & super::JUMP_VIEW != 0
+            && restore_view
+            && let Some(live_mark) = reovim_base::typed_refs::LiveFMark::from_raw(mark)
+        {
+            super::host::restore_mark_view(live_mark);
         }
         1
     }
@@ -2053,7 +2057,10 @@ fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, fla
         if was_window && *super::host::current_win() != old_window && win_valid_any_tab(old_window)
         {
             crate::value::window::eval_retired::reovim_window_block(true);
-            goto_tabpage_win(old_tab, old_window);
+            goto_tabpage_win(
+                reovim_base::typed_refs::LiveTabpage::from_raw(old_tab),
+                old_window,
+            );
             crate::value::window::eval_retired::reovim_window_block(false);
         }
         if flags & 8 == 0 && super::host::script_aborting() {
@@ -2137,7 +2144,11 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
             buf::LAST_CHANGE,
             buf::PROMPT_MARK,
         ] {
-            super::host::clear_buffer_mark(live_buf.field_ptr(mark_field));
+            if let Some(live_mark) =
+                reovim_base::typed_refs::LiveFMarkMut::from_raw(live_buf.field_ptr(mark_field))
+            {
+                super::host::clear_buffer_mark(live_mark);
+            }
         }
         for (marks_field, count) in [
             (buf::NAMED_MARKS, super::NAMED_MARKS_COUNT),
@@ -3457,7 +3468,7 @@ unsafe fn close_buffer(
             && win_valid_any_tab(original_window)
         {
             crate::value::window::eval_retired::reovim_window_block(true);
-            goto_tabpage_win(original_tab, original_window);
+            goto_tabpage_win(LiveTabpage::from_raw(original_tab), original_window);
             crate::value::window::eval_retired::reovim_window_block(false);
         }
         let original_windows = live_buf.read(buf::WINDOWS);

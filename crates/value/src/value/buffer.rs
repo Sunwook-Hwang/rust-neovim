@@ -808,8 +808,7 @@ fn concatenate_bytes(left: &[u8], right: &[u8]) -> *mut u8 {
     let mut combined = Vec::with_capacity(left.len() + right.len());
     combined.extend_from_slice(left);
     combined.extend_from_slice(right);
-    // SAFETY: `combined` is a valid readable byte slice; `duplicate` returns a NUL-terminated C string.
-    unsafe { duplicate(combined.as_ptr(), combined.len()) }
+    crate::value::duplicate_bytes(&combined)
 }
 fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     result.set_number(1);

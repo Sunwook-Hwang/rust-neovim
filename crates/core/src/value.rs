@@ -193,29 +193,33 @@ impl<'a> ValueRef<'a> {
         self.0.scalar_snapshot()
     }
 
+    #[inline]
+    fn number_with_error(self, error: Option<&mut bool>) -> i64 {
+        let err_ptr = error.map_or(ptr::null_mut(), |e| e as *mut bool);
+        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
+        unsafe { value_number(self.0, err_ptr) }
+    }
+
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk` with an error sink
     /// (returns `0` on conversion failure without aborting).
     #[inline]
     pub fn number_or_zero(self) -> i64 {
         let mut error = false;
-        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
-        unsafe { value_number(self.0, &mut error) }
+        self.number_with_error(Some(&mut error))
     }
 
     /// Converts this value to `i64`, returning `None` if conversion failed.
     #[inline]
     pub fn number_checked(self) -> Option<i64> {
         let mut error = false;
-        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
-        let n = unsafe { value_number(self.0, &mut error) };
+        let n = self.number_with_error(Some(&mut error));
         (!error).then_some(n)
     }
 
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk(tv, NULL)` semantics.
     #[inline]
     pub fn number_strict(self) -> i64 {
-        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
-        unsafe { value_number(self.0, ptr::null_mut()) }
+        self.number_with_error(None)
     }
 
     /// Converts this value to a borrowed byte slice using `numbuf` for numeric formatting.
@@ -628,8 +632,7 @@ impl<'a> ValueMut<'a> {
     #[inline]
     pub fn set_bytes(&mut self, bytes: &[u8]) {
         self.0.kind = STRING;
-        // SAFETY: `bytes` is a valid readable slice; `duplicate` allocates a NUL-terminated copy.
-        self.0.data.string = unsafe { duplicate(bytes.as_ptr(), bytes.len()) };
+        self.0.data.string = duplicate_bytes(bytes);
     }
 
     /// Allocates a Vimscript `List` into this return slot and returns a mutable handle.
@@ -838,9 +841,14 @@ pub unsafe fn list_len(l: *const List) -> i32 {
     unsafe { if l.is_null() { 0 } else { (*l).len } }
 }
 #[inline]
-unsafe fn item_alloc() -> *mut ListItem {
+fn item_alloc() -> *mut ListItem {
     // SAFETY: C allocator aborts on failure; callers initialize the returned item.
     unsafe { crate::allocation::xmalloc(size_of::<ListItem>()).cast() }
+}
+#[inline]
+pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `bytes` is a valid readable byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy.
+    unsafe { crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 #[inline]
 pub unsafe fn duplicate(s: *const u8, n: usize) -> *mut u8 {
