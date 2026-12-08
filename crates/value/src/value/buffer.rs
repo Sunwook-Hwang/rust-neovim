@@ -112,19 +112,29 @@ fn live_buf_lines(buf: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
     buf.read(reovim_base::typed_refs::buf::LINES)
 }
 
-unsafe fn find_buffer(arg: *mut Value) -> *mut c_void {
-    // SAFETY: Caller passes a valid `Value` on the editor main thread.
+fn find_buffer_live<'a>(
+    arg: Option<ValueRef<'_>>,
+) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
+    let arg = arg?;
+    if let Some(ScalarSnapshot::Number(n)) = arg.scalar_snapshot() {
+        // SAFETY: `native_find_nr` returns null or a live `buf_T` on the editor main thread.
+        return unsafe {
+            reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_find_nr(n as i32))
+        };
+    }
+    if arg.kind() != STRING {
+        return None;
+    }
+    // SAFETY: `arg` is a live `STRING` `Value` on the editor main thread.
     unsafe {
-        if (*arg).kind == NUMBER {
-            return retired::native_find_nr((*arg).data.number as i32);
+        let name = (*arg.as_ptr()).data.string;
+        if name.is_null() {
+            return None;
         }
-        if (*arg).kind != STRING || (*arg).data.string.is_null() {
-            return ptr::null_mut();
-        }
-        let name = (*arg).data.string;
-        let found = retired::native_find_name(name);
-        if !found.is_null() {
-            return found;
+        if let Some(found) =
+            reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_find_name(name))
+        {
+            return Some(found);
         }
         let target_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         let mut cur = crate::value::window::host::firstbuf_live();
@@ -135,12 +145,18 @@ unsafe fn find_buffer(arg: *mut Value) -> *mut c_void {
                 && (retired::native_url(s) || retired::native_nofilename(b))
                 && core::ffi::CStr::from_ptr(s.cast()).to_bytes() == target_bytes
             {
-                return b;
+                return Some(buf);
             }
             cur = buf.next();
         }
-        ptr::null_mut()
+        None
     }
+}
+
+unsafe fn find_buffer(arg: *mut Value) -> *mut c_void {
+    // SAFETY: Caller passes a valid `Value` on the editor main thread.
+    let val = unsafe { ValueRef::from_raw(arg) };
+    find_buffer_live(val).map_or(ptr::null_mut(), |b| b.as_ptr())
 }
 unsafe fn find_win_for_curbuf() {
     unsafe {
@@ -182,9 +198,13 @@ unsafe fn change_other_buffer_restore(cob: *mut c_void) {
         *visual_active() = load::<i32>(cob, cob_visual()) != 0;
     }
 }
-unsafe fn f_bufload(a: *mut Value, _ret: *mut Value, _data: *mut c_void) {
+fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
+    let Some(arg) = args.get(0) else {
+        return;
+    };
+    // SAFETY: `arg` is a live builtin argument on the editor main thread.
     unsafe {
-        let b = retired::native_get_arg(a);
+        let b = retired::native_get_arg(arg.as_ptr());
         if !b.is_null() {
             if reovim_base::editor_globals::swap_exists_action() != 4 {
                 reovim_base::editor_globals::set_swap_exists_action(0);
@@ -193,78 +213,90 @@ unsafe fn f_bufload(a: *mut Value, _ret: *mut Value, _data: *mut c_void) {
         }
     }
 }
-unsafe fn f_bufname(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller passes valid `Value` args and return slot on the editor main thread.
-    unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let b = if (*a).kind == UNKNOWN {
-            *current_buf()
-        } else {
-            retired::native_buf_arg(a)
-        };
-        if let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(b) {
-            let s: *const u8 = buf.read(reovim_base::typed_refs::buf::FNAME).cast_const();
-            if !s.is_null() {
-                (*ret).data.string = duplicate(s, garray::string_len(s));
+fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_empty_string();
+    let live_buf = match args.get(0) {
+        None => crate::value::window::host::curbuf_live(),
+        Some(arg) => {
+            // SAFETY: `arg` is a live builtin argument on the editor main thread.
+            unsafe {
+                reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_buf_arg(arg.as_ptr()))
             }
+        }
+    };
+    if let Some(buf) = live_buf {
+        let s: *const u8 = buf.read(reovim_base::typed_refs::buf::FNAME).cast_const();
+        if !s.is_null() {
+            // SAFETY: `b_fname` is a valid NUL-terminated C string owned by `buf`.
+            let bytes = unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes() };
+            ret.set_bytes(bytes);
         }
     }
 }
-unsafe fn f_bufnr(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller passes valid `Value` args and return slot on the editor main thread.
-    unsafe {
-        (*ret).data.number = -1;
-        let mut b;
-        if (*a).kind == UNKNOWN {
-            b = *current_buf();
-        } else {
-            if !retired::native_check_arg(a) {
-                return;
+fn f_bufnr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_number(-1);
+    let mut live_buf = match args.get(0) {
+        None => crate::value::window::host::curbuf_live(),
+        Some(arg) => {
+            // SAFETY: `arg` is a live builtin argument on the editor main thread.
+            unsafe {
+                if !retired::native_check_arg(arg.as_ptr()) {
+                    return;
+                }
+                reovim_base::editor_globals::add_emsg_off(1);
+                let b = retired::native_get_buf(arg.as_ptr(), false);
+                reovim_base::editor_globals::add_emsg_off(-1);
+                reovim_base::typed_refs::LiveBuffer::from_raw(b)
             }
-            reovim_base::editor_globals::add_emsg_off(1);
-            b = retired::native_get_buf(a, false);
-            reovim_base::editor_globals::add_emsg_off(-1);
         }
-        let mut error = false;
-        if b.is_null()
-            && (*a.add(1)).kind != UNKNOWN
-            && value_number(a.add(1), &mut error) != 0
-            && !error
-        {
-            let mut buf = [0u8; 65];
-            let s = value_string(a, buf.as_mut_ptr());
+    };
+    if live_buf.is_none()
+        && args
+            .get(1)
+            .and_then(ValueRef::number_checked)
+            .is_some_and(|n| n != 0)
+        && let Some(arg0) = args.get(0)
+    {
+        let mut buf = [0u8; 65];
+        // SAFETY: `arg0` is a valid `Value` and `buf` is a 65-byte scratch buffer on the main thread.
+        unsafe {
+            let s = value_string(arg0.as_ptr(), buf.as_mut_ptr());
             if !s.is_null() {
-                b = retired::native_new_buf(s);
+                live_buf =
+                    reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_new_buf(s));
             }
-        }
-        if let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(b) {
-            (*ret).data.number = i64::from(buf.number());
         }
     }
+    if let Some(buf) = live_buf {
+        ret.set_number(i64::from(buf.number()));
+    }
 }
-unsafe fn buf_win_common(a: *mut Value, ret: *mut Value, get_nr: bool) {
-    unsafe {
-        let b = retired::native_buf_arg(a);
-        (*ret).data.number = -1;
-        if b.is_null() {
-            return;
+fn buf_win_common(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, get_nr: bool) {
+    ret.set_number(-1);
+    let Some(arg0) = args.get(0) else {
+        return;
+    };
+    // SAFETY: `arg0` is a live builtin argument on the editor main thread.
+    let b = unsafe { retired::native_buf_arg(arg0.as_ptr()) };
+    if b.is_null() {
+        return;
+    }
+    let Some(tab) = crate::value::window::host::curtab_live() else {
+        return;
+    };
+    let mut cur = crate::value::window::host::firstwin_live();
+    let mut nr = 0;
+    while let Some(win) = cur {
+        // SAFETY: `win` and `tab` are liveness-validated editor structs on the main thread.
+        let eligible = !get_nr || unsafe { retired::native_has_winnr(win.as_ptr(), tab.as_ptr()) };
+        if get_nr && eligible {
+            nr += 1;
         }
-        let tab = *current_tab();
-        let mut cur = crate::value::window::host::firstwin_live();
-        let mut nr = 0;
-        while let Some(win) = cur {
-            let w = win.as_ptr();
-            let eligible = !get_nr || retired::native_has_winnr(w, tab);
-            if get_nr && eligible {
-                nr += 1;
-            }
-            if eligible && win.buffer().is_some_and(|wb| wb.as_ptr() == b) {
-                (*ret).data.number = i64::from(if get_nr { nr } else { win.handle() });
-                break;
-            }
-            cur = win.next();
+        if eligible && win.buffer().is_some_and(|wb| wb.as_ptr() == b) {
+            ret.set_number(i64::from(if get_nr { nr } else { win.handle() }));
+            break;
         }
+        cur = win.next();
     }
 }
 fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
@@ -283,27 +315,22 @@ fn all_windows(mut visit: impl FnMut(reovim_base::typed_refs::LiveWindow<'_>)) {
         tab = live_tab.next();
     }
 }
-unsafe fn get_buffer_info(b: *mut c_void) -> *mut Dict {
-    unsafe { get_buffer_info_windows(b, None) }
-}
-unsafe fn get_buffer_info_windows(
-    b: *mut c_void,
+fn get_buffer_info_windows_live(
+    live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
     snapshot: Option<&[(usize, usize, i32)]>,
-) -> *mut Dict {
-    // SAFETY: Caller passes a valid live `buf_T` pointer on the editor main thread.
-    unsafe {
-        use reovim_base::typed_refs::{LiveBuffer, buf};
-        let d = dict_alloc();
-        let Some(live_buf) = LiveBuffer::from_raw(b) else {
-            return d;
-        };
-        let nr = |key: &[u8], n: i64| {
-            dict_add_nr(d, key.as_ptr(), key.len(), n);
-        };
-        nr(b"bufnr", i64::from(live_buf.number()));
-        let name: *const u8 = live_buf.read(buf::FULL_NAME).cast_const();
+) -> Option<DictMut<'static>> {
+    use reovim_base::typed_refs::{buf, win};
+    let mut d = DictMut::alloc()?;
+    let b = live_buf.as_ptr();
+    d.add_number(b"bufnr", i64::from(live_buf.number()));
+    let name: *const u8 = live_buf.read(buf::FULL_NAME).cast_const();
+    let is_curbuf = crate::value::window::host::curbuf_live() == Some(live_buf);
+    let curwin_lnum =
+        crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
+    // SAFETY: `live_buf` and `d` are live editor structs on the main thread.
+    let (lnum, changed, changedtick, is_command) = unsafe {
         dict_add_str_len(
-            d,
+            d.as_ptr(),
             b"name".as_ptr(),
             4,
             if name.is_null() {
@@ -313,27 +340,32 @@ unsafe fn get_buffer_info_windows(
             },
             -1,
         );
-        nr(
-            b"lnum",
-            i64::from(if b == *current_buf() {
-                load::<i32>(*current_win(), win_cursor_line())
-            } else {
-                retired::native_find_lnum(b)
-            }),
-        );
-        nr(b"linecount", i64::from(live_buf_lines(live_buf)));
-        let loaded = live_buf_is_loaded(live_buf);
-        nr(b"loaded", i64::from(loaded));
-        nr(b"listed", i64::from(live_buf.read(buf::LISTED)));
-        nr(b"changed", i64::from(retired::native_changed(b)));
-        nr(b"changedtick", retired::native_changedtick(b));
-        nr(
-            b"hidden",
-            i64::from(loaded && live_buf.read(buf::WINDOWS) == 0),
-        );
-        nr(b"command", i64::from(b == *command_buf()));
-        dict_add_dict(d, b"variables".as_ptr(), 9, live_buf.read(buf::VARS).cast());
-        let windows = list_alloc(-3);
+        let lnum = if is_curbuf {
+            curwin_lnum
+        } else {
+            retired::native_find_lnum(b)
+        };
+        (
+            lnum,
+            retired::native_changed(b),
+            retired::native_changedtick(b),
+            b == *command_buf(),
+        )
+    };
+    d.add_number(b"lnum", i64::from(lnum));
+    d.add_number(b"linecount", i64::from(live_buf_lines(live_buf)));
+    let loaded = live_buf_is_loaded(live_buf);
+    d.add_number(b"loaded", i64::from(loaded));
+    d.add_number(b"listed", i64::from(live_buf.read(buf::LISTED)));
+    d.add_number(b"changed", i64::from(changed));
+    d.add_number(b"changedtick", changedtick);
+    d.add_number(
+        b"hidden",
+        i64::from(loaded && live_buf.read(buf::WINDOWS) == 0),
+    );
+    d.add_number(b"command", i64::from(is_command));
+    d.add_vars(b"variables", live_buf);
+    d.add_new_list(b"windows", -3, |windows| {
         if let Some(items) = snapshot {
             let key = b as usize;
             let first = items.partition_point(|&(buffer, _, _)| buffer < key);
@@ -341,82 +373,93 @@ unsafe fn get_buffer_info_windows(
                 if buffer != key {
                     break;
                 }
-                list_append_number(windows, i64::from(handle));
+                windows.append_number(i64::from(handle));
             }
         } else {
             all_windows(|w| {
-                if w.buffer().is_some_and(|wb| wb.as_ptr() == b) {
-                    list_append_number(windows, i64::from(w.handle()));
+                if w.buffer() == Some(live_buf) {
+                    windows.append_number(i64::from(w.handle()));
                 }
             });
         }
-        dict_add_list(d, b"windows".as_ptr(), 7, windows);
-        if retired::native_has_signs(b) {
-            dict_add_list(d, b"signs".as_ptr(), 5, retired::native_signs(b));
-        }
-        nr(b"lastused", live_buf.read(buf::LAST_USED));
-        d
-    }
-}
-unsafe fn f_getbufinfo(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
+    });
+    // SAFETY: `live_buf` and `d` are live editor structs on the main thread.
     unsafe {
-        let l = list_alloc_ret(ret, -3);
-        let mut selected = ptr::null_mut();
-        let mut flags = [false; 3];
-        if (*a).kind == DICT {
-            let d = (*a).data.dict;
-            if !d.is_null() {
+        if retired::native_has_signs(b) {
+            dict_add_list(d.as_ptr(), b"signs".as_ptr(), 5, retired::native_signs(b));
+        }
+    }
+    d.add_number(b"lastused", live_buf.read(buf::LAST_USED));
+    Some(d)
+}
+
+fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let Some(mut list) = ret.alloc_list(-3) else {
+        return;
+    };
+    let mut selected = None;
+    let mut flags = [false; 3];
+    if let Some(arg0) = args.get(0) {
+        if arg0.kind() == DICT {
+            // SAFETY: `arg0` has `kind == DICT` on the editor main thread.
+            if let Some(dict) = unsafe { DictRef::from_raw((*arg0.as_ptr()).data.dict) } {
                 for (i, key) in [b"buflisted".as_slice(), b"bufloaded", b"bufmodified"]
                     .iter()
                     .enumerate()
                 {
-                    let di = dict_find(d, key.as_ptr(), key.len() as isize);
-                    flags[i] =
-                        !di.is_null() && value_number(&raw const (*di).value, ptr::null_mut()) != 0;
+                    flags[i] = dict.find_value(key).is_some_and(|v| v.number_strict() != 0);
                 }
             }
-        } else if (*a).kind != UNKNOWN {
-            selected = retired::native_buf_arg(a);
-            if selected.is_null() {
+        } else {
+            // SAFETY: `arg0` is a live builtin argument on the editor main thread.
+            let found = unsafe {
+                reovim_base::typed_refs::LiveBuffer::from_raw(retired::native_buf_arg(
+                    arg0.as_ptr(),
+                ))
+            };
+            if found.is_none() {
                 return;
             }
+            selected = found;
         }
-        if !selected.is_null() {
-            list_append_dict(l, get_buffer_info(selected));
-            return;
+    }
+    if let Some(buf) = selected {
+        if let Some(d) = get_buffer_info_windows_live(buf, None) {
+            list.append_dict(d);
         }
-        // Snapshot only handles and buffer identities within this non-callback query.
-        // The ordinal preserves Native tab/window order after grouping by buffer.
-        let mut snapshot = Vec::new();
-        let first = crate::value::window::host::firstbuf_live();
-        let multiple = first
-            .and_then(reovim_base::typed_refs::LiveBuffer::next)
-            .is_some();
-        if multiple {
-            all_windows(|w| {
-                let buf_addr = w.buffer().map_or(0usize, |wb| wb.as_ptr() as usize);
-                snapshot.push((buf_addr, snapshot.len(), w.handle()));
-            });
-            snapshot.sort_unstable_by_key(|&(buffer, ordinal, _)| (buffer, ordinal));
+        return;
+    }
+    // Snapshot only handles and buffer identities within this non-callback query.
+    // The ordinal preserves Native tab/window order after grouping by buffer.
+    let mut snapshot = Vec::new();
+    let first = crate::value::window::host::firstbuf_live();
+    let multiple = first
+        .and_then(reovim_base::typed_refs::LiveBuffer::next)
+        .is_some();
+    if multiple {
+        all_windows(|w| {
+            let buf_addr = w.buffer().map_or(0usize, |wb| wb.as_ptr() as usize);
+            snapshot.push((buf_addr, snapshot.len(), w.handle()));
+        });
+        snapshot.sort_unstable_by_key(|&(buffer, ordinal, _)| (buffer, ordinal));
+    }
+    let filter = BufInfoFilter {
+        listed: flags[0],
+        loaded: flags[1],
+        modified: flags[2],
+    };
+    let mut cur = first;
+    while let Some(buf) = cur {
+        let is_listed = buf.read(reovim_base::typed_refs::buf::LISTED) != 0;
+        let is_loaded = live_buf_is_loaded(buf);
+        let is_changed = buf.read(reovim_base::typed_refs::buf::CHANGED) != 0;
+        if filter.matches(is_listed, is_loaded, is_changed)
+            && let Some(d) =
+                get_buffer_info_windows_live(buf, multiple.then_some(snapshot.as_slice()))
+        {
+            list.append_dict(d);
         }
-        let filter = BufInfoFilter {
-            listed: flags[0],
-            loaded: flags[1],
-            modified: flags[2],
-        };
-        let mut cur = first;
-        while let Some(buf) = cur {
-            let is_listed = buf.read(reovim_base::typed_refs::buf::LISTED) != 0;
-            let is_loaded = !buf.read(reovim_base::typed_refs::buf::MEMFILE).is_null();
-            let is_changed = buf.read(reovim_base::typed_refs::buf::CHANGED) != 0;
-            if filter.matches(is_listed, is_loaded, is_changed) {
-                list_append_dict(
-                    l,
-                    get_buffer_info_windows(buf.as_ptr(), multiple.then_some(snapshot.as_slice())),
-                );
-            }
-            cur = buf.next();
-        }
+        cur = buf.next();
     }
 }
 unsafe fn get_buffer_lines(b: *mut c_void, start: i32, end: i32, retlist: bool, ret: *mut Value) {
@@ -451,32 +494,40 @@ unsafe fn get_buffer_lines(b: *mut c_void, start: i32, end: i32, retlist: bool, 
         }
     }
 }
-unsafe fn getbufline(a: *mut Value, ret: *mut Value, retlist: bool) {
+fn getbufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, retlist: bool) {
+    let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
+        return;
+    };
+    let arg2 = args.get(2);
+    // SAFETY: `args` and `ret` are valid builtin slots on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let b = retired::native_buf_arg(a);
-        let start = retired::native_lnum_buf(a.add(1), b);
+        let b = retired::native_buf_arg(arg0.as_ptr());
+        let start = retired::native_lnum_buf(arg1.as_ptr(), b);
         if *did_emsg() > before {
             return;
         }
-        let end = if (*a.add(2)).kind == UNKNOWN {
-            start
-        } else {
-            retired::native_lnum_buf(a.add(2), b)
+        let end = match arg2 {
+            None => start,
+            Some(a2) => retired::native_lnum_buf(a2.as_ptr(), b),
         };
-        get_buffer_lines(b, start, end, retlist, ret);
+        get_buffer_lines(b, start, end, retlist, ret.as_ptr());
     }
 }
-unsafe fn f_getline(a: *mut Value, ret: *mut Value, _data: *mut c_void) {
+fn f_getline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let Some(arg0) = args.get(0) else {
+        return;
+    };
+    let arg1 = args.get(1);
+    let retlist = arg1.is_some();
+    // SAFETY: `args` and `ret` are valid builtin slots on the editor main thread.
     unsafe {
-        let start = retired::native_lnum(a);
-        let retlist = (*a.add(1)).kind != UNKNOWN;
-        let end = if retlist {
-            retired::native_lnum(a.add(1))
-        } else {
-            start
+        let start = retired::native_lnum(arg0.as_ptr());
+        let end = match arg1 {
+            Some(a1) => retired::native_lnum(a1.as_ptr()),
+            None => start,
         };
-        get_buffer_lines(*current_buf(), start, end, retlist, ret);
+        get_buffer_lines(*current_buf(), start, end, retlist, ret.as_ptr());
     }
 }
 unsafe fn f_deletebufline(
@@ -666,64 +717,67 @@ unsafe fn set_buffer_lines(
         }
     }
 }
-unsafe fn buf_set_append_line(args: *mut Value, result: *mut Value, append: bool) {
+fn buf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append: bool) {
+    let (Some(arg0), Some(arg1), Some(arg2)) = (args.get(0), args.get(1), args.get(2)) else {
+        result.set_number(1);
+        return;
+    };
+    // SAFETY: `args` and `result` are valid builtin slots on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let buffer = retired::native_get_buf(args, false);
+        let buffer = retired::native_get_buf(arg0.as_ptr(), false);
         if buffer.is_null() {
-            (*result).data.number = 1;
+            result.set_number(1);
         } else {
-            let number = retired::native_lnum_buf(args.add(1), buffer);
+            let number = retired::native_lnum_buf(arg1.as_ptr(), buffer);
             if *did_emsg() == before {
-                set_buffer_lines(buffer, number, append, args.add(2), result);
+                set_buffer_lines(buffer, number, append, arg2.as_ptr(), result.as_ptr());
             }
         }
     }
 }
-unsafe fn f_append(args: *mut Value, result: *mut Value, _data: *mut c_void) {
+fn curbuf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append: bool) {
+    let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
+        return;
+    };
+    // SAFETY: `args` and `result` are valid builtin slots on the editor main thread.
     unsafe {
         let before = *did_emsg();
-        let number = retired::native_lnum(args);
+        let number = retired::native_lnum(arg0.as_ptr());
         if *did_emsg() == before {
-            set_buffer_lines(*current_buf(), number, true, args.add(1), result);
+            set_buffer_lines(
+                *current_buf(),
+                number,
+                append,
+                arg1.as_ptr(),
+                result.as_ptr(),
+            );
         }
     }
 }
-unsafe fn f_setline(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe {
-        let before = *did_emsg();
-        let number = retired::native_lnum(args);
-        if *did_emsg() == before {
-            set_buffer_lines(*current_buf(), number, false, args.add(1), result);
-        }
-    }
+fn f_append(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    curbuf_set_append_line(args, result, true);
 }
-unsafe fn f_appendbufline(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe { buf_set_append_line(args, result, true) }
+fn f_setline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    curbuf_set_append_line(args, result, false);
 }
-unsafe fn f_setbufline(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe { buf_set_append_line(args, result, false) }
+fn f_appendbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    buf_set_append_line(args, result, true);
 }
-unsafe fn f_bufexists(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe {
-        (*result).data.number = i64::from(!find_buffer(args).is_null());
-    }
+fn f_setbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    buf_set_append_line(args, result, false);
 }
-unsafe fn f_buflisted(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller passes valid `Value` args and return slot on the editor main thread.
-    unsafe {
-        let listed = reovim_base::typed_refs::LiveBuffer::from_raw(find_buffer(args))
-            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISTED) != 0);
-        (*result).data.number = i64::from(listed);
-    }
+fn f_bufexists(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    result.set_number(i64::from(find_buffer_live(args.get(0)).is_some()));
 }
-unsafe fn f_bufloaded(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller passes valid `Value` args and return slot on the editor main thread.
-    unsafe {
-        let loaded = reovim_base::typed_refs::LiveBuffer::from_raw(find_buffer(args))
-            .is_some_and(live_buf_is_loaded);
-        (*result).data.number = i64::from(loaded);
-    }
+fn f_buflisted(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    let listed = find_buffer_live(args.get(0))
+        .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISTED) != 0);
+    result.set_number(i64::from(listed));
+}
+fn f_bufloaded(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    let loaded = find_buffer_live(args.get(0)).is_some_and(live_buf_is_loaded);
+    result.set_number(i64::from(loaded));
 }
 unsafe fn f_bufadd(args: *mut Value, result: *mut Value, _data: *mut c_void) {
     unsafe {
@@ -736,24 +790,28 @@ unsafe fn f_bufadd(args: *mut Value, result: *mut Value, _data: *mut c_void) {
         ));
     }
 }
-unsafe fn f_getbufline(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe { getbufline(args, result, true) }
+fn f_getbufline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    getbufline(args, result, true);
 }
-unsafe fn f_getbufoneline(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe { getbufline(args, result, false) }
+fn f_getbufoneline(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    getbufline(args, result, false);
 }
-unsafe fn f_bufwinid(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe { buf_win_common(args, result, false) }
+fn f_bufwinid(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    buf_win_common(args, result, false);
 }
-unsafe fn f_bufwinnr(args: *mut Value, result: *mut Value, _data: *mut c_void) {
-    unsafe { buf_win_common(args, result, true) }
+fn f_bufwinnr(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
+    buf_win_common(args, result, true);
 }
-unsafe fn prompt_callback(args: *mut Value, offset: usize) {
+fn prompt_callback(args: EvalArgs<'_>, offset: usize) {
+    let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
+        return;
+    };
+    // SAFETY: `args` are valid builtin arguments on the editor main thread; `offset` is a valid `Callback` field in `buf_T`.
     unsafe {
         if retired::check_secure() {
             return;
         }
-        let buffer = retired::native_get_buf(args, false);
+        let buffer = retired::native_get_buf(arg0.as_ptr(), false);
         if buffer.is_null() {
             return;
         }
@@ -763,7 +821,7 @@ unsafe fn prompt_callback(args: *mut Value, offset: usize) {
                 pointer: ptr::null_mut(),
             },
         };
-        if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&mut callback, args.add(1)) {
+        if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&mut callback, arg1.as_ptr()) {
             return;
         }
         let output = field::<Callback>(buffer, offset);
@@ -771,11 +829,11 @@ unsafe fn prompt_callback(args: *mut Value, offset: usize) {
         ptr::write(output, callback);
     }
 }
-unsafe fn f_prompt_setcallback(args: *mut Value, _result: *mut Value, _data: *mut c_void) {
-    unsafe { prompt_callback(args, prompt_callback_off()) }
+fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
+    prompt_callback(args, prompt_callback_off());
 }
-unsafe fn f_prompt_setinterrupt(args: *mut Value, _result: *mut Value, _data: *mut c_void) {
-    unsafe { prompt_callback(args, prompt_interrupt()) }
+fn f_prompt_setinterrupt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
+    prompt_callback(args, prompt_interrupt());
 }
 unsafe fn concatenate(left: *const u8, right: *const u8) -> *mut u8 {
     unsafe {

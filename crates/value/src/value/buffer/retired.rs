@@ -268,39 +268,55 @@ macro_rules! builtin {
         /// Retains the C builtin of the retired `eval/buffer.c`; same contract.
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name(args: *mut Value, ret: *mut Value, data: *mut c_void) {
+            // SAFETY: Caller passes valid builtin `argvars`, `rettv`, and `data` on the main thread.
             unsafe { super::$kernel(args, ret, data) }
         }
     };
+    (eval $c:literal, $name:ident, $kernel:ident) => {
+        /// # Safety
+        /// Retains the C builtin of the retired `eval/buffer.c`; same contract.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
+            // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
+            let (eval_args, mut ret_val) = unsafe {
+                (
+                    super::EvalArgs::from_raw(args),
+                    super::ValueMut::from_raw(ret),
+                )
+            };
+            super::$kernel(eval_args, &mut ret_val);
+        }
+    };
 }
-builtin!("f_append", entry_f_append, f_append);
-builtin!("f_appendbufline", entry_f_appendbufline, f_appendbufline);
+builtin!(eval "f_append", entry_f_append, f_append);
+builtin!(eval "f_appendbufline", entry_f_appendbufline, f_appendbufline);
 builtin!(
     "f_prompt_appendbuf",
     entry_f_prompt_appendbuf,
     f_prompt_appendbuf
 );
 builtin!("f_bufadd", entry_f_bufadd, f_bufadd);
-builtin!("f_bufexists", entry_f_bufexists, f_bufexists);
-builtin!("f_buflisted", entry_f_buflisted, f_buflisted);
-builtin!("f_bufload", entry_f_bufload, f_bufload);
-builtin!("f_bufloaded", entry_f_bufloaded, f_bufloaded);
-builtin!("f_bufname", entry_f_bufname, f_bufname);
-builtin!("f_bufnr", entry_f_bufnr, f_bufnr);
-builtin!("f_bufwinid", entry_f_bufwinid, f_bufwinid);
-builtin!("f_bufwinnr", entry_f_bufwinnr, f_bufwinnr);
-builtin!("f_getbufinfo", entry_f_getbufinfo, f_getbufinfo);
-builtin!("f_getbufline", entry_f_getbufline, f_getbufline);
-builtin!("f_getbufoneline", entry_f_getbufoneline, f_getbufoneline);
-builtin!("f_getline", entry_f_getline, f_getline);
-builtin!("f_setbufline", entry_f_setbufline, f_setbufline);
-builtin!("f_setline", entry_f_setline, f_setline);
+builtin!(eval "f_bufexists", entry_f_bufexists, f_bufexists);
+builtin!(eval "f_buflisted", entry_f_buflisted, f_buflisted);
+builtin!(eval "f_bufload", entry_f_bufload, f_bufload);
+builtin!(eval "f_bufloaded", entry_f_bufloaded, f_bufloaded);
+builtin!(eval "f_bufname", entry_f_bufname, f_bufname);
+builtin!(eval "f_bufnr", entry_f_bufnr, f_bufnr);
+builtin!(eval "f_bufwinid", entry_f_bufwinid, f_bufwinid);
+builtin!(eval "f_bufwinnr", entry_f_bufwinnr, f_bufwinnr);
+builtin!(eval "f_getbufinfo", entry_f_getbufinfo, f_getbufinfo);
+builtin!(eval "f_getbufline", entry_f_getbufline, f_getbufline);
+builtin!(eval "f_getbufoneline", entry_f_getbufoneline, f_getbufoneline);
+builtin!(eval "f_getline", entry_f_getline, f_getline);
+builtin!(eval "f_setbufline", entry_f_setbufline, f_setbufline);
+builtin!(eval "f_setline", entry_f_setline, f_setline);
 builtin!(
-    "f_prompt_setcallback",
+    eval "f_prompt_setcallback",
     entry_f_prompt_setcallback,
     f_prompt_setcallback
 );
 builtin!(
-    "f_prompt_setinterrupt",
+    eval "f_prompt_setinterrupt",
     entry_f_prompt_setinterrupt,
     f_prompt_setinterrupt
 );
