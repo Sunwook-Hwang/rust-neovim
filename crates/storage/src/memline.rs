@@ -583,14 +583,21 @@ impl Lines {
         }
     }
 
-    fn stack_slice_mut(&mut self) -> &mut [Stack] {
-        let len = self.top.max(0) as usize;
-        if len == 0 || self.stack.is_null() {
+    fn stack_allocated_mut(&mut self) -> &mut [Stack] {
+        let cap = self.capacity.max(0) as usize;
+        if cap == 0 || self.stack.is_null() {
             &mut []
         } else {
-            // SAFETY: `self.stack` is allocated for `self.capacity >= len` initialized `Stack` items.
-            unsafe { core::slice::from_raw_parts_mut(self.stack, len) }
+            // SAFETY: `self.stack` is allocated for `self.capacity` zero-initialized `Stack` items.
+            unsafe { core::slice::from_raw_parts_mut(self.stack, cap) }
         }
+    }
+
+    fn stack_slice_mut(&mut self) -> &mut [Stack] {
+        let len = self.top.max(0) as usize;
+        let allocated = self.stack_allocated_mut();
+        let cap = allocated.len();
+        &mut allocated[..len.min(cap)]
     }
 
     fn ensure_stack_slot(&mut self) -> usize {
@@ -2468,8 +2475,8 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                     ml_lineadd_live(buf, lineadd);
                     let l = lines_mut(buf);
                     let top = l.top as usize;
-                    l.stack_slice_mut()[top].high += lineadd;
                     l.top += 1;
+                    l.stack_allocated_mut()[top].high += lineadd;
                 }
                 break;
             }
@@ -2509,7 +2516,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
                     mf_put(&mut mf, ptr_h, true, false);
                 }
                 ptr_h = new_pointer_h;
-                lines_mut(buf).stack_slice_mut()[stack_index as usize].index = 0;
+                lines_mut(buf).stack_allocated_mut()[stack_index as usize].index = 0;
                 stack_index += 1;
             };
             assert_ne!(ptr_h.as_ptr(), np_h.as_ptr());
