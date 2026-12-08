@@ -2211,38 +2211,79 @@ export!(reovim_ins_compl_add_tv,(value:*mut Value,direction:i32,fast:bool)->i32,
     result
 });
 
-export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,original_count:i32,minimum:i32,to_free:*mut *mut u8)->*mut u8,{
-    let mut wide = Vec::with_capacity(character_count.max(0) as usize);
-    let mut source=text.cast_mut();
-    for _ in 0..character_count.max(0) as usize {wide.push(crate::utf8::reovim_utf_ptr2char(source));source=advance_cluster(source);}
-    let mut has_lower=false;source=(*host::original()).data;
-    for index in 0..minimum.max(0) as usize {
-        let character=crate::utf8::reovim_utf_ptr2char(source);source=advance_cluster(source);
-        if host::is_lower(character) {
-            has_lower=true;
-            if host::is_upper(wide[index]) {
-                for slot in &mut wide[original_count.max(0) as usize..character_count.max(0) as usize] {*slot=crate::value::mbyte::reovim_mb_tolower(*slot);}
+/// Pure Safe Rust `infercase` transformation matching Neovim's `ins_compl_infercase_gettext`.
+/// Safe for any `wide.len()` vs `orig.len()` (including shorter thesaurus completions where
+/// `orig.len() > wide.len()`), with zero unchecked slice indexing.
+fn apply_infercase(
+    wide: &mut [i32],
+    orig: &[i32],
+    is_lower: impl Fn(i32) -> bool,
+    is_upper: impl Fn(i32) -> bool,
+    to_lower: impl Fn(i32) -> i32,
+    to_upper: impl Fn(i32) -> i32,
+) {
+    let min_len = wide.len().min(orig.len());
+    let mut has_lower = false;
+    for index in 0..min_len {
+        if is_lower(orig[index]) {
+            has_lower = true;
+            if is_upper(wide[index]) {
+                for slot in wide.iter_mut().skip(orig.len()) {
+                    *slot = to_lower(*slot);
+                }
                 break;
             }
         }
     }
     if !has_lower {
-        let mut was_letter=false;source=(*host::original()).data;
-        for index in 0..minimum.max(0) as usize {
-            let character=crate::utf8::reovim_utf_ptr2char(source);source=advance_cluster(source);
-            if was_letter && host::is_upper(character) && host::is_lower(wide[index]) {
-                for slot in &mut wide[original_count.max(0) as usize..character_count.max(0) as usize] {*slot=crate::value::mbyte::reovim_mb_toupper(*slot);}
+        let mut was_letter = false;
+        for index in 0..min_len {
+            let ch = orig[index];
+            if was_letter && is_upper(ch) && is_lower(wide[index]) {
+                for slot in wide.iter_mut().skip(orig.len()) {
+                    *slot = to_upper(*slot);
+                }
                 break;
             }
-            was_letter=host::is_lower(character) || host::is_upper(character);
+            was_letter = is_lower(ch) || is_upper(ch);
         }
     }
-    source=(*host::original()).data;
-    for slot in wide.iter_mut().take(minimum.max(0) as usize) {
-        let character=crate::utf8::reovim_utf_ptr2char(source);source=advance_cluster(source);
-        if host::is_lower(character) {*slot=crate::value::mbyte::reovim_mb_tolower(*slot);}
-        else if host::is_upper(character) {*slot=crate::value::mbyte::reovim_mb_toupper(*slot);}
+    for (slot, &orig_ch) in wide.iter_mut().zip(orig.iter()) {
+        if is_lower(orig_ch) {
+            *slot = to_lower(*slot);
+        } else if is_upper(orig_ch) {
+            *slot = to_upper(*slot);
+        }
     }
+}
+
+export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,original_count:i32,minimum:i32,to_free:*mut *mut u8)->*mut u8,{
+    let char_count = character_count.max(0) as usize;
+    let orig_count = original_count.max(0) as usize;
+    let _ = minimum;
+    let mut wide = Vec::with_capacity(char_count);
+    let mut source = text.cast_mut();
+    for _ in 0..char_count {
+        wide.push(crate::utf8::reovim_utf_ptr2char(source));
+        source = advance_cluster(source);
+    }
+    let mut orig = Vec::with_capacity(orig_count);
+    let orig_data = (*host::original()).data;
+    if !orig_data.is_null() {
+        let mut orig_src = orig_data;
+        for _ in 0..orig_count {
+            orig.push(crate::utf8::reovim_utf_ptr2char(orig_src));
+            orig_src = advance_cluster(orig_src);
+        }
+    }
+    apply_infercase(
+        &mut wide,
+        &orig,
+        |c| host::is_lower(c),
+        |c| host::is_upper(c),
+        |c| crate::value::mbyte::reovim_mb_tolower(c),
+        |c| crate::value::mbyte::reovim_mb_toupper(c),
+    );
     let mut array=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:500,data:ptr::null_mut()};
     let mut output=host::io_buffer();let mut index=0;
     while index<wide.len() {
@@ -2254,10 +2295,19 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
             *output=0;let size=crate::garray::string_len(host::io_buffer())+1;ptr::copy_nonoverlapping(host::io_buffer(),array.data,size);array.len=output.offset_from(host::io_buffer()) as i32;
         } else {output=output.add(crate::unicode::reovim_utf_char2bytes(wide[index],output) as usize);index+=1;}
     }
-    if !array.data.is_null() {*to_free=array.data;array.data} else {*output=0;host::io_buffer()}
+    if !array.data.is_null() {
+        crate::garray::reovim_ga_grow(&mut array, 1);
+        *array.data.add(array.len as usize) = 0;
+        *to_free = array.data;
+        array.data
+    } else {
+        *output = 0;
+        host::io_buffer()
+    }
 });
 export_c!(reovim_ins_compl_add_infercase,(text:*mut u8,length:i32,ignore_case:bool,filename:*mut u8,direction:i32,continuation:bool,score:i32)->i32,{
     let mut text = text;
+    let mut add_len = length;
     let mut to_free = ptr::null_mut();
     if *host::ignore_case() != 0
         && *(*host::current_buffer())
@@ -2267,8 +2317,13 @@ export_c!(reovim_ins_compl_add_infercase,(text:*mut u8,length:i32,ignore_case:bo
             != 0
         && length > 0
     {
-        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        let orig_bytes = core::ffi::CStr::from_ptr((*host::original()).data.cast()).to_bytes();
+        let text_bytes = core::slice::from_raw_parts(text, length as usize);
+        let orig = *host::original();
+        let orig_bytes = if orig.data.is_null() || orig.size == 0 {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(orig.data, orig.size)
+        };
         let step = |s: &[u8]| advance_cluster(s.as_ptr().cast_mut()).offset_from(s.as_ptr()) as usize;
         let count = count_clusters(text_bytes, step);
         let original_count = count_clusters(orig_bytes, step);
@@ -2279,11 +2334,12 @@ export_c!(reovim_ins_compl_add_infercase,(text:*mut u8,length:i32,ignore_case:bo
             count.min(original_count),
             &mut to_free,
         );
+        add_len = -1;
     }
     let flags = infercase_add_flags(continuation, ignore_case);
     let result = reovim_ins_compl_add(
         text,
-        length,
+        add_len,
         filename,
         ptr::null(),
         false,
@@ -4840,5 +4896,47 @@ mod arena_tests {
             assert_eq!(compl_state(|s| s.timeout_ms.get()), 200);
         }
         assert_eq!(compl_state(|s| s.timeout_ms.get()), 80);
+    }
+
+    #[test]
+    fn apply_infercase_handles_shorter_equal_longer_and_empty_completions() {
+        let run = |text: &str, orig: &str| -> String {
+            let mut wide: Vec<i32> = text.chars().map(|c| c as i32).collect();
+            let orig_v: Vec<i32> = orig.chars().map(|c| c as i32).collect();
+            apply_infercase(
+                &mut wide,
+                &orig_v,
+                |c| char::from_u32(c as u32).is_some_and(char::is_lowercase),
+                |c| char::from_u32(c as u32).is_some_and(char::is_uppercase),
+                |c| {
+                    char::from_u32(c as u32)
+                        .and_then(|ch| ch.to_lowercase().next())
+                        .map_or(c, |ch| ch as i32)
+                },
+                |c| {
+                    char::from_u32(c as u32)
+                        .and_then(|ch| ch.to_uppercase().next())
+                        .map_or(c, |ch| ch as i32)
+                },
+            );
+            wide.into_iter()
+                .filter_map(|c| char::from_u32(c as u32))
+                .collect()
+        };
+
+        // Bug #53: completion shorter than original word (orig.len() > wide.len()).
+        assert_eq!(run("BIG", "verylongword"), "big");
+        assert_eq!(run("big", "VERYLONGWORD"), "BIG");
+        assert_eq!(run("BIG", "Verylongword"), "Big");
+
+        // Completion longer than original word (orig.len() < wide.len()).
+        assert_eq!(run("SUPERLONGWORD", "short"), "superlongword");
+        assert_eq!(run("superlongword", "SHORT"), "SUPERLONGWORD");
+        assert_eq!(run("SUPERLONGWORD", "Short"), "Superlongword");
+        assert_eq!(run("superlongword", "Short"), "Superlongword");
+
+        // Empty edge cases.
+        assert_eq!(run("", "verylongword"), "");
+        assert_eq!(run("BIG", ""), "BIG");
     }
 }
