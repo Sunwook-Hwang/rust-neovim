@@ -400,21 +400,6 @@ pub(super) fn apply(
         result
     }
 }
-/// # Safety
-/// Arguments and actual editor-owned host state follow the Native autocommand contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut ApiObject,
-) -> bool {
-    apply(event, fname, io, force, group, buf, eap, data)
-}
 
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.

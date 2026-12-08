@@ -620,15 +620,6 @@ macro_rules! entry_fn {
     };
 }
 
-macro_rules! entries {
-    ($($c:ident ($($arg:ident: $ty:ty),*) -> $ret:ty = $kernel:path [$($host:ident)?];)*) => {$(
-        entry_fn!($c ($($arg: $ty),*) -> $ret, {
-            // SAFETY: Caller obeys the Neovim `autocmd` C ABI.
-            unsafe { $kernel($($arg,)* $($host)?) }
-        });
-    )*};
-}
-
 entry_fn!(
     event_nr2name(event: i32) -> *const u8,
     super::reovim_autocmd_event_name(event, NO_HOST)
@@ -812,34 +803,106 @@ entry_fn!(
     groups::reovim_autocmd_exists(arg, NO_HOST)
 );
 
-entries! {
-    autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
-    autocmd_free_all_mem() -> () = commands::reovim_autocmd_queue_free[NO_HOST];
-    aubuflocal_remove(buf: *mut c_void) -> () = registration::reovim_autocmd_remove_buffer[NO_HOST];
-    do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
-    event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
-    event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
-    event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
-    check_ei(ei: *mut u8) -> i32 = super::reovim_autocmd_check_ignored[NO_HOST];
-    au_event_disable(what: *mut u8) -> *mut u8 = dispatch::reovim_autocmd_disable_event[];
-    au_event_restore(old_ei: *mut u8) -> () = dispatch::reovim_autocmd_restore_event[];
-    do_doautocmd(arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32 =
-        dispatch::reovim_autocmd_do[];
-    aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[];
-    aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[];
-    apply_autocmds_retval(event: i32, fname: *mut u8, fname_io: *mut u8, force: bool, buf: *mut c_void,
-                          retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[];
-    autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
-    aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
-    aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
-        super::reovim_autocmd_normalize[NO_HOST];
-    aucmd_handler_to_string(ac: *mut crate::value::abi_types::Command) -> *mut u8 =
-        registry::reovim_autocmd_handler_string[NO_HOST];
-    may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
-    do_autocmd_uienter(chanid: u64, attached: bool) -> () = triggers::reovim_autocmd_ui[NO_HOST];
-    do_autocmd_focusgained(gained: bool) -> () = triggers::reovim_autocmd_focus[NO_HOST];
-    do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[NO_HOST];
-}
+entry_fn!(
+    autocmd_init() -> (),
+    commands::reovim_autocmd_queue_init(NO_HOST)
+);
+entry_fn!(
+    autocmd_free_all_mem() -> (),
+    commands::reovim_autocmd_queue_free(NO_HOST)
+);
+entry_fn!(
+    aubuflocal_remove(buf: *mut c_void) -> (),
+    registration::reovim_autocmd_remove_buffer(buf, NO_HOST)
+);
+entry_fn!(
+    do_augroup(arg: *mut u8, del_group: bool) -> (),
+    commands::reovim_autocmd_group_command(arg, del_group, NO_HOST)
+);
+entry_fn!(
+    event_name2nr(start: *const u8, end: *mut *mut u8) -> i32,
+    super::reovim_autocmd_event_parse(start, end, NO_HOST)
+);
+entry_fn!(
+    event_name2nr_str(str: ApiString) -> i32,
+    super::reovim_autocmd_event_string(str, NO_HOST)
+);
+entry_fn!(
+    event_ignored(event: i32, ei: *mut u8) -> bool,
+    super::reovim_autocmd_event_ignored(event, ei, NO_HOST)
+);
+entry_fn!(
+    check_ei(ei: *mut u8) -> i32,
+    super::reovim_autocmd_check_ignored(ei, NO_HOST)
+);
+entry_fn!(
+    au_event_disable(what: *mut u8) -> *mut u8,
+    dispatch::reovim_autocmd_disable_event(what)
+);
+entry_fn!(
+    au_event_restore(old_ei: *mut u8) -> (),
+    dispatch::reovim_autocmd_restore_event(old_ei)
+);
+entry_fn!(
+    do_doautocmd(arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32,
+    dispatch::reovim_autocmd_do(arg_start, do_msg, did_something)
+);
+entry_fn!(
+    aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> (),
+    context::reovim_autocmd_prepare(aco, buf)
+);
+entry_fn!(
+    aucmd_restbuf(aco: *mut AutoCommandSave) -> (),
+    context::reovim_autocmd_restore(aco)
+);
+entry_fn!(
+    apply_autocmds_retval(
+        event: i32,
+        fname: *mut u8,
+        fname_io: *mut u8,
+        force: bool,
+        buf: *mut c_void,
+        retval: *mut i32,
+    ) -> bool,
+    dispatch::reovim_autocmd_apply_retval(event, fname, fname_io, force, buf, retval)
+);
+entry_fn!(
+    autocmd_supported(event: *const u8) -> bool,
+    super::reovim_autocmd_supported(event, NO_HOST)
+);
+entry_fn!(
+    aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32,
+    super::reovim_autocmd_local_number(pat, patlen, NO_HOST)
+);
+entry_fn!(
+    aupat_normalize_buflocal_pat(
+        dest: *mut u8,
+        pat: *const u8,
+        patlen: i32,
+        buflocal_nr: i32,
+    ) -> (),
+    super::reovim_autocmd_normalize(dest, pat, patlen, buflocal_nr, NO_HOST)
+);
+entry_fn!(
+    aucmd_handler_to_string(ac: *mut crate::value::abi_types::Command) -> *mut u8,
+    registry::reovim_autocmd_handler_string(ac, NO_HOST)
+);
+entry_fn!(
+    may_trigger_vim_suspend_resume(suspend: bool) -> (),
+    triggers::reovim_autocmd_suspend_resume(suspend, NO_HOST)
+);
+entry_fn!(
+    do_autocmd_uienter(chanid: u64, attached: bool) -> (),
+    triggers::reovim_autocmd_ui(chanid, attached, NO_HOST)
+);
+entry_fn!(
+    do_autocmd_focusgained(gained: bool) -> (),
+    triggers::reovim_autocmd_focus(gained, NO_HOST)
+);
+entry_fn!(
+    do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool,
+    triggers::reovim_autocmd_filetype(buf, force, NO_HOST)
+);
 
 /// `bool apply_autocmds_group(...)`: the kernels call it directly; `C-unwind` as before.
 ///
@@ -856,8 +919,7 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
     eap: *mut c_void,
     data: *mut ApiObject,
 ) -> bool {
-    // SAFETY: Caller obeys the Neovim `apply_autocmds_group` C ABI.
-    unsafe { engine::reovim_autocmd_engine(event, fname, fname_io, force, group, buf, eap, data) }
+    engine::apply(event, fname, fname_io, force, group, buf, eap, data)
 }
 
 /// `char *getnextac(int c, void *cookie, int indent, bool do_concat)`: the `do_cmdline`
@@ -871,8 +933,7 @@ pub unsafe extern "C-unwind" fn getnextac(
     indent: i32,
     do_concat: bool,
 ) -> *mut u8 {
-    // SAFETY: Caller obeys the Neovim `getnextac` C ABI.
-    unsafe { execution::reovim_autocmd_getnext(c, cookie, indent, do_concat, NO_HOST) }
+    execution::reovim_autocmd_getnext(c, cookie, indent, do_concat, NO_HOST)
 }
 
 /// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it
@@ -881,6 +942,5 @@ pub unsafe extern "C-unwind" fn getnextac(
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
 pub unsafe extern "C-unwind" fn do_termresponse_autocmd(sequence: ApiString) {
-    // SAFETY: Caller obeys the Neovim `do_termresponse_autocmd` C ABI.
-    unsafe { execution::reovim_autocmd_termresponse(sequence, NO_HOST) }
+    execution::reovim_autocmd_termresponse(sequence, NO_HOST)
 }
