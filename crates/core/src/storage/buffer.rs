@@ -83,15 +83,6 @@ fn changedtick_entry(tick: i64) -> Changedtick {
 /// `DOBUF_FORCEIT`.
 pub(crate) const FORCE: i32 = 1;
 
-#[inline(always)]
-pub(crate) fn top_number() -> *const i32 {
-    super::buffer_retired::top_number_ptr()
-}
-#[inline(always)]
-pub(crate) fn free_count() -> *const i32 {
-    super::buffer_retired::free_count_ptr()
-}
-
 /// Classifies `buf` against `kind` in Safe Rust via [`LiveBuffer`].
 #[inline]
 pub fn buffer_type_live(buf: LiveBuffer<'_>, kind: BufferTypeKind) -> bool {
@@ -118,7 +109,7 @@ pub unsafe extern "C" fn reovim_buffer_reference(r: *mut Reference, b: *mut c_vo
     unsafe {
         (*r).buffer = b;
         (*r).number = LiveBuffer::from_raw(b).map_or(0, LiveBuffer::number);
-        (*r).free_count = *free_count();
+        (*r).free_count = super::buffer_retired::free_count_load();
     }
 }
 
@@ -251,11 +242,8 @@ pub unsafe extern "C" fn reovim_buffer_free_titles() {
     }
 }
 
-/// # Safety
-/// Native top file number is initialized.
-pub unsafe extern "C" fn reovim_buffer_highest_number() -> i32 {
-    // SAFETY: `top_number()` points to initialized static buffer counter on the main thread.
-    unsafe { *top_number() - 1 }
+pub extern "C" fn reovim_buffer_highest_number() -> i32 {
+    super::buffer_retired::top_number_load() - 1
 }
 
 /// # Safety
@@ -273,15 +261,9 @@ pub unsafe extern "C-unwind" fn reovim_buffer_no_write(b: *mut c_void, bang: boo
 /// # Safety
 /// Current live buffer and filename obey otherfile_buf's original contract.
 pub unsafe extern "C" fn reovim_buffer_otherfile(name: *mut u8) -> bool {
+    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: Caller passes a valid NUL-terminated filename on the main thread.
-    unsafe {
-        reovim_otherfile_buf(
-            *crate::value::window::host::current_buf(),
-            name,
-            ptr::null_mut(),
-            false,
-        )
-    }
+    unsafe { reovim_otherfile_buf(curbuf, name, ptr::null_mut(), false) }
 }
 
 /// # Safety
@@ -301,8 +283,9 @@ pub unsafe extern "C" fn reovim_buffer_reset_title() {
 /// # Safety
 /// Native current buffer is live and follows no_write_message's error contract.
 pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write() {
-    // SAFETY: `current_buf()` points to a live `buf_T` on the main thread.
-    unsafe { reovim_buffer_no_write(*crate::value::window::host::current_buf(), true) }
+    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+    // SAFETY: `curbuf` is a live `buf_T*` (or NULL) on the main thread.
+    unsafe { reovim_buffer_no_write(curbuf, true) }
 }
 
 pub unsafe fn bt_quickfix(b: *mut c_void) -> bool {

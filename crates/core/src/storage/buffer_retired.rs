@@ -11,7 +11,11 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::buffer::{reovim_buffer_highest_number, reovim_buffer_no_write, reovim_buffer_type};
 use crate::value::window::frame;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicI32, Ordering},
+};
 use reovim_base::SyncCell;
 use reovim_base::typed_refs::BufferRef as TypedBufferRef;
 
@@ -56,9 +60,9 @@ fn no_write_error_text(kind: i32) -> Option<&'static core::ffi::CStr> {
 // File-scope state of the retired file.
 
 /// `static int buf_free_count = 0;` (number of times free_buffer() was called)
-static buf_free_count: SyncCell<i32> = SyncCell::new(0);
+static buf_free_count: AtomicI32 = AtomicI32::new(0);
 /// `static int top_file_num = 1;` (highest file number)
-static top_file_num: SyncCell<i32> = SyncCell::new(1);
+static top_file_num: AtomicI32 = AtomicI32::new(1);
 /// `static char *lasttitle = NULL;`, `static char *lasticon = NULL;`
 static lasttitle: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static lasticon: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
@@ -90,10 +94,10 @@ pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32
     }
 }
 pub extern "C" fn reovim_buffer_free_count() -> *mut i32 {
-    buf_free_count.get()
+    buf_free_count.as_ptr()
 }
 pub extern "C" fn reovim_buffer_next_number() -> *mut i32 {
-    top_file_num.get()
+    top_file_num.as_ptr()
 }
 /// `CHECK_CURBUF`: a no-op unless `ABORT_ON_INTERNAL_ERROR`, which no build of this tree
 /// defines.
@@ -129,18 +133,17 @@ pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {
     }
 }
 
-pub(super) fn top_number_ptr() -> *const i32 {
-    top_file_num.get().cast_const()
+pub(super) fn top_number_load() -> i32 {
+    top_file_num.load(Ordering::Relaxed)
 }
-pub(super) fn free_count_ptr() -> *const i32 {
-    buf_free_count.get().cast_const()
+pub(super) fn free_count_load() -> i32 {
+    buf_free_count.load(Ordering::Relaxed)
 }
 
 // Entry points on `reovim_storage_buffer_host`.
 
 pub extern "C" fn get_highest_fnum() -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_buffer_highest_number() }
+    reovim_buffer_highest_number()
 }
 #[cfg(feature = "exitfree")]
 pub use super::buffer::reovim_buffer_free_titles as free_titles;

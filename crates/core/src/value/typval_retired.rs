@@ -5,7 +5,7 @@
 use super::control::{SortCallback, SortInfo};
 use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
-use core::sync::atomic::AtomicI32;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr};
 use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::qsort;
@@ -23,7 +23,7 @@ unsafe impl Sync for SyncPtr {}
 pub const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
-pub static tv_in_free_unref_items: SyncCell<bool> = SyncCell::new(false);
+pub static tv_in_free_unref_items: AtomicBool = AtomicBool::new(false);
 
 pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
     SyncCell::new([0; NUMBUFLEN]);
@@ -31,7 +31,7 @@ pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
 static reovim_value_equal_count: AtomicI32 = AtomicI32::new(0);
 static tv_equal_recurse_limit: AtomicI32 = AtomicI32::new(0);
 static reovim_value_lock_depth: AtomicI32 = AtomicI32::new(0);
-static sortinfo: SyncCell<*mut SortInfo> = SyncCell::new(ptr::null_mut());
+static sortinfo: AtomicPtr<SortInfo> = AtomicPtr::new(ptr::null_mut());
 static reovim_value_unchecked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
 static reovim_value_checked_buffer: SyncCell<[u8; NUMBUFLEN]> = SyncCell::new([0; NUMBUFLEN]);
 
@@ -296,7 +296,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn in_free() -> *const bool {
-        tv_in_free_unref_items.get().cast_const()
+        tv_in_free_unref_items.as_ptr().cast_const()
     }
     #[inline(always)]
     pub fn got_int() -> *const bool {
@@ -374,7 +374,7 @@ pub(crate) mod ctrl_hf {
     }
     #[inline(always)]
     pub(crate) fn sort_info() -> *mut *mut SortInfo {
-        sortinfo.get()
+        sortinfo.as_ptr()
     }
     #[inline(always)]
     pub(crate) fn compare_fail() -> i32 {

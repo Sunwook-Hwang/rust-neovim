@@ -31,7 +31,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{BufferRef, WindowRef};
+use reovim_base::typed_refs::{LiveBuffer, WindowRef, buf};
 
 macro_rules! global_ptr {
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
@@ -59,27 +59,31 @@ fn navigation_warning_text(backwards: bool) -> &'static CStr {
     }
 }
 
-/// Returns the NUL-terminated prefix of `p` capped at `max_len` bytes, or `&[]`
-/// when `p` is null or `max_len <= 0`.
-///
-/// # Safety
-/// If `p` is non-null and `max_len > 0`, `p` must be readable up to the first
-/// NUL byte or `max_len` bytes, whichever comes first.
-unsafe fn cstr_prefix_bytes<'a>(p: *const u8, max_len: i32) -> &'a [u8] {
-    let Ok(cap) = usize::try_from(max_len) else {
-        return &[];
-    };
-    if p.is_null() || cap == 0 {
-        return &[];
+/// Returns the prefix of `bytes` before the first NUL byte.
+#[inline]
+fn prefix_until_nul(bytes: &[u8]) -> &[u8] {
+    match bytes.iter().position(|&b| b == 0) {
+        Some(n) => &bytes[..n],
+        None => bytes,
     }
-    // SAFETY: Caller guarantees `p` is readable up to NUL or `cap` bytes.
-    unsafe {
-        let mut n = 0;
-        while n < cap && *p.add(n) != 0 {
-            n += 1;
-        }
-        core::slice::from_raw_parts(p, n)
+}
+
+/// Formats the progress status line for `:mkspell` wordfile loading.
+fn format_wordfile_progress(buf: &mut [u8], lnum: i32, count: i32, word: &[u8]) -> usize {
+    let prefix = format!("line {lnum:6}, word {count:6} - ");
+    let prefix_bytes = prefix.as_bytes();
+    if buf.is_empty() {
+        return 0;
     }
+    let cap = buf.len() - 1;
+    let p_len = prefix_bytes.len().min(cap);
+    buf[..p_len].copy_from_slice(&prefix_bytes[..p_len]);
+    let rem = cap - p_len;
+    let w_len = word.len().min(rem);
+    buf[p_len..p_len + w_len].copy_from_slice(&word[..w_len]);
+    let total = p_len + w_len;
+    buf[total] = 0;
+    total
 }
 
 /// Formats the status message for adding or removing a word from a spellfile.
@@ -108,19 +112,11 @@ pub const HLF_SPL: i32 = 40;
 const OPT_SPELLFILE: i32 = crate::options::ids::K_OPT_SPELLFILE;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
-const VAR_LIST: i32 = 4;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
-// Struct sizes and field offsets verified against macOS arm64 Neovim C headers.
-const BUF_ML_MFP: usize = 16;
-const BUF_ORIG_MODE: usize = 368;
+// Struct field offset verified against macOS arm64 Neovim C headers.
 const SI_CONV: usize = 112;
-const LIST_FIRST: usize = 0;
-const LISTITEM_NEXT: usize = 0;
-const LISTITEM_TV: usize = 16;
-const TV_TYPE: usize = 0;
-const TV_VAL: usize = 8;
 
 #[inline]
 fn s(text: &CStr) -> *const u8 {
@@ -191,16 +187,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
     let mut message = [0u8; 500 + 254];
     // SAFETY: `message` is a valid stack buffer and `w` is a valid C string from the caller.
     unsafe {
-        crate::message::format_to_buf(
-            message.as_mut_ptr(),
-            message.len(),
-            s(c"line %6d, word %6d - %s"),
-            &[
-                crate::message::FormatArg::Signed(lnum as i64),
-                crate::message::FormatArg::Signed(count as i64),
-                crate::message::FormatArg::Str(w),
-            ],
-        );
+        let word_bytes = if w.is_null() {
+            b"".as_slice()
+        } else {
+            CStr::from_ptr(w.cast()).to_bytes()
+        };
+        let _ = format_wordfile_progress(&mut message, lnum, count, word_bytes);
         reovim_msg_start();
         reovim_msg_outtrans_long(message.as_ptr(), 0);
         reovim_msg_clr_eos();
@@ -275,9 +267,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
             5 | 8 => {
                 let nb = globals_retired::NameBuff.get().cast::<u8>();
                 home_replace_c(ptr::null(), fname, nb, MAXPATHL, true);
+                let word_bytes = match usize::try_from(len) {
+                    Ok(cap) if !word.is_null() && cap > 0 => {
+                        prefix_until_nul(core::slice::from_raw_parts(word, cap))
+                    }
+                    _ => &[],
+                };
                 let out = format_wordlist_word_msg(
                     kind == 8,
-                    cstr_prefix_bytes(word, len),
+                    word_bytes,
                     CStr::from_ptr(nb.cast()).to_bytes(),
                 );
                 crate::message::smsg_bytes(0, &out);
@@ -306,38 +304,22 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
 }
 
 pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
-    // SAFETY: Caller passes a valid NUL-terminated path; `BUF_ML_MFP` is verified against `buf_T`.
-    unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buffer_findname_exp(fname)) else {
-            return ptr::null_mut();
-        };
-        let mfp = *buf_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUF_ML_MFP)
-            .cast::<*mut c_void>();
-        if mfp.is_null() {
-            ptr::null_mut()
-        } else {
-            buf_ref.as_ptr()
-        }
-    }
+    // SAFETY: Caller passes a valid NUL-terminated path on the main thread.
+    unsafe { LiveBuffer::from_raw(buffer_findname_exp(fname)) }
+        .filter(|b| b.is_loaded())
+        .map_or(ptr::null_mut(), |b| b.as_ptr())
 }
 
 pub(crate) use crate::storage::undo::retired::entry_bufIsChanged as reovim_spell_wordlist_changed;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
-    // SAFETY: `buf` points to a valid `buf_T` whose `b_orig_mode` is at `BUF_ORIG_MODE`.
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf_ptr: *mut c_void) {
+    // SAFETY: `buf_ptr` is null or a live `buf_T*` on the main thread.
     unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buf) else {
+        let Some(live_buf) = LiveBuffer::from_raw(buf_ptr) else {
             return;
         };
-        let orig_mode = *buf_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUF_ORIG_MODE)
-            .cast::<i32>();
-        buf_reload(buf_ref.as_ptr(), orig_mode, false);
+        let orig_mode = live_buf.read(buf::ORIG_MODE);
+        buf_reload(live_buf.as_ptr(), orig_mode, false);
     }
 }
 
@@ -363,22 +345,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
     visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
     ctx: *mut c_void,
 ) {
-    // SAFETY: Evaluates `expr` against `badword` and walks the returned `list_T` before unreffing.
+    // SAFETY: Evaluates `expr` against `badword` and walks the returned `List` before unreffing.
     unsafe {
-        let list = entry_eval_spell_expr(badword.cast_const(), expr).cast::<c_void>();
+        let list = entry_eval_spell_expr(badword.cast_const(), expr).cast::<crate::value::List>();
         if !list.is_null() {
-            let mut li = *list.cast::<u8>().add(LIST_FIRST).cast::<*mut c_void>();
+            let mut li = (*list).first;
             while !li.is_null() {
-                let tv = li.cast::<u8>().add(LISTITEM_TV);
-                if *tv.add(TV_TYPE).cast::<i32>() == VAR_LIST {
-                    let sub = *tv.add(TV_VAL).cast::<*mut c_void>();
+                let tv = &(*li).value;
+                if tv.kind == crate::value::LIST {
                     let mut p: *const u8 = ptr::null();
-                    let score = entry_get_spellword(sub.cast(), &mut p);
+                    let score = entry_get_spellword(tv.data.list.cast(), &mut p);
                     visit(ctx, p, score);
                 }
-                li = *li.cast::<u8>().add(LISTITEM_NEXT).cast::<*mut c_void>();
+                li = (*li).next;
             }
-            entry_tv_list_unref(list.cast());
+            entry_tv_list_unref(list);
         }
     }
 }
@@ -442,7 +423,10 @@ pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_wordlist_word_msg, navigation_warning_text};
+    use super::{
+        format_wordfile_progress, format_wordlist_word_msg, navigation_warning_text,
+        prefix_until_nul,
+    };
 
     #[test]
     fn spell_navigation_and_count_formatters() {
@@ -454,6 +438,12 @@ mod tests {
             navigation_warning_text(false),
             c"search hit BOTTOM, continuing at TOP"
         );
+        let mut buf = [0u8; 64];
+        let n = format_wordfile_progress(&mut buf, 12, 345, b"hello");
+        assert_eq!(&buf[..n], b"line     12, word    345 - hello");
+        assert_eq!(buf[n], 0);
+        assert_eq!(prefix_until_nul(b"abc\0def"), b"abc");
+        assert_eq!(prefix_until_nul(b"xyz"), b"xyz");
     }
 
     #[test]
