@@ -94,7 +94,7 @@ pub(crate) unsafe fn reovim_f_spellbadword(args: *mut Value, ret: *mut Value) {
             );
             if len != 0 {
                 word = cursor_text();
-                *(*WINDOW).add(WIN_SET_CURSWANT_OFFSET).cast::<bool>() = true;
+                *(*WINDOW).add(WIN_SET_CURSWANT_OFFSET).cast::<i32>() = 1;
             }
         } else if **(*BUFFER).add(BUF_SPELL_LANG_OFFSET).cast::<*const u8>() != 0 {
             let mut text =
