@@ -37,11 +37,7 @@ fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
             return h.global;
         }
         let win = reovim_find_win_by_nr_or_id(window);
-        if win.is_null() {
-            ptr::null_mut()
-        } else {
-            list_of(win, h)
-        }
+        reovim_state::typed_refs::LiveWindow::from_raw(win).map_or(ptr::null_mut(), list_of)
     }
 }
 
@@ -69,13 +65,14 @@ pub(super) fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
     }
 }
 
-pub(super) fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) fn reovim_arglist_id(args: *mut Value, result: *mut Value, _h: &Host) {
     // SAFETY: Caller passes valid `args` (2 slots) and `result` typval pointers.
     unsafe {
         (*result).data.number = -1;
-        let win = reovim_find_tabwin(args, args.add(1));
-        if !win.is_null() {
-            (*result).data.number = i64::from((*list_of(win, h)).id);
+        if let Some(live_win) =
+            reovim_state::typed_refs::LiveWindow::from_raw(reovim_find_tabwin(args, args.add(1)))
+        {
+            (*result).data.number = i64::from((*list_of(live_win)).id);
         }
     }
 }

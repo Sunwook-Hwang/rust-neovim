@@ -309,13 +309,8 @@ struct Host {
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }
 
-fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
-    // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::ALIST)
-            .cast()
-    }
+fn list_of(win: reovim_state::typed_refs::LiveWindow<'_>) -> *mut ArgList {
+    win.read(reovim_state::typed_refs::win::ALIST).cast()
 }
 
 fn current_list(_h: &Host) -> *mut ArgList {
@@ -350,11 +345,6 @@ pub(super) fn entry_name(entry: &Entry) -> *mut u8 {
         }
     }
     entry.name_ptr()
-}
-
-fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
-    // SAFETY: Caller guarantees `index` is within allocated capacity of `(*list).entries`.
-    unsafe { (*list).entries.data.cast::<Entry>().add(index as usize) }
 }
 
 fn reovim_arglist_check_locked(h: &Host) -> i32 {
@@ -396,13 +386,9 @@ fn adjusted_index_after_insert(cur_idx: i32, old_count: i32, after: i32, count: 
     }
 }
 
-fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
+fn set_locked(win: &mut reovim_state::typed_refs::LiveWindowMut<'_>, locked: bool) {
     set_arglist_locked(locked);
-    // SAFETY: `win` is a valid main-thread `win_T*`.
-    unsafe {
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .field(reovim_state::typed_refs::win::LOCKED) = locked;
-    }
+    win.write(reovim_state::typed_refs::win::LOCKED, locked);
 }
 
 fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edit: bool, h: &Host) {
@@ -410,20 +396,19 @@ fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edi
     if reovim_arglist_check_locked(h) == 0 {
         return;
     }
-    let Some(win) = crate::value::window::host::curwin_live() else {
+    let Some(mut win) = crate::value::window::host::curwin_live_mut() else {
         return;
     };
-    let win_ptr = win.as_ptr();
-    let list = list_of(win_ptr, h);
+    let list: *mut ArgList = win.read(reovim_state::typed_refs::win::ALIST).cast();
     let flags = arg_add_flags(will_edit);
     // SAFETY: `files` points to `count` NUL-terminated filenames and main-thread window/arglist state is live.
-    unsafe {
+    let clamped_after = unsafe {
         grow(&raw mut (*list).entries, count);
         let current = &mut *current_list(h);
         let len = current.len();
         let after = after.clamp(0, len);
         current.view_mut().shift_tail_right(after, count);
-        set_locked(win_ptr, true, h);
+        set_locked(&mut win, true);
         let file_slice = if count > 0 && !files.is_null() {
             core::slice::from_raw_parts(files, count as usize)
         } else {
@@ -440,12 +425,19 @@ fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edi
                 .view_mut()
                 .set_slot_number(slot_idx, number);
         }
-        set_locked(win_ptr, false, h);
-        (*list_of(win_ptr, h)).view_mut().advance_len(count);
-        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win_ptr)
-            .field(reovim_state::typed_refs::win::ARG_INDEX);
-        *index = adjusted_index_after_insert(*index, old_count, after, count);
-    }
+        set_locked(&mut win, false);
+        (*win
+            .read(reovim_state::typed_refs::win::ALIST)
+            .cast::<ArgList>())
+        .view_mut()
+        .advance_len(count);
+        after
+    };
+    let cur_idx = win.read(reovim_state::typed_refs::win::ARG_INDEX);
+    win.write(
+        reovim_state::typed_refs::win::ARG_INDEX,
+        adjusted_index_after_insert(cur_idx, old_count, clamped_after, count),
+    );
 }
 
 #[allow(unused_imports)]
@@ -590,11 +582,10 @@ pub mod retired {
         if fname.is_null() || reovim_arglist_check_locked(h) == 0 {
             return;
         }
-        let Some(win) = crate::value::window::host::curwin_live() else {
+        let Some(mut win) = crate::value::window::host::curwin_live_mut() else {
             return;
         };
-        let win_ptr = win.as_ptr();
-        set_locked(win_ptr, true, h);
+        set_locked(&mut win, true);
         if let Some(adjust) = h.adjust_slashes {
             adjust(fname);
         }
@@ -610,7 +601,7 @@ pub mod retired {
             }
             list.view_mut().advance_len(1);
         }
-        set_locked(win_ptr, false, h);
+        set_locked(&mut win, false);
     }
     pub(crate) fn alist_set(
         al: *mut ArgList,

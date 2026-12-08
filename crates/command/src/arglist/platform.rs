@@ -1,5 +1,5 @@
 //! Non-Unix startup expansion and Windows shellslash option changes.
-use super::{Host, entry, list_of, retired};
+use super::{Host, list_of, retired};
 use crate::{
     allocation::{reovim_xmalloc, reovim_xstrdup},
     options::load,
@@ -20,8 +20,8 @@ pub(crate) fn reovim_arglist_expand_startup(
         let old =
             reovim_xmalloc(size_of::<*mut u8>() * (*global).entries.len as usize).cast::<*mut u8>();
         *suffixes = empty;
-        for i in 0..(*global).entries.len {
-            *old.add(i as usize) = reovim_xstrdup((*entry(global, i)).name);
+        for (i, item) in (*global).entries().iter().enumerate() {
+            *old.add(i) = reovim_xstrdup(item.name);
         }
         let count = (*global).entries.len;
         let mut expanded = ptr::null_mut();
@@ -45,43 +45,36 @@ pub(crate) fn reovim_arglist_expand_startup(
 fn adjust_list(list: *mut super::ArgList, adjust: fn(*mut u8)) {
     // SAFETY: `list` is a live `ArgList` with initialized entries on the editor main thread.
     unsafe {
-        for i in 0..(*list).entries.len {
-            let name = (*entry(list, i)).name;
-            if !name.is_null() {
-                adjust(name);
+        for item in (*list).entries() {
+            if !item.name.is_null() {
+                adjust(item.name);
             }
         }
     }
 }
 
 pub(crate) fn reovim_arglist_adjust_slashes(h: &Host) {
-    // SAFETY: Main-thread tab/window lists and arglist entries are valid.
-    unsafe {
-        let Some(adjust) = h.adjust_slashes else {
-            return;
-        };
-        adjust_list(h.global, adjust);
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let mut win: *mut c_void = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
-            } else {
-                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .read(reovim_state::typed_refs::tab::FIRST)
-                    .cast()
-            };
-            while !win.is_null() {
-                let list = list_of(win, h);
+    use crate::value::window::host;
+    let Some(adjust) = h.adjust_slashes else {
+        return;
+    };
+    adjust_list(h.global, adjust);
+    let cur_tab = host::curtab_live();
+    for tp in host::tabpages_live_iter() {
+        if Some(tp) == cur_tab {
+            for win in host::windows_live_iter() {
+                let list = list_of(win);
                 if list != h.global {
                     adjust_list(list, adjust);
                 }
-                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::NEXT)
-                    .cast();
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+        } else {
+            for win in core::iter::successors(tp.first_win(), |w| w.next()) {
+                let list = list_of(win);
+                if list != h.global {
+                    adjust_list(list, adjust);
+                }
+            }
         }
     }
 }

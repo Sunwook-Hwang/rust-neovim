@@ -1,6 +1,6 @@
 //! Parse :args input in place, expand filenames, and apply list edits.
 use super::index::{delete_range, reovim_arglist_check_indices};
-use super::{Host, current_list, entry};
+use super::{Host, current_list};
 use crate::allocation::reovim_xfree;
 use crate::garray::string_len;
 use crate::options::reovim_magic_isset;
@@ -146,7 +146,7 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
             let mut found = false;
             let mut j = 0;
             while j < (*current_list(h)).entries.len {
-                let item = super::retired::alist_name(entry(current_list(h), j));
+                let item = super::entry_name(&(*current_list(h)).entries()[j as usize]);
                 if reovim_vim_regexec_string(&mut m, item, 0, false) {
                     found = true;
                     delete_range(j, j + 1, h);
