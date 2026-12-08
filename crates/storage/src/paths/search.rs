@@ -4,7 +4,7 @@ use super::identity::reovim_path_simplify;
 use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname};
 use super::{Alpha, Compare, WINDOWS, absolute, reovim_path_shorten, separator, tail, with_url};
 use core::{ptr, slice};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use reovim_base::allocation::reovim_xmemdupz;
 use reovim_base::garray::{GArray, grow};
 use reovim_base::grapheme::{Break, reovim_cluster_len};
 use reovim_base::text::length;
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn reovim_path_expand_option(
     // SAFETY: Caller provides valid NUL-terminated `cwd`, `option`, optional `file`, and live `GArray` `dirs`.
     unsafe {
         let cap = MAXPATHL;
-        let buf = reovim_xmalloc(cap).cast::<u8>();
+        let mut buf = vec![0u8; cap];
         let cwd_slice = core::slice::from_raw_parts(cwd, length(cwd));
         let file_prefix = if file.is_null() {
             None
@@ -237,16 +237,18 @@ pub unsafe extern "C" fn reovim_path_expand_option(
         while *option != 0 {
             let mut size = reovim_base::text::copy_option_part_cstr(
                 &mut option,
-                buf,
+                buf.as_mut_ptr(),
                 cap,
                 c" ,".as_ptr().cast_mut().cast(),
             );
-            let buf_slice = core::slice::from_raw_parts_mut(buf, cap);
-            let part = &buf_slice[..size];
-            let action =
-                classify_path_option_part(part, flags, with_url(buf) != 0, absolute(buf, flags));
+            let action = classify_path_option_part(
+                &buf[..size],
+                flags,
+                with_url(buf.as_ptr()) != 0,
+                absolute(buf.as_ptr(), flags),
+            );
             let Some((next_size, needs_simplify)) = apply_path_option_action(
-                buf_slice,
+                &mut buf,
                 size,
                 action,
                 cwd_slice,
@@ -256,16 +258,15 @@ pub unsafe extern "C" fn reovim_path_expand_option(
                 continue;
             };
             size = if needs_simplify {
-                reovim_path_simplify(buf, flags, ptr::null())
+                reovim_path_simplify(buf.as_mut_ptr(), flags, ptr::null())
             } else {
                 next_size
             };
             grow(dirs, 1);
-            let entry = reovim_xmemdupz(buf.cast(), size).cast::<u8>();
+            let entry = reovim_xmemdupz(buf.as_ptr().cast(), size).cast::<u8>();
             *(*dirs).data.cast::<*mut u8>().add((*dirs).len as usize) = entry;
             (*dirs).len += 1;
         }
-        reovim_xfree(buf.cast());
     }
 }
 

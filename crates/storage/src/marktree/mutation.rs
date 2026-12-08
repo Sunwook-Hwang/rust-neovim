@@ -707,11 +707,11 @@ pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -
         let mut other = 0;
         if raw.flags & PAIRED != 0 && raw.flags & 8 == 0 {
             other = lookup_id(raw.namespace, raw.id, raw.flags & END == 0);
-            let mut other_itr: Iter = mem::zeroed();
+            let mut other_itr = Iter::default();
             marktree_lookup(tree, other, &mut other_itr);
             (*raw_key(&other_itr)).flags |= 8;
             if raw.flags & END == 0 {
-                let mut copy = ptr::read(itr);
+                let mut copy = *itr;
                 marktree_intersect_pair(tree, id, &mut copy, &other_itr, true);
             } else {
                 marktree_intersect_pair(tree, other, &mut other_itr, itr, true);
@@ -1036,8 +1036,8 @@ pub unsafe fn marktree_splice(
         let same_line = old_rows == 0 && new_rows == 0;
         unrelative(start, &mut old_end);
         unrelative(start, &mut new_end);
-        let mut itr: Iter = mem::zeroed();
-        let mut end_itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
+        let mut end_itr = Iter::default();
         let mut old_base = [Pos::default(); 20];
         marktree_itr_get_ext(
             tree,
@@ -1195,24 +1195,24 @@ pub unsafe fn marktree_splice(
                 marktree_itr_set_node(tree, &mut end_itr, d.end.new, d.end.new_index);
                 marktree_intersect_pair(tree, id, &mut itr, &end_itr, false);
             } else if !d.start.old.is_null() {
-                let mut end_pos: Iter = mem::zeroed();
+                let mut end_pos = Iter::default();
                 marktree_lookup(tree, id | 1, &mut end_pos);
                 if !end_pos.node.is_null() {
                     marktree_itr_set_node(tree, &mut itr, d.start.old, d.start.old_index);
-                    end_itr = ptr::read(&end_pos);
+                    end_itr = end_pos;
                     marktree_intersect_pair(tree, id, &mut itr, &end_itr, true);
                     marktree_itr_set_node(tree, &mut itr, d.start.new, d.start.new_index);
-                    end_itr = ptr::read(&end_pos);
+                    end_itr = end_pos;
                     marktree_intersect_pair(tree, id, &mut itr, &end_itr, false);
                 }
             } else if !d.end.old.is_null() {
-                let mut start_pos: Iter = mem::zeroed();
+                let mut start_pos = Iter::default();
                 marktree_lookup(tree, id, &mut start_pos);
                 if !start_pos.node.is_null() {
-                    itr = ptr::read(&start_pos);
+                    itr = start_pos;
                     marktree_itr_set_node(tree, &mut end_itr, d.end.old, d.end.old_index);
                     marktree_intersect_pair(tree, id, &mut itr, &end_itr, true);
-                    itr = ptr::read(&start_pos);
+                    itr = start_pos;
                     marktree_itr_set_node(tree, &mut end_itr, d.end.new, d.end.new_index);
                     marktree_intersect_pair(tree, id, &mut itr, &end_itr, false);
                 }
@@ -1225,8 +1225,8 @@ pub unsafe fn marktree_splice(
 /// Tree owns its marks; movement coordinates are valid and optional paired sides may be restored later.
 pub unsafe fn marktree_restore_pair(tree: *mut Tree, key: Key) {
     unsafe {
-        let mut itr: Iter = mem::zeroed();
-        let mut end: Iter = mem::zeroed();
+        let mut itr = Iter::default();
+        let mut end = Iter::default();
         marktree_lookup(tree, lookup_id(key.namespace, key.id, false), &mut itr);
         marktree_lookup(tree, lookup_id(key.namespace, key.id, true), &mut end);
         if itr.node.is_null() || end.node.is_null() {
@@ -1301,7 +1301,7 @@ pub unsafe fn marktree_move_region(
         };
         let mut end = size;
         unrelative(start, &mut end);
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         marktree_itr_get_ext(
             tree,
             start,

@@ -79,6 +79,20 @@ unsafe fn undo_vector(b: *mut c_void) -> *mut NativeVec<UndoObject> {
 unsafe fn signs(b: *mut c_void, first: i32, last: i32, clear: i32) {
     unsafe { decoration::reovim_buf_signcols_count_range(b, first, last, 0, clear) }
 }
+fn build_extmark_flags(
+    decor_flags: u16,
+    right: bool,
+    no_undo: bool,
+    invalidate: bool,
+    ext: bool,
+) -> u16 {
+    decor_flags
+        | if right { RIGHT } else { 0 }
+        | if no_undo { NO_UNDO } else { 0 }
+        | if invalidate { INVALIDATE } else { 0 }
+        | if ext { DECOR_EXT } else { 0 }
+}
+
 /// # Safety
 /// Buffer, optional id/error and decoration obey the Native extmark-set contract.
 pub unsafe extern "C" fn extmark_set(
@@ -112,17 +126,13 @@ pub unsafe extern "C" fn extmark_set(
         )
         .cast::<u32>();
         let mut id = if idp.is_null() { 0 } else { *idp };
-        let flags = decor_flags
-            | if right { RIGHT } else { 0 }
-            | if no_undo { NO_UNDO } else { 0 }
-            | if invalidate { INVALIDATE } else { 0 }
-            | if d.ext { DECOR_EXT } else { 0 };
+        let flags = build_extmark_flags(decor_flags, right, no_undo, invalidate, d.ext);
         let mut revised = false;
         if id == 0 {
             *ns = (*ns).wrapping_add(1);
             id = *ns;
         } else {
-            let mut itr: Iter = mem::zeroed();
+            let mut itr = Iter::default();
             let old = marktree_lookup_ns(tree(b), ns_id, id, false, &mut itr);
             if old.id != 0 {
                 if old.flags & PAIRED != 0 || end_row > -1 {
@@ -186,8 +196,9 @@ pub unsafe extern "C" fn extmark_setraw(
     col: i32,
     invalid: bool,
 ) {
+    // SAFETY: Caller passes a live buffer `b` and marktree key id from undo metadata.
     unsafe {
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         let key = marktree_lookup(tree(b), id, &mut itr);
         let moving = key.pos != (Pos { row, col });
         if key.pos.row < 0 || (!moving && !invalid) {
@@ -196,7 +207,7 @@ pub unsafe extern "C" fn extmark_setraw(
         if !invalid && key.flags & DECOR_MASK != 0 && key.pos.row != row {
             decoration::reovim_decor_redraw(b, key.pos.row, key.pos.row, key.pos.col, decor(key));
         }
-        let mut altitr = ptr::read(&itr);
+        let mut altitr = itr;
         let alt = marktree_get_alt(tree(b), key, &mut altitr);
         let (mut row1, mut row2) = (0, 0);
         let count_signs = key.flags & INVALID == 0
@@ -233,8 +244,9 @@ pub unsafe extern "C" fn extmark_setraw(
 /// # Safety
 /// Buffer owns live extended-mark storage.
 pub unsafe extern "C" fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> bool {
+    // SAFETY: Caller passes a live buffer `b` with initialized marktree storage.
     unsafe {
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         let key = marktree_lookup_ns(tree(b), ns, id, false, &mut itr);
         if key.id != 0 {
             extmark_del(b, &mut itr, key, false);
@@ -328,7 +340,7 @@ pub unsafe extern "C" fn extmark_clear(
         }
         let mut any = false;
         let mut cleared_all = lrow == 0 && lcol == 0;
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         if cleared_all && (all || (*map).set.hash.keys == 1) {
             marktree_itr_get(tree(b), 0, 0, &mut itr);
             let mut can_bulk_clear = true;
@@ -466,14 +478,14 @@ pub unsafe fn extmark_get(
             capacity: 0,
             items: ptr::null_mut(),
         };
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         let (first, last) = extmark_get_bounds(lrow, lcol, urow, ucol, reverse);
         if overlap {
             if !marktree_itr_get_overlap(tree(b), lrow, lcol, &mut itr) {
                 return array;
             }
             while (array.size as i64) < amount {
-                let mut mark: Pair = mem::zeroed();
+                let mut mark = Pair::default();
                 if !marktree_itr_step_overlap(tree(b), &mut itr, &mut mark) {
                     break;
                 }
@@ -527,8 +539,9 @@ pub unsafe extern "C" fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pa
 /// # Safety
 /// Buffer exclusively owns the tree, decorations and namespace map.
 pub unsafe extern "C" fn extmark_free_all(b: *mut c_void) {
+    // SAFETY: Caller has exclusive teardown ownership of buffer `b` and its marktree/namespaces.
     unsafe {
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         marktree_itr_get(tree(b), 0, 0, &mut itr);
         loop {
             let key = marktree_itr_current(&itr);
@@ -552,6 +565,58 @@ pub unsafe extern "C" fn extmark_free_all(b: *mut c_void) {
         ptr::write_bytes(map, 0, 1);
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpliceDeleteAction {
+    SkipCopy,
+    Copy,
+    Stop,
+}
+
+fn classify_splice_delete_mark(
+    row: i32,
+    col: i32,
+    right: bool,
+    lrow: i32,
+    lcol: i32,
+    urow: i32,
+    ucol: i32,
+) -> SpliceDeleteAction {
+    if row < 0 || row > urow {
+        return SpliceDeleteAction::Stop;
+    }
+    if row == lrow && col - i32::from(!right) < lcol {
+        return SpliceDeleteAction::SkipCopy;
+    }
+    if row == urow {
+        if col > ucol + 1 {
+            return SpliceDeleteAction::Stop;
+        }
+        if col + i32::from(right) > ucol {
+            return SpliceDeleteAction::SkipCopy;
+        }
+    }
+    SpliceDeleteAction::Copy
+}
+
+fn should_invalidate_on_splice_delete(
+    mark_row: i32,
+    mark_col: i32,
+    end_row: i32,
+    end_col: i32,
+    paired: bool,
+    lrow: i32,
+    lcol: i32,
+    urow: i32,
+    ucol: i32,
+) -> bool {
+    if !paired {
+        mark_row < urow
+    } else {
+        (mark_row > lrow || (mark_row == lrow && mark_col >= lcol))
+            && (end_row < urow || (end_row == urow && end_col <= ucol))
+    }
+}
+
 /// # Safety
 /// Live buffer/range; optional undo vector is required when only_copy is true.
 pub unsafe extern "C" fn extmark_splice_delete(
@@ -564,40 +629,46 @@ pub unsafe extern "C" fn extmark_splice_delete(
     only_copy: bool,
     op: i32,
 ) {
-    // SAFETY: the iterator is zero-initialized before marktree_itr_get fills it, and b is a live buffer per the caller contract.
+    // SAFETY: the iterator is default-initialized before marktree_itr_get fills it, and b is a live buffer per the caller contract.
     unsafe {
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = Iter::default();
         marktree_itr_get(tree(b), lrow, lcol, &mut itr);
         loop {
             let mark = marktree_itr_current(&itr);
-            if mark.pos.row < 0 || mark.pos.row > urow {
-                break;
-            }
             let right = mark.flags & RIGHT != 0;
-            let mut copy = true;
-            if mark.pos.row == lrow && mark.pos.col - i32::from(!right) < lcol {
-                copy = false;
-            } else if mark.pos.row == urow {
-                if mark.pos.col > ucol + 1 {
-                    break;
-                } else if mark.pos.col + i32::from(right) > ucol {
-                    copy = false;
-                }
-            }
+            let mut copy = match classify_splice_delete_mark(
+                mark.pos.row,
+                mark.pos.col,
+                right,
+                lrow,
+                lcol,
+                urow,
+                ucol,
+            ) {
+                SpliceDeleteAction::Stop => break,
+                SpliceDeleteAction::SkipCopy => false,
+                SpliceDeleteAction::Copy => true,
+            };
             let mut invalidated = false;
             if !only_copy
                 && mark.flags & INVALID == 0
                 && mark.flags & INVALIDATE != 0
                 && mark.flags & END == 0
             {
-                let mut enditr = ptr::read(&itr);
+                let mut enditr = itr;
                 let end = marktree_get_altpos(tree(b), mark, &mut enditr);
                 let paired = mark.flags & PAIRED != 0;
-                if (!paired && mark.pos.row < urow)
-                    || (paired
-                        && (mark.pos.row > lrow || (mark.pos.row == lrow && mark.pos.col >= lcol))
-                        && (end.row < urow || (end.row == urow && end.col <= ucol)))
-                {
+                if should_invalidate_on_splice_delete(
+                    mark.pos.row,
+                    mark.pos.col,
+                    end.row,
+                    end.col,
+                    paired,
+                    lrow,
+                    lcol,
+                    urow,
+                    ucol,
+                ) {
                     if mark.flags & NO_UNDO != 0 {
                         extmark_del(b, &mut itr, mark, true);
                         continue;
@@ -638,22 +709,50 @@ pub unsafe extern "C" fn extmark_splice_delete(
         }
     }
 }
+fn resolve_undo_splice(s: Splice, undoing: bool) -> (i32, i32, isize, i32, i32, isize) {
+    if undoing {
+        (
+            s.new_row, s.new_col, s.new_byte, s.old_row, s.old_col, s.old_byte,
+        )
+    } else {
+        (
+            s.old_row, s.old_col, s.old_byte, s.new_row, s.new_col, s.new_byte,
+        )
+    }
+}
+
+fn resolve_undo_move(m: Move, undoing: bool) -> (i32, i32, isize, i32, i32, isize) {
+    if undoing {
+        (
+            m.new_row,
+            m.new_col,
+            m.new_byte,
+            m.start_row,
+            m.start_col,
+            m.start_byte,
+        )
+    } else {
+        (
+            m.start_row,
+            m.start_col,
+            m.start_byte,
+            m.new_row,
+            m.new_col,
+            m.new_byte,
+        )
+    }
+}
+
 /// # Safety
 /// Object belongs to the current Native buffer's undo header.
 pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
+    // SAFETY: Caller supplies a tagged `UndoObject` from the current buffer's undo header.
     unsafe {
         match info.kind {
             0 => {
                 let s = info.data.splice;
-                let (old_row, old_col, old_byte, new_row, new_col, new_byte) = if undoing {
-                    (
-                        s.new_row, s.new_col, s.new_byte, s.old_row, s.old_col, s.old_byte,
-                    )
-                } else {
-                    (
-                        s.old_row, s.old_col, s.old_byte, s.new_row, s.new_col, s.new_byte,
-                    )
-                };
+                let (old_row, old_col, old_byte, new_row, new_col, new_byte) =
+                    resolve_undo_splice(s, undoing);
                 extmark_splice_impl(
                     *current_buf(),
                     s.start_row,
@@ -676,25 +775,8 @@ pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
             }
             1 => {
                 let m = info.data.movement;
-                let (start_row, start_col, start_byte, new_row, new_col, new_byte) = if undoing {
-                    (
-                        m.new_row,
-                        m.new_col,
-                        m.new_byte,
-                        m.start_row,
-                        m.start_col,
-                        m.start_byte,
-                    )
-                } else {
-                    (
-                        m.start_row,
-                        m.start_col,
-                        m.start_byte,
-                        m.new_row,
-                        m.new_col,
-                        m.new_byte,
-                    )
-                };
+                let (start_row, start_col, start_byte, new_row, new_col, new_byte) =
+                    resolve_undo_move(m, undoing);
                 extmark_move_region(
                     *current_buf(),
                     start_row,
@@ -816,6 +898,38 @@ pub unsafe extern "C" fn extmark_splice(
         );
     }
 }
+fn try_merge_single_line_splice(
+    s: &mut Splice,
+    row: i32,
+    col: i32,
+    byte: isize,
+    old_col: i32,
+    old_byte: isize,
+    new_col: i32,
+    new_byte: isize,
+) -> bool {
+    if s.start_row != row || s.old_row != 0 || s.new_row != 0 {
+        return false;
+    }
+    if old_col == 0 && col >= s.start_col && col <= s.start_col + s.new_col {
+        s.new_col += new_col;
+        s.new_byte += new_byte;
+        true
+    } else if new_col == 0 && col == s.start_col + s.new_col {
+        s.old_col += old_col;
+        s.old_byte += old_byte;
+        true
+    } else if new_col == 0 && col + old_col == s.start_col {
+        s.start_col = col;
+        s.start_byte = byte;
+        s.old_col += old_col;
+        s.old_byte += old_byte;
+        true
+    } else {
+        false
+    }
+}
+
 /// # Safety
 /// Buffer's text state already reflects the splice; callbacks obey Native lifetimes.
 pub unsafe extern "C" fn extmark_splice_impl(
@@ -874,24 +988,16 @@ pub unsafe extern "C" fn extmark_splice_impl(
         if old_row == 0 && new_row == 0 && (*uv).size != 0 {
             let item = &mut *(*uv).items.add((*uv).size - 1);
             if item.kind == 0 {
-                let s = &mut item.data.splice;
-                if s.start_row == row && s.old_row == 0 && s.new_row == 0 {
-                    if old_col == 0 && col >= s.start_col && col <= s.start_col + s.new_col {
-                        s.new_col += new_col;
-                        s.new_byte += new_byte;
-                        merged = true;
-                    } else if new_col == 0 && col == s.start_col + s.new_col {
-                        s.old_col += old_col;
-                        s.old_byte += old_byte;
-                        merged = true;
-                    } else if new_col == 0 && col + old_col == s.start_col {
-                        s.start_col = col;
-                        s.start_byte = byte;
-                        s.old_col += old_col;
-                        s.old_byte += old_byte;
-                        merged = true;
-                    }
-                }
+                merged = try_merge_single_line_splice(
+                    &mut item.data.splice,
+                    row,
+                    col,
+                    byte,
+                    old_col,
+                    old_byte,
+                    new_col,
+                    new_byte,
+                );
             }
         }
         if !merged {
@@ -1098,5 +1204,121 @@ mod layout_tests {
                 uses_deleted_bytes: false,
             }
         );
+    }
+
+    #[test]
+    fn build_extmark_flags_sets_requested_bits() {
+        assert_eq!(build_extmark_flags(0, false, false, false, false), 0);
+        assert_eq!(
+            build_extmark_flags(0x0200, true, true, true, true),
+            0x0200 | RIGHT | NO_UNDO | INVALIDATE | DECOR_EXT
+        );
+    }
+
+    #[test]
+    fn splice_delete_classification_and_invalidation_match_gravity_and_bounds() {
+        assert_eq!(
+            classify_splice_delete_mark(-1, 0, false, 1, 2, 3, 4),
+            SpliceDeleteAction::Stop
+        );
+        assert_eq!(
+            classify_splice_delete_mark(4, 0, false, 1, 2, 3, 4),
+            SpliceDeleteAction::Stop
+        );
+        assert_eq!(
+            classify_splice_delete_mark(1, 2, false, 1, 2, 3, 4),
+            SpliceDeleteAction::SkipCopy
+        );
+        assert_eq!(
+            classify_splice_delete_mark(1, 2, true, 1, 2, 3, 4),
+            SpliceDeleteAction::Copy
+        );
+        assert_eq!(
+            classify_splice_delete_mark(3, 6, false, 1, 2, 3, 4),
+            SpliceDeleteAction::Stop
+        );
+        assert_eq!(
+            classify_splice_delete_mark(3, 4, true, 1, 2, 3, 4),
+            SpliceDeleteAction::SkipCopy
+        );
+        assert_eq!(
+            classify_splice_delete_mark(3, 4, false, 1, 2, 3, 4),
+            SpliceDeleteAction::Copy
+        );
+
+        assert!(should_invalidate_on_splice_delete(
+            1, 0, 1, 0, false, 1, 0, 2, 0
+        ));
+        assert!(!should_invalidate_on_splice_delete(
+            2, 0, 2, 0, false, 1, 0, 2, 0
+        ));
+        assert!(should_invalidate_on_splice_delete(
+            1, 2, 3, 4, true, 1, 2, 3, 4
+        ));
+        assert!(!should_invalidate_on_splice_delete(
+            1, 1, 3, 4, true, 1, 2, 3, 4
+        ));
+        assert!(!should_invalidate_on_splice_delete(
+            1, 2, 3, 5, true, 1, 2, 3, 4
+        ));
+    }
+
+    #[test]
+    fn try_merge_single_line_splice_handles_insert_forward_and_backward_delete() {
+        let mut s = Splice {
+            start_row: 2,
+            start_col: 5,
+            old_row: 0,
+            old_col: 0,
+            new_row: 0,
+            new_col: 3,
+            start_byte: 25,
+            old_byte: 0,
+            new_byte: 3,
+        };
+        assert!(try_merge_single_line_splice(&mut s, 2, 8, 28, 0, 0, 2, 2));
+        assert_eq!((s.new_col, s.new_byte), (5, 5));
+
+        assert!(try_merge_single_line_splice(&mut s, 2, 10, 30, 1, 1, 0, 0));
+        assert_eq!((s.old_col, s.old_byte), (1, 1));
+
+        assert!(try_merge_single_line_splice(&mut s, 2, 3, 23, 2, 2, 0, 0));
+        assert_eq!(
+            (s.start_col, s.start_byte, s.old_col, s.old_byte),
+            (3, 23, 3, 3)
+        );
+
+        assert!(!try_merge_single_line_splice(&mut s, 4, 3, 43, 0, 0, 1, 1));
+    }
+
+    #[test]
+    fn resolve_undo_splice_and_move_flip_direction_on_undo() {
+        let s = Splice {
+            start_row: 1,
+            start_col: 2,
+            old_row: 3,
+            old_col: 4,
+            new_row: 5,
+            new_col: 6,
+            start_byte: 10,
+            old_byte: 30,
+            new_byte: 50,
+        };
+        assert_eq!(resolve_undo_splice(s, false), (3, 4, 30, 5, 6, 50));
+        assert_eq!(resolve_undo_splice(s, true), (5, 6, 50, 3, 4, 30));
+
+        let m = Move {
+            start_row: 1,
+            start_col: 2,
+            extent_row: 0,
+            extent_col: 3,
+            new_row: 4,
+            new_col: 5,
+            start_byte: 10,
+            extent_byte: 3,
+            new_byte: 40,
+        };
+        assert_eq!(resolve_undo_move(m, false), (1, 2, 10, 4, 5, 40));
+        assert_eq!(resolve_undo_move(m, true), (4, 5, 40, 1, 2, 10));
     }
 }

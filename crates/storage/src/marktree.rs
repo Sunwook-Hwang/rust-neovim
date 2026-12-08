@@ -87,8 +87,14 @@ pub union DecorData {
     pub highlight: InlineHighlight,
     pub words: [u64; 2],
 }
+impl Default for DecorData {
+    #[inline]
+    fn default() -> Self {
+        Self { words: [0, 0] }
+    }
+}
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Key {
     pub pos: Pos,
     pub namespace: u32,
@@ -97,7 +103,7 @@ pub struct Key {
     pub decor: DecorData,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Pair {
     pub start: Key,
     pub end: Pos,
@@ -357,6 +363,7 @@ pub struct Step {
     pub index: i32,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Iter {
     pub pos: Pos,
     pub level: i32,
@@ -366,6 +373,22 @@ pub struct Iter {
     pub intersect_index: usize,
     pub intersect_pos: Pos,
     pub intersect_node_pos: Pos,
+}
+
+impl Default for Iter {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            pos: Pos::default(),
+            level: 0,
+            node: ptr::null_mut(),
+            index: 0,
+            steps: [Step::default(); 20],
+            intersect_index: 0,
+            intersect_pos: Pos::default(),
+            intersect_node_pos: Pos::default(),
+        }
+    }
 }
 
 #[inline(always)]
