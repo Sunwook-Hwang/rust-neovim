@@ -117,11 +117,17 @@ pub(super) use crate::value::normal_mode::host::smarttab as p_sta;
 pub(super) use crate::value::window::host::{command_height as p_ch, start_of_line as p_sol};
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `edit.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `edit.c`; same contract as the C function.
+        // SAFETY: Caller upholds the C entry-point contract of retired `edit.c`.
+        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+    };
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+    };
+}
 entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,machine::reovim_edit(cmdchar,startln,count));
 entry!("ins_need_undo_get",entry_ins_need_undo_get,()->bool,super::reovim_ins_need_undo_get());
 entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),redraw::reovim_ins_redraw(ready));
@@ -151,8 +157,8 @@ entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,t
 entry!("get_last_insert",entry_get_last_insert,()->ApiString,super::reovim_get_last_insert());
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save());
 entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
-entry!("replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul());
-entry!("replace_join",entry_replace_join,(off:i32)->(),super::reovim_replace_join(off));
+entry!(safe "replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul());
+entry!(safe "replace_join",entry_replace_join,(off:i32)->(),super::reovim_replace_join(off));
 entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c));
 entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,text::reovim_ins_copychar(lnum));
 entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,ui::reovim_get_nolist_virtcol());
