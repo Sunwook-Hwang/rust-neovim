@@ -1,8 +1,8 @@
 //! Lua request userdata, registry roots, and the request methods.
 
 use super::{
-    LuaFn, LuaRef, LuvCtx, Method, NOREF, REGISTRY, RawReq, ReqKind, check_callable,
-    register_functions, result,
+    LuaFn, LuaRef, LuvCtx, LuvStack, Method, NOREF, REGISTRY, RawReq, ReqKind, register_functions,
+    result,
 };
 use crate::ffi::{libc_ext, luajit as lua};
 use crate::lua::converter::State;
@@ -32,12 +32,13 @@ pub(super) struct ReqData {
 pub(super) unsafe fn continuation(l: *mut State, index: i32) -> LuaRef {
     // SAFETY: the caller provides a live Lua stack, and Lua accepts an absent argument.
     unsafe {
-        if lua::lua_type(l, index) <= 0 {
+        let s = LuvStack::from_raw(l);
+        if s.type_at(index) <= 0 {
             return NOREF;
         }
-        check_callable(l, index);
-        lua::lua_pushvalue(l, index);
-        lua::luaL_ref(l, REGISTRY)
+        s.check_callable(index);
+        s.push_value(index);
+        s.ref_registry()
     }
 }
 
@@ -239,8 +240,9 @@ pub(super) unsafe fn register_metatables(l: *mut State, scandir_gc: LuaFn) {
 
     // SAFETY: the caller provides a live Lua state and the scandir finalizer uses the C-unwind ABI.
     unsafe {
+        let s = LuvStack::from_raw(l);
         for (name, gc) in [(UV_REQ, None), (UV_FS_SCANDIR, Some(scandir_gc))] {
-            super::new_metatable(l, name);
+            s.new_metatable(name);
             lua::lua_pushcclosure(l, tostring, 0);
             lua::lua_setfield(l, -2, c"__tostring".as_ptr().cast());
             lua::lua_createtable(l, 0, METHODS.len() as i32);

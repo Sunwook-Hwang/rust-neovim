@@ -2,7 +2,7 @@
 
 use super::{
     CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, Method, NOREF, REFNIL, RawHandle,
-    SafeMethod, check_callable,
+    SafeMethod,
 };
 use crate::ffi::{libc_ext as mem, luajit as lua};
 use crate::lua::converter::State;
@@ -187,7 +187,7 @@ pub(super) unsafe fn set_callback(
 ) {
     // SAFETY: data is live and both registry operations refer to this handle's VM.
     unsafe {
-        check_callable(l, index);
+        LuvStack::from_raw(l).check_callable(index);
         let id = slot as usize;
         lua::luaL_unref(l, REGISTRY, (*data).callbacks[id]);
         lua::lua_pushvalue(l, index);
@@ -452,13 +452,6 @@ pub(super) fn register_metatable_with_safe(
     s.push_bool(true);
     s.raw_set(-3);
     s.set_top(-2);
-}
-
-#[inline(never)]
-pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {
-    // SAFETY: Caller guarantees `l` is a valid live `lua_State*`.
-    let s = unsafe { LuvStack::from_raw(l) };
-    register_metatable_with_safe(s, kind, methods, &[]);
 }
 
 /// Shared libuv callback for 0-argument event handles (`idle`, `check`, `prepare`, `timer`).

@@ -206,7 +206,7 @@ unsafe fn push_result(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind:
         match kind {
             ACCESS => lua::lua_pushboolean(l, i32::from(result >= 0)),
             OPEN | SENDFILE | WRITE => lua::lua_pushinteger(l, result),
-            STAT | FSTAT | LSTAT => stat::push_stat(l, &*uv::statbuf(raw)),
+            STAT | FSTAT | LSTAT => stat::push_stat(LuvStack::from_raw(l), &*uv::statbuf(raw)),
             STATFS => push_statfs(LuvStack::from_raw(l), uv::statfs_fields(raw)),
             MKDTEMP => lua::lua_pushstring(l, uv::path(raw)),
             MKSTEMP => {
@@ -315,7 +315,10 @@ fn push_dirent(s: LuvStack, name: &[u8], kind: i32, table: bool) -> i32 {
     1
 }
 
-use super::check_address_string as path;
+unsafe fn path(l: *mut State, index: i32) -> *const u8 {
+    // SAFETY: Caller supplies a live Lua state.
+    unsafe { LuvStack::from_raw(l) }.check_cstr_ptr(index)
+}
 
 fn optional_integer(s: LuvStack, index: i32, default: isize) -> isize {
     if s.type_at(index) <= 0 {
@@ -557,12 +560,9 @@ destination_operations! {
     copyfile, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)];
 }
 
-unsafe fn validate_callback(l: *mut State, index: i32) {
-    // SAFETY: only a supplied value requires Lua's callable argument check.
-    unsafe {
-        if lua::lua_type(l, index) > 0 {
-            super::check_callable(l, index);
-        }
+fn validate_callback(s: LuvStack, index: i32) {
+    if s.type_at(index) > 0 {
+        s.check_callable(index);
     }
 }
 
@@ -572,7 +572,7 @@ unsafe extern "C-unwind" fn read(l: *mut State) -> i32 {
         let fd = lua::luaL_checkinteger(l, 1) as i32;
         let count = lua::luaL_checkinteger(l, 2);
         let (offset, callback) = offset_and_callback(LuvStack::from_raw(l));
-        validate_callback(l, callback);
+        validate_callback(LuvStack::from_raw(l), callback);
         if count < 0 {
             return lua::luaL_error(l, c"Length must be non-negative".as_ptr().cast());
         }
@@ -597,7 +597,7 @@ unsafe extern "C-unwind" fn write(l: *mut State) -> i32 {
     unsafe {
         let fd = lua::luaL_checkinteger(l, 1) as i32;
         let (offset, callback) = offset_and_callback(LuvStack::from_raw(l));
-        validate_callback(l, callback);
+        validate_callback(LuvStack::from_raw(l), callback);
         let has_callback = lua::lua_type(l, callback) > 0;
         let buffers = stream::buffers(l, 2);
         // The buffer conversion added values to the stack. An absent callback must still
@@ -728,7 +728,7 @@ unsafe extern "C-unwind" fn opendir(l: *mut State) -> i32 {
     // transfers ownership of the directory to the Lua userdata produced in push_directory.
     unsafe {
         let name = path(l, 1);
-        validate_callback(l, 2);
+        validate_callback(LuvStack::from_raw(l), 2);
         let count = optional_integer(LuvStack::from_raw(l), 3, 1) as i32 as isize;
         let raw = allocate(l, 2);
         lua::lua_pushinteger(l, count);
@@ -742,7 +742,7 @@ unsafe extern "C-unwind" fn readdir(l: *mut State) -> i32 {
     // close cannot race with libuv's use of the dirent storage.
     unsafe {
         let dir = directory(l);
-        validate_callback(l, 2);
+        validate_callback(LuvStack::from_raw(l), 2);
         if (*dir).reading {
             return super::error(l, UvError::BUSY.0);
         }
@@ -760,7 +760,7 @@ unsafe extern "C-unwind" fn closedir(l: *mut State) -> i32 {
     // after submission and no pending readdir can still use its entry storage.
     unsafe {
         let dir = directory(l);
-        validate_callback(l, 2);
+        validate_callback(LuvStack::from_raw(l), 2);
         if (*dir).reading {
             return super::error(l, UvError::BUSY.0);
         }
@@ -811,7 +811,7 @@ pub(super) unsafe fn register_dir_metatable(l: *mut State) {
     const METHODS: &[Method] = &[(c"readdir", readdir), (c"closedir", closedir)];
     // SAFETY: registration adds fresh Lua closures to a metatable and restores the stack.
     unsafe {
-        super::new_metatable(l, DIRECTORY);
+        LuvStack::from_raw(l).new_metatable(DIRECTORY);
         super::register_functions(l, METAMETHODS);
         lua::lua_createtable(l, 0, METHODS.len() as i32);
         super::register_functions(l, METHODS);

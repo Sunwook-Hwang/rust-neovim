@@ -504,13 +504,13 @@ pub unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32)
         }
     }
 }
-#[repr(C)]
 struct LuaScriptRef {
     engine: u8,
     id: i32,
 }
 
 const LUA_UPVALUEINDEX_1: i32 = -10003;
+const SCRIPT_REF_META: &core::ffi::CStr = c"reovim_script_ref";
 
 fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
     match raw {
@@ -521,28 +521,24 @@ fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
 }
 
 extern "C-unwind" fn lua_gc_script_ref(lua: LuaStack) -> i32 {
-    let ud = lua.to_userdata(1).cast::<LuaScriptRef>();
-    if !ud.is_null() {
-        // SAFETY: `ud` is a live `LuaScriptRef` userdata allocated by `push_script_ref_closure`.
-        let slot = unsafe { &mut *ud };
-        if slot.id >= 0 {
-            if let Some(engine) = script_engine_from_u8(slot.engine) {
-                crate::script::free_ref(engine, slot.id);
-            }
-            slot.id = -1;
-        }
+    if let Some(slot) = lua.take_boxed::<LuaScriptRef>(1, SCRIPT_REF_META)
+        && slot.id >= 0
+        && let Some(engine) = script_engine_from_u8(slot.engine)
+    {
+        crate::script::free_ref(engine, slot.id);
     }
     0
 }
 
 extern "C-unwind" fn lua_call_script_ref(lua: LuaStack) -> i32 {
-    let ud = lua.to_userdata(LUA_UPVALUEINDEX_1).cast::<LuaScriptRef>();
-    if ud.is_null() {
+    let maybe_target =
+        lua.with_boxed_mut::<LuaScriptRef, _>(LUA_UPVALUEINDEX_1, SCRIPT_REF_META, |slot| {
+            (slot.engine, slot.id)
+        });
+    let Some((engine_raw, id)) = maybe_target else {
         lua.push_nil();
         return 1;
-    }
-    // SAFETY: `ud` is a live `LuaScriptRef` upvalue allocated by `push_script_ref_closure`.
-    let (engine_raw, id) = unsafe { ((*ud).engine, (*ud).id) };
+    };
     if id < 0 {
         lua.push_nil();
         return 1;
@@ -557,21 +553,19 @@ extern "C-unwind" fn lua_call_script_ref(lua: LuaStack) -> i32 {
 }
 
 fn push_script_ref_closure(lua: LuaStack, engine: crate::script::ScriptEngine, id: i32) {
-    let ud = lua
-        .new_userdata(core::mem::size_of::<LuaScriptRef>())
-        .cast::<LuaScriptRef>();
-    // SAFETY: `lua.new_userdata` returned an aligned, writable allocation of `size_of::<LuaScriptRef>()`.
-    unsafe {
-        ud.write(LuaScriptRef {
+    if lua.new_metatable(SCRIPT_REF_META) {
+        lua.push_cstr(c"__gc");
+        lua.push_cclosure(lua_gc_script_ref, 0);
+        lua.raw_set(-3);
+    }
+    lua.pop(1);
+    lua.push_boxed(
+        LuaScriptRef {
             engine: engine as u8,
             id,
-        });
-    }
-    lua.create_table(0, 1);
-    lua.push_cstr(c"__gc");
-    lua.push_cclosure(lua_gc_script_ref, 0);
-    lua.raw_set(-3);
-    lua.set_metatable(-2);
+        },
+        SCRIPT_REF_META,
+    );
     lua.push_cclosure(lua_call_script_ref, 1);
 }
 

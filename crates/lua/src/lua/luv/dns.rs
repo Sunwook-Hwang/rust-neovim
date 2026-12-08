@@ -238,12 +238,12 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
         let node: *const u8 = if s.type_at(1) <= 0 {
             ptr::null()
         } else {
-            super::check_address_string(s.raw(), 1)
+            s.check_cstr_ptr(1)
         };
         let mut service: *const u8 = if s.type_at(2) <= 0 {
             ptr::null()
         } else {
-            super::check_address_string(s.raw(), 2)
+            s.check_cstr_ptr(2)
         };
         if numericserv && service.is_null() {
             service = c"00".as_ptr().cast();

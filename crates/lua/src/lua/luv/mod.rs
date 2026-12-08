@@ -187,14 +187,6 @@ fn new_metatable_stack(s: LuvStack, name: &CStr) {
     }
 }
 
-/// Push a metatable with the name supplied by luv's Lua 5.1 compatibility layer.
-#[inline(never)]
-pub(super) unsafe fn new_metatable(l: *mut State, name: &CStr) {
-    // SAFETY: The caller supplies a live Lua state and a NUL-terminated name.
-    let s = unsafe { LuvStack::from_raw(l) };
-    new_metatable_stack(s, name);
-}
-
 const LUA_UPVALUEINDEX_1: i32 = -10003;
 
 extern "C-unwind" fn safe_lua_trampoline(lua: crate::lua::stack::LuaStack) -> i32 {
@@ -216,16 +208,6 @@ fn register_safe_functions_stack(s: LuvStack, functions: &[SafeMethod]) {
     }
 }
 
-/// Register Safe Rust closures in the table at the top of the Lua stack.
-///
-/// # Safety
-/// `l` is live and has a table on top.
-#[inline(never)]
-unsafe fn register_safe_functions(l: *mut State, functions: &[SafeMethod]) {
-    // SAFETY: `l` is a live `lua_State*` with a table on top.
-    register_safe_functions_stack(unsafe { LuvStack::from_raw(l) }, functions);
-}
-
 /// Register new closures in the table at the top of the Lua stack.
 ///
 /// # Safety
@@ -239,12 +221,6 @@ pub(super) unsafe fn register_functions(l: *mut State, functions: &[Method]) {
             lua::lua_setfield(l, -2, name.as_ptr().cast());
         }
     }
-}
-
-/// Read an address string with the same C-string semantics as luv 1.52.1-0.
-pub(super) unsafe fn check_address_string(l: *mut State, index: i32) -> *const u8 {
-    // SAFETY: The caller supplies a live Lua stack, which owns the returned bytes.
-    unsafe { lua::luaL_checklstring(l, index, ptr::null_mut()) }
 }
 
 fn lua_type_name(kind: i32) -> &'static str {
@@ -288,16 +264,6 @@ fn check_callable_stack(s: LuvStack, index: i32) {
     let msg = std::ffi::CString::new(format!("function or callable table expected, got {got}"))
         .unwrap_or_else(|_| std::ffi::CString::new("function or callable table expected").unwrap());
     s.arg_error(index, &msg);
-}
-
-/// Raise a Lua argument error unless the value is callable.
-///
-/// # Safety
-/// `l` is live. The caller permits the Lua error to unwind without Rust-owned state.
-#[inline(never)]
-pub(super) unsafe fn check_callable(l: *mut State, index: i32) {
-    // SAFETY: Caller supplies a live Lua state.
-    check_callable_stack(unsafe { LuvStack::from_raw(l) }, index);
 }
 
 /// Push the nil, message and named code returned for a synchronous libuv error.

@@ -31,7 +31,7 @@ pub(super) unsafe fn register(l: *mut State) {
     // SAFETY: Caller guarantees `l` is valid with module table at stack top.
     unsafe {
         register_pool(l);
-        super::new_metatable(l, WORK_CTX_MT);
+        super::LuvStack::from_raw(l).new_metatable(WORK_CTX_MT);
         luajit::lua_pushcclosure(l, luv_work_ctx_gc, 0);
         luajit::lua_setfield(l, -2, c"__gc".as_ptr().cast());
         luajit::lua_pushcclosure(l, luv_work_ctx_tostring, 0);

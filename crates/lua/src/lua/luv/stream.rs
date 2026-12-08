@@ -379,14 +379,6 @@ pub(super) fn register_metatable_with_safe(
 }
 
 #[cfg(test)]
-#[inline(never)]
-pub(super) unsafe fn register_metatable(l: *mut State, kind: HandleKind, methods: &[Method]) {
-    // SAFETY: Caller guarantees `l` is a valid live `lua_State*`.
-    let s = unsafe { LuvStack::from_raw(l) };
-    register_metatable_with_safe(s, kind, methods, &[]);
-}
-
-#[cfg(test)]
 mod stream_safe_tests {
     use super::{ReadAction, classify_read_result, is_valid_buffer_count, uv};
 

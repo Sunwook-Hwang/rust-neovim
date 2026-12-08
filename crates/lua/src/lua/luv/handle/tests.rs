@@ -56,12 +56,13 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
 
         lua::lua_createtable(l, 0, 3);
         lua::lua_setfield(l, REGISTRY, c"uv_handle".as_ptr().cast());
-        register_metatable(l, HandleKind::Handle, &[]);
-        register_metatable(l, HandleKind::Stream, &[]);
-        register_metatable(l, HandleKind::Timer, &[]);
+        let s = super::LuvStack::from_raw(l);
+        register_metatable_with_safe(s, HandleKind::Handle, &[], &[]);
+        register_metatable_with_safe(s, HandleKind::Stream, &[], &[]);
+        register_metatable_with_safe(s, HandleKind::Timer, &[], &[]);
         lua::lua_createtable(l, 0, 10);
-        super::super::register_safe_functions(l, METHODS);
-        super::super::register_safe_functions(l, MODULE_FUNCTIONS);
+        s.register_safe_functions(METHODS);
+        s.register_safe_functions(MODULE_FUNCTIONS);
         lua::lua_setfield(l, GLOBALS, c"uv".as_ptr().cast());
         let h = alloc(l, HandleKind::Timer);
         assert_eq!(legacy::init_timer(loop_, h), 0);

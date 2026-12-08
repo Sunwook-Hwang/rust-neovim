@@ -76,6 +76,12 @@ impl LuvStack {
     }
 
     #[inline]
+    pub(super) fn check_cstr_ptr(self, idx: i32) -> *const u8 {
+        // LuaJIT guarantees strings returned by `luaL_checklstring` are NUL-terminated.
+        self.0.check_lstring(idx).as_ptr()
+    }
+
+    #[inline]
     pub(super) fn push_nil(self) {
         self.0.push_nil();
     }

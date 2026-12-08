@@ -23,12 +23,13 @@ unsafe extern "C-unwind" fn callback(
     unsafe {
         let data = handle::data(h);
         let l = (*(*data).ctx).state;
+        let s = LuvStack::from_raw(l);
         push_status(l, status);
         for stat in [previous, current] {
             if let Some(stat) = stat.as_ref() {
-                push_stat(l, stat);
+                push_stat(s, stat);
             } else {
-                lua::lua_pushnil(l);
+                s.push_nil();
             }
         }
         handle::call_callback(data, CallbackSlot::Event, 3);

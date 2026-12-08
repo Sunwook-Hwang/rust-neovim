@@ -289,7 +289,7 @@ fn luv_udp_bind(s: LuvStack) -> i32 {
     // SAFETY: `s.raw()` is a live Lua state; `check_address` initializes `addr`.
     let status = unsafe {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Udp);
-        let host = super::check_address_string(s.raw(), 2);
+        let host = s.check_cstr_ptr(2);
         check_address(s.raw(), host, port, addr.as_mut_ptr());
         libuv::uv_udp_bind(raw, addr.as_ptr().cast(), flags)
     };
@@ -341,8 +341,7 @@ fn membership(s: LuvStack, index: i32) -> i32 {
 
 fn interface_address(s: LuvStack) -> *const u8 {
     if s.is_string(3) {
-        // SAFETY: Index 3 is a Lua string rooted on the caller's stack.
-        unsafe { super::check_address_string(s.raw(), 3) }
+        s.check_cstr_ptr(3)
     } else {
         if s.type_at(3) != 0 {
             s.arg_error(3, c"expected string or nil");
@@ -357,7 +356,7 @@ fn luv_udp_set_membership(s: LuvStack) -> i32 {
     // SAFETY: `s.raw()` is a live Lua state and `maddr`/`iaddr` are NUL-terminated or null.
     let status = unsafe {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Udp);
-        let maddr = super::check_address_string(s.raw(), 2);
+        let maddr = s.check_cstr_ptr(2);
         libuv::uv_udp_set_membership(raw, maddr.cast(), iaddr.cast(), membership)
     };
     s.push_result(status)
@@ -369,8 +368,8 @@ fn luv_udp_set_source_membership(s: LuvStack) -> i32 {
     // SAFETY: `s.raw()` is a live Lua state and all address pointers are NUL-terminated or null.
     let status = unsafe {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Udp);
-        let maddr = super::check_address_string(s.raw(), 2);
-        let saddr = super::check_address_string(s.raw(), 4);
+        let maddr = s.check_cstr_ptr(2);
+        let saddr = s.check_cstr_ptr(4);
         libuv::uv_udp_set_source_membership(
             raw,
             maddr.cast(),
@@ -407,7 +406,7 @@ fn luv_udp_set_multicast_interface(s: LuvStack) -> i32 {
     // SAFETY: `s.raw()` is a live Lua state and `iface` is a NUL-terminated Lua string.
     let status = unsafe {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Udp);
-        let iface = super::check_address_string(s.raw(), 2);
+        let iface = s.check_cstr_ptr(2);
         libuv::uv_udp_set_multicast_interface(raw, iface.cast())
     };
     s.push_result(status)
@@ -457,7 +456,7 @@ fn destination(
         let port = s.to_integer(port_index) as i32;
         // SAFETY: Host is a Lua string and `out` is writable address storage.
         unsafe {
-            let host = super::check_address_string(s.raw(), host_index);
+            let host = s.check_cstr_ptr(host_index);
             check_address(s.raw(), host, port, out.as_mut_ptr());
         }
         return out.as_ptr().cast();

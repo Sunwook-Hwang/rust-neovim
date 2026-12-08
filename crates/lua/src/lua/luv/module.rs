@@ -41,8 +41,9 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
     // SAFETY: The caller supplies a live state with its own registry. The native
     // loop is initialized before it can be used or collected.
     unsafe {
+        let s = super::LuvStack::from_raw(l);
         let ctx = context(l);
-        lua::lua_createtable(l, 0, 48);
+        s.create_table(0, 48);
         if (*ctx).loop_.is_null() {
             let loop_ = lua::lua_newuserdata(l, luv_loop::size());
             let status = luv_loop::init(loop_);
@@ -55,32 +56,31 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
                     error.message_ptr(),
                 );
             }
-            super::new_metatable(l, c"uv_loop.meta");
+            s.new_metatable(c"uv_loop.meta");
             register_functions(l, &[(c"__gc", loop_gc)]);
-            lua::lua_setmetatable(l, -2);
-            lua::lua_setfield(l, -2, c"_loop".as_ptr().cast());
+            s.set_metatable(-2);
+            s.set_field(-2, c"_loop");
             set_loop(l, loop_);
         }
         hooks::install_defaults(ctx);
 
         for class in [c"uv_handle", c"uv_stream"] {
-            lua::lua_createtable(l, 0, 0);
-            lua::lua_setfield(l, REGISTRY, class.as_ptr().cast());
+            s.create_table(0, 0);
+            s.set_field(REGISTRY, class);
         }
-        handle::register_metatable(l, HandleKind::Handle, &[]);
-        handle::register_metatable(l, HandleKind::Stream, &[]);
-        super::register_safe_functions(l, handle::METHODS);
-        super::register_safe_functions(l, handle::MODULE_FUNCTIONS);
-        super::register_safe_functions(l, stream::METHODS);
-        super::register_safe_functions(l, stream::MODULE_FUNCTIONS);
-        let s = super::LuvStack::from_raw(l);
+        handle::register_metatable_with_safe(s, HandleKind::Handle, &[], &[]);
+        handle::register_metatable_with_safe(s, HandleKind::Stream, &[], &[]);
+        s.register_safe_functions(handle::METHODS);
+        s.register_safe_functions(handle::MODULE_FUNCTIONS);
+        s.register_safe_functions(stream::METHODS);
+        s.register_safe_functions(stream::MODULE_FUNCTIONS);
         for (kind, funcs, methods) in [
             (HandleKind::Signal, signal::FUNCTIONS, signal::METHODS),
             (HandleKind::FsEvent, fs_event::FUNCTIONS, fs_event::METHODS),
             (HandleKind::FsPoll, fs_poll::FUNCTIONS, fs_poll::METHODS),
             (HandleKind::Process, process::FUNCTIONS, process::METHODS),
         ] {
-            super::register_safe_functions(l, funcs);
+            s.register_safe_functions(funcs);
             handle::register_metatable_with_safe(s, kind, &[], methods);
         }
         req::register_metatables(l, fs::scandir_gc);
@@ -94,10 +94,10 @@ pub(super) unsafe fn open_common(l: *mut State) -> i32 {
             (HandleKind::Pipe, pipe::FUNCTIONS, pipe::METHODS),
             (HandleKind::Tty, tty::FUNCTIONS, tty::METHODS),
         ] {
-            super::register_safe_functions(l, funcs);
+            s.register_safe_functions(funcs);
             stream::register_metatable_with_safe(s, kind, &[], methods);
         }
-        super::f1::register(l);
+        super::f1::register(s);
     }
     1
 }

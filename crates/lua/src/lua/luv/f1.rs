@@ -3,8 +3,6 @@
 //! D's `crates/core/src/lua/luv/mod.rs` calls `f1::register(l)` once with the
 //! `luv` module table on top of the Lua stack.
 
-use crate::lua::converter::State;
-
 use super::{
     LuvStack, Method, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll,
     prepare, register_functions, tcp, thread, timer, udp, work, wtf8,
@@ -110,9 +108,8 @@ const F1_SAFE_HANDLE_MODULES: &[(
     (super::HandleKind::Udp, udp::METHODS, udp::FUNCTIONS),
 ];
 
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    let s = unsafe { LuvStack::from_raw(l) };
+pub(super) fn register(s: LuvStack) {
+    let l = s.raw();
     constants::push_constants_table(s);
     s.set_field(-2, c"constants");
     constants::push_errno_table(s);

@@ -28,10 +28,11 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
             lua::lua_setfield(l, REGISTRY, key.as_ptr().cast());
         }
         req::register_metatables(l, unused_scandir_gc);
-        register_metatable(l, HandleKind::Pipe, &[]);
+        let s = super::LuvStack::from_raw(l);
+        register_metatable_with_safe(s, HandleKind::Pipe, &[], &[]);
         lua::lua_createtable(l, 0, 14);
-        super::super::register_safe_functions(l, METHODS);
-        super::super::register_safe_functions(l, MODULE_FUNCTIONS);
+        s.register_safe_functions(METHODS);
+        s.register_safe_functions(MODULE_FUNCTIONS);
         lua::lua_setfield(l, -10002, c"uv".as_ptr().cast());
 
         let mut fds = [-1; 2];

@@ -221,7 +221,7 @@ fn luv_tcp_bind(s: LuvStack) -> i32 {
     // SAFETY: `handle::check_kind` validates `uv_tcp` and `check_address` initializes `addr`.
     let status = unsafe {
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
-        let host = super::check_address_string(s.raw(), 2);
+        let host = s.check_cstr_ptr(2);
         check_address(s.raw(), host, port, addr.as_mut_ptr());
         libuv::uv_tcp_bind(raw, addr.as_ptr().cast(), flags)
     };
@@ -268,7 +268,7 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     unsafe {
         let ctx = context(s.raw());
         let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
-        let host = super::check_address_string(s.raw(), 2);
+        let host = s.check_cstr_ptr(2);
         check_address(s.raw(), host, port, addr.as_mut_ptr());
         let cb_ref = req::continuation(s.raw(), 4);
         let raw_req = req::alloc(s.raw(), ctx, ReqKind::Connect, cb_ref);
