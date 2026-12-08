@@ -1,4 +1,3 @@
-#![allow(unused_variables)]
 //! Editor APIs compose canonical owners; callbacks retain Native ordering and lifetimes.
 #![allow(clippy::too_many_arguments)]
 use core::cell::Cell;
@@ -304,22 +303,19 @@ use crate::screen::load as read;
 pub(crate) use crate::script::api_object::{
     append, boolean, cstring, dictionary, integer, put, string,
 };
-unsafe fn validation(err: *mut Error, message: &[u8]) {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    helpers::set_error(unsafe { &mut *err }, 1, message);
+fn validation(err: &mut Error, message: &[u8]) {
+    helpers::set_error(err, 1, message);
 }
-unsafe fn invalid_integer(err: *mut Error, name: &'static CStr, n: i64) {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    helpers::set_invalid_num(unsafe { &mut *err }, name, n);
+fn invalid_integer(err: &mut Error, name: &'static CStr, n: i64) {
+    helpers::set_invalid_num(err, name, n);
 }
 /// Non-erroring global variable lookup (zero allocations on miss).
-///
-/// # Safety
-/// Runs on the main editor thread; `name` is a live `ApiString` and `arena` is caller-owned.
-pub unsafe fn try_get_var(name: String, arena: *mut Arena) -> Option<Object> {
+pub fn try_get_var(name: String, arena: Option<&mut Arena>) -> Option<Object> {
+    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a as *mut Arena);
+    // SAFETY: Runs on the main editor thread; `name` is a live `ApiString` and `arena_ptr` is null or caller-owned.
     unsafe {
         let global_dict = crate::value::expression::evaluator::eval_host::global_dict();
-        if let Some(obj) = helpers::try_dict_get_value(global_dict, name, arena) {
+        if let Some(obj) = helpers::try_dict_get_value(global_dict, name, arena_ptr) {
             return Some(obj);
         }
         // Only try autoload when the name contains `#` (autoload global variable).
@@ -329,13 +325,14 @@ pub unsafe fn try_get_var(name: String, arena: *mut Arena) -> Option<Object> {
             && !crate::ex_eval::reovim_aborting()
         {
             let global_dict = crate::value::expression::evaluator::eval_host::global_dict();
-            return helpers::try_dict_get_value(global_dict, name, arena);
+            return helpers::try_dict_get_value(global_dict, name, arena_ptr);
         }
         None
     }
 }
 
-unsafe fn get_var(name: String, arena: *mut Arena, err: *mut Error) -> Object {
+fn get_var(name: String, arena: *mut Arena, err: &mut Error) -> Object {
+    // SAFETY: Runs on the main editor thread; `name` is a live `ApiString` and `arena` is caller-owned.
     unsafe {
         let mut item = value::reovim_tv_dict_find(
             crate::value::expression::evaluator::eval_host::global_dict(),
@@ -361,19 +358,22 @@ unsafe fn get_var(name: String, arena: *mut Arena, err: *mut Error) -> Object {
         converter::vim_to_object(&mut (*item).value, arena, true)
     }
 }
-unsafe fn missing_var(name: String, err: *mut Error) -> Object {
-    unsafe {
-        let mut message = b"Key not found: ".to_vec();
-        message.extend_from_slice(if name.data.is_null() {
+fn missing_var(name: String, err: &mut Error) -> Object {
+    let mut message = b"Key not found: ".to_vec();
+    // SAFETY: `name.data` is null or a valid NUL-terminated string.
+    let key_bytes = unsafe {
+        if name.data.is_null() {
             b"(null)"
         } else {
             helpers::bytes(name.data)
-        });
-        validation(err, &message);
-        helpers::nil()
-    }
+        }
+    };
+    message.extend_from_slice(key_bytes);
+    validation(err, &message);
+    helpers::nil()
 }
-unsafe fn set_var(name: String, o: Object, err: *mut Error) {
+fn set_var(name: String, o: Object, err: &mut Error) {
+    // SAFETY: Global dict is live on the main thread and `name`/`o` are valid API values.
     unsafe {
         helpers::dict_set(
             crate::value::expression::evaluator::eval_host::global_dict(),
@@ -382,11 +382,12 @@ unsafe fn set_var(name: String, o: Object, err: *mut Error) {
             false,
             false,
             ptr::null_mut(),
-            &mut *err,
+            err,
         );
     }
 }
-unsafe fn del_var(name: String, err: *mut Error) {
+fn del_var(name: String, err: &mut Error) {
+    // SAFETY: Global dict is live on the main thread and `name` is a valid `ApiString`.
     unsafe {
         helpers::dict_set(
             crate::value::expression::evaluator::eval_host::global_dict(),
@@ -395,21 +396,23 @@ unsafe fn del_var(name: String, err: *mut Error) {
             true,
             false,
             ptr::null_mut(),
-            &mut *err,
+            err,
         );
     }
 }
-unsafe fn get_vvar(name: String, arena: *mut Arena, err: *mut Error) -> Object {
+fn get_vvar(name: String, arena: *mut Arena, err: &mut Error) -> Object {
+    // SAFETY: Vim dict is live on the main thread; `name` and `arena` are caller-owned.
     unsafe {
         helpers::dict_get(
             crate::value::expression::evaluator::eval_host::vim_dict(),
             name,
             arena,
-            &mut *err,
+            err,
         )
     }
 }
-unsafe fn set_vvar(name: String, o: Object, err: *mut Error) {
+fn set_vvar(name: String, o: Object, err: &mut Error) {
+    // SAFETY: Vim dict is live on the main thread and `name`/`o` are valid API values.
     unsafe {
         helpers::dict_set(
             crate::value::expression::evaluator::eval_host::vim_dict(),
@@ -418,11 +421,12 @@ unsafe fn set_vvar(name: String, o: Object, err: *mut Error) {
             false,
             false,
             ptr::null_mut(),
-            &mut *err,
+            err,
         );
     }
 }
-unsafe fn list_buffers(arena: *mut Arena) -> Array {
+fn list_buffers(arena: *mut Arena) -> Array {
+    // SAFETY: Buffer list globals are live on the main thread and `arena` is null or valid.
     unsafe {
         let mut n = 0;
         let mut b = *crate::value::window::host::first_buffer();
@@ -453,37 +457,37 @@ unsafe fn list_buffers(arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn first_window(tab: *mut c_void) -> *mut c_void {
+fn first_window(tab: reovim_state::typed_refs::TabpageRef) -> *mut c_void {
+    // SAFETY: Current tab/first window globals and `tab` are live on the main thread.
     unsafe {
-        if tab == *crate::value::window::host::current_tab() {
+        if tab.as_ptr() == *crate::value::window::host::current_tab() {
             *crate::value::window::host::first_win()
         } else {
-            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::FIRST)
-                .cast()
+            tab.read(reovim_state::typed_refs::tab::FIRST).cast()
         }
     }
 }
-unsafe fn list_windows(arena: *mut Arena) -> Array {
+fn list_windows(arena: *mut Arena) -> Array {
+    // SAFETY: Tabpage/window list globals are live on the main thread and `arena` is null or valid.
     unsafe {
         let mut n = 0;
         let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
-            let mut win = first_window(tab);
+            let tref = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab);
+            let mut win = first_window(tref);
             while !win.is_null() {
                 n += 1;
                 win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::NEXT)
                     .cast();
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+            tab = tref.read(reovim_state::typed_refs::tab::NEXT).cast();
         }
         let mut out = helpers::arena_array(arena, n);
         tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
-            let mut win = first_window(tab);
+            let tref = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab);
+            let mut win = first_window(tref);
             while !win.is_null() {
                 append(
                     &mut out,
@@ -500,14 +504,13 @@ unsafe fn list_windows(arena: *mut Arena) -> Array {
                     .read(reovim_state::typed_refs::win::NEXT)
                     .cast();
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+            tab = tref.read(reovim_state::typed_refs::tab::NEXT).cast();
         }
         out
     }
 }
-unsafe fn list_tabs(arena: *mut Arena) -> Array {
+fn list_tabs(arena: *mut Arena) -> Array {
+    // SAFETY: Tabpage list globals are live on the main thread and `arena` is null or valid.
     unsafe {
         let mut n = 0;
         let mut tab = *crate::value::window::host::first_tab();
@@ -538,7 +541,8 @@ unsafe fn list_tabs(arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn get_current_buffer() -> i32 {
+fn get_current_buffer() -> i32 {
+    // SAFETY: `curbuf` global is always non-null on the main editor thread.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
@@ -546,7 +550,8 @@ unsafe fn get_current_buffer() -> i32 {
         .read(reovim_state::typed_refs::buf::NUMBER)
     }
 }
-unsafe fn get_current_window() -> i32 {
+fn get_current_window() -> i32 {
+    // SAFETY: `curwin` global is always non-null on the main editor thread.
     unsafe {
         reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
@@ -554,7 +559,8 @@ unsafe fn get_current_window() -> i32 {
         .read(reovim_state::typed_refs::win::HANDLE)
     }
 }
-unsafe fn get_current_tab() -> i32 {
+fn get_current_tab() -> i32 {
+    // SAFETY: `curtab` global is always non-null on the main editor thread.
     unsafe {
         reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
             *crate::value::window::host::current_tab(),
@@ -574,11 +580,11 @@ fn parse_context_type_flag(name: &[u8]) -> Option<i32> {
     }
 }
 
-unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut Error) -> Dict {
-    // SAFETY: `opts`, `arena`, and `err` satisfy the Neovim API call contract.
+fn get_context(opts: &ContextOptions, arena: *mut Arena, err: &mut Error) -> Dict {
+    // SAFETY: `opts.types` and `arena` satisfy the Neovim API call contract on the main thread.
     unsafe {
-        let types = if (*opts).present & vim_hf::context_types_bit() != 0 {
-            (*opts).types
+        let types = if opts.present & vim_hf::context_types_bit() != 0 {
+            opts.types
         } else {
             helpers::empty_array()
         };
@@ -598,11 +604,11 @@ unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut 
             }
             let s = o.data.string;
             if s.data.is_null() {
-                helpers::invalid(&mut *err, c"type".as_ptr().cast(), s.data, 0, true);
+                helpers::invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
                 return helpers::empty_dict();
             }
             let Some(bit) = parse_context_type_flag(helpers::bytes(s.data)) else {
-                helpers::invalid(&mut *err, c"type".as_ptr().cast(), s.data, 0, true);
+                helpers::invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
                 return helpers::empty_dict();
             };
             flags |= bit;
@@ -614,14 +620,15 @@ unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut 
         out
     }
 }
-unsafe fn load_context(d: Dict, err: *mut Error) -> Object {
+fn load_context(d: Dict, err: &mut Error) -> Object {
+    // SAFETY: Context restore and `emsg` globals run on the main thread.
     unsafe {
         let mut ctx: Context = mem::zeroed();
         let emsg = crate::api::helpers::helpers_hf::emsg();
         let saved = *emsg;
         *emsg = 0;
         context::ctx_from_dict(d, &mut ctx, err);
-        if (*err).kind == -1 {
+        if err.kind == -1 {
             context::ctx_restore(&mut ctx, *vim_hf::context_all());
         }
         context::ctx_free(&mut ctx);
@@ -629,7 +636,8 @@ unsafe fn load_context(d: Dict, err: *mut Error) -> Object {
         helpers::nil()
     }
 }
-unsafe fn get_mode(arena: *mut Arena) -> Dict {
+fn get_mode(arena: *mut Arena) -> Dict {
+    // SAFETY: `arena` is null or valid writable; mode/input queries run on the main thread.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 2);
         let text = allocation::reovim_arena_alloc(arena, MODE_CAPACITY, false).cast::<u8>();
@@ -649,7 +657,8 @@ pub(crate) fn current_mode() -> std::string::String {
     let len = text.iter().position(|&b| b == 0).unwrap_or(MODE_CAPACITY);
     std::string::String::from_utf8_lossy(&text[..len]).into_owned()
 }
-unsafe fn api_info(id: u64, arena: *mut Arena) -> Array {
+fn api_info(id: u64, arena: *mut Arena) -> Array {
+    // SAFETY: `arena` is null or valid writable; `helpers::metadata_cached` returns static metadata.
     unsafe {
         let mut out = helpers::arena_array(arena, 2);
         assert!(id <= i64::MAX as u64);
@@ -658,7 +667,7 @@ unsafe fn api_info(id: u64, arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn client_info(
+fn client_info(
     id: u64,
     name: String,
     mut version: Dict,
@@ -666,7 +675,7 @@ unsafe fn client_info(
     methods: Dict,
     attributes: Dict,
     arena: *mut Arena,
-    _err: *mut Error,
+    _err: &mut Error,
 ) {
     // SAFETY: `version.items` has `version.size` initialized pairs; `arena` is caller-owned.
     unsafe {
@@ -714,7 +723,8 @@ unsafe fn client_info(
         );
     }
 }
-unsafe fn channel_detach(id: u64, detach: bool, err: *mut Error) {
+pub(crate) fn channel_detach(id: u64, detach: bool, err: &mut Error) {
+    // SAFETY: Channel table lookup and detach flag write run on the main thread.
     unsafe {
         let ch = channel::find(id);
         if ch.is_null() {
@@ -724,25 +734,25 @@ unsafe fn channel_detach(id: u64, detach: bool, err: *mut Error) {
         ch.byte_add(channel::DETACH).cast::<bool>().write(detach);
     }
 }
-unsafe fn channel_info(id: u64, mut chan: i64, arena: *mut Arena, _err: *mut Error) -> Dict {
-    unsafe {
-        if chan < 0 {
-            return helpers::empty_dict();
-        }
-        // Native internal-call mask includes every internal channel variant.
-        if chan == 0 && id & vim_hf::internal_call_mask() == 0 {
-            assert!(id <= i64::MAX as u64);
-            chan = id as i64;
-        }
-        channel::reovim_channel_channel_info(chan as u64, arena)
+fn channel_info(id: u64, mut chan: i64, arena: *mut Arena, _err: &mut Error) -> Dict {
+    if chan < 0 {
+        return helpers::empty_dict();
     }
+    // Native internal-call mask includes every internal channel variant.
+    if chan == 0 && id & vim_hf::internal_call_mask() == 0 {
+        assert!(id <= i64::MAX as u64);
+        chan = id as i64;
+    }
+    // SAFETY: Channel info query runs on the main thread and `arena` is null or valid.
+    unsafe { channel::reovim_channel_channel_info(chan as u64, arena) }
 }
 use channel::reovim_channel_channel_all_info as list_channels;
-unsafe fn channel_send(chan: i64, data: String, err: *mut Error) {
+fn channel_send(chan: i64, data: String, err: &mut Error) {
+    if data.size == 0 {
+        return;
+    }
+    // SAFETY: `data.data` is valid for `data.size` bytes; channel send runs on the main thread.
     unsafe {
-        if data.size == 0 {
-            return;
-        }
         let mut error = ptr::null();
         channel::reovim_channel_channel_send(chan as u64, data.data, data.size, false, &mut error);
         if !error.is_null() {
@@ -751,10 +761,11 @@ unsafe fn channel_send(chan: i64, data: String, err: *mut Error) {
     }
 }
 use helpers::{copy_array as identity_array, copy_dict as identity_dict, copy_object as identity};
-unsafe fn identity_float(f: f64) -> f64 {
+fn identity_float(f: f64) -> f64 {
     f
 }
-unsafe fn stats(arena: *mut Arena) -> Dict {
+fn stats(arena: *mut Arena) -> Dict {
+    // SAFETY: Global stats struct and `arena` are live on the main thread.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 6);
         put(&mut out, c"fsync", integer((*vim_hf::stats()).fsync));
@@ -782,13 +793,14 @@ unsafe fn stats(arena: *mut Arena) -> Dict {
         out
     }
 }
-unsafe fn color(name: String) -> i64 {
+fn color(name: String) -> i64 {
+    // SAFETY: `name.data` is NUL-terminated per `ApiString` contract.
     unsafe {
         let mut index = 0;
         highlight_group::reovim_name_to_color(name.data, &mut index) as i64
     }
 }
-unsafe fn color_map(arena: *mut Arena) -> Dict {
+fn color_map(arena: *mut Arena) -> Dict {
     // SAFETY: `highlight_group::colors()` has `COLORS_COUNT` entries; `arena_dict` zero-initializes `COLORS_COUNT` slots.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, highlight_group::COLORS_COUNT);
@@ -808,17 +820,19 @@ unsafe fn color_map(arena: *mut Arena) -> Dict {
         out
     }
 }
-unsafe fn lua_exec(code: String, args: Array, arena: *mut Arena, err: *mut Error) -> Object {
+fn lua_exec(code: String, args: Array, arena: *mut Arena, err: &mut Error) -> Object {
+    // SAFETY: Lua executor runs on the main thread with caller-owned `code`/`args`/`arena`.
     unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, arena, err) }
 }
-unsafe fn proc_children(pid: i64, arena: *mut Arena, err: *mut Error) -> Array {
+fn proc_children(pid: i64, arena: *mut Arena, err: &mut Error) -> Array {
+    if pid <= 0 || pid > i32::MAX as i64 {
+        invalid_integer(err, c"pid", pid);
+        return helpers::empty_array();
+    }
+    // SAFETY: Process query and arena allocation run on the main thread.
     unsafe {
         let mut out = helpers::empty_array();
         let mut processes = ptr::null_mut();
-        if pid <= 0 || pid > i32::MAX as i64 {
-            invalid_integer(err, c"pid", pid);
-            return out;
-        }
         let mut n = 0;
         let rv = os_proc_children(pid as i32, &mut processes, &mut n);
         if rv == 2 {
@@ -837,9 +851,9 @@ unsafe fn proc_children(pid: i64, arena: *mut Arena, err: *mut Error) -> Array {
             );
             if o.kind == 5 {
                 out = o.data.array;
-            } else if (*err).kind == -1 {
+            } else if err.kind == -1 {
                 helpers::set_error(
-                    &mut *err,
+                    err,
                     0,
                     format!("Failed to get process children. pid={pid} error={rv}").as_bytes(),
                 );
@@ -856,12 +870,13 @@ unsafe fn proc_children(pid: i64, arena: *mut Arena, err: *mut Error) -> Array {
         out
     }
 }
-unsafe fn proc_info(pid: i64, arena: *mut Arena, err: *mut Error) -> Object {
+fn proc_info(pid: i64, arena: *mut Arena, err: &mut Error) -> Object {
+    if pid <= 0 || pid > i32::MAX as i64 {
+        invalid_integer(err, c"pid", pid);
+        return helpers::nil();
+    }
+    // SAFETY: Process info query and Lua fallback run on the main thread.
     unsafe {
-        if pid <= 0 || pid > i32::MAX as i64 {
-            invalid_integer(err, c"pid", pid);
-            return helpers::nil();
-        }
         if vim_hf::windows_platform() {
             let d = process_info(pid as i32, arena);
             return if d.size == 0 {
@@ -888,9 +903,9 @@ unsafe fn proc_info(pid: i64, arena: *mut Arena, err: *mut Error) -> Object {
         if o.kind == 5 && o.data.array.size == 0 {
             return helpers::nil();
         }
-        if (*err).kind == -1 {
+        if err.kind == -1 {
             helpers::set_error(
-                &mut *err,
+                err,
                 0,
                 format!("Failed to get process info. pid={pid}").as_bytes(),
             );
@@ -898,76 +913,37 @@ unsafe fn proc_info(pid: i64, arena: *mut Arena, err: *mut Error) -> Object {
         helpers::nil()
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-    /// # Safety
-    /// Host layouts and arguments follow the original editor API ownership contract.
-    pub unsafe fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
-}}
-export!(reovim_api_vim_get_var,get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_vim_set_var,set_var,(name:String,o:Object,err:*mut Error)->());
-export!(reovim_api_vim_del_var,del_var,(name:String,err:*mut Error)->());
-export!(reovim_api_vim_get_vvar,get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_vim_set_vvar,set_vvar,(name:String,o:Object,err:*mut Error)->());
-export!(reovim_api_vim_list_bufs,list_buffers,(arena:*mut Arena)->Array);
-export!(reovim_api_vim_list_wins,list_windows,(arena:*mut Arena)->Array);
-export!(reovim_api_vim_list_tabpages,list_tabs,(arena:*mut Arena)->Array);
-export!(reovim_api_vim_get_current_buf,get_current_buffer,()->i32);
-export!(reovim_api_vim_get_current_win,get_current_window,()->i32);
-export!(reovim_api_vim_get_current_tabpage,get_current_tab,()->i32);
-export!(reovim_api_vim_get_context,get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict);
-export!(reovim_api_vim_load_context,load_context,(d:Dict,err:*mut Error)->Object);
-export!(reovim_api_vim_get_mode,get_mode,(arena:*mut Arena)->Dict);
-export!(reovim_api_vim_get_api_info,api_info,(id:u64,arena:*mut Arena)->Array);
-export!(reovim_api_vim_set_client_info,client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->());
-export!(reovim_api_vim_chan_set_detach,channel_detach,(id:u64,detach:bool,err:*mut Error)->());
-export!(reovim_api_vim_get_chan_info,channel_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict);
-export!(reovim_api_vim_list_chans,list_channels,(arena:*mut Arena)->Array);
-export!(reovim_api_vim_chan_send,channel_send,(chan:i64,data:String,err:*mut Error)->());
-export!(reovim_api_vim_id,identity,(o:Object,arena:*mut Arena)->Object);
-export!(reovim_api_vim_id_array,identity_array,(a:Array,arena:*mut Arena)->Array);
-export!(reovim_api_vim_id_dict,identity_dict,(d:Dict,arena:*mut Arena)->Dict);
-export!(reovim_api_vim_id_float,identity_float,(f:f64)->f64);
-export!(reovim_api_vim_stats,stats,(arena:*mut Arena)->Dict);
-export!(reovim_api_vim_get_color_by_name,color,(name:String)->i64);
-export!(reovim_api_vim_get_color_map,color_map,(arena:*mut Arena)->Dict);
-export!(reovim_api_vim_exec_lua,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_vim_exec_lua_fast,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_vim_get_proc_children,proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_vim_get_proc,proc_info,(pid:i64,arena:*mut Arena,err:*mut Error)->Object);
 
-unsafe fn get_highlight_id(name: String) -> i64 {
+fn get_highlight_id(name: String) -> i64 {
+    // SAFETY: `name.data` is valid for `name.size` bytes on the main thread.
     unsafe { highlight_group::reovim_syn_check_group(name.data, name.size) as i64 }
 }
-unsafe fn get_highlight(ns: i64, opts: *const u8, arena: *mut Arena, err: *mut Error) -> Dict {
+fn get_highlight(ns: i64, opts: *const u8, arena: *mut Arena, err: &mut Error) -> Dict {
+    // SAFETY: Highlight lookup runs on the main thread with valid `opts`/`arena`.
     unsafe { highlight_group::reovim_ns_get_hl_defs(ns as i32, opts, arena.cast(), err) }
 }
-unsafe fn set_highlight(
+fn set_highlight(
     id: u64,
     ns: i64,
     name: String,
-    opts: *mut hlcore::dictionary::KeyHighlight,
-    err: *mut Error,
+    opts: &mut hlcore::dictionary::KeyHighlight,
+    err: &mut Error,
 ) {
+    // SAFETY: Highlight definition runs on the main thread with valid `name` and `opts`.
     unsafe {
         let hl = highlight_group::reovim_syn_check_group(name.data, name.size);
         if hl == 0 {
-            helpers::invalid(
-                &mut *err,
-                c"highlight name".as_ptr().cast(),
-                name.data,
-                0,
-                true,
-            );
+            helpers::invalid(err, c"highlight name".as_ptr().cast(), name.data, 0, true);
             return;
         }
-        if (*opts).present & vim_hf::hl_url_bit() != 0 {
+        if opts.present & vim_hf::hl_url_bit() != 0 {
             validation(err, b"Invalid key: 'url'");
             return;
         }
         let mut link = -1;
         let mut base_attrs = highlight::core::empty_attrs();
-        let base = if (*opts).present & vim_hf::hl_update_bit() != 0
-            && (*opts).update
+        let base = if opts.present & vim_hf::hl_update_bit() != 0
+            && opts.update
             && hlcore::namespace::hl_ns_get_attrs(ns as i32, hl, ptr::null_mut(), &mut base_attrs)
         {
             &base_attrs as *const _
@@ -975,40 +951,43 @@ unsafe fn set_highlight(
             ptr::null()
         };
         let attrs = hlcore::dictionary::dict2hlattrs(opts, true, &mut link, base, err);
-        if (*err).kind == -1 {
+        if err.kind == -1 {
             let saved = helpers::sctx(id);
             hlcore::namespace::ns_hl_def(ns as i32, hl, attrs, link, opts);
             *crate::api::helpers::helpers_hf::script() = saved;
         }
     }
 }
-unsafe fn get_highlight_ns(opts: *const NamespaceOptions, err: *mut Error) -> i64 {
-    unsafe {
-        if (*opts).present & vim_hf::ns_win_bit() != 0 {
-            let win = helpers::reovim_api_find_window_by_handle((*opts).win, err);
+fn get_highlight_ns(opts: &NamespaceOptions, err: &mut Error) -> i64 {
+    if opts.present & vim_hf::ns_win_bit() != 0 {
+        // SAFETY: Window handle lookup and field read run on the main thread.
+        unsafe {
+            let win = helpers::reovim_api_find_window_by_handle(opts.win, err);
             if win.is_null() {
                 0
             } else {
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::HIGHLIGHT_NAMESPACE) as i64
             }
-        } else {
-            reovim_base::editor_globals::ns_hl_global() as i64
         }
+    } else {
+        reovim_base::editor_globals::ns_hl_global() as i64
     }
 }
-unsafe fn set_highlight_ns(ns: i64, err: *mut Error) {
+fn set_highlight_ns(ns: i64, err: &mut Error) {
+    if ns < 0 {
+        invalid_integer(err, c"namespace", ns);
+        return;
+    }
+    reovim_base::editor_globals::set_ns_hl_global(ns as i32);
+    // SAFETY: Highlight namespace update and redraw scheduling run on the main thread.
     unsafe {
-        if ns < 0 {
-            invalid_integer(err, c"namespace", ns);
-            return;
-        }
-        reovim_base::editor_globals::set_ns_hl_global(ns as i32);
         hlcore::namespace::hl_check_ns();
         screen::reovim_redraw_all_later(UPD_NOT_VALID);
     }
 }
-unsafe fn set_highlight_ns_fast(ns: i64, _err: *mut Error) {
+fn set_highlight_ns_fast(ns: i64, _err: &mut Error) {
+    // SAFETY: Fast highlight namespace global update runs on the main thread.
     unsafe {
         *hlcore::ns_fast().cast_mut() = ns as i32;
         hlcore::namespace::hl_check_ns();
@@ -1085,7 +1064,7 @@ fn format_invalid_modifier_error(b: u8) -> Vec<u8> {
     message
 }
 
-unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
+pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
     // SAFETY: `keys` and `mode` are valid `ApiString`s; typebuf/input globals are live on main thread.
     unsafe {
         let mode_bytes = if mode.size == 0 {
@@ -1146,7 +1125,7 @@ unsafe fn feedkeys(keys: String, mode: String, escape: bool) {
         }
     }
 }
-unsafe fn input(id: u64, keys: String) -> i64 {
+fn input(id: u64, keys: String) -> i64 {
     // SAFETY: Caller passes a valid channel id and `ApiString`.
     unsafe {
         crate::key_trace::on_enqueue();
@@ -1154,14 +1133,14 @@ unsafe fn input(id: u64, keys: String) -> i64 {
         os::reovim_input_enqueue(id, keys) as i64
     }
 }
-unsafe fn input_mouse(
+fn input_mouse(
     button: String,
     action: String,
     modifier: String,
     grid: i64,
     row: i64,
     col: i64,
-    err: *mut Error,
+    err: &mut Error,
 ) {
     // SAFETY: `button`, `action`, `modifier` are valid `ApiString`s and `err` is writable.
     unsafe {
@@ -1201,11 +1180,12 @@ unsafe fn input_mouse(
         os::reovim_input_enqueue_mouse(code, modmask as u8, grid as i32, row as i32, col as i32);
     }
 }
-unsafe fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) -> String {
+fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) -> String {
+    if text.size == 0 {
+        return helpers::empty_string();
+    }
+    // SAFETY: `text.data` is valid for `text.size` bytes; termcode replacement runs on main thread.
     unsafe {
-        if text.size == 0 {
-            return helpers::empty_string();
-        }
         let flags = if from_part {
             vim_hf::term_flags()[0]
         } else {
@@ -1225,22 +1205,25 @@ unsafe fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special:
         cstring(result)
     }
 }
-unsafe fn get_keymap(mode: String, arena: *mut Arena) -> Array {
+fn get_keymap(mode: String, arena: *mut Arena) -> Array {
+    // SAFETY: Keymap enumeration runs on the main thread with valid `mode`/`arena`.
     unsafe { mapping::reovim_keymap_array(mode, ptr::null_mut(), arena.cast()) }
 }
-unsafe fn set_keymap(
+fn set_keymap(
     id: u64,
     mode: String,
     lhs: String,
     rhs: String,
-    opts: *mut mapping::KeymapOptions,
-    err: *mut Error,
+    opts: &mut mapping::KeymapOptions,
+    err: &mut Error,
 ) {
+    // SAFETY: Keymap mutation runs on the main thread with valid `mode`/`lhs`/`rhs`/`opts`.
     unsafe {
         mapping::reovim_modify_keymap(id, -1, false, mode, lhs, rhs, opts, err);
     }
 }
-unsafe fn del_keymap(id: u64, mode: String, lhs: String, err: *mut Error) {
+fn del_keymap(id: u64, mode: String, lhs: String, err: &mut Error) {
+    // SAFETY: Keymap deletion runs on the main thread with valid `mode`/`lhs`.
     unsafe {
         mapping::reovim_modify_keymap(
             id,
@@ -1258,26 +1241,13 @@ unsafe fn del_keymap(id: u64, mode: String, lhs: String, err: *mut Error) {
     }
 }
 
-export!(reovim_api_vim_get_hl_id_by_name,get_highlight_id,(name:String)->i64);
-export!(reovim_api_vim_get_hl,get_highlight,(ns:i64,opts:*const u8,arena:*mut Arena,err:*mut Error)->Dict);
-export!(reovim_api_vim_set_hl,set_highlight,(id:u64,ns:i64,name:String,opts:*mut hlcore::dictionary::KeyHighlight,err:*mut Error)->());
-export!(reovim_api_vim_get_hl_ns,get_highlight_ns,(opts:*const NamespaceOptions,err:*mut Error)->i64);
-export!(reovim_api_vim_set_hl_ns,set_highlight_ns,(ns:i64,err:*mut Error)->());
-export!(reovim_api_vim_set_hl_ns_fast,set_highlight_ns_fast,(ns:i64,err:*mut Error)->());
-export!(reovim_api_vim_feedkeys,feedkeys,(keys:String,mode:String,escape:bool)->());
-export!(reovim_api_vim_input,input,(id:u64,keys:String)->i64);
-export!(reovim_api_vim_input_mouse,input_mouse,(button:String,action:String,modifier:String,grid:i64,row:i64,col:i64,err:*mut Error)->());
-export!(reovim_api_vim_replace_termcodes,replace_termcodes,(text:String,from_part:bool,do_lt:bool,special:bool)->String);
-export!(reovim_api_vim_get_keymap,get_keymap,(mode:String,arena:*mut Arena)->Array);
-export!(reovim_api_vim_set_keymap,set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->());
-export!(reovim_api_vim_del_keymap,del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->());
-
-unsafe fn strwidth(text: String, err: *mut Error) -> i64 {
+fn strwidth(text: String, err: &mut Error) -> i64 {
+    if text.size > i32::MAX as usize {
+        helpers::set_invalid_bytes(err, b"text length", Some(b"(too long)"), 0, true);
+        return 0;
+    }
+    // SAFETY: `text.data` is NUL-terminated; grid/width globals are live on main thread.
     unsafe {
-        if text.size > i32::MAX as usize {
-            helpers::set_invalid_bytes(&mut *err, b"text length", Some(b"(too long)"), 0, true);
-            return 0;
-        }
         let g = &*vim_hf::grids();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
@@ -1291,7 +1261,8 @@ unsafe fn strwidth(text: String, err: *mut Error) -> i64 {
         ) as i64
     }
 }
-unsafe fn set_current_buffer(id: i32, err: *mut Error) {
+fn set_current_buffer(id: i32, err: &mut Error) {
+    // SAFETY: Buffer handle lookup and switch run on the main thread.
     unsafe {
         let b = helpers::reovim_api_find_buffer_by_handle(id, err);
         if b.is_null() {
@@ -1307,10 +1278,11 @@ unsafe fn set_current_buffer(id: i32, err: *mut Error) {
                 .read(reovim_state::typed_refs::buf::NUMBER),
             0,
         );
-        helpers::try_leave(&saved, &mut *err);
+        helpers::try_leave(&saved, err);
     }
 }
-unsafe fn set_current_window(id: i32, err: *mut Error) {
+fn set_current_window(id: i32, err: &mut Error) {
+    // SAFETY: Window handle lookup and focus switch run on the main thread.
     unsafe {
         let win = helpers::reovim_api_find_window_by_handle(id, err);
         if win.is_null() {
@@ -1327,10 +1299,11 @@ unsafe fn set_current_window(id: i32, err: *mut Error) {
         }
         let tab = window::reovim_win_find_tabpage(win);
         window::reovim_goto_tabpage_win(tab, win);
-        helpers::try_leave(&saved, &mut *err);
+        helpers::try_leave(&saved, err);
     }
 }
-unsafe fn set_current_tab(id: i32, err: *mut Error) {
+fn set_current_tab(id: i32, err: &mut Error) {
+    // SAFETY: Tabpage handle lookup and switch run on the main thread.
     unsafe {
         let tab = helpers::reovim_api_find_tab_by_handle(id, err);
         if tab.is_null() {
@@ -1339,42 +1312,32 @@ unsafe fn set_current_tab(id: i32, err: *mut Error) {
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
         window::reovim_goto_tabpage_tp(tab, true, true);
-        helpers::try_leave(&saved, &mut *err);
+        helpers::try_leave(&saved, err);
     }
 }
-unsafe fn current_line() -> (i32, i64) {
-    unsafe {
-        (
-            get_current_buffer(),
-            read::<crate::value::mbyte::Position>(
-                *crate::value::window::host::current_win(),
-                crate::value::window::host::win_cursor(),
-            )
-            .line as i64
-                - 1,
+fn current_line() -> (i32, i64) {
+    // SAFETY: `curwin` is always non-null on the main editor thread.
+    let line = unsafe {
+        read::<crate::value::mbyte::Position>(
+            *crate::value::window::host::current_win(),
+            crate::value::window::host::win_cursor(),
         )
-    }
+        .line as i64
+            - 1
+    };
+    (get_current_buffer(), line)
 }
-unsafe fn get_current_line(arena: *mut Arena, err: *mut Error) -> String {
-    // SAFETY: Caller supplies a live arena and error slot on the main thread.
-    unsafe {
-        let (b, l) = current_line();
-        super::buffer::legacy_get(b, l, arena, &mut *err)
-    }
+fn get_current_line(arena: *mut Arena, err: &mut Error) -> String {
+    let (b, l) = current_line();
+    super::buffer::legacy_get(b, l, arena, err)
 }
-unsafe fn set_current_line(line: String, arena: *mut Arena, err: *mut Error) {
-    // SAFETY: Caller supplies a live arena and error slot on the main thread.
-    unsafe {
-        let (b, l) = current_line();
-        super::buffer::legacy_set(b, l, line, arena, &mut *err)
-    }
+fn set_current_line(line: String, arena: *mut Arena, err: &mut Error) {
+    let (b, l) = current_line();
+    super::buffer::legacy_set(b, l, line, arena, err);
 }
-unsafe fn del_current_line(arena: *mut Arena, err: *mut Error) {
-    // SAFETY: Caller supplies a live arena and error slot on the main thread.
-    unsafe {
-        let (b, l) = current_line();
-        super::buffer::legacy_del(b, l, arena, &mut *err)
-    }
+fn del_current_line(arena: *mut Arena, err: &mut Error) {
+    let (b, l) = current_line();
+    super::buffer::legacy_del(b, l, arena, err);
 }
 struct RuntimeCollector {
     items: Vec<Object>,
@@ -1403,8 +1366,8 @@ unsafe extern "C" fn find_runtime_callback(
         n > 0
     }
 }
-unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Error) -> Array {
-    // SAFETY: Caller passes valid API string, arena, and error pointers on the main thread.
+fn runtime_file(name: String, all: bool, arena: *mut Arena, err: &mut Error) -> Array {
+    // SAFETY: Caller passes valid API string and arena on the main thread.
     unsafe {
         let mut collector = RuntimeCollector {
             items: Vec::with_capacity(16),
@@ -1423,7 +1386,7 @@ unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Err
             find_runtime_callback,
             ptr::addr_of_mut!(collector).cast(),
         );
-        helpers::try_leave(&saved, &mut *err);
+        helpers::try_leave(&saved, err);
         let mut out = helpers::arena_array(arena, collector.items.len());
         for item in collector.items {
             append(&mut out, item);
@@ -1431,8 +1394,8 @@ unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Err
         out
     }
 }
-unsafe fn runtime_paths(arena: *mut Arena, err: *mut Error) -> Array {
-    unsafe { runtime_file(helpers::empty_string(), true, arena, err) }
+fn runtime_paths(arena: *mut Arena, err: &mut Error) -> Array {
+    runtime_file(helpers::empty_string(), true, arena, err)
 }
 /// # Safety
 /// Streams runtimepath entries directly to `callback` without Arena/Array allocation.
@@ -1456,24 +1419,26 @@ pub unsafe fn for_each_runtime_path(
     }
 }
 use crate::runtime::named::reovim_runtime_inspect as runtime_inspect;
-unsafe fn lib_dir() -> String {
+fn lib_dir() -> String {
+    // SAFETY: `reovim_get_lib_dir` returns a valid NUL-terminated path string.
     unsafe { cstring(crate::runtime::reovim_get_lib_dir()) }
 }
-unsafe fn runtime_named(
+fn runtime_named(
     patterns: Array,
     all: bool,
-    opts: *const RuntimeOptions,
+    opts: &RuntimeOptions,
     arena: *mut Arena,
-    err: *mut Error,
+    err: &mut Error,
 ) -> Array {
+    if opts.do_source && !crate::script::is_deferred_safe() {
+        validation(err, b"'do_source' used in fast callback");
+        return helpers::empty_array();
+    }
+    // SAFETY: Runtime file lookup and optional sourcing run on the main thread.
     unsafe {
-        if (*opts).do_source && !crate::script::is_deferred_safe() {
-            validation(err, b"'do_source' used in fast callback");
-            return helpers::empty_array();
-        }
         let out =
-            crate::runtime::named::reovim_runtime_get_named((*opts).is_lua, patterns, all, arena);
-        if (*opts).do_source {
+            crate::runtime::named::reovim_runtime_get_named(opts.is_lua, patterns, all, arena);
+        if opts.do_source {
             for i in 0..out.size {
                 crate::runtime::retired::c_do_source(
                     (*out.items.add(i)).data.string.data,
@@ -1495,45 +1460,35 @@ fn copy_cstr_into_bounded(dst: &mut [u8], src: &[u8]) -> bool {
     true
 }
 
-unsafe fn current_dir(dir: String, scratch: *mut u8, err: *mut Error) {
-    unsafe {
-        let dir_bytes = if dir.size != 0 && !dir.data.is_null() {
-            core::slice::from_raw_parts(dir.data, dir.size)
-        } else {
-            &[]
-        };
-        let buf = core::slice::from_raw_parts_mut(scratch, MAX_PATH_SCRATCH);
-        if !copy_cstr_into_bounded(buf, dir_bytes) {
-            helpers::set_invalid_bytes(&mut *err, b"directory name", Some(b"(too long)"), 0, true);
-            return;
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        crate::command::directories::reovim_cmd_change_directory(buf.as_mut_ptr(), CD_GLOBAL);
-        helpers::try_leave(&saved, &mut *err);
+fn current_dir(dir: String, scratch: &mut [u8], err: &mut Error) {
+    let dir_bytes = if dir.size != 0 && !dir.data.is_null() {
+        // SAFETY: `dir.data` is valid for `dir.size` bytes when non-null and non-empty.
+        unsafe { core::slice::from_raw_parts(dir.data, dir.size) }
+    } else {
+        &[]
+    };
+    if !copy_cstr_into_bounded(scratch, dir_bytes) {
+        helpers::set_invalid_bytes(err, b"directory name", Some(b"(too long)"), 0, true);
+        return;
     }
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `scratch` is NUL-terminated by `copy_cstr_into_bounded`.
+    unsafe {
+        crate::command::directories::reovim_cmd_change_directory(scratch.as_mut_ptr(), CD_GLOBAL);
+    }
+    helpers::try_leave(&saved, err);
 }
-export!(reovim_api_vim_strwidth,strwidth,(text:String,err:*mut Error)->i64);
-export!(reovim_api_vim_set_current_buf,set_current_buffer,(id:i32,err:*mut Error)->());
-export!(reovim_api_vim_set_current_win,set_current_window,(id:i32,err:*mut Error)->());
-export!(reovim_api_vim_set_current_tabpage,set_current_tab,(id:i32,err:*mut Error)->());
-export!(reovim_api_vim_get_current_line,get_current_line,(arena:*mut Arena,err:*mut Error)->String);
-export!(reovim_api_vim_set_current_line,set_current_line,(line:String,arena:*mut Arena,err:*mut Error)->());
-export!(reovim_api_vim_del_current_line,del_current_line,(arena:*mut Arena,err:*mut Error)->());
-export!(reovim_api_vim_get_runtime_file,runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_vim_list_runtime_paths,runtime_paths,(arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_vim_runtime_inspect,runtime_inspect,(arena:*mut Arena)->Array);
-export!(reovim_api_vim_get_lib_dir,lib_dir,()->String);
-export!(reovim_api_vim_get_runtime,runtime_named,(patterns:Array,all:bool,opts:*const RuntimeOptions,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_vim_set_current_dir,current_dir,(dir:String,scratch:*mut u8,err:*mut Error)->());
 
-unsafe fn list_uis(arena: *mut Arena) -> Array {
+fn list_uis(arena: *mut Arena) -> Array {
+    // SAFETY: UI list enumeration runs on the main thread with valid `arena`.
     unsafe { crate::ui::reovim_ui_array(arena.cast()) }
 }
 fn select_popup(item: i64, insert: bool, finish: bool, _opts: *mut c_void, _err: *mut Error) {
     crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
 }
-unsafe fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: *mut Error) -> Array {
+fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: &mut Error) -> Array {
+    // SAFETY: Grid/pum globals and highlight tables are live on the main thread.
     unsafe {
         let mut out = helpers::empty_array();
         let mut g = (*vim_hf::grids()).default();
@@ -1587,16 +1542,19 @@ unsafe fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: *m
     }
 }
 use ui_call_screenshot as screenshot;
-unsafe fn invalidate_glyphs() {
+fn invalidate_glyphs() {
+    // SAFETY: Glyph cache clear runs on the main thread.
     unsafe {
         crate::grid::controller::abi::reovim_grid_schar_cache_clear();
-        reovim_base::editor_globals::set_must_redraw(CLEAR_REDRAW);
     }
+    reovim_base::editor_globals::set_must_redraw(CLEAR_REDRAW);
 }
-unsafe fn unpack(text: String, arena: *mut Arena, err: *mut Error) -> Object {
+fn unpack(text: String, arena: *mut Arena, err: &mut Error) -> Object {
+    // SAFETY: `text.data` is valid for `text.size` bytes and `arena` is null or valid.
     unsafe { crate::event::unpacker::reovim_unpack(text.data, text.size, arena, err) }
 }
-unsafe fn valid_mark(name: String, err: *mut Error) -> bool {
+fn valid_mark(name: String, err: &mut Error) -> bool {
+    // SAFETY: `name.data` is valid for `name.size` bytes per `ApiString` contract.
     unsafe {
         let reason = if name.size != 1 {
             Some(c"mark name (must be a single char)")
@@ -1606,22 +1564,22 @@ unsafe fn valid_mark(name: String, err: *mut Error) -> bool {
             None
         };
         if let Some(reason) = reason {
-            helpers::invalid(&mut *err, reason.as_ptr().cast(), name.data, 0, true);
+            helpers::invalid(err, reason.as_ptr().cast(), name.data, 0, true);
             false
         } else {
             true
         }
     }
 }
-unsafe fn del_mark(name: String, err: *mut Error) -> bool {
-    // SAFETY: Caller supplies valid `ApiString` and writable `Error` pointer.
-    unsafe { valid_mark(name, err) && helpers::mark(None, name, 0, 0, &mut *err) }
+fn del_mark(name: String, err: &mut Error) -> bool {
+    valid_mark(name, err) && helpers::mark(None, name, 0, 0, err)
 }
-unsafe fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: *mut Error) -> Array {
+fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: &mut Error) -> Array {
+    if !valid_mark(name, err) {
+        return helpers::empty_array();
+    }
+    // SAFETY: `valid_mark` confirmed `name` has length 1; mark/buffer globals are live on main thread.
     unsafe {
-        if !valid_mark(name, err) {
-            return helpers::empty_array();
-        }
         let m = value::marks::reovim_mark_get_global(false, *name.data as i32);
         let pos = (*m).mark.position;
         let mut allocated = (*m).mark.number != 0;
@@ -1656,19 +1614,20 @@ unsafe fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: *mu
         out
     }
 }
-unsafe fn paste(
+pub(crate) fn paste(
     id: u64,
     data: String,
     crlf: bool,
     phase: i64,
     arena: *mut Arena,
-    err: *mut Error,
+    err: &mut Error,
 ) -> bool {
+    if !(-1..=3).contains(&phase) {
+        invalid_integer(err, c"phase", phase);
+        return false;
+    }
+    // SAFETY: Paste stream, Lua `vim.paste` callback, and `curbuf` run on the main thread.
     unsafe {
-        if !(-1..=3).contains(&phase) {
-            invalid_integer(err, c"phase", phase);
-            return false;
-        }
         match with_paste_stream_state(|st| st.begin_phase(phase)) {
             PasteBeginAction::StartStream => {
                 let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -1703,7 +1662,7 @@ unsafe fn paste(
             arena,
             err,
         );
-        let accepted = (*err).kind == -1 && !(rv.kind == 1 && !rv.data.boolean);
+        let accepted = err.kind == -1 && !(rv.kind == 1 && !rv.data.boolean);
         let plan = with_paste_stream_state(|st| st.finish_phase(phase, accepted));
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
         let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -1725,15 +1684,15 @@ unsafe fn paste(
         plan.result
     }
 }
-unsafe fn put_text(
+fn put_text(
     lines: Array,
     type_: String,
     after: bool,
     follow: bool,
     arena: *mut Arena,
-    err: *mut Error,
+    err: &mut Error,
 ) {
-    // SAFETY: `lines.items` has `lines.size` initialized `Object`s, `arena` is caller-owned, and `err` is writable.
+    // SAFETY: `lines.items` has `lines.size` initialized `Object`s and `arena` is caller-owned.
     unsafe {
         let mut reg = YankRegister {
             lines: ptr::null_mut(),
@@ -1744,7 +1703,7 @@ unsafe fn put_text(
             additional: ptr::null_mut(),
         };
         if !register::reovim_prepare_yankreg_from_object(&mut reg, type_, lines.size) {
-            helpers::invalid(&mut *err, c"type".as_ptr().cast(), type_.data, 0, true);
+            helpers::invalid(err, c"type".as_ptr().cast(), type_.data, 0, true);
             return;
         }
         if lines.size == 0 {
@@ -1759,7 +1718,7 @@ unsafe fn put_text(
         for (dst, &o) in dst_lines.iter_mut().zip(src_lines.iter()) {
             if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
                 helpers::expected(
-                    &mut *err,
+                    err,
                     c"line".as_ptr().cast(),
                     helpers::typename(4),
                     helpers::typename(o.kind),
@@ -1784,32 +1743,15 @@ unsafe fn put_text(
         );
         reovim_base::editor_globals::add_msg_silent(-1);
         *crate::value::window::host::visual_active() = visual;
-        helpers::try_leave(&saved, &mut *err);
+        helpers::try_leave(&saved, err);
     }
 }
-export!(reovim_api_vim_list_uis,list_uis,(arena:*mut Arena)->Array);
-pub fn reovim_api_vim_select_popupmenu_item(
-    item: i64,
-    insert: bool,
-    finish: bool,
-    opts: *mut c_void,
-    err: *mut Error,
-) {
-    select_popup(item, insert, finish, opts, err);
-}
-export!(reovim_api_vim_inspect_cell,inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_vim_screenshot,screenshot,(path:String)->());
-export!(reovim_api_vim_invalidate_glyph_cache,invalidate_glyphs,()->());
-export!(reovim_api_vim_unpack,unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_vim_del_mark,del_mark,(name:String,err:*mut Error)->bool);
-export!(reovim_api_vim_get_mark,get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_vim_paste,paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool);
-export!(reovim_api_vim_put,put_text,(lines:Array,type_:String,after:bool,follow:bool,arena:*mut Arena,err:*mut Error)->());
 
-unsafe fn term_pause(_pause: bool, _data: *mut c_void) {}
-unsafe fn term_resize(_width: u16, _height: u16, _data: *mut c_void) {}
-unsafe fn term_resume(_data: *mut c_void) {}
+fn term_pause(_pause: bool, _data: *mut c_void) {}
+fn term_resize(_width: u16, _height: u16, _data: *mut c_void) {}
+fn term_resume(_data: *mut c_void) {}
 unsafe fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) {
+    // SAFETY: Caller supplies a live channel pointer `ch` and readable `bytes[..size]`.
     unsafe {
         let callback = read::<i32>(ch, channel::INTERNAL_CB);
         if callback == channel::NO_REF {
@@ -1846,6 +1788,7 @@ unsafe fn term_write(bytes: *const u8, size: usize, ch: *mut c_void) {
     }
 }
 unsafe fn term_close(ch: *mut c_void) {
+    // SAFETY: Caller supplies a live channel pointer `ch` being closed.
     unsafe {
         channel::retired::terminal_destroy(ch.byte_add(channel::TERM).cast());
         executor::reovim_lua_free_ref(read(ch, channel::INTERNAL_CB));
@@ -1896,8 +1839,8 @@ fn validate_echo_fields(
     Ok(())
 }
 
-unsafe fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: *mut Error) -> bool {
-    // SAFETY: `kind` and `opts.status.data` are null or NUL-terminated; `err` is writable.
+fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: &mut Error) -> bool {
+    // SAFETY: `kind` and `opts.status.data` are null or NUL-terminated.
     unsafe {
         let has_progress_fields = opts.status.size != 0
             || opts.title.size != 0
@@ -1917,17 +1860,15 @@ unsafe fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: *
             match err_kind {
                 EchoValidationError::ConflictWithKind(message) => validation(err, &message),
                 EchoValidationError::InvalidStatus => helpers::expected(
-                    &mut *err,
+                    err,
                     c"status".as_ptr().cast(),
                     c"success|failed|running|cancel".as_ptr().cast(),
                     opts.status.data,
                 ),
                 EchoValidationError::PercentOutOfRange => {
-                    helpers::set_out_of_range(&mut *err, c"percent")
+                    helpers::set_out_of_range(err, c"percent")
                 }
-                EchoValidationError::MissingSource => {
-                    helpers::set_required(&mut *err, c"opts.source")
-                }
+                EchoValidationError::MissingSource => helpers::set_required(err, c"opts.source"),
             }
             return false;
         }
@@ -1943,17 +1884,17 @@ unsafe fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: *
         true
     }
 }
-unsafe fn echo(chunks: Array, history: bool, opts: *const EchoOptions, err: *mut Error) -> Object {
+pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut Error) -> Object {
+    let parsed = helpers::parse_message(chunks, opts.err, err);
+    let message = crate::message::Highlighted {
+        size: parsed.size,
+        capacity: parsed.capacity,
+        items: parsed.items.cast(),
+    };
+    let mut id = integer(-1);
+    // SAFETY: Message printing, verbose/truncate globals, and hl_msg_free run on the main thread.
     unsafe {
-        let opts = &*opts;
-        let parsed = helpers::parse_message(chunks, opts.err, &mut *err);
-        let message = crate::message::Highlighted {
-            size: parsed.size,
-            capacity: parsed.capacity,
-            items: parsed.items.cast(),
-        };
-        let mut id = integer(-1);
-        if (*err).kind != -1 {
+        if err.kind != -1 {
             crate::message::reovim_hl_msg_free(message);
             return id;
         }
@@ -2024,17 +1965,17 @@ unsafe fn echo(chunks: Array, history: bool, opts: *const EchoOptions, err: *mut
         id
     }
 }
-export!(reovim_api_vim_term_read_pause,term_pause,(pause:bool,data:*mut c_void)->());
-export!(reovim_api_vim_term_resize,term_resize,(width:u16,height:u16,data:*mut c_void)->());
-export!(reovim_api_vim_term_resume,term_resume,(data:*mut c_void)->());
-export!(reovim_api_vim_term_write,term_write,(bytes:*const u8,size:usize,data:*mut c_void)->());
-export!(reovim_api_vim_term_close,term_close,(data:*mut c_void)->());
-export!(reovim_api_vim_echo,echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object);
 
-unsafe fn redraw_status(win: *mut c_void, opts: *mut RedrawOptions, flush: *mut bool) {
+fn redraw_status(
+    wref: reovim_state::typed_refs::WindowRef,
+    opts: &RedrawOptions,
+    flush: &mut bool,
+) {
+    let win = wref.as_ptr();
+    // SAFETY: `wref` is a live `win_T` on the main thread.
     unsafe {
-        if (*opts).statuscolumn
-            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+        if opts.statuscolumn
+            && *wref
                 .read(reovim_state::typed_refs::win::STATUSCOLUMN)
                 .cast_const()
                 != 0
@@ -2049,24 +1990,20 @@ unsafe fn redraw_status(win: *mut c_void, opts: *mut RedrawOptions, flush: *mut 
             .cast::<crate::grid::controller::View>();
         let row = (*view).row;
         crate::grid::controller::abi::reovim_grid_win_grid_alloc(win);
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::LINES_VALID)
-            == 0
-            || (*view).row != row
-        {
+        if wref.read(reovim_state::typed_refs::win::LINES_VALID) == 0 || (*view).row != row {
             *flush = true;
         }
-        if (*opts).statusline || (*opts).winbar {
+        if opts.statusline || opts.winbar {
             if *flush {
                 win.byte_add(crate::value::window::WIN_REDR_STATUS)
                     .cast::<bool>()
                     .write(true);
             } else {
                 hlcore::namespace::win_check_ns_hl(win);
-                if (*opts).winbar {
+                if opts.winbar {
                     crate::statusline::reovim_win_redr_winbar(win);
                 }
-                if (*opts).statusline {
+                if opts.statusline {
                     crate::statusline::reovim_win_redr_status(win);
                 }
                 hlcore::namespace::win_check_ns_hl(ptr::null_mut());
@@ -2084,15 +2021,16 @@ fn clamp_redraw_range(begin_raw: i64, end_raw: i64, line_count: i32) -> (i32, i3
     (begin, end)
 }
 
-unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
+fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
+    // SAFETY: Screen/window/buffer redraw globals run on the main thread.
     unsafe {
         let s = &*vim_hf::screen();
-        let present = (*opts).present;
+        let present = opts.present;
         let mut win = ptr::null_mut();
         let mut buf = ptr::null_mut();
         if present & vim_hf::redraw_bits()[0] != 0 {
-            win = helpers::reovim_api_find_window_by_handle((*opts).win, err);
-            if (*err).kind != -1 {
+            win = helpers::reovim_api_find_window_by_handle(opts.win, err);
+            if err.kind != -1 {
                 return;
             }
         }
@@ -2101,8 +2039,8 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
                 validation(err, b"cannot use both 'buf' and 'win'");
                 return;
             }
-            buf = helpers::reovim_api_find_buffer_by_handle((*opts).buf, err);
-            if (*err).kind != -1 {
+            buf = helpers::reovim_api_find_buffer_by_handle(opts.buf, err);
+            if err.kind != -1 {
                 return;
             }
         }
@@ -2113,11 +2051,7 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         let has_valid = present & vim_hf::redraw_bits()[2] != 0;
         let has_range = present & vim_hf::redraw_bits()[3] != 0;
         if has_valid {
-            let kind = if (*opts).valid {
-                UPD_VALID
-            } else {
-                UPD_NOT_VALID
-            };
+            let kind = if opts.valid { UPD_VALID } else { UPD_NOT_VALID };
             if !win.is_null() {
                 screen::reovim_redraw_later(win, kind);
             } else if !buf.is_null() {
@@ -2127,7 +2061,7 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
             }
         }
         if has_range {
-            let range = (*opts).range;
+            let range = opts.range;
             let range_items = if range.size == 0 {
                 &[]
             } else {
@@ -2163,14 +2097,14 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
             }
         }
         if has_valid || has_range {
-            (*opts).flush = if present & vim_hf::redraw_bits()[4] != 0 {
-                (*opts).flush
+            opts.flush = if present & vim_hf::redraw_bits()[4] != 0 {
+                opts.flush
             } else {
                 true
             };
         }
-        let mut flush_ui = (*opts).flush;
-        if (*opts).tabline {
+        let mut flush_ui = opts.flush;
+        if opts.tabline {
             if reovim_base::editor_globals::redraw_tabline()
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::first_win(),
@@ -2178,7 +2112,7 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
                 .read(reovim_state::typed_refs::win::LINES_VALID)
                     == 0
             {
-                (*opts).flush = true;
+                opts.flush = true;
             } else {
                 crate::statusline::reovim_draw_tabline();
             }
@@ -2188,24 +2122,28 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         let saved_disabled = *s.redrawing_disabled();
         *s.redrawing_disabled() = 0;
         *s.lazyredraw().cast_mut() = 0;
-        if (*opts).statuscolumn || (*opts).statusline || (*opts).winbar {
+        if opts.statuscolumn || opts.statusline || opts.winbar {
+            let mut flush_flag = opts.flush;
             if win.is_null() {
-                let mut wp = first_window(*crate::value::window::host::current_tab());
+                let mut wp =
+                    first_window(reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
+                        *crate::value::window::host::current_tab(),
+                    ));
                 while !wp.is_null() {
-                    if buf.is_null()
-                        || reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
-                            .read(reovim_state::typed_refs::win::BUFFER)
-                            == buf
-                    {
-                        redraw_status(wp, opts, ptr::addr_of_mut!((*opts).flush));
+                    let wref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp);
+                    if buf.is_null() || wref.read(reovim_state::typed_refs::win::BUFFER) == buf {
+                        redraw_status(wref, opts, &mut flush_flag);
                     }
-                    wp = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
-                        .read(reovim_state::typed_refs::win::NEXT)
-                        .cast();
+                    wp = wref.read(reovim_state::typed_refs::win::NEXT).cast();
                 }
             } else {
-                redraw_status(win, opts, ptr::addr_of_mut!((*opts).flush));
+                redraw_status(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
+                    opts,
+                    &mut flush_flag,
+                );
             }
+            opts.flush = flush_flag;
             flush_ui = true;
         }
         let cwin = if win.is_null() {
@@ -2216,17 +2154,17 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         let view = &*cwin
             .byte_add(crate::value::window::WIN_GRIDVIEW)
             .cast::<crate::grid::controller::View>();
-        if (*opts).cursor && (view.target.is_null() || !(*view.target).valid) {
-            (*opts).flush = true;
+        if opts.cursor && (view.target.is_null() || !(*view.target).valid) {
+            opts.flush = true;
         }
-        if (*opts).flush && !*vim_hf::command_preview() {
+        if opts.flush && !*vim_hf::command_preview() {
             crate::cursor::viewport::reovim_validate_cursor(
                 *crate::value::window::host::current_win(),
             );
             s.update_topline(*crate::value::window::host::current_win());
             screen::reovim_update_screen();
         }
-        if (*opts).cursor {
+        if opts.cursor {
             screen::reovim_setcursor_mayforce(cwin, true);
             flush_ui = true;
         }
@@ -2237,21 +2175,16 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         *s.lazyredraw().cast_mut() = i32::from(saved_lazy);
     }
 }
-unsafe fn complete_set(
-    index: i64,
-    opts: *const CompleteOptions,
-    arena: *mut Arena,
-    err: *mut Error,
-    _scratch: *mut c_void,
-) -> Dict {
+fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut Error) -> Dict {
+    // SAFETY: Popupmenu info and arena dict allocation run on the main thread.
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 2);
         if crate::input::complete::tail::reovim_get_cot_flags() & COMPLETE_POPUP_FLAG == 0 {
-            helpers::set_error(&mut *err, 0, b"completeopt option does not include popup");
+            helpers::set_error(err, 0, b"completeopt option does not include popup");
             return out;
         }
-        if (*opts).present & vim_hf::complete_info_bit() != 0 {
-            let win = crate::popupmenu::reovim_pum_set_info(index as i32, (*opts).info.data);
+        if opts.present & vim_hf::complete_info_bit() != 0 {
+            let win = crate::popupmenu::reovim_pum_set_info(index as i32, opts.info.data);
             if !win.is_null() {
                 put(
                     &mut out,
@@ -2284,11 +2217,9 @@ unsafe fn complete_set(
         out
     }
 }
-export!(reovim_api_vim_redraw_status,redraw_status,(win:*mut c_void,opts:*mut RedrawOptions,flush:*mut bool)->());
-export!(reovim_api_vim_redraw,redraw,(opts:*mut RedrawOptions,err:*mut Error)->());
-export!(reovim_api_vim_complete_set,complete_set,(index:i64,opts:*const CompleteOptions,arena:*mut Arena,err:*mut Error,scratch:*mut c_void)->Dict);
 
-unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
+pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32 {
+    // SAFETY: Buffer allocation, memline open, option setup, and autocmds run on the main thread.
     unsafe {
         let mut result = 0;
         let mut saved = helpers::TryState::default();
@@ -2391,35 +2322,34 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
             result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
                 .read(reovim_state::typed_refs::buf::NUMBER);
         }
-        helpers::try_leave(&saved, &mut *err);
-        if result == 0 && (*err).kind == -1 {
-            helpers::set_error(&mut *err, 0, b"Failed to create buffer");
+        helpers::try_leave(&saved, err);
+        if result == 0 && err.kind == -1 {
+            helpers::set_error(err, 0, b"Failed to create buffer");
         }
         result
     }
 }
-unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) -> i64 {
+fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
+    let Some(bref) = super::buffer::ensure_loaded(id, err) else {
+        return 0;
+    };
+    let b = bref.as_ptr();
+    // SAFETY: `bref` is a live loaded buffer on the main thread; terminal/channel setup runs on main thread.
     unsafe {
-        let Some(bref) = super::buffer::ensure_loaded(id, &mut *err) else {
-            return 0;
-        };
-        let b = bref.as_ptr();
         if b == *vim_hf::command_buffer() {
-            helpers::set_error(&mut *err, 0, helpers::bytes(vim_hf::command_window_error()));
+            helpers::set_error(err, 0, helpers::bytes(vim_hf::command_window_error()));
             return 0;
         }
         let mut may_read = true;
-        let terminal = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .read(reovim_state::typed_refs::buf::TERMINAL);
+        let terminal = bref.read(reovim_state::typed_refs::buf::TERMINAL);
         if !terminal.is_null() {
             if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 helpers::set_error(
-                    &mut *err,
+                    err,
                     0,
                     format!(
                         "Terminal already connected to buffer {}",
-                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                            .read(reovim_state::typed_refs::buf::NUMBER)
+                        bref.read(reovim_state::typed_refs::buf::NUMBER)
                     )
                     .as_bytes(),
                 );
@@ -2428,9 +2358,9 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
             window::reovim_buf_close_terminal(b);
             may_read = false;
         }
-        let callback = if (*opts).present & vim_hf::terminal_bits()[0] != 0 {
-            let cb = (*opts).on_input;
-            (*opts).on_input = channel::NO_REF;
+        let callback = if opts.present & vim_hf::terminal_bits()[0] != 0 {
+            let cb = opts.on_input;
+            opts.on_input = channel::NO_REF;
             cb
         } else {
             channel::NO_REF
@@ -2451,8 +2381,7 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
         .max(0) as u16;
         options.height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::VIEW_HEIGHT) as u16;
-        options.force_crlf =
-            (*opts).present & vim_hf::terminal_bits()[1] == 0 || (*opts).force_crlf;
+        options.force_crlf = opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf;
         let mut contents = crate::decoration::NativeVec::<u8> {
             size: 0,
             capacity: 0,
@@ -2462,8 +2391,7 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
             window::reovim_read_buffer_into(
                 b,
                 1,
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                    .read(reovim_state::typed_refs::buf::LINES),
+                bref.read(reovim_state::typed_refs::buf::LINES),
                 ptr::addr_of_mut!(contents).cast(),
             );
         }
@@ -2491,8 +2419,6 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
         read::<u64>(ch, channel::ID) as i64
     }
 }
-export!(reovim_api_vim_create_buf,create_buffer,(listed:bool,scratch:bool,err:*mut Error)->i32);
-export!(reovim_api_vim_open_term,open_terminal,(id:i32,opts:*mut TerminalOptions,err:*mut Error)->i64);
 
 unsafe fn statusline_highlight(
     arena: *mut Arena,
@@ -2501,6 +2427,7 @@ unsafe fn statusline_highlight(
     combine: *const u8,
     include_combine: bool,
 ) -> Object {
+    // SAFETY: `arena` is null or valid writable; `group` and `combine` are NUL-terminated.
     unsafe {
         let mut info = helpers::reovim_api_arena_dict(arena, 3);
         put(&mut info, c"start", integer(start));
@@ -2521,14 +2448,14 @@ unsafe fn statusline_highlight(
         dictionary(info)
     }
 }
-unsafe fn eval_statusline(
+fn eval_statusline(
     text: String,
-    opts: *const StatuslineOptions,
+    opts: &StatuslineOptions,
     arena: *mut Arena,
-    err: *mut Error,
+    err: &mut Error,
 ) -> Dict {
+    // SAFETY: Statusline evaluation, window/buffer lookup, and arena allocation run on main thread.
     unsafe {
-        let opts = &*opts;
         if text.size < 2 || *text.data != b'%' || *text.data.add(1) != b'!' {
             let error = crate::options::reovim_check_stl_option(text.data);
             if !error.is_null() {
@@ -2546,7 +2473,7 @@ unsafe fn eval_statusline(
                     != opts.fillchar.size
             {
                 helpers::expected(
-                    &mut *err,
+                    err,
                     c"fillchar".as_ptr().cast(),
                     c"single character".as_ptr().cast(),
                     ptr::null(),
@@ -2563,11 +2490,7 @@ unsafe fn eval_statusline(
             helpers::reovim_api_find_window_by_handle(opts.win, err)
         };
         if win.is_null() {
-            helpers::set_error(
-                &mut *err,
-                0,
-                format!("unknown winid {}", opts.win).as_bytes(),
-            );
+            helpers::set_error(err, 0, format!("unknown winid {}", opts.win).as_bytes());
             return helpers::empty_dict();
         }
         let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -2580,7 +2503,7 @@ unsafe fn eval_statusline(
                     > reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
                         .read(reovim_state::typed_refs::buf::LINES)
             {
-                helpers::set_out_of_range(&mut *err, c"use_statuscol_lnum");
+                helpers::set_out_of_range(err, c"use_statuscol_lnum");
                 return helpers::empty_dict();
             }
             bools += 1;
@@ -2793,7 +2716,6 @@ unsafe fn eval_statusline(
         out
     }
 }
-export!(reovim_api_vim_eval_statusline,eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict);
 
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
@@ -2915,96 +2837,127 @@ static TERMINAL_CALLBACKS: SyncTerminalOptions = SyncTerminalOptions(channel::Te
 /// C `MAXPATHL` stack scratch for `nvim_set_current_dir` (asserted by the retirement test).
 const MAX_PATH_SCRATCH: usize = 4096;
 
-macro_rules! api_entry {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-    /// # Safety
-    /// Retains the Neovim API entry point contract of the retired api/vim.c.
-    #[allow(non_snake_case, unused_unsafe)]
-    pub unsafe fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
-}}
-macro_rules! api_entry_export {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-    /// # Safety
-    /// Retains the Neovim API entry point contract of the retired api/vim.c.
-    #[allow(non_snake_case)]
-    #[unsafe(export_name = $name)]
-    pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
-}}
-api_entry!("nvim_get_hl_id_by_name",nvim_get_hl_id_by_name,get_highlight_id,(name:String)->i64);
-api_entry!("nvim_get_hl",nvim_get_hl,get_highlight,(ns:i64,opts:*const u8,arena:*mut Arena,err:*mut Error)->Dict);
-api_entry_export!("nvim_set_hl",nvim_set_hl,set_highlight,(id:u64,ns:i64,name:String,opts:*mut hlcore::dictionary::KeyHighlight,err:*mut Error)->());
-api_entry!("nvim_get_hl_ns",nvim_get_hl_ns,get_highlight_ns,(opts:*const NamespaceOptions,err:*mut Error)->i64);
-api_entry!("nvim_set_hl_ns",nvim_set_hl_ns,set_highlight_ns,(ns:i64,err:*mut Error)->());
-api_entry!("nvim_set_hl_ns_fast",nvim_set_hl_ns_fast,set_highlight_ns_fast,(ns:i64,err:*mut Error)->());
-api_entry!("nvim_feedkeys",nvim_feedkeys,feedkeys,(keys:String,mode:String,escape:bool)->());
-api_entry_export!("nvim_input",nvim_input,input,(id:u64,keys:String)->i64);
-api_entry!("nvim_input_mouse",nvim_input_mouse,input_mouse,(button:String,action:String,modifier:String,grid:i64,row:i64,col:i64,err:*mut Error)->());
-api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,replace_termcodes,(text:String,from_part:bool,do_lt:bool,special:bool)->String);
-api_entry_export!("nvim_exec_lua",nvim_exec_lua,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim__exec_lua_fast",nvim__exec_lua_fast,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim_strwidth",nvim_strwidth,strwidth,(text:String,err:*mut Error)->i64);
-api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,runtime_paths,(arena:*mut Arena,err:*mut Error)->Array);
-api_entry!("nvim__runtime_inspect",nvim__runtime_inspect,runtime_inspect,(arena:*mut Arena)->Array);
-api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array);
-api_entry!("nvim__get_lib_dir",nvim__get_lib_dir,lib_dir,()->String);
-api_entry!("nvim__get_runtime",nvim__get_runtime,runtime_named,(patterns:Array,all:bool,opts:*const RuntimeOptions,arena:*mut Arena,err:*mut Error)->Array);
-api_entry!("nvim_get_current_line",nvim_get_current_line,get_current_line,(arena:*mut Arena,err:*mut Error)->String);
-api_entry!("nvim_set_current_line",nvim_set_current_line,set_current_line,(line:String,arena:*mut Arena,err:*mut Error)->());
-api_entry!("nvim_del_current_line",nvim_del_current_line,del_current_line,(arena:*mut Arena,err:*mut Error)->());
-api_entry!("nvim_get_var",nvim_get_var,get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim_set_var",nvim_set_var,set_var,(name:String,o:Object,err:*mut Error)->());
-api_entry!("nvim_del_var",nvim_del_var,del_var,(name:String,err:*mut Error)->());
-api_entry_export!("nvim_get_vvar",nvim_get_vvar,get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim_set_vvar",nvim_set_vvar,set_vvar,(name:String,o:Object,err:*mut Error)->());
-api_entry!("nvim_echo",nvim_echo,echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object);
-api_entry!("nvim_list_bufs",nvim_list_bufs,list_buffers,(arena:*mut Arena)->Array);
-api_entry!("nvim_get_current_buf",nvim_get_current_buf,get_current_buffer,()->i32);
-api_entry!("nvim_set_current_buf",nvim_set_current_buf,set_current_buffer,(id:i32,err:*mut Error)->());
-api_entry!("nvim_list_wins",nvim_list_wins,list_windows,(arena:*mut Arena)->Array);
-api_entry!("nvim_get_current_win",nvim_get_current_win,get_current_window,()->i32);
-api_entry!("nvim_set_current_win",nvim_set_current_win,set_current_window,(id:i32,err:*mut Error)->());
-api_entry!("nvim_create_buf",nvim_create_buf,create_buffer,(listed:bool,scratch:bool,err:*mut Error)->i32);
-api_entry!("nvim_open_term",nvim_open_term,open_terminal,(id:i32,opts:*mut TerminalOptions,err:*mut Error)->i64);
-api_entry!("nvim_chan_send",nvim_chan_send,channel_send,(chan:i64,data:String,err:*mut Error)->());
-api_entry_export!("nvim_list_tabpages",nvim_list_tabpages,list_tabs,(arena:*mut Arena)->Array);
-api_entry!("nvim_get_current_tabpage",nvim_get_current_tabpage,get_current_tab,()->i32);
-api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,set_current_tab,(id:i32,err:*mut Error)->());
-api_entry!("nvim_paste",nvim_paste,paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool);
-api_entry!("nvim_put",nvim_put,put_text,(lines:Array,type_:String,after:bool,follow:bool,arena:*mut Arena,err:*mut Error)->());
-api_entry!("nvim_get_color_by_name",nvim_get_color_by_name,color,(name:String)->i64);
-api_entry!("nvim_get_color_map",nvim_get_color_map,color_map,(arena:*mut Arena)->Dict);
-api_entry!("nvim_get_context",nvim_get_context,get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict);
-api_entry!("nvim_load_context",nvim_load_context,load_context,(d:Dict,err:*mut Error)->Object);
-api_entry_export!("nvim_get_mode",nvim_get_mode,get_mode,(arena:*mut Arena)->Dict);
-api_entry!("nvim_get_keymap",nvim_get_keymap,get_keymap,(mode:String,arena:*mut Arena)->Array);
-api_entry!("nvim_set_keymap",nvim_set_keymap,set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->());
-api_entry!("nvim_del_keymap",nvim_del_keymap,del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->());
-api_entry_export!("nvim_get_api_info",nvim_get_api_info,api_info,(id:u64,arena:*mut Arena)->Array);
-api_entry_export!("nvim_set_client_info",nvim_set_client_info,client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->());
-api_entry_export!("nvim__chan_set_detach",nvim__chan_set_detach,channel_detach,(id:u64,detach:bool,err:*mut Error)->());
-api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,channel_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict);
-api_entry!("nvim_list_chans",nvim_list_chans,list_channels,(arena:*mut Arena)->Array);
-api_entry!("nvim__id",nvim__id,identity,(o:Object,arena:*mut Arena)->Object);
-api_entry!("nvim__id_array",nvim__id_array,identity_array,(a:Array,arena:*mut Arena)->Array);
-api_entry!("nvim__id_dict",nvim__id_dict,identity_dict,(d:Dict,arena:*mut Arena)->Dict);
-api_entry!("nvim__id_float",nvim__id_float,identity_float,(f:f64)->f64);
-api_entry!("nvim__stats",nvim__stats,stats,(arena:*mut Arena)->Dict);
-api_entry_export!("nvim_list_uis",nvim_list_uis,list_uis,(arena:*mut Arena)->Array);
-api_entry!("nvim_get_proc_children",nvim_get_proc_children,proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array);
-api_entry!("nvim_get_proc",nvim_get_proc,proc_info,(pid:i64,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,select_popup,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->());
-api_entry!("nvim__inspect_cell",nvim__inspect_cell,inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array);
-api_entry!("nvim__screenshot",nvim__screenshot,screenshot,(path:String)->());
-api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,invalidate_glyphs,()->());
-api_entry!("nvim__unpack",nvim__unpack,unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim_del_mark",nvim_del_mark,del_mark,(name:String,err:*mut Error)->bool);
-api_entry!("nvim_get_mark",nvim_get_mark,get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array);
-api_entry!("nvim_eval_statusline",nvim_eval_statusline,eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict);
-api_entry!("nvim__redraw",nvim__redraw,redraw,(opts:*mut RedrawOptions,err:*mut Error)->());
+macro_rules! api_entry {
+    ($name:literal,$fn:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the Neovim API entry point contract of the retired api/vim.c.
+        #[allow(non_snake_case)]
+        pub unsafe fn $fn($($arg:$ty),*)->$ret { $body }
+    };
+    ($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the Neovim API entry point contract of the retired api/vim.c.
+        #[allow(non_snake_case)]
+        pub unsafe fn $fn($($arg:$ty),*)->$ret {
+            // SAFETY: Neovim API caller satisfies the retired `api/vim.c` entry-point contract.
+            unsafe { $body }
+        }
+    };
+}
+macro_rules! api_entry_export {
+    ($name:literal,$fn:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the Neovim API entry point contract of the retired api/vim.c.
+        #[allow(non_snake_case)]
+        #[unsafe(export_name = $name)]
+        pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret { $body }
+    };
+    ($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the Neovim API entry point contract of the retired api/vim.c.
+        #[allow(non_snake_case)]
+        #[unsafe(export_name = $name)]
+        pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret {
+            // SAFETY: Neovim API caller satisfies the retired `api/vim.c` entry-point contract.
+            unsafe { $body }
+        }
+    };
+}
+api_entry!("nvim_get_hl_id_by_name",nvim_get_hl_id_by_name,safe,(name:String)->i64,get_highlight_id(name));
+api_entry!("nvim_get_hl",nvim_get_hl,(ns:i64,opts:*const u8,arena:*mut Arena,err:*mut Error)->Dict,get_highlight(ns,opts,arena,&mut *err));
+api_entry_export!("nvim_set_hl",nvim_set_hl,(id:u64,ns:i64,name:String,opts:*mut hlcore::dictionary::KeyHighlight,err:*mut Error)->(),set_highlight(id,ns,name,&mut *opts,&mut *err));
+api_entry!("nvim_get_hl_ns",nvim_get_hl_ns,(opts:*const NamespaceOptions,err:*mut Error)->i64,get_highlight_ns(&*opts,&mut *err));
+api_entry!("nvim_set_hl_ns",nvim_set_hl_ns,(ns:i64,err:*mut Error)->(),set_highlight_ns(ns,&mut *err));
+api_entry!("nvim_set_hl_ns_fast",nvim_set_hl_ns_fast,(ns:i64,err:*mut Error)->(),set_highlight_ns_fast(ns,&mut *err));
+api_entry!("nvim_feedkeys",nvim_feedkeys,safe,(keys:String,mode:String,escape:bool)->(),feedkeys(keys,mode,escape));
+api_entry_export!("nvim_input",nvim_input,safe,(id:u64,keys:String)->i64,input(id,keys));
+api_entry!("nvim_input_mouse",nvim_input_mouse,(button:String,action:String,modifier:String,grid:i64,row:i64,col:i64,err:*mut Error)->(),input_mouse(button,action,modifier,grid,row,col,&mut *err));
+api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,safe,(text:String,from_part:bool,do_lt:bool,special:bool)->String,replace_termcodes(text,from_part,do_lt,special));
+api_entry_export!("nvim_exec_lua",nvim_exec_lua,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object,lua_exec(code,args,arena,&mut *err));
+api_entry!("nvim__exec_lua_fast",nvim__exec_lua_fast,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object,lua_exec(code,args,arena,&mut *err));
+api_entry!("nvim_strwidth",nvim_strwidth,(text:String,err:*mut Error)->i64,strwidth(text,&mut *err));
+api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,(arena:*mut Arena,err:*mut Error)->Array,runtime_paths(arena,&mut *err));
+api_entry!("nvim__runtime_inspect",nvim__runtime_inspect,(arena:*mut Arena)->Array,runtime_inspect(arena));
+api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array,runtime_file(name,all,arena,&mut *err));
+api_entry!("nvim__get_lib_dir",nvim__get_lib_dir,safe,()->String,lib_dir());
+api_entry!("nvim__get_runtime",nvim__get_runtime,(patterns:Array,all:bool,opts:*const RuntimeOptions,arena:*mut Arena,err:*mut Error)->Array,runtime_named(patterns,all,&*opts,arena,&mut *err));
+api_entry!("nvim_get_current_line",nvim_get_current_line,(arena:*mut Arena,err:*mut Error)->String,get_current_line(arena,&mut *err));
+api_entry!("nvim_set_current_line",nvim_set_current_line,(line:String,arena:*mut Arena,err:*mut Error)->(),set_current_line(line,arena,&mut *err));
+api_entry!("nvim_del_current_line",nvim_del_current_line,(arena:*mut Arena,err:*mut Error)->(),del_current_line(arena,&mut *err));
+api_entry!("nvim_get_var",nvim_get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_var(name,arena,&mut *err));
+api_entry!("nvim_set_var",nvim_set_var,(name:String,o:Object,err:*mut Error)->(),set_var(name,o,&mut *err));
+api_entry!("nvim_del_var",nvim_del_var,(name:String,err:*mut Error)->(),del_var(name,&mut *err));
+api_entry_export!("nvim_get_vvar",nvim_get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_vvar(name,arena,&mut *err));
+api_entry!("nvim_set_vvar",nvim_set_vvar,(name:String,o:Object,err:*mut Error)->(),set_vvar(name,o,&mut *err));
+api_entry!("nvim_echo",nvim_echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object,echo(chunks,history,&*opts,&mut *err));
+api_entry!("nvim_list_bufs",nvim_list_bufs,safe,(arena:*mut Arena)->Array,list_buffers(arena));
+api_entry!("nvim_get_current_buf",nvim_get_current_buf,safe,()->i32,get_current_buffer());
+api_entry!("nvim_set_current_buf",nvim_set_current_buf,(id:i32,err:*mut Error)->(),set_current_buffer(id,&mut *err));
+api_entry!("nvim_list_wins",nvim_list_wins,safe,(arena:*mut Arena)->Array,list_windows(arena));
+api_entry!("nvim_get_current_win",nvim_get_current_win,safe,()->i32,get_current_window());
+api_entry!("nvim_set_current_win",nvim_set_current_win,(id:i32,err:*mut Error)->(),set_current_window(id,&mut *err));
+api_entry!("nvim_create_buf",nvim_create_buf,(listed:bool,scratch:bool,err:*mut Error)->i32,create_buffer(listed,scratch,&mut *err));
+api_entry!("nvim_open_term",nvim_open_term,(id:i32,opts:*mut TerminalOptions,err:*mut Error)->i64,open_terminal(id,&mut *opts,&mut *err));
+api_entry!("nvim_chan_send",nvim_chan_send,(chan:i64,data:String,err:*mut Error)->(),channel_send(chan,data,&mut *err));
+api_entry_export!("nvim_list_tabpages",nvim_list_tabpages,safe,(arena:*mut Arena)->Array,list_tabs(arena));
+api_entry!("nvim_get_current_tabpage",nvim_get_current_tabpage,safe,()->i32,get_current_tab());
+api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,(id:i32,err:*mut Error)->(),set_current_tab(id,&mut *err));
+api_entry!("nvim_paste",nvim_paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool,paste(id,data,crlf,phase,arena,&mut *err));
+api_entry!("nvim_put",nvim_put,(lines:Array,type_:String,after:bool,follow:bool,arena:*mut Arena,err:*mut Error)->(),put_text(lines,type_,after,follow,arena,&mut *err));
+api_entry!("nvim_get_color_by_name",nvim_get_color_by_name,safe,(name:String)->i64,color(name));
+api_entry!("nvim_get_color_map",nvim_get_color_map,safe,(arena:*mut Arena)->Dict,color_map(arena));
+api_entry!("nvim_get_context",nvim_get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict,get_context(&*opts,arena,&mut *err));
+api_entry!("nvim_load_context",nvim_load_context,(d:Dict,err:*mut Error)->Object,load_context(d,&mut *err));
+api_entry_export!("nvim_get_mode",nvim_get_mode,safe,(arena:*mut Arena)->Dict,get_mode(arena));
+api_entry!("nvim_get_keymap",nvim_get_keymap,safe,(mode:String,arena:*mut Arena)->Array,get_keymap(mode,arena));
+api_entry!("nvim_set_keymap",nvim_set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->(),set_keymap(id,mode,lhs,rhs,&mut *opts,&mut *err));
+api_entry!("nvim_del_keymap",nvim_del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->(),del_keymap(id,mode,lhs,&mut *err));
+api_entry_export!("nvim_get_api_info",nvim_get_api_info,safe,(id:u64,arena:*mut Arena)->Array,api_info(id,arena));
+api_entry_export!("nvim_set_client_info",nvim_set_client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->(),client_info(id,name,version,type_,methods,attributes,arena,&mut *err));
+api_entry_export!("nvim__chan_set_detach",nvim__chan_set_detach,(id:u64,detach:bool,err:*mut Error)->(),channel_detach(id,detach,&mut *err));
+api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict,channel_info(id,chan,arena,&mut *err));
+api_entry!("nvim_list_chans",nvim_list_chans,(arena:*mut Arena)->Array,list_channels(arena));
+api_entry!("nvim__id",nvim__id,(o:Object,arena:*mut Arena)->Object,identity(o,arena));
+api_entry!("nvim__id_array",nvim__id_array,(a:Array,arena:*mut Arena)->Array,identity_array(a,arena));
+api_entry!("nvim__id_dict",nvim__id_dict,(d:Dict,arena:*mut Arena)->Dict,identity_dict(d,arena));
+api_entry!("nvim__id_float",nvim__id_float,safe,(f:f64)->f64,identity_float(f));
+api_entry!("nvim__stats",nvim__stats,safe,(arena:*mut Arena)->Dict,stats(arena));
+api_entry_export!("nvim_list_uis",nvim_list_uis,safe,(arena:*mut Arena)->Array,list_uis(arena));
+api_entry!("nvim_get_proc_children",nvim_get_proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array,proc_children(pid,arena,&mut *err));
+api_entry!("nvim_get_proc",nvim_get_proc,(pid:i64,arena:*mut Arena,err:*mut Error)->Object,proc_info(pid,arena,&mut *err));
+pub fn nvim_select_popupmenu_item(
+    item: i64,
+    insert: bool,
+    finish: bool,
+    opts: *mut c_void,
+    err: *mut Error,
+) {
+    select_popup(item, insert, finish, opts, err);
+}
+api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array,inspect_cell(grid,row,col,arena,&mut *err));
+api_entry!("nvim__screenshot",nvim__screenshot,(path:String)->(),screenshot(path));
+api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,safe,()->(),invalidate_glyphs());
+api_entry!("nvim__unpack",nvim__unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object,unpack(text,arena,&mut *err));
+api_entry!("nvim_del_mark",nvim_del_mark,(name:String,err:*mut Error)->bool,del_mark(name,&mut *err));
+api_entry!("nvim_get_mark",nvim_get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array,get_mark(name,opts,arena,&mut *err));
+api_entry!("nvim_eval_statusline",nvim_eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict,eval_statusline(text,&*opts,arena,&mut *err));
+api_entry!("nvim__redraw",nvim__redraw,(opts:*mut RedrawOptions,err:*mut Error)->(),redraw(&mut *opts,&mut *err));
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
 pub unsafe extern "C" fn nvim_set_current_dir(dir: String, err: *mut Error) {
     let mut scratch = [0u8; MAX_PATH_SCRATCH];
-    // SAFETY: Caller upholds the Neovim API contract; `scratch` is a valid `MAX_PATH_SCRATCH` buffer.
-    unsafe { current_dir(dir, scratch.as_mut_ptr(), err) }
+    // SAFETY: Caller supplies a valid writable `Error` pointer.
+    current_dir(dir, &mut scratch, unsafe { &mut *err });
 }
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
@@ -3015,27 +2968,38 @@ pub unsafe extern "C" fn nvim__complete_set(
     arena: *mut Arena,
     err: *mut Error,
 ) -> Dict {
-    // Native WinConfig scratch (the C wrapper's stack `WinConfig`); the
-    // retirement test asserts sizeof/alignof(WinConfig) fit this storage.
-    let mut scratch = [0usize; 128];
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { complete_set(index, opts, arena, err, scratch.as_mut_ptr().cast()) }
+    // SAFETY: Caller supplies valid `CompleteOptions` and writable `Error` pointers.
+    let (opts_ref, err_ref) = unsafe { (&*opts, &mut *err) };
+    complete_set(index, opts_ref, arena, err_ref)
 }
 
-macro_rules! native_callback {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
-    /// # Safety
-    /// Terminal retains the canonical registered API host and channel lifetime.
-    pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel($($arg),*)} }
-}}
+macro_rules! native_callback {
+    (safe $name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
+        /// # Safety
+        /// Terminal retains the canonical registered API host and channel lifetime.
+        pub unsafe extern "C" fn $name($($arg:$ty),*) { $kernel($($arg),*) }
+    };
+    ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
+        /// # Safety
+        /// Terminal retains the canonical registered API host and channel lifetime.
+        pub unsafe extern "C" fn $name($($arg:$ty),*) {
+            // SAFETY: Terminal callback caller satisfies channel lifetime invariants.
+            unsafe { $kernel($($arg),*) }
+        }
+    };
+}
 macro_rules! native_callback_export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
     /// # Safety
     /// Terminal retains the canonical registered API host and channel lifetime.
-pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel($($arg),*)} }
+    pub unsafe extern "C" fn $name($($arg:$ty),*) {
+        // SAFETY: Terminal callback caller satisfies channel lifetime invariants.
+        unsafe { $kernel($($arg),*) }
+    }
 }}
-native_callback!(reovim_api_vim_term_pause_native,term_pause,(pause:bool,ch:*mut c_void));
+native_callback!(safe reovim_api_vim_term_pause_native,term_pause,(pause:bool,ch:*mut c_void));
 native_callback_export!(reovim_api_vim_term_write_native,term_write,(bytes:*const u8,size:usize,ch:*mut c_void));
-native_callback!(reovim_api_vim_term_resize_native,term_resize,(width:u16,height:u16,ch:*mut c_void));
-native_callback!(reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
+native_callback!(safe reovim_api_vim_term_resize_native,term_resize,(width:u16,height:u16,ch:*mut c_void));
+native_callback!(safe reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
 native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
 
 #[cfg(test)]
