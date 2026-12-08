@@ -8,10 +8,8 @@ use super::{
     },
 };
 use crate::{
-    allocation::{xfree, xstrdup},
-    options::reovim_copy_option_part,
-    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
-    value::abi_types::Exarg,
+    allocation::xfree, options::reovim_copy_option_part,
+    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd, value::abi_types::Exarg,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -231,24 +229,25 @@ pub(crate) unsafe fn reovim_load_plugins() {
         {
             return;
         }
-        let mut path = *crate::startup::globals_retired::p_rtp
+        let rtp = *crate::startup::globals_retired::p_rtp
             .get()
             .cast_const()
             .cast::<*mut u8>();
         let pattern = c"plugin/**/*".as_ptr().cast_mut().cast();
-        let owns_path = !reovim_base::editor_globals::did_source_packages();
-        if owns_path {
-            path = xstrdup(path);
+        let mut owned_path = if !reovim_base::editor_globals::did_source_packages() {
+            let copy = CStr::from_ptr(rtp.cast()).to_bytes_with_nul().to_vec();
             reovim_add_pack_start_dirs();
-        }
+            Some(copy)
+        } else {
+            None
+        };
+        let path = owned_path.as_mut().map_or(rtp, Vec::as_mut_ptr);
         reovim_source_in_path_vim_lua(path, pattern, ALL | NO_AFTER);
         crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
             c"loading rtp plugins".as_ptr().cast(),
             ptr::null(),
         );
-        if owns_path {
-            xfree(path.cast());
-        }
+        drop(owned_path);
         if !reovim_base::editor_globals::did_source_packages() {
             reovim_load_start_packages();
         }

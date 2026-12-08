@@ -3,10 +3,7 @@ use super::{
     cache::reovim_runtime_search_path_get_cached,
     source::{AFTER, ALL, Callback},
 };
-use crate::{
-    allocation::{xfree, xmalloc, xstrdup},
-    options::reovim_copy_option_part,
-};
+use crate::options::reovim_copy_option_part;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -192,10 +189,10 @@ pub(crate) unsafe fn reovim_do_in_path(
             cookie,
             found: false,
         };
-        let owner = xstrdup(path);
-        let mut cursor = owner;
-        let mut buf = xmalloc(limit + 1).cast::<u8>();
-        *buf.add(limit) = 0;
+        let mut owner = CStr::from_ptr(path.cast()).to_bytes_with_nul().to_vec();
+        let mut cursor = owner.as_mut_ptr();
+        let mut buf_vec = vec![0u8; limit + 1];
+        let mut buf = buf_vec.as_mut_ptr();
         if *crate::startup::globals_retired::p_verbose
             .get()
             .cast_const()
@@ -221,8 +218,6 @@ pub(crate) unsafe fn reovim_do_in_path(
                 query.patterns(buf, false);
             }
         }
-        xfree(buf.cast());
-        xfree(owner.cast());
         let base = if path
             == *crate::startup::globals_retired::p_rtp
                 .get()
