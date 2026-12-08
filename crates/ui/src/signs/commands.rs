@@ -367,11 +367,144 @@ pub unsafe extern "C" fn sign_jump_cmd(
         sign_jump(id, group, buffer);
     }
 }
+/// Returns the byte offset past leading `'0'` digits, keeping at least one byte when all `'0'`.
+fn trim_sign_leading_zeros(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    while i + 1 < bytes.len() && bytes[i] == b'0' {
+        i += 1;
+    }
+    i
+}
+
+/// Returns `(word_end, next_non_white)` byte offsets for ASCII space/tab delimited sign tokens.
+fn scan_sign_word(bytes: &[u8]) -> (usize, usize) {
+    let word_end = bytes
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    let mut next = word_end;
+    while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
+        next += 1;
+    }
+    (word_end, next)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SignTargetRange {
+    None,
+    File(usize),
+    Buffer {
+        nr: i32,
+        arg_offset: usize,
+        trailing_offset: Option<usize>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedSignArgs {
+    id: Option<i32>,
+    line: Option<i32>,
+    priority: Option<i32>,
+    name_range: Option<(usize, usize)>,
+    group_range: Option<(usize, usize)>,
+    target: SignTargetRange,
+}
+
+/// Pure Safe Rust parser for `:sign place|unplace|jump` arguments, replacing manual pointer
+/// arithmetic and in-place mutation loops in `parse_sign_cmd_args`.
+fn parse_sign_place_args(cmd: i32, input: &[u8], initial_id: i32) -> Result<ParsedSignArgs, ()> {
+    let mut out = ParsedSignArgs {
+        id: None,
+        line: None,
+        priority: None,
+        name_range: None,
+        group_range: None,
+        target: SignTargetRange::None,
+    };
+    let mut pos = 0usize;
+    let mut cur_id = initial_id;
+    if input.first().is_some_and(u8::is_ascii_digit) {
+        let (val, consumed) = reovim_base::text::getdigits_i32_bytes(input, true, 0);
+        if input
+            .get(consumed)
+            .is_none_or(|&b| matches!(b, b' ' | b'\t'))
+        {
+            out.id = Some(val);
+            cur_id = val;
+            pos = consumed;
+            while pos < input.len() && matches!(input[pos], b' ' | b'\t') {
+                pos += 1;
+            }
+        }
+    }
+    while pos < input.len() {
+        let tail = &input[pos..];
+        if tail[0] == b'*' && cmd == 4 {
+            if cur_id != -1 {
+                return Err(());
+            }
+            out.id = Some(-2);
+            cur_id = -2;
+            let (_, next) = scan_sign_word(&tail[1..]);
+            pos += 1 + next;
+            continue;
+        }
+        let Some((key, prefix_len)) = parse_sign_place_key(tail) else {
+            return Err(());
+        };
+        pos += prefix_len;
+        let val_tail = &input[pos..];
+        match key {
+            SignPlaceKey::Line => {
+                out.line = Some(parse_c_atoi(val_tail));
+                let (_, next) = scan_sign_word(val_tail);
+                pos += next;
+            }
+            SignPlaceKey::Name => {
+                let (word_end, next) = scan_sign_word(val_tail);
+                let trimmed = trim_sign_leading_zeros(&val_tail[..word_end]);
+                out.name_range = Some((pos + trimmed, pos + word_end));
+                pos += next;
+            }
+            SignPlaceKey::Group => {
+                let (word_end, next) = scan_sign_word(val_tail);
+                out.group_range = Some((pos, pos + word_end));
+                pos += next;
+            }
+            SignPlaceKey::Priority => {
+                out.priority = Some(parse_c_atoi(val_tail));
+                let (_, next) = scan_sign_word(val_tail);
+                pos += next;
+            }
+            SignPlaceKey::File => {
+                out.target = SignTargetRange::File(pos);
+                break;
+            }
+            SignPlaceKey::Buffer => {
+                let (nr, consumed) = reovim_base::text::getdigits_i32_bytes(val_tail, true, 0);
+                let after = &val_tail[consumed..];
+                let ws_end = after
+                    .iter()
+                    .position(|&b| !matches!(b, b' ' | b'\t'))
+                    .unwrap_or(after.len());
+                let trailing_offset = (ws_end < after.len()).then_some(pos + consumed);
+                out.target = SignTargetRange::Buffer {
+                    nr,
+                    arg_offset: pos,
+                    trailing_offset,
+                };
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
 pub unsafe extern "C" fn parse_sign_cmd_args(
     cmd: i32,
-    mut arg: *mut u8,
+    arg: *mut u8,
     name: *mut *mut u8,
     id: *mut i32,
     group: *mut *mut u8,
@@ -379,97 +512,60 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
     buffer: *mut *mut c_void,
     line: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller guarantees `arg` is a writable NUL-terminated buffer and out-pointers are valid.
     unsafe {
-        let original = arg;
-        let mut filename = ptr::null_mut();
-        let mut has_line = false;
-        if (*arg).is_ascii_digit() {
-            let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
-                CStr::from_ptr(arg.cast()).to_bytes(),
-                true,
-                0,
-            );
-            *id = val;
-            arg = arg.add(consumed);
-            if !matches!(*arg, b' ' | b'\t' | 0) {
-                *id = -1;
-                arg = original;
-            } else {
-                arg = white(arg);
-            }
+        let input = CStr::from_ptr(arg.cast()).to_bytes();
+        let input_len = input.len();
+        let Ok(parsed) = parse_sign_place_args(cmd, input, *id) else {
+            report_sign_error(4, ptr::null());
+            return 0;
+        };
+        if let Some(v) = parsed.id {
+            *id = v;
         }
-        while *arg != 0 {
-            let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-            if *arg == b'*' && cmd == 4 {
-                if *id != -1 {
-                    report_sign_error(4, ptr::null());
-                    return 0;
-                }
-                *id = -2;
-                arg = end_word(arg.add(1));
-            } else if let Some((key, prefix_len)) = parse_sign_place_key(arg_bytes) {
-                arg = arg.add(prefix_len);
-                match key {
-                    SignPlaceKey::Line => {
-                        *line = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
-                        arg = end_word(arg);
-                        has_line = true;
-                    }
-                    SignPlaceKey::Name => {
-                        let mut p = arg;
-                        arg = end_word(arg);
-                        if *arg != 0 {
-                            *arg = 0;
-                            arg = arg.add(1);
-                        }
-                        while *p == b'0' && *p.add(1) != 0 {
-                            p = p.add(1);
-                        }
-                        *name = p;
-                    }
-                    SignPlaceKey::Group => {
-                        *group = arg;
-                        arg = end_word(arg);
-                        if *arg != 0 {
-                            *arg = 0;
-                            arg = arg.add(1);
-                        }
-                    }
-                    SignPlaceKey::Priority => {
-                        *priority = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
-                        arg = end_word(arg);
-                    }
-                    SignPlaceKey::File => {
-                        filename = arg;
-                        *buffer = value::window::reovim_buflist_findname_exp(arg);
-                        break;
-                    }
-                    SignPlaceKey::Buffer => {
-                        filename = arg;
-                        let (nr, consumed) = reovim_base::text::getdigits_i32_bytes(
-                            CStr::from_ptr(arg.cast()).to_bytes(),
-                            true,
-                            0,
-                        );
-                        arg = arg.add(consumed);
-                        *buffer = value::window::reovim_buflist_findnr(nr);
-                        if *white(arg) != 0 {
-                            report_sign_error(10, arg);
-                        }
-                        break;
-                    }
-                }
-            } else {
-                report_sign_error(4, ptr::null());
-                return 0;
-            }
-            arg = white(arg);
+        if let Some(v) = parsed.line {
+            *line = v;
         }
+        if let Some(v) = parsed.priority {
+            *priority = v;
+        }
+        if let Some((start, end)) = parsed.name_range {
+            if end < input_len {
+                *arg.add(end) = 0;
+            }
+            *name = arg.add(start);
+        }
+        if let Some((start, end)) = parsed.group_range {
+            if end < input_len {
+                *arg.add(end) = 0;
+            }
+            *group = arg.add(start);
+        }
+        let filename = match parsed.target {
+            SignTargetRange::None => ptr::null_mut(),
+            SignTargetRange::File(off) => {
+                let f = arg.add(off);
+                *buffer = value::window::reovim_buflist_findname_exp(f);
+                f
+            }
+            SignTargetRange::Buffer {
+                nr,
+                arg_offset,
+                trailing_offset,
+            } => {
+                let f = arg.add(arg_offset);
+                *buffer = value::window::reovim_buflist_findnr(nr);
+                if let Some(trail) = trailing_offset {
+                    report_sign_error(10, arg.add(trail));
+                }
+                f
+            }
+        };
         if !filename.is_null() && (*buffer).is_null() {
             report_sign_error(11, filename);
             return 0;
         }
-        if filename.is_null() && ((cmd == 3 && has_line) || cmd == 5) {
+        if filename.is_null() && ((cmd == 3 && parsed.line.is_some()) || cmd == 5) {
             let w = *crate::value::window::host::current_win();
             *buffer = *w
                 .cast::<u8>()
@@ -484,7 +580,7 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
 pub unsafe extern "C" fn ex_sign(ex: *mut Exarg) {
     unsafe {
         let mut arg = (*ex).arg;
-        let mut p = end_word(arg);
+        let p = end_word(arg);
         let index = sign_cmd_idx(arg, p);
         if index == 6 {
             report_sign_error(12, arg);
@@ -499,16 +595,18 @@ pub unsafe extern "C" fn ex_sign(ex: *mut Exarg) {
             } else if *arg == 0 {
                 report_sign_error(13, ptr::null());
             } else {
-                p = end_word(arg);
-                if *p != 0 {
-                    *p = 0;
-                    p = p.add(1);
-                }
-                while *arg == b'0' && *arg.add(1) != 0 {
-                    arg = arg.add(1);
-                }
+                let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
+                let (word_end, _) = scan_sign_word(arg_bytes);
+                let tail_ptr = if word_end < arg_bytes.len() {
+                    *arg.add(word_end) = 0;
+                    arg.add(word_end + 1)
+                } else {
+                    arg.add(word_end)
+                };
+                let trimmed = trim_sign_leading_zeros(&arg_bytes[..word_end]);
+                arg = arg.add(trimmed);
                 match index {
-                    0 => sign_define_cmd(arg, p),
+                    0 => sign_define_cmd(arg, tail_ptr),
                     2 => sign_list_by_name(arg),
                     _ => {
                         sign_undefine_by_name(arg);
@@ -703,5 +801,44 @@ mod signs_commands_safe_tests {
         assert_eq!(super::sign_expand_static_entry(3, 2), Some(c"buffer="));
         assert_eq!(super::sign_expand_static_entry(4, 2), Some(c"buffer="));
         assert_eq!(super::sign_expand_static_entry(99, 0), None);
+    }
+
+    #[test]
+    fn parse_sign_place_args_handles_id_star_keys_leading_zeros_and_targets() {
+        assert_eq!(super::trim_sign_leading_zeros(b"00042"), 3);
+        assert_eq!(super::trim_sign_leading_zeros(b"000"), 2);
+        assert_eq!(super::trim_sign_leading_zeros(b"abc"), 0);
+
+        let parsed = super::parse_sign_place_args(
+            3,
+            b"12 line=5 name=007 group=g1 priority=20 file=a.rs",
+            -1,
+        )
+        .expect("valid place args");
+        assert_eq!(parsed.id, Some(12));
+        assert_eq!(parsed.line, Some(5));
+        assert_eq!(parsed.name_range, Some((17, 18))); // "7"
+        assert_eq!(parsed.group_range, Some((25, 27))); // "g1"
+        assert_eq!(parsed.priority, Some(20));
+        assert_eq!(parsed.target, super::SignTargetRange::File(45));
+
+        let unplace_all =
+            super::parse_sign_place_args(4, b"* buffer=3 extra", -1).expect("valid unplace *");
+        assert_eq!(unplace_all.id, Some(-2));
+        assert_eq!(
+            unplace_all.target,
+            super::SignTargetRange::Buffer {
+                nr: 3,
+                arg_offset: 9,
+                trailing_offset: Some(10),
+            }
+        );
+
+        // `*` after explicit id fails.
+        assert!(super::parse_sign_place_args(4, b"5 *", -1).is_err());
+        // `*` only allowed for unplace (cmd=4).
+        assert!(super::parse_sign_place_args(3, b"*", -1).is_err());
+        // Unknown key fails.
+        assert!(super::parse_sign_place_args(3, b"bogus=1", -1).is_err());
     }
 }
