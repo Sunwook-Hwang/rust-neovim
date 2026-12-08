@@ -292,41 +292,67 @@ fn cluster_length(bytes: &[u8]) -> usize {
         ),
     }
 }
-unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer `p` and writable `length`.
-    unsafe {
-        if *p == 0 {
-            *length = 0;
-            return 0;
-        }
-        if *p < 128 && *p.add(1) < 128 {
-            *length = 1;
-            return ascii_cell(*p);
-        }
-        let mut first = 0;
-        crate::render::decode_cluster(
-            p,
-            length,
-            &mut first,
-            |c| !crate::utf8proc::grapheme_break(32, c),
-            |a, b, state| {
-                crate::grapheme::composes(
-                    a,
-                    b,
-                    state,
-                    crate::grapheme::utf8proc_grapheme_break_stateful,
-                    crate::value::mbyte::arabic_shaping(),
-                )
-            },
-            |p, n| {
-                if store {
-                    crate::grid::controller::schar_from_buf(p, n)
-                } else {
-                    0
-                }
-            },
-        )
+fn cluster_slice_with(bytes: &[u8], store: bool, arabic: bool) -> (u32, usize) {
+    let Some(&first_byte) = bytes.first() else {
+        return (0, 0);
+    };
+    if first_byte == 0 {
+        return (0, 0);
     }
+    if first_byte < 128 && (bytes.len() == 1 || bytes[1] < 128) {
+        return (ascii_cell(first_byte), 1);
+    }
+    let (mut len, mut previous) =
+        crate::render::decode_bounded_slice(bytes).unwrap_or((1, i32::from(first_byte)));
+    if len == 1 && first_byte >= 0x80 {
+        return (0, 1);
+    }
+    let first = previous >= 0x80 && !crate::utf8proc::grapheme_break(32, previous);
+    if len >= bytes.len() || bytes[len] < 0x80 {
+        let glyph = crate::render::store_first_slice(&bytes[..len], first, |s| {
+            if store {
+                crate::grid::controller::schar_from_slice(s)
+            } else {
+                0
+            }
+        });
+        return (glyph, len);
+    }
+    let max = 31 - usize::from(first);
+    let mut prefix = len;
+    let mut prefix_open = true;
+    let mut state = 0;
+    while len < bytes.len() && bytes[len] >= 0x80 {
+        let rest = &bytes[len..];
+        let remaining = max.saturating_sub(len);
+        prefix_open = prefix_open
+            && remaining > 0
+            && (crate::utf8::lead_length(rest[0]) <= remaining
+                || crate::utf8::byte_length_slice(&rest[..rest.len().min(remaining)]) <= remaining);
+        let (next_len, next) =
+            crate::render::decode_bounded_slice(rest).unwrap_or((1, i32::from(rest[0])));
+        if !crate::grapheme::composes_with(previous, next, &mut state, arabic, |a, b, s| {
+            crate::utf8proc::grapheme_break_stateful(a, b, Some(s))
+        }) {
+            break;
+        }
+        previous = next;
+        len += next_len;
+        if prefix_open {
+            prefix = len;
+        }
+    }
+    let glyph = crate::render::store_first_slice(&bytes[..prefix], first, |s| {
+        if store {
+            crate::grid::controller::schar_from_slice(s)
+        } else {
+            0
+        }
+    });
+    (glyph, len)
+}
+fn cluster_slice(bytes: &[u8], store: bool) -> (u32, usize) {
+    cluster_slice_with(bytes, store, crate::value::mbyte::arabic_shaping())
 }
 fn character_count(bytes: &[u8]) -> i32 {
     let mut pos = 0;
@@ -390,46 +416,46 @@ fn cursorline_highlight(win: LiveWindow<'_>, line: i32) -> bool {
 }
 unsafe fn put_character(
     buffer: LiveBuffer<'_>,
-    source: *mut *const u8,
-    destination: *mut u32,
-    maximum: i32,
+    source: &mut &[u8],
+    destination: &mut [u32],
     column: i32,
 ) -> i32 {
-    // SAFETY: Caller passes valid `source` pointer-to-UTF-8-pointer and `destination` cell slot with `maximum > 0`.
-    unsafe {
-        debug_assert!(*destination != 0);
-        let text = *source;
-        let mut cells = text_cells(text);
-        debug_assert!(maximum > 0);
-        if cells > maximum {
-            *destination = ascii_cell(b' ');
-            return 1;
-        }
-        let mut length = 0;
-        let glyph = cluster(text, &mut length, *text != b'\t');
-        if *text == b'\t' {
-            cells = crate::render::reovim_tabstop_padding(
+    let text = *source;
+    let maximum = destination.len() as i32;
+    debug_assert!(!destination.is_empty() && destination[0] != 0);
+    // SAFETY: For non-ASCII `text`, caller ensures NUL-termination for `text_cells`; for `'\t'`, `buffer` has a valid/null `TABSTOPS` pointer.
+    let cells = unsafe {
+        if text[0] == b'\t' {
+            crate::render::reovim_tabstop_padding(
                 column,
                 buffer.read(buf::TABSTOP_VALUE),
                 buffer.read(buf::TABSTOPS).cast_const(),
             )
-            .min(maximum);
-        }
-        if cells < maximum && *destination.add(cells as usize) == 0 {
-            *destination.add(cells as usize) = ascii_cell(b' ');
-        }
-        if *text == b'\t' {
-            core::slice::from_raw_parts_mut(destination, cells.max(0) as usize)
-                .fill(ascii_cell(b' '));
+            .min(maximum)
+        } else if text[0] < 128 {
+            1
         } else {
-            *destination = glyph;
-            if cells > 1 {
-                *destination.add(1) = 0;
-            }
+            text_cells(text.as_ptr())
         }
-        *source = (*source).add(length as usize);
-        cells
+    };
+    if cells > maximum {
+        destination[0] = ascii_cell(b' ');
+        return 1;
     }
+    let (glyph, length) = cluster_slice(text, text[0] != b'\t');
+    if cells < maximum && destination[cells as usize] == 0 {
+        destination[cells as usize] = ascii_cell(b' ');
+    }
+    if text[0] == b'\t' {
+        destination[..cells.max(0) as usize].fill(ascii_cell(b' '));
+    } else {
+        destination[0] = glyph;
+        if cells > 1 {
+            destination[1] = 0;
+        }
+    }
+    *source = &text[length..];
+    cells
 }
 fn fill_column_with_tail(line: &mut LineVars, cell: u32, width: i32, attr: i32, tail: &[u32]) {
     if width <= 0 {
@@ -632,8 +658,8 @@ pub(crate) fn reovim_draw_col_buf(
         return;
     };
     let mut fold_iter = fold_columns.into_iter().flatten().copied();
-    let mut pos = 0usize;
-    while pos < text.len() && line.offset < view_width {
+    let mut rest = text;
+    while !rest.is_empty() && rest[0] != 0 && line.offset < view_width {
         let matched = increment && advance_color_and_matches(line, line.virtual_column);
         let margin_attr = if matched {
             window_attribute(win, MARGIN_HIGHLIGHT)
@@ -642,33 +668,31 @@ pub(crate) fn reovim_draw_col_buf(
         };
         // SAFETY: `text` is a valid byte slice (NUL-terminated for `put_character`), `linebuf_*` hold `view_width` cells, and highlight tables are live.
         unsafe {
-            let mut text_ptr = text.as_ptr().add(pos);
-            let base = text_ptr;
-            let cells = put_character(
-                buffer,
-                &mut text_ptr,
-                retired::linebuf_char().add(line.offset as usize),
-                view_width - line.offset,
-                line.offset,
+            let off = line.offset as usize;
+            let dest = core::slice::from_raw_parts_mut(
+                retired::linebuf_char().add(off),
+                (view_width - line.offset) as usize,
             );
-            pos += text_ptr.offset_from(base) as usize;
+            let cells = put_character(buffer, &mut rest, dest, line.offset);
             let cell_attr = if matched {
                 combine(margin_attr, attr)
             } else {
                 attr
             };
-            for _ in 0..cells {
-                *retired::linebuf_attr().add(line.offset as usize) = cell_attr;
-                let column = if increment {
+            let cell_len = cells.max(0) as usize;
+            core::slice::from_raw_parts_mut(retired::linebuf_attr().add(off), cell_len)
+                .fill(cell_attr);
+            for slot in core::slice::from_raw_parts_mut(retired::linebuf_vcol().add(off), cell_len)
+            {
+                *slot = if increment {
                     let value = line.virtual_column;
                     line.virtual_column += 1;
                     value
                 } else {
                     fold_iter.next().unwrap_or(-1)
                 };
-                *retired::linebuf_vcol().add(line.offset as usize) = column;
-                line.offset += 1;
             }
+            line.offset += cells;
         }
     }
 }
@@ -984,7 +1008,14 @@ pub(crate) fn reovim_apply_cursorline_highlight(win: WindowRef, line: &mut LineV
         if attrs.rgb_fg_color == -1 && attrs.cterm_fg_color == 0 {
             line.low_priority_attribute = line.cursorline_attribute;
         } else if (*(*screen_host()).state() & 0x10) == 0
-            && crate::storage::buffer::reovim_buffer_type(live_win.read(win::BUFFER), 2)
+            && live_win
+                .read_linked::<reovim_state::typed_refs::BufferTag>(win::BUFFER)
+                .is_some_and(|b| {
+                    crate::storage::buffer::buffer_type_live(
+                        b,
+                        crate::storage::buffer::BufferTypeKind::Quickfix,
+                    )
+                })
             && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win.as_ptr())
                 == line.line
         {
@@ -1038,7 +1069,7 @@ pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, of
                 end,
             );
         }
-        crate::value::window::host::validate_virtual_column(win_ptr);
+        Screen.validate_virtual_column(win);
         end
     }
 }
@@ -1056,7 +1087,7 @@ pub(crate) fn reovim_decor_providers_setup(
         let off1 = column_offset(win_ptr);
         let off2 = column_offset2(win_ptr);
         crate::decoration::reovim_decor_providers_invoke_line(win_ptr, line - 1);
-        crate::value::window::host::validate_virtual_column(win_ptr);
+        Screen.validate_virtual_column(win);
         (live_win, off1, off2)
     };
     let width = live_win.read(win::VIEW_WIDTH) - off1;
@@ -1311,16 +1342,15 @@ pub(crate) fn reovim_draw_virt_text_item(
     unsafe {
         let live_buf = buffer.as_live();
         let mut src_bytes: &[u8] = &[];
-        let mut source = c"".as_ptr().cast::<u8>();
         let mut attribute = 0;
         let mut position = 0;
         while column < maximum {
-            if skip_cells >= 0 && *source == 0 {
+            if skip_cells >= 0 && src_bytes.is_empty() {
                 if position >= text.size {
                     break;
                 }
                 attribute = 0;
-                source = crate::decoration::reovim_next_virt_text_chunk(
+                let source = crate::decoration::reovim_next_virt_text_chunk(
                     text,
                     &mut position,
                     &mut attribute,
@@ -1330,28 +1360,23 @@ pub(crate) fn reovim_draw_virt_text_item(
                 }
                 src_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
             }
-            while skip_cells > 0 && *source != 0 {
+            while skip_cells > 0 && !src_bytes.is_empty() {
                 let length = cluster_length(src_bytes);
-                let cells = if *source == b'\t' {
+                let cells = if src_bytes[0] == b'\t' {
                     crate::render::reovim_tabstop_padding(
                         virtual_column,
                         live_buf.read(buf::TABSTOP_VALUE),
                         live_buf.read(buf::TABSTOPS).cast_const(),
                     )
                 } else {
-                    text_cells(source)
+                    text_cells(src_bytes.as_ptr())
                 };
                 skip_cells -= cells;
                 virtual_column += cells;
                 src_bytes = &src_bytes[length..];
-                source = source.add(length);
             }
-            let mut drawing = if skip_cells < 0 {
-                c" ".as_ptr().cast::<u8>()
-            } else {
-                source
-            };
-            if *drawing == 0 {
+            let mut drawing: &[u8] = if skip_cells < 0 { b" " } else { src_bytes };
+            if drawing.is_empty() {
                 continue;
             }
             debug_assert!(skip_cells <= 0);
@@ -1359,7 +1384,7 @@ pub(crate) fn reovim_draw_virt_text_item(
             let attr = match mode {
                 2 => combine(*retired::linebuf_attr().add(column as usize), attribute),
                 3 => {
-                    through = *drawing == b' ';
+                    through = drawing[0] == b' ';
                     blend(
                         *retired::linebuf_attr().add(column as usize),
                         attribute,
@@ -1375,26 +1400,25 @@ pub(crate) fn reovim_draw_virt_text_item(
                 *retired::linebuf_char().add(column as usize) = ascii_cell(b' ');
             }
             let destination = if through {
-                dummy.as_mut_ptr()
+                &mut dummy[..1]
             } else {
-                retired::linebuf_char().add(column as usize)
+                core::slice::from_raw_parts_mut(
+                    retired::linebuf_char().add(column as usize),
+                    (maximum - column) as usize,
+                )
             };
-            let cells = put_character(
-                live_buf,
-                &mut drawing,
-                destination,
-                maximum - column,
-                virtual_column,
-            );
-            for _ in 0..cells {
-                *retired::linebuf_attr().add(column as usize) = attr;
-                column += 1;
-            }
+            let cells = put_character(live_buf, &mut drawing, destination, virtual_column);
+            core::slice::from_raw_parts_mut(
+                retired::linebuf_attr().add(column as usize),
+                cells.max(0) as usize,
+            )
+            .fill(attr);
+            column += cells;
             if skip_cells < 0 {
                 skip_cells += 1;
             } else {
                 virtual_column += cells;
-                source = drawing;
+                src_bytes = drawing;
             }
         }
         column
@@ -2016,5 +2040,25 @@ mod tests {
 
         // Extra-line buffer release is safe and idempotent.
         super::reovim_drawline_free_all_mem();
+    }
+
+    #[test]
+    fn cluster_slice_handles_ascii_utf8_and_combining() {
+        assert_eq!(super::cluster_slice_with(b"", false, false), (0, 0));
+        assert_eq!(super::cluster_slice_with(b"\0ab", false, false), (0, 0));
+        assert_eq!(
+            super::cluster_slice_with(b"abc", true, false),
+            (ascii_cell(b'a'), 1)
+        );
+        // Multi-byte UTF-8 inline cluster (<= 4 bytes).
+        let utf8_a_acute = "a\u{0301}b".as_bytes();
+        let (cell, len) = super::cluster_slice_with(utf8_a_acute, false, false);
+        assert_eq!(len, 3);
+        assert_eq!(cell, u32::from_ne_bytes([b'a', 0xcc, 0x81, 0]));
+        // Invalid isolated continuation byte returns (0, 1).
+        assert_eq!(
+            super::cluster_slice_with(&[0x80, b'x'], false, false),
+            (0, 1)
+        );
     }
 }

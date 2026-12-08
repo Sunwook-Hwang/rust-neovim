@@ -49,7 +49,7 @@ use core::{
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveTabpage, LiveWindow, WindowRef, buf as buf_fields, win as win_fields,
+    BufferRef, LiveBuffer, LiveTabpage, LiveWindow, buf as buf_fields, win as win_fields,
 };
 
 #[repr(C)]
@@ -247,18 +247,17 @@ fn assemble_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8], dst:
 #[inline(never)]
 fn push_replaced_line(state: *mut c_void, src: &[u8], first: usize) {
     let len = src.len();
-    if len <= 4096 {
-        let mut inline = [0u8; 4096];
-        let dst = &mut inline[..len];
-        translate_nl_to_nul_into(src, first, dst);
-        // SAFETY: `state` is a live Lua state and `dst` is valid for `len` bytes.
-        unsafe { crate::ffi::luajit::lua_pushlstring(state.cast(), dst.as_ptr(), len) };
+    let mut inline = [0u8; 4096];
+    let mut heap = Vec::new();
+    let dst = if len <= 4096 {
+        &mut inline[..len]
     } else {
-        let mut heap = vec![0u8; len];
-        translate_nl_to_nul_into(src, first, &mut heap);
-        // SAFETY: `state` is a live Lua state and `heap` is valid for `len` bytes.
-        unsafe { crate::ffi::luajit::lua_pushlstring(state.cast(), heap.as_ptr(), len) };
-    }
+        heap.resize(len, 0);
+        &mut heap[..]
+    };
+    translate_nl_to_nul_into(src, first, dst);
+    // SAFETY: `state` is a live Lua state and `dst` is valid for `len` bytes.
+    unsafe { crate::ffi::luajit::lua_pushlstring(state.cast(), dst.as_ptr(), len) };
 }
 fn push_line(
     state: *mut c_void,
@@ -497,11 +496,11 @@ fn get_text(
     );
     out
 }
-fn fix_cursor(win: WindowRef, lo: i32, hi: i32, extra: i32) {
+fn fix_cursor(win: LiveWindow<'_>, lo: i32, hi: i32, extra: i32) {
     let raw_win = win.as_ptr();
     // SAFETY: `win` is a live window on the main thread.
     unsafe {
-        let p = win.field(win_fields::CURSOR);
+        let p = win.field_ptr(win_fields::CURSOR);
         if (*p).line >= lo {
             if (*p).line >= hi {
                 (*p).line += extra;
@@ -510,7 +509,7 @@ fn fix_cursor(win: WindowRef, lo: i32, hi: i32, extra: i32) {
             }
             cursor::reovim_check_cursor_col(raw_win);
             cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
-            *win.field(win_fields::VALID) &= !64i32;
+            *win.field_ptr(win_fields::VALID) &= !64i32;
             cursor::viewport::scroll::reovim_update_topline(raw_win);
         } else {
             cursor::viewport::reovim_invalidate_botline_win(raw_win);
@@ -579,11 +578,24 @@ fn fix_position(
         unsafe { memline::reovim_ml_get_length(b.as_ptr(), end) }
     });
 }
-fn fix_columns(win: WindowRef, sr: i32, sc: i32, er: i32, ec: i32, new_rows: i32, new_cols: i32) {
+fn fix_columns(
+    win: LiveWindow<'_>,
+    sr: i32,
+    sc: i32,
+    er: i32,
+    ec: i32,
+    new_rows: i32,
+    new_cols: i32,
+) {
+    let Some(buf) = win.buffer() else {
+        return;
+    };
     let raw_win = win.as_ptr();
-    // SAFETY: `win` is a live window on the main thread with a valid buffer and cursor slot.
+    let is_curwin =
+        crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.raw());
+    // SAFETY: `win` is a live window on the main thread with a valid cursor slot; `State` is live on the main thread.
     unsafe {
-        let mode = if crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win)
+        let mode = if is_curwin
             && *crate::startup::globals_retired::State
                 .get()
                 .cast_const()
@@ -595,9 +607,18 @@ fn fix_columns(win: WindowRef, sr: i32, sc: i32, er: i32, ec: i32, new_rows: i32
         } else {
             1
         };
-        let buf = BufferRef::from_raw_unchecked(win.read(win_fields::BUFFER));
-        let cursor_pos = &mut *win.field(win_fields::CURSOR);
-        fix_position(buf, cursor_pos, sr, sc, er, ec, new_rows, new_cols, mode);
+        let cursor_pos = &mut *win.field_ptr(win_fields::CURSOR);
+        fix_position(
+            buf.raw(),
+            cursor_pos,
+            sr,
+            sc,
+            er,
+            ec,
+            new_rows,
+            new_cols,
+            mode,
+        );
         cursor::reovim_check_cursor_col(raw_win);
         cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
         cursor::viewport::reovim_invalidate_botline_win(raw_win);
@@ -766,7 +787,7 @@ pub(crate) fn set_lines(
                 );
                 change::views::reovim_change_lines(raw_b, start as i32, 0, end as i32, extra, true);
                 for_each_window_for_buf(b, |win| {
-                    fix_cursor(win.raw(), start as i32, end as i32, extra);
+                    fix_cursor(win, start as i32, end as i32, extra);
                 });
             }
         }
@@ -982,7 +1003,7 @@ fn set_text(
                 let pos = win.read(win_fields::CURSOR);
                 if pos.line >= sr as i32 && pos.line <= er as i32 {
                     fix_columns(
-                        win.raw(),
+                        win,
                         sr as i32,
                         sc as i32,
                         er as i32,
@@ -991,7 +1012,7 @@ fn set_text(
                         last_item.size as i32,
                     );
                 } else {
-                    fix_cursor(win.raw(), sr as i32, er as i32, extra);
+                    fix_cursor(win, sr as i32, er as i32, extra);
                 }
             });
         }
@@ -1036,7 +1057,7 @@ fn get_var(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Object {
     // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
     unsafe { helpers::dict_get(b.read(buf_fields::VARS).cast(), name, arena, e) }
 }
-fn set_var(id: i32, name: String, value: Object, e: &mut Error) {
+fn mutate_var<const DELETE: bool>(id: i32, name: String, value: Object, e: &mut Error) {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return;
     };
@@ -1046,24 +1067,7 @@ fn set_var(id: i32, name: String, value: Object, e: &mut Error) {
             b.read(buf_fields::VARS).cast(),
             name,
             value,
-            false,
-            false,
-            ptr::null_mut(),
-            e,
-        );
-    }
-}
-fn del_var(id: i32, name: String, e: &mut Error) {
-    let Some(b) = helpers::find_buffer_live(id, e) else {
-        return;
-    };
-    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
-    unsafe {
-        helpers::dict_set(
-            b.read(buf_fields::VARS).cast(),
-            name,
-            helpers::nil(),
-            true,
+            DELETE,
             false,
             ptr::null_mut(),
             e,
@@ -1080,7 +1084,7 @@ fn get_keymap(id: i32, mode: String, arena: *mut Arena, e: &mut Error) -> Array 
     // SAFETY: `b` is a live buffer and `arena` is null or valid writable on the main thread.
     unsafe { mapping::reovim_keymap_array(mode, b.as_ptr(), arena.cast()) }
 }
-fn set_keymap(
+fn modify_keymap<const DELETE: bool>(
     c: u64,
     id: i32,
     mode: String,
@@ -1090,25 +1094,7 @@ fn set_keymap(
     e: &mut Error,
 ) {
     // SAFETY: Keymap modification runs on the main thread with caller-owned options.
-    unsafe { mapping::reovim_modify_keymap(c, id, false, mode, lhs, rhs, opts, e) }
-}
-fn del_keymap(c: u64, id: i32, mode: String, lhs: String, e: &mut Error) {
-    // SAFETY: Keymap deletion runs on the main thread.
-    unsafe {
-        mapping::reovim_modify_keymap(
-            c,
-            id,
-            true,
-            mode,
-            lhs,
-            String {
-                data: c"".as_ptr().cast_mut().cast(),
-                size: 0,
-            },
-            ptr::null_mut(),
-            e,
-        )
-    }
+    unsafe { mapping::reovim_modify_keymap(c, id, DELETE, mode, lhs, rhs, opts, e) }
 }
 fn name(id: i32, e: &mut Error) -> String {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -1124,10 +1110,11 @@ fn name(id: i32, e: &mut Error) -> String {
         }
     }
 }
-fn set_name(id: i32, name: String, e: &mut Error, scratch: &mut AcoSave) {
+fn set_name(id: i32, name: String, e: &mut Error) {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return;
     };
+    let mut scratch = AcoSave::new();
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
     let is_current =
@@ -1139,9 +1126,9 @@ fn set_name(id: i32, name: String, e: &mut Error, scratch: &mut AcoSave) {
             *crate::value::window::host::redrawing_disabled() += 1;
             *crate::value::window::host::acd().cast_mut() = 0;
         }
-        aucmd_prepbuf(ptr::from_mut(scratch).cast(), b.as_ptr());
+        aucmd_prepbuf((&raw mut scratch).cast(), b.as_ptr());
         let ret = write_commands::reovim_write_rename(name.data);
-        aucmd_restbuf(ptr::from_mut(scratch).cast());
+        aucmd_restbuf((&raw mut scratch).cast());
         if !is_current {
             *crate::value::window::host::redrawing_disabled() -= 1;
             *crate::value::window::host::acd().cast_mut() = acd;
@@ -1204,20 +1191,24 @@ fn mark_name(name: String, e: &mut Error) -> bool {
     }
     true
 }
-fn find_mark(b: BufferRef, name: String, e: &mut Error) -> *mut value::marks::Mark {
+fn find_mark(b: BufferRef, name: String, e: &mut Error) -> Option<value::marks::Mark> {
+    let curwin =
+        crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
     // SAFETY: `b` is a live buffer on the main thread and `name` has length 1.
     unsafe {
         let mark = value::marks::reovim_mark_get(
             b.as_ptr(),
-            *crate::value::window::host::current_win(),
+            curwin,
             ptr::null_mut(),
             2i32,
             *name.data as i32,
         );
         if mark.is_null() {
             helpers::invalid(e, c"mark name".as_ptr().cast(), name.data, 0, true);
+            None
+        } else {
+            Some(*mark)
         }
-        mark
     }
 }
 fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
@@ -1227,12 +1218,10 @@ fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
     if !mark_name(name, e) {
         return false;
     }
-    let m = find_mark(b.raw(), name, e);
-    if m.is_null() {
+    let Some(m) = find_mark(b.raw(), name, e) else {
         return false;
-    }
-    // SAFETY: `m` is a non-null `Mark` returned by `find_mark` on the main thread.
-    if unsafe { (*m).position.line != 0 && (*m).number == b.number() } {
+    };
+    if m.position.line != 0 && m.number == b.number() {
         helpers::mark(Some(b.raw()), name, 0, 0, e)
     } else {
         false
@@ -1260,46 +1249,80 @@ fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
     if !mark_name(name, e) {
         return helpers::empty_array();
     }
-    let m = find_mark(b.raw(), name, e);
-    if m.is_null() {
+    let Some(m) = find_mark(b.raw(), name, e) else {
         return helpers::empty_array();
+    };
+    let (line, col) = if m.number == b.number() {
+        (m.position.line, m.position.col)
+    } else {
+        (0, 0)
+    };
+    let items = [integer(line as i64), integer(col as i64)];
+    // SAFETY: `arena` is null or valid writable on the main thread.
+    unsafe { helpers::arena_array_from_slice(arena, &items) }
+}
+struct BufCallGuard {
+    scratch: AcoSave,
+    saved: helpers::TryState,
+    restored: bool,
+}
+impl BufCallGuard {
+    fn new() -> Self {
+        Self {
+            scratch: AcoSave::new(),
+            saved: helpers::TryState::default(),
+            restored: false,
+        }
     }
-    // SAFETY: `m` is a non-null `Mark`, and `arena` is null or valid writable on the main thread.
-    unsafe {
-        let (line, col) = if (*m).number == b.number() {
-            ((*m).position.line, (*m).position.col)
-        } else {
-            (0, 0)
-        };
-        let mut out = helpers::arena_array(arena, 2);
-        let slots = core::slice::from_raw_parts_mut(out.items, 2);
-        slots[0] = integer(line as i64);
-        slots[1] = integer(col as i64);
-        out.size = 2;
-        out
+    fn enter(&mut self, b: LiveBuffer<'_>) {
+        helpers::try_enter(&mut self.saved);
+        // SAFETY: `self.scratch` is exclusively owned on stack and `b` is a live buffer.
+        unsafe {
+            aucmd_prepbuf((&raw mut self.scratch).cast(), b.as_ptr());
+        }
+    }
+    fn restore(&mut self, err: &mut Error) {
+        // SAFETY: `self.scratch` was initialized via `aucmd_prepbuf` before constructing/entering this guard.
+        unsafe {
+            aucmd_restbuf((&raw mut self.scratch).cast());
+        }
+        helpers::try_leave(&self.saved, err);
+    }
+    fn finish(mut self, err: &mut Error) {
+        self.restored = true;
+        self.restore(err);
     }
 }
-fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut AcoSave) -> Object {
+impl Drop for BufCallGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            let mut ignore_err = Error {
+                kind: -1,
+                message: ptr::null_mut(),
+            };
+            self.restore(&mut ignore_err);
+            helpers::clear_error_ref(&mut ignore_err);
+        }
+    }
+}
+fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::nil();
     };
-    let mut saved = helpers::TryState::default();
-    helpers::try_enter(&mut saved);
-    // SAFETY: Temporary autocmd buffer switch and Lua ref call run on the main thread.
+    let mut guard = BufCallGuard::new();
+    guard.enter(b);
+    // SAFETY: `b` is active via `BufCallGuard` and `fun` is a live Lua ref on the main thread.
     let out = unsafe {
-        aucmd_prepbuf(ptr::from_mut(scratch).cast(), b.as_ptr());
-        let out = executor::reovim_lua_call_ref(
+        executor::reovim_lua_call_ref(
             fun,
             ptr::null(),
             helpers::empty_array(),
             2,
             ptr::null_mut(),
             ptr::from_mut(e).cast(),
-        );
-        aucmd_restbuf(ptr::from_mut(scratch).cast());
-        out
+        )
     };
-    helpers::try_leave(&saved, e);
+    guard.finish(e);
     out
 }
 fn put(d: &mut Dict, key: &CStr, value: Object) {
@@ -1482,10 +1505,10 @@ entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,(id:i32,index:i64,e:*mut 
 entry!("nvim_buf_get_var",entry_nvim_buf_get_var,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Object,get_var(id,name,arena,&mut *e));
 entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,(id:i32,e:*mut Error)->i64,tick(id,&mut *e));
 entry!("nvim_buf_get_keymap",entry_nvim_buf_get_keymap,(id:i32,mode:String,arena:*mut Arena,e:*mut Error)->Array,get_keymap(id,mode,arena,&mut *e));
-entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,e:*mut Error)->(),set_keymap(c,id,mode,lhs,rhs,opts,&mut *e));
-entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,(c:u64,id:i32,mode:String,lhs:String,e:*mut Error)->(),del_keymap(c,id,mode,lhs,&mut *e));
-entry!("nvim_buf_set_var",entry_nvim_buf_set_var,(id:i32,name:String,value:Object,e:*mut Error)->(),set_var(id,name,value,&mut *e));
-entry!("nvim_buf_del_var",entry_nvim_buf_del_var,(id:i32,name:String,e:*mut Error)->(),del_var(id,name,&mut *e));
+entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,e:*mut Error)->(),modify_keymap::<false>(c,id,mode,lhs,rhs,opts,&mut *e));
+entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,(c:u64,id:i32,mode:String,lhs:String,e:*mut Error)->(),modify_keymap::<true>(c,id,mode,lhs,String{data:c"".as_ptr().cast_mut().cast(),size:0},ptr::null_mut(),&mut *e));
+entry!("nvim_buf_set_var",entry_nvim_buf_set_var,(id:i32,name:String,value:Object,e:*mut Error)->(),mutate_var::<false>(id,name,value,&mut *e));
+entry!("nvim_buf_del_var",entry_nvim_buf_del_var,(id:i32,name:String,e:*mut Error)->(),mutate_var::<true>(id,name,helpers::nil(),&mut *e));
 entry!("nvim_buf_get_name",entry_nvim_buf_get_name,(id:i32,e:*mut Error)->String,name(id,&mut *e));
 entry!("nvim_buf_is_loaded",entry_nvim_buf_is_loaded,safe,(id:i32)->bool,is_loaded(id));
 entry!("nvim_buf_delete",entry_nvim_buf_delete,(id:i32,opts:*const DeleteOptions,e:*mut Error)->(),delete(id,&*opts,&mut *e));
@@ -1495,20 +1518,8 @@ entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,(id:i32,name:String,line:i64,
 entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array,get_mark(id,name,arena,&mut *e));
 entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena,&mut *e));
 entry!("buf_collect_lines",entry_buf_collect_lines,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->(),collect(BufferRef::from_raw_unchecked(b),n,start,idx,replace,a.as_mut(),state,arena));
-/// # Safety
-/// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
-pub unsafe extern "C-unwind" fn entry_nvim_buf_set_name(id: i32, name: String, e: *mut Error) {
-    let mut scratch = AcoSave::new();
-    // SAFETY: `scratch` is stack-owned with `aco_save_T` layout; caller upholds C-unwind ABI.
-    unsafe { set_name(id, name, &mut *e, &mut scratch) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
-pub unsafe extern "C-unwind" fn entry_nvim_buf_call(id: i32, fun: i32, e: *mut Error) -> Object {
-    let mut scratch = AcoSave::new();
-    // SAFETY: `scratch` is stack-owned with `aco_save_T` layout; caller upholds C-unwind ABI.
-    unsafe { call(id, fun, &mut *e, &mut scratch) }
-}
+entry!("nvim_buf_set_name",entry_nvim_buf_set_name,(id:i32,name:String,e:*mut Error)->(),set_name(id,name,&mut *e));
+entry!("nvim_buf_call",entry_nvim_buf_call,(id:i32,fun:i32,e:*mut Error)->Object,call(id,fun,&mut *e));
 
 #[allow(dead_code)]
 fn api_error_message(err: &mut Error) -> std::string::String {
@@ -1524,28 +1535,6 @@ pub fn buf_call<T>(
     buf: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
-    struct BufCallGuard {
-        scratch: AcoSave,
-        saved: helpers::TryState,
-        restored: bool,
-    }
-    impl Drop for BufCallGuard {
-        fn drop(&mut self) {
-            if !self.restored {
-                let mut ignore_err = Error {
-                    kind: -1,
-                    message: ptr::null_mut(),
-                };
-                // SAFETY: `scratch` was initialized via `aucmd_prepbuf` before constructing this guard.
-                unsafe {
-                    aucmd_restbuf((&raw mut self.scratch).cast());
-                }
-                helpers::try_leave(&self.saved, &mut ignore_err);
-                helpers::clear_error_ref(&mut ignore_err);
-            }
-        }
-    }
-
     let mut err = Error {
         kind: -1,
         message: ptr::null_mut(),
@@ -1554,25 +1543,12 @@ pub fn buf_call<T>(
         return Err(api_error_message(&mut err));
     };
 
-    let mut guard = BufCallGuard {
-        scratch: AcoSave::new(),
-        saved: helpers::TryState::default(),
-        restored: false,
-    };
-    helpers::try_enter(&mut guard.saved);
-    // SAFETY: `scratch` is exclusively owned on stack and `b` is a live buffer.
-    unsafe {
-        aucmd_prepbuf((&raw mut guard.scratch).cast(), b.as_ptr());
-    }
+    let mut guard = BufCallGuard::new();
+    guard.enter(b);
 
     let result = f();
 
-    guard.restored = true;
-    // SAFETY: Mirrors `call()` restoration order (`aucmd_restbuf` then `try_leave`).
-    unsafe {
-        aucmd_restbuf((&raw mut guard.scratch).cast());
-    }
-    helpers::try_leave(&guard.saved, &mut err);
+    guard.finish(&mut err);
 
     match result {
         Ok(val) => {
