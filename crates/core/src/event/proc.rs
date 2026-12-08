@@ -233,7 +233,6 @@ unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
 }
 /// # Safety
 /// Caller passes a live `Proc` registered in its `Loop::children` on the event loop thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_proc_decref(p: *mut c_void) {
     // SAFETY: Caller guarantees `p` is a live `Proc` registered in its `Loop::children`.
     unsafe {
@@ -335,7 +334,6 @@ fn stop_live(lp: LiveProc<'_>) {
 }
 /// # Safety
 /// Invoked by libuv kill timer on the event loop thread with a live `Loop` owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_proc_children_kill_cb(handle: *mut c_void) {
     // SAFETY: Invoked by libuv kill timer on the event loop thread with live `Loop` owner.
     unsafe {

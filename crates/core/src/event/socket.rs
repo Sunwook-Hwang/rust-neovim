@@ -602,7 +602,6 @@ macro_rules! export {
 
 /// # Safety
 /// Retains Neovim's C `socket_address_tcp_host_end` entry point contract.
-#[unsafe(export_name = "socket_address_tcp_host_end")]
 pub unsafe extern "C" fn entry_socket_address_tcp_host_end(address: *mut u8) -> *mut u8 {
     if address.is_null() {
         return ptr::null_mut();
@@ -618,7 +617,6 @@ pub use entry_socket_address_tcp_host_end as reovim_event_socket_socket_address_
 
 /// # Safety
 /// Retains Neovim's C `socket_watcher_init` entry point contract.
-#[unsafe(export_name = "socket_watcher_init")]
 pub unsafe extern "C" fn entry_socket_watcher_init(
     loop_: *mut c_void,
     w: *mut c_void,
@@ -646,7 +644,6 @@ export!(op_void "socket_watcher_close", entry_socket_watcher_close, reovim_event
 
 /// # Safety
 /// Native layout/scratch and callback payloads remain live until completion and close.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_socket_alive(
     loop_: *mut c_void,
     addr: *const u8,

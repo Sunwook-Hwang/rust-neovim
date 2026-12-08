@@ -1,44 +1,11 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
-use crate::utf8::{byte_length, decode, lead_length};
+use crate::utf8::{decode, lead_length};
 type FirstCompose = unsafe extern "C" fn(i32) -> bool;
 type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
 
-/// Decode and validate one UTF-8 character from `bytes`, visiting each continuation byte once.
-/// Returns `None` for an empty or truncated character; an invalid continuation returns `(1, lead)`.
-#[inline]
-pub fn decode_bounded_slice(bytes: &[u8]) -> Option<(usize, i32)> {
-    let &first = bytes.first()?;
-    let len = lead_length(first);
-    if len == 1 {
-        return Some((1, first.into()));
-    }
-    if bytes.len() < len {
-        for &byte in &bytes[1..] {
-            if byte & 0xc0 != 0x80 {
-                return Some((1, first.into()));
-            }
-        }
-        return None;
-    }
-    let mut code = i32::from(first & (0x7f >> len));
-    for &byte in &bytes[1..len] {
-        if byte & 0xc0 != 0x80 {
-            return Some((1, first.into()));
-        }
-        code = (code << 6) | i32::from(byte & 0x3f);
-    }
-    Some((len, code))
-}
-
-/// Decode one UTF-8 character within `bytes`, falling back to `(1, first as i32)` when
-/// `bytes` ends mid-sequence (matching Neovim `vim_strnsize` / `utf_ptr2len_len` on truncated leads).
-#[inline]
-pub fn decode_bounded_or_byte_slice(bytes: &[u8]) -> (usize, i32) {
-    let Some(&first) = bytes.first() else {
-        return (0, 0);
-    };
-    decode_bounded_slice(bytes).unwrap_or((1, first.into()))
-}
+pub use crate::utf8::{
+    decode_bounded_slice, decode_with_length_slice as decode_bounded_or_byte_slice,
+};
 
 // Decode and validate together: each continuation byte is visited once.
 // None means a truncated character; an invalid continuation returns the lead.
@@ -134,6 +101,26 @@ pub fn store_first_slice(bytes: &[u8], first: bool, mut store: impl FnMut(&[u8])
     }
 }
 
+/// Safe slice core for [`ptr2schar`]: encodes the first screen cluster in `bytes`
+/// into `(schar, first_codepoint)`.
+pub fn ptr2schar_slice(
+    bytes: &[u8],
+    first_compose: impl Fn(i32) -> bool,
+    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
+    mut store: impl FnMut(&[u8]) -> u32,
+) -> (u32, i32) {
+    let decoded = decode_bounded_or_byte_slice(bytes);
+    let code = decoded.1;
+    let first = code >= 0x80 && first_compose(code);
+    let max_len = 31 - usize::from(first);
+    let len = screen_cluster(&bytes[..bytes.len().min(max_len)], decoded, &mut compose);
+    if len == 1 && bytes.first().is_some_and(|&b| b >= 0x80) {
+        return (0, code);
+    }
+    let schar = store_first_slice(&bytes[..len], first, &mut store);
+    (schar, code)
+}
+
 /// # Safety
 /// `p` is NUL-terminated, `firstc` is writable; `breaks` implements utf8proc.
 pub unsafe fn reovim_utfc_ptr2schar_direct(
@@ -160,33 +147,78 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     firstc: *mut i32,
     first_compose: impl Fn(i32) -> bool,
-    compose: C,
+    mut compose: C,
     store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
-    // SAFETY: caller provides terminated input and valid callbacks/output.
+    // SAFETY: caller provides NUL-terminated input, writable `firstc`, and valid callbacks.
     unsafe {
-        let decoded = decode_bounded(p, usize::MAX).unwrap();
-        let code = decoded.1;
-        *firstc = code;
-        let first = code >= 0x80 && first_compose(code);
-        let mut compose = compose;
-        let max_len = 31 - usize::from(first);
-        let cstr_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let len = screen_cluster(
-            &cstr_bytes[..cstr_bytes.len().min(max_len)],
-            decoded,
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let (schar, code) = ptr2schar_slice(
+            bytes,
+            first_compose,
             |a, b, s| compose(a, b, s),
+            |s| store(s.as_ptr(), s.len()),
         );
-        if len == 1 && *p >= 0x80 {
-            return 0;
-        }
-        let slice = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(p, len)
-        };
-        store_first_slice(slice, first, |s| store(s.as_ptr(), s.len()))
+        *firstc = code;
+        schar
     }
+}
+
+/// Safe slice core for [`decode_cluster`]: decodes the first grapheme cluster in `bytes`,
+/// returning `(schar, byte_len, first_codepoint)`.
+pub fn decode_cluster_slice(
+    bytes: &[u8],
+    first_compose: impl Fn(i32) -> bool,
+    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
+    mut store: impl FnMut(&[u8]) -> u32,
+) -> (u32, i32, i32) {
+    let Some(&first_byte) = bytes.first() else {
+        return (0, 0, 0);
+    };
+    if first_byte == 0 {
+        return (0, 0, 0);
+    }
+    let (mut len, mut previous) = decode_bounded_or_byte_slice(bytes);
+    let firstc = previous;
+    if len == 1 && first_byte >= 0x80 {
+        return (0, 1, firstc);
+    }
+    let first = previous >= 0x80 && first_compose(previous);
+    // A following ASCII byte or NUL cannot extend this cluster. Its glyph
+    // needs no bounded-prefix bookkeeping, and its full length is known.
+    if bytes.get(len).copied().unwrap_or(0) < 0x80 {
+        let schar = store_first_slice(&bytes[..len], first, &mut store);
+        return (schar, len as i32, firstc);
+    }
+    let max = 31 - usize::from(first);
+    let mut prefix = len;
+    let mut prefix_open = true;
+    let mut state = 0;
+    while let Some(&next_byte) = bytes.get(len) {
+        if next_byte < 0x80 {
+            break;
+        }
+        let rest = &bytes[len..];
+        let remaining = max.saturating_sub(len);
+        // Only the rare prefix boundary needs a bounded recheck. An invalid
+        // continuation beyond the prefix must not admit its lead byte.
+        prefix_open = prefix_open
+            && remaining > 0
+            && (lead_length(next_byte) <= remaining
+                || rest.len() < remaining
+                || crate::utf8::byte_length_slice(&rest[..remaining]) <= remaining);
+        let (next_len, next) = decode_bounded_or_byte_slice(rest);
+        if !compose(previous, next, &mut state) {
+            break;
+        }
+        previous = next;
+        len += next_len;
+        if prefix_open {
+            prefix = len;
+        }
+    }
+    let schar = store_first_slice(&bytes[..prefix], first, &mut store);
+    (schar, len as i32, firstc)
 }
 
 #[inline]
@@ -198,55 +230,46 @@ pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     mut compose: C,
     store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
-    // SAFETY: caller supplies terminated bytes, writable outputs and valid callbacks.
+    // SAFETY: caller supplies NUL-terminated bytes, writable outputs and valid callbacks.
     unsafe {
-        let (mut len, mut previous) = decode_bounded(p, usize::MAX).unwrap();
-        *firstc = previous;
-        if *p == 0 {
-            *length = 0;
-            return 0;
-        }
-        if len == 1 && *p >= 0x80 {
-            *length = 1;
-            return 0;
-        }
-        let first = previous >= 0x80 && first_compose(previous);
-        // A following ASCII byte or NUL cannot extend this cluster. Its glyph
-        // needs no bounded-prefix bookkeeping, and its full length is known.
-        if *p.add(len) < 0x80 {
-            *length = len as i32;
-            return store_first_slice(core::slice::from_raw_parts(p, len), first, |s| {
-                store(s.as_ptr(), s.len())
-            });
-        }
-        let max = 31 - usize::from(first);
-        let mut prefix = len;
-        let mut prefix_open = true;
-        let mut state = 0;
-        while *p.add(len) >= 0x80 {
-            let next_ptr = p.add(len);
-            let remaining = max.saturating_sub(len);
-            // Only the rare prefix boundary needs a bounded recheck. An invalid
-            // continuation beyond the prefix must not admit its lead byte.
-            prefix_open = prefix_open
-                && remaining > 0
-                && (lead_length(*next_ptr) <= remaining
-                    || byte_length(next_ptr, remaining) <= remaining);
-            let (next_len, next) = decode_bounded(next_ptr, usize::MAX).unwrap();
-            if !compose(previous, next, &mut state) {
-                break;
-            }
-            previous = next;
-            len += next_len;
-            if prefix_open {
-                prefix = len;
-            }
-        }
-        *length = len as i32;
-        store_first_slice(core::slice::from_raw_parts(p, prefix), first, |s| {
-            store(s.as_ptr(), s.len())
-        })
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        let (schar, len, code) = decode_cluster_slice(
+            bytes,
+            first_compose,
+            |a, b, s| compose(a, b, s),
+            |s| store(s.as_ptr(), s.len()),
+        );
+        *length = len;
+        *firstc = code;
+        schar
     }
+}
+
+/// Safe slice core for [`ptrlen2schar`]: encodes up to `bytes.len()` bytes of a cluster
+/// into `(schar, first_codepoint)`.
+pub fn ptrlen2schar_slice(
+    bytes: &[u8],
+    first_compose: impl Fn(i32) -> bool,
+    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
+    mut store: impl FnMut(&[u8]) -> u32,
+) -> (u32, i32) {
+    let Some(&first_byte) = bytes.first() else {
+        return (0, 0);
+    };
+    if bytes.len() == 1 && first_byte >= 0x80 {
+        return (0, i32::from(first_byte));
+    }
+    let decoded = decode_bounded_or_byte_slice(bytes);
+    let code = decoded.1;
+    let first = code >= 0x80 && first_compose(code);
+    let max = 31 - usize::from(first);
+    let len = if bytes.len() > max {
+        screen_cluster(&bytes[..max], decoded, &mut compose)
+    } else {
+        bytes.len()
+    };
+    let schar = store_first_slice(&bytes[..len], first, &mut store);
+    (schar, code)
 }
 
 /// # Safety
@@ -278,30 +301,24 @@ pub unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     len: i32,
     firstc: *mut i32,
     first_compose: impl Fn(i32) -> bool,
-    compose: C,
+    mut compose: C,
     store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
-    // SAFETY: caller provides readable input, valid length and callbacks/output.
+    // SAFETY: caller provides readable input for `len` bytes, writable `firstc`, and valid callbacks.
     unsafe {
-        if len == 0 || (len == 1 && *p >= 0x80) {
+        if len <= 0 {
             *firstc = i32::from(*p);
             return 0;
         }
-        let decoded = decode_bounded(p, usize::MAX).unwrap();
-        let code = decoded.1;
+        let bytes = core::slice::from_raw_parts(p, len as usize);
+        let (schar, code) = ptrlen2schar_slice(
+            bytes,
+            first_compose,
+            |a, b, s| compose(a, b, s),
+            |s| store(s.as_ptr(), s.len()),
+        );
         *firstc = code;
-        let first = code >= 0x80 && first_compose(code);
-        let mut compose = compose;
-        let max = 31 - i32::from(first);
-        let len = if len > max {
-            let slice = core::slice::from_raw_parts(p, max as usize);
-            screen_cluster(slice, decoded, |a, b, s| compose(a, b, s)) as i32
-        } else {
-            len
-        };
-        store_first_slice(core::slice::from_raw_parts(p, len as usize), first, |s| {
-            store(s.as_ptr(), s.len())
-        })
+        schar
     }
 }
 
@@ -316,6 +333,25 @@ pub struct CharInfo {
 pub struct StrCharInfo {
     pub ptr: *mut u8,
     pub chr: CharInfo,
+}
+
+/// Safe slice equivalent of [`char_info`]: returns `(byte_len, value)`, with negative
+/// `value` and `byte_len = 1` for invalid or truncated UTF-8 sequences.
+#[inline]
+pub fn char_info_slice(bytes: &[u8]) -> (usize, i32) {
+    let Some(&first) = bytes.first() else {
+        return (0, 0);
+    };
+    if first < 0x80 {
+        return (1, i32::from(first));
+    }
+    let len = lead_length(first);
+    let value = crate::utf8::decode_slice(bytes, len);
+    if value < 0 {
+        (1, value)
+    } else {
+        (len, value)
+    }
 }
 
 pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
@@ -401,19 +437,31 @@ fn tabstop_padding_slice(col: i32, vts: &[i32]) -> i32 {
     last - (col - tabcol) % last
 }
 
+/// Safe pure tabstop padding calculation for optional `vartabs`.
+#[inline]
+pub fn tabstop_padding(col: i32, ts: i64, vartabs: Option<&[i32]>) -> i32 {
+    match vartabs {
+        Some(vts) if !vts.is_empty() => tabstop_padding_slice(col, vts),
+        _ => {
+            let ts = if ts == 0 { 8 } else { ts };
+            (ts - i64::from(col) % ts) as i32
+        }
+    }
+}
+
 /// # Safety
 /// vts is null or a Neovim vartabstop array (vts[0] = count, vts[1..=count] > 0).
 /// nonnegative, and cumulative widths must fit i32, matching the C contract.
 pub unsafe fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
-    let ts = if ts == 0 { 8 } else { ts };
     // SAFETY: caller supplies null or a valid vartabstop array with `vts[0]` entries.
     let slice = unsafe {
         if vts.is_null() || *vts == 0 {
-            return (ts - i64::from(col) % ts) as i32;
+            None
+        } else {
+            Some(core::slice::from_raw_parts(vts.add(1), *vts as usize))
         }
-        core::slice::from_raw_parts(vts.add(1), *vts as usize)
     };
-    tabstop_padding_slice(col, slice)
+    tabstop_padding(col, ts, slice)
 }
 
 pub fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
@@ -438,6 +486,18 @@ pub struct LineOptions {
     pub chartab: *const u8,
 }
 
+/// Borrowed safe configuration for [`linesize_slice`].
+pub struct LineConfig<'a> {
+    pub use_tabstop: bool,
+    pub wrap: bool,
+    pub width1: i32,
+    pub width2: i32,
+    pub tabstop: i64,
+    pub vartabs: Option<&'a [i32]>,
+    pub chartab: &'a [u8; 256],
+    pub width_table: crate::unicode::WidthTable<'a>,
+}
+
 /// # Safety
 /// `line`/`options` obey the traversal contract; `width_options` has readable tables; `property`/`breaks` implement the host Unicode rules.
 #[allow(clippy::too_many_arguments)]
@@ -451,15 +511,67 @@ pub unsafe fn reovim_linesize_unicode(
     breaks: crate::grapheme::Break,
     arabic: bool,
 ) -> i32 {
+    static EMPTY_CHARTAB: [u8; 256] = [0; 256];
+    if limit <= 0 {
+        return start;
+    }
     // SAFETY: caller supplies valid line, option snapshots and callbacks.
     unsafe {
-        linesize_loop(
-            line,
+        let o = &*options;
+        let w = &*width_options;
+        let bytes = if limit == i32::MAX {
+            core::ffi::CStr::from_ptr(line.cast()).to_bytes()
+        } else {
+            let max_scan = (limit as usize).saturating_add(16);
+            let mut scan = 0usize;
+            while scan < max_scan && *line.add(scan) != 0 {
+                scan += 1;
+            }
+            core::slice::from_raw_parts(line, scan)
+        };
+        let vartabs = if o.vartabs.is_null() || *o.vartabs == 0 {
+            None
+        } else {
+            Some(core::slice::from_raw_parts(
+                o.vartabs.add(1),
+                *o.vartabs as usize,
+            ))
+        };
+        let chartab = if o.chartab.is_null() {
+            &EMPTY_CHARTAB
+        } else {
+            &*o.chartab.cast::<[u8; 256]>()
+        };
+        let config = LineConfig {
+            use_tabstop: o.use_tabstop,
+            wrap: o.wrap,
+            width1: o.width1,
+            width2: o.width2,
+            tabstop: o.tabstop,
+            vartabs,
+            chartab,
+            width_table: crate::unicode::WidthTable {
+                chartab: if w.chartab.is_null() {
+                    &EMPTY_CHARTAB
+                } else {
+                    &*w.chartab.cast::<[u8; 256]>()
+                },
+                intervals: if w.intervals.is_null() || w.count == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(w.intervals, w.count)
+                },
+                ambiguous: w.ambiguous,
+                emoji: w.emoji,
+            },
+        };
+        linesize_slice(
+            bytes,
             start,
             limit,
-            options,
+            &config,
+            |ch| property(ch),
             |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            |p, c, len| crate::unicode::decoded_cells(p, c, len, &*width_options, property),
         )
     }
 }
@@ -544,81 +656,90 @@ pub fn adjust_wide_wrap(
     }
 }
 
-unsafe fn linesize_loop<
-    F: FnMut(*const u8, i32, i32) -> i32,
-    C: FnMut(i32, i32, *mut i32) -> bool,
->(
-    line: *mut u8,
+/// Safe slice core for [`reovim_linesize_unicode`]: computes display cell width from
+/// `start` across up to `limit` bytes of `bytes` (stopping at any NUL byte).
+pub fn linesize_slice(
+    bytes: &[u8],
     start: i32,
     limit: i32,
-    options: *const LineOptions,
-    mut compose: C,
-    mut width: F,
+    config: &LineConfig<'_>,
+    mut property: impl FnMut(i32) -> u32,
+    mut compose: impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> i32 {
-    // SAFETY: caller supplies valid line, options, and callbacks.
-    unsafe {
-        let o = &*options;
-        let mut cur = char_info(line);
-        let mut col = start;
-        while cur.ptr.offset_from(line) < limit as isize && *cur.ptr != 0 {
-            while *cur.ptr > 0
-                && *cur.ptr < 0x80
-                && *cur.ptr.add(1) < 0x80
-                && cur.ptr.offset_from(line) < limit as isize
-            {
-                let byte = *cur.ptr;
-                let cells = if byte == b'\t' && o.use_tabstop {
-                    reovim_tabstop_padding(col, o.tabstop, o.vartabs)
-                } else {
-                    i32::from(*o.chartab.add(byte as usize) & 7)
-                };
-                let Some(next_col) = add_cells_clamped(col, cells) else {
-                    return i32::MAX;
-                };
-                col = next_col;
-                cur.ptr = cur.ptr.add(1);
-            }
-            if cur.ptr.offset_from(line) >= limit as isize || *cur.ptr == 0 {
-                break;
-            }
-            if *cur.ptr < 0x80 {
-                cur.chr = CharInfo {
-                    value: i32::from(*cur.ptr),
-                    len: 1,
-                };
-            }
-            let c = cur.chr.value;
-            let cells = if c == 9 && o.use_tabstop {
-                reovim_tabstop_padding(col, o.tabstop, o.vartabs)
+    if limit <= 0 {
+        return start;
+    }
+    let limit = (limit as usize).min(bytes.len());
+    let mut pos = 0usize;
+    let mut col = start;
+    while pos < limit && bytes[pos] != 0 {
+        while pos < limit
+            && bytes[pos] > 0
+            && bytes[pos] < 0x80
+            && bytes.get(pos + 1).copied().unwrap_or(0) < 0x80
+        {
+            let byte = bytes[pos];
+            let cells = if byte == b'\t' && config.use_tabstop {
+                tabstop_padding(col, config.tabstop, config.vartabs)
             } else {
-                let w = if c < 0 {
-                    4
-                } else if *cur.ptr < 0x80 {
-                    i32::from(*o.chartab.add(*cur.ptr as usize) & 7)
-                } else {
-                    if c <= 0 {
-                        4
-                    } else if c < 0x80 {
-                        i32::from(*o.chartab.add(c as usize) & 7)
-                    } else {
-                        width(cur.ptr, c, cur.chr.len)
-                    }
-                };
-                adjust_wide_wrap(w, c, col, o.wrap, o.width1, o.width2)
-            };
-            let next = cur.ptr.add(cur.chr.len as usize);
-            cur = if *next < 0x80 {
-                char_info(next)
-            } else {
-                next_impl(cur, &mut compose)
+                i32::from(config.chartab[byte as usize] & 7)
             };
             let Some(next_col) = add_cells_clamped(col, cells) else {
                 return i32::MAX;
             };
             col = next_col;
+            pos += 1;
         }
-        col
+        if pos >= limit || bytes[pos] == 0 {
+            break;
+        }
+        let (chr_len, c) = char_info_slice(&bytes[pos..]);
+        let cells = if c == 9 && config.use_tabstop {
+            tabstop_padding(col, config.tabstop, config.vartabs)
+        } else {
+            let w = if c <= 0 {
+                4
+            } else if c < 0x80 {
+                i32::from(config.chartab[c as usize] & 7)
+            } else {
+                let (base_cells, prop) = crate::unicode::cells_info_with::<true>(
+                    c,
+                    &config.width_table,
+                    &mut property,
+                );
+                if base_cells == 1
+                    && config.width_table.emoji
+                    && prop & 8 != 0
+                    && bytes
+                        .get(pos + chr_len..)
+                        .is_some_and(|tail| decode_bounded_or_byte_slice(tail).1 == 0xfe0f)
+                {
+                    2
+                } else {
+                    base_cells
+                }
+            };
+            adjust_wide_wrap(w, c, col, config.wrap, config.width1, config.width2)
+        };
+        let Some(next_col) = add_cells_clamped(col, cells) else {
+            return i32::MAX;
+        };
+        col = next_col;
+        pos += chr_len;
+        if pos < limit && bytes.get(pos).copied().unwrap_or(0) >= 0x80 {
+            let mut previous = c;
+            let mut state = 0;
+            while pos < limit && bytes[pos] >= 0x80 {
+                let (next_len, value) = char_info_slice(&bytes[pos..]);
+                if !compose(previous, value, &mut state) {
+                    break;
+                }
+                previous = value;
+                pos += next_len;
+            }
+        }
     }
+    col
 }
 
 #[cfg(test)]
@@ -703,5 +824,101 @@ mod tests {
         let spaces = b"abc defg ";
         assert_eq!(scan_printable_ascii_bytes::<false>(spaces, 8), 8);
         assert_eq!(scan_printable_ascii_bytes::<true>(spaces, 8), 0);
+    }
+
+    #[test]
+    fn slice_cluster_and_schar_helpers() {
+        let mut stored = Vec::new();
+        assert_eq!(
+            ptr2schar_slice(b"", |_| false, |_, _, _| false, |_| 99),
+            (0, 0)
+        );
+        assert_eq!(
+            ptr2schar_slice(b"\x80", |_| false, |_, _, _| false, |_| 99),
+            (0, 0x80)
+        );
+        assert_eq!(
+            ptr2schar_slice("é".as_bytes(), |_| true, |_, _, _| false, |s| {
+                stored.extend_from_slice(s);
+                77
+            }),
+            (u32::from_ne_bytes([b' ', 0xc3, 0xa9, 0]), 'é' as i32)
+        );
+        assert!(stored.is_empty());
+
+        let (sc, len, code) = decode_cluster_slice(
+            "e\u{0301}x".as_bytes(),
+            |_| false,
+            |_, next, _| next == 0x0301,
+            |s| {
+                stored.extend_from_slice(s);
+                55
+            },
+        );
+        assert_eq!((sc, len, code), (u32::from_ne_bytes([b'e', 0xcc, 0x81, 0]), 3, b'e' as i32));
+
+        assert_eq!(
+            ptrlen2schar_slice(b"\x80", |_| false, |_, _, _| false, |_| 99),
+            (0, 0x80)
+        );
+        assert_eq!(
+            ptrlen2schar_slice(b"abc", |_| false, |_, _, _| false, |_| 99),
+            (u32::from_ne_bytes([b'a', b'b', b'c', 0]), b'a' as i32)
+        );
+    }
+
+    #[test]
+    fn char_info_tabstop_and_linesize_slice_behavior() {
+        assert_eq!(char_info_slice(b""), (0, 0));
+        assert_eq!(char_info_slice(b"Z"), (1, b'Z' as i32));
+        assert_eq!(char_info_slice(&[0xe2, 0x82]), (1, -1));
+        assert_eq!(char_info_slice(&[0xc0, 0x80]), (2, 0));
+
+        assert_eq!(tabstop_padding(3, 0, None), 5);
+        assert_eq!(tabstop_padding(3, 4, Some(&[])), 1);
+        assert_eq!(tabstop_padding(3, 4, Some(&[4, 8])), 1);
+
+        let mut chartab = [0u8; 256];
+        chartab[0x20..=0x7e].fill(0x11);
+        chartab[b'\t' as usize] = 2;
+        let config = LineConfig {
+            use_tabstop: true,
+            wrap: true,
+            width1: 8,
+            width2: 8,
+            tabstop: 4,
+            vartabs: None,
+            chartab: &chartab,
+            width_table: crate::unicode::WidthTable {
+                chartab: &chartab,
+                intervals: &[],
+                ambiguous: false,
+                emoji: true,
+            },
+        };
+        let prop = |c: i32| if c == 0x2600 { 8 } else if c == 0x4e00 { 2 } else { 1 };
+        let compose = |_: i32, next: i32, _: &mut i32| matches!(next, 0x0301 | 0xfe0f);
+
+        assert_eq!(linesize_slice(b"a\tb", 0, 0, &config, prop, compose), 0);
+        assert_eq!(linesize_slice(b"a\tb", 0, 10, &config, prop, compose), 5);
+        // Wide CJK char at col 7 (width1 - 1 = 7) wraps with width 3.
+        assert_eq!(
+            linesize_slice("aaaaaaa\u{4e00}".as_bytes(), 0, 20, &config, prop, compose),
+            10
+        );
+        // Variation selector U+FE0F widens base emoji char with property bit 8 from 1 to 2.
+        assert_eq!(
+            linesize_slice("\u{2600}\u{fe0f}".as_bytes(), 0, 20, &config, prop, compose),
+            2
+        );
+        // Invalid UTF-8 renders as 4 cells and combining mark is skipped without extra cells.
+        assert_eq!(
+            linesize_slice(b"\xe2x\xcc\x81", 0, 10, &config, prop, compose),
+            5
+        );
+        assert_eq!(
+            linesize_slice(b"ab", i32::MAX, 2, &config, prop, compose),
+            i32::MAX
+        );
     }
 }
