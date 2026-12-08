@@ -13,33 +13,47 @@ pub union Argument {
     pub float: f64,
     pub pointer: *const c_void,
 }
-struct Output {
-    buffer: *mut u8,
-    capacity: usize,
+struct Output<'a> {
+    buffer: Option<&'a mut [u8]>,
     length: usize,
     available: bool,
 }
-impl Output {
-    unsafe fn bytes(&mut self, source: *const u8, length: usize) {
-        unsafe {
-            if self.available {
-                let space = self.capacity - self.length;
-                ptr::copy(source, self.buffer.add(self.length), length.min(space));
-                self.available = length < space;
-            }
-            self.length = self.length.wrapping_add(length);
+impl<'a> Output<'a> {
+    fn new(buffer: Option<&'a mut [u8]>) -> Self {
+        let buffer = buffer.filter(|b| !b.is_empty());
+        let available = buffer.is_some();
+        Self {
+            buffer,
+            length: 0,
+            available,
         }
     }
-    unsafe fn padding(&mut self, byte: u8, length: usize) {
-        unsafe {
-            if self.available {
-                let space = self.capacity - self.length;
-                self.buffer
-                    .add(self.length)
-                    .write_bytes(byte, length.min(space));
-                self.available = length < space;
-            }
-            self.length = self.length.wrapping_add(length);
+    fn bytes(&mut self, source: &[u8]) {
+        if self.available
+            && let Some(buf) = self.buffer.as_deref_mut()
+        {
+            let space = buf.len() - self.length;
+            let copy_len = source.len().min(space);
+            buf[self.length..self.length + copy_len].copy_from_slice(&source[..copy_len]);
+            self.available = source.len() < space;
+        }
+        self.length = self.length.wrapping_add(source.len());
+    }
+    fn padding(&mut self, byte: u8, length: usize) {
+        if self.available
+            && let Some(buf) = self.buffer.as_deref_mut()
+        {
+            let space = buf.len() - self.length;
+            let fill_len = length.min(space);
+            buf[self.length..self.length + fill_len].fill(byte);
+            self.available = length < space;
+        }
+        self.length = self.length.wrapping_add(length);
+    }
+    fn terminate(&mut self) {
+        if let Some(buf) = self.buffer.as_deref_mut() {
+            let end = self.length.min(buf.len() - 1);
+            buf[end] = 0;
         }
     }
 }
@@ -167,11 +181,70 @@ fn digits<const BASE: u64>(mut number: u64, uppercase: bool, buffer: &mut [u8]) 
     }
     length
 }
-unsafe fn remove_byte(buffer: *mut u8, length: &mut usize, index: usize) {
-    unsafe {
-        ptr::copy(buffer.add(index + 1), buffer.add(index), *length - index);
+fn remove_byte(buffer: &mut [u8], length: &mut usize, index: usize) {
+    if index < *length && *length < buffer.len() {
+        buffer.copy_within(index + 1..=*length, index);
         *length -= 1;
     }
+}
+
+/// Normalizes formatted float exponent/trailing-zero representation in place (`%g`/`%G`/`%e`/`%E`).
+fn normalize_float_buffer(
+    temporary: &mut [u8],
+    length: &mut usize,
+    spec: u8,
+    remove: bool,
+    specified: bool,
+) {
+    if remove {
+        let mut end = if matches!(spec, b'f' | b'F') {
+            length.checked_sub(1)
+        } else {
+            temporary[..*length]
+                .iter()
+                .position(|&byte| byte == if spec == b'e' { b'e' } else { b'E' })
+                .map(|exponent| {
+                    if temporary[exponent + 1] == b'+' {
+                        remove_byte(temporary, length, exponent + 1);
+                    }
+                    let index = exponent
+                        + if temporary[exponent + 1] == b'-' {
+                            2
+                        } else {
+                            1
+                        };
+                    while temporary[index] == b'0' {
+                        remove_byte(temporary, length, index);
+                    }
+                    exponent - 1
+                })
+        };
+        if !specified && let Some(ref mut end) = end {
+            while *end > 2 && temporary[*end] == b'0' && temporary[*end - 1] != b'.' {
+                remove_byte(temporary, length, *end);
+                *end -= 1;
+            }
+        }
+    } else if let Some(exponent) = temporary[..*length]
+        .iter()
+        .position(|&byte| byte == if spec == b'e' { b'e' } else { b'E' })
+        && matches!(temporary[exponent + 1], b'+' | b'-')
+        && temporary[exponent + 2] == b'0'
+        && temporary[exponent + 3].is_ascii_digit()
+        && temporary[exponent + 4].is_ascii_digit()
+    {
+        remove_byte(temporary, length, exponent + 2);
+    }
+}
+
+/// Computes the next power-of-two capacity (up to 32-bit shift doubling) for `Builder`.
+#[inline]
+fn next_builder_capacity(needed: usize) -> usize {
+    let mut capacity = needed.wrapping_sub(1);
+    for shift in [1, 2, 4, 8, 16] {
+        capacity |= capacity >> shift;
+    }
+    capacity.wrapping_add(1)
 }
 /// # Safety
 /// Host services, native values and va_list context obey their C contracts.
@@ -195,12 +268,12 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
         {
             return 0;
         }
-        let mut output = Output {
-            buffer,
-            capacity,
-            length: 0,
-            available: capacity != 0,
+        let out_slice = if capacity > 0 && !buffer.is_null() {
+            Some(core::slice::from_raw_parts_mut(buffer, capacity))
+        } else {
+            None
         };
+        let mut output = Output::new(out_slice);
         let mut args = Arguments {
             types,
             index: 1,
@@ -222,7 +295,8 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     while !matches!(*p, 0 | b'%') {
                         p = p.add(1);
                     }
-                    output.bytes(begin, p.offset_from(begin) as usize);
+                    let span = p.offset_from(begin) as usize;
+                    output.bytes(core::slice::from_raw_parts(begin, span));
                     continue;
                 }
                 let mut width = 0usize;
@@ -589,58 +663,13 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                 fmt.as_ptr(),
                                 value,
                             ) as usize;
-                            if remove {
-                                let mut end = if matches!(spec, b'f' | b'F') {
-                                    Some(length - 1)
-                                } else {
-                                    temporary[..length]
-                                        .iter()
-                                        .position(|&byte| {
-                                            byte == if spec == b'e' { b'e' } else { b'E' }
-                                        })
-                                        .map(|exponent| {
-                                            if temporary[exponent + 1] == b'+' {
-                                                remove_byte(
-                                                    temporary.as_mut_ptr(),
-                                                    &mut length,
-                                                    exponent + 1,
-                                                );
-                                            }
-                                            let index = exponent
-                                                + if temporary[exponent + 1] == b'-' {
-                                                    2
-                                                } else {
-                                                    1
-                                                };
-                                            while temporary[index] == b'0' {
-                                                remove_byte(
-                                                    temporary.as_mut_ptr(),
-                                                    &mut length,
-                                                    index,
-                                                );
-                                            }
-                                            exponent - 1
-                                        })
-                                };
-                                if !specified && let Some(ref mut end) = end {
-                                    while *end > 2
-                                        && temporary[*end] == b'0'
-                                        && temporary[*end - 1] != b'.'
-                                    {
-                                        remove_byte(temporary.as_mut_ptr(), &mut length, *end);
-                                        *end -= 1;
-                                    }
-                                }
-                            } else if let Some(exponent) = temporary[..length]
-                                .iter()
-                                .position(|&byte| byte == if spec == b'e' { b'e' } else { b'E' })
-                                && matches!(temporary[exponent + 1], b'+' | b'-')
-                                && temporary[exponent + 2] == b'0'
-                                && temporary[exponent + 3].is_ascii_digit()
-                                && temporary[exponent + 4].is_ascii_digit()
-                            {
-                                remove_byte(temporary.as_mut_ptr(), &mut length, exponent + 2);
-                            }
+                            normalize_float_buffer(
+                                &mut temporary,
+                                &mut length,
+                                spec,
+                                remove,
+                                specified,
+                            );
                         }
                         if zero && width > length && (temporary[0] == b'-' || force) {
                             zeros = width - length;
@@ -668,12 +697,15 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     insertion = 0;
                 } else {
                     if insertion != 0 {
-                        output.bytes(text, insertion);
+                        output.bytes(core::slice::from_raw_parts(text, insertion));
                     }
                     output.padding(b'0', zeros);
                 }
                 if length > insertion {
-                    output.bytes(text.add(insertion), length - insertion);
+                    output.bytes(core::slice::from_raw_parts(
+                        text.add(insertion),
+                        length - insertion,
+                    ));
                 }
                 if left && width > length + zeros {
                     output.padding(b' ', width - length - zeros);
@@ -683,9 +715,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
             true
         })();
         if format_result {
-            if capacity > 0 {
-                *buffer.add(output.length.min(capacity - 1)) = 0;
-            }
+            output.terminate();
             if typed
                 && (*values.add(if positional != 0 {
                     positional as usize
@@ -717,11 +747,7 @@ pub unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
         if len >= remaining {
             let needed = (*builder).size.wrapping_add(len).wrapping_add(1);
             if (*builder).capacity < needed {
-                let mut capacity = needed.wrapping_sub(1);
-                for shift in [1, 2, 4, 8, 16] {
-                    capacity |= capacity >> shift;
-                }
-                capacity = capacity.wrapping_add(1);
+                let capacity = next_builder_capacity(needed);
                 (*builder).capacity = capacity;
                 (*builder).items =
                     crate::allocation::xrealloc((*builder).items.cast(), capacity).cast();
@@ -765,5 +791,70 @@ pub unsafe fn arena_push_fmt(
     args: core::fmt::Arguments<'_>,
 ) -> crate::decoration::ApiString {
     let text = std::fmt::format(args);
+    // SAFETY: Caller passes a valid initialized `Arena` pointer.
     unsafe { arena_push_bytes(arena, text.as_bytes()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Output, digits, next_builder_capacity, normalize_float_buffer, remove_byte};
+
+    #[test]
+    fn output_truncates_and_tracks_full_length() {
+        let mut buf = [b'x'; 5];
+        let mut out = Output::new(Some(&mut buf));
+        out.bytes(b"ab");
+        out.padding(b'0', 2);
+        out.bytes(b"cd");
+        out.terminate();
+        assert_eq!(out.length, 6);
+        assert_eq!(&buf, b"ab00\0");
+
+        let mut empty = Output::new(None);
+        empty.bytes(b"hello");
+        empty.padding(b' ', 3);
+        empty.terminate();
+        assert_eq!(empty.length, 8);
+    }
+
+    #[test]
+    fn remove_byte_and_normalize_float_buffer_match_printf_rules() {
+        let mut buf = [0u8; 32];
+        let src = b"1.5000\0";
+        buf[..src.len()].copy_from_slice(src);
+        let mut len = src.len() - 1;
+        normalize_float_buffer(&mut buf, &mut len, b'f', true, false);
+        assert_eq!(&buf[..len], b"1.5");
+
+        let src_e = b"1.2000e+05\0";
+        buf[..src_e.len()].copy_from_slice(src_e);
+        len = src_e.len() - 1;
+        normalize_float_buffer(&mut buf, &mut len, b'e', true, false);
+        assert_eq!(&buf[..len], b"1.2e5");
+
+        let src_e3 = b"1.23e+005\0";
+        buf[..src_e3.len()].copy_from_slice(src_e3);
+        len = src_e3.len() - 1;
+        normalize_float_buffer(&mut buf, &mut len, b'e', false, true);
+        assert_eq!(&buf[..len], b"1.23e+05");
+
+        let mut small = *b"abcd\0";
+        let mut slen = 4;
+        remove_byte(&mut small, &mut slen, 1);
+        assert_eq!(slen, 3);
+        assert_eq!(&small[..4], b"acd\0");
+    }
+
+    #[test]
+    fn digits_and_builder_capacity() {
+        let mut buf = [0u8; 32];
+        let n = digits::<16>(0x2a, true, &mut buf);
+        assert_eq!(&buf[..n], b"2A");
+        let n = digits::<2>(10, false, &mut buf);
+        assert_eq!(&buf[..n], b"1010");
+        assert_eq!(next_builder_capacity(1), 1);
+        assert_eq!(next_builder_capacity(5), 8);
+        assert_eq!(next_builder_capacity(16), 16);
+        assert_eq!(next_builder_capacity(17), 32);
+    }
 }

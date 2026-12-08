@@ -1,14 +1,8 @@
 //! Include traversal keeps active and visited files in separate Rust collections.
 use super::*;
 use crate::regex::{Match, reovim_vim_regcomp, reovim_vim_regexec_string};
+use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveWindow, buf, win};
 use std::collections::VecDeque;
-const PATHHOST_BUF_FNAME: usize = 176;
-const PATHHOST_BUF_FFNAME: usize = 160;
-const PATHHOST_BUF_INCLUDE: usize = 10464;
-const PATHHOST_BUF_DEFINE: usize = 10456;
-const PATHHOST_BUF_NUMBER: usize = 0;
-/// `offsetof(win_T, w_set_curswant)`.
-pub(crate) const WIN_SET_CURSWANT: usize = 152;
 /// `IOSIZE`.
 pub(crate) const IO_SIZE: usize = 1025;
 /// `LSIZE`.
@@ -21,29 +15,45 @@ struct PathFile {
     matched: bool,
 }
 use crate::ffi::libc_ext::fclose;
-unsafe fn buffer_string(offset: usize) -> *mut u8 {
-    // SAFETY: Called on the main thread with a valid current buffer and canonical field `offset`.
-    unsafe {
-        ptr::read(
-            (*retired::current_buf())
-                .cast::<u8>()
-                .add(offset)
-                .cast::<*mut u8>(),
-        )
+#[inline]
+fn curbuf_ptr_field(field: FieldOffset<BufferTag, *mut u8>) -> *mut u8 {
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(field))
+}
+#[inline]
+fn curwin_cursor_line() -> i32 {
+    crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
+}
+#[inline]
+fn set_curwin_cursor_line(line: i32) {
+    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+        let mut pos = w.read(win::CURSOR);
+        pos.line = line;
+        w.write(win::CURSOR, pos);
+    }
+}
+#[inline]
+fn set_curwin_cursor_col_and_want(col: i32) {
+    if let Some(mut w) = crate::value::window::host::curwin_live_mut() {
+        let mut pos = w.read(win::CURSOR);
+        pos.col = col;
+        w.write(win::CURSOR, pos);
+        w.write(win::SET_CURSWANT, 1);
+    }
+}
+/// Pure Safe Rust trailing `\r`/`\n` stripper for NUL-terminated line buffers.
+fn strip_trailing_crlf(buf: &mut [u8]) {
+    let mut n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    if n > 0 && buf[n - 1] == b'\n' {
+        n -= 1;
+        buf[n] = 0;
+    }
+    if n > 0 && buf[n - 1] == b'\r' {
+        buf[n - 1] = 0;
     }
 }
 unsafe fn path_match(m: &mut Match, line: *mut u8, col: i32) -> bool {
     // SAFETY: `m.prog` is null or a compiled regex program and `line` is NUL-terminated.
     unsafe { !m.prog.is_null() && reovim_vim_regexec_string(m, line, col, false) }
-}
-unsafe fn cursor() -> *mut crate::value::mbyte::Position {
-    // SAFETY: Called on the main thread with a valid current window pointer.
-    unsafe {
-        (*retired::current_win())
-            .cast::<u8>()
-            .add(crate::regex::WINDOW_CURSOR)
-            .cast()
-    }
 }
 /// Pure Safe Rust builder for NUL-terminated path-search regex patterns, optionally
 /// wrapped in `\<...\>` word boundaries and stopping at the first embedded NUL.
@@ -106,7 +116,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     break 'compile;
                 }
             }
-            let mut inc = buffer_string(PATHHOST_BUF_INCLUDE);
+            let mut inc = curbuf_ptr_field(buf::INCLUDE);
             if *inc == 0 {
                 inc = *retired::include_option();
             }
@@ -116,7 +126,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     break 'compile;
                 }
             }
-            let mut def = buffer_string(PATHHOST_BUF_DEFINE);
+            let mut def = curbuf_ptr_field(buf::DEFINE);
             if *def == 0 {
                 def = *retired::define_option();
             }
@@ -131,7 +141,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             let use_match = inc_bytes.windows(3).any(|w| w == b"\\zs");
             let mut active: Vec<PathFile> = Vec::new();
             let mut visited: VecDeque<PathFile> = VecDeque::new();
-            let mut current_name = buffer_string(PATHHOST_BUF_FNAME);
+            let mut current_name = curbuf_ptr_field(buf::FNAME);
             let mut previous_name = ptr::null_mut();
             let mut displayed_depth = -1i32;
             let mut match_count = 1;
@@ -140,18 +150,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             let mut already = ptr::null_mut::<u8>();
             let preview = reovim_base::editor_globals::g_do_tagpreview();
             let mut saved_window = ptr::null_mut();
-            end_line = end_line.min(ptr::read(
-                (*retired::current_buf())
-                    .cast::<u8>()
-                    .add(super::BUF_LINES)
-                    .cast::<i32>(),
-            ));
+            let cur_lines =
+                crate::value::window::host::curbuf_live().map_or(0, |b| b.read(buf::LINES));
+            end_line = end_line.min(cur_lines);
             let mut line_number = start_line.min(end_line);
             let mut line = super::state::reovim_search_copy_line(line_number, file_line);
             'lines: loop {
                 if path_match(&mut include, line, 0) {
-                    let parent = if current_name == buffer_string(PATHHOST_BUF_FNAME) {
-                        buffer_string(PATHHOST_BUF_FFNAME)
+                    let parent = if current_name == curbuf_ptr_field(buf::FNAME) {
+                        curbuf_ptr_field(buf::FULL_NAME)
                     } else {
                         current_name
                     };
@@ -365,7 +372,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             break;
                         }
                         if action == 5 {
-                            if active.is_empty() && line_number == (*cursor()).line {
+                            if active.is_empty() && line_number == curwin_cursor_line() {
                                 break 'lines;
                             }
                             found = true;
@@ -448,8 +455,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         break 'completion;
                                     }
                                 }
-                                let filename = if current_name == buffer_string(PATHHOST_BUF_FNAME)
-                                {
+                                let filename = if current_name == curbuf_ptr_field(buf::FNAME) {
                                     ptr::null_mut()
                                 } else {
                                     current_name
@@ -502,7 +508,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             if count <= 0 {
                                 found = true;
                                 if active.is_empty()
-                                    && line_number == (*cursor()).line
+                                    && line_number == curwin_cursor_line()
                                     && preview == 0
                                 {
                                     super::retired::reovim_path_ui(12, ptr::null_mut());
@@ -530,17 +536,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             if !valid_window(saved_window) {
                                                 break 'lines;
                                             }
-                                            let buf = ptr::read(
-                                                saved_window
-                                                    .cast::<u8>()
-                                                    .add(crate::regex::WINDOW_BUFFER)
-                                                    .cast::<*mut c_void>(),
-                                            );
-                                            let number = ptr::read(
-                                                buf.cast::<u8>()
-                                                    .add(PATHHOST_BUF_NUMBER)
-                                                    .cast::<i32>(),
-                                            );
+                                            let Some(number) = LiveWindow::from_raw(saved_window)
+                                                .and_then(LiveWindow::buffer)
+                                                .map(|b| b.number())
+                                            else {
+                                                break 'lines;
+                                            };
                                             if crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                                                 number,
                                                 ptr::null_mut(),
@@ -555,7 +556,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         } else {
                                             super::previous_mark();
                                         }
-                                        (*cursor()).line = line_number;
+                                        set_curwin_cursor_line(line_number);
                                         super::retired::reovim_path_prepare(2);
                                     } else {
                                         let last = active.last().unwrap();
@@ -570,15 +571,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         {
                                             break 'lines;
                                         }
-                                        (*cursor()).line = last.line;
+                                        set_curwin_cursor_line(last.line);
                                     }
                                 }
                                 if action != 1 {
-                                    (*cursor()).col = start.offset_from(line) as i32;
-                                    *(*retired::current_win())
-                                        .cast::<u8>()
-                                        .add(WIN_SET_CURSWANT)
-                                        .cast::<i32>() = 1;
+                                    set_curwin_cursor_col_and_want(start.offset_from(line) as i32);
                                 }
                                 if preview != 0
                                     && *retired::current_win() != saved_window
@@ -624,19 +621,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     visited.push_front(file);
                     current_name = active
                         .last()
-                        .map_or_else(|| buffer_string(PATHHOST_BUF_FNAME), |f| f.name);
+                        .map_or_else(|| curbuf_ptr_field(buf::FNAME), |f| f.name);
                     displayed_depth = displayed_depth.min(active.len() as i32 - 1);
                 }
                 if let Some(last) = active.last_mut() {
                     last.line += 1;
-                    let mut n = core::ffi::CStr::from_ptr(line.cast()).to_bytes().len();
-                    if n > 0 && *line.add(n - 1) == b'\n' {
-                        n -= 1;
-                        *line.add(n) = 0;
-                    }
-                    if n > 0 && *line.add(n - 1) == b'\r' {
-                        *line.add(n - 1) = 0;
-                    }
+                    strip_trailing_crlf(core::slice::from_raw_parts_mut(line, LINE_SIZE));
                 } else if already.is_null() {
                     line_number += 1;
                     if line_number > end_line {
@@ -684,7 +674,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 
 #[cfg(test)]
 mod tests {
-    use super::build_path_pattern;
+    use super::{build_path_pattern, strip_trailing_crlf};
 
     #[test]
     fn build_path_pattern_wraps_whole_words_and_stops_at_nul() {
@@ -693,6 +683,25 @@ mod tests {
         assert_eq!(build_path_pattern(b"foo\0bar", true), b"\\<foo\\>\0");
         assert_eq!(build_path_pattern(b"", false), b"\0");
         assert_eq!(build_path_pattern(b"", true), b"\\<\\>\0");
+    }
+
+    #[test]
+    fn strip_trailing_crlf_trims_lf_and_crlf_in_place() {
+        let mut lf = *b"hello\n\0xx";
+        strip_trailing_crlf(&mut lf);
+        assert_eq!(&lf[..6], b"hello\0");
+
+        let mut crlf = *b"world\r\n\0x";
+        strip_trailing_crlf(&mut crlf);
+        assert_eq!(&crlf[..6], b"world\0");
+
+        let mut cr_only = *b"mac\r\0";
+        strip_trailing_crlf(&mut cr_only);
+        assert_eq!(&cr_only[..4], b"mac\0");
+
+        let mut empty = *b"\0abc";
+        strip_trailing_crlf(&mut empty);
+        assert_eq!(&empty[..1], b"\0");
     }
 }
 
