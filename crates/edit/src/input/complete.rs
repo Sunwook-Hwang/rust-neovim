@@ -55,6 +55,7 @@ pub(super) struct CompleteRuntimeState {
     pub(super) source_index: Cell<i32>,
     pub(super) best_count: Cell<i32>,
     pub(super) cached_count: Cell<i32>,
+    pub(super) sources: RefCell<Vec<Source>>,
 }
 
 impl CompleteRuntimeState {
@@ -99,6 +100,36 @@ impl CompleteRuntimeState {
             source_index: Cell::new(-1),
             best_count: Cell::new(0),
             cached_count: Cell::new(0),
+            sources: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn clear_sources(&self) {
+        self.sources.borrow_mut().clear();
+        self.source_index.set(-1);
+        self.source_count.set(0);
+    }
+
+    fn init_sources(&self, items: Vec<Source>) {
+        self.source_count.set(items.len() as i32);
+        *self.sources.borrow_mut() = items;
+    }
+
+    fn has_sources(&self) -> bool {
+        !self.sources.borrow().is_empty()
+    }
+
+    fn any_source_refresh_always(&self) -> bool {
+        self.sources.borrow().iter().any(|src| src.refresh_always)
+    }
+
+    fn source_at(&self, index: usize) -> Option<Source> {
+        self.sources.borrow().get(index).copied()
+    }
+
+    fn with_source_mut(&self, index: usize, f: impl FnOnce(&mut Source)) {
+        if let Some(src) = self.sources.borrow_mut().get_mut(index) {
+            f(src);
         }
     }
 
@@ -1234,6 +1265,7 @@ pub(crate) mod host {
     pub(crate) use crate::cursor::viewport::scroll::reovim_curs_columns as cursor_columns;
 }
 #[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Source {
     pub refresh_always: bool,
     pub start_column: i32,
@@ -1963,9 +1995,13 @@ export!(reovim_ins_compl_fixRedoBufForLeader,(argument:*mut u8)->(),{
 
 export!(reovim_get_leader_for_startcol,(entry:*mut Match,cached:bool)->*mut ApiString,{
     if entry.is_null() {clear_string(host::adjusted_leader());return ptr::null_mut();}
-    let sources= *host::sources();
-    if sources.is_null() || (*entry).source_index<0 {return host::leader();}
-    let start= *sources.cast::<u8>().add((*entry).source_index as usize*host::source_stride()+host::source_column_offset()).cast::<i32>();
+    let src_idx = (*entry).source_index;
+    let Some(start) = (src_idx >= 0)
+        .then(|| compl_state(|s| s.source_at(src_idx as usize).map(|src| src.start_column)))
+        .flatten()
+    else {
+        return host::leader();
+    };
     if (*host::leader()).data.is_null() {return if start<0 || start>= compl_state(|s| s.column.get()) {host::original()} else {host::leader()};}
     if compl_state(|s| s.column.get())<=0 {return host::leader();}
     if start>=0 && start<compl_state(|s| s.column.get()) {
@@ -2478,28 +2514,29 @@ export!(reovim_ins_compl_add_matches,(count:i32,matches:*mut *mut u8,ignore_case
         crate::allocation::xfree(matches.cast());
     }
 });
-export!(reovim_cpt_sources_clear,()->(),{
-    crate::allocation::xfree((*host::sources()).cast());*host::sources().cast_mut()=ptr::null_mut();compl_state(|s| s.source_index.set(-1));compl_state(|s| s.source_count.set(0));
-});
+pub fn reovim_cpt_sources_clear() {
+    compl_state(CompleteRuntimeState::clear_sources);
+}
 export!(reovim_setup_cpt_sources,()->(),{
     reovim_cpt_sources_clear();let count=reovim_get_cpt_sources_count();if count==0 {return;}
-    let sources=crate::allocation::xcalloc(count as usize,core::mem::size_of::<Source>()).cast::<Source>();*host::sources().cast_mut()=sources.cast();
+    let mut sources = vec![Source::default(); count as usize];
     let mut source= *(*host::current_buffer()).cast::<u8>().add(host::complete_option_offset()).cast::<*mut u8>();
     let mut index=0;
     while *source!=0 {
         while matches!(*source,44|32) {source=source.add(1);}
         if *source!=0 {
-            (*sources.add(index)).flag= *source as i8;let mut text=[0u8;512];
+            sources[index].flag = *source as i8;
+            let mut text=[0u8;512];
             let length=crate::options::reovim_copy_option_part(&mut source,text.as_mut_ptr(),512,c",".as_ptr().cast_mut().cast());
             if length > 0
                 && let Some(max_matches) = parse_cpt_max_matches(&text[..length])
             {
-                (*sources.add(index)).maximum_matches = max_matches;
+                sources[index].maximum_matches = max_matches;
             }
             index+=1;
         }
     }
-    compl_state(|s| s.source_count.set(count));
+    compl_state(|s| s.init_sources(sources));
 });
 export!(reovim_get_callback_if_cpt_func,(text:*mut u8,index:i32)->*mut Callback,{
     let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
@@ -2534,14 +2571,14 @@ export!(reovim_prepare_cpt_compl_funcs,()->(),{
             let mut start=0;
             let result=reovim_get_userdefined_compl_info((*cursor).col,callback,&mut start);
             if result==0 {
-                if start== -3 {(*(*host::sources()).cast::<Source>().add(index as usize)).refresh_always=false;} else {start= -2;}
+                if start== -3 {compl_state(|s| s.with_source_mut(index as usize, |src| src.refresh_always = false));} else {start= -2;}
             } else {
                 // User completion may replace the current window.
                 let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
                 if start<0 || start>(*cursor).col {start=(*cursor).col;}
             }
-            (*(*host::sources()).cast::<Source>().add(index as usize)).start_column=start;
-        } else {(*(*host::sources()).cast::<Source>().add(index as usize)).start_column= -3;}
+            compl_state(|s| s.with_source_mut(index as usize, |src| src.start_column = start));
+        } else {compl_state(|s| s.with_source_mut(index as usize, |src| src.start_column = -3));}
         crate::options::reovim_copy_option_part(&mut source,host::io_buffer(),host::io_capacity() as usize,c",".as_ptr().cast_mut().cast());index+=1;
     }
     crate::allocation::xfree(text.cast());
@@ -2868,7 +2905,9 @@ thread_local! {
     static POPUP_ITEMS: core::cell::RefCell<Vec<PopupItem>> = const { core::cell::RefCell::new(Vec::new()) };
 }
 export!(reovim_pum_wanted,()->bool,{completion_flags() & (host::popup_flags()[3]|host::menu_one())!=0 || compl_state(|s| s.autocomplete.get())});
-export!(reovim_ins_compl_need_restart,()->bool,{compl_state(|s| s.was_interrupted.get()) || reovim_ins_compl_refresh_always()});
+pub fn reovim_ins_compl_need_restart() -> bool {
+    compl_state(|s| s.was_interrupted.get()) || reovim_ins_compl_refresh_always()
+}
 /// The leader and settings of the last popup build. With the same settings a longer
 /// leader can only drop matches, so the next build re-tests only the entries that were
 /// in the popup. Adding a match, a fuzzy build or a per-source cap forgets it.
@@ -2890,7 +2929,7 @@ export!(reovim_ins_compl_build_pum,()->i32,{
     let mut truncated=false;
     let no_select=completion_flags() & host::popup_flags()[0]!=0 || (compl_state(|s| s.autocomplete.get()) && !reovim_ins_compl_has_preinsert());
     let mut head: *mut Match=ptr::null_mut();let mut tail: *mut Match=ptr::null_mut();
-    let forward= compl_state(|s| s.shown_direction.get())==1;let sources= *host::sources() as *mut Source;let source_completion= !sources.is_null();
+    let forward= compl_state(|s| s.shown_direction.get())==1;let source_completion= compl_state(CompleteRuntimeState::has_sources);
     let mut shown_ok=(**host::shown()).flags & 1!=0;
     if strings_equal((*host::leader()).data,(*host::original()).data) && !shown_ok {*host::shown()=if no_select {*host::first()} else {(**host::first()).next};}
     let mut found_shown=false;let mut shown: *mut Match=ptr::null_mut();let mut index=0;let mut current= -1;
@@ -2907,7 +2946,8 @@ export!(reovim_ins_compl_build_pum,()->i32,{
         if (*entry).flags & 1==0 && ((*leader).data.is_null() || ((!narrow || was_shown) && reovim_ins_compl_equal(entry,(*leader).data,(*leader).size)) || (fuzzy() && (*entry).score!=i32::MIN)) {
             let source=(*entry).source_index;let mut exceeded=false;
             if forward && source!= -1 && source_completion {
-                counts[source as usize] += 1;let maximum=(*sources.add(source as usize)).maximum_matches;
+                counts[source as usize] += 1;
+                let maximum = compl_state(|s| s.source_at(source as usize).map_or(0, |src| src.maximum_matches));
                 exceeded=maximum>0 && counts[source as usize]>maximum;
                 truncated|=exceeded;
             }
@@ -3087,22 +3127,17 @@ unsafe fn compl_line_matches_at_word_end(expected: ApiString) -> bool {
         !crate::value::expression::text::reovim_vim_iswordp_buf(next_ptr, *host::current_buffer())
     }
 }
-export!(reovim_ins_compl_refresh_always,()->bool,{matches!(compl_state(|s| s.mode.get()),12|13) && compl_state(|s| s.refresh_always.get())});
+pub fn reovim_ins_compl_refresh_always() -> bool {
+    matches!(compl_state(|s| s.mode.get()), 12 | 13) && compl_state(|s| s.refresh_always.get())
+}
 export!(reovim_ins_compl_has_autocomplete,()->bool,{
     let local=field::<i32>(*host::current_buffer(),host::local_autocomplete_offset());if local>=0 {local!=0} else {*host::global_autocomplete()!=0}
 });
 export!(reovim_ins_compl_has_multiple,()->bool,{!crate::text_unicode::reovim_text_strchr((**host::shown()).text.data,i32::from(b'\n')).is_null()});
 export!(reovim_ins_compl_lnum_in_range,(line:i32)->bool,{reovim_ins_compl_has_multiple() && line>= compl_state(|s| s.completion_line.get()) && line<=(*completion_cursor()).line});
-export!(reovim_is_cpt_func_refresh_always,()->bool,{
-    let count = compl_state(|s| s.source_count.get()).max(0) as usize;
-    if count == 0 {
-        return false;
-    }
-    let sources = *host::sources() as *const Source;
-    core::slice::from_raw_parts(sources, count)
-        .iter()
-        .any(|s| s.refresh_always)
-});
+pub fn reovim_is_cpt_func_refresh_always() -> bool {
+    compl_state(CompleteRuntimeState::any_source_refresh_always)
+}
 export!(reovim_find_word_start,(text:*mut u8)->*mut u8,{
     let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
     let compose = crate::value::mbyte::retired::utf_composinglike;
@@ -3156,7 +3191,7 @@ fn common_char_bytes(a: &[u8], b: &[u8], size: usize) -> Option<usize> {
     Some(size)
 }
 export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:bool)->*mut u8,{
-    let sources= *host::sources() as *mut Source;if sources.is_null() {return ptr::null_mut();}
+    if !compl_state(CompleteRuntimeState::has_sources) {return ptr::null_mut();}
     let mut counts = vec![0i32; compl_state(|s| s.source_count.get()).max(0) as usize];
     reovim_get_leader_for_startcol(ptr::null_mut(),true);let mut entry= *host::first();let mut first: *mut u8=ptr::null_mut();let mut first_length=0i32;let mut length= -1i32;
     loop {
@@ -3164,8 +3199,9 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
         if compl_state(|s| s.mode.get())==0 && *host::infer_case()==0 && !(*leader).data.is_null() && host::case_insensitive((*leader).data)==0 {(*entry).flags &= !16;}
         if (*entry).flags & 1==0 && ((*leader).data.is_null() || reovim_ins_compl_equal(entry,(*leader).data,(*leader).size)) {
             let source=(*entry).source_index;let mut exceeded=false;
-            if source!= -1 {counts[source as usize]+=1;let maximum=(*sources.add(source as usize)).maximum_matches;exceeded=maximum>0 && counts[source as usize]>maximum;}
-            if !exceeded && (!current_buffer_only || (source!= -1 && (*sources.add(source as usize)).flag==b'.' as i8)) {
+            let src_info = (source != -1).then(|| compl_state(|s| s.source_at(source as usize))).flatten();
+            if let Some(src) = src_info {counts[source as usize]+=1;let maximum=src.maximum_matches;exceeded=maximum>0 && counts[source as usize]>maximum;}
+            if !exceeded && (!current_buffer_only || src_info.is_some_and(|src| src.flag==b'.' as i8)) {
                 let original=leader_text();
                 let orig_bytes=core::ffi::CStr::from_ptr(original.data.cast()).to_bytes();
                 let entry_bytes_cmp=core::ffi::CStr::from_ptr((*entry).text.data.cast()).to_bytes();
@@ -3237,11 +3273,11 @@ export!(reovim_ins_compl_insert,(move_cursor:bool,insert_prefix:bool)->(),{
         if prefix.is_null() {prefix=reovim_find_common_prefix(&mut size,true);}
         if !prefix.is_null() {text=ApiString{data:prefix,size};}
     } else {
-        let sources= *host::sources() as *mut Source;
-        if !sources.is_null() {let index=(**host::shown()).source_index;if index>=0 && compl_state(|s| s.column.get())>=0 {
-            let start=(*sources.add(index as usize)).start_column;
+        let index=(**host::shown()).source_index;
+        if index>=0 && compl_state(|s| s.column.get())>=0 && let Some(src) = compl_state(|s| s.source_at(index as usize)) {
+            let start=src.start_column;
             if start>=0 && start<compl_state(|s| s.column.get()) {let skip=(compl_state(|s| s.column.get())-start) as usize;if skip<=text.size {text.size-=skip;text.data=text.data.add(skip);}}
-        }}
+        }
     }
     if length<(text.size as i32) {
         if multiple {reovim_ins_compl_expand_multiple(text.data.add(length as usize));}
@@ -3456,7 +3492,13 @@ export!(reovim_may_advance_cpt_index,(source:*const u8)->bool,{
     if compl_state(|s| s.source_index.get())== -1 {return false;}let mut p=source;while matches!(*p,32|44) {p=p.add(1);}*p!=0
 });
 export!(reovim_compl_source_start_timer,(index:i32)->(),{
-    if compl_state(|s| s.autocomplete.get()) || *host::timeout_option()>0 {let sources= *host::sources() as *mut Source;(*sources.add(index as usize)).started=host::clock();compl_state(|s| s.time_expired.set(false));}
+    if compl_state(|s| s.autocomplete.get()) || *host::timeout_option()>0 {
+        let now = host::clock();
+        compl_state(|s| {
+            s.with_source_mut(index as usize, |src| src.started = now);
+            s.time_expired.set(false);
+        });
+    }
 });
 export!(reovim_advance_cpt_sources_index_safe,()->i32,{
     let idx = compl_state(|s| s.source_index.get());
@@ -3469,7 +3511,8 @@ export!(reovim_advance_cpt_sources_index_safe,()->i32,{
     }
 });
 export!(reovim_check_elapsed_time,()->(),{
-    let sources= *host::sources() as *mut Source;let start=(*sources.add(compl_state(|s| s.source_index.get()) as usize)).started;let elapsed=host::clock().wrapping_sub(start)/1_000_000;
+    let start = compl_state(|s| s.source_at(s.source_index.get() as usize).map_or(0, |src| src.started));
+    let elapsed=host::clock().wrapping_sub(start)/1_000_000;
     compl_state(|s| s.record_elapsed_ms(elapsed));
 });
 export!(reovim_ins_compl_check_keys,(frequency:i32,in_function:bool)->(),{
@@ -3485,7 +3528,7 @@ export!(reovim_ins_compl_check_keys,(frequency:i32,in_function:bool)->(),{
             if character!=crate::input::buffer::buffer_hf::ignored_keys()[0] {if character!=18 && *crate::input::buffer::buffer_hf::key_typed() {compl_state(|s| s.completion_interrupted.set(true));}super::buffer::reovim_vungetc(character);}
         }
     } else {
-        let normal= compl_state(|s| s.mode.get())==0 && compl_state(|s| s.continuation.get()) & 32==0 && !(*host::sources()).is_null() && compl_state(|s| s.source_index.get())>=0;
+        let normal= compl_state(|s| s.mode.get())==0 && compl_state(|s| s.continuation.get()) & 32==0 && compl_state(CompleteRuntimeState::has_sources) && compl_state(|s| s.source_index.get())>=0;
         if normal && (compl_state(|s| s.autocomplete.get()) || *host::timeout_option()>0) {reovim_check_elapsed_time();}
     }
     if compl_state(|s| s.pending.get())!=0 && !*host::interrupted() && *host::global_flags() & (host::popup_flags()[2]|retired::host_retired::fuzzy())==0 && (!compl_state(|s| s.autocomplete.get()) || reovim_ins_compl_has_preinsert()) {
@@ -3537,12 +3580,15 @@ export!(reovim_expand_by_function,(kind:i32,base:*mut u8,callback:*mut Callback)
     if !list.is_null() {crate::value::reovim_tv_list_unref(list);}
 });
 export!(reovim_get_cpt_func_completion_matches,(callback:*mut Callback)->(),{
-    let index= compl_state(|s| s.source_index.get()) as usize;let sources= *host::sources() as *mut Source;let start=(*sources.add(index)).start_column;if matches!(start,-2|-3) {return;}
+    let index= compl_state(|s| s.source_index.get()) as usize;
+    let Some(src) = compl_state(|s| s.source_at(index)) else { return; };
+    let start=src.start_column;if matches!(start,-2|-3) {return;}
     reovim_set_compl_globals(start,(*completion_cursor()).col,true);
-    if !(*sources.add(index)).refresh_always {reovim_ins_compl_insert_bytes(leader_text().data,-1);}
+    if !src.refresh_always {reovim_ins_compl_insert_bytes(leader_text().data,-1);}
     reovim_expand_by_function(0,(*host::source_pattern()).data,callback);
-    let sources= *host::sources() as *mut Source;if !(*sources.add(index)).refresh_always {reovim_ins_compl_delete(false);}
-    let sources= *host::sources() as *mut Source;(*sources.add(index)).refresh_always=compl_state(|s| s.refresh_always.replace(false));
+    if compl_state(|s| s.source_at(index).is_some_and(|s| !s.refresh_always)) {reovim_ins_compl_delete(false);}
+    let refresh = compl_state(|s| s.refresh_always.replace(false));
+    compl_state(|s| s.with_source_mut(index, |s| s.refresh_always = refresh));
 });
 export!(reovim_cpt_compl_refresh,()->(),{
     reovim_ins_compl_make_linear();let original=field::<*mut u8>(*host::current_buffer(),host::complete_option_offset());let size=core::ffi::CStr::from_ptr(original.cast()).to_bytes().len();let source=crate::input::save_string(original,size);
@@ -3550,18 +3596,19 @@ export!(reovim_cpt_compl_refresh,()->(),{
     while *p!=0 {
         while matches!(*p,32|44) {p=p.add(1);}
     if *p==0 {break;}
-        let index= compl_state(|s| s.source_index.get()) as usize;let sources= *host::sources() as *mut Source;
-        if (*sources.add(index)).refresh_always {
+        let index= compl_state(|s| s.source_index.get()) as usize;
+        if compl_state(|s| s.source_at(index).is_some_and(|src| src.refresh_always)) {
             let callback=reovim_get_callback_if_cpt_func(p,index as i32);
             if !callback.is_null() {
                 reovim_remove_old_matches();let mut start=0;let result=reovim_get_userdefined_compl_info((*completion_cursor()).col,callback,&mut start);
-                let sources = *host::sources() as *mut Source;
                 let (resolved_start, disable_refresh) =
                     resolve_cpt_refresh_start_col(result, start, (*completion_cursor()).col);
-                if disable_refresh {
-                    (*sources.add(index)).refresh_always = false;
-                }
-                (*sources.add(index)).start_column = resolved_start;
+                compl_state(|s| s.with_source_mut(index, |src| {
+                    if disable_refresh {
+                        src.refresh_always = false;
+                    }
+                    src.start_column = resolved_start;
+                }));
                 if result==1 {reovim_compl_source_start_timer(index as i32);reovim_get_cpt_func_completion_matches(callback);}
             }
         }
@@ -4028,7 +4075,7 @@ export!(reovim_fuzzy_longest_match,()->(),{
         buf.push(0);
         reovim_ins_compl_longest_insert(buf.as_mut_ptr());
     }
-    *host::best_matches()=ptr::null_mut();compl_state(|s| s.best_count.set(0));
+    compl_state(|s| s.best_count.set(0));
 });
 
 export!(reovim_get_register_completion,()->(),{
@@ -4200,7 +4247,7 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
                             reovim_ins_compl_check_keys(0, false);
                             if (compl_state(|s| s.autocomplete.get()) || *host::timeout_option() > 0)
                                 && compl_state(|s| s.source_index.get()) >= 0
-                                && !(*host::sources()).is_null()
+                                && compl_state(CompleteRuntimeState::has_sources)
                             {
                                 reovim_check_elapsed_time();
                             }
@@ -4319,7 +4366,7 @@ export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
         (*state).last_position=start;(*state).first_position=start;
     } else if (*state).buffer!= *host::current_buffer() && !host::buffer_valid((*state).buffer) {(*state).buffer= *host::current_buffer();}
     *host::old()= *host::current();(*state).current_position=if compl_state(|s| s.direction.get())==1 {ptr::addr_of_mut!((*state).last_position)} else {ptr::addr_of_mut!((*state).first_position)};
-    let normal= compl_state(|s| s.mode.get())==0 && compl_state(|s| s.continuation.get()) & 32==0 && !(*host::sources()).is_null();
+    let normal= compl_state(|s| s.mode.get())==0 && compl_state(|s| s.continuation.get()) & 32==0 && compl_state(CompleteRuntimeState::has_sources);
     if normal {compl_state(|s| s.source_index.set(0));if compl_state(|s| s.autocomplete.get()) || *host::timeout_option()>0 {reovim_compl_source_start_timer(0);compl_state(|s| {s.time_expired.set(false);s.timeout_ms.set(if compl_state(|s| s.autocomplete.get()) {(*host::autocomplete_timeout()).max(host::collection_timeouts()[0] as i64) as u64} else {*host::timeout_option() as u64});});}}
     let mut found;
     loop {
@@ -4358,10 +4405,6 @@ export!(reovim_ins_compl_get_exp,(initial:crate::value::mbyte::Position)->i32,{
     }count
 });
 
-export!(reovim_compare_scores,(left:*const c_void,right:*const c_void)->i32,{
-    let a= *left.cast::<i32>();let b= *right.cast::<i32>();let score_a= *(*host::fuzzy_scores()).add(a as usize);let score_b= *(*host::fuzzy_scores()).add(b as usize);
-    if score_a==score_b {if a==b {0} else if a<b {-1} else {1}} else if score_a>score_b {-1} else {1}
-});
 export!(reovim_get_next_filename_completion,()->(),{
     let mut matches=ptr::null_mut();let mut count=0;let original=leader_text();let mut leader=original.data;let mut leader_length=original.size;
     let mut collect=fuzzy() && leader_length>0;let best=collect && compl_state(|s| s.get_longest.get());let mut maximum=0;let mut direction= compl_state(|s| s.direction.get());
@@ -5217,5 +5260,47 @@ mod arena_tests {
             build_whole_line_dict_pattern(b"foo\\\\bar"),
             b"^\\s*\\zs\\Vfoo\\\\bar\0"
         );
+    }
+
+    #[test]
+    fn complete_runtime_state_sources_vec_lifecycle() {
+        let state = CompleteRuntimeState::new();
+        assert!(!state.has_sources());
+        assert!(!state.any_source_refresh_always());
+        assert_eq!(state.source_at(0), None);
+
+        state.init_sources(vec![
+            Source {
+                refresh_always: false,
+                start_column: 2,
+                maximum_matches: 10,
+                started: 100,
+                flag: b'.' as i8,
+            },
+            Source {
+                refresh_always: true,
+                start_column: -3,
+                maximum_matches: 0,
+                started: 0,
+                flag: b'F' as i8,
+            },
+        ]);
+        assert!(state.has_sources());
+        assert_eq!(state.source_count.get(), 2);
+        assert!(state.any_source_refresh_always());
+        assert_eq!(state.source_at(0).unwrap().maximum_matches, 10);
+        assert_eq!(state.source_at(2), None);
+
+        state.with_source_mut(1, |src| {
+            src.refresh_always = false;
+            src.start_column = 4;
+        });
+        assert!(!state.any_source_refresh_always());
+        assert_eq!(state.source_at(1).unwrap().start_column, 4);
+
+        state.clear_sources();
+        assert!(!state.has_sources());
+        assert_eq!(state.source_count.get(), 0);
+        assert_eq!(state.source_index.get(), -1);
     }
 }

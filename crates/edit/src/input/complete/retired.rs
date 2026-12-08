@@ -126,7 +126,6 @@ static compl_first_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_curr_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_shown_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_old_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
-static compl_best_matches: SyncCell<*mut *mut Match> = SyncCell::new(ptr::null_mut());
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
@@ -139,8 +138,6 @@ static compl_orig_extmarks: SyncCell<Vector<Extmark>> = SyncCell::new(Vector {
 static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
 static compl_curr_win: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_curr_buf: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static compl_fuzzy_scores: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
-static cpt_sources_array: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_match_array: SyncCell<*mut PopupItem> = SyncCell::new(ptr::null_mut());
 static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static ofu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
@@ -461,18 +458,6 @@ pub mod host_retired {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub fn sources() -> *const *mut c_void {
-        cpt_sources_array.get().cast_const()
-    }
-    #[inline(always)]
-    pub fn source_stride() -> usize {
-        size_of::<Source>()
-    }
-    #[inline(always)]
-    pub fn source_column_offset() -> usize {
-        offset_of!(Source, start_column)
-    }
-    #[inline(always)]
     pub fn adjusted_leader() -> *mut ApiString {
         reovim_adjusted_leader.get()
     }
@@ -778,10 +763,6 @@ pub mod host_retired {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub fn best_matches() -> *mut *mut *mut Match {
-        compl_best_matches.get()
-    }
-    #[inline(always)]
     pub fn buffer_name_offset() -> usize {
         176
     }
@@ -825,10 +806,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn complete_slash_offset() -> usize {
         0
-    }
-    #[inline(always)]
-    pub fn fuzzy_scores() -> *mut *mut i32 {
-        compl_fuzzy_scores.get()
     }
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
