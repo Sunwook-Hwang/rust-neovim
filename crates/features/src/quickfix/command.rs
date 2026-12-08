@@ -5,10 +5,12 @@ use super::{
     buffer, control, lifecycle, properties, retired,
 };
 use crate::{
+    safe_facade::{TypvalKind, TypvalMut, TypvalRef},
     value::abi_types::Exarg,
     value::{self, Value, window},
 };
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
 const IDS: [i32; 4] = [62, 228, 66, 234];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +47,17 @@ fn emit_error(err: QfCommandError) {
     crate::message::emsg_cstr(err.message());
 }
 
-use crate::options::field;
+fn find_qf_live_window<'a>(s: *const Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter().find(|w| properties::reovim_qf_is_window(w.as_ptr(), s) != 0)
+}
+
+fn format_invalid_action_msg(act: &[u8]) -> Option<std::ffi::CString> {
+    let mut msg = Vec::with_capacity(25 + act.len());
+    msg.extend_from_slice(b"E927: Invalid action: '");
+    msg.extend_from_slice(act);
+    msg.push(b'\'');
+    std::ffi::CString::new(msg).ok()
+}
 
 pub(crate) fn reovim_qf_command_stack(e: *const Exarg, print: bool) -> *mut Stack {
     let mut s = retired::global_stack_ptr();
@@ -79,15 +91,15 @@ fn exarg_cmdidx(e: *const Exarg) -> i32 {
 }
 
 pub(crate) fn reovim_qf_command_allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
-    // SAFETY: `e` and `w` are valid main-thread pointers.
+    // SAFETY: `e` is a live `exarg_T*` and `w` is a valid out-pointer on the editor main thread.
     unsafe {
-        let mut s = retired::global_stack_ptr();
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             let cur = retired::current_win();
-            s = lifecycle::reovim_qf_location(cur);
             *w = cur;
+            lifecycle::reovim_qf_location(cur)
+        } else {
+            retired::global_stack_ptr()
         }
-        s
     }
 }
 
@@ -132,7 +144,8 @@ pub(crate) fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
 fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
     // SAFETY: `what` and `ret` are valid `typval_T*` on the editor main thread.
     unsafe {
-        if (*what).kind == 0 {
+        let what_ref = TypvalRef::from_ref(&*what);
+        if what_ref.is_unknown() {
             let list = value::reovim_tv_list_alloc_ret(ret, -3);
             if quick || !w.is_null() {
                 properties::reovim_qf_export_errors(ptr::null_mut(), w, -1, 0, list);
@@ -140,10 +153,15 @@ fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
         } else {
             value::reovim_tv_dict_alloc_ret(ret);
             if quick || !w.is_null() {
-                if (*what).kind == 5 {
-                    let d = (*what).data.dict;
-                    if !d.is_null() {
-                        properties::reovim_qf_query_properties(w, d, (*ret).data.dict);
+                if what_ref.kind() == TypvalKind::Dict {
+                    if let Some(d) = what_ref.as_dict_ptr() {
+                        properties::reovim_qf_query_properties(
+                            w,
+                            d,
+                            TypvalRef::from_ref(&*ret)
+                                .as_dict_ptr()
+                                .unwrap_or(ptr::null_mut()),
+                        );
                     }
                 } else {
                     emit_error(QfCommandError::DictRequired);
@@ -156,8 +174,10 @@ fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
 fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setqflist`/`setloclist` builtin ABI.
     unsafe {
-        (*ret).data.number = -1;
-        if (*args).kind != 4 {
+        let mut ret_mut = TypvalMut::from_mut(&mut *ret);
+        ret_mut.set_number(-1);
+        let arg0 = TypvalRef::from_ref(&*args);
+        if arg0.kind() != TypvalKind::List {
             emit_error(QfCommandError::ListRequired);
             return;
         }
@@ -168,36 +188,26 @@ fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
         let mut action = b' ';
         let mut title = ptr::null();
         let mut what = ptr::null_mut();
-        let a = args.add(1);
-        if (*a).kind != 0 {
-            if (*a).kind != 2 {
+        let arg1 = TypvalRef::from_ref(&*args.add(1));
+        if !arg1.is_unknown() {
+            let Some(act_bytes) = arg1.as_str_bytes() else {
                 emit_error(QfCommandError::StringRequired);
                 return;
-            }
-            let act = retired::tv_get_string_chk(a);
-            let act_bytes = if act.is_null() {
-                &[][..]
-            } else {
-                core::ffi::CStr::from_ptr(act.cast()).to_bytes()
             };
             if let Some(parsed) = parse_qf_action(act_bytes) {
                 action = parsed;
             } else {
-                crate::message::semsg_fmt(
-                    c"E927: Invalid action: '%s'".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(act)],
-                );
+                if let Some(msg) = format_invalid_action_msg(act_bytes) {
+                    crate::message::emsg_cstr(&msg);
+                }
                 return;
             }
-            let q = args.add(2);
-            if (*q).kind != 0 {
-                if (*q).kind == 2 {
-                    title = retired::tv_get_string_chk(q);
-                    if title.is_null() {
-                        return;
-                    }
-                } else if (*q).kind == 5 && !(*q).data.dict.is_null() {
-                    what = (*q).data.dict;
+            let arg2 = TypvalRef::from_ref(&*args.add(2));
+            if !arg2.is_unknown() {
+                if arg2.kind() == TypvalKind::String {
+                    title = arg2.as_str_ptr().unwrap_or_else(value::host::empty);
+                } else if let Some(d) = arg2.as_dict_ptr() {
+                    what = d;
                 } else {
                     emit_error(QfCommandError::DictRequired);
                     return;
@@ -214,13 +224,13 @@ fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
         let _recursive_guard = retired::QfCommandRecursiveGuard::enter();
         if lifecycle::reovim_qf_set_errors(
             w,
-            (*args).data.list,
+            arg0.as_list_ptr().unwrap_or(ptr::null_mut()),
             i32::from(action),
             title.cast_mut(),
             what,
         ) == 1
         {
-            (*ret).data.number = 0;
+            ret_mut.set_number(0);
         }
     }
 }
@@ -247,7 +257,7 @@ pub(crate) fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
 pub(crate) fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `setloclist` builtin ABI.
     unsafe {
-        (*ret).data.number = -1;
+        TypvalMut::from_mut(&mut *ret).set_number(-1);
         let w = window::reovim_find_win_by_nr_or_id(args);
         if !w.is_null() {
             set(w, args.add(1), ret);
@@ -267,9 +277,8 @@ pub extern "C" fn reovim_qf_command_busy() {
     let busy = super::busy_count();
     if busy != 0 {
         let n = i64::from(busy);
-        // SAFETY: `semsg_bytes` formats a valid byte slice on the editor main thread.
-        unsafe {
-            crate::message::semsg_bytes(format!("quickfix_busy not zero on exit: {n}").as_bytes());
+        if let Ok(msg) = std::ffi::CString::new(format!("quickfix_busy not zero on exit: {n}")) {
+            crate::message::emsg_cstr(&msg);
         }
         if super::abort_on_internal() {
             std::process::abort();
@@ -305,28 +314,28 @@ pub(crate) fn reovim_qf_command_initialize(
     title: *const u8,
     encoding: *mut u8,
 ) -> i32 {
-    // SAFETY: Caller passes valid main-thread quickfix initialization pointers.
-    unsafe {
-        let s = if w.is_null() {
-            *super::global()
-        } else {
-            lifecycle::reovim_qf_location(w)
-        };
-        assert!(!s.is_null());
-        control::reovim_qf_initialize(
-            s,
-            (*s).current,
-            file,
-            *crate::value::window::host::current_buf(),
-            ptr::null_mut(),
-            format,
-            new != 0,
-            0,
-            0,
-            title,
-            encoding,
-        )
-    }
+    let s = if w.is_null() {
+        retired::global_stack_ptr()
+    } else {
+        lifecycle::reovim_qf_location(w)
+    };
+    let current = retired::stack_ref(s)
+        .expect("quickfix stack must be non-null")
+        .current;
+    let curbuf = window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+    control::reovim_qf_initialize(
+        s,
+        current,
+        file,
+        curbuf,
+        ptr::null_mut(),
+        format,
+        new != 0,
+        0,
+        0,
+        title,
+        encoding,
+    )
 }
 /// Formats a quickfix command title (`:<cmd>`) into `out` with trailing NUL,
 /// returning the number of non-NUL bytes written.
@@ -363,21 +372,12 @@ pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
     if s.is_null() {
         return;
     }
-    let w = properties::reovim_qf_find_window(s);
-    if !w.is_null() {
-        let b = retired::win_buffer(w);
-        // SAFETY: `b` and `w` are live main-thread `buf_T*` and `win_T*`.
-        unsafe {
-            let n = (*field::<crate::storage::memline::Lines>(
-                b,
-                crate::storage::memline::LINES_OFFSET,
-            ))
-            .count;
-            if (*field::<value::mbyte::Position>(w, crate::value::window::host::win_cursor())).line
-                != n
-            {
-                buffer::reovim_qf_buffer_goto(w, n);
-            }
+    if let Some(w) = find_qf_live_window(s)
+        && let Some(b) = w.buffer()
+    {
+        let n = b.line_count();
+        if w.read(win::CURSOR).line != n {
+            buffer::reovim_qf_buffer_goto(w.as_ptr(), n);
         }
     }
 }
@@ -387,10 +387,9 @@ pub(crate) fn reovim_qf_command_close(e: *mut Exarg) {
     if s.is_null() {
         return;
     }
-    let w = properties::reovim_qf_find_window(s);
-    if !w.is_null() {
+    if let Some(w) = find_qf_live_window(s) {
         // SAFETY: `w` is a live main-thread `win_T*`.
-        unsafe { window::reovim_win_close(w, false, false) };
+        unsafe { window::reovim_win_close(w.as_ptr(), false, false) };
     }
 }
 
@@ -446,5 +445,18 @@ mod tests {
 
         let mut zero: [u8; 0] = [];
         assert_eq!(format_qf_title(b"x", &mut zero), 0);
+    }
+
+    #[test]
+    fn format_invalid_action_msg_formats_and_rejects_interior_nul() {
+        assert_eq!(
+            format_invalid_action_msg(b"z").as_deref(),
+            Some(c"E927: Invalid action: 'z'")
+        );
+        assert_eq!(
+            format_invalid_action_msg(b"").as_deref(),
+            Some(c"E927: Invalid action: ''")
+        );
+        assert!(format_invalid_action_msg(b"a\0b").is_none());
     }
 }
