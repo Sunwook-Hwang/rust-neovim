@@ -232,14 +232,6 @@ fn emsg_cstr(msg: &CStr) {
     }
 }
 
-/// `curwin` and `curbuf` (globals.h), read at every use like the C globals.
-fn curwin() -> *mut c_void {
-    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
-}
-fn curbuf() -> *mut c_void {
-    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
-}
-
 pub(in crate::value::normal_mode) fn with_curwin_mut<R>(
     f: impl FnOnce(&mut reovim_state::typed_refs::LiveWindowMut<'_>) -> R,
 ) -> R {
@@ -451,10 +443,11 @@ fn scroll_pages(dir: i32, count: i32, half: bool) {
 }
 
 fn redraw_curwin(kind: i32) {
-    let win = curwin();
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live window pointer.
-    unsafe {
-        redraw_later(win, kind);
+    if let Some(win) = crate::value::window::host::curwin_live() {
+        // SAFETY: Single-threaded editor runtime; `win` is a live window reference.
+        unsafe {
+            redraw_later(win.as_ptr(), kind);
+        }
     }
 }
 
@@ -505,8 +498,13 @@ pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
     let _ = unsafe { crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0) };
 }
 pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { do_tag(c"".as_ptr().cast_mut().cast(), DT_POP, count, 0, true) }
+    reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(
+        c"".as_ptr().cast_mut().cast(),
+        DT_POP,
+        count,
+        0,
+        true,
+    );
 }
 pub(crate) fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
     crate::input::edit::motion::reovim_cursor_up(n, upd_topline) != 0
@@ -796,8 +794,10 @@ pub(in crate::value::normal_mode) fn open(dir: i32) -> bool {
     unsafe { open_line(dir, flags, 0, ptr::null_mut()) }
 }
 pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live window pointer.
-    let standout = unsafe { win_cursorline_standout(curwin()) };
+    let standout = crate::value::window::host::curwin_live().is_some_and(|win| {
+        // SAFETY: Single-threaded editor runtime; `win` is a live window reference.
+        unsafe { win_cursorline_standout(win.as_ptr()) }
+    });
     if standout {
         // force redraw of cursorline
         with_curwin_mut(|w| {
@@ -842,12 +842,16 @@ pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {
     unsafe { u_savesub(lnum) != 0 }
 }
 pub(in crate::value::normal_mode) fn clear_line() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { u_clearline(curbuf()) }
+    if let Some(buf) = crate::value::window::host::curbuf_live() {
+        // SAFETY: Single-threaded editor runtime; `buf` is a live buffer reference.
+        unsafe { u_clearline(buf.as_ptr()) }
+    }
 }
 pub(in crate::value::normal_mode) fn lines_changed(lnum: i32, col: i32, lnume: i32) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { changed_lines(curbuf(), lnum, col, lnume, 0, true) }
+    if let Some(buf) = crate::value::window::host::curbuf_live() {
+        // SAFETY: Single-threaded editor runtime; `buf` is a live buffer reference and line range is valid.
+        unsafe { changed_lines(buf.as_ptr(), lnum, col, lnume, 0, true) }
+    }
 }
 pub(in crate::value::normal_mode) fn exit_hint() {
     let any_changed = crate::value::window::host::buffers_live_iter()
