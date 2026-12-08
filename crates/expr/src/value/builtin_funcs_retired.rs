@@ -96,18 +96,6 @@ pub(crate) fn current_buffer() -> *mut *mut c_void {
     curbuf.get().cast()
 }
 #[inline(always)]
-pub(crate) fn buffer_number() -> usize {
-    0
-}
-#[inline(always)]
-pub(crate) fn buffer_sequence() -> usize {
-    7792
-}
-#[inline(always)]
-pub(crate) fn buffer_filetype() -> usize {
-    7742
-}
-#[inline(always)]
 pub(crate) fn wild_menu() -> *const i32 {
     wild_menu_showing.get().cast_const().cast()
 }
@@ -124,14 +112,6 @@ pub(crate) fn current_window() -> *mut *mut c_void {
     curwin.get().cast()
 }
 #[inline(always)]
-pub(crate) fn buffer_offsets() -> [usize; 6] {
-    [1584, 5584, 288, 16, 0, 0]
-}
-#[inline(always)]
-pub(crate) fn window_offsets() -> [usize; 5] {
-    [4184, 8984, 8988, 8, 8992]
-}
-#[inline(always)]
 pub(crate) fn wininfo_offsets() -> [usize; 2] {
     [0, 1728]
 }
@@ -142,10 +122,6 @@ pub(crate) fn mark_offsets() -> [usize; 4] {
 #[inline(always)]
 pub(crate) fn mark_sizes() -> [usize; 2] {
     [40, 48]
-}
-#[inline(always)]
-pub(crate) fn block_offsets() -> [usize; 4] {
-    [0, 4, 8, 16]
 }
 
 /// Seeds the `rand()` state.

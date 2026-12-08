@@ -3,15 +3,10 @@ use self::spell_builtins_funcs_retired::{curbuf, curwin};
 use super::*;
 use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 use core::ffi::CStr;
-use reovim_state::typed_refs::{WindowRef, win};
+use reovim_state::typed_refs::{BufferRef, SynBlockTag, TypedRef, WindowRef, buf, synblock, win};
 
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
-
-/// `offsetof(wininfo_T/synblock_T, b_p_spl)`.
-const SPELL_LANG_OFFSET: usize = 1104;
-/// `offsetof(buf_T, b_p_spl)` / spell language buffer check.
-const BUF_SPELL_LANG_OFFSET: usize = 12368;
 
 const HLF_COUNT: i32 = 76;
 const HLF_SPB: i32 = 37;
@@ -41,10 +36,10 @@ fn spell_option() -> *mut i32 {
 fn language() -> *const u8 {
     // SAFETY: `curwin` and its `w_s` spell state are live on the main thread.
     unsafe {
-        let state = WindowRef::from_raw_unchecked((*WINDOW).cast())
-            .read(win::SYNTAX)
-            .cast::<u8>();
-        *state.add(SPELL_LANG_OFFSET).cast::<*const u8>()
+        let state = WindowRef::from_raw_unchecked((*WINDOW).cast()).read(win::SYNTAX);
+        TypedRef::<SynBlockTag>::from_raw_unchecked(state)
+            .read(synblock::SPELL_LANGUAGE)
+            .cast_const()
     }
 }
 
@@ -82,7 +77,10 @@ pub(crate) fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
         let mut len = 0;
         let mut argbuf = [0u8; 65];
         if let Some(arg0) = args.first() {
-            if **(*BUFFER).add(BUF_SPELL_LANG_OFFSET).cast::<*const u8>() != 0 {
+            let buf_syn = BufferRef::from_raw_unchecked((*BUFFER).cast()).field(buf::SYNBLOCK);
+            if *TypedRef::<SynBlockTag>::from_raw_unchecked(buf_syn).read(synblock::SPELL_LANGUAGE)
+                != 0
+            {
                 let mut text =
                     crate::value::reovim_tv_get_string_buf_chk(arg0, argbuf.as_mut_ptr())
                         .cast_mut();

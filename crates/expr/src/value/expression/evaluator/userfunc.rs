@@ -1867,8 +1867,8 @@ function!(ex_call_inner,reovim_user_ex_call_inner,(command:*mut ExCommand,key:*m
         let mut line=(*command).firstline;let mut failed=0;
         while line<=(*command).lastline {
             if (*command).address_count>0{
-                if line>*(*super::eval_host::current_buffer()).byte_add(crate::value::window::BUF_LINES).cast::<i32>(){(crate::value::typval_retired::reovim_value_message)(c"E16: Invalid range".as_ptr().cast());break;}
-                *(*super::eval_host::current_window()).byte_add(crate::value::window::host::win_cursor()).cast::<crate::value::mbyte::Position>() = crate::value::mbyte::Position { line, col: 0, extra: 0 };
+                if line>reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::eval_host::current_buffer()).read(reovim_state::typed_refs::buf::LINES){(crate::value::typval_retired::reovim_value_message)(c"E16: Invalid range".as_ptr().cast());break;}
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*super::eval_host::current_window()).write(reovim_state::typed_refs::win::CURSOR, reovim_base::Position { line, col: 0, extra: 0 });
             }
             *cursor=start;let mut range=false;let mut execution=ptr::read(initial);execution.doesrange=&mut range;
             let mut result = empty_value();

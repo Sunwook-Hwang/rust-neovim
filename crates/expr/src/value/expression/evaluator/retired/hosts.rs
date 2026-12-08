@@ -141,13 +141,11 @@ pub struct AutocmdWindow {
 // Values of C expressions the tables and callbacks use (target LP64 layout), verified by
 // the test through the tables and `reovim_eval_native_layout`.
 /// `offsetof(buf_T, b_ml.ml_line_count)`
-const B_ML_LINE_COUNT: usize = 8;
-/// `offsetof(win_T, w_cursor)` (`w_cursor.lnum` is its first member)
-const W_CURSOR: usize = 136;
+const B_ML_LINE_COUNT: usize = reovim_state::typed_refs::buf::LINES.offset();
 /// `offsetof(win_T, w_p_script_ctx) + kWinOptFoldexpr * sizeof(sctx_T)`
 const W_FOLDEXPR_CONTEXT: usize = 1584;
 /// `offsetof(win_T, w_p_fdt)`
-const W_P_FDT: usize = 928;
+const W_P_FDT: usize = reovim_state::typed_refs::win::FOLDTEXT.offset();
 /// `offsetof(win_T, w_p_fde)`
 const W_P_FDE: usize = 920;
 /// `offsetof(exarg_T, ea_getline)`
@@ -273,7 +271,13 @@ pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
     }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_line_count(buf: *const c_void) -> i64 {
-    unsafe { i64::from(read::<i32>(buf, B_ML_LINE_COUNT)) }
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
+    unsafe {
+        i64::from(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut())
+                .read(reovim_state::typed_refs::buf::LINES),
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_line_position(
     tv: *const crate::value::Value,
@@ -397,13 +401,33 @@ pub unsafe fn expression_partial_name(p: *const c_void) -> *const u8 {
 pub(crate) unsafe extern "C" fn reovim_parser_window_context(
     window: *const c_void,
 ) -> super::ScriptContext {
-    unsafe { read(window, W_FOLDEXPR_CONTEXT) }
+    const FOLDEXPR_CTX: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::WindowTag,
+        super::ScriptContext,
+    > = reovim_state::typed_refs::FieldOffset::new(W_FOLDEXPR_CONTEXT);
+    // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())
+            .read(FOLDEXPR_CTX)
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
     window: *const c_void,
     text: bool,
 ) -> *mut u8 {
-    unsafe { read(window, if text { W_P_FDT } else { W_P_FDE }) }
+    const FOLDEXPR: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::WindowTag,
+        *mut u8,
+    > = reovim_state::typed_refs::FieldOffset::new(W_P_FDE);
+    // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
+    unsafe {
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut());
+        if text {
+            win_ref.read(reovim_state::typed_refs::win::FOLDTEXT)
+        } else {
+            win_ref.read(FOLDEXPR)
+        }
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
     // `*(Object *)out = STRING_OBJ(NULL_STRING);`
@@ -752,12 +776,22 @@ pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     unsafe { emsg_multiline(text, c"echoerr".as_ptr().cast(), HLF_E, true) }
 }
 pub(crate) unsafe extern "C" fn reovim_message_execute_line(text: *const u8, command: *mut c_void) {
+    const EX_GETLINE: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::ExargTag,
+        Option<unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
+    > = reovim_state::typed_refs::FieldOffset::new(EA_GETLINE);
+    const EX_COOKIE: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::ExargTag,
+        *mut c_void,
+    > = reovim_state::typed_refs::FieldOffset::new(EA_COOKIE);
     // `ea_getline` may be NULL: it is passed on as a plain pointer.
+    // SAFETY: Caller supplies a live `exarg_T*` and NUL-terminated `text` on the editor main thread.
     unsafe {
+        let ea = reovim_state::typed_refs::TypedRef::<reovim_state::typed_refs::ExargTag>::from_raw_unchecked(command);
         do_cmdline(
             text.cast_mut(),
-            read(command, EA_GETLINE),
-            read(command, EA_COOKIE),
+            ea.read(EX_GETLINE),
+            ea.read(EX_COOKIE),
             DOCMD_NOWAIT_VERBOSE,
         );
     }

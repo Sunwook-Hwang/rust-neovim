@@ -253,19 +253,23 @@ pub(crate) fn reovim_builtin_init_srand(output: &mut u32) {
 pub(crate) fn reovim_builtin_changenr(ret: &mut Value) {
     // SAFETY: `curbuf` is live on the editor main thread.
     unsafe {
-        ret.data.number = *(*bfr::current_buffer())
-            .byte_add(bfr::buffer_sequence())
-            .cast::<i32>() as i64;
+        ret.data.number = i64::from(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*bfr::current_buffer())
+                .read(reovim_state::typed_refs::buf::U_SEQ_CUR),
+        );
     }
 }
 
 pub(crate) fn reovim_builtin_did_filetype(ret: &mut Value) {
+    const BUF_DID_FILETYPE: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::BufferTag,
+        bool,
+    > = reovim_state::typed_refs::FieldOffset::new(crate::value::window::BUFFER_DID_FILETYPE);
     // SAFETY: `curbuf` is live on the editor main thread.
     unsafe {
         ret.data.number = i64::from(
-            *(*bfr::current_buffer())
-                .byte_add(bfr::buffer_filetype())
-                .cast::<bool>(),
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*bfr::current_buffer())
+                .read(BUF_DID_FILETYPE),
         );
     }
 }
@@ -402,6 +406,13 @@ pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
+    use reovim_state::typed_refs::{FieldOffset, WindowRef, WindowTag};
+    const WIN_JUMPLIST_FIELD: FieldOffset<WindowTag, c_void> =
+        FieldOffset::new(crate::value::window::WIN_JUMPLIST);
+    const WIN_JUMPLIST_LEN_FIELD: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(crate::value::window::WIN_JUMPLIST_LEN);
+    const WIN_JUMPLIST_IDX_FIELD: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(crate::value::window::WIN_JUMPLIST_IDX);
     // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         use crate::value::expression::evaluator::lifecycle;
@@ -418,20 +429,21 @@ pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
             [a0, a1, ..] => (a0, a1),
         };
         let window = crate::value::window::reovim_find_tabwin(arg0, arg1);
-        if window.is_null() {
+        let Some(win_ref) = WindowRef::from_raw(window) else {
             return;
-        }
+        };
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_cleanup_jumplist(window, true);
-        let list = reovim_tv_list_alloc(int_at(window, bfr::window_offsets()[1]) as isize);
+        let jump_len = win_ref.read(WIN_JUMPLIST_LEN_FIELD);
+        let list = reovim_tv_list_alloc(jump_len as isize);
         reovim_tv_list_append_list(ret.data.list, list);
         reovim_tv_list_append_number(
             ret.data.list,
-            int_at(window, bfr::window_offsets()[2]) as i64,
+            i64::from(win_ref.read(WIN_JUMPLIST_IDX_FIELD)),
         );
+        let jumplist_base = win_ref.field(WIN_JUMPLIST_FIELD);
         let mut index = 0;
-        while index < int_at(window, bfr::window_offsets()[1]) {
-            let mark =
-                window.byte_add(bfr::window_offsets()[0] + index as usize * bfr::mark_sizes()[1]);
+        while index < win_ref.read(WIN_JUMPLIST_LEN_FIELD) {
+            let mark = jumplist_base.byte_add(index as usize * bfr::mark_sizes()[1]);
             if int_at(mark, 0) != 0 {
                 mark_dictionary(list, mark, true);
             }
@@ -441,6 +453,15 @@ pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {
+    use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, WindowTag, win};
+    const BUF_CHANGE_MARKS: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(crate::value::window::BUFFER_CHANGE_MARKS);
+    const BUF_CHANGE_COUNT: FieldOffset<BufferTag, i32> =
+        FieldOffset::new(crate::value::window::BUFFER_CHANGE_COUNT);
+    const BUF_WININFO: FieldOffset<BufferTag, WindowInfoArray> =
+        FieldOffset::new(crate::value::window::BUFFER_INFOS_SIZE);
+    const WIN_CHANGE_IDX: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(crate::value::window::WIN_CHANGELIST_INDEX);
     // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         reovim_tv_list_alloc_ret(ret, 2);
@@ -453,29 +474,22 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
         } else {
             *bfr::current_buffer()
         };
-        if buffer.is_null() {
+        let Some(buf_ref) = BufferRef::from_raw(buffer) else {
             return;
-        }
-        let list = reovim_tv_list_alloc(int_at(buffer, bfr::buffer_offsets()[1]) as isize);
+        };
+        let change_count = buf_ref.read(BUF_CHANGE_COUNT);
+        let list = reovim_tv_list_alloc(change_count as isize);
         reovim_tv_list_append_list(ret.data.list, list);
-        let window = *bfr::current_window();
+        let win_ref = WindowRef::from_raw_unchecked(*bfr::current_window());
         let mut change_index;
-        if buffer == pointer_at(window, bfr::window_offsets()[3]) {
-            change_index = int_at(window, bfr::window_offsets()[4]);
+        if buffer == win_ref.read(win::BUFFER) {
+            change_index = win_ref.read(WIN_CHANGE_IDX);
         } else {
-            change_index = int_at(buffer, bfr::buffer_offsets()[1]);
+            change_index = change_count;
+            let wininfo = buf_ref.field(BUF_WININFO);
             let mut index = 0;
-            while index
-                < (*buffer
-                    .byte_add(bfr::buffer_offsets()[2])
-                    .cast::<WindowInfoArray>())
-                .size
-            {
-                let info = *(*buffer
-                    .byte_add(bfr::buffer_offsets()[2])
-                    .cast::<WindowInfoArray>())
-                .items
-                .add(index);
+            while index < (*wininfo).size {
+                let info = *(*wininfo).items.add(index);
                 if pointer_at(info, bfr::wininfo_offsets()[0]) == *bfr::current_window() {
                     change_index = int_at(info, bfr::wininfo_offsets()[1]);
                     break;
@@ -483,11 +497,11 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
                 index += 1;
             }
         }
-        reovim_tv_list_append_number(ret.data.list, change_index as i64);
+        reovim_tv_list_append_number(ret.data.list, i64::from(change_index));
+        let marks_base = buf_ref.field(BUF_CHANGE_MARKS);
         let mut index = 0;
-        while index < int_at(buffer, bfr::buffer_offsets()[1]) {
-            let mark =
-                buffer.byte_add(bfr::buffer_offsets()[0] + index as usize * bfr::mark_sizes()[0]);
+        while index < buf_ref.read(BUF_CHANGE_COUNT) {
+            let mark = marks_base.byte_add(index as usize * bfr::mark_sizes()[0]);
             if int_at(mark, 0) != 0 {
                 mark_dictionary(list, mark, false);
             }
@@ -501,15 +515,14 @@ pub(crate) fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
     unsafe {
         ret.kind = STRING;
         let buffer = bfr::reovim_builtin_find_buffer(&mut args[0], false);
-        let file = if buffer.is_null() {
-            ptr::null_mut()
-        } else {
-            pointer_at(buffer, bfr::buffer_offsets()[3])
-        };
+        let file = reovim_state::typed_refs::BufferRef::from_raw(buffer)
+            .map_or(ptr::null_mut(), |buf_ref| {
+                buf_ref.read(reovim_state::typed_refs::buf::MEMFILE)
+            });
         let name = if file.is_null() {
             ptr::null_mut()
         } else {
-            pointer_at(file, bfr::buffer_offsets()[4]).cast::<u8>()
+            pointer_at(file, 0).cast::<u8>()
         };
         ret.data.string = if name.is_null() {
             ptr::null_mut()
@@ -551,7 +564,10 @@ pub(crate) fn reovim_builtin_region_range(
         for (list, position) in [(left, first), (right, last)] {
             reovim_tv_list_append_number(
                 list,
-                int_at(*bfr::current_buffer(), bfr::buffer_number()) as i64,
+                i64::from(
+                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(*bfr::current_buffer())
+                        .read(reovim_state::typed_refs::buf::NUMBER),
+                ),
             );
             for number in [position.line, position.col, position.extra] {
                 reovim_tv_list_append_number(list, number as i64);

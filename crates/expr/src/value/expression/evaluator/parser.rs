@@ -1395,20 +1395,17 @@ pub unsafe extern "C-unwind" fn reovim_buf_byteidx_to_charidx(
 ) -> i32 {
     // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
     unsafe {
-        if buffer.is_null()
-            || (*buffer
-                .byte_add(crate::value::window::BUFFER_MEMFILE)
-                .cast::<*mut c_void>())
+        let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buffer) else {
+            return -1;
+        };
+        if buf_ref
+            .read(reovim_state::typed_refs::buf::MEMFILE)
             .is_null()
         {
             return -1;
         }
         let frame = fresh_frame();
-        let line = line.min(
-            *buffer
-                .byte_add(crate::value::window::BUF_LINES)
-                .cast::<i32>(),
-        );
+        let line = line.min(buf_ref.read(reovim_state::typed_refs::buf::LINES));
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
         let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
         byteidx_to_charidx_bytes(bytes, byte, |rest| {
@@ -1426,20 +1423,17 @@ pub unsafe extern "C-unwind" fn reovim_buf_charidx_to_byteidx(
 ) -> i32 {
     // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
     unsafe {
-        if buffer.is_null()
-            || (*buffer
-                .byte_add(crate::value::window::BUFFER_MEMFILE)
-                .cast::<*mut c_void>())
+        let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(buffer) else {
+            return -1;
+        };
+        if buf_ref
+            .read(reovim_state::typed_refs::buf::MEMFILE)
             .is_null()
         {
             return -1;
         }
         let frame = fresh_frame();
-        let line = line.min(
-            *buffer
-                .byte_add(crate::value::window::BUF_LINES)
-                .cast::<i32>(),
-        );
+        let line = line.min(buf_ref.read(reovim_state::typed_refs::buf::LINES));
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
         let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
         charidx_to_byteidx_bytes(bytes, character, |rest| {
