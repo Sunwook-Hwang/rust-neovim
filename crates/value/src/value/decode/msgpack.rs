@@ -74,155 +74,290 @@ fn is_valid_dict_key_str(kind: i32, first_byte: Option<u8>) -> bool {
     kind == STRING && first_byte.is_some_and(|b| b != 0)
 }
 
-fn mpack_enter(
-    kind: Option<MpackTokenKind>,
-    length: u32,
-    mpack_token: crate::mpack::Token,
-    result: Option<&mut Value>,
-    chunk_dst: Option<&mut Vec<u8>>,
-    chunk_src: Option<&[u8]>,
-) -> (*mut c_void, *mut c_void) {
-    let mut data1 = ptr::null_mut();
-    let result_ptr = match result {
-        Some(out) => {
-            match kind {
-                Some(MpackTokenKind::Nil) => {
-                    *out = Value::from_scalar(ScalarSnapshot::Special(0), 0);
-                }
-                Some(MpackTokenKind::Boolean) => {
-                    *out = Value::from_scalar(
-                        ScalarSnapshot::Bool(i32::from(crate::mpack::unpack_boolean(mpack_token))),
-                        0,
-                    );
-                }
-                Some(MpackTokenKind::Uint) => {
-                    json::decode_positive(out, crate::mpack::unpack_uint(mpack_token));
-                }
-                Some(MpackTokenKind::Sint) => {
-                    *out = Value::from_scalar(
-                        ScalarSnapshot::Number(crate::mpack::unpack_sint(mpack_token)),
-                        0,
-                    );
-                }
-                Some(MpackTokenKind::Float) => {
-                    *out = Value::from_scalar(
-                        ScalarSnapshot::Float(crate::mpack::unpack_float_fast(mpack_token)),
-                        0,
-                    );
-                }
-                Some(MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext) => {
-                    data1 =
-                        Box::into_raw(Box::new(Vec::<u8>::with_capacity(length as usize))).cast();
-                }
-                Some(MpackTokenKind::Array) => {
-                    if let Some(mut list) = ValueMut::from_value(out).alloc_list(length as isize) {
-                        data1 = list.as_ptr().cast();
-                    }
-                }
-                Some(MpackTokenKind::Map) => {
-                    data1 =
-                        Box::into_raw(Box::new(vec![Value::unknown(); length as usize * 2])).cast();
-                }
-                Some(MpackTokenKind::Chunk) | None => {}
-            }
-            ptr::from_mut(out).cast()
-        }
-        None => {
-            if kind == Some(MpackTokenKind::Chunk)
-                && let (Some(dst), Some(src)) = (chunk_dst, chunk_src)
-            {
-                dst.extend_from_slice(src);
-            }
-            ptr::null_mut()
-        }
-    };
-    (result_ptr, data1)
+enum ParseFrame {
+    Array {
+        list: Option<&'static mut List>,
+        remaining: u32,
+    },
+    Map {
+        entries: Vec<Value>,
+        remaining: usize,
+    },
+    Bytes {
+        kind: MpackTokenKind,
+        ext_type: i32,
+        buf: Vec<u8>,
+        remaining: u32,
+    },
 }
 
-/// # Safety
-/// Node has the Native sentinel parent and writable token data slots.
-pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node) {
-    // SAFETY: `parser` holds the root `Value` pointer in `data.pointer`, and `node` has a valid sentinel/parent slot at `node.sub(1)`.
-    let (node, result, chunk_dst, chunk_src) = unsafe {
-        let root = (*parser).data.pointer.cast::<Value>();
-        let candidate = node.sub(1);
-        let parent = if (*candidate).position == usize::MAX {
-            None
-        } else {
-            Some(&mut *candidate)
-        };
-        let node = &mut *node;
-        let mut result: Option<&mut Value> = None;
-        let mut chunk_dst: Option<&mut Vec<u8>> = None;
-        let mut chunk_src: Option<&[u8]> = None;
-        match parent {
-            None => result = root.as_mut(),
-            Some(parent) => match MpackTokenKind::from_raw(parent.token.kind) {
-                Some(MpackTokenKind::Array) => {
-                    if let Some(list) = parent.data[1].pointer.cast::<List>().as_mut() {
-                        result = Some(list.append_owned(Value::unknown()));
-                    }
-                }
-                Some(MpackTokenKind::Map) => {
-                    let slot = mpack_map_slot_index(parent.position, parent.key_visited);
-                    let slots = &mut *parent.data[1].pointer.cast::<Vec<Value>>();
-                    result = slots.get_mut(slot);
-                }
-                Some(MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext) => {
-                    assert_eq!(
-                        MpackTokenKind::from_raw(node.token.kind),
-                        Some(MpackTokenKind::Chunk)
-                    );
-                    chunk_dst = parent.data[1].pointer.cast::<Vec<u8>>().as_mut();
-                    let len = node.token.length as usize;
-                    chunk_src = Some(if len == 0 {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(node.token.data.chunk_ptr, len)
-                    });
-                }
-                _ => std::process::abort(),
-            },
-        }
-        node.data[1].pointer = ptr::null_mut();
-        (node, result, chunk_dst, chunk_src)
-    };
-    let (result_ptr, data1) = mpack_enter(
-        MpackTokenKind::from_raw(node.token.kind),
-        node.token.length,
-        node.token,
-        result,
-        chunk_dst,
-        chunk_src,
-    );
-    node.data[0].pointer = result_ptr;
-    node.data[1].pointer = data1;
+#[derive(Default)]
+struct MpackStreamState {
+    frames: Vec<ParseFrame>,
 }
 
-/// # Safety
-/// Active Native parser nodes contain initialized temporary-storage pointers.
-pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
-    // SAFETY: `parser` is valid and `items[..size]` are initialized parser stack nodes owning `Box<Vec<_>>` buffers in `data[1].pointer`.
-    unsafe {
-        let parser = &mut *parser;
-        let count = (parser.size as usize).min(parser.items.len());
-        for node in &mut parser.items[..count] {
-            match MpackTokenKind::from_raw(node.token.kind) {
-                Some(MpackTokenKind::Map) if !node.data[1].pointer.is_null() => {
-                    let mut entries = Box::from_raw(node.data[1].pointer.cast::<Vec<Value>>());
-                    for val in &mut *entries {
+impl Drop for MpackStreamState {
+    fn drop(&mut self) {
+        while let Some(frame) = self.frames.pop() {
+            match frame {
+                ParseFrame::Array {
+                    list: Some(list), ..
+                } => {
+                    Value {
+                        kind: LIST,
+                        lock: 0,
+                        data: Payload { list },
+                    }
+                    .clear();
+                }
+                ParseFrame::Map { mut entries, .. } => {
+                    for val in &mut entries {
                         val.clear();
                     }
-                    node.data[1].pointer = ptr::null_mut();
                 }
-                Some(kind) if kind.is_temp_buffer() && !node.data[1].pointer.is_null() => {
-                    drop(Box::from_raw(node.data[1].pointer.cast::<Vec<u8>>()));
-                    node.data[1].pointer = ptr::null_mut();
-                }
-                _ => {}
+                ParseFrame::Array { list: None, .. } | ParseFrame::Bytes { .. } => {}
             }
         }
     }
+}
+
+fn deliver_value(frames: &mut [ParseFrame], root: &mut Value, value: Value) {
+    match frames.last_mut() {
+        None => *root = value,
+        Some(ParseFrame::Array { list, remaining }) => {
+            if let Some(list) = list.as_deref_mut() {
+                list.append_owned(value);
+            } else {
+                let mut discarded = value;
+                discarded.clear();
+            }
+            *remaining -= 1;
+        }
+        Some(ParseFrame::Map { entries, remaining }) => {
+            entries.push(value);
+            *remaining -= 1;
+        }
+        Some(ParseFrame::Bytes { .. }) => unreachable!("bytes frame only accepts chunks"),
+    }
+}
+
+fn finish_completed_frames(frames: &mut Vec<ParseFrame>, root: &mut Value) {
+    while let Some(last) = frames.last() {
+        let done = match last {
+            ParseFrame::Array { remaining, .. } => *remaining == 0,
+            ParseFrame::Map { remaining, .. } => *remaining == 0,
+            ParseFrame::Bytes { remaining, .. } => *remaining == 0,
+        };
+        if !done {
+            break;
+        }
+        let value = match frames.pop().unwrap() {
+            ParseFrame::Array { list, .. } => match list {
+                Some(list) => Value {
+                    kind: LIST,
+                    lock: 0,
+                    data: Payload { list },
+                },
+                None => Value::unknown(),
+            },
+            ParseFrame::Map { mut entries, .. } => {
+                let mut value = Value::unknown();
+                mpack_exit_map(&mut value, &mut entries);
+                value
+            }
+            ParseFrame::Bytes {
+                kind,
+                ext_type,
+                buf,
+                ..
+            } => match kind {
+                MpackTokenKind::Str | MpackTokenKind::Bin => decode_bytes(Some(&buf), false),
+                MpackTokenKind::Ext => {
+                    let mut value = Value::unknown();
+                    mpack_exit_ext(&mut value, ext_type, &buf);
+                    value
+                }
+                _ => Value::unknown(),
+            },
+        };
+        deliver_value(frames, root, value);
+    }
+}
+
+fn mpack_scalar_or_empty_value(kind: MpackTokenKind, tok: Token) -> Value {
+    match kind {
+        MpackTokenKind::Nil => Value::from_scalar(ScalarSnapshot::Special(0), 0),
+        MpackTokenKind::Boolean => Value::from_scalar(
+            ScalarSnapshot::Bool(i32::from(crate::mpack::unpack_boolean(tok))),
+            0,
+        ),
+        MpackTokenKind::Uint => {
+            let mut v = Value::unknown();
+            json::decode_positive(&mut v, crate::mpack::unpack_uint(tok));
+            v
+        }
+        MpackTokenKind::Sint => {
+            Value::from_scalar(ScalarSnapshot::Number(crate::mpack::unpack_sint(tok)), 0)
+        }
+        MpackTokenKind::Float => {
+            Value::from_scalar(ScalarSnapshot::Float(crate::mpack::unpack_float_fast(tok)), 0)
+        }
+        MpackTokenKind::Array => match List::alloc_new(0) {
+            Some(list) => {
+                list.refs += 1;
+                Value {
+                    kind: LIST,
+                    lock: 0,
+                    data: Payload { list },
+                }
+            }
+            None => Value::unknown(),
+        },
+        MpackTokenKind::Map => {
+            let mut v = Value::unknown();
+            mpack_exit_map(&mut v, &mut []);
+            v
+        }
+        MpackTokenKind::Str | MpackTokenKind::Bin => decode_bytes(Some(&[]), false),
+        MpackTokenKind::Ext => {
+            let mut v = Value::unknown();
+            mpack_exit_ext(&mut v, crate::mpack::token_ext_type(tok), &[]);
+            v
+        }
+        MpackTokenKind::Chunk => unreachable!("chunk tokens must be handled on active bytes frame"),
+    }
+}
+
+fn mpack_parse_slice(
+    tokbuf: &mut TokenBuffer,
+    capacity: u32,
+    parser_status: i32,
+    state: &mut MpackStreamState,
+    root: &mut Value,
+    input: &mut &[u8],
+) -> i32 {
+    if parser_status == crate::mpack::MPACK_EXCEPTION {
+        return crate::mpack::MPACK_EXCEPTION;
+    }
+    let max_depth = if capacity != 0 {
+        capacity as usize
+    } else {
+        crate::mpack::MPACK_MAX_OBJECT_DEPTH as usize
+    };
+    let mut status = crate::mpack::MPACK_EOF;
+    while !input.is_empty() && status != crate::mpack::MPACK_OK {
+        let saved_input = *input;
+        let (st, n, tok) = crate::mpack::read_slice(tokbuf, input);
+        *input = &input[n..];
+        status = st;
+        if status == crate::mpack::MPACK_EOF {
+            continue;
+        }
+        if status == crate::mpack::MPACK_ERROR {
+            *input = saved_input;
+            break;
+        }
+        if state.frames.len() >= max_depth {
+            *input = saved_input;
+            status = crate::mpack::MPACK_NOMEM;
+            break;
+        }
+        let Some(kind) = MpackTokenKind::from_raw(tok.kind) else {
+            *input = saved_input;
+            status = crate::mpack::MPACK_ERROR;
+            break;
+        };
+        match kind {
+            MpackTokenKind::Chunk => {
+                let chunk = &saved_input[..n];
+                let Some(ParseFrame::Bytes { buf, remaining, .. }) = state.frames.last_mut() else {
+                    std::process::abort();
+                };
+                buf.extend_from_slice(chunk);
+                *remaining -= tok.length;
+                finish_completed_frames(&mut state.frames, root);
+            }
+            MpackTokenKind::Array if tok.length > 0 => {
+                let mut list = List::alloc_new(tok.length as isize);
+                if let Some(l) = list.as_mut() {
+                    l.refs += 1;
+                }
+                state.frames.push(ParseFrame::Array {
+                    list,
+                    remaining: tok.length,
+                });
+            }
+            MpackTokenKind::Map if tok.length > 0 => {
+                let total = (tok.length as usize).saturating_mul(2);
+                state.frames.push(ParseFrame::Map {
+                    entries: Vec::with_capacity(total.min(256)),
+                    remaining: total,
+                });
+            }
+            MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext if tok.length > 0 => {
+                let ext_type = if kind == MpackTokenKind::Ext {
+                    crate::mpack::token_ext_type(tok)
+                } else {
+                    0
+                };
+                state.frames.push(ParseFrame::Bytes {
+                    kind,
+                    ext_type,
+                    buf: Vec::with_capacity((tok.length as usize).min(4096)),
+                    remaining: tok.length,
+                });
+            }
+            _ => {
+                let value = mpack_scalar_or_empty_value(kind, tok);
+                deliver_value(&mut state.frames, root, value);
+                finish_completed_frames(&mut state.frames, root);
+            }
+        }
+        status = if state.frames.is_empty() {
+            crate::mpack::MPACK_OK
+        } else {
+            crate::mpack::MPACK_EOF
+        };
+    }
+    status
+}
+
+fn mpack_unpack_slice(input: &mut &[u8], result: &mut Value) -> i32 {
+    *result = Value::unknown();
+    let mut tokbuf = TokenBuffer::default();
+    let mut state = MpackStreamState::default();
+    let status = mpack_parse_slice(
+        &mut tokbuf,
+        crate::mpack::MPACK_MAX_OBJECT_DEPTH,
+        0,
+        &mut state,
+        result,
+        input,
+    );
+    if status != crate::mpack::MPACK_OK {
+        result.clear();
+    }
+    status
+}
+
+/// # Safety
+/// Active Native parser nodes contain an initialized stashed `MpackStreamState` pointer (or null).
+pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
+    // SAFETY: `parser` is valid (or null) and `items[0].data[0].pointer`, if non-null, owns a `Box<MpackStreamState>`.
+    let state = unsafe {
+        let Some(parser) = parser.as_mut() else {
+            return;
+        };
+        let raw_state = parser.items[0].data[0].pointer;
+        parser.items[0].data[0].pointer = ptr::null_mut();
+        parser.size = 0;
+        if raw_state.is_null() {
+            None
+        } else {
+            Some(Box::from_raw(raw_state.cast::<MpackStreamState>()))
+        }
+    };
+    drop(state);
 }
 
 fn key_bytes_if_valid<'a>(key: &'a Value, numbuf: &'a mut [u8; 65]) -> Option<&'a [u8]> {
@@ -336,70 +471,59 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
 }
 
 /// # Safety
-/// Completed node owns its temporary arrays and bytes.
-pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node) {
-    // SAFETY: `node` is a completed parser node whose `data[0]` points to the target `Value` and `data[1]` owns its `Box<Vec<_>>` buffer.
-    let (kind, ext_type, result, bytes_buf, map_entries) = unsafe {
-        let node = &mut *node;
-        let result = node.data[0].pointer.cast::<Value>().as_mut();
-        let token = node.token;
-        let kind = MpackTokenKind::from_raw(token.kind);
-        let raw_buf = if kind.is_some_and(MpackTokenKind::is_temp_buffer) {
-            let p = node.data[1].pointer;
-            node.data[1].pointer = ptr::null_mut();
-            p
-        } else {
-            ptr::null_mut()
-        };
-        let ext_type = if kind == Some(MpackTokenKind::Ext) {
-            crate::mpack::token_ext_type(token)
-        } else {
-            0
-        };
-        let bytes_buf = if matches!(
-            kind,
-            Some(MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext)
-        ) && !raw_buf.is_null()
-        {
-            Some(Box::from_raw(raw_buf.cast::<Vec<u8>>()))
-        } else {
-            None
-        };
-        let map_entries = if kind == Some(MpackTokenKind::Map) && !raw_buf.is_null() {
-            Some(Box::from_raw(raw_buf.cast::<Vec<Value>>()))
-        } else {
-            None
-        };
-        (kind, ext_type, result, bytes_buf, map_entries)
-    };
-    let Some(result) = result else {
-        return;
-    };
-    match kind {
-        Some(MpackTokenKind::Str | MpackTokenKind::Bin) => {
-            let bytes = bytes_buf.as_deref().map_or(&[][..], Vec::as_slice);
-            *result = decode_bytes(Some(bytes), false);
-        }
-        Some(MpackTokenKind::Ext) => {
-            let bytes = bytes_buf.as_deref().map_or(&[][..], Vec::as_slice);
-            mpack_exit_ext(result, ext_type, bytes);
-        }
-        Some(MpackTokenKind::Map) => {
-            let mut entries = map_entries.unwrap_or_default();
-            mpack_exit_map(result, &mut entries);
-        }
-        _ => {}
-    }
-}
-/// # Safety
 /// Native parser retains input cursor and root typval storage across partial calls.
 pub unsafe extern "C" fn reovim_mpack_parse(
     parser: *mut Parser,
     data: *mut *const u8,
     size: *mut usize,
 ) -> i32 {
-    // SAFETY: `parser`, `data`, and `size` satisfy `crate::mpack::parse`, and `reovim_mpack_enter`/`reovim_mpack_exit` match `crate::mpack::Walk`.
-    unsafe { crate::mpack::parse(parser, data, size, reovim_mpack_enter, reovim_mpack_exit) }
+    // SAFETY: Caller guarantees `parser`, `data`, `size`, `*data` (for `*size` bytes),
+    // `parser.data.pointer` (`*mut Value`), and any stashed `MpackStreamState` pointer are valid.
+    let (parser, data_ptr, size_ref, mut input, root, mut state) = unsafe {
+        let Some(parser) = parser.as_mut() else {
+            return crate::mpack::MPACK_ERROR;
+        };
+        let (Some(data_ptr), Some(size_ref)) = (data.as_mut(), size.as_mut()) else {
+            return crate::mpack::MPACK_ERROR;
+        };
+        let input = if (*data_ptr).is_null() || *size_ref == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(*data_ptr, *size_ref)
+        };
+        let Some(root) = parser.data.pointer.cast::<Value>().as_mut() else {
+            return crate::mpack::MPACK_ERROR;
+        };
+        let raw_state = parser.items[0].data[0].pointer;
+        parser.items[0].data[0].pointer = ptr::null_mut();
+        let state = if raw_state.is_null() {
+            Box::<MpackStreamState>::default()
+        } else {
+            Box::from_raw(raw_state.cast::<MpackStreamState>())
+        };
+        (parser, data_ptr, size_ref, input, root, state)
+    };
+    let orig_len = input.len();
+    let status = mpack_parse_slice(
+        &mut parser.tokbuf,
+        parser.capacity,
+        parser.status,
+        &mut state,
+        root,
+        &mut input,
+    );
+    let consumed = orig_len - input.len();
+    if consumed != 0 {
+        *data_ptr = input.as_ptr();
+        *size_ref = input.len();
+    }
+    if status == crate::mpack::MPACK_EOF && !state.frames.is_empty() {
+        parser.size = state.frames.len() as u32;
+        parser.items[0].data[0].pointer = Box::into_raw(state).cast();
+    } else {
+        parser.size = 0;
+    }
+    status
 }
 /// # Safety
 /// Cursor, remaining byte count and result follow unpack_typval's Native contract.
@@ -408,19 +532,28 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
     size: *mut usize,
     result: *mut Value,
 ) -> i32 {
-    // SAFETY: `result` is writable, `parser` is initialized by `parser_init`, and `data`/`size` describe readable input.
-    unsafe {
-        *result = Value::unknown();
-        let mut parser = empty_parser();
-        crate::mpack::parser_init(&raw mut parser, 0);
-        parser.data.pointer = result.cast();
-        let status = reovim_mpack_parse(&raw mut parser, data, size);
-        if status != 0 {
-            reovim_mpack_error_free(&raw mut parser);
-            (*result).clear();
-        }
-        status
+    // SAFETY: `data`, `size`, `*data` (for `*size` bytes), and `result` follow `unpack_typval`'s contract.
+    let (data_ptr, size_ref, mut input, out) = unsafe {
+        let (Some(data_ptr), Some(size_ref), Some(out)) =
+            (data.as_mut(), size.as_mut(), result.as_mut())
+        else {
+            return crate::mpack::MPACK_ERROR;
+        };
+        let input = if (*data_ptr).is_null() || *size_ref == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(*data_ptr, *size_ref)
+        };
+        (data_ptr, size_ref, input, out)
+    };
+    let orig_len = input.len();
+    let status = mpack_unpack_slice(&mut input, out);
+    let consumed = orig_len - input.len();
+    if consumed != 0 {
+        *data_ptr = input.as_ptr();
+        *size_ref = input.len();
     }
+    status
 }
 crate::foundations::layout!(
     reovim_msgpack_layout,
@@ -517,5 +650,74 @@ mod tests {
     fn decode_ext_line_replaces_embedded_nuls_with_newlines() {
         assert_eq!(decode_ext_line(b"plain").as_ref(), b"plain");
         assert_eq!(decode_ext_line(b"a\0b\0c").as_ref(), b"a\nb\nc");
+    }
+
+    #[test]
+    fn mpack_unpack_slice_decodes_scalars_and_tracks_cursor() {
+        let mut input: &[u8] = &[0xc0, 0xc3, 0xc2, 0x2a, 0xd0, 0xd6, 0xcb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0];
+        let mut out = Value::unknown();
+
+        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
+        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Special(0)));
+
+        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
+        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Bool(1)));
+
+        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
+        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Bool(0)));
+
+        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
+        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Number(42)));
+
+        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
+        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Number(-42)));
+
+        assert_eq!(mpack_unpack_slice(&mut input, &mut out), crate::mpack::MPACK_OK);
+        assert_eq!(ValueRef::from_value(&out).scalar_snapshot(), Some(ScalarSnapshot::Float(1.5)));
+        assert!(input.is_empty());
+
+        let mut invalid: &[u8] = &[0xc1, 0x01];
+        assert_eq!(mpack_unpack_slice(&mut invalid, &mut out), crate::mpack::MPACK_ERROR);
+        assert_eq!(invalid, &[0xc1, 0x01]);
+    }
+
+    #[test]
+    fn mpack_parse_slice_streams_partial_tokens_and_enforces_depth_limit() {
+        let mut tokbuf = TokenBuffer::default();
+        let mut state = MpackStreamState::default();
+        let mut root = Value::unknown();
+
+        let mut c1: &[u8] = &[0xd1];
+        assert_eq!(
+            mpack_parse_slice(&mut tokbuf, 32, 0, &mut state, &mut root, &mut c1),
+            crate::mpack::MPACK_EOF
+        );
+        assert!(c1.is_empty());
+
+        let mut c2: &[u8] = &[0xff];
+        assert_eq!(
+            mpack_parse_slice(&mut tokbuf, 32, 0, &mut state, &mut root, &mut c2),
+            crate::mpack::MPACK_EOF
+        );
+        assert!(c2.is_empty());
+
+        let mut c3: &[u8] = &[0xd6, 0x07];
+        assert_eq!(
+            mpack_parse_slice(&mut tokbuf, 32, 0, &mut state, &mut root, &mut c3),
+            crate::mpack::MPACK_OK
+        );
+        assert_eq!(c3, &[0x07]);
+        assert_eq!(ValueRef::from_value(&root).scalar_snapshot(), Some(ScalarSnapshot::Number(-42)));
+
+        state.frames.push(ParseFrame::Array {
+            list: None,
+            remaining: 1,
+        });
+        let mut over_depth: &[u8] = &[0x01];
+        assert_eq!(
+            mpack_parse_slice(&mut tokbuf, 1, 0, &mut state, &mut root, &mut over_depth),
+            crate::mpack::MPACK_NOMEM
+        );
+        assert_eq!(over_depth, &[0x01]);
     }
 }

@@ -11,6 +11,7 @@ use core::ptr;
 /// A C `const char *const name[]` table.
 #[repr(transparent)]
 pub struct Names<const N: usize>([*const u8; N]);
+// SAFETY: All entries are pointers to `'static` string literals or null.
 unsafe impl<const N: usize> Sync for Names<N> {}
 
 const fn s(text: &'static core::ffi::CStr) -> *const u8 {
@@ -128,12 +129,14 @@ pub static node_maxchildren: [u8; 39] = [
 /// # Safety
 /// The AST was returned by `viml_pexpr_parse` and is not used afterwards.
 pub unsafe extern "C" fn viml_pexpr_free_ast(ast: Ast) {
+    // SAFETY: Caller guarantees `ast` is acyclic and uniquely owned until freed.
     unsafe { reovim_viml_free_ast(ast) }
 }
 
 /// # Safety
 /// Parser state is initialized; the returned AST is freed with `viml_pexpr_free_ast`.
 pub unsafe extern "C" fn viml_pexpr_parse(pstate: *mut State, flags: i32) -> Ast {
+    // SAFETY: Caller guarantees `pstate` is initialized and valid for the parse call.
     unsafe { reovim_viml_parse(pstate, flags) }
 }
 

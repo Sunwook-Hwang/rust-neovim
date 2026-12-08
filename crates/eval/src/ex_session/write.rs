@@ -1,12 +1,14 @@
 //! Session/view/config file writer preserves Native filesystem and event ordering.
 use super::{
-    opens::reovim_makeopens, path::reovim_get_view_file, reovim_put_line, view::reovim_put_view,
+    SessionFile,
+    opens::makeopens,
+    path::get_view_file,
+    view::{ViewOptions, put_view},
 };
-use crate::allocation::reovim_xmalloc;
-use crate::ffi::libc_ext::fputs;
 use crate::value::abi_types::Exarg;
 use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
+use reovim_base::typed_refs::LiveBuffer;
+use std::ffi::CString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WriteCommand {
@@ -41,10 +43,10 @@ impl WriteCommand {
         }
     }
 }
+
 /// # Safety
-/// Argument/options and host tables follow Native ex_mkrc contracts; services
-/// preserve its borrowed filename lifetime and filesystem/event reentry rules.
-pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
+/// `argument`, editor options, and host tables follow Native `ex_mkrc` contracts.
+pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
     // SAFETY: Caller guarantees `argument`, editor globals, and filesystem services are valid.
     unsafe {
         let view_dir = crate::startup::globals_retired::p_vdir
@@ -68,67 +70,69 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
         let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
         let command = WriteCommand::from_cmdidx((*exarg).cmdidx);
         let view_session = command.is_view_or_session();
-        *super::retired::did_lcd.get() = 0;
+        super::retired::set_did_lcd(false);
         let text = (*exarg).arg;
-        let mut owned = ptr::null_mut();
+        let mut owned: Option<CString> = None;
         let mut using_directory = false;
-        let filename = if command == WriteCommand::View
+        let filename: *const u8 = if command == WriteCommand::View
             && (*text == 0 || (*text).is_ascii_digit() && *text.add(1) == 0)
         {
             (*exarg).forceit = 1;
-            let name = reovim_get_view_file(*text);
-            if name.is_null() {
+            let Some(name) = get_view_file(*text) else {
                 return;
-            }
-            owned = name;
+            };
+            let ptr = name.as_ptr().cast::<u8>();
+            owned = Some(name);
             using_directory = true;
-            name.cast_const()
+            ptr
         } else if *text != 0 {
-            text
+            text.cast_const()
         } else {
             command.default_filename().as_ptr().cast()
         };
         if using_directory && !super::retired::os_isdir(*view_dir) {
             super::retired::vim_mkdir_emsg(*view_dir, 0o755);
         }
-        let file = super::retired::open_exfile(
+        let raw_file = super::retired::open_exfile(
             filename.cast_mut(),
             (*exarg).forceit,
             c"wb".as_ptr().cast_mut().cast(),
         );
-        if !file.is_null() {
+        if let Some(mut out) = SessionFile::from_raw(raw_file) {
             let mut failed = false;
             let flags = if command == WriteCommand::View {
-                view_flags
+                *view_flags
             } else {
-                ssop_ptr
+                *ssop_ptr
             };
             if command == WriteCommand::Vimrc {
-                reovim_put_line(file, c"version 6.0".as_ptr().cast());
+                let _ = out.put_line("version 6.0");
             }
-            if command == WriteCommand::Session
-                && reovim_put_line(file, c"let SessionLoad = 1".as_ptr().cast()) == 0
-            {
+            if command == WriteCommand::Session && !out.put_line("let SessionLoad = 1") {
                 failed = true;
             }
-            if !view_session || command == WriteCommand::Session && *flags & 32 != 0 {
+            if !view_session || command == WriteCommand::Session && flags & 32 != 0 {
                 let mut options = 1;
-                if command == WriteCommand::Session && *flags & 131072 != 0 {
+                if command == WriteCommand::Session && flags & 131072 != 0 {
                     options |= 128;
                 }
-                failed |= super::retired::makemap(file, ptr::null_mut()) == 0
-                    || crate::options::reovim_makeset(file, options, 0) == 0;
+                failed |= super::retired::makemap(out.as_ptr(), ptr::null_mut()) == 0
+                    || crate::options::reovim_makeset(out.as_ptr(), options, 0) == 0;
             }
             if !failed && view_session {
-                if reovim_put_line(file,c"let s:so_save = &g:so | let s:siso_save = &g:siso | setg so=0 siso=0 | setl so=-1 siso=-1".as_ptr().cast())==0 {failed=true;}
+                if !out.put_line(
+                    "let s:so_save = &g:so | let s:siso_save = &g:siso | setg so=0 siso=0 | setl so=-1 siso=-1",
+                ) {
+                    failed = true;
+                }
                 if command == WriteCommand::Session {
-                    let directory = reovim_xmalloc(super::path::MAXPATHL).cast::<u8>();
-                    if super::retired::os_dirname(directory, super::path::MAXPATHL) == 0
-                        || super::retired::os_chdir(directory) != 0
+                    let mut dir_buf = [0u8; super::path::MAXPATHL];
+                    if super::retired::os_dirname(dir_buf.as_mut_ptr(), super::path::MAXPATHL) == 0
+                        || super::retired::os_chdir(dir_buf.as_ptr()) != 0
                     {
-                        *directory = 0;
+                        dir_buf[0] = 0;
                     }
-                    if *directory != 0 && *ssop_ptr & 2048 != 0 {
+                    if dir_buf[0] != 0 && *ssop_ptr & 2048 != 0 {
                         if super::retired::vim_chdirfile(
                             filename.cast(),
                             super::retired::CD_CAUSE_OTHER,
@@ -136,19 +140,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                         {
                             super::retired::shorten_fnames(1);
                         }
-                    } else if *directory != 0
+                    } else if dir_buf[0] != 0
                         && *ssop_ptr & 4096 != 0
                         && !(*global_directory).is_null()
                         && super::retired::os_chdir(*global_directory) == 0
                     {
                         super::retired::shorten_fnames(1);
                     }
-                    failed |= reovim_makeopens(file, directory) == 0;
-                    if *directory != 0
+                    failed |= !makeopens(&mut out, dir_buf.as_ptr());
+                    if dir_buf[0] != 0
                         && (*ssop_ptr & 2048 != 0
                             || *ssop_ptr & 4096 != 0 && !(*global_directory).is_null())
                     {
-                        if super::retired::os_chdir(directory) != 0 {
+                        if super::retired::os_chdir(dir_buf.as_ptr()) != 0 {
                             let _ = super::retired::emsg(
                                 c"E459: Cannot go back to previous directory"
                                     .as_ptr()
@@ -157,58 +161,57 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
                         }
                         super::retired::shorten_fnames(1);
                     }
-                    reovim_base::allocation::ops::free(directory.cast());
                 } else {
-                    failed |= reovim_put_view(
-                        file,
-                        crate::value::window::host::curwin_live()
-                            .map_or(ptr::null_mut(), LiveWindow::as_ptr),
-                        crate::value::window::host::curtab_live()
-                            .map_or(ptr::null(), |tab| tab.as_ptr().cast_const()),
-                        !using_directory,
-                        flags,
-                        -1,
-                    ) == 0;
+                    failed |= match (
+                        crate::value::window::host::curwin_live(),
+                        crate::value::window::host::curtab_live(),
+                    ) {
+                        (Some(win), Some(tab)) => {
+                            !put_view(&mut out, win, tab, !using_directory, ViewOptions::View(flags), -1)
+                        }
+                        _ => true,
+                    };
                 }
-                if fputs(
-                    c"let &g:so = s:so_save | let &g:siso = s:siso_save\n"
-                        .as_ptr()
-                        .cast(),
-                    file,
-                ) < 0
-                {
+                if !out.put_line("let &g:so = s:so_save | let &g:siso = s:siso_save") {
                     failed = true;
                 }
-                if *highlight_search != 0 && fputs(c"set hlsearch\n".as_ptr().cast(), file) < 0 {
+                if *highlight_search != 0 && !out.put_line("set hlsearch") {
                     failed = true;
                 }
-                if no_highlight_search && fputs(c"nohlsearch\n".as_ptr().cast(), file) < 0 {
+                if no_highlight_search && !out.put_line("nohlsearch") {
                     failed = true;
                 }
-                if fputs(c"doautoall SessionLoadPost\n".as_ptr().cast(), file) < 0 {
+                if !out.put_line("doautoall SessionLoadPost") {
                     failed = true;
                 }
-                if command == WriteCommand::Session
-                    && fputs(c"unlet SessionLoad\n".as_ptr().cast(), file) < 0
-                {
+                if command == WriteCommand::Session && !out.put_line("unlet SessionLoad") {
                     failed = true;
                 }
             }
-            if reovim_put_line(file, c"\" vim: set ft=vim :".as_ptr().cast()) == 0 {
+            if !out.put_line("\" vim: set ft=vim :") {
                 failed = true;
             }
-            failed |= super::retired::fclose(file) != 0;
+            failed |= super::retired::fclose(out.as_ptr()) != 0;
             if failed {
                 let _ = super::retired::emsg(c"E80: Error while writing".as_ptr().cast());
             } else if command == WriteCommand::Session {
-                let full = reovim_xmalloc(super::path::MAXPATHL).cast::<u8>();
-                if super::retired::vim_FullName(filename, full, super::path::MAXPATHL, false) == 1 {
-                    super::retired::set_vim_var_string(super::retired::VV_THIS_SESSION, full, -1);
+                let mut full_buf = [0u8; super::path::MAXPATHL];
+                if super::retired::vim_FullName(
+                    filename,
+                    full_buf.as_mut_ptr(),
+                    super::path::MAXPATHL,
+                    false,
+                ) == 1
+                {
+                    super::retired::set_vim_var_string(
+                        super::retired::VV_THIS_SESSION,
+                        full_buf.as_ptr(),
+                        -1,
+                    );
                 }
-                reovim_base::allocation::ops::free(full.cast());
             }
         }
-        reovim_base::allocation::ops::free(owned.cast());
+        drop(owned);
         let _ = super::retired::apply_autocmds(
             super::retired::EVENT_SESSIONWRITEPOST,
             ptr::null(),

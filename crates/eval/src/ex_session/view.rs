@@ -1,16 +1,37 @@
 //! Window view serialization retains live Native window and option state.
 use super::{
-    path::{
-        reovim_ses_arglist, reovim_ses_escape_fname, reovim_ses_put_fname, ses_fname, ses_get_fname,
-    },
-    put_view_curpos, reovim_put_eol, reovim_put_line,
+    SessionFile,
+    path::{ses_arglist, ses_escape_fname, ses_fname, ses_get_fname, ses_put_fname},
+    put_view_curpos,
 };
-use crate::ffi::libc_ext::{fprintf, fputs};
 use crate::garray::GArray;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
+use std::io::Write;
 /// `sizeof(taggy_T)`
 const TAGGY_SIZE: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ViewOptions {
+    Session(u32),
+    View(u32),
+}
+
+impl ViewOptions {
+    const fn is_session(self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+
+    const fn is_view(self) -> bool {
+        matches!(self, Self::View(_))
+    }
+
+    const fn bits(self) -> u32 {
+        match self {
+            Self::Session(bits) | Self::View(bits) => bits,
+        }
+    }
+}
 
 fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
     if !buffer.read(buf::TERMINAL).is_null() {
@@ -19,31 +40,16 @@ fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
     !super::is_non_editable_buftype(buffer.read_cstr_bytes(buf::BUFTYPE))
 }
 
-/// # Safety
-/// Native field offsets, window/tab objects, FILE and host services obey the
-/// original put_view lifetime/reentry contract. Writer callbacks must not
-/// invalidate live window storage. Current window/buffer slots are writable.
-pub unsafe extern "C-unwind" fn reovim_put_view(
-    file: *mut c_void,
-    window: *mut c_void,
-    tab: *const c_void,
+pub(super) fn put_view(
+    out: &mut SessionFile<'_>,
+    window: LiveWindow<'_>,
+    tab: LiveTabpage<'_>,
     add_edit: bool,
-    flags: *const u32,
+    options: ViewOptions,
     current_argument: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees window, tab, FILE, and option pointers are live and valid.
+) -> bool {
+    // SAFETY: Caller guarantees `window`, `tab`, `out`, and editor globals are live and valid.
     unsafe {
-        let Some(window) = LiveWindow::from_raw(window) else {
-            return 0;
-        };
-        let Some(tab) = LiveTabpage::from_raw(tab.cast_mut()) else {
-            return 0;
-        };
-        let ssop_ptr = super::retired::ssop_flags_ptr();
-        let view_flags = crate::startup::globals_retired::vop_flags
-            .get()
-            .cast_const()
-            .cast::<u32>();
         let global_arguments = crate::startup::globals_retired::global_alist
             .get()
             .cast_const()
@@ -54,119 +60,143 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
         let current_buffer = crate::startup::globals_retired::curbuf
             .get()
             .cast::<*mut c_void>();
-        let alloc_free = |p: *mut c_void| reovim_base::allocation::ops::free(p);
+        let autochdir = *crate::startup::globals_retired::p_acd
+            .get()
+            .cast_const()
+            .cast::<i32>();
         let mut did_next = false;
-        let mut do_cursor = flags == ssop_ptr || *flags & 16384 != 0;
+        let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
         let arguments = window.alist();
         if arguments.map_or(core::ptr::null(), |a| a.as_ptr().cast_const()) == global_arguments {
-            if reovim_put_line(file, c"argglobal".as_ptr().cast()) == 0 {
-                return 0;
+            if !out.put_line("argglobal") {
+                return false;
             }
-        } else if reovim_ses_arglist(
-            file,
-            c"arglocal".as_ptr().cast(),
+        } else if !ses_arglist(
+            out,
+            "arglocal",
             arguments.map_or(core::ptr::null(), |a| a.as_ptr().cast()),
-            flags == view_flags
-                || *flags & 4096 == 0
+            options.is_view()
+                || options.bits() & 4096 == 0
                 || !tab.read(tab::LOCALDIR).is_null()
                 || !window.read(win::LOCALDIR).is_null(),
-            flags,
-        ) == 0
-        {
-            return 0;
+        ) {
+            return false;
         }
         let argument_index = window.read(win::ARG_INDEX);
         if argument_index != current_argument
             && arguments.is_some_and(|a| argument_index < (*a.as_ptr().cast::<GArray>()).len)
-            && flags == ssop_ptr
+            && options.is_session()
         {
-            if fprintf(
-                file,
-                c"%lldargu\n".as_ptr().cast(),
-                i64::from(argument_index) + 1,
-            ) < 0
-            {
-                return 0;
+            if writeln!(out, "{}argu", i64::from(argument_index) + 1).is_err() {
+                return false;
             }
             did_next = true;
         }
         if add_edit && (!did_next || window.read(win::ARG_IDX_INVALID) != 0) {
             let Some(win_buf) = window.buffer() else {
-                return 0;
+                return false;
             };
-            let escaped = reovim_ses_escape_fname(ses_get_fname(win_buf, flags), flags);
             if win_buf.is_help() {
-                let mut tag = c"".as_ptr().cast::<u8>();
+                let mut tag_bytes: &[u8] = b"";
                 let index = window.read(win::TAGSTACK_INDEX);
                 if index > 0 && index <= window.read(win::TAGSTACK_LEN) {
-                    tag = window
+                    let tag = window
                         .field_ptr(win::TAGSTACK)
                         .cast::<u8>()
                         .add((index as usize - 1) * TAGGY_SIZE)
                         .cast::<*const u8>()
                         .read();
+                    if !tag.is_null() {
+                        tag_bytes = CStr::from_ptr(tag.cast()).to_bytes();
+                    }
                 }
-                if reovim_put_line(file, c"enew | setl bt=help".as_ptr().cast()) == 0
-                    || fprintf(file, c"help %s".as_ptr().cast(), tag) < 0
-                    || reovim_put_eol(file) == 0
+                if !out.put_line("enew | setl bt=help")
+                    || !out.put_bytes(b"help ")
+                    || !out.put_bytes(tag_bytes)
+                    || !out.put_eol()
                 {
-                    alloc_free(escaped.cast());
-                    return 0;
+                    return false;
                 }
             } else if !win_buf.read(buf::FULL_NAME).is_null() && editable_buffer(win_buf) {
-                if fprintf(file,c"if bufexists(fnamemodify(\"%s\", \":p\")) | buffer %s | else | edit %s | endif\nif &buftype ==# 'terminal'\n  silent file %s\nendif\n".as_ptr().cast(),escaped,escaped,escaped,escaped)<0 {
-                    alloc_free(escaped.cast());return 0;
+                let Some(escaped) = ses_escape_fname(ses_get_fname(
+                    win_buf,
+                    options.is_session(),
+                    options.bits(),
+                    autochdir,
+                )) else {
+                    return false;
+                };
+                let eb = escaped.to_bytes();
+                if !out.put_bytes(b"if bufexists(fnamemodify(\"")
+                    || !out.put_bytes(eb)
+                    || !out.put_bytes(b"\", \":p\")) | buffer ")
+                    || !out.put_bytes(eb)
+                    || !out.put_bytes(b" | else | edit ")
+                    || !out.put_bytes(eb)
+                    || !out.put_bytes(b" | endif\nif &buftype ==# 'terminal'\n  silent file ")
+                    || !out.put_bytes(eb)
+                    || !out.put_bytes(b"\nendif\n")
+                {
+                    return false;
                 }
             } else {
-                // Preserve the original early-output failure's allocation behavior.
-                if reovim_put_line(file, c"enew".as_ptr().cast()) == 0 {
-                    return 0;
+                if !out.put_line("enew") {
+                    return false;
                 }
-                if !win_buf.read(buf::FULL_NAME).is_null()
-                    && fprintf(file, c"file %s\n".as_ptr().cast(), escaped) < 0
-                {
-                    alloc_free(escaped.cast());
-                    return 0;
+                if !win_buf.read(buf::FULL_NAME).is_null() {
+                    let Some(escaped) = ses_escape_fname(ses_get_fname(
+                        win_buf,
+                        options.is_session(),
+                        options.bits(),
+                        autochdir,
+                    )) else {
+                        return false;
+                    };
+                    if !out.put_bytes(b"file ")
+                        || !out.put_bytes(escaped.to_bytes())
+                        || !out.put_eol()
+                    {
+                        return false;
+                    }
                 }
                 do_cursor = false;
             }
-            alloc_free(escaped.cast());
         }
         let alt_fnum = window.read(win::ALT_FNUM);
         if alt_fnum != 0 {
             let alternate = LiveBuffer::from_raw(super::retired::buflist_findnr(alt_fnum));
-            if flags == ssop_ptr
+            if options.is_session()
                 && let Some(alt) = alternate
                 && !alt.read_cstr_bytes(buf::FNAME).is_empty()
                 && alt.read(buf::LISTED) != 0
                 && !(alt.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't')
-                    && *ssop_ptr & 65536 == 0)
-                && (fputs(c"balt ".as_ptr().cast(), file) < 0
-                    || ses_fname(file, alt, flags, true) == 0)
+                    && options.bits() & 65536 == 0)
+                && (!out.put_bytes(b"balt ")
+                    || !ses_fname(out, alt, true, options.bits(), autochdir, true))
             {
-                return 0;
+                return false;
             }
         }
-        if *flags & 48 != 0
+        if options.bits() & 48 != 0
             && let Some(win_buf) = window.buffer()
-            && super::retired::makemap(file, win_buf.as_ptr()) == 0
+            && super::retired::makemap(out.as_ptr(), win_buf.as_ptr()) == 0
         {
-            return 0;
+            return false;
         }
         let saved = *current_window;
-        let result = if *flags & (48 | 8192) != 0 {
+        let result = if options.bits() & (48 | 8192) != 0 {
             *current_window = window.as_ptr();
             *current_buffer = window
                 .buffer()
                 .map_or(core::ptr::null_mut(), LiveBuffer::as_ptr);
-            let result = if *flags & 48 != 0 {
+            let result = if options.bits() & 48 != 0 {
                 crate::options::reovim_makeset(
-                    file,
+                    out.as_ptr(),
                     2,
-                    i32::from(flags == view_flags || *flags & 32 == 0),
+                    i32::from(options.is_view() || options.bits() & 32 == 0),
                 )
             } else {
-                crate::options::reovim_makefoldset(file)
+                crate::options::reovim_makefoldset(out.as_ptr())
             };
             *current_window = saved;
             result
@@ -179,69 +209,98 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
             .and_then(LiveWindow::buffer)
             .map_or(core::ptr::null_mut(), LiveBuffer::as_ptr);
         if result == 0 {
-            return 0;
+            return false;
         }
-        if *flags & 8192 != 0
+        if options.bits() & 8192 != 0
             && let Some(win_buf) = window.buffer()
             && !win_buf.read(buf::FULL_NAME).is_null()
             && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
-            && super::retired::put_folds(file, window.as_ptr()) == 0
+            && super::retired::put_folds(out.as_ptr(), window.as_ptr()) == 0
         {
-            return 0;
+            return false;
         }
         if do_cursor {
             let height = window.view_height();
             let cursor = window.read(win::CURSOR);
             let line = cursor.line;
             if height <= 0 {
-                if fprintf(file, c"let s:l = %d\n".as_ptr().cast(), line) < 0 {
-                    return 0;
+                if writeln!(out, "let s:l = {line}").is_err() {
+                    return false;
                 }
-            } else if fprintf(
-                file,
-                c"let s:l = %d - ((%d * winheight(0) + %d) / %d)\n"
-                    .as_ptr()
-                    .cast(),
-                line,
+            } else if writeln!(
+                out,
+                "let s:l = {line} - (({} * winheight(0) + {}) / {height})",
                 line - window.topline(),
                 height / 2,
-                height,
-            ) < 0
+            )
+            .is_err()
             {
-                return 0;
+                return false;
             }
-            if fprintf(
-                file,
-                c"if s:l < 1 | let s:l = 1 | endif\nkeepjumps exe s:l\nnormal! zt\nkeepjumps %d\n"
-                    .as_ptr()
-                    .cast(),
-                line,
-            ) < 0
+            if writeln!(
+                out,
+                "if s:l < 1 | let s:l = 1 | endif\n\
+                 keepjumps exe s:l\n\
+                 normal! zt\n\
+                 keepjumps {line}"
+            )
+            .is_err()
             {
-                return 0;
+                return false;
             }
             if cursor.col == 0 {
-                if reovim_put_line(file, c"normal! 0".as_ptr().cast()) == 0 {
-                    return 0;
+                if !out.put_line("normal! 0") {
+                    return false;
                 }
             } else if window.read(win::WRAP) == 0 && window.leftcol() > 0 && window.width() > 0 {
                 let column = window.read(win::VIRTUAL_COLUMN);
                 let width = window.width();
-                if fprintf(file,c"let s:c = %lld - ((%lld * winwidth(0) + %lld) / %lld)\nif s:c > 0\n  exe 'normal! ' . s:c . '|zs' . %lld . '|'\nelse\n".as_ptr().cast(),i64::from(column)+1,i64::from(column-window.leftcol()),i64::from(width/2),i64::from(width),i64::from(column)+1)<0 || put_view_curpos(file,window,c"  ")==0 || reovim_put_line(file,c"endif".as_ptr().cast())==0 {return 0;}
-            } else if put_view_curpos(file, window, c"") == 0 {
-                return 0;
+                let col1 = i64::from(column) + 1;
+                let offset = i64::from(column - window.leftcol());
+                let half_w = i64::from(width / 2);
+                let full_w = i64::from(width);
+                if writeln!(
+                    out,
+                    "let s:c = {col1} - (({offset} * winwidth(0) + {half_w}) / {full_w})\n\
+                     if s:c > 0\n  \
+                     exe 'normal! ' . s:c . '|zs' . {col1} . '|'\n\
+                     else"
+                )
+                .is_err()
+                    || !put_view_curpos(out, window, "  ")
+                    || !out.put_line("endif")
+                {
+                    return false;
+                }
+            } else if !put_view_curpos(out, window, "") {
+                return false;
             }
         }
         let localdir = window.read(win::LOCALDIR);
-        if !localdir.is_null() && (flags != view_flags || *flags & 4096 != 0) {
-            if fputs(c"lcd ".as_ptr().cast(), file) < 0
-                || reovim_ses_put_fname(file, localdir, flags) == 0
-                || fprintf(file, c"\n".as_ptr().cast()) < 0
-            {
-                return 0;
+        if !localdir.is_null() && (!options.is_view() || options.bits() & 4096 != 0) {
+            if !out.put_bytes(b"lcd ") || !ses_put_fname(out, localdir) || !out.put_eol() {
+                return false;
             }
-            *super::retired::did_lcd.get() = 1;
+            super::retired::set_did_lcd(true);
         }
-        1
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ViewOptions;
+
+    #[test]
+    fn view_options_distinguishes_session_and_view_modes() {
+        let s = ViewOptions::Session(0x1234);
+        assert!(s.is_session());
+        assert!(!s.is_view());
+        assert_eq!(s.bits(), 0x1234);
+
+        let v = ViewOptions::View(0x5678);
+        assert!(!v.is_session());
+        assert!(v.is_view());
+        assert_eq!(v.bits(), 0x5678);
     }
 }

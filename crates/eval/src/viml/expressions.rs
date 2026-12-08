@@ -84,6 +84,7 @@ pub(crate) fn reovim_viml_scale(num: f64, base: u8, exponent: u64, negative: boo
 /// # Safety
 /// The caller initializes remaining span/payload fields before reading them.
 pub(crate) unsafe fn reovim_viml_new_node(kind: i32) -> *mut Node {
+    // SAFETY: `xmalloc` returns valid storage for `Node` which we initialize with `kind` and null links.
     unsafe {
         let node = crate::allocation::xmalloc(size_of::<Node>()).cast::<Node>();
         ptr::write(ptr::addr_of_mut!((*node).kind), kind);
@@ -142,26 +143,25 @@ pub(crate) fn reovim_viml_shift_position(position: Position, shift: usize) -> Po
         column: position.column.wrapping_add(shift),
     }
 }
-/// # Safety
-/// Start points into a parser reader line; error text retains its original borrowed lifetime.
-pub unsafe extern "C" fn reovim_viml_set_error(
-    state: *const State,
-    error: *mut Error,
+pub(crate) fn reovim_viml_set_error(
+    line: Option<&[u8]>,
+    error: &mut Error,
     message: *const u8,
-    start: Position,
+    column: usize,
 ) {
-    unsafe {
-        if !(*error).message.is_null() {
-            return;
+    if !error.message.is_null() {
+        return;
+    }
+    error.message = message;
+    match line {
+        None => {
+            error.length = 0usize.wrapping_sub(column) as i32;
+            error.argument = ptr::null();
         }
-        let line = *(*state).reader.lines.items.add(start.line);
-        (*error).message = message;
-        (*error).length = line.size.wrapping_sub(start.column) as i32;
-        (*error).argument = if line.data.is_null() {
-            ptr::null()
-        } else {
-            line.data.add(start.column)
-        };
+        Some(bytes) => {
+            error.length = bytes.len().wrapping_sub(column) as i32;
+            error.argument = bytes.get(column..).map_or(ptr::null(), <[u8]>::as_ptr);
+        }
     }
 }
 
@@ -243,7 +243,7 @@ pub(crate) fn reovim_viml_assignment_parse(kind: i32) -> bool {
 /// # Safety
 /// Stack contains initialized, acyclic AST links. New operator is uniquely owned.
 pub(crate) unsafe fn reovim_viml_binary_operator(
-    state: *const State,
+    state: &State,
     stack: &mut Vec<*mut *mut Node>,
     operator: *mut Node,
     wanted: &mut i32,
@@ -301,13 +301,20 @@ pub(crate) unsafe fn reovim_viml_binary_operator(
             stack.push(ptr::addr_of_mut!((*(*top).children).next));
             stack.push(ptr::addr_of_mut!((*(*operator).children).next));
             if (*operator).kind == 21 {
+                let start = (*operator).start;
+                let line = *state.reader.lines.items.add(start.line);
+                let line_bytes = if line.data.is_null() {
+                    None
+                } else {
+                    Some(core::slice::from_raw_parts(line.data, line.size))
+                };
                 reovim_viml_set_error(
-                    state,
+                    line_bytes,
                     error,
                     crate::viml::retired::reovim_text_gettext(
                         c"E15: Operator is not associative: %.*s",
                     ),
-                    (*operator).start,
+                    start.column,
                 );
                 result = false;
             }
@@ -347,3 +354,38 @@ crate::foundations::layout!(
     reovim_parser_environment_layout,
     Environment { identifier, length }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_error_records_first_error_and_handles_empty_or_missing_lines() {
+        let line = b"a + b";
+        let mut err = Error {
+            message: ptr::null(),
+            argument: ptr::null(),
+            length: 0,
+        };
+        let msg = c"E15: first".as_ptr().cast();
+        reovim_viml_set_error(Some(line), &mut err, msg, 2);
+        assert_eq!(err.message, msg);
+        assert_eq!(err.length, 3);
+        assert_eq!(err.argument, line[2..].as_ptr());
+
+        // Subsequent calls must not overwrite the first recorded error.
+        reovim_viml_set_error(Some(line), &mut err, c"E15: second".as_ptr().cast(), 0);
+        assert_eq!(err.message, msg);
+        assert_eq!(err.length, 3);
+
+        let mut eoc_err = Error {
+            message: ptr::null(),
+            argument: ptr::null(),
+            length: 0,
+        };
+        reovim_viml_set_error(None, &mut eoc_err, msg, 0);
+        assert_eq!(eoc_err.message, msg);
+        assert_eq!(eoc_err.length, 0);
+        assert!(eoc_err.argument.is_null());
+    }
+}

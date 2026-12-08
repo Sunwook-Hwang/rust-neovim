@@ -1,7 +1,8 @@
 //! Session window selection, frame traversal and output on Native FILE storage.
-use crate::ffi::libc_ext::{fprintf, putc};
-use core::ffi::{CStr, c_void};
+use crate::ffi::libc_ext::{fprintf, fwrite, putc};
+use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
 use reovim_base::typed_refs::{LiveFrame, LiveWindow, buf, win};
+use std::io::{self, Write};
 /// # Safety
 /// File is a live writable Native FILE stream.
 pub unsafe extern "C" fn reovim_put_eol(file: *mut c_void) -> i32 {
@@ -14,27 +15,72 @@ pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> 
     // SAFETY: Caller guarantees `file` is a live writable Native FILE stream and `text` is NUL-terminated.
     unsafe { i32::from(fprintf(file, c"%s\n".as_ptr().cast(), text) >= 0) }
 }
-/// # Safety
-/// `file` is a live writable Native FILE stream.
-pub(super) unsafe fn put_view_curpos(
-    file: *mut c_void,
-    window: LiveWindow<'_>,
-    spaces: &CStr,
-) -> i32 {
-    // SAFETY: Caller guarantees `file` is a live writable Native FILE stream.
-    unsafe {
-        let result = if window.read(win::CURSWANT) == i32::MAX {
-            fprintf(file, c"%snormal! $\n".as_ptr().cast(), spaces.as_ptr())
-        } else {
-            fprintf(
-                file,
-                c"%snormal! 0%d|\n".as_ptr().cast(),
-                spaces.as_ptr(),
-                window.read(win::VIRTUAL_COLUMN) + 1,
-            )
-        };
-        i32::from(result >= 0)
+
+/// Borrowed writable C `FILE *` stream for session and view script output.
+pub(super) struct SessionFile<'a> {
+    raw: NonNull<c_void>,
+    _marker: PhantomData<&'a mut c_void>,
+}
+
+impl SessionFile<'_> {
+    /// Wraps a non-null C `FILE *` stream for the borrowed lifetime.
+    ///
+    /// # Safety
+    /// When non-null, `raw` must point to a live writable `FILE` stream for `'a`.
+    pub(super) unsafe fn from_raw(raw: *mut c_void) -> Option<Self> {
+        NonNull::new(raw).map(|raw| Self {
+            raw,
+            _marker: PhantomData,
+        })
     }
+
+    pub(super) fn as_ptr(&mut self) -> *mut c_void {
+        self.raw.as_ptr()
+    }
+
+    pub(super) fn put_line(&mut self, text: &str) -> bool {
+        self.write_all(text.as_bytes()).is_ok() && self.write_all(b"\n").is_ok()
+    }
+
+    pub(super) fn put_eol(&mut self) -> bool {
+        self.write_all(b"\n").is_ok()
+    }
+
+    pub(super) fn put_bytes(&mut self, bytes: &[u8]) -> bool {
+        self.write_all(bytes).is_ok()
+    }
+}
+
+impl Write for SessionFile<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // SAFETY: `self.raw` is a live writable `FILE *` stream and `buf` is valid for `buf.len()` bytes.
+        let written = unsafe { fwrite(buf.as_ptr().cast(), 1, buf.len(), self.raw.as_ptr()) };
+        if written == 0 {
+            Err(io::Error::other("fwrite failed"))
+        } else {
+            Ok(written)
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn put_view_curpos(out: &mut impl Write, window: LiveWindow<'_>, spaces: &str) -> bool {
+    let result = if window.read(win::CURSWANT) == i32::MAX {
+        writeln!(out, "{spaces}normal! $")
+    } else {
+        writeln!(
+            out,
+            "{spaces}normal! 0{}|",
+            window.read(win::VIRTUAL_COLUMN) + 1
+        )
+    };
+    result.is_ok()
 }
 pub(crate) fn is_non_editable_buftype(buftype: &[u8]) -> bool {
     (buftype.first() == Some(&b'n') && buftype.get(2) == Some(&b'f'))
@@ -64,11 +110,11 @@ fn ses_do_win_decision(
     1
 }
 
-fn ses_frame_split_commands(frame_layout: u8) -> (&'static CStr, &'static CStr) {
+fn ses_frame_split_commands(frame_layout: u8) -> (&'static str, char) {
     if frame_layout == 2 {
-        (c"split\n", c"%dwincmd k\n")
+        ("split\n", 'k')
     } else {
-        (c"vsplit\n", c"%dwincmd h\n")
+        ("vsplit\n", 'h')
     }
 }
 
@@ -113,105 +159,89 @@ fn ses_skipframe<'a>(mut frame: Option<LiveFrame<'a>>, ssop_flags: u32) -> Optio
     None
 }
 
-/// # Safety
-/// `file` is a live writable Native FILE stream and window/frame globals are valid.
-pub(super) unsafe fn ses_winsizes(
-    file: *mut c_void,
+pub(super) fn ses_winsizes(
+    out: &mut impl Write,
     restore: bool,
     mut window: Option<LiveWindow<'_>>,
     ssop_flags: u32,
-) -> i32 {
-    // SAFETY: Caller guarantees `file` is a live writable Native FILE stream and globals are valid.
-    unsafe {
-        if restore && ssop_flags & 8 != 0 {
-            let mut index = 0;
-            let topframe_height =
-                crate::value::window::host::topframe_live().map_or(0, LiveFrame::height);
-            let rows = crate::value::window::host::rows_val();
-            let columns = crate::value::window::host::columns_val();
-            while let Some(win) = window {
-                if ses_do_win(win, ssop_flags) {
-                    index += 1;
-                    if win.outer_height() < topframe_height
-                        && fprintf(
-                            file,
-                            c"exe '%dresize ' . ((&lines * %lld + %lld) / %lld)\n"
-                                .as_ptr()
-                                .cast(),
-                            index,
-                            i64::from(win.height()),
-                            i64::from(rows) / 2,
-                            i64::from(rows),
-                        ) < 0
-                    {
-                        return 0;
-                    }
-                    if win.width() < columns
-                        && fprintf(
-                            file,
-                            c"exe 'vert %dresize ' . ((&columns * %lld + %lld) / %lld)\n"
-                                .as_ptr()
-                                .cast(),
-                            index,
-                            i64::from(win.width()),
-                            i64::from(columns) / 2,
-                            i64::from(columns),
-                        ) < 0
-                    {
-                        return 0;
-                    }
+) -> bool {
+    if restore && ssop_flags & 8 != 0 {
+        let mut index = 0;
+        let topframe_height =
+            crate::value::window::host::topframe_live().map_or(0, LiveFrame::height);
+        let rows = crate::value::window::host::rows_val();
+        let columns = crate::value::window::host::columns_val();
+        while let Some(win) = window {
+            if ses_do_win(win, ssop_flags) {
+                index += 1;
+                if win.outer_height() < topframe_height
+                    && writeln!(
+                        out,
+                        "exe '{index}resize ' . ((&lines * {} + {}) / {})",
+                        i64::from(win.height()),
+                        i64::from(rows) / 2,
+                        i64::from(rows),
+                    )
+                    .is_err()
+                {
+                    return false;
                 }
-                window = win.next();
+                if win.width() < columns
+                    && writeln!(
+                        out,
+                        "exe 'vert {index}resize ' . ((&columns * {} + {}) / {})",
+                        i64::from(win.width()),
+                        i64::from(columns) / 2,
+                        i64::from(columns),
+                    )
+                    .is_err()
+                {
+                    return false;
+                }
             }
-        } else if reovim_put_line(file, c"wincmd =".as_ptr().cast()) == 0 {
-            return 0;
+            window = win.next();
         }
-        1
+    } else if out.write_all(b"wincmd =\n").is_err() {
+        return false;
     }
+    true
 }
 
-/// # Safety
-/// `file` is a live writable Native FILE stream and `frame` is an acyclic live frame tree.
-pub(super) unsafe fn ses_win_rec(file: *mut c_void, frame: LiveFrame<'_>, ssop_flags: u32) -> i32 {
-    // SAFETY: Caller guarantees `file` is a live writable Native FILE stream and `frame` is acyclic.
-    unsafe {
-        let layout = frame.layout_raw();
-        if layout == 0 {
-            return 1;
-        }
-        let (split, move_back) = ses_frame_split_commands(layout);
-        let mut count = 0;
-        let mut child = ses_skipframe(frame.child(), ssop_flags);
-        while let Some(fr) = child {
-            child = ses_skipframe(fr.next(), ssop_flags);
-            if child.is_none() {
-                break;
-            }
-            if fprintf(
-                file,
-                c"%s%s".as_ptr().cast(),
-                c"wincmd _ | wincmd |\n".as_ptr(),
-                split.as_ptr(),
-            ) < 0
-            {
-                return 0;
-            }
-            count += 1;
-        }
-        if count > 0 && fprintf(file, move_back.as_ptr().cast(), count) < 0 {
-            return 0;
-        }
-        child = ses_skipframe(frame.child(), ssop_flags);
-        while let Some(fr) = child {
-            // Native deliberately ignores the recursive return value.
-            ses_win_rec(file, fr, ssop_flags);
-            child = ses_skipframe(fr.next(), ssop_flags);
-            if child.is_some() && reovim_put_line(file, c"wincmd w".as_ptr().cast()) == 0 {
-                return 0;
-            }
-        }
-        1
+pub(super) fn ses_win_rec(
+    out: &mut impl Write,
+    frame: LiveFrame<'_>,
+    ssop_flags: u32,
+) -> bool {
+    let layout = frame.layout_raw();
+    if layout == 0 {
+        return true;
     }
+    let (split, dir) = ses_frame_split_commands(layout);
+    let mut count = 0;
+    let mut child = ses_skipframe(frame.child(), ssop_flags);
+    while let Some(fr) = child {
+        child = ses_skipframe(fr.next(), ssop_flags);
+        if child.is_none() {
+            break;
+        }
+        if write!(out, "wincmd _ | wincmd |\n{split}").is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    if count > 0 && writeln!(out, "{count}wincmd {dir}").is_err() {
+        return false;
+    }
+    child = ses_skipframe(frame.child(), ssop_flags);
+    while let Some(fr) = child {
+        // Native deliberately ignores the recursive return value.
+        let _ = ses_win_rec(out, fr, ssop_flags);
+        child = ses_skipframe(fr.next(), ssop_flags);
+        if child.is_some() && out.write_all(b"wincmd w\n").is_err() {
+            return false;
+        }
+    }
+    true
 }
 pub mod path;
 
@@ -278,7 +308,7 @@ mod tests {
 
     #[test]
     fn ses_frame_split_commands_maps_column_and_row_frames() {
-        assert_eq!(ses_frame_split_commands(2), (c"split\n", c"%dwincmd k\n"));
-        assert_eq!(ses_frame_split_commands(1), (c"vsplit\n", c"%dwincmd h\n"));
+        assert_eq!(ses_frame_split_commands(2), ("split\n", 'k'));
+        assert_eq!(ses_frame_split_commands(1), ("vsplit\n", 'h'));
     }
 }

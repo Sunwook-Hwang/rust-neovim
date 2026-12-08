@@ -38,7 +38,9 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             start: Position { line: 0, column: 0 },
             length: 0,
             kind: 1,
-            data: core::mem::zeroed(),
+            data: quoted::TokenData {
+                raw: [core::mem::MaybeUninit::new(0); 3],
+            },
         };
         let mut highlighted_spacing = false;
         let mut lambda = ptr::null_mut::<Node>();
@@ -54,7 +56,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 } else {
                     0
                 };
-            let mut token = reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra);
+            let mut token =
+                reovim_viml_next_token(&mut *state, if wanted == 1 { 8 } else { 2 } | extra);
             if token.kind == 3 {
                 break;
             }
@@ -62,19 +65,29 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             let token_invalid = token_kind == 0;
             let mut invalid = token_invalid;
             'process: loop {
+                macro_rules! cstr_lit {
+                    ($s:expr) => {
+                        const {
+                            match core::ffi::CStr::from_bytes_with_nul($s.as_bytes()) {
+                                Ok(c) => c,
+                                Err(_) => panic!("invalid highlight group CStr"),
+                            }
+                        }
+                    };
+                }
                 macro_rules! group {
                     ($name:literal) => {
                         if invalid {
-                            concat!("NvimInvalid", $name, "\0").as_ptr()
+                            cstr_lit!(concat!("NvimInvalid", $name, "\0"))
                         } else {
-                            concat!("Nvim", $name, "\0").as_ptr()
+                            cstr_lit!(concat!("Nvim", $name, "\0"))
                         }
                     };
                 }
                 macro_rules! mark {
                     ($name:literal) => {
                         super::super::reovim_viml_highlight(
-                            state,
+                            &mut *state,
                             token.start,
                             token.length,
                             group!($name),
@@ -84,7 +97,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 macro_rules! mark_span {
                     ($position:expr,$length:expr,$name:literal) => {
                         super::super::reovim_viml_highlight(
-                            state,
+                            &mut *state,
                             $position,
                             $length,
                             group!($name),
@@ -94,11 +107,18 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 macro_rules! error_at {
                     ($message:expr,$position:expr) => {{
                         invalid = true;
+                        let pos = $position;
+                        let err_line = *(*state).reader.lines.items.add(pos.line);
+                        let err_bytes = if err_line.data.is_null() {
+                            None
+                        } else {
+                            Some(core::slice::from_raw_parts(err_line.data, err_line.size))
+                        };
                         reovim_viml_set_error(
-                            state,
+                            err_bytes,
                             &mut ast.error,
                             crate::viml::retired::reovim_text_gettext($message),
-                            $position,
+                            pos.column,
                         );
                     }};
                 }
@@ -130,7 +150,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             (*(*(*state).colors)
                                 .items
                                 .add((*figure).data.figure.highlight))
-                            .group = group!($name);
+                            .group = group!($name).as_ptr().cast();
                         }
                     }};
                 }
@@ -141,7 +161,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     break 'process;
                 } else if invalid && previous.kind == 2 && !highlighted_spacing {
                     super::super::reovim_viml_highlight(
-                        state,
+                        &mut *state,
                         previous.start,
                         previous.length,
                         group!("Spacing"),
@@ -150,6 +170,11 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     highlighted_spacing = true;
                 }
                 let line = *(*state).reader.lines.items.add(token.start.line);
+                let line_bytes = if line.data.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(line.data, line.size)
+                };
                 let top = stack_last(&stack);
                 crate::viml::retired::reovim_viml_check(!stack.is_empty());
                 if false {
@@ -242,7 +267,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 macro_rules! add_operator {
                     ($node:expr) => {{
                         invalid |= !reovim_viml_binary_operator(
-                            state,
+                            &*state,
                             &mut stack,
                             $node,
                             &mut wanted,
@@ -271,8 +296,10 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         let missing = new!(1);
                         (*missing).length = 0;
                         add_operator!(missing);
-                        token =
-                            reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra);
+                        token = reovim_viml_next_token(
+                            &mut *state,
+                            if wanted == 1 { 8 } else { 2 } | extra,
+                        );
                         continue 'process;
                     }};
                 }
@@ -300,14 +327,20 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     0 => {
                         invalid = true;
                         reovim_viml_set_error(
-                            state,
+                            if line.data.is_null() {
+                                None
+                            } else {
+                                Some(line_bytes)
+                            },
                             &mut ast.error,
                             token.data.error.message,
-                            token.start,
+                            token.start.column,
                         );
                         token_kind = token.data.error.kind;
-                        token =
-                            reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra);
+                        token = reovim_viml_next_token(
+                            &mut *state,
+                            if wanted == 1 { 8 } else { 2 } | extra,
+                        );
                         continue 'process;
                     }
                     18 => {
@@ -375,13 +408,13 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             crate::viml::retired::reovim_viml_check(
                                 token.length == 1
                                     || token.length == 3
-                                        && *line.data.add(token.start.column + 2) == b':',
+                                        && line_bytes[token.start.column + 2] == b':',
                             );
                             (*node).data.option = quoted::OptionToken {
-                                name: line.data.add(token.start.column + token.length),
+                                name: line_bytes[token.start.column + token.length..].as_ptr(),
                                 length: 0,
                                 scope: if token.length == 3 {
-                                    i32::from(*line.data.add(token.start.column + 1))
+                                    i32::from(line_bytes[token.start.column + 1])
                                 } else {
                                     0
                                 },
@@ -417,7 +450,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         }
                         let node = new!(37);
                         (*node).data.environment = Environment {
-                            identifier: line.data.add(token.start.column + 1),
+                            identifier: line_bytes[token.start.column + 1..].as_ptr(),
                             length: token.length - 1,
                         };
                         if (*node).data.environment.length == 0 {
@@ -730,7 +763,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                                                 (*(*(*state).colors)
                                                     .items
                                                     .add((*node).data.figure.highlight))
-                                                .group = group!("FigureBrace");
+                                                .group = group!("FigureBrace").as_ptr().cast();
                                             }
                                             mark!("FigureBrace");
                                         }
@@ -858,7 +891,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             let shift = if scope == 0 { 0 } else { 2 };
                             (*node).data.variable = Variable {
                                 scope,
-                                identifier: line.data.add(token.start.column + shift),
+                                identifier: line_bytes[token.start.column + shift..].as_ptr(),
                                 length: token.length - shift,
                             };
                             *top = node;
@@ -889,7 +922,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                             let node = new!(11);
                             (*node).data.variable = Variable {
                                 scope,
-                                identifier: line.data.add(token.start.column),
+                                identifier: line_bytes[token.start.column..].as_ptr(),
                                 length: token.length,
                             };
                             wanted = 0;
@@ -906,7 +939,8 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         let node;
                         if node_key {
                             node = new!(12);
-                            (*node).data.variable.identifier = line.data.add(token.start.column);
+                            (*node).data.variable.identifier =
+                                line_bytes[token.start.column..].as_ptr();
                             (*node).data.variable.length = token.length;
                             mark!("IdentifierKey");
                         } else if token.data.number.float {
@@ -1036,7 +1070,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                         }
                         let node = new!(if double { 27 } else { 26 });
                         *top = node;
-                        reovim_viml_quoted_string(state, node, token, invalid);
+                        reovim_viml_quoted_string(&mut *state, &mut *node, token, invalid);
                         wanted = 0;
                     }
                     26 => {
@@ -1068,16 +1102,25 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
             }
             previous = token;
             highlighted_spacing = false;
-            super::super::reovim_viml_advance(state, token.length);
+            let adv_line =
+                *(*state).reader.lines.items.add((*state).reader.lines.size.wrapping_sub(1));
+            super::super::reovim_viml_advance(&mut *state, adv_line.size, token.length);
         }
         crate::viml::retired::reovim_viml_check(!types.is_empty());
         crate::viml::retired::reovim_viml_check(!stack.is_empty());
         if wanted == 1 && stack_last(&types) != 1 {
+            let pos = (*state).position;
+            let err_line = *(*state).reader.lines.items.add(pos.line);
+            let err_bytes = if err_line.data.is_null() {
+                None
+            } else {
+                Some(core::slice::from_raw_parts(err_line.data, err_line.size))
+            };
             reovim_viml_set_error(
-                state,
+                err_bytes,
                 &mut ast.error,
                 crate::viml::retired::reovim_text_gettext(c"E15: Expected value, got EOC: %.*s"),
-                (*state).position,
+                pos.column,
             );
         } else if stack.len() != 1 {
             crate::viml::retired::reovim_viml_check(!stack.is_empty());
@@ -1097,11 +1140,18 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                     _ => None,
                 };
                 if let Some(message) = message {
+                    let pos = (*node).start;
+                    let err_line = *(*state).reader.lines.items.add(pos.line);
+                    let err_bytes = if err_line.data.is_null() {
+                        None
+                    } else {
+                        Some(core::slice::from_raw_parts(err_line.data, err_line.size))
+                    };
                     reovim_viml_set_error(
-                        state,
+                        err_bytes,
                         &mut ast.error,
                         crate::viml::retired::reovim_text_gettext(message),
-                        (*node).start,
+                        pos.column,
                     );
                 }
             }

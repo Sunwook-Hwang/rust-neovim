@@ -3,7 +3,7 @@ pub mod expressions;
 pub mod retired;
 use crate::value::mbyte::{self, Conversion};
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
     ptr,
 };
@@ -51,6 +51,7 @@ pub struct State {
 /// # Safety
 /// Cookie points to the caller's live cursor into an array of ParserLine records.
 pub unsafe extern "C" fn reovim_viml_simple_line(cookie: *mut c_void, line: *mut Line) {
+    // SAFETY: Caller guarantees `cookie` points to a live `*const Line` cursor and `line` is writable.
     unsafe {
         let cursor = cookie.cast::<*const Line>();
         *line = **cursor;
@@ -59,19 +60,20 @@ pub unsafe extern "C" fn reovim_viml_simple_line(cookie: *mut c_void, line: *mut
 }
 /// # Safety
 /// Reader is initialized; getter may update shared state, so fields are read after it returns.
-pub unsafe extern "C" fn reovim_viml_reader_line(reader: *mut Reader, output: *mut Line) {
+unsafe fn reovim_viml_reader_line(reader: &mut Reader) -> Line {
+    // SAFETY: Caller guarantees `reader` is initialized and its `get_line` callback upholds the ABI.
     unsafe {
         let mut line = MaybeUninit::<Line>::uninit();
-        ((*reader).get_line.expect("parser line getter"))((*reader).cookie, line.as_mut_ptr());
+        (reader.get_line.expect("parser line getter"))(reader.cookie, line.as_mut_ptr());
         let mut line = line.assume_init();
-        if (*reader).conversion.kind != 0 && line.size != 0 {
+        if reader.conversion.kind != 0 && line.size != 0 {
             let mut converted = Line {
                 data: ptr::null(),
                 size: line.size,
                 allocated: true,
             };
             converted.data = mbyte::reovim_string_convert_ext(
-                ptr::addr_of!((*reader).conversion),
+                ptr::addr_of!(reader.conversion),
                 line.data.cast_mut(),
                 &mut converted.size,
                 ptr::null_mut(),
@@ -81,36 +83,40 @@ pub unsafe extern "C" fn reovim_viml_reader_line(reader: *mut Reader, output: *m
             }
             line = converted;
         }
-        push(ptr::addr_of_mut!((*reader).lines), line);
-        *output = line;
+        push(ptr::addr_of_mut!(reader.lines), line);
+        line
     }
 }
 /// # Safety
 /// Position is on the final buffered line, or at its successor before obtaining a new line.
-pub unsafe extern "C" fn reovim_viml_remaining_line(state: *mut State, output: *mut Line) -> bool {
+pub(crate) unsafe fn reovim_viml_remaining_line(state: &mut State) -> Option<(Line, usize)> {
+    // SAFETY: Caller guarantees `state` is initialized and `state.position` is at the end of buffered lines.
     unsafe {
-        if (*state).position.line == (*state).reader.lines.size {
-            reovim_viml_reader_line(ptr::addr_of_mut!((*state).reader), output);
+        let mut line = if state.position.line == state.reader.lines.size {
+            reovim_viml_reader_line(&mut state.reader)
         } else {
-            *output = *(*state)
+            *state
                 .reader
                 .lines
                 .items
-                .add((*state).reader.lines.size.wrapping_sub(1));
-        }
+                .add(state.reader.lines.size.wrapping_sub(1))
+        };
         crate::viml::retired::reovim_viml_check(
-            (*state).position.line == (*state).reader.lines.size.wrapping_sub(1),
+            state.position.line == state.reader.lines.size.wrapping_sub(1),
         );
-        if !(*output).data.is_null() {
-            (*output).data = (*output).data.add((*state).position.column);
-            (*output).size = (*output).size.wrapping_sub((*state).position.column);
+        if line.data.is_null() {
+            return None;
         }
-        !(*output).data.is_null()
+        let full_size = line.size;
+        line.data = line.data.add(state.position.column);
+        line.size = line.size.wrapping_sub(state.position.column);
+        Some((line, full_size))
     }
 }
 /// # Safety
 /// Owns buffered allocated lines and the vector allocations established during parsing.
 pub unsafe extern "C" fn reovim_viml_destroy(state: *mut State) {
+    // SAFETY: Caller guarantees `state` is initialized and owns its buffered lines and vectors.
     unsafe {
         let mut i = 0;
         while i < (*state).reader.lines.size {
@@ -132,6 +138,7 @@ pub unsafe extern "C" fn reovim_viml_init(
     cookie: *mut c_void,
     colors: *mut Vector<Highlight, 16>,
 ) {
+    // SAFETY: Caller guarantees `state` points to writable `State` storage and `get_line`/`colors` are valid.
     unsafe {
         ptr::write_bytes(state, 0, 1);
         (*state).reader.get_line = Some(get_line);
@@ -142,37 +149,29 @@ pub unsafe extern "C" fn reovim_viml_init(
         initialize(ptr::addr_of_mut!((*state).stack));
     }
 }
-/// # Safety
-/// State position and byte increment follow the Native parser advance contract.
-pub unsafe extern "C" fn reovim_viml_advance(state: *mut State, length: usize) {
-    unsafe {
-        crate::viml::retired::reovim_viml_check(
-            (*state).position.line == (*state).reader.lines.size.wrapping_sub(1),
-        );
-        let line = *(*state)
-            .reader
-            .lines
-            .items
-            .add((*state).reader.lines.size.wrapping_sub(1));
-        let column = (*state).position.column.wrapping_add(length);
-        if column >= line.size {
-            (*state).position.line = (*state).position.line.wrapping_add(1);
-            (*state).position.column = 0;
-        } else {
-            (*state).position.column = column;
-        }
+pub(crate) fn reovim_viml_advance(state: &mut State, line_size: usize, length: usize) {
+    crate::viml::retired::reovim_viml_check(
+        state.position.line == state.reader.lines.size.wrapping_sub(1),
+    );
+    let column = state.position.column.wrapping_add(length);
+    if column >= line_size {
+        state.position.line = state.position.line.wrapping_add(1);
+        state.position.column = 0;
+    } else {
+        state.position.column = column;
     }
 }
 /// # Safety
 /// Highlight ranges arrive in the original non-overlapping parser order.
-pub unsafe extern "C" fn reovim_viml_highlight(
-    state: *mut State,
+pub(crate) unsafe fn reovim_viml_highlight(
+    state: &mut State,
     start: Position,
     length: usize,
-    group: *const u8,
+    group: &'static CStr,
 ) {
+    // SAFETY: Caller guarantees `state.colors` is null or points to an initialized `Vector<Highlight, 16>`.
     unsafe {
-        let colors = (*state).colors;
+        let colors = state.colors;
         if colors.is_null() || length == 0 {
             return;
         }
@@ -186,7 +185,7 @@ pub unsafe extern "C" fn reovim_viml_highlight(
             Highlight {
                 start,
                 end: start.column.wrapping_add(length),
-                group,
+                group: group.as_ptr().cast(),
             },
         );
     }

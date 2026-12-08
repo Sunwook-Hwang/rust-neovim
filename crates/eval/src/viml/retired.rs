@@ -24,11 +24,13 @@ pub(crate) extern "C" fn reovim_viml_check(_condition: bool) {}
 /// # Safety
 /// Cookie points to the caller's live cursor into an array of ParserLine records.
 pub unsafe extern "C" fn parser_simple_get_line(cookie: *mut c_void, ret_pline: *mut Line) {
+    // SAFETY: Caller satisfies `reovim_viml_simple_line` cursor/line contract.
     unsafe { super::reovim_viml_simple_line(cookie, ret_pline) }
 }
 
 /// # Safety
 /// Parser state was initialized by `viml_parser_init` and is not used afterwards.
 pub unsafe extern "C" fn viml_parser_destroy(pstate: *mut State) {
+    // SAFETY: Caller satisfies `reovim_viml_destroy` state ownership contract.
     unsafe { super::reovim_viml_destroy(pstate) }
 }

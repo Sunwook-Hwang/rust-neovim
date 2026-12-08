@@ -21,20 +21,21 @@ fn invalid_token(token: &mut Token, suggested: i32, message: &'static core::ffi:
 /// # Safety
 /// State and host are initialized. Reader lines provide a trailing terminator
 /// for the shared bounded numeric primitive, retaining the original reader ABI.
-pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> Token {
+pub(crate) unsafe fn reovim_viml_next_token(state: &mut State, flags: i32) -> Token {
+    // SAFETY: Caller guarantees `state` is initialized and reader lines remain NUL-terminated.
     unsafe {
         let mut token = Token {
-            start: (*state).position,
+            start: state.position,
             length: 0,
             kind: 0,
-            data: core::mem::zeroed(),
+            data: TokenData {
+                raw: [core::mem::MaybeUninit::new(0); 3],
+            },
         };
-        let mut line = MaybeUninit::<Line>::uninit();
-        if !super::super::reovim_viml_remaining_line(state, line.as_mut_ptr()) {
+        let Some((line, full_line_size)) = super::super::reovim_viml_remaining_line(state) else {
             token.kind = 3;
             return token;
-        }
-        let line = line.assume_init();
+        };
         let bytes = core::slice::from_raw_parts(line.data, line.size);
         if bytes.is_empty() {
             token.kind = 3;
@@ -156,7 +157,7 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
                         }
                         if exponent_start != 0 {
                             crate::text::reovim_text_str2nr(
-                                line.data.add(exponent_start),
+                                bytes[exponent_start..].as_ptr(),
                                 ptr::null_mut(),
                                 ptr::null_mut(),
                                 0,
@@ -182,13 +183,13 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
                         let mut prefix = 0;
                         let mut value = 0;
                         crate::text::reovim_text_str2nr(
-                            line.data,
+                            bytes.as_ptr(),
                             &mut prefix,
                             &mut length,
                             15,
                             ptr::null_mut(),
                             &mut value,
-                            line.size as i32,
+                            bytes.len() as i32,
                             false,
                             ptr::null_mut(),
                         );
@@ -276,7 +277,7 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
                             }
                         }
                         token.data.option = OptionToken {
-                            name: line.data.add(offset),
+                            name: bytes[offset..].as_ptr(),
                             length,
                             scope,
                         };
@@ -396,8 +397,8 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
                 }
                 _ => {
                     token.length = crate::grapheme::reovim_utfc_ptr2len_len(
-                        line.data,
-                        line.size as i32,
+                        bytes.as_ptr(),
+                        bytes.len() as i32,
                         crate::value::mbyte::retired::utf_composinglike,
                     ) as usize;
                     invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s");
@@ -405,7 +406,7 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
             }
         }
         if flags & 1 == 0 {
-            super::super::reovim_viml_advance(state, token.length);
+            super::super::reovim_viml_advance(state, full_line_size, token.length);
         }
         token
     }
