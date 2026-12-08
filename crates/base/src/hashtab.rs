@@ -11,6 +11,12 @@ pub struct HashItem {
 }
 
 impl HashItem {
+    /// An unoccupied hash slot (`hash = 0, key = NULL`).
+    pub const EMPTY: Self = Self {
+        hash: 0,
+        key: core::ptr::null(),
+    };
+
     /// Returns `true` if this slot has never been occupied (`key == NULL`).
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -144,6 +150,27 @@ pub fn rehash_into_slice(
     }
 }
 
+/// Split `key` at its first NUL byte, returning `(prefix_before_nul, has_embedded_nul)`.
+#[inline]
+pub fn cstr_prefix(key: &[u8]) -> (&[u8], bool) {
+    match key.iter().position(|&b| b == 0) {
+        Some(z) => (&key[..z], true),
+        None => (key, false),
+    }
+}
+
+/// Match `item_bytes` against `key` using Neovim's
+/// `strncmp(item, key, len) == 0 && item[len] == 0` semantics.
+#[inline]
+pub fn strncmp_key_matches(item_bytes: &[u8], key: &[u8]) -> bool {
+    let (prefix, has_nul) = cstr_prefix(key);
+    let (item_cstr, _) = cstr_prefix(item_bytes);
+    if item_cstr != prefix {
+        return false;
+    }
+    !has_nul || item_bytes.get(key.len()) == Some(&0)
+}
+
 /// Format the `E685` duplicate-key error message for `hash_add()`.
 pub fn format_duplicate_key_msg(key: Option<&[u8]>) -> Vec<u8> {
     let mut msg = b"E685: Internal error: hash_add(): duplicate key \"".to_vec();
@@ -164,6 +191,44 @@ pub struct HashTable {
     pub locked: c_int,
     pub array: *mut HashItem,
     pub smallarray: [HashItem; 16],
+}
+
+impl HashTable {
+    /// Returns `true` when `array` points to the inline `smallarray` buffer.
+    #[inline]
+    pub fn is_small(&self) -> bool {
+        core::ptr::eq(self.array, self.smallarray.as_ptr())
+    }
+
+    /// Increment the table's nested resize lock.
+    #[inline]
+    pub fn lock(&mut self) {
+        self.locked = self.locked.wrapping_add(1);
+    }
+
+    /// Release one resize lock.
+    #[inline]
+    pub fn unlock(&mut self) {
+        self.locked -= 1;
+    }
+
+    /// Record the backing array and reset counters after rehashing into `new_size` slots.
+    #[inline]
+    pub fn finish_resize(&mut self, new_array: *mut HashItem, new_size: usize) {
+        self.array = new_array;
+        self.mask = new_size - 1;
+        self.filled = self.used;
+        self.changed = self.changed.wrapping_add(1);
+    }
+
+    /// Compact live entries in `smallarray` in place to clear tombstones.
+    pub fn compact_small(&mut self, removed: *const u8) {
+        let saved = self.smallarray;
+        self.smallarray.fill(HashItem::EMPTY);
+        rehash_into_slice(&saved, &mut self.smallarray, self.used, removed);
+        let small_ptr = self.smallarray.as_mut_ptr();
+        self.finish_resize(small_ptr, 16);
+    }
 }
 
 /// Initialize a table with its embedded 16-slot array.
@@ -225,7 +290,7 @@ pub unsafe fn reovim_hash_remove(table: *mut HashTable, item: *mut HashItem, rem
 /// `table` must point to a writable, initialized C hash table.
 pub unsafe fn reovim_hash_lock(table: *mut HashTable) {
     // SAFETY: the caller guarantees writable initialized storage.
-    unsafe { (*table).locked = (*table).locked.wrapping_add(1) }
+    unsafe { (*table).lock() }
 }
 
 /// Release one resize lock. C performs deferred resizing after this call.
@@ -234,7 +299,7 @@ pub unsafe fn reovim_hash_lock(table: *mut HashTable) {
 /// `table` must point to a writable initialized table with a matching lock call.
 pub unsafe fn reovim_hash_unlock(table: *mut HashTable) {
     // SAFETY: the caller guarantees a balanced lock and writable storage.
-    unsafe { (*table).locked -= 1 }
+    unsafe { (*table).unlock() }
 }
 
 /// Find a key or the upstream-selected slot for inserting it.
@@ -261,16 +326,17 @@ pub unsafe fn reovim_hash_lookup(
     let slot_idx = lookup_index_in_slice(slots, mask, hash, removed, |item_key| {
         // SAFETY: `item_key` is a live NUL-terminated table key and `key` has `len` readable bytes.
         unsafe {
-            for i in 0..len {
-                let c = *item_key.add(i);
-                if c != *key.add(i) {
-                    return false;
-                }
-                if c == 0 {
-                    return *item_key.add(len) == 0;
-                }
+            let key_bytes = if len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(key, len)
+            };
+            let (prefix, has_nul) = cstr_prefix(key_bytes);
+            let item_cstr = core::ffi::CStr::from_ptr(item_key.cast()).to_bytes();
+            if item_cstr != prefix {
+                return false;
             }
-            *item_key.add(len) == 0
+            !has_nul || *item_key.add(len) == 0
         }
     });
     // SAFETY: `slot_idx <= mask`, so `array.add(slot_idx)` stays within the C-owned array.
@@ -345,8 +411,9 @@ fn duplicate(key: Option<&[u8]>) {
 pub unsafe fn reovim_hash_clear(table: *mut HashTable) {
     // SAFETY: `table` is an initialized `HashTable`; heap arrays are freed via `xfree`.
     unsafe {
-        if (*table).array != core::ptr::addr_of_mut!((*table).smallarray).cast() {
-            crate::allocation::xfree((*table).array.cast());
+        let table = &*table;
+        if !table.is_small() {
+            crate::allocation::xfree(table.array.cast());
         }
     }
 }
@@ -355,43 +422,43 @@ pub unsafe fn reovim_hash_clear(table: *mut HashTable) {
 pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize) {
     // SAFETY: `table` is exclusively owned, initialized, and its backing array has `mask + 1` slots.
     unsafe {
-        if (*table).locked > 0 {
+        let table = &mut *table;
+        if table.locked > 0 {
             return;
         }
-        let small = core::ptr::addr_of_mut!((*table).smallarray).cast::<HashItem>();
-        let old_size = (*table).mask + 1;
-        let is_small = (*table).array == small;
+        let old_size = table.mask + 1;
+        let is_small = table.is_small();
         let Some(new_size) =
-            compute_resize_target(old_size, (*table).used, (*table).filled, is_small, minimum)
+            compute_resize_target(old_size, table.used, table.filled, is_small, minimum)
         else {
             return;
         };
-        let mut saved = [HashItem {
-            hash: 0,
-            key: core::ptr::null(),
-        }; 16];
-        let old_slots: &[HashItem] = if new_size == 16 && is_small {
-            saved.copy_from_slice(core::slice::from_raw_parts(small, 16));
-            &saved
-        } else {
-            core::slice::from_raw_parts((*table).array, old_size)
-        };
-        let new_ptr = if new_size == 16 {
-            small.write_bytes(0, 16);
-            small
-        } else {
-            crate::allocation::xcalloc(new_size, core::mem::size_of::<HashItem>())
-                .cast::<HashItem>()
-        };
-        let new_slots = core::slice::from_raw_parts_mut(new_ptr, new_size);
-        rehash_into_slice(old_slots, new_slots, (*table).used, host::removed());
-        if !is_small {
-            crate::allocation::xfree((*table).array.cast());
+        if new_size == 16 {
+            if is_small {
+                table.compact_small(host::removed());
+                return;
+            }
+            let old_array = table.array;
+            let old_slots = core::slice::from_raw_parts(old_array, old_size);
+            table.smallarray.fill(HashItem::EMPTY);
+            rehash_into_slice(old_slots, &mut table.smallarray, table.used, host::removed());
+            crate::allocation::xfree(old_array.cast());
+            let small_ptr = table.smallarray.as_mut_ptr();
+            table.finish_resize(small_ptr, 16);
+            return;
         }
-        (*table).array = new_ptr;
-        (*table).mask = new_size - 1;
-        (*table).filled = (*table).used;
-        (*table).changed = (*table).changed.wrapping_add(1);
+        let new_ptr = crate::allocation::xcalloc(new_size, core::mem::size_of::<HashItem>())
+            .cast::<HashItem>();
+        let new_slots = core::slice::from_raw_parts_mut(new_ptr, new_size);
+        if is_small {
+            rehash_into_slice(&table.smallarray, new_slots, table.used, host::removed());
+        } else {
+            let old_array = table.array;
+            let old_slots = core::slice::from_raw_parts(old_array, old_size);
+            rehash_into_slice(old_slots, new_slots, table.used, host::removed());
+            crate::allocation::xfree(old_array.cast());
+        }
+        table.finish_resize(new_ptr, new_size);
     }
 }
 /// # Safety
@@ -486,12 +553,7 @@ mod inline_compare_tests {
         let tombstone = [0u8; 1];
         let removed = tombstone.as_ptr();
         let hash = 7usize;
-        let mut array: Vec<HashItem> = (0..16)
-            .map(|_| HashItem {
-                hash: 0,
-                key: std::ptr::null(),
-            })
-            .collect();
+        let mut array = vec![HashItem::EMPTY; 16];
         // Same hash everywhere: every lookup walks the probe chain and compares every key.
         let mut slot = hash & 15;
         let mut perturb = hash;
@@ -535,12 +597,14 @@ mod inline_compare_tests {
                     .map_or(len, |z| z + 1);
                 item[..n] == key[..n] && item[len] == 0
             });
-            // SAFETY: `array`, `key`, and `removed` are live test buffers matching `reovim_hash_lookup`'s contract.
-            let found_key = unsafe {
-                let found =
-                    reovim_hash_lookup(array.as_mut_ptr(), 15, key.as_ptr(), len, hash, removed);
-                (*found).key
-            };
+            let slot_idx = lookup_index_in_slice(&array, 15, hash, removed, |item_key| {
+                let item_bytes = keys
+                    .iter()
+                    .find(|k| k.as_ptr() == item_key)
+                    .expect("live test key");
+                strncmp_key_matches(*item_bytes, &key[..len])
+            });
+            let found_key = array[slot_idx].key;
             match expected {
                 Some(index) => assert_eq!(found_key, keys[index].as_ptr(), "{key:?} len {len}"),
                 None => assert!(
@@ -572,10 +636,7 @@ mod inline_compare_tests {
         let tombstone = 0u8;
         let removed = &raw const tombstone;
         let keys = [b"alpha\0", b"beta\0\0", b"gamma\0"];
-        let mut old = [HashItem {
-            hash: 0,
-            key: core::ptr::null(),
-        }; 16];
+        let mut old = [HashItem::EMPTY; 16];
         // Colliding hashes + tombstone.
         old[0] = HashItem {
             hash: 42,
@@ -594,10 +655,7 @@ mod inline_compare_tests {
             key: keys[2].as_ptr(),
         };
 
-        let mut new = [HashItem {
-            hash: 0,
-            key: core::ptr::null(),
-        }; 32];
+        let mut new = [HashItem::EMPTY; 32];
         rehash_into_slice(&old, &mut new, 3, removed);
 
         assert_eq!(new.iter().filter(|it| it.is_live(removed)).count(), 3);
@@ -622,5 +680,55 @@ mod inline_compare_tests {
             format_duplicate_key_msg(None),
             b"E685: Internal error: hash_add(): duplicate key \"\""
         );
+    }
+
+    #[test]
+    fn strncmp_key_matches_handles_prefixes_and_embedded_nuls() {
+        assert!(strncmp_key_matches(b"abc\0", b"abc"));
+        assert!(!strncmp_key_matches(b"abcd\0", b"abc"));
+        assert!(!strncmp_key_matches(b"ab\0", b"abc"));
+        assert!(strncmp_key_matches(b"ab\0\0\0", b"ab\0x"));
+        assert!(!strncmp_key_matches(b"ab\0\0y", b"ab\0x"));
+        assert!(!strncmp_key_matches(b"ab\0", b"ab\0x"));
+        assert!(strncmp_key_matches(b"\0", b""));
+    }
+
+    #[test]
+    fn hashtable_lock_unlock_and_compact_small_are_safe() {
+        let tombstone = 0u8;
+        let removed = &raw const tombstone;
+        let mut table = HashTable {
+            mask: 15,
+            used: 1,
+            filled: 2,
+            changed: 0,
+            locked: 0,
+            array: core::ptr::null_mut(),
+            smallarray: [HashItem::EMPTY; 16],
+        };
+        table.array = table.smallarray.as_mut_ptr();
+        assert!(table.is_small());
+
+        table.lock();
+        assert_eq!(table.locked, 1);
+        table.unlock();
+        assert_eq!(table.locked, 0);
+
+        let key = b"alpha\0";
+        table.smallarray[3] = HashItem {
+            hash: 3,
+            key: key.as_ptr(),
+        };
+        table.smallarray[4] = HashItem {
+            hash: 4,
+            key: removed,
+        };
+        table.compact_small(removed);
+
+        assert!(table.is_small());
+        assert_eq!(table.filled, 1);
+        assert_eq!(table.changed, 1);
+        assert_eq!(table.smallarray.iter().filter(|it| it.is_removed(removed)).count(), 0);
+        assert_eq!(table.smallarray[3].key, key.as_ptr());
     }
 }
