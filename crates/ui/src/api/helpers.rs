@@ -2143,6 +2143,7 @@ pub use luarefs_object as entry_api_luarefs_free_object;
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers.
+#[unsafe(export_name = "find_buffer_by_handle")]
 pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
     handle(id, HandleKind::Buffer, unsafe { &mut *e })
@@ -2150,6 +2151,7 @@ pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> 
 /// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers (nvim-ufo, statuscol.nvim, snacks.nvim, nvim-bqf).
+#[unsafe(export_name = "find_window_by_handle")]
 pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
     handle(id, HandleKind::Window, unsafe { &mut *e })
