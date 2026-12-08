@@ -444,10 +444,7 @@ fn scroll_pages(dir: i32, count: i32, half: bool) {
 
 fn redraw_curwin(kind: i32) {
     if let Some(win) = crate::value::window::host::curwin_live() {
-        // SAFETY: Single-threaded editor runtime; `win` is a live window reference.
-        unsafe {
-            redraw_later(win.as_ptr(), kind);
-        }
+        crate::cursor::win_redraw(win.raw(), kind);
     }
 }
 
