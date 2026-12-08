@@ -241,12 +241,8 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
         *crate::api::helpers::helpers_hf::script() = context;
         end(&state, e);
         if (*e).kind == -1 && output && local.len > 1 {
-            let mut size = local.len as usize;
-            if *local.data == b'\n' {
-                ptr::copy(local.data.add(1), local.data, size - 1);
-                size -= 1;
-                *local.data.add(size) = 0;
-            }
+            let slice = core::slice::from_raw_parts_mut(local.data, local.len as usize);
+            let size = trim_leading_newline_cstr(slice);
             String {
                 data: local.data,
                 size,
@@ -824,6 +820,17 @@ api_entry!("nvim_call_function",nvim_call_function,call_function,(name:String,ar
 api_entry!("nvim_call_dict_function",nvim_call_dict_function,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
 api_entry_export!("nvim_parse_expression",nvim_parse_expression,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
 
+fn trim_leading_newline_cstr(buf: &mut [u8]) -> usize {
+    if buf.first() == Some(&b'\n') {
+        let new_len = buf.len() - 1;
+        buf.copy_within(1.., 0);
+        buf[new_len] = 0;
+        new_len
+    } else {
+        buf.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -869,5 +876,18 @@ mod tests {
             panic!("simulated vimscript call panic");
         });
         assert_eq!(CALL_DEPTH.with(core::cell::Cell::get), 0);
+    }
+
+    #[test]
+    fn trim_leading_newline_cstr_shifts_and_nul_terminates() {
+        let mut with_nl = *b"\nhello";
+        let len = super::trim_leading_newline_cstr(&mut with_nl);
+        assert_eq!(len, 5);
+        assert_eq!(&with_nl, b"hello\0");
+
+        let mut without_nl = *b"world";
+        let len2 = super::trim_leading_newline_cstr(&mut without_nl);
+        assert_eq!(len2, 5);
+        assert_eq!(&without_nl, b"world");
     }
 }

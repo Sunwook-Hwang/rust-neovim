@@ -139,12 +139,12 @@ unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
             if i < commands.len()
                 && core::ffi::CStr::from_ptr(commands[i].name.cast()).to_bytes() == target
             {
-                let cmd = (*array).data.cast::<Command>().add(i);
-                registry::reovim_free_ucmd(cmd);
-                (*array).len -= 1;
-                if i < (*array).len as usize {
-                    ptr::copy(cmd.add(1), cmd, (*array).len as usize - i);
-                }
+                let old_len = (*array).len as usize;
+                let cmds =
+                    core::slice::from_raw_parts_mut((*array).data.cast::<Command>(), old_len);
+                registry::reovim_free_ucmd(&raw mut cmds[i]);
+                cmds[i..].rotate_left(1);
+                (*array).len = (old_len - 1) as i32;
                 return;
             }
         }

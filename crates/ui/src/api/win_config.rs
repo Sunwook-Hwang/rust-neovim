@@ -331,11 +331,12 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                     expect(e, c"border", c"only one-cell chars", ptr::null());
                     return;
                 }
-                let len = s.size.min(31);
-                if len > 0 {
-                    ptr::copy_nonoverlapping(s.data, c.border_chars[i].as_mut_ptr(), len);
-                }
-                c.border_chars[i][len] = 0;
+                let src = if s.size > 0 && !s.data.is_null() {
+                    core::slice::from_raw_parts(s.data, s.size)
+                } else {
+                    &[]
+                };
+                copy_border_char_bytes(&mut c.border_chars[i], src);
                 c.border_hl_ids[i] = hl;
             }
             expand_border_pattern(&mut c.border_chars, &mut c.border_hl_ids, n);
@@ -1704,6 +1705,12 @@ const KEY_BITS: [u64; 24] = [
 #[allow(non_upper_case_globals)]
 pub static reovim_api_win_config_host: u8 = 0;
 
+fn copy_border_char_bytes(dst: &mut [u8; 32], src: &[u8]) {
+    let len = src.len().min(31);
+    dst[..len].copy_from_slice(&src[..len]);
+    dst[len] = 0;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1807,5 +1814,17 @@ mod tests {
         assert_eq!(resolve_bordertext_pos(false, b"center"), Ok(Some(1)));
         assert_eq!(resolve_bordertext_pos(false, b"right"), Ok(Some(2)));
         assert_eq!(resolve_bordertext_pos(true, b"top"), Err(()));
+    }
+
+    #[test]
+    fn copy_border_char_bytes_truncates_and_nul_terminates() {
+        let mut cell = [0xFFu8; 32];
+        super::copy_border_char_bytes(&mut cell, "─".as_bytes());
+        assert_eq!(&cell[..4], b"\xe2\x94\x80\0");
+
+        let long = [b'x'; 40];
+        super::copy_border_char_bytes(&mut cell, &long);
+        assert_eq!(&cell[..31], &[b'x'; 31]);
+        assert_eq!(cell[31], 0);
     }
 }

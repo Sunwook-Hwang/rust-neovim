@@ -653,7 +653,9 @@ unsafe fn client_info(
         if !has_major {
             let mut v = helpers::reovim_api_arena_dict(arena, version.size + 1);
             if version.size != 0 {
-                ptr::copy_nonoverlapping(version.items, v.items, version.size);
+                let src = core::slice::from_raw_parts(version.items, version.size);
+                let dst = core::slice::from_raw_parts_mut(v.items, version.size);
+                dst.copy_from_slice(src);
             }
             v.size = version.size;
             put(&mut v, c"major", integer(0));
@@ -1409,9 +1411,24 @@ unsafe fn runtime_named(
         out
     }
 }
+fn copy_cstr_into_bounded(dst: &mut [u8], src: &[u8]) -> bool {
+    if src.len() >= dst.len() {
+        return false;
+    }
+    dst[..src.len()].copy_from_slice(src);
+    dst[src.len()] = 0;
+    true
+}
+
 unsafe fn current_dir(dir: String, scratch: *mut u8, err: *mut Error) {
     unsafe {
-        if dir.size >= MAX_PATH_SCRATCH {
+        let dir_bytes = if dir.size != 0 && !dir.data.is_null() {
+            core::slice::from_raw_parts(dir.data, dir.size)
+        } else {
+            &[]
+        };
+        let buf = core::slice::from_raw_parts_mut(scratch, MAX_PATH_SCRATCH);
+        if !copy_cstr_into_bounded(buf, dir_bytes) {
             helpers::reovim_api_api_err_invalid(
                 err,
                 c"directory name".as_ptr().cast(),
@@ -1421,15 +1438,9 @@ unsafe fn current_dir(dir: String, scratch: *mut u8, err: *mut Error) {
             );
             return;
         }
-        // The public Native wrapper supplies MAXPATHL stack scratch.
-        let p = scratch;
-        if dir.size != 0 {
-            ptr::copy_nonoverlapping(dir.data, p, dir.size);
-        }
-        *p.add(dir.size) = 0;
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(&mut saved);
-        crate::command::directories::reovim_cmd_change_directory(p, CD_GLOBAL);
+        crate::command::directories::reovim_cmd_change_directory(buf.as_mut_ptr(), CD_GLOBAL);
         helpers::reovim_api_try_leave(&saved, err);
     }
 }
@@ -2557,8 +2568,8 @@ unsafe fn eval_statusline(
                 .read(reovim_state::typed_refs::win::WIDTH)
         };
         let mut out = helpers::reovim_api_arena_dict(arena, 3);
-        let mut scratch = mem::MaybeUninit::<[u8; MAX_PATH_SCRATCH]>::uninit();
-        let buffer = scratch.as_mut_ptr().cast::<u8>();
+        let mut scratch = [0u8; MAX_PATH_SCRATCH];
+        let buffer = scratch.as_mut_ptr();
         let mut records = ptr::null_mut();
         let mut n = 0;
         let cursorbind = win
@@ -2863,8 +2874,9 @@ api_entry!("nvim__redraw",nvim__redraw,redraw,(opts:*mut RedrawOptions,err:*mut 
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
 pub unsafe extern "C" fn nvim_set_current_dir(dir: String, err: *mut Error) {
-    let mut scratch = mem::MaybeUninit::<[u8; MAX_PATH_SCRATCH]>::uninit();
-    unsafe { current_dir(dir, scratch.as_mut_ptr().cast(), err) }
+    let mut scratch = [0u8; MAX_PATH_SCRATCH];
+    // SAFETY: Caller upholds the Neovim API contract; `scratch` is a valid `MAX_PATH_SCRATCH` buffer.
+    unsafe { current_dir(dir, scratch.as_mut_ptr(), err) }
 }
 /// # Safety
 /// Retains the Neovim API entry point contract of the retired api/vim.c.
@@ -2945,5 +2957,15 @@ mod vim_api_safe_tests {
         assert!(st.cancelled);
         assert_eq!(st.begin_phase(3), PasteBeginAction::ShortCircuitFalse);
         assert!(!st.cancelled);
+    }
+
+    #[test]
+    fn copy_cstr_into_bounded_copies_and_rejects_overflow() {
+        let mut buf = [0xAAu8; 8];
+        assert!(super::copy_cstr_into_bounded(&mut buf, b"/tmp"));
+        assert_eq!(&buf[..5], b"/tmp\0");
+        assert!(super::copy_cstr_into_bounded(&mut buf, b""));
+        assert_eq!(buf[0], 0);
+        assert!(!super::copy_cstr_into_bounded(&mut buf, b"12345678"));
     }
 }
