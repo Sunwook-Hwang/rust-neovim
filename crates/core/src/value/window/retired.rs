@@ -10,8 +10,11 @@
 
 use crate::maps::Map;
 use crate::options::OptionSet;
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64},
+};
 use reovim_base::typed_refs::{TabpageRef, WindowRef, tab, win};
 
 /// Opaque by-value ABI shell matching C `WinConfig` (verified via cc probe: size 480, align 8).
@@ -75,13 +78,13 @@ fn layout_error_static_message(kind: i32) -> Option<&'static core::ffi::CStr> {
 }
 
 // File-scope state of retired `window.c`.
-static split_disallowed: SyncCell<i32> = SyncCell::new(0);
-static close_disallowed: SyncCell<i32> = SyncCell::new(0);
-static frame_locked: SyncCell<i32> = SyncCell::new(0);
-static min_set_ch: SyncCell<i64> = SyncCell::new(1);
-static command_frame_height: SyncCell<bool> = SyncCell::new(true);
-static last_win_id: SyncCell<i32> = SyncCell::new(LOWEST_WIN_ID - 1);
-static did_initial_scroll_size_snapshot: SyncCell<bool> = SyncCell::new(false);
+static split_disallowed: AtomicI32 = AtomicI32::new(0);
+static close_disallowed: AtomicI32 = AtomicI32::new(0);
+static frame_locked: AtomicI32 = AtomicI32::new(0);
+static min_set_ch: AtomicI64 = AtomicI64::new(1);
+static command_frame_height: AtomicBool = AtomicBool::new(true);
+static last_win_id: AtomicI32 = AtomicI32::new(LOWEST_WIN_ID - 1);
+static did_initial_scroll_size_snapshot: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn reovim_window_frame_trace(
     phase: i32,
@@ -124,28 +127,26 @@ pub(super) fn reovim_window_frame_trace(
     }
 }
 
-#[unsafe(no_mangle)]
-// 20 `reovim_window_*` helpers exported by `window.c` for `reovim_window_host` (in `eval/window.c`).
-pub extern "C" fn reovim_window_frame_lock() -> *mut i32 {
-    frame_locked.get()
+pub fn reovim_window_frame_lock() -> &'static AtomicI32 {
+    &frame_locked
 }
-pub extern "C" fn reovim_window_split_lock() -> *mut i32 {
-    split_disallowed.get()
+pub fn reovim_window_split_lock() -> &'static AtomicI32 {
+    &split_disallowed
 }
-pub extern "C" fn reovim_window_close_lock() -> *mut i32 {
-    close_disallowed.get()
+pub fn reovim_window_close_lock() -> &'static AtomicI32 {
+    &close_disallowed
 }
-pub extern "C" fn reovim_window_min_ch() -> *mut i64 {
-    min_set_ch.get()
+pub fn reovim_window_min_ch() -> &'static AtomicI64 {
+    &min_set_ch
 }
-pub extern "C" fn reovim_window_command_frame() -> *mut bool {
-    command_frame_height.get()
+pub fn reovim_window_command_frame() -> &'static AtomicBool {
+    &command_frame_height
 }
-pub extern "C" fn reovim_window_last_win_id() -> *mut i32 {
-    last_win_id.get()
+pub fn reovim_window_last_win_id() -> &'static AtomicI32 {
+    &last_win_id
 }
-pub extern "C" fn reovim_window_initial_snapshot() -> *mut bool {
-    did_initial_scroll_size_snapshot.get()
+pub fn reovim_window_initial_snapshot() -> &'static AtomicBool {
+    &did_initial_scroll_size_snapshot
 }
 pub unsafe extern "C" fn reovim_window_register_window(p: *mut c_void) {
     // SAFETY: Caller passes a live `win_T*` whose `handle` is stored in `window_handles`.

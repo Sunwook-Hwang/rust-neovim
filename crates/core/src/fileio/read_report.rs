@@ -7,11 +7,22 @@ use super::{
 use crate::{
     message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
     options::reovim_shortmess,
-    text::{length, reovim_text_strlcat},
+    text::reovim_text_strlcat,
 };
 use core::ptr;
 
-use crate::ffi::libc_ext::snprintf;
+fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
+    if conv_error != 0 {
+        Some(format!(
+            "[CONVERSION ERROR in line {}]",
+            i64::from(conv_error)
+        ))
+    } else if illegal > 0 {
+        Some(format!("[ILLEGAL BYTE in line {}]", i64::from(illegal)))
+    } else {
+        None
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn report(
@@ -59,25 +70,12 @@ pub(super) unsafe fn report(
         } else if out.converted {
             append(19);
         }
-        let error_line = if out.conv_error != 0 {
-            Some((20, out.conv_error))
-        } else if out.illegal > 0 {
-            Some((21, out.illegal))
-        } else {
-            if out.error {
-                append(22);
-            }
-            None
-        };
-        if let Some((tag, line)) = error_line {
-            let len = length(buffer);
-            snprintf(
-                buffer.add(len),
-                capacity - len,
-                translate(tag),
-                i64::from(line),
-            );
+        if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
+            let io_buf = core::slice::from_raw_parts_mut(buffer, capacity);
+            file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
             tagged = true;
+        } else if out.error {
+            append(22);
         }
         tagged |= file_messages::format(out.format);
         file_messages::count(i32::from(tagged), line_count, out.bytes);
@@ -101,5 +99,23 @@ pub(super) unsafe fn report(
             reovim_set_keep_msg(shown, 0);
         }
         reovim_base::editor_globals::set_msg_scrolled_ign(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_read_error_tag;
+
+    #[test]
+    fn format_read_error_tag_prioritizes_conv_error_over_illegal_byte() {
+        assert_eq!(
+            format_read_error_tag(7, 3).as_deref(),
+            Some("[CONVERSION ERROR in line 7]")
+        );
+        assert_eq!(
+            format_read_error_tag(0, 12).as_deref(),
+            Some("[ILLEGAL BYTE in line 12]")
+        );
+        assert_eq!(format_read_error_tag(0, 0), None);
     }
 }

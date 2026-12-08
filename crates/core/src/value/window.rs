@@ -2189,13 +2189,13 @@ unsafe fn frame_new_height(
         };
         if fr_mut.as_ref().parent().is_none() && set_ch {
             let min = retired::reovim_window_min_ch();
-            let new = (*min).max(
+            let cur_min = min.load(core::sync::atomic::Ordering::Relaxed);
+            let new = cur_min.max(
                 *host::command_height() + i64::from(fr_mut.as_ref().height()) - i64::from(height),
             );
             if new != *host::command_height() {
-                let saved = *min;
                 host::set_ch(new);
-                *min = saved;
+                min.store(cur_min, core::sync::atomic::Ordering::Relaxed);
             }
             let available = i64::from(*host::rows())
                 - *host::command_height()
@@ -2585,12 +2585,6 @@ pub mod host {
     }
 
     #[inline]
-    fn write_global<T: Copy>(slot: *mut T, value: T) {
-        // SAFETY: Editor scalar globals are always initialized and writable on the main thread.
-        unsafe { *slot = value }
-    }
-
-    #[inline]
     pub fn curwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
         live_global(current_win())
     }
@@ -2743,12 +2737,12 @@ pub mod host {
 
     #[inline]
     pub fn frame_lock_val() -> i32 {
-        read_global(super::retired::reovim_window_frame_lock())
+        super::retired::reovim_window_frame_lock().load(core::sync::atomic::Ordering::Relaxed)
     }
 
     #[inline]
     pub fn last_win_id_val() -> i32 {
-        read_global(super::retired::reovim_window_last_win_id())
+        super::retired::reovim_window_last_win_id().load(core::sync::atomic::Ordering::Relaxed)
     }
 
     #[inline]
@@ -2763,25 +2757,20 @@ pub mod host {
 
     #[inline]
     pub fn split_lock_inc(delta: i32) {
-        let slot = super::retired::reovim_window_split_lock();
-        write_global(slot, read_global(slot) + delta);
+        super::retired::reovim_window_split_lock()
+            .fetch_add(delta, core::sync::atomic::Ordering::Relaxed);
     }
 
     #[inline]
     pub fn close_lock_inc(delta: i32) {
-        let slot = super::retired::reovim_window_close_lock();
-        write_global(slot, read_global(slot) + delta);
+        super::retired::reovim_window_close_lock()
+            .fetch_add(delta, core::sync::atomic::Ordering::Relaxed);
     }
 
     #[inline]
     pub fn take_initial_snapshot() -> bool {
-        let slot = super::retired::reovim_window_initial_snapshot();
-        if read_global(slot) {
-            false
-        } else {
-            write_global(slot, true);
-            true
-        }
+        !super::retired::reovim_window_initial_snapshot()
+            .swap(true, core::sync::atomic::Ordering::Relaxed)
     }
 
     #[inline]

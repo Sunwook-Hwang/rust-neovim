@@ -165,29 +165,6 @@ pub(super) unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn file_message_translation(id: i32, count: i64) -> *const u8 {
-    match id {
-        0 => c"[unix]".as_ptr().cast(),
-        1 => c"[dos]".as_ptr().cast(),
-        2 => c"[mac]".as_ptr().cast(),
-        3 => c"%s%lldL, %lldB".as_ptr().cast(),
-        4 => {
-            if count == 1 {
-                c"%s%lld line, ".as_ptr().cast()
-            } else {
-                c"%s%lld lines, ".as_ptr().cast()
-            }
-        }
-        _ => {
-            if count == 1 {
-                c"%lld byte".as_ptr().cast()
-            } else {
-                c"%lld bytes".as_ptr().cast()
-            }
-        }
-    }
-}
-
 pub(super) unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
     let mode = (perm as u64) & S_IFMT;
     if mode == S_IFREG {

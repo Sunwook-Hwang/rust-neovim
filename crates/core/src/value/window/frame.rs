@@ -320,7 +320,7 @@ pub(super) unsafe fn win_drag_status_line(dragwin: *mut c_void, mut offset: i32)
                 current.next().is_some(),
                 *super::host::command_height() as i32,
                 global_stl_height(),
-                *retired::reovim_window_min_ch(),
+                retired::reovim_window_min_ch().load(core::sync::atomic::Ordering::Relaxed),
             );
             let mut cur = current.next();
             while let Some(c) = cur {
@@ -1221,7 +1221,7 @@ unsafe fn winframe_remove(
         let closed = live_win.frame().expect("win frame");
         let parent = closed.parent().expect("frame parent");
         let lock = retired::reovim_window_frame_lock();
-        *lock += 1;
+        lock.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let top_left = frame2win_live(parent).expect("parent top_left");
         let mut row = top_left.read(wf::ROW);
         let mut col = top_left.read(wf::COL);
@@ -1261,7 +1261,7 @@ unsafe fn winframe_remove(
         } else {
             *unflattened = alternate;
         }
-        *lock -= 1;
+        lock.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
         window
     }
 }
@@ -2678,9 +2678,9 @@ unsafe fn enter_tabpage(tab: *mut c_void, old_buffer: *mut c_void, enter: bool, 
                 if *super::host::command_height() != stored {
                     live_cur.write(tb::CH_USED, *super::host::command_height());
                     let resize = retired::reovim_window_command_frame();
-                    *resize = false;
+                    resize.store(false, core::sync::atomic::Ordering::Relaxed);
                     super::host::set_ch(stored);
-                    *resize = true;
+                    resize.store(true, core::sync::atomic::Ordering::Relaxed);
                 }
             }
         }
@@ -3630,13 +3630,18 @@ export!(reovim_win_init,win_init,(new:*mut c_void,old:*mut c_void,flags:i32)->()
 unsafe fn window_layout_locked_err(command: i32, error: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if *retired::reovim_window_split_lock() > 0 || *retired::reovim_window_close_lock() > 0 {
-            let kind =
-                if *retired::reovim_window_close_lock() == 0 && command == super::COMMAND_TABNEW {
-                    0
-                } else {
-                    1
-                };
+        if retired::reovim_window_split_lock().load(core::sync::atomic::Ordering::Relaxed) > 0
+            || retired::reovim_window_close_lock().load(core::sync::atomic::Ordering::Relaxed) > 0
+        {
+            let kind = if retired::reovim_window_close_lock()
+                .load(core::sync::atomic::Ordering::Relaxed)
+                == 0
+                && command == super::COMMAND_TABNEW
+            {
+                0
+            } else {
+                1
+            };
             super::host::layout_error(error, kind);
             true
         } else {
@@ -3664,7 +3669,7 @@ unsafe fn check_split_disallowed_err(window: *mut c_void, error: *mut c_void) ->
     use reovim_base::typed_refs::buf;
     // SAFETY: Caller passes a live `win_T*` and writable `Error*` on the editor main thread.
     unsafe {
-        if *retired::reovim_window_split_lock() > 0 {
+        if retired::reovim_window_split_lock().load(core::sync::atomic::Ordering::Relaxed) > 0 {
             super::host::layout_error(error, 2);
             false
         } else if LiveWindow::from_raw(window)
@@ -4156,11 +4161,11 @@ unsafe fn trigger_tabclosedpre(tab: *mut c_void) {
             goto_tabpage_tp(tab, false, false);
         }
         RECURSIVE.store(true, Ordering::Relaxed);
-        *retired::reovim_window_split_lock() += 1;
-        *retired::reovim_window_close_lock() += 1;
+        retired::reovim_window_split_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        retired::reovim_window_close_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         super::host::autocmd_null(super::EVENT_TABCLOSEDPRE);
-        *retired::reovim_window_split_lock() -= 1;
-        *retired::reovim_window_close_lock() -= 1;
+        retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        retired::reovim_window_close_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
         RECURSIVE.store(false, Ordering::Relaxed);
         let target = if valid_tabpage(previous) {
             previous
@@ -4498,9 +4503,10 @@ unsafe fn win_alloc(after: *mut c_void, hidden: bool) -> *mut c_void {
         let Some(mut w) = LiveWindowMut::from_raw(raw) else {
             return ptr::null_mut();
         };
-        let id = retired::reovim_window_last_win_id();
-        *id = id.read().wrapping_add(1);
-        w.write(win::HANDLE, *id);
+        let next_id = retired::reovim_window_last_win_id()
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1);
+        w.write(win::HANDLE, next_id);
         retired::reovim_window_register_window(w.as_ptr());
         w.write(win::GRID_MOUSE, true);
         super::host::assign_grid(w.field_ptr(win::GRID));
@@ -5104,7 +5110,7 @@ unsafe fn command_height() {
         let mut frame = find_cmdheight_resize_frame_live(super::host::columns_val())
             .map_or(ptr::null_mut(), reovim_base::typed_refs::FrameRef::as_ptr);
         while *super::host::command_height() > i64::from(old)
-            && *retired::reovim_window_command_frame()
+            && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
         {
             let Some(live_fr) = LiveFrame::from_raw(frame) else {
                 super::host::error(5, "");
@@ -5119,7 +5125,7 @@ unsafe fn command_height() {
             frame = prev;
         }
         if *super::host::command_height() < i64::from(old)
-            && *retired::reovim_window_command_frame()
+            && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
             && !frame.is_null()
         {
             frame_add_height(
@@ -5138,7 +5144,7 @@ unsafe fn command_height() {
         if let Some(mut curtab) = super::host::curtab_live_mut() {
             curtab.write(reovim_base::typed_refs::tab::CH_USED, ch);
         }
-        *retired::reovim_window_min_ch() = ch;
+        retired::reovim_window_min_ch().store(ch, core::sync::atomic::Ordering::Relaxed);
     }
 }
 export!(reovim_command_height,command_height,()->());
@@ -5365,7 +5371,8 @@ unsafe fn may_trigger_win_scrolled_resized() {
             crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_WINSCROLLED);
         if RECURSIVE.load(Ordering::Relaxed)
             || !(resize || scroll)
-            || !*retired::reovim_window_initial_snapshot()
+            || !retired::reovim_window_initial_snapshot()
+                .load(core::sync::atomic::Ordering::Relaxed)
         {
             return;
         }
@@ -5892,7 +5899,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
         if close_last_window_tabpage(window, free_buffer, previous_tab) {
             return 0;
         }
-        *retired::reovim_window_split_lock() += 1;
+        retired::reovim_window_split_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let was_floating = live_win.is_floating();
         let grid_ptr = live_win.field_ptr(win::GRID);
         if super::host::multigrid()
@@ -6010,7 +6017,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
         {
             super::host::autocmd(super::EVENT_TABLEAVE);
         }
-        *retired::reovim_window_split_lock() -= 1;
+        retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
         if help || quickfix {
             restore_snapshot(
                 if help {
@@ -7181,7 +7188,10 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 } else if count != 0 {
                     count
                 } else {
-                    *super::host::rows() - *retired::reovim_window_min_ch() as i32
+                    *super::host::rows()
+                        - retired::reovim_window_min_ch()
+                            .load(core::sync::atomic::Ordering::Relaxed)
+                            as i32
                 };
                 win_setheight_win(height, *super::host::current_win());
             }

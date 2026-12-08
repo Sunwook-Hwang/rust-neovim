@@ -1,6 +1,5 @@
 //! File read/write progress and localized file summary text.
-use super::retired::{file_message_translation, msg_listdo_overwrite};
-use crate::ffi::libc_ext::snprintf;
+use super::retired::msg_listdo_overwrite;
 use crate::{
     environment::reovim_home_replace,
     message::{
@@ -8,12 +7,47 @@ use crate::{
         reovim_msg_progress, reovim_msg_putchar, reovim_msg_start,
     },
     options::reovim_shortmess,
-    text::{length, reovim_text_strlcat},
+    text::reovim_text_strlcat,
 };
 use core::ffi::c_void;
 
 fn should_add_fileformat(eol: i32, is_windows: bool) -> bool {
     eol == 2 || (eol == 0 && is_windows) || (eol == 1 && !is_windows)
+}
+
+pub(super) fn fileformat_tag(eol: i32) -> &'static [u8] {
+    match eol {
+        0 => b"[unix]",
+        1 => b"[dos]",
+        _ => b"[mac]",
+    }
+}
+
+pub(super) fn format_file_count_summary(
+    insert: bool,
+    short_l: bool,
+    lines: i32,
+    bytes: i64,
+) -> String {
+    let sep = if insert { " " } else { "" };
+    if short_l {
+        format!("{sep}{}L, {bytes}B", i64::from(lines))
+    } else {
+        let line_word = if lines == 1 { "line" } else { "lines" };
+        let byte_word = if bytes == 1 { "byte" } else { "bytes" };
+        format!("{sep}{} {line_word}, {bytes} {byte_word}", i64::from(lines))
+    }
+}
+
+pub(super) fn append_cstr_bytes(dst: &mut [u8], text: &[u8]) {
+    if dst.is_empty() {
+        return;
+    }
+    let existing = dst.iter().position(|&b| b == 0).unwrap_or(dst.len() - 1);
+    let max_append = (dst.len() - 1).saturating_sub(existing);
+    let take = text.len().min(max_append);
+    dst[existing..existing + take].copy_from_slice(&text[..take]);
+    dst[existing + take] = 0;
 }
 
 pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name: *const u8) {
@@ -97,56 +131,62 @@ pub(super) unsafe fn format(eol: i32) -> bool {
     if !should_add_fileformat(eol, cfg!(windows)) {
         return false;
     }
-    // SAFETY: Global message I/O buffer is initialized and NUL-terminated.
-    unsafe {
-        let word = file_message_translation(eol, 0);
-        reovim_text_strlcat(
+    // SAFETY: Global message I/O buffer is initialized and NUL-terminated for `io_capacity()` bytes.
+    let io_buf = unsafe {
+        core::slice::from_raw_parts_mut(
             crate::message::host::io_buffer(),
-            word,
             crate::message::host::io_capacity(),
-        );
-        true
-    }
+        )
+    };
+    append_cstr_bytes(io_buf, fileformat_tag(eol));
+    true
 }
 
 pub(super) unsafe fn count(insert: i32, lines: i32, bytes: i64) {
-    // SAFETY: Global message I/O buffer is initialized and NUL-terminated.
-    unsafe {
-        let sep = if insert != 0 { c" " } else { c"" }.as_ptr();
-        let n = length(crate::message::host::io_buffer());
-        let io_cap = crate::message::host::io_capacity();
-        if n >= io_cap {
-            return;
-        }
-        let tail = crate::message::host::io_buffer().add(n);
-        let cap = io_cap - n;
-        if reovim_shortmess(b'l'.into()) {
-            snprintf(
-                tail,
-                cap,
-                file_message_translation(3, 0),
-                sep,
-                i64::from(lines),
-                bytes,
-            );
-        } else {
-            let written = snprintf(
-                tail,
-                cap,
-                file_message_translation(4, i64::from(lines)),
-                sep,
-                i64::from(lines),
-            );
-            if let Ok(used) = usize::try_from(written)
-                && used < cap
-            {
-                snprintf(
-                    tail.add(used),
-                    cap - used,
-                    file_message_translation(5, bytes),
-                    bytes,
-                );
-            }
-        }
+    // SAFETY: Called on the main thread where `'shortmess'` and the global I/O buffer are initialized.
+    let (short_l, io_buf) = unsafe {
+        (
+            reovim_shortmess(b'l'.into()),
+            core::slice::from_raw_parts_mut(
+                crate::message::host::io_buffer(),
+                crate::message::host::io_capacity(),
+            ),
+        )
+    };
+    let summary = format_file_count_summary(insert != 0, short_l, lines, bytes);
+    append_cstr_bytes(io_buf, summary.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        append_cstr_bytes, fileformat_tag, format_file_count_summary, should_add_fileformat,
+    };
+
+    #[test]
+    fn file_count_and_format_helpers_match_vim_messages() {
+        assert_eq!(fileformat_tag(0), b"[unix]");
+        assert_eq!(fileformat_tag(1), b"[dos]");
+        assert_eq!(fileformat_tag(2), b"[mac]");
+
+        assert!(should_add_fileformat(2, false));
+        assert!(should_add_fileformat(1, false));
+        assert!(!should_add_fileformat(0, false));
+        assert!(should_add_fileformat(0, true));
+
+        assert_eq!(format_file_count_summary(true, true, 12, 340), " 12L, 340B");
+        assert_eq!(
+            format_file_count_summary(false, false, 1, 1),
+            "1 line, 1 byte"
+        );
+        assert_eq!(
+            format_file_count_summary(true, false, 3, 42),
+            " 3 lines, 42 bytes"
+        );
+
+        let mut buf = [0u8; 10];
+        buf[..3].copy_from_slice(b"ab\0");
+        append_cstr_bytes(&mut buf, b"cdefghijkl");
+        assert_eq!(&buf, b"abcdefghi\0");
     }
 }

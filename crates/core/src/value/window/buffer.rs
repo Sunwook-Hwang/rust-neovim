@@ -879,8 +879,8 @@ unsafe fn trigger_undo_ftplugin(buffer: *mut c_void, window: *mut c_void) {
             return;
         };
         let was_locked = w.read(win::LOCKED);
-        *retired::reovim_window_split_lock() += 1;
-        *retired::reovim_window_close_lock() += 1;
+        retired::reovim_window_split_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        retired::reovim_window_close_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
         w.write(win::LOCKED, true);
         super::host::command(
@@ -890,8 +890,8 @@ unsafe fn trigger_undo_ftplugin(buffer: *mut c_void, window: *mut c_void) {
         );
         b.write(buf::LOCKED, b.read(buf::LOCKED) - 1);
         w.write(win::LOCKED, was_locked);
-        *retired::reovim_window_split_lock() -= 1;
-        *retired::reovim_window_close_lock() -= 1;
+        retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        retired::reovim_window_close_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     }
 }
 export!(reovim_trigger_undo_ftplugin,trigger_undo_ftplugin,(buffer:*mut c_void,window:*mut c_void)->());
@@ -2426,7 +2426,8 @@ unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
         let old_width = super::host::curbuf_live()
             .expect("live curbuf")
             .read(buf::TEXTWIDTH);
-        let last_id = *retired::reovim_window_last_win_id();
+        let last_id =
+            retired::reovim_window_last_win_id().load(core::sync::atomic::Ordering::Relaxed);
         if update_jumplist {
             super::host::set_jumpmark();
         }
@@ -2474,7 +2475,9 @@ unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
             }
             if unload
                 || (previous_windows <= 1
-                    && last_id != *retired::reovim_window_last_win_id()
+                    && last_id
+                        != retired::reovim_window_last_win_id()
+                            .load(core::sync::atomic::Ordering::Relaxed)
                     && action == super::GOTO_BUFFER_ACTION
                     && !buf_hide(previous))
             {
