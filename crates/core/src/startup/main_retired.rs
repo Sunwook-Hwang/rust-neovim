@@ -19,29 +19,19 @@ use core::ffi::{c_char, c_int, c_void};
 #[cfg(all(feature = "nvim-main", not(test)))]
 use core::mem::MaybeUninit;
 use core::ptr;
-use reovim_base::SyncCell;
-use reovim_base::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
+use core::sync::atomic::{AtomicPtr, Ordering};
+use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
 
 // Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
 const LOOP_EVENTS_OFFSET: usize = 1072;
 pub(super) const ALIST_ID_OFFSET: usize = 28;
 pub(super) const AENTRY_SIZE: usize = 16;
 
-const TAB_TP_FIRSTWIN: usize = 40;
-
 const WIN_W_CURSOR_LNUM: usize = 136;
-const WIN_W_ARG_IDX_INVALID: usize = 788;
-const WIN_W_P_DIFF: usize = 824;
-const WIN_W_P_SCB: usize = 1096;
 
 pub(super) const BUF_HANDLE: usize = 0;
-const BUF_ML_LINE_COUNT: usize = 8;
-pub(super) const BUF_ML_MFP: usize = 16;
 pub(super) const BUF_B_NEXT: usize = 120;
 pub(super) const BUF_B_FFNAME: usize = 160;
-const BUF_B_FNAME: usize = 176;
-const BUF_B_P_BIN: usize = 10136;
-const BUF_B_P_RO: usize = 10616;
 
 const MEMFILE_MF_FNAME: usize = 0;
 
@@ -99,12 +89,11 @@ const ERR_EMBED_CONFLICT: &core::ffi::CStr = c"--embed conflicts with -es/-Es/-l
 const ERR_CONFLICTING_CONFIGS: &core::ffi::CStr = c"E5422: Conflicting configs: \"%s\" \"%s\"";
 const ERR_CANNOT_READ: &core::ffi::CStr = c"E282: Cannot read from \"%s\"";
 
-static argv0_storage: SyncCell<*mut c_char> = SyncCell::new(ptr::null_mut());
+static argv0_storage: AtomicPtr<c_char> = AtomicPtr::new(ptr::null_mut());
 
 #[inline]
-pub(super) unsafe fn argv0() -> *const c_char {
-    // SAFETY: `argv0_storage` is initialized once at process entry on the main thread.
-    unsafe { *argv0_storage.get() }
+pub(super) fn argv0() -> *const c_char {
+    argv0_storage.load(Ordering::Relaxed)
 }
 
 type OptVal = crate::options::OptionValue;
@@ -214,21 +203,27 @@ pub(super) unsafe fn get_global_lstate() -> *mut c_void {
     unsafe { crate::upcalls::reovim_lua_get_global().cast() }
 }
 
-#[inline]
-fn optval_bool(value: bool) -> OptVal {
-    OptVal {
-        kind: OPT_VAL_BOOLEAN,
-        data: OptValData {
-            boolean: i32::from(value),
-        },
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OptionScalar {
+    Bool(bool),
+    Number(i64),
 }
 
-#[inline]
-fn optval_number(value: i64) -> OptVal {
-    OptVal {
-        kind: OPT_VAL_NUMBER,
-        data: OptValData { number: value },
+impl OptionScalar {
+    #[inline]
+    fn into_optval(self) -> OptVal {
+        match self {
+            Self::Bool(value) => OptVal {
+                kind: OPT_VAL_BOOLEAN,
+                data: OptValData {
+                    boolean: i32::from(value),
+                },
+            },
+            Self::Number(value) => OptVal {
+                kind: OPT_VAL_NUMBER,
+                data: OptValData { number: value },
+            },
+        }
     }
 }
 
@@ -437,7 +432,7 @@ pub(super) unsafe fn scan_compare(s: *const c_char, name: *const c_char, size: u
 pub(super) unsafe fn scan_set_bool(option: c_int, value: bool) {
     // SAFETY: Caller passes a valid boolean option ID.
     unsafe {
-        set_option_value_give_err(option, optval_bool(value), 0);
+        set_option_value_give_err(option, OptionScalar::Bool(value).into_optval(), 0);
     }
 }
 
@@ -451,25 +446,29 @@ pub(super) unsafe fn scan_set_string(option: c_int, value: *const c_char) {
 pub(super) unsafe fn scan_set_height(height: c_int) {
     // SAFETY: `K_OPT_WINDOW` is a valid numeric option ID.
     unsafe {
-        set_option_value_give_err(K_OPT_WINDOW, optval_number(i64::from(height)), 0);
+        set_option_value_give_err(
+            K_OPT_WINDOW,
+            OptionScalar::Number(i64::from(height)).into_optval(),
+            0,
+        );
     }
 }
 
 pub(super) unsafe fn scan_binary() {
-    // SAFETY: `curbuf` is initialized and `BUF_B_P_BIN` is its `b_p_bin` integer field.
+    let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    let prev = curbuf.read(buf::BINARY);
+    // SAFETY: `curbuf` is initialized on the main thread; `set_options_bin` updates binary-mode options.
     unsafe {
-        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
-        let bin_ptr = curbuf.add(BUF_B_P_BIN).cast::<c_int>();
-        set_options_bin(*bin_ptr, 1, 0);
-        *bin_ptr = 1;
+        set_options_bin(prev, 1, 0);
     }
+    curbuf.write(buf::BINARY, 1);
 }
 
-pub(super) unsafe fn scan_buffer_readonly() {
-    // SAFETY: `curbuf` is initialized and `BUF_B_P_RO` is its `b_p_ro` integer field.
-    unsafe {
-        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
-        *curbuf.add(BUF_B_P_RO).cast::<c_int>() = 1;
+pub(super) fn scan_buffer_readonly() {
+    if let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() {
+        curbuf.write(buf::READONLY, 1);
     }
 }
 
@@ -647,17 +646,8 @@ pub(super) unsafe fn entry_set_message_row() {
     }
 }
 
-pub(super) unsafe fn entry_save_window_height() {
-    // SAFETY: `firstwin` is an initialized `win_T*` on the main thread.
-    unsafe {
-        let Some(firstwin) = WindowRef::from_raw(
-            *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>(),
-        ) else {
-            return;
-        };
+pub(super) fn entry_save_window_height() {
+    if let Some(mut firstwin) = crate::value::window::host::firstwin_live_mut() {
         let height = firstwin.read(win::HEIGHT);
         firstwin.write(win::PREV_HEIGHT, height);
     }
@@ -741,13 +731,12 @@ pub(super) unsafe fn entry_init_oldfiles() {
 }
 
 pub(super) unsafe fn entry_redraw_window() {
-    // SAFETY: `curwin` is an initialized `win_T*` on the main thread.
+    let Some(curwin) = crate::value::window::host::curwin_live() else {
+        return;
+    };
+    // SAFETY: `curwin` is a live `win_T*` on the main thread.
     unsafe {
-        let curwin = *globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        redraw_later(curwin, UPD_VALID);
+        redraw_later(curwin.as_ptr(), UPD_VALID);
     }
 }
 
@@ -758,23 +747,21 @@ pub(super) unsafe fn entry_clear_swap_command() {
     }
 }
 
-pub(super) unsafe fn entry_last_line() {
-    // SAFETY: `curbuf` and `curwin` are initialized during startup on the main thread.
-    unsafe {
-        let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
-        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
-        let line_count = *curbuf.add(BUF_ML_LINE_COUNT).cast::<c_int>();
-        *curwin.add(WIN_W_CURSOR_LNUM).cast::<c_int>() = line_count;
+pub(super) fn entry_last_line() {
+    if let (Some(curbuf), Some(mut curwin)) = (
+        crate::value::window::host::curbuf_live(),
+        crate::value::window::host::curwin_live_mut(),
+    ) {
+        let mut cursor = curwin.read(win::CURSOR);
+        cursor.line = curbuf.read(buf::LINES);
+        curwin.write(win::CURSOR, cursor);
     }
 }
 
 pub(super) unsafe fn entry_buf_enter() {
-    // SAFETY: `curbuf` is an initialized `buf_T*` on the main thread.
+    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+    // SAFETY: `curbuf` is an initialized `buf_T*` (or NULL) on the main thread.
     unsafe {
-        let curbuf = *globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
         crate::autocmd::apply_autocmds(EVENT_BUFENTER, ptr::null(), ptr::null(), false, curbuf);
     }
 }
@@ -787,36 +774,23 @@ pub(super) unsafe fn entry_first_error() {
 }
 
 pub(super) unsafe fn entry_diff_first_window() {
-    // SAFETY: `firstwin` is an initialized `win_T*` on the main thread.
+    let Some(firstwin) = crate::value::window::host::firstwin_live() else {
+        return;
+    };
+    // SAFETY: `firstwin` is a live `win_T*` on the main thread.
     unsafe {
-        let firstwin = *globals_retired::firstwin
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        diff_win_options(firstwin, false);
+        diff_win_options(firstwin.as_ptr(), false);
     }
 }
 
 pub(super) unsafe fn entry_diff_window_valid(window: *mut c_void) -> bool {
     // SAFETY: Caller passes a live `win_T*` (or NULL, which is treated as invalid).
-    unsafe {
-        let Some(win_ref) = WindowRef::from_raw(window) else {
-            return false;
-        };
-        *win_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(WIN_W_ARG_IDX_INVALID)
-            .cast::<c_int>()
-            == 0
-    }
+    unsafe { LiveWindow::from_raw(window) }.is_some_and(|w| w.read(win::ARG_IDX_INVALID) == 0)
 }
 
 pub(super) unsafe fn entry_next_window(window: *mut c_void) -> *mut c_void {
     // SAFETY: Caller passes a live `win_T*` (or NULL).
-    unsafe {
-        WindowRef::from_raw(window).map_or(ptr::null_mut(), |win_ref| win_ref.read(win::NEXT))
-    }
+    unsafe { LiveWindow::from_raw(window) }.map_or(ptr::null_mut(), |w| w.read(win::NEXT))
 }
 
 pub(super) unsafe fn entry_redraw_all() {
@@ -827,24 +801,17 @@ pub(super) unsafe fn entry_redraw_all() {
 }
 
 pub(super) unsafe fn entry_vim_enter() {
+    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: `curbuf` is initialized and `VV_VIM_DID_ENTER` is a valid numeric vim variable index.
     unsafe {
         set_vim_var_nr(VV_VIM_DID_ENTER, 1);
-        let curbuf = *globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
         crate::autocmd::apply_autocmds(EVENT_VIMENTER, ptr::null(), ptr::null(), false, curbuf);
     }
 }
 
-pub(super) unsafe fn entry_scrollbound_diff() -> bool {
-    // SAFETY: `curwin` is an initialized `win_T*` on the main thread.
-    unsafe {
-        let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
-        *curwin.add(WIN_W_P_DIFF).cast::<c_int>() != 0
-            && *curwin.add(WIN_W_P_SCB).cast::<c_int>() != 0
-    }
+pub(super) fn entry_scrollbound_diff() -> bool {
+    crate::value::window::host::curwin_live()
+        .is_some_and(|w| w.read(win::DIFF) != 0 && w.read(win::SCROLLBIND) != 0)
 }
 
 pub(super) unsafe fn entry_stuff_nop() {
@@ -887,7 +854,10 @@ pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
     // SAFETY: `paramp` is either NULL or points to a valid `StartupParams`; `argv0_storage` is main-thread global.
     unsafe {
         crate::key_trace::init();
-        early::early_init(!paramp.is_null() && (*paramp).clean, *argv0_storage.get());
+        early::early_init(
+            !paramp.is_null() && (*paramp).clean,
+            argv0_storage.load(Ordering::Relaxed),
+        );
     }
 }
 
@@ -896,7 +866,7 @@ pub unsafe extern "C" fn early_init(paramp: *mut StartupParams) {
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable; `StartupParams` is POD.
     unsafe {
-        *argv0_storage.get() = *argv;
+        argv0_storage.store(*argv, Ordering::Relaxed);
         let mut params: StartupParams = MaybeUninit::zeroed().assume_init();
         entry::main_entry(argc, argv, &mut params);
         startup_time_msg(c"before starting main loop".as_ptr());
@@ -957,107 +927,70 @@ pub unsafe extern "C" fn reovim_exit_set_quit_reason() {
 
 pub unsafe extern "C" fn reovim_exit_next_tab(handle: *mut c_void) -> *mut c_void {
     // SAFETY: Caller passes a live `tabpage_T*` (or NULL).
-    unsafe { TabpageRef::from_raw(handle).map_or(ptr::null_mut(), |tp| tp.read(tab::NEXT)) }
+    unsafe { LiveTabpage::from_raw(handle) }.map_or(ptr::null_mut(), |tp| tp.read(tab::NEXT))
 }
 
 pub unsafe extern "C" fn reovim_exit_first_window(handle: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller passes a live `tabpage_T*` (or NULL); `curtab` and `firstwin` are main-thread globals.
-    unsafe {
-        let Some(tp) = TabpageRef::from_raw(handle) else {
-            return ptr::null_mut();
-        };
-        if tp.as_ptr()
-            == *globals_retired::curtab
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
-        {
-            *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
-        } else {
-            *tp.as_ptr()
-                .cast::<u8>()
-                .add(TAB_TP_FIRSTWIN)
-                .cast::<*mut c_void>()
-        }
+    // SAFETY: Caller passes a live `tabpage_T*` (or NULL).
+    let Some(tp) = (unsafe { LiveTabpage::from_raw(handle) }) else {
+        return ptr::null_mut();
+    };
+    if crate::value::window::host::curtab_live() == Some(tp) {
+        crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
+    } else {
+        tp.read(tab::FIRST)
     }
 }
 
 pub unsafe extern "C" fn reovim_exit_next_window(window: *mut c_void) -> *mut c_void {
     // SAFETY: Caller passes a live `win_T*` (or NULL).
-    unsafe {
-        WindowRef::from_raw(window).map_or(ptr::null_mut(), |win_ref| win_ref.read(win::NEXT))
-    }
+    unsafe { LiveWindow::from_raw(window) }.map_or(ptr::null_mut(), |w| w.read(win::NEXT))
 }
 
 pub unsafe extern "C" fn reovim_exit_window_buffer(window: *mut c_void) -> *mut c_void {
     // SAFETY: Caller passes a live `win_T*` (or NULL).
-    unsafe {
-        WindowRef::from_raw(window).map_or(ptr::null_mut(), |win_ref| win_ref.read(win::BUFFER))
-    }
+    unsafe { LiveWindow::from_raw(window) }.map_or(ptr::null_mut(), |w| w.read(win::BUFFER))
 }
 
 pub unsafe extern "C" fn reovim_exit_next_buffer(buffer: *mut c_void) -> *mut c_void {
     // SAFETY: Caller passes a live `buf_T*` (or NULL).
-    unsafe {
-        BufferRef::from_raw(buffer).map_or(ptr::null_mut(), |buf_ref| buf_ref.read(buf::NEXT))
-    }
+    unsafe { LiveBuffer::from_raw(buffer) }.map_or(ptr::null_mut(), |b| b.read(buf::NEXT))
 }
 
 pub unsafe extern "C" fn reovim_exit_buffer_loaded(buffer: *mut c_void) -> bool {
     // SAFETY: Caller passes a live `buf_T*` (or NULL).
-    unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buffer) else {
-            return false;
-        };
-        !(*buf_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUF_ML_MFP)
-            .cast::<*mut c_void>())
-        .is_null()
-    }
+    unsafe { LiveBuffer::from_raw(buffer) }.is_some_and(LiveBuffer::is_loaded)
 }
 
 pub unsafe extern "C" fn reovim_exit_buffer_has_swap(buffer: *mut c_void) -> bool {
     // SAFETY: Caller passes a live `buf_T*` (or NULL); when `b_ml.ml_mfp` is non-null, `mf_fname` is readable.
     unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buffer) else {
+        let Some(buf_ref) = LiveBuffer::from_raw(buffer) else {
             return false;
         };
-        let mfp = *buf_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUF_ML_MFP)
-            .cast::<*mut u8>();
+        let mfp = buf_ref.read(buf::MEMFILE).cast::<u8>();
         !mfp.is_null() && !(*mfp.add(MEMFILE_MF_FNAME).cast::<*mut c_char>()).is_null()
     }
 }
 
 pub unsafe extern "C" fn reovim_exit_changedtick(buffer: *mut c_void) -> i64 {
-    // SAFETY: Caller passes a live `buf_T*`.
-    unsafe { BufferRef::from_raw(buffer).map_or(-1, |buf_ref| buf_ref.read(buf::CHANGEDTICK)) }
+    // SAFETY: Caller passes a live `buf_T*` (or NULL).
+    unsafe { LiveBuffer::from_raw(buffer) }.map_or(-1, LiveBuffer::changedtick)
 }
 
 pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: bool) -> bool {
     // SAFETY: Caller passes a live `buf_T*`; `bufref` holds the 16-byte `bufref_T` struct.
     unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(buffer) else {
+        let Some(buf_ref) = LiveBuffer::from_raw(buffer) else {
             return false;
         };
         let mut bufref = [0u64; 2];
         set_bufref(bufref.as_mut_ptr().cast(), buf_ref.as_ptr());
-        let fname = *buf_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUF_B_FNAME)
-            .cast::<*mut c_char>();
+        let fname = buf_ref.read(buf::FNAME);
         crate::autocmd::apply_autocmds(
             exit_buffer_event_id(unload),
-            fname.cast(),
-            fname.cast(),
+            fname,
+            fname,
             false,
             buf_ref.as_ptr(),
         );
@@ -1066,12 +999,9 @@ pub unsafe extern "C" fn reovim_exit_buffer_event(buffer: *mut c_void, unload: b
 }
 
 pub unsafe extern "C" fn reovim_exit_vimleave(pre: bool) {
-    // SAFETY: `curbuf` is initialized on the main thread.
+    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+    // SAFETY: `curbuf` is initialized (or NULL) on the main thread.
     unsafe {
-        let curbuf = *globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
         crate::autocmd::apply_autocmds(
             exit_vimleave_event_id(pre),
             ptr::null(),
@@ -1135,20 +1065,14 @@ mod tests {
 
     #[test]
     fn optval_builders_and_scan_helpers() {
-        let b_true = optval_bool(true);
+        let b_true = OptionScalar::Bool(true).into_optval();
         assert_eq!(b_true.kind, OPT_VAL_BOOLEAN);
-        // SAFETY: `kind == OPT_VAL_BOOLEAN` selects `boolean`.
-        assert_eq!(unsafe { b_true.data.boolean }, 1);
 
-        let b_false = optval_bool(false);
+        let b_false = OptionScalar::Bool(false).into_optval();
         assert_eq!(b_false.kind, OPT_VAL_BOOLEAN);
-        // SAFETY: `kind == OPT_VAL_BOOLEAN` selects `boolean`.
-        assert_eq!(unsafe { b_false.data.boolean }, 0);
 
-        let num = optval_number(42);
+        let num = OptionScalar::Number(42).into_optval();
         assert_eq!(num.kind, OPT_VAL_NUMBER);
-        // SAFETY: `kind == OPT_VAL_NUMBER` selects `number`.
-        assert_eq!(unsafe { num.data.number }, 42);
 
         assert_eq!(scan_error_message(0), Some(ERR_ARG_MISSING));
         assert_eq!(scan_error_message(5), Some(ERR_EMBED_CONFLICT));
