@@ -1762,6 +1762,7 @@ fn scan_cpp_baseclass_bytes<'a>(
 /// Return true if the current line is a C++ base class declaration or
 /// constructor initialization; the position of the first item is cached.
 unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
+    // SAFETY: Caller passes a valid `cached` pointer and editor cursor/buffer lines are live.
     unsafe {
         let cursor_lnum = (*cursor()).line;
         let cursor_line = cstr_bytes(retired::get_cursor_line_ptr());
