@@ -294,28 +294,163 @@ unsafe fn setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i3
     }
 }
 export!(reovim_setmark_pos,setmark_pos,(c:i32,p:*mut Position,num:i32,view:*mut View) -> i32);
+/// Removes all jumplist entries for buffer `num` in place, adjusting `len` and `idx`
+/// and invoking `on_drop` on each removed entry.
+fn jumplist_forget_file_slice(
+    items: &mut [ExtendedMark],
+    len: &mut i32,
+    idx: &mut i32,
+    num: i32,
+    mut on_drop: impl FnMut(ExtendedMark),
+) {
+    let mut cur_len = (*len).max(0) as usize;
+    for i in (0..cur_len).rev() {
+        if items[i].mark.number == num {
+            on_drop(items[i]);
+            if *idx > i as i32 {
+                *idx -= 1;
+            }
+            cur_len -= 1;
+            items.copy_within(i + 1..cur_len + 1, i);
+        }
+    }
+    *len = cur_len as i32;
+}
+
+/// Removes matching fixed-size tagstack entries from `buf` in place, adjusting `len` and `idx`.
+fn tagstack_forget_file_bytes(
+    buf: &mut [u8],
+    entry_size: usize,
+    len: &mut i32,
+    idx: &mut i32,
+    mut is_match: impl FnMut(&[u8]) -> bool,
+    mut on_drop: impl FnMut(&mut [u8]),
+) {
+    let mut cur_len = (*len).max(0) as usize;
+    for i in (0..cur_len).rev() {
+        let start = i * entry_size;
+        let end = start + entry_size;
+        if is_match(&buf[start..end]) {
+            on_drop(&mut buf[start..end]);
+            if *idx > i as i32 {
+                *idx -= 1;
+            }
+            cur_len -= 1;
+            let tail_end = (cur_len + 1) * entry_size;
+            buf.copy_within(end..tail_end, start);
+        }
+    }
+    *len = cur_len as i32;
+}
+
+/// Reserves and returns the slot index for a new jumplist entry in the 100-slot ring,
+/// truncating forward entries in stack mode (`jumpoptions=stack`) and evicting slot 0 when full.
+fn jumplist_push_slot(
+    items: &mut [ExtendedMark; 100],
+    len: &mut i32,
+    idx: &mut i32,
+    stack_mode: bool,
+    mut on_evict: impl FnMut(ExtendedMark),
+) -> usize {
+    if stack_mode && *idx < *len - 1 {
+        *len = *idx + 1;
+    }
+    *len += 1;
+    if *len > 100 {
+        *len = 100;
+        on_evict(items[0]);
+        items.copy_within(1..100, 0);
+    }
+    *idx = *len;
+    (*len - 1) as usize
+}
+
+/// Steps the changelist index by `count` within `0..len`, returning `None` if empty or
+/// already clamped at the target boundary.
+fn changelist_step(idx: i32, len: i32, count: i32) -> Option<i32> {
+    if len <= 0 {
+        return None;
+    }
+    let target = idx.wrapping_add(count);
+    if target < 0 {
+        if idx == 0 { None } else { Some(0) }
+    } else if target >= len {
+        if idx == len - 1 { None } else { Some(len - 1) }
+    } else {
+        Some(target)
+    }
+}
+
+/// Compacts a jumplist slice in place by deduplicating `(number, line)` entries (respecting
+/// `stack_mode`), remapping `idx`, and invoking `on_free` with the dropped entry's `name`.
+fn compact_jumplist_slice(
+    items: &mut [ExtendedMark],
+    len: &mut i32,
+    idx: &mut i32,
+    stack_mode: bool,
+    mut on_free: impl FnMut(*mut u8),
+) {
+    let cur_len = (*len).max(0) as usize;
+    let mut to = 0usize;
+    for from in 0..cur_len {
+        if *idx == from as i32 {
+            *idx = to as i32;
+        }
+        let num = items[from].mark.number;
+        let line = items[from].mark.position.line;
+        let dup_pos = if num != 0 {
+            items[from + 1..cur_len]
+                .iter()
+                .position(|next| next.mark.number == num && next.mark.position.line == line)
+                .map(|rel| from + 1 + rel)
+        } else {
+            None
+        };
+        let mustfree = dup_pos.is_some_and(|i| i == from + 1 || !stack_mode);
+        if mustfree {
+            on_free(items[from].name);
+        } else {
+            if to != from {
+                items[to] = items[from];
+            }
+            to += 1;
+        }
+    }
+    if *idx == cur_len as i32 {
+        *idx = to as i32;
+    }
+    *len = to as i32;
+}
+
+/// Returns true when `cleanup_jumplist` should drop the trailing entry because it matches
+/// the current buffer and cursor line while `idx == len`.
+fn should_drop_trailing_jumplist_entry(
+    items: &[ExtendedMark],
+    len: i32,
+    idx: i32,
+    cur_buf_num: i32,
+    cur_line: i32,
+) -> bool {
+    if len <= 0 || idx != len {
+        return false;
+    }
+    let last = &items[(len - 1) as usize];
+    last.mark.number == cur_buf_num && last.mark.position.line == cur_line
+}
+
 unsafe fn mark_jumplist_forget_file(w: *mut c_void, num: i32) {
     unsafe {
-        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+        let items_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST)
             .cast::<ExtendedMark>();
         let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
         let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
-        for i in (0..*len).rev() {
-            if (*items.add(i as usize)).mark.number == num {
-                free_extended(*items.add(i as usize));
-                if *idx > i {
-                    *idx -= 1;
-                }
-                *len -= 1;
-                ptr::copy(
-                    items.add(i as usize + 1),
-                    items.add(i as usize),
-                    (*len - i) as usize,
-                );
-            }
+        let cur_len = (*len).max(0) as usize;
+        if cur_len > 0 {
+            let items = core::slice::from_raw_parts_mut(items_ptr, cur_len);
+            jumplist_forget_file_slice(items, &mut *len, &mut *idx, num, |m| free_extended(m));
         }
     }
 }
@@ -323,23 +458,29 @@ export!(reovim_mark_jumplist_forget_file,mark_jumplist_forget_file,(w:*mut c_voi
 unsafe fn mark_forget_file(w: *mut c_void, num: i32) {
     unsafe {
         mark_jumplist_forget_file(w, num);
-        let items = field::<u8>(w, MARKHOST_WIN_TAG);
+        let items_ptr = field::<u8>(w, MARKHOST_WIN_TAG);
         let len = field::<i32>(w, MARKHOST_WIN_TAG_LEN);
         let idx = field::<i32>(w, MARKHOST_WIN_TAG_IDX);
-        for i in (0..*len).rev() {
-            let item = items.add(i as usize * MARKHOST_TAG_SIZE).cast::<c_void>();
-            if load::<i32>(item, MARKHOST_TAG_FNUM) == num {
-                crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(item.cast());
-                if *idx > i {
-                    *idx -= 1;
-                }
-                *len -= 1;
-                ptr::copy(
-                    items.add((i as usize + 1) * MARKHOST_TAG_SIZE),
-                    items.add(i as usize * MARKHOST_TAG_SIZE),
-                    (*len - i) as usize * MARKHOST_TAG_SIZE,
-                );
-            }
+        let cur_len = (*len).max(0) as usize;
+        if cur_len > 0 {
+            let buf = core::slice::from_raw_parts_mut(items_ptr, cur_len * MARKHOST_TAG_SIZE);
+            tagstack_forget_file_bytes(
+                buf,
+                MARKHOST_TAG_SIZE,
+                &mut *len,
+                &mut *idx,
+                |entry| {
+                    let fnum_bytes: [u8; 4] = entry[MARKHOST_TAG_FNUM..MARKHOST_TAG_FNUM + 4]
+                        .try_into()
+                        .unwrap();
+                    i32::from_ne_bytes(fnum_bytes) == num
+                },
+                |entry| {
+                    crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(
+                        entry.as_mut_ptr().cast(),
+                    );
+                },
+            );
         }
     }
 }
@@ -363,27 +504,23 @@ unsafe fn setpcmark() {
             .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
         let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
-        if *host::jump_flags() & 1 != 0 && *idx < *len - 1 {
-            *len = *idx + 1;
-        }
-        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+        let items = &mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST)
-            .cast::<ExtendedMark>();
-        *len += 1;
-        if *len > 100 {
-            *len = 100;
-            free_extended(*items);
-            ptr::copy(items.add(1), items, 99);
-        }
-        *idx = *len;
-        let m = items.add((*len - 1) as usize);
+            .cast::<[ExtendedMark; 100]>();
+        let slot = jumplist_push_slot(
+            items,
+            &mut *len,
+            &mut *idx,
+            *host::jump_flags() & 1 != 0,
+            |evicted| free_extended(evicted),
+        );
         let view = View {
             top_offset: (*p).line - load::<i32>(w, 364_usize),
             skipcol: load(w, 388_usize),
         };
-        (*m).name = ptr::null_mut();
+        items[slot].name = ptr::null_mut();
         set_mark(
-            &raw mut (*m).mark,
+            &raw mut items[slot].mark,
             *p,
             load(*host::current_buf(), 0_usize),
             view,
@@ -406,23 +543,9 @@ export!(reovim_checkpcmark,checkpcmark,() -> ());
 unsafe fn get_changelist(b: *mut c_void, w: *mut c_void, count: i32) -> *mut Mark {
     unsafe {
         let len = load::<i32>(b, 5584_usize);
-        if len == 0 {
-            return ptr::null_mut();
-        }
         let idx = field::<i32>(w, 8992_usize);
-        let n = *idx;
-        let new = if n.wrapping_add(count) < 0 {
-            if n == 0 {
-                return ptr::null_mut();
-            }
-            0
-        } else if n.wrapping_add(count) >= len {
-            if n == len - 1 {
-                return ptr::null_mut();
-            }
-            len - 1
-        } else {
-            n + count
+        let Some(new) = changelist_step(*idx, len, count) else {
+            return ptr::null_mut();
         };
         *idx = new;
         let m = field::<Mark>(b, 1584_usize).add(new as usize);
@@ -433,61 +556,45 @@ unsafe fn get_changelist(b: *mut c_void, w: *mut c_void, count: i32) -> *mut Mar
 export!(reovim_get_changelist,get_changelist,(b:*mut c_void,w:*mut c_void,count:i32) -> *mut Mark);
 unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
     unsafe {
-        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+        let items_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST)
             .cast::<ExtendedMark>();
         let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
         let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
+        let cur_len = (*len).max(0) as usize;
+        if cur_len == 0 {
+            return;
+        }
         if loadfiles {
-            for i in 0..*len {
-                let m = items.add(i as usize);
+            for i in 0..cur_len {
+                let m = items_ptr.add(i);
                 if (*m).mark.number == 0 && (*m).mark.position.line != 0 {
                     fname2fnum(m);
                 }
             }
         }
-        let mut to = 0;
-        for from in 0..*len {
-            if *idx == from {
-                *idx = to;
-            }
-            let m = items.add(from as usize);
-            let mut i = from + 1;
-            while i < *len {
-                let next = items.add(i as usize);
-                if (*next).mark.number == (*m).mark.number
-                    && (*m).mark.number != 0
-                    && (*next).mark.position.line == (*m).mark.position.line
-                {
-                    break;
-                }
-                i += 1;
-            }
-            let mustfree = i < *len && (i == from + 1 || *host::jump_flags() & 1 == 0);
-            if mustfree {
-                crate::allocation::xfree((*m).name.cast());
-            } else {
-                if to != from {
-                    ptr::copy_nonoverlapping(m, items.add(to as usize), 1);
-                }
-                to += 1;
-            }
-        }
-        if *idx == *len {
-            *idx = to;
-        }
-        *len = to;
-        if loadfiles && *len != 0 && *idx == *len {
-            let m = items.add((*len - 1) as usize);
-            if (*m).mark.number == load::<i32>(*host::current_buf(), 0_usize)
-                && (*m).mark.position.line == load::<Position>(w, 136_usize).line
-            {
-                crate::allocation::xfree((*m).name.cast());
-                *len -= 1;
-                *idx -= 1;
-            }
+        let items = core::slice::from_raw_parts_mut(items_ptr, cur_len);
+        compact_jumplist_slice(
+            items,
+            &mut *len,
+            &mut *idx,
+            *host::jump_flags() & 1 != 0,
+            |name| crate::allocation::xfree(name.cast()),
+        );
+        if loadfiles
+            && should_drop_trailing_jumplist_entry(
+                items,
+                *len,
+                *idx,
+                load::<i32>(*host::current_buf(), 0_usize),
+                load::<Position>(w, 136_usize).line,
+            )
+        {
+            crate::allocation::xfree(items[(*len - 1) as usize].name.cast());
+            *len -= 1;
+            *idx -= 1;
         }
     }
 }
@@ -2501,5 +2608,101 @@ mod tests {
         assert!(!mark_title_ensure_printed());
         assert!(mark_title_take());
         assert!(!mark_title_take());
+    }
+
+    #[test]
+    fn jumplist_tagstack_and_changelist_slice_operations() {
+        let mk = |num: i32, line: i32, tag: usize| ExtendedMark {
+            mark: Mark {
+                position: Position {
+                    line,
+                    col: 0,
+                    extra: 0,
+                },
+                number: num,
+                timestamp: 0,
+                view: View {
+                    top_offset: 0,
+                    skipcol: 0,
+                },
+                additional: core::ptr::null_mut(),
+            },
+            name: core::ptr::without_provenance_mut(tag),
+        };
+
+        // Forget buffer 2 and adjust idx.
+        let mut jl = [mk(1, 10, 1), mk(2, 20, 2), mk(3, 30, 3), mk(2, 40, 4)];
+        let (mut len, mut idx) = (4, 3);
+        let mut dropped = Vec::new();
+        jumplist_forget_file_slice(&mut jl, &mut len, &mut idx, 2, |m| {
+            dropped.push(m.mark.position.line)
+        });
+        assert_eq!((len, idx), (2, 2));
+        assert_eq!(dropped, vec![40, 20]);
+        assert_eq!(jl[0].mark.number, 1);
+        assert_eq!(jl[1].mark.number, 3);
+
+        // Compact duplicates: non-stack removes earlier non-adjacent dup; stack keeps non-adjacent.
+        let mut jl2 = [mk(1, 10, 1), mk(2, 20, 2), mk(1, 10, 3), mk(1, 10, 4)];
+        let (mut len2, mut idx2) = (4, 4);
+        let mut freed = Vec::new();
+        compact_jumplist_slice(&mut jl2, &mut len2, &mut idx2, false, |p| {
+            freed.push(p as usize)
+        });
+        assert_eq!((len2, idx2), (2, 2));
+        assert_eq!(freed, vec![1, 3]);
+        assert!(should_drop_trailing_jumplist_entry(&jl2, len2, idx2, 1, 10));
+        assert!(!should_drop_trailing_jumplist_entry(
+            &jl2, len2, idx2, 1, 11
+        ));
+
+        // Stack mode keeps non-adjacent duplicate (index 0) and only drops adjacent duplicate (index 2).
+        let mut jl3 = [mk(1, 10, 1), mk(2, 20, 2), mk(1, 10, 3), mk(1, 10, 4)];
+        let (mut len3, mut idx3) = (4, 2);
+        freed.clear();
+        compact_jumplist_slice(&mut jl3, &mut len3, &mut idx3, true, |p| {
+            freed.push(p as usize)
+        });
+        assert_eq!((len3, idx3), (3, 2));
+        assert_eq!(freed, vec![3]);
+
+        // Push slot evicts oldest at 100 and truncates forward entries in stack mode.
+        let mut ring = [mk(0, 0, 0); 100];
+        ring[0] = mk(99, 1, 99);
+        let (mut rlen, mut ridx) = (100, 100);
+        let mut evicted = Vec::new();
+        let slot = jumplist_push_slot(&mut ring, &mut rlen, &mut ridx, false, |m| {
+            evicted.push(m.mark.number)
+        });
+        assert_eq!((slot, rlen, ridx), (99, 100, 100));
+        assert_eq!(evicted, vec![99]);
+
+        let (mut slen, mut sidx) = (5, 2);
+        let slot2 = jumplist_push_slot(&mut ring, &mut slen, &mut sidx, true, |_| {});
+        assert_eq!((slot2, slen, sidx), (3, 4, 4));
+
+        // Changelist stepping clamps cleanly and returns None at boundaries.
+        assert_eq!(changelist_step(0, 0, 1), None);
+        assert_eq!(changelist_step(0, 5, -1), None);
+        assert_eq!(changelist_step(4, 5, 1), None);
+        assert_eq!(changelist_step(2, 5, -10), Some(0));
+        assert_eq!(changelist_step(2, 5, 10), Some(4));
+        assert_eq!(changelist_step(2, 5, 1), Some(3));
+
+        // Tagstack byte compaction removes matching 4-byte entries and shifts tail.
+        let mut tags = [1u8, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0];
+        let (mut tlen, mut tidx) = (3, 2);
+        let mut tdrop = Vec::new();
+        tagstack_forget_file_bytes(
+            &mut tags,
+            4,
+            &mut tlen,
+            &mut tidx,
+            |e| e[0] == 2,
+            |e| tdrop.push(e[0]),
+        );
+        assert_eq!((tlen, tidx), (2, 1));
+        assert_eq!(tdrop, vec![2]);
+        assert_eq!(&tags[..8], &[1, 0, 0, 0, 3, 0, 0, 0]);
     }
 }
