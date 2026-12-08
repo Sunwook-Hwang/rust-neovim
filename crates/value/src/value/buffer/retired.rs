@@ -3,7 +3,6 @@
 //! here. Every scalar host field is the value of the original C initializer on the build
 //! target (checked by `tests/evalrpc_retired_deprecated_buffer_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::ChangeContext;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
 use core::{ffi::c_void, ptr};
@@ -49,9 +48,8 @@ use crate::value::window::eval_retired::win_has_winnr;
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).
 const ML_DEL_MESSAGE: i32 = 1;
 const EXTMARK_NO_UNDO: i32 = 2;
-/// `sizeof(cob_T)`; `ChangeContext` is the stack scratch the C `f_deletebufline` kept.
+/// `sizeof(cob_T)`, verified against `CobState` in `super`.
 pub(super) const COB_SIZE: usize = 72;
-const _: () = assert!(size_of::<ChangeContext>() >= COB_SIZE && align_of::<ChangeContext>() >= 8);
 
 // Static C callbacks of the retired file, ported.
 pub(super) unsafe extern "C" fn native_find_nr(n: i32) -> *mut c_void {

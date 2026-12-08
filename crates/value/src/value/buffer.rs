@@ -560,8 +560,6 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
 }
 
-#[repr(C, align(16))]
-pub(super) struct ChangeContext([core::mem::MaybeUninit<u8>; 256]);
 unsafe fn set_buffer_lines(
     buffer: *mut c_void,
     number: i32,
