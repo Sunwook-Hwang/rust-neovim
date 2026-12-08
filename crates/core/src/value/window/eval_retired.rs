@@ -19,32 +19,33 @@ pub use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_viewport as ui_call_win_viewport,
     reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, WindowRef, buf, win};
+use core::{
+    ffi::c_void,
+    mem::{offset_of, size_of},
+    ptr,
+};
+use reovim_base::typed_refs::{
+    LiveBufferMut, LiveFMarkMut, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid,
+    win, win_config, wininfo,
+};
 
-/// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab)`.
-pub(crate) const CMOD_FLAGS: usize = 0;
-const CMOD_SPLIT: usize = 4;
-const CMOD_TAB: usize = 8;
-/// `kvec_t` member offsets (`size`, `capacity`, `items`), used for `aucmd_win_vec`,
-/// `StringBuilder` and `buf_T.b_wininfo`.
-pub(crate) const KV_SIZE: usize = 0;
-const KV_CAPACITY: usize = 8;
-pub(crate) const KV_ITEMS: usize = 16;
-/// `offsetof(win_T, w_p_eiw)` and `offsetof(win_T, w_ns_set)`.
-const W_P_EIW: usize = 840;
-const W_NS_SET: usize = 48;
-/// `offsetof(fmark_T, view)` (`fmark_T.mark` is at offset 0).
-const FMARK_VIEW: usize = 24;
-/// `sizeof(WinConfig)` and the non-zero members of `WIN_CONFIG_INIT`: `bufpos.lnum` (-1),
-/// `focusable` and `mouse` (true), `zindex` (`kZIndexFloatDefault`), `_cmdline_offset`
-/// (`INT_MAX`). Every other member is zero (`kWinStyleUnused`, NULL, false).
-const CONFIG_SIZE: usize = 480;
-const CONFIG_BUFPOS_LNUM: usize = 4;
-const CONFIG_FOCUSABLE: usize = 49;
-const CONFIG_MOUSE: usize = 50;
-const CONFIG_ZINDEX: usize = 56;
-const CONFIG_CMDLINE_OFFSET: usize = 472;
+/// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
+#[repr(C)]
+pub(crate) struct CmdModHeader {
+    pub cmod_flags: i32,
+    pub cmod_split: i32,
+    pub cmod_tab: i32,
+}
+
+/// C-compatible layout of `kvec_t(T)` (`size`, `capacity`, `items`), used for
+/// `aucmd_win_vec`, `StringBuilder`, and `buf_T.b_wininfo`.
+#[repr(C)]
+pub(crate) struct KVec<T> {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut T,
+}
+
 const ZINDEX_FLOAT_DEFAULT: i32 = 50;
 /// `kUIMessages`, `kUIMultigrid` (ui_defs.h).
 const UI_MESSAGES: i32 = 4;
@@ -120,19 +121,19 @@ struct MarkView {
 
 /// Struct offsets and constants the callback bodies use, for tests/eval_retired_window_verify.py.
 pub static reovim_eval_window_native_layout: [usize; 17] = [
-    CMOD_FLAGS,
-    CMOD_SPLIT,
-    CMOD_TAB,
-    KV_SIZE,
-    KV_CAPACITY,
-    KV_ITEMS,
-    W_P_EIW,
-    W_NS_SET,
+    offset_of!(CmdModHeader, cmod_flags),
+    offset_of!(CmdModHeader, cmod_split),
+    offset_of!(CmdModHeader, cmod_tab),
+    offset_of!(KVec<*mut c_void>, size),
+    offset_of!(KVec<*mut c_void>, capacity),
+    offset_of!(KVec<*mut c_void>, items),
+    win::P_EIW.offset(),
+    win::NS_SET.offset(),
     size_of::<Set>(),
-    FMARK_VIEW,
+    fmark::VIEW.offset(),
     size_of::<MarkView>(),
     size_of::<Pos>(),
-    CONFIG_SIZE,
+    size_of::<crate::value::abi_types::Config>(),
     size_of::<ApiString>(),
     size_of::<usize>(),
     size_of::<*mut c_void>(),
@@ -152,14 +153,13 @@ pub static reovim_eval_window_native_constants: [i64; 18] = [
     EXITFREE as i64,
     CASE_INSENSITIVE_FILENAME as i64,
     ZINDEX_FLOAT_DEFAULT as i64,
-    CONFIG_BUFPOS_LNUM as i64,
-    CONFIG_FOCUSABLE as i64,
-    CONFIG_MOUSE as i64,
-    CONFIG_ZINDEX as i64,
-    CONFIG_CMDLINE_OFFSET as i64,
+    (offset_of!(crate::value::abi_types::Config, bufpos)
+        + offset_of!(crate::value::abi_types::LinePosition, line)) as i64,
+    offset_of!(crate::value::abi_types::Config, focusable) as i64,
+    offset_of!(crate::value::abi_types::Config, mouse) as i64,
+    offset_of!(crate::value::abi_types::Config, zindex) as i64,
+    offset_of!(crate::value::abi_types::Config, cmdline_offset) as i64,
 ];
-
-use crate::options::field as at;
 
 #[inline]
 fn window_resize_event_id(resize: bool) -> i32 {
@@ -229,13 +229,9 @@ pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) 
     }
 }
 pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool) -> bool {
-    // SAFETY: `live_win` is a live `win_T` whose `W_P_EIW` field is a valid NUL-terminated C string.
-    unsafe {
-        event_ignored(
-            window_resize_event_id(resize),
-            *at::<*mut u8>(live_win.as_ptr(), W_P_EIW),
-        )
-    }
+    let eiw = live_win.read(win::P_EIW);
+    // SAFETY: `live_win` is a live `win_T` whose `w_p_eiw` field is a valid NUL-terminated C string.
+    unsafe { event_ignored(window_resize_event_id(resize), eiw) }
 }
 pub use hasFolding as reovim_window_folding;
 pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
@@ -289,17 +285,17 @@ pub extern "C" fn reovim_window_shorten_names() {
     unsafe { shorten_fnames(1) }
 }
 pub(crate) extern "C" fn reovim_window_destroy_aucmd_vec() {
-    // SAFETY: `aucmd_win_vec` is a main-thread `kvec_t` whose `items` buffer is owned by `xmalloc`.
+    // SAFETY: `aucmd_win_vec` is a main-thread `KVec` whose `items` buffer is owned by `xmalloc`.
     unsafe {
-        let v: *mut c_void = aucmd_win_vec.get().cast();
-        xfree(*at::<*mut c_void>(v, KV_ITEMS));
-        *at::<usize>(v, KV_SIZE) = 0;
-        *at::<usize>(v, KV_CAPACITY) = 0;
-        *at::<*mut c_void>(v, KV_ITEMS) = ptr::null_mut();
+        let vec = &mut *aucmd_win_vec.get().cast::<KVec<*mut c_void>>();
+        xfree(vec.items.cast());
+        vec.size = 0;
+        vec.capacity = 0;
+        vec.items = ptr::null_mut();
     }
 }
 pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
-    // SAFETY: Caller passes a writable `Config*` (`WinConfig*`) of size `CONFIG_SIZE`.
+    // SAFETY: Caller passes a writable `Config*` (`WinConfig*`).
     unsafe {
         p.cast::<crate::value::abi_types::Config>()
             .write(crate::value::abi_types::Config::default());
@@ -308,18 +304,21 @@ pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
 pub(crate) fn reovim_window_init_namespace_set(
     live_win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
 ) {
-    // SAFETY: `live_win` is a live writable `win_T` with `w_ns_set` at offset `W_NS_SET`.
+    // SAFETY: `live_win` is a live writable `win_T` with `w_ns_set` at `win::NS_SET`.
     unsafe {
-        at::<Set>(live_win.as_ptr(), W_NS_SET).write_bytes(0, 1);
+        live_win
+            .field_ptr(win::NS_SET)
+            .cast::<Set>()
+            .write_bytes(0, 1);
     }
 }
 pub(crate) use alist_unlink as reovim_window_unlink_alist;
 pub(crate) fn reovim_window_destroy_namespace_set(
     live_win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
 ) {
-    // SAFETY: `live_win` is a live writable `win_T` with an initialized `Set` at `W_NS_SET`.
+    // SAFETY: `live_win` is a live writable `win_T` with an initialized `Set` at `win::NS_SET`.
     unsafe {
-        reovim_set_destroy(at::<Set>(live_win.as_ptr(), W_NS_SET));
+        reovim_set_destroy(live_win.field_ptr(win::NS_SET).cast::<Set>());
     }
 }
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as reovim_window_virtual_active;
@@ -389,29 +388,33 @@ pub(crate) fn reovim_window_send_float_position(
     row: f64,
     col: f64,
 ) {
-    let p = live_win.as_ptr();
-    let cfg = config.as_ptr();
-    let g = grid_ref.as_ptr();
+    let anchor_idx = config.read(win_config::ANCHOR);
+    let mouse = config.read(win_config::MOUSE);
+    let grid_handle = live_win.read(win::GRID_HANDLE);
+    let win_handle = live_win.read(win::HANDLE);
+    let win_row = live_win.read(win::ROW);
+    let win_col = live_win.read(win::COL);
+    let parent_grid_handle = grid_ref.read(screen_grid::HANDLE);
     // SAFETY: `live_win`, `config`, and `grid_ref` are live editor objects on the main thread.
     unsafe {
-        let anchor = *at::<i32>(cfg, crate::value::window::CONFIG_ANCHOR);
         let anchor_ptr = *(&raw const float_anchor_str)
             .cast::<*const u8>()
-            .add(anchor as usize);
+            .add(anchor_idx as usize);
         let anchor = cstr_as_string(core::ffi::CStr::from_ptr(anchor_ptr.cast()));
-        let grid: *mut c_void = at(p, crate::value::window::WIN_GRID);
+        let win_grid = LiveScreenGrid::from_raw(live_win.field_ptr(win::GRID))
+            .expect("live win embedded grid");
         ui_call_win_float_pos(
-            i64::from(*at::<i32>(p, super::GRID_HANDLE)),
-            *at::<i32>(p, crate::value::window::WIN_HANDLE),
+            i64::from(grid_handle),
+            win_handle,
             anchor,
-            i64::from(*at::<i32>(g, super::SCREEN_HANDLE)),
+            i64::from(parent_grid_handle),
             row,
             col,
-            *at::<bool>(cfg, crate::value::window::CONFIG_MOUSE),
-            i64::from(*at::<i32>(grid, super::GRID_ZINDEX)),
-            i64::from(*at::<usize>(grid, super::GRID_COMP_INDEX) as i32),
-            i64::from(*at::<i32>(p, crate::value::window::WIN_ROW)),
-            i64::from(*at::<i32>(p, crate::value::window::WIN_COL)),
+            mouse,
+            i64::from(win_grid.read(screen_grid::ZINDEX)),
+            i64::from(win_grid.read(screen_grid::COMP_INDEX) as i32),
+            i64::from(win_row),
+            i64::from(win_col),
         );
     }
 }
@@ -471,12 +474,13 @@ pub(crate) fn reovim_buffer_history_view(
 ) {
     // SAFETY: `info` and `live_win` are live editor objects on the main thread.
     unsafe {
-        let mark: *mut c_void = at(info.as_ptr(), super::INFO_MARK);
-        let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(
-            live_win.as_ptr(),
-            *mark.cast::<crate::value::mbyte::Position>(),
-        );
-        *at::<crate::value::abi_types::MarkView>(mark, FMARK_VIEW) = view;
+        let mark = LiveFMarkMut::from_raw(info.field_ptr(wininfo::MARK))
+            .expect("live wininfo embedded fmark");
+        let pos = mark.read(fmark::POSITION);
+        let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win.as_ptr(), pos);
+        *mark
+            .field_ptr(fmark::VIEW)
+            .cast::<crate::value::abi_types::MarkView>() = view;
     }
 }
 pub use didset_window_options as reovim_buffer_didset_options;
@@ -1227,7 +1231,7 @@ pub mod host_fns {
         super::cmdmod
             .get()
             .cast_const()
-            .wrapping_byte_add(CMOD_SPLIT)
+            .wrapping_byte_add(offset_of!(CmdModHeader, cmod_split))
             .cast()
     }
     #[inline(always)]
@@ -1244,7 +1248,10 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub fn tab_modifier() -> *mut i32 {
-        super::cmdmod.get().wrapping_byte_add(CMOD_TAB).cast()
+        super::cmdmod
+            .get()
+            .wrapping_byte_add(offset_of!(CmdModHeader, cmod_tab))
+            .cast()
     }
     #[inline(always)]
     pub fn redrawing_disabled() -> *mut i32 {

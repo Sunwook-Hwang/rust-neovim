@@ -444,6 +444,8 @@ pub mod fmark {
         FieldOffset::new(window::FMARK_POSITION);
     pub const ADDITIONAL: FieldOffset<FMarkTag, *mut c_void> =
         FieldOffset::new(window::FMARK_ADDITIONAL);
+    /// `offsetof(fmark_T, view)` (`MarkView` — 8 bytes).
+    pub const VIEW: FieldOffset<FMarkTag, c_void> = FieldOffset::new(24);
 }
 
 /// Typed `regmatch_T` field offsets.
@@ -2058,6 +2060,10 @@ pub mod win {
     pub const GRID_MOUSE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::GRID_MOUSE);
     pub const SCBIND_POS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCBIND_POS);
     pub const NS_HL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NS_HL);
+    /// `offsetof(win_T, w_ns_set)` (`Set(uint32_t)`).
+    pub const NS_SET: FieldOffset<WindowTag, c_void> = FieldOffset::new(48);
+    /// `offsetof(win_T, w_p_eiw)` (`'eventignorewin'` C string).
+    pub const P_EIW: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(840);
     pub const FOLDS: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WINDOW_FOLDS);
     pub const FOLD_MANUAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WINDOW_MANUAL);
     pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);

@@ -72,13 +72,19 @@ pub(crate) const LAST_CHDIR_REASON: *mut *mut u8 =
 /// `(void **)&aucmd_win_vec.items`
 pub(crate) const AUCMD_ITEMS: *mut *mut c_void = crate::value::window::eval_retired::aucmd_win_vec
     .get()
-    .wrapping_byte_add(crate::value::window::eval_retired::KV_ITEMS)
+    .wrapping_byte_add(core::mem::offset_of!(
+        crate::value::window::eval_retired::KVec<*mut c_void>,
+        items
+    ))
     .cast();
 /// `&aucmd_win_vec.size`
 pub(crate) const AUCMD_COUNT: *const usize = crate::value::window::eval_retired::aucmd_win_vec
     .get()
     .cast_const()
-    .wrapping_byte_add(crate::value::window::eval_retired::KV_SIZE)
+    .wrapping_byte_add(core::mem::offset_of!(
+        crate::value::window::eval_retired::KVec<*mut c_void>,
+        size
+    ))
     .cast();
 /// `&global_alist`
 pub(crate) const GLOBAL_ALIST: *mut c_void = crate::value::window::eval_retired::global_alist
@@ -103,7 +109,10 @@ pub(crate) const WRITE_ENABLED: *const i32 = crate::value::window::eval_retired:
 pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired::cmdmod
     .get()
     .cast_const()
-    .wrapping_byte_add(crate::value::window::eval_retired::CMOD_FLAGS)
+    .wrapping_byte_add(core::mem::offset_of!(
+        crate::value::window::eval_retired::CmdModHeader,
+        cmod_flags
+    ))
     .cast();
 /// `&cmdline_row`
 pub(crate) const CMDLINE_ROW_MUT: *mut i32 =

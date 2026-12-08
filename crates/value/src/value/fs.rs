@@ -1223,50 +1223,56 @@ filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
     }
 });
 #[repr(C, align(16))]
-struct ExpandStorage([u8; 1024]);
+struct ExpandStorage {
+    _head: [u8; 8],
+    xp_context: i32,
+    _mid1: [u8; 68],
+    xp_numfiles: i32,
+    _mid2: [u8; 20],
+    xp_files: *const *const u8,
+    _tail: [u8; 1024 - 104 - core::mem::size_of::<*const *const u8>()],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<ExpandStorage>() == 1024);
+    assert!(core::mem::offset_of!(ExpandStorage, xp_context) == 8);
+    assert!(core::mem::offset_of!(ExpandStorage, xp_numfiles) == 80);
+    assert!(core::mem::offset_of!(ExpandStorage, xp_files) == 104);
+};
 
 impl ExpandStorage {
-    const XP_CONTEXT: usize = 8;
-    const XP_NUMFILES: usize = 80;
-    const XP_FILES: usize = 104;
     const EXPAND_FILES: i32 = 2;
 
     fn new_files() -> Self {
-        let mut storage = Self([0u8; 1024]);
+        let mut storage = Self {
+            _head: [0u8; 8],
+            xp_context: 0,
+            _mid1: [0u8; 68],
+            xp_numfiles: 0,
+            _mid2: [0u8; 20],
+            xp_files: ptr::null(),
+            _tail: [0u8; 1024 - 104 - core::mem::size_of::<*const *const u8>()],
+        };
         // SAFETY: `storage` is 16-byte aligned 1024-byte `expand_T` storage; `ExpandInit` initializes it.
         unsafe {
             retired::ExpandInit(ptr::addr_of_mut!(storage).cast());
         }
-        storage.0[Self::XP_CONTEXT..Self::XP_CONTEXT + 4]
-            .copy_from_slice(&Self::EXPAND_FILES.to_ne_bytes());
+        storage.xp_context = Self::EXPAND_FILES;
         storage
     }
 
     #[inline]
     fn as_mut_ptr(&mut self) -> *mut c_void {
-        ptr::addr_of_mut!(self.0).cast()
+        ptr::addr_of_mut!(*self).cast()
     }
 
     fn files(&self) -> &[*const u8] {
-        let count = i32::from_ne_bytes([
-            self.0[Self::XP_NUMFILES],
-            self.0[Self::XP_NUMFILES + 1],
-            self.0[Self::XP_NUMFILES + 2],
-            self.0[Self::XP_NUMFILES + 3],
-        ]);
-        if count <= 0 {
-            return &[];
-        }
-        let ptr_bytes: [u8; core::mem::size_of::<usize>()] = self.0
-            [Self::XP_FILES..Self::XP_FILES + core::mem::size_of::<usize>()]
-            .try_into()
-            .unwrap();
-        let files_ptr = usize::from_ne_bytes(ptr_bytes) as *const *const u8;
-        if files_ptr.is_null() {
+        let count = self.xp_numfiles;
+        if count <= 0 || self.xp_files.is_null() {
             return &[];
         }
         // SAFETY: `reovim_upcall_feat_cmp_expand_one` populated `count` valid `*const u8` entries at `xp_files`.
-        unsafe { core::slice::from_raw_parts(files_ptr, count as usize) }
+        unsafe { core::slice::from_raw_parts(self.xp_files, count as usize) }
     }
 }
 filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{

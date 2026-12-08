@@ -2,7 +2,7 @@
 use super::*;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 pub mod retired;
-pub const BUF_VARS: usize = 11160;
+pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
 #[inline(always)]
 fn current_buf() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()
