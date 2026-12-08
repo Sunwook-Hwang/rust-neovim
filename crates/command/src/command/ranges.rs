@@ -6,9 +6,7 @@ use crate::{
     value::expression::text::reovim_getdigits_int32,
 };
 use core::{ffi::c_void, mem, ptr, slice};
-use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveTabpage, LiveWindow, TabpageRef, WindowRef, buf, tab, win,
-};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, WindowRef, win};
 
 #[inline(always)]
 pub(crate) fn first_buffer() -> *mut *mut c_void {
@@ -30,8 +28,7 @@ pub(crate) fn buffer() -> *mut *mut c_void {
 }
 #[inline(always)]
 pub(crate) fn cur_buffer() -> *mut c_void {
-    // SAFETY: Editor main thread has initialized `curbuf`.
-    unsafe { *buffer() }
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
 #[inline(always)]
 pub(crate) fn window() -> *mut *mut c_void {
@@ -41,8 +38,7 @@ pub(crate) fn window() -> *mut *mut c_void {
 }
 #[inline(always)]
 pub(crate) fn cur_window() -> *mut c_void {
-    // SAFETY: Editor main thread has initialized `curwin`.
-    unsafe { *window() }
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 #[inline(always)]
 pub(crate) fn first_window() -> *mut *mut c_void {
@@ -79,8 +75,9 @@ const UNSIGNED: i32 = 9;
 const OTHER: i32 = 10;
 const NONE: i32 = 11;
 pub(super) fn lines() -> i32 {
-    // SAFETY: Main-thread `curbuf` has a valid line count field.
-    unsafe { BufferRef::from_raw_unchecked(*self::buffer()).read(buf::LINES) }
+    crate::value::window::host::curbuf_live()
+        .expect("curbuf is non-null")
+        .line_count()
 }
 /// Returns the argument list length (`w_alist->al_ga.ga_len`) for `win`.
 pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
@@ -93,82 +90,63 @@ pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
 fn arguments() -> i32 {
     win_arglist_len(cur_window())
 }
-fn loaded(b: LiveBuffer<'_>) -> bool {
-    !b.read(buf::MEMFILE).is_null()
-}
-fn number(b: LiveBuffer<'_>) -> i32 {
-    b.read(buf::NUMBER)
-}
 pub(crate) extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
-    // SAFETY: Main-thread `firstwin` list is initialized; `win` is only compared by pointer identity.
-    unsafe {
-        let mut p = *self::first_window();
-        let mut nr = 0;
-        while !p.is_null() {
-            nr += 1;
-            if p == win.cast_mut() {
-                break;
-            }
-            p = WindowRef::from_raw_unchecked(p).read(win::NEXT);
+    let mut nr = 0;
+    for w in crate::value::window::host::windows_live_iter() {
+        nr += 1;
+        if w.as_ptr() == win.cast_mut() {
+            break;
         }
-        nr
     }
+    nr
 }
 pub(crate) extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
-    // SAFETY: Main-thread `first_tabpage` list is initialized; `tab` is only compared by pointer identity.
-    unsafe {
-        let mut p = *self::first_tab();
-        let mut nr = 0;
-        while !p.is_null() {
-            nr += 1;
-            if p == tab.cast_mut() {
-                break;
-            }
-            p = TabpageRef::from_raw_unchecked(p).read(tab::NEXT);
+    let mut nr = 0;
+    for t in crate::value::window::host::tabpages_live_iter() {
+        nr += 1;
+        if t.as_ptr() == tab.cast_mut() {
+            break;
         }
-        nr
     }
+    nr
 }
-/// # Safety
-/// Buffer chain is nonempty and Native loaded/unloaded links remain valid.
+/// Computes the target buffer number for buffer-domain Ex ranges.
 pub fn reovim_cmd_buffer_count(domain: i32, line: i32, offset: i32) -> i32 {
-    // SAFETY: Main-thread buffer list is initialized and nonempty.
-    unsafe {
-        let mut count = offset;
-        let mut b = LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf is non-null");
-        while let Some(next_b) = LiveBuffer::from_raw(b.read(buf::NEXT)) {
-            if number(b) >= line {
-                break;
-            }
-            b = next_b;
+    let mut count = offset;
+    let mut b = crate::value::window::host::firstbuf_live().expect("firstbuf is non-null");
+    while let Some(next_b) = b.next() {
+        if b.number() >= line {
+            break;
         }
-        let step_field = if offset < 0 { buf::PREV } else { buf::NEXT };
-        while count != 0 {
-            count += if count < 0 { 1 } else { -1 };
-            let Some(next_b) = LiveBuffer::from_raw(b.read(step_field)) else {
-                break;
-            };
-            b = next_b;
-            if domain == LOADED {
-                while !loaded(b) {
-                    let Some(next_b) = LiveBuffer::from_raw(b.read(step_field)) else {
-                        break;
-                    };
-                    b = next_b;
-                }
-            }
-        }
+        b = next_b;
+    }
+    fn step_buf<'a>(b: LiveBuffer<'a>, backwards: bool) -> Option<LiveBuffer<'a>> {
+        if backwards { b.prev() } else { b.next() }
+    }
+    while count != 0 {
+        count += if count < 0 { 1 } else { -1 };
+        let Some(next_b) = step_buf(b, offset < 0) else {
+            break;
+        };
+        b = next_b;
         if domain == LOADED {
-            let back_field = if offset >= 0 { buf::PREV } else { buf::NEXT };
-            while !loaded(b) {
-                let Some(next_b) = LiveBuffer::from_raw(b.read(back_field)) else {
+            while !b.is_loaded() {
+                let Some(next_b) = step_buf(b, offset < 0) else {
                     break;
                 };
                 b = next_b;
             }
         }
-        number(b)
     }
+    if domain == LOADED {
+        while !b.is_loaded() {
+            let Some(next_b) = step_buf(b, offset >= 0) else {
+                break;
+            };
+            b = next_b;
+        }
+    }
+    b.number()
 }
 /// Map a `:wincmd` subcommand byte to its Ex address domain, or `None` if unrecognized.
 pub(crate) fn window_cmd_addr_domain(ch: u8) -> Option<i32> {
@@ -249,14 +227,9 @@ pub(crate) fn is_count_token_valid(argt: u32, arg: &[u8]) -> bool {
     true
 }
 
-/// # Safety
-/// Argument and exarg are valid; unrecognized commands leave the domain unchanged.
-pub unsafe extern "C" fn reovim_cmd_window_address(arg: *const u8, e: *mut Exarg) {
-    // SAFETY: Caller passes valid readable `arg` byte pointer and writable `e`.
-    unsafe {
-        if let Some(domain) = window_cmd_addr_domain(*arg) {
-            (*e).addr_type = domain;
-        }
+fn apply_window_address(ch: u8, e: &mut Exarg) {
+    if let Some(domain) = window_cmd_addr_domain(ch) {
+        e.addr_type = domain;
     }
 }
 /// # Safety
@@ -273,7 +246,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(e: *mut Exarg, p: *mut u8
             LINES
         };
         if (*e).cmdidx == self::ids()[0] && !p.is_null() {
-            reovim_cmd_window_address(reovim_text_skipwhite(p), e);
+            apply_window_address(*reovim_text_skipwhite(p), &mut *e);
         }
         if ((*e).cmdidx == self::ids()[1] || (*e).cmdidx == self::ids()[2])
             && crate::storage::buffer::bt_quickfix(*self::buffer())
@@ -288,20 +261,20 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
     // SAFETY: `e` is a valid `Exarg`, and main-thread `curwin`/`curbuf`/`curtab` are initialized.
     unsafe {
         match (*e).addr_type {
-            LINES | OTHER => LiveWindow::from_raw(*self::window())
+            LINES | OTHER => crate::value::window::host::curwin_live()
                 .expect("curwin is non-null")
                 .read(win::CURSOR)
                 .line
                 .min(lines()),
             WINDOWS => reovim_cmd_current_window(*self::window()),
-            ARGUMENTS => (LiveWindow::from_raw(*self::window())
+            ARGUMENTS => (crate::value::window::host::curwin_live()
                 .expect("curwin is non-null")
                 .read(win::ARG_INDEX)
                 + 1)
             .min(arguments()),
-            LOADED | BUFFERS => {
-                number(LiveBuffer::from_raw(*self::buffer()).expect("curbuf is non-null"))
-            }
+            LOADED | BUFFERS => crate::value::window::host::curbuf_live()
+                .expect("curbuf is non-null")
+                .number(),
             TABS => reovim_cmd_current_tab(*self::tab()),
             RELATIVE | UNSIGNED => 1,
             QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32,
@@ -320,26 +293,28 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
             LINES | OTHER => (*e).line2 = lines(),
             LOADED => {
                 let mut b =
-                    LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf is non-null");
-                while !loaded(b)
-                    && let Some(next_b) = LiveBuffer::from_raw(b.read(buf::NEXT))
+                    crate::value::window::host::firstbuf_live().expect("firstbuf is non-null");
+                while !b.is_loaded()
+                    && let Some(next_b) = b.next()
                 {
                     b = next_b;
                 }
-                (*e).line1 = number(b);
-                b = LiveBuffer::from_raw(*self::last_buffer()).expect("lastbuf is non-null");
-                while !loaded(b)
-                    && let Some(prev_b) = LiveBuffer::from_raw(b.read(buf::PREV))
+                (*e).line1 = b.number();
+                b = crate::value::window::host::lastbuf_live().expect("lastbuf is non-null");
+                while !b.is_loaded()
+                    && let Some(prev_b) = b.prev()
                 {
                     b = prev_b;
                 }
-                (*e).line2 = number(b);
+                (*e).line2 = b.number();
             }
             BUFFERS => {
-                (*e).line1 =
-                    number(LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf non-null"));
-                (*e).line2 =
-                    number(LiveBuffer::from_raw(*self::last_buffer()).expect("lastbuf non-null"));
+                (*e).line1 = crate::value::window::host::firstbuf_live()
+                    .expect("firstbuf non-null")
+                    .number();
+                (*e).line2 = crate::value::window::host::lastbuf_live()
+                    .expect("lastbuf non-null")
+                    .number();
             }
             WINDOWS => (*e).line2 = reovim_cmd_current_window(ptr::null()),
             TABS => (*e).line2 = reovim_cmd_current_tab(ptr::null()),
@@ -490,24 +465,24 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
                 }
                 LOADED => {
                     let mut b =
-                        LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf is non-null");
-                    while !loaded(b) {
-                        let Some(next_b) = LiveBuffer::from_raw(b.read(buf::NEXT)) else {
+                        crate::value::window::host::firstbuf_live().expect("firstbuf is non-null");
+                    while !b.is_loaded() {
+                        let Some(next_b) = b.next() else {
                             return super::ex_docmd_retired::reovim_ex_range_error(0);
                         };
                         b = next_b;
                     }
-                    if (*e).line1 < number(b) {
+                    if (*e).line1 < b.number() {
                         return super::ex_docmd_retired::reovim_ex_range_error(0);
                     }
-                    b = LiveBuffer::from_raw(*self::last_buffer()).expect("lastbuf is non-null");
-                    while !loaded(b) {
-                        let Some(prev_b) = LiveBuffer::from_raw(b.read(buf::PREV)) else {
+                    b = crate::value::window::host::lastbuf_live().expect("lastbuf is non-null");
+                    while !b.is_loaded() {
+                        let Some(prev_b) = b.prev() else {
                             return super::ex_docmd_retired::reovim_ex_range_error(0);
                         };
                         b = prev_b;
                     }
-                    (*e).line2 > number(b)
+                    (*e).line2 > b.number()
                 }
                 WINDOWS => (*e).line2 > reovim_cmd_current_window(ptr::null()),
                 TABS => (*e).line2 > reovim_cmd_current_tab(ptr::null()),
