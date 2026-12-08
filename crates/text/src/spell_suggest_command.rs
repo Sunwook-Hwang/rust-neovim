@@ -27,7 +27,7 @@ use crate::upcalls::{
 use core::ptr;
 use reovim_base::{allocation, text};
 
-unsafe fn reovim_spell_sugcommand_message(kind: i32, n: i32, text: *const u8) {
+fn reovim_spell_sugcommand_message(kind: i32, n: i32, text: &[u8]) {
     match kind {
         1 => {
             let msg = b"E756: Spell checking is not possible";
@@ -51,18 +51,12 @@ unsafe fn reovim_spell_sugcommand_message(kind: i32, n: i32, text: *const u8) {
             }
         }
         4 | 5 => {
-            let slice = if text.is_null() || n <= 0 {
+            let slice = if n <= 0 {
                 &[][..]
             } else {
-                let cap = n as usize;
-                // SAFETY: Caller guarantees `text` is readable up to NUL or `cap` bytes.
-                unsafe {
-                    let mut len = 0;
-                    while len < cap && *text.add(len) != 0 {
-                        len += 1;
-                    }
-                    core::slice::from_raw_parts(text, len)
-                }
+                let cap = (n as usize).min(text.len());
+                let len = text[..cap].iter().position(|&b| b == 0).unwrap_or(cap);
+                &text[..len]
             };
             let mut out = if kind == 4 {
                 let rtl = reovim_base::editor_globals::cmdmsg_rl();
@@ -153,7 +147,13 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
             put(&mut text, None);
 
             if sug.badlen < stp.orglen {
-                reovim_spell_sugcommand_message(M_REPLACES, stp.orglen, sug.badptr);
+                let cap = stp.orglen.max(0) as usize;
+                let mut len = 0;
+                while len < cap && *sug.badptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = core::slice::from_raw_parts(sug.badptr, len);
+                reovim_spell_sugcommand_message(M_REPLACES, stp.orglen, slice);
             }
             if verbose_level > 0 {
                 let line = if flags & (SPS_DOUBLE | SPS_BEST) != 0 {
@@ -221,7 +221,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             .add(OFF_B_P_SPL)
             .cast::<*const u8>();
             if *spl == 0 {
-                reovim_spell_sugcommand_message(M_NO_SPELL, 0, ptr::null());
+                reovim_spell_sugcommand_message(M_NO_SPELL, 0, &[]);
                 break 'skip;
             }
 
@@ -301,10 +301,10 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             let sug_count = sug.ga.len() as i32;
             msg_ext_set_kind(c"confirm".as_ptr().cast());
             if sug_count <= 0 {
-                reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
+                reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, &[]);
             } else if count > 0 {
                 if count > sug_count {
-                    reovim_spell_sugcommand_message(M_ONLY, sug_count, ptr::null());
+                    reovim_spell_sugcommand_message(M_ONLY, sug_count, &[]);
                 }
             } else {
                 selected = choose(&sug, msg_scroll_save, verbose_level);

@@ -147,7 +147,7 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
         );
         free(input.items);
         if !output.is_null() {
-            reovim_write_output(output, nread, true);
+            reovim_write_output(core::slice::from_raw_parts_mut(output, nread), true);
             free(output);
         }
         let silent_after = *crate::startup::globals_retired::emsg_silent
@@ -213,18 +213,18 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         code
     }
 }
-unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated temp file path and optional writable `ret_len`.
+fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
+    let result = with_path_from_bytes(path.to_bytes(), read_temp_from_path);
+    // SAFETY: `path` is a valid NUL-terminated path and static error format strings are valid.
     unsafe {
-        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let mut data = match with_path_from_bytes(path_bytes, read_temp_from_path) {
+        let mut data = match result {
             Some(Ok(data)) => data,
             Some(Err(ReadTempError::Read)) => {
                 message::semsg_fmt(
                     reovim_text_gettext(
                         (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
                     ),
-                    &[message::FormatArg::Str(path)],
+                    &[message::FormatArg::Str(path.as_ptr().cast())],
                 );
                 return ptr::null_mut();
             }
@@ -234,17 +234,16 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
                         (&raw const crate::startup::globals_retired::e_cannot_read_from_str_2)
                             .cast(),
                     ),
-                    &[message::FormatArg::Str(path)],
+                    &[message::FormatArg::Str(path.as_ptr().cast())],
                 );
                 return ptr::null_mut();
             }
         };
         let len = data.len();
         data.push(0);
-        if ret_len.is_null() {
-            sanitize_cmd_output_nul(&mut data, len);
-        } else {
-            *ret_len = len;
+        match ret_len {
+            None => sanitize_cmd_output_nul(&mut data, len),
+            Some(out_len) => *out_len = len,
         }
         let out = xmalloc(len + 1).cast::<u8>();
         ptr::copy_nonoverlapping(data.as_ptr(), out, len + 1);
@@ -281,7 +280,7 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
             reovim_base::editor_globals::no_check_timestamps() - 1,
         );
         free(command);
-        let output = read_temp(temp, ret_len);
+        let output = read_temp(CStr::from_ptr(temp.cast()), ret_len.as_mut());
         free(temp);
         output
     }

@@ -1,5 +1,5 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
-use super::{groups, parse, white};
+use super::{groups, parse_event, white};
 use crate::{garray::string_len, script::api_object::ApiString};
 use core::{
     ffi::{CStr, c_void},
@@ -49,14 +49,6 @@ pub(crate) fn build_disabled_eventignore(ignored: &[u8], what: &[u8]) -> Vec<u8>
 /// `&reovim_autocmd_dispatch_host`.
 pub(super) unsafe fn has_event(event: i32) -> bool {
     unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
-}
-unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        let p = reovim_base::array_host::alloc(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, length);
-        *p.add(length) = 0;
-        p
-    }
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn apply(
@@ -126,7 +118,7 @@ export!(reovim_autocmd_unblock,()->(),h,{
  if prev == 1 && super::retired::termresponse_changed.load(Ordering::Relaxed) && has_event(EVENTS[2]){
   let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
   // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
-  let copy=if text.is_null(){ptr::null_mut()}else{duplicate(text,length)};
+  let copy=if text.is_null(){ptr::null_mut()}else{super::execution::duplicate_bytes(core::slice::from_raw_parts(text,length))};
   super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});reovim_base::array_host::free(copy.cast());
  }
 });
@@ -134,23 +126,24 @@ export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
  let ignored=*super::IGNORED;
  let ignored_bytes=CStr::from_ptr(ignored.cast()).to_bytes();
  let what_bytes=CStr::from_ptr(what.cast()).to_bytes();
- let saved=duplicate(ignored,ignored_bytes.len());
- let mut new=build_disabled_eventignore(ignored_bytes,what_bytes);
- super::retired::reovim_autocmd_set_ignore(new.as_mut_ptr());
+ let saved=super::execution::duplicate_bytes(ignored_bytes);
+ let new=build_disabled_eventignore(ignored_bytes,what_bytes);
+ super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
  saved
 });
-export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);reovim_base::array_host::free(old.cast());}});
+export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(Some(CStr::from_ptr(old.cast())));reovim_base::array_host::free(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
  if !did.is_null(){*did=false;}let group=groups::reovim_autocmd_argument_group(&mut arg,ptr::null());
- if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,ptr::null());return 0;}
+ if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,None);return 0;}
  let mut fname=groups::reovim_autocmd_event_skip(arg,group!=-3,ptr::null());if fname.is_null(){return 0;}
  while white(*fname){fname=fname.add(1);}
  while !reovim_base::text::ends_excmd_byte(*arg as i8 as i32) && !white(*arg){
-  let event=parse(arg,&mut arg);
+  let (event,next)=parse_event(CStr::from_ptr(arg.cast()).to_bytes());
+  arg=arg.add(next);
   if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
  }
- if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,start);}
+ if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,(!start.is_null()).then(||CStr::from_ptr(start.cast())));}
  if !did.is_null(){*did = !nothing;}
  if crate::upcalls_features::reovim_upcall_feat_ex_aborting(){0}else{1}
 });

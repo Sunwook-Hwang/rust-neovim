@@ -468,7 +468,7 @@ unsafe fn reovim_shada_hist_iter(
         next
     }
 }
-pub(super) unsafe fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: bool) {
+pub(super) fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: bool) {
     // SAFETY: Caller supplies a live `Merger` and a `History` entry with NUL-terminated text.
     unsafe {
         if iterate {

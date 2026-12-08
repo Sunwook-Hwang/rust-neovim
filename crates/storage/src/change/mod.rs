@@ -8,7 +8,9 @@ use reovim_base::{
     Position,
     allocation::{self},
     garray::string_len,
-    typed_refs::{BufferRef, TabpageIter, TabpageRef, WindowIter, WindowRef, buf, tab, win},
+    typed_refs::{
+        BufferRef, LiveBuffer, TabpageIter, TabpageRef, WindowIter, WindowRef, buf, tab, win,
+    },
 };
 use retired::glob;
 
@@ -46,7 +48,7 @@ pub fn delcombine() -> *const i32 {
     glob::DELCOMBINE.ptr()
 }
 
-unsafe fn current() -> *mut c_void {
+fn current() -> *mut c_void {
     // SAFETY: `memline::current()` returns the address of the process-lifetime curbuf pointer.
     unsafe { *memline::current() }
 }
@@ -56,9 +58,9 @@ unsafe fn cursor() -> *mut Position {
     unsafe { WindowRef::from_raw_unchecked(*window::current_win()).field(win::CURSOR) }
 }
 
-unsafe fn lines(b: *mut c_void) -> *mut Lines {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` containing `b_ml`.
-    unsafe { BufferRef::from_raw_unchecked(b).raw_field(memline::LINES_OFFSET) }
+fn lines(b: LiveBuffer<'_>) -> *mut Lines {
+    // SAFETY: `LiveBuffer` guarantees `b` is a live `buf_T` containing `b_ml`.
+    unsafe { b.raw().raw_field(memline::LINES_OFFSET) }
 }
 
 unsafe fn visual() {
@@ -178,7 +180,7 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
         }
         if ignore_empty
             && flags & 16 != 0
-            && (*lines(b)).count == 1
+            && (*lines(buf_ref.as_live())).count == 1
             && *memline::reovim_ml_get_impl(b, 1, false) == 0
         {
             return false;
@@ -286,7 +288,8 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, 
     // SAFETY: Main-thread current buffer is live through mark/extmark adjustments and notifications.
     unsafe {
         if delete {
-            let empty = count > 0 && (*lines(current())).flags & 1 != 0;
+            let empty = count > 0
+                && (*lines(BufferRef::from_raw_unchecked(current()).as_live())).flags & 1 != 0;
             retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
             retired::extmark_adjust(
                 current(),
@@ -454,7 +457,10 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         let allocate = memline::reovim_ml_allocated() == 0;
         let new;
         if !allocate {
-            memline::reovim_ml_current_deleted((*lines(current())).text, old_len as isize);
+            memline::reovim_ml_current_deleted(
+                (*lines(BufferRef::from_raw_unchecked(current()).as_live())).text,
+                old_len as isize,
+            );
             new = old;
         } else {
             new = allocation::reovim_xmallocz(new_len as usize).cast::<u8>();
@@ -468,7 +474,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         if allocate {
             memline::reovim_ml_replace_current(line, new, false);
         } else {
-            (*lines(current())).text_length = new_len + 1;
+            (*lines(BufferRef::from_raw_unchecked(current()).as_live())).text_length = new_len + 1;
         }
         reovim_change_inserted(line, col, count, 0);
         1

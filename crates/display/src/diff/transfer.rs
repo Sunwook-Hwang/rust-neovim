@@ -54,7 +54,8 @@ impl Region {
         r
     }
 
-    unsafe fn replace_lines(&self, block: *mut Block, from: usize, tabs: &DiffTabs) -> i32 {
+    unsafe fn replace_lines(&self, block: &Block, from: usize, tabs: &DiffTabs) -> i32 {
+        // SAFETY: Current buffer, tabpage, and `block` slots are live editor state.
         unsafe {
             let mut empty = buffer::reovim_buffer_empty(*crate::value::window::host::current_buf());
             let mut added = 0;
@@ -69,10 +70,10 @@ impl Region {
                 }
             }
             let mut i = 0;
-            while i < (*block).count[from] - self.skip_start - self.skip_end {
+            while i < block.count[from] - self.skip_start - self.skip_end {
                 let source =
                     load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers)[from];
-                let nr = (*block).line[from] + self.skip_start + i;
+                let nr = block.line[from] + self.skip_start + i;
                 if nr
                     > reovim_state::typed_refs::BufferRef::from_raw_unchecked(source)
                         .read(reovim_state::typed_refs::buf::LINES)
@@ -99,7 +100,8 @@ impl Region {
         }
     }
 
-    unsafe fn changed(&self, added: i32, _tabs: &DiffTabs) {
+    fn changed(&self, added: i32) {
+        // SAFETY: Current buffer and window are live editor objects on the main thread.
         unsafe {
             let end = self.first + self.delete;
             if added != 0 {
@@ -147,15 +149,15 @@ impl Region {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diffgetput(
+pub(super) fn reovim_diffgetput(
     addr_count: i32,
-    current: i32,
-    from: i32,
-    to: i32,
+    current: usize,
+    from: usize,
+    to: usize,
     start: i32,
     end: i32,
 ) {
-    let (current, from, to) = (current as usize, from as usize, to as usize);
+    // SAFETY: Current tabpage diff blocks and active buffer slots are live main-thread state.
     unsafe {
         let tabs = diff_tabs();
         let mut offset = 0;
@@ -183,7 +185,7 @@ pub(super) unsafe extern "C" fn reovim_diffgetput(
             {
                 let range = (addr_count > 0).then_some((start + offset, end + offset));
                 let region = Region::new(&*block, current, from, target, range);
-                let added = region.replace_lines(block, from, tabs);
+                let added = region.replace_lines(&*block, from, tabs);
                 let new_count = (*block).count[to] + added;
                 (*block).count[to] = new_count;
                 if region.skip_start == 0
@@ -202,12 +204,12 @@ pub(super) unsafe extern "C" fn reovim_diffgetput(
                     // The fold update uses the saved line/count arrays after unlinking this block.
                     removed = Some(ptr::read(block));
                     block = reovim_diff_free(
-                        field(*crate::value::window::host::current_tab(), tabs.first),
+                        &mut *field(*crate::value::window::host::current_tab(), tabs.first),
                         prev,
                         block,
                     );
                 }
-                region.changed(added, tabs);
+                region.changed(added);
                 if let Some(saved) = &removed {
                     reovim_diff_fold_update(saved, to as i32);
                 }

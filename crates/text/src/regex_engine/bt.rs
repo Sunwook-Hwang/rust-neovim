@@ -27,7 +27,8 @@ const SIMPLE: i32 = 2;
 const SPSTART: i32 = 4;
 const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
-unsafe fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
+fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
+    // SAFETY: `msg` is valid UTF-8 for `msg.len()` bytes and `rc_did_emsg()` is the editor-thread flag.
     unsafe {
         if let Some((is_internal, msg)) = super::format_regex_bt_error(kind, magic, c) {
             if is_internal {
@@ -37,15 +38,16 @@ unsafe fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
             }
         }
         *super::rc_did_emsg() = true;
-        ptr::null_mut()
     }
+    ptr::null_mut()
 }
-unsafe fn message(text: *const u8) -> *mut u8 {
+fn message(text: &core::ffi::CStr) -> *mut u8 {
+    // SAFETY: `text` is a NUL-terminated CStr and `rc_did_emsg()` is the editor-thread flag.
     unsafe {
-        super::message(text);
+        super::message(text.as_ptr().cast());
         *super::rc_did_emsg() = true;
-        ptr::null_mut()
     }
+    ptr::null_mut()
 }
 /// Pure Safe Rust classifier for Vim's `\@=` / `\@!` / `\@>` / `\@<=` / `\@<!` lookaround ops.
 pub const fn classify_lookaround_op(first: i32, second: Option<i32>) -> Option<i32> {
@@ -59,7 +61,8 @@ pub const fn classify_lookaround_op(first: i32, second: Option<i32>) -> Option<i
     }
 }
 
-unsafe fn regpiece(flagp: *mut i32) -> *mut u8 {
+fn regpiece(flagp: &mut i32) -> *mut u8 {
+    // SAFETY: Compiled bytecode pointers from `regatom`/`regnode` belong to the active buffer.
     unsafe {
         let mut flags = 0;
         let ret = regatom(&mut flags);
@@ -163,7 +166,8 @@ unsafe fn regpiece(flagp: *mut i32) -> *mut u8 {
         ret
     }
 }
-unsafe fn regconcat(flagp: *mut i32) -> *mut u8 {
+fn regconcat(flagp: &mut i32) -> *mut u8 {
+    // SAFETY: Compiled bytecode pointers from `regpiece`/`regnode` belong to the active buffer.
     unsafe {
         let mut first: *mut u8 = ptr::null_mut();
         let mut chain: *mut u8 = ptr::null_mut();
@@ -218,7 +222,8 @@ unsafe fn regconcat(flagp: *mut i32) -> *mut u8 {
         first
     }
 }
-unsafe fn regbranch(flagp: *mut i32) -> *mut u8 {
+fn regbranch(flagp: &mut i32) -> *mut u8 {
+    // SAFETY: Compiled bytecode pointers from `regconcat`/`regnode` belong to the active buffer.
     unsafe {
         *flagp = HASNL;
         let ret = regnode(BRANCH);
@@ -248,14 +253,15 @@ unsafe fn regbranch(flagp: *mut i32) -> *mut u8 {
         ret
     }
 }
-unsafe fn reg(paren: i32, flagp: *mut i32) -> *mut u8 {
+fn reg(paren: i32, flagp: &mut i32) -> *mut u8 {
+    // SAFETY: Compiled bytecode pointers from `regbranch`/`regnode` belong to the active buffer.
     unsafe {
         *flagp = HASWIDTH;
         let mut number = 0;
         let mut ret;
         if paren == 2 {
             if super::regnzpar_get() >= 10 {
-                return message(c"E50: Too many \\z(".as_ptr().cast());
+                return message(c"E50: Too many \\z(");
             }
             number = super::regnzpar_fetch_inc();
             ret = regnode(ZOPEN + number);
@@ -310,7 +316,7 @@ unsafe fn reg(paren: i32, flagp: *mut i32) -> *mut u8 {
         }
         if paren != 0 && getchr() != 41 - 256 {
             return match paren {
-                2 => message(c"E52: Unmatched \\z(".as_ptr().cast()),
+                2 => message(c"E52: Unmatched \\z("),
                 3 => error(5, super::reg_magic_get() == 4, 0),
                 _ => error(6, super::reg_magic_get() == 4, 0),
             };
@@ -318,7 +324,7 @@ unsafe fn reg(paren: i32, flagp: *mut i32) -> *mut u8 {
             return if super::PARSER_CURSOR.curchr() == 41 - 256 {
                 error(7, super::reg_magic_get() == 4, 0)
             } else {
-                message(c"E488: Trailing characters".as_ptr().cast())
+                message(c"E488: Trailing characters")
             };
         }
         if paren == 1 {
@@ -363,7 +369,7 @@ pub(super) unsafe fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         if reg(0, &mut compiled).is_null() || super::reg_toolong_get() != 0 {
             super::free(prog.cast());
             if super::reg_toolong_get() != 0 {
-                message(c"E339: Pattern too long".as_ptr().cast());
+                super::message(c"E339: Pattern too long".as_ptr().cast());
             }
             return ptr::null_mut();
         }
@@ -622,7 +628,8 @@ pub(super) unsafe fn bt_regexec_both(
     }
 }
 
-unsafe fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
+fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
+    // SAFETY: Active `rex` input and line pointers point to live NUL-terminated buffer text.
     unsafe {
         let r = super::rex();
         let mut scan = (*r).input;
@@ -910,10 +917,11 @@ unsafe fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
     }
 }
 
-unsafe fn atom_error(text: *const u8, magic: bool) -> *mut u8 {
+fn atom_error(text: &core::ffi::CStr, magic: bool) -> *mut u8 {
+    // SAFETY: `text` is a valid CStr and `rc_did_emsg()` is the editor-thread flag.
     unsafe {
         crate::spell_affix::semsg_fmt(
-            text,
+            text.as_ptr().cast(),
             &[crate::spell_affix::FormatArg::Str(if magic {
                 c"".as_ptr().cast()
             } else {
@@ -921,18 +929,14 @@ unsafe fn atom_error(text: *const u8, magic: bool) -> *mut u8 {
             })],
         );
         *super::rc_did_emsg() = true;
-        ptr::null_mut()
     }
+    ptr::null_mut()
 }
-unsafe fn one_error() -> *mut u8 {
-    unsafe {
-        atom_error(
-            c"E369: Invalid item in %s%%[]".as_ptr().cast(),
-            super::reg_magic_get() == 4,
-        )
-    }
+fn one_error() -> *mut u8 {
+    atom_error(c"E369: Invalid item in %s%%[]", super::reg_magic_get() == 4)
 }
-unsafe fn literal_atom(flags: *mut i32, mut c: i32, force_multibyte: bool) -> *mut u8 {
+fn literal_atom(flags: &mut i32, mut c: i32, force_multibyte: bool) -> *mut u8 {
+    // SAFETY: `regparse_get()` points into a live NUL-terminated pattern string.
     unsafe {
         if force_multibyte || use_multibytecode(c) {
             let ret = regnode(200);
@@ -970,15 +974,13 @@ unsafe fn literal_atom(flags: *mut i32, mut c: i32, force_multibyte: bool) -> *m
         ret
     }
 }
-unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
+fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> *mut u8 {
+    // SAFETY: `regparse_get()` points into a live NUL-terminated pattern string.
     unsafe {
         let close = skip_anyof(super::regparse_get());
         if *close != 93 {
             if super::reg_strict_get() != 0 {
-                return atom_error(
-                    c"E769: Missing ] after %s[".as_ptr().cast(),
-                    super::reg_magic_get() > 2,
-                );
+                return atom_error(c"E769: Missing ] after %s[", super::reg_magic_get() > 2);
             }
             return literal_atom(flags, c, false);
         }
@@ -1019,15 +1021,11 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
                             end = coll_get_char();
                         }
                         if start > end {
-                            return message(
-                                c"E944: Reverse range in character class".as_ptr().cast(),
-                            );
+                            return message(c"E944: Reverse range in character class");
                         }
                         let multibyte = char_bytes(start) > 1 || char_bytes(end) > 1;
                         if multibyte && end > start + 256 {
-                            return message(
-                                c"E945: Range too large in character class".as_ptr().cast(),
-                            );
+                            return message(c"E945: Range too large in character class");
                         }
                         start += 1;
                         while start <= end {
@@ -1058,9 +1056,7 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
                             start = coll_get_char();
                             if start == i32::MAX {
                                 return message(
-                                    c"E1541: Value too large, max Unicode codepoint is U+10FFFF"
-                                        .as_ptr()
-                                        .cast(),
+                                    c"E1541: Value too large, max Unicode codepoint is U+10FFFF",
                                 );
                             }
                             if start == 0 {
@@ -1158,14 +1154,15 @@ unsafe fn collection_atom(flags: *mut i32, c: i32, extra: i32) -> *mut u8 {
         regc(0);
         super::PARSER_CURSOR.set_prevchr_len(1);
         if *super::regparse_get() != 93 {
-            return message(c"E76: Too many [".as_ptr().cast());
+            return message(c"E76: Too many [");
         }
         skipchr();
         *flags |= HASWIDTH | SIMPLE;
         ret
     }
 }
-unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
+fn regatom(flagp: &mut i32) -> *mut u8 {
+    // SAFETY: `regparse_get()`, `had_eol()`, and `extmatch_flags()` hold editor-thread state.
     unsafe {
         *flagp = 0;
         let saved_start = super::PARSER_CURSOR.prev_at_start();
@@ -1191,7 +1188,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
         if underscore || (c < 0 && classchars.contains(&(no_Magic(c) as u8))) {
             let code = no_Magic(c);
             let Some(index) = classchars.iter().position(|&v| i32::from(v) == code) else {
-                return message(c"E63: Invalid use of \\_".as_ptr().cast());
+                return message(c"E63: Invalid use of \\_");
             };
             if c == 46 - 256 && super::iscomposing(peekchr()) {
                 let chr = getchr();
@@ -1271,11 +1268,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                     node
                 });
                 if ret.is_null() {
-                    return message(
-                        c"E33: No previous substitute regular expression"
-                            .as_ptr()
-                            .cast(),
-                    );
+                    return message(c"E33: No previous substitute regular expression");
                 }
                 if len > 0 {
                     *flagp |= HASWIDTH;
@@ -1297,7 +1290,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                 match c {
                     40 => {
                         if *super::extmatch_flags() & 1 == 0 {
-                            return message(c"E66: \\z( not allowed here".as_ptr().cast());
+                            return message(c"E66: \\z( not allowed here");
                         }
                         if super::one_exactly_get() != 0 {
                             return one_error();
@@ -1313,7 +1306,7 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                     }
                     49..=57 => {
                         if *super::extmatch_flags() & 2 == 0 {
-                            return message(c"E67: \\z1 - \\z9 not allowed here".as_ptr().cast());
+                            return message(c"E67: \\z1 - \\z9 not allowed here");
                         }
                         super::re_has_z_set(2);
                         regnode(130 + c - 48)
@@ -1321,12 +1314,12 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
                     115 | 101 => {
                         let ret = regnode(if c == 115 { MOPEN } else { MCLOSE });
                         let name = if c == 115 { c"\\zs" } else { c"\\ze" };
-                        if !re_mult_next(name.as_ptr().cast_mut().cast()) {
+                        if !re_mult_next(name) {
                             return ptr::null_mut();
                         }
                         ret
                     }
-                    _ => message(c"E68: Invalid character after \\z".as_ptr().cast()),
+                    _ => message(c"E68: Invalid character after \\z"),
                 }
             }
             -219 => percent_atom(flagp, saved_start),
@@ -1335,7 +1328,8 @@ unsafe fn regatom(flagp: *mut i32) -> *mut u8 {
         }
     }
 }
-unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
+fn percent_atom(flagp: &mut i32, saved_start: i32) -> *mut u8 {
+    // SAFETY: `regparse_get()` and window cursor upcalls rely on editor-thread regex state.
     unsafe {
         let mut c = no_Magic(getchr());
         match c {
@@ -1379,7 +1373,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                     }
                     if c == 0 {
                         return atom_error(
-                            c"E69: Missing ] after %s%%[".as_ptr().cast(),
+                            c"E69: Missing ] after %s%%[",
                             super::reg_magic_get() == 4,
                         );
                     }
@@ -1401,10 +1395,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                     }
                 }
                 if ret.is_null() {
-                    return atom_error(
-                        c"E70: Empty %s%%[]".as_ptr().cast(),
-                        super::reg_magic_get() == 4,
-                    );
+                    return atom_error(c"E70: Empty %s%%[]", super::reg_magic_get() == 4);
                 }
                 let final_branch = regnode(BRANCH);
                 let nothing = regnode(NOTHING);
@@ -1437,7 +1428,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                 };
                 if value < 0 || value > i64::from(i32::MAX) {
                     return atom_error(
-                        c"E678: Invalid character after %s%%[dxouU]".as_ptr().cast(),
+                        c"E678: Invalid character after %s%%[dxouU]",
                         super::reg_magic_get() == 4,
                     );
                 }
@@ -1529,7 +1520,7 @@ unsafe fn percent_atom(flagp: *mut i32, saved_start: i32) -> *mut u8 {
                     }
                 }
                 atom_error(
-                    c"E71: Invalid character after %s%%".as_ptr().cast(),
+                    c"E71: Invalid character after %s%%",
                     super::reg_magic_get() == 4,
                 )
             }

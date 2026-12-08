@@ -3,16 +3,14 @@ use super::*;
 use core::cell::RefCell;
 
 #[inline]
-unsafe fn negative(state: *const State) -> bool {
-    unsafe {
-        matches!(
-            (*state).c,
-            NFA_START_INVISIBLE_NEG
-                | NFA_START_INVISIBLE_NEG_FIRST
-                | NFA_START_INVISIBLE_BEFORE_NEG
-                | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
-        )
-    }
+fn negative(state: &State) -> bool {
+    matches!(
+        state.c,
+        NFA_START_INVISIBLE_NEG
+            | NFA_START_INVISIBLE_NEG_FIRST
+            | NFA_START_INVISIBLE_BEFORE_NEG
+            | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
+    )
 }
 unsafe fn copy_offsets(to: *mut Subs, from: *mut Subs) {
     unsafe {
@@ -62,7 +60,8 @@ unsafe fn composing(mut state: *mut State, current: i32, cluster_len: i32) -> bo
 fn ri(c: i32, flag: i16) -> bool {
     class_tab_has(c, flag)
 }
-unsafe fn character_class(state: i32, c: i32) -> bool {
+fn character_class(state: i32, c: i32) -> bool {
+    // SAFETY: `rex()` and character-classification upcalls require the editor thread.
     unsafe {
         let digit = (48..=57).contains(&c);
         match state {
@@ -100,9 +99,10 @@ unsafe fn character_class(state: i32, c: i32) -> bool {
         }
     }
 }
-unsafe fn interrupted() -> bool {
+fn interrupted() -> bool {
+    reg_breakcheck();
+    // SAFETY: Global interrupt flag and time limit pointers are valid on the editor thread.
     unsafe {
-        reg_breakcheck();
         if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             return true;
         }
@@ -396,7 +396,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     matched_set(-1);
                                     break 'execute;
                                 }
-                                if result != i32::from(negative(state)) {
+                                if result != i32::from(negative(&*state)) {
                                     copy_offsets(&raw mut (*thread).subs, m);
                                     copy_ze_off(
                                         &raw mut (*thread).subs.normal,
@@ -827,14 +827,14 @@ pub(super) unsafe fn nfa_regmatch(
                                     &mut ids_len,
                                 );
                                 (*pim).result = if result != 0 { 2 } else { 3 };
-                                if result != i32::from(negative((*pim).state)) {
+                                if result != i32::from(negative(&*(*pim).state)) {
                                     copy_offsets(&raw mut (*pim).subs, m);
                                 }
                                 result
                             } else {
                                 i32::from((*pim).result == 2)
                             };
-                            if result != i32::from(negative((*pim).state)) {
+                            if result != i32::from(negative(&*(*pim).state)) {
                                 copy_offsets(&raw mut (*thread).subs, &raw mut (*pim).subs);
                             } else {
                                 idx += 1;

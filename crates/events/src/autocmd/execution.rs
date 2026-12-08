@@ -10,13 +10,20 @@ use crate::{
     value::abi_types::{Command, Pattern},
     value::{Callback, Payload, Value, abi_types::ScriptContext},
 };
-use core::{ffi::c_void, ptr};
-unsafe fn borrowed(text: *const u8) -> ApiString {
-    unsafe {
-        ApiString {
-            data: text.cast_mut(),
-            size: if text.is_null() { 0 } else { string_len(text) },
-        }
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+fn borrowed(text: Option<&CStr>) -> ApiString {
+    match text {
+        None => ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+        Some(s) => ApiString {
+            data: s.as_ptr().cast_mut().cast(),
+            size: s.to_bytes().len(),
+        },
     }
 }
 /// Pure Safe Rust lookup of the static event name bytes for `event`.
@@ -157,13 +164,11 @@ struct CallbackSnapshot {
     id: i64,
     callback: Callback,
 }
-unsafe fn callback_snapshot(ac: *const Command) -> CallbackSnapshot {
-    unsafe {
-        CallbackSnapshot {
-            pattern: (*ac).pattern,
-            id: (*ac).id,
-            callback: (*ac).callback,
-        }
+fn callback_snapshot(ac: &Command) -> CallbackSnapshot {
+    CallbackSnapshot {
+        pattern: ac.pattern,
+        id: ac.id,
+        callback: ac.callback,
     }
 }
 fn integer(value: i64) -> ApiObject {
@@ -172,28 +177,34 @@ fn integer(value: i64) -> ApiObject {
         data: ApiData { integer: value },
     }
 }
-unsafe fn string(text: *const u8) -> ApiObject {
-    unsafe {
-        ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: borrowed(text),
-            },
-        }
+fn string(text: Option<&CStr>) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: borrowed(text),
+        },
     }
 }
-pub(super) unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    unsafe { duplicate_with_size(text).0 }
-}
-pub(super) unsafe fn duplicate_with_size(text: *const u8) -> (*mut u8, usize) {
+/// Allocates a NUL-terminated copy of `bytes` in editor array-host memory.
+pub(super) fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `alloc(bytes.len() + 1)` returns a valid writable buffer of `bytes.len() + 1` bytes.
     unsafe {
-        if text.is_null() {
-            return (ptr::null_mut(), 0);
+        let p = reovim_base::array_host::alloc(bytes.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        *p.add(bytes.len()) = 0;
+        p
+    }
+}
+pub(super) fn duplicate(text: Option<&CStr>) -> *mut u8 {
+    duplicate_with_size(text).0
+}
+pub(super) fn duplicate_with_size(text: Option<&CStr>) -> (*mut u8, usize) {
+    match text {
+        None => (ptr::null_mut(), 0),
+        Some(s) => {
+            let bytes = s.to_bytes();
+            (duplicate_bytes(bytes), bytes.len() + 1)
         }
-        let size = string_len(text) + 1;
-        let p = reovim_base::array_host::alloc(size).cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, size);
-        (p, size)
     }
 }
 pub(super) unsafe fn stack_entry() -> *mut u8 {
@@ -215,8 +226,8 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
                 return false;
             }
             let tail_bytes = core::slice::from_raw_parts(tail, string_len(tail));
+            let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
             if let Some(fast_kind) = FastPatternKind::from_allow_dirs(kind) {
-                let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
                 let ic = *crate::startup::globals_retired::p_fic
                     .get()
                     .cast_const()
@@ -227,10 +238,8 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
                 }
             }
             if (*pat).regex.is_null() {
-                let Some((prog, _)) = super::registration::intern_or_compile_regex(
-                    (*pat).pattern,
-                    (*pat).len as usize,
-                ) else {
+                let Some((prog, _)) = super::registration::intern_or_compile_regex(pat_bytes)
+                else {
                     return false;
                 };
                 (*pat).regex = prog;
@@ -257,17 +266,18 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
     }
 }
 
-/// Copies the non-null NUL-terminated `names` into one allocation. Returns
-/// the allocation (free it once) and each copy, null where the input was null.
-pub(super) unsafe fn pack_names<const N: usize>(names: [*mut u8; N]) -> (*mut u8, [*mut u8; N]) {
+/// Copies the `Some` NUL-terminated `names` into one allocation. Returns
+/// the allocation (free it once) and each copy, null where the input was `None`.
+pub(super) fn pack_names<const N: usize>(names: [Option<&CStr>; N]) -> (*mut u8, [*mut u8; N]) {
+    let lens = names.map(|n| n.map_or(0, |s| s.to_bytes().len() + 1));
+    // SAFETY: `alloc` returns `total.max(1)` writable bytes and each `s` has `lens[i]` readable bytes.
     unsafe {
-        let lens = names.map(|n| if n.is_null() { 0 } else { string_len(n) + 1 });
         let base = reovim_base::array_host::alloc(lens.iter().sum::<usize>().max(1)).cast::<u8>();
         let mut out = [ptr::null_mut(); N];
         let mut at = base;
         for i in 0..N {
-            if !names[i].is_null() {
-                ptr::copy_nonoverlapping(names[i], at, lens[i]);
+            if let Some(s) = names[i] {
+                ptr::copy_nonoverlapping(s.as_ptr().cast::<u8>(), at, lens[i]);
                 out[i] = at;
                 at = at.add(lens[i]);
             }
@@ -337,9 +347,10 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                 }
                 let text = (*pat).name;
                 if *crate::autocmd::registration::VERBOSE >= 8 {
-                    super::retired::reovim_autocmd_execution_verbose(0, ptr::null());
-                    super::retired::reovim_autocmd_execution_verbose(1, text);
-                    super::retired::reovim_autocmd_execution_verbose(2, ptr::null());
+                    super::retired::reovim_autocmd_execution_verbose(0, None);
+                    let text_cstr = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
+                    super::retired::reovim_autocmd_execution_verbose(1, text_cstr);
+                    super::retired::reovim_autocmd_execution_verbose(2, None);
                 }
                 // The entry borrows the pattern's name and holds a reference
                 // on it, so deleting the autocmd mid-fire cannot free it.
@@ -399,8 +410,11 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                     },
                 },
             );
-            put(c"file", string((*apc).original_file));
-            put(c"match", string(*MATCHED));
+            let orig_cstr = (!(*apc).original_file.is_null())
+                .then(|| CStr::from_ptr((*apc).original_file.cast()));
+            let match_cstr = (!(*MATCHED).is_null()).then(|| CStr::from_ptr((*MATCHED).cast()));
+            put(c"file", string(orig_cstr));
+            put(c"match", string(match_cstr));
             put(
                 c"buf",
                 integer(reovim_base::editor_globals::autocmd_bufnr() as i64),
@@ -497,20 +511,21 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
         debug_assert!(!(*ac).pattern.is_null());
         let mut oneshot = (*ac).once;
         if *crate::autocmd::registration::VERBOSE >= 9 {
-            super::retired::reovim_autocmd_execution_verbose(3, ptr::null());
+            super::retired::reovim_autocmd_execution_verbose(3, None);
             let text = registry::reovim_autocmd_handler_string(ac, ptr::null());
-            super::retired::reovim_autocmd_execution_verbose(4, text);
+            let text_cstr = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
+            super::retired::reovim_autocmd_execution_verbose(4, text_cstr);
             reovim_base::array_host::free(text.cast());
-            super::retired::reovim_autocmd_execution_verbose(5, ptr::null());
+            super::retired::reovim_autocmd_execution_verbose(5, None);
         }
         super::retired::set_nested((*ac).nested);
         *SCRIPT = (*ac).script;
         (*apc).script = *SCRIPT;
         let result = if !(*ac).command.is_null() {
-            duplicate((*ac).command)
+            duplicate(Some(CStr::from_ptr((*ac).command.cast())))
         } else {
             // Callback may grow the vector. Copy its live owner and reacquire the slot afterwards.
-            let copy = callback_snapshot(ac);
+            let copy = callback_snapshot(&*ac);
             if oneshot {
                 (*ac).pattern = ptr::null_mut();
             }
@@ -544,7 +559,7 @@ unsafe fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
         // BACKSLASH_IN_FILENAME: forward_slash() on a copy of the short name and on fname.
         #[cfg(windows)]
         let short = {
-            let short = duplicate(short);
+            let short = duplicate((!short.is_null()).then(|| CStr::from_ptr(short.cast())));
             super::retired::forward_slash(short);
             super::retired::forward_slash(fname);
             short
@@ -580,7 +595,7 @@ pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(apc)});
-export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&callback_snapshot(ac),apc)});
+export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&callback_snapshot(&*ac),apc)});
 export!(reovim_autocmd_getnext,(_c:i32,cookie:*mut c_void,_indent:i32,_concat:bool)->*mut u8,{getnext(cookie.cast())});
 export!(reovim_autocmd_has_match,(event:i32,short:*mut u8,buf:*mut c_void)->bool,{has(event,short,buf)});
 export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{

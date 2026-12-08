@@ -168,29 +168,14 @@ pub(crate) fn format_buflocal_pat(number: i32, dest: &mut [u8; 25]) {
     out.buf[out.len] = 0;
 }
 
-unsafe fn parse(source: *const u8, end: *mut *mut u8) -> i32 {
-    // SAFETY: `source` is a NUL-terminated C string and `end` is a valid out-pointer.
-    unsafe {
-        let bytes = CStr::from_ptr(source.cast()).to_bytes();
-        let (event, next) = parse_event(bytes);
-        end.write(source.add(next).cast_mut());
-        event
-    }
-}
-
 pub(crate) use reovim_state::autocmd_facade::retired::{
     aucmd_span_pattern as pattern_span, aupat_is_buflocal as local_pattern,
 };
 
-unsafe fn local_number(pattern: *const u8, size: i32) -> i32 {
-    // SAFETY: Caller guarantees `pattern` has `size` readable bytes and `CURRENT_BUFFER`/`AUTOCMD_BUFFER` are initialized.
+unsafe fn local_number(pattern: &[u8]) -> i32 {
+    // SAFETY: Caller guarantees `CURRENT_BUFFER` and `AUTOCMD_BUFFER` are initialized.
     unsafe {
-        let slice = if size > 0 {
-            core::slice::from_raw_parts(pattern, size as usize)
-        } else {
-            &[]
-        };
-        match parse_buflocal_ref(slice) {
+        match parse_buflocal_ref(pattern) {
             BuflocalRef::Current => *field(*CURRENT_BUFFER, BUFFER_NUMBER),
             BuflocalRef::Autocmd => reovim_base::editor_globals::autocmd_bufnr(),
             BuflocalRef::Number(n) => n,
@@ -199,17 +184,16 @@ unsafe fn local_number(pattern: *const u8, size: i32) -> i32 {
     }
 }
 
-unsafe fn normalize(dest: *mut u8, pattern: *const u8, size: i32, number: i32) {
-    // SAFETY: `dest` has at least 25 writable bytes and `CURRENT_BUFFER` is initialized.
+unsafe fn normalize(dest: &mut [u8; 25], pattern: &[u8], number: i32) {
+    // SAFETY: Caller guarantees `CURRENT_BUFFER` is initialized when `number == 0`.
     unsafe {
-        debug_assert!(local_pattern(pattern, size));
+        debug_assert!(is_buflocal_pattern(pattern));
         let number = if number == 0 {
             *field::<i32>(*CURRENT_BUFFER, BUFFER_HANDLE)
         } else {
             number
         };
-        let out = &mut *dest.cast::<[u8; 25]>();
-        format_buflocal_pat(number, out);
+        format_buflocal_pat(number, dest);
     }
 }
 
@@ -219,8 +203,8 @@ pub(crate) fn match_flag_prefix(input: &[u8], pat: &[u8]) -> bool {
     input.starts_with(pat) && input.get(pat.len()).copied().is_some_and(white)
 }
 
-unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: &CStr) -> bool {
-    // SAFETY: `*command` is a NUL-terminated C string, `value` is a valid `bool*`, and `pattern` is a static CStr.
+unsafe fn flag(value: &mut bool, command: &mut *mut u8, pattern: &CStr) -> bool {
+    // SAFETY: `*command` is a NUL-terminated C string and `pattern` is a static CStr.
     unsafe {
         let pat = pattern.to_bytes();
         let bytes = CStr::from_ptr((*command).cast()).to_bytes();
@@ -250,7 +234,10 @@ macro_rules! metadata {
     };
 }
 metadata!(reovim_autocmd_event_parse, (source: *const u8, end: *mut *mut u8) -> i32, {
-    parse(source, end)
+    let bytes = CStr::from_ptr(source.cast()).to_bytes();
+    let (event, next) = parse_event(bytes);
+    end.write(source.add(next).cast_mut());
+    event
 });
 metadata!(reovim_autocmd_event_string, (s: ApiString) -> i32, {
     let slice = if s.size == 0 { &[] } else { core::slice::from_raw_parts(s.data, s.size) };
@@ -272,10 +259,20 @@ metadata!(reovim_autocmd_check_ignored, (input: *mut u8) -> i32, {
     i32::from(check_eventignore(bytes, input != *IGNORED))
 });
 metadata!(reovim_autocmd_local_number, (pattern: *const u8, size: i32) -> i32, {
-    local_number(pattern, size)
+    let slice = if size > 0 {
+        core::slice::from_raw_parts(pattern, size as usize)
+    } else {
+        &[]
+    };
+    local_number(slice)
 });
 metadata!(reovim_autocmd_normalize, (dest: *mut u8, pattern: *const u8, size: i32, number: i32) -> (), {
-    normalize(dest, pattern, size, number)
+    let slice = if size > 0 {
+        core::slice::from_raw_parts(pattern, size as usize)
+    } else {
+        &[]
+    };
+    normalize(&mut *dest.cast::<[u8; 25]>(), slice, number)
 });
 metadata!(reovim_autocmd_supported, (event: *const u8) -> bool, {
     let bytes = CStr::from_ptr(event.cast()).to_bytes();

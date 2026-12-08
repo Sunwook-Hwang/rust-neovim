@@ -43,14 +43,9 @@ unsafe fn patterns<'a>(count: i32, list: *mut *mut u8) -> &'a [*mut u8] {
 unsafe fn allocate_list(len: usize) -> *mut *mut u8 {
     unsafe { xmalloc(len * size_of::<*mut u8>()).cast() }
 }
-unsafe extern "C" fn reovim_save_patterns(
-    count: i32,
-    list: *mut *mut u8,
-    num: *mut i32,
-    out: *mut *mut *mut u8,
-) {
+unsafe fn reovim_save_patterns(pats: &[*mut u8], num: &mut i32, out: &mut *mut *mut u8) {
+    // SAFETY: Caller guarantees `pats` contains valid NUL-terminated C strings.
     unsafe {
-        let pats = patterns(count, list);
         *out = allocate_list(pats.len());
         for (i, &pat) in pats.iter().enumerate() {
             let item = xstrdup(pat);
@@ -59,7 +54,7 @@ unsafe extern "C" fn reovim_save_patterns(
             });
             *(*out).add(i) = item;
         }
-        *num = count;
+        *num = pats.len() as i32;
     }
 }
 fn has_dollar_in_patterns(pats: &[&[u8]]) -> bool {
@@ -101,19 +96,20 @@ fn style_from_parts(single_pattern: Option<&[u8]>, shell: &[u8], tail: &[u8]) ->
     }
 }
 
-unsafe fn style(pats: &[*mut u8]) -> Style {
-    // SAFETY: Caller passes valid NUL-terminated pattern strings; `p_sh` is a live shell path.
-    unsafe {
-        let single = match pats {
-            &[p] => Some(bytes(p)),
-            _ => None,
-        };
+fn style(pats: &[&[u8]]) -> Style {
+    let single = match pats {
+        [p] => Some(*p),
+        _ => None,
+    };
+    // SAFETY: `p_sh` is a live NUL-terminated shell path option in editor globals.
+    let (shell, tail) = unsafe {
         let p_sh = *crate::startup::globals_retired::p_sh
             .get()
             .cast_const()
             .cast::<*mut u8>();
-        style_from_parts(single, bytes(p_sh), bytes(path_tail(p_sh)))
-    }
+        (bytes(p_sh), bytes(path_tail(p_sh)))
+    };
+    style_from_parts(single, shell, tail)
 }
 fn append_pattern(cmd: &mut Vec<u8>, pattern: &[u8], flags: i32) {
     cmd.push(b' ');
@@ -188,12 +184,12 @@ fn build_wildcard_command(
     (cmd, background)
 }
 
-unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (Vec<u8>, bool) {
-    // SAFETY: Caller passes valid NUL-terminated pattern strings and live shell/message globals.
-    unsafe {
-        let fish = if style == Style::Backtick {
-            #[cfg(unix)]
-            {
+fn command(pats: &[&[u8]], style: Style, name: &[u8], flags: i32) -> (Vec<u8>, bool) {
+    let fish = if style == Style::Backtick {
+        #[cfg(unix)]
+        {
+            // SAFETY: `p_sh` and `message::host` globals are live initialized editor state.
+            unsafe {
                 bytes(crate::paths::reovim_path_invocation(
                     *crate::startup::globals_retired::p_sh
                         .get()
@@ -207,21 +203,21 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
                 ))
                 .starts_with(b"fish")
             }
-            #[cfg(not(unix))]
-            {
-                false
-            }
-        } else {
+        }
+        #[cfg(not(unix))]
+        {
             false
-        };
-        let pat_slices: Vec<&[u8]> = pats.iter().map(|&p| bytes(p)).collect();
-        build_wildcard_command(&pat_slices, style, name, flags, fish)
-    }
+        }
+    } else {
+        false
+    };
+    build_wildcard_command(pats, style, name, flags, fish)
 }
 
-unsafe fn wild_error(command_failed: bool, flags: i32) {
-    unsafe {
-        if flags & SILENT == 0 {
+fn wild_error(command_failed: bool, flags: i32) {
+    if flags & SILENT == 0 {
+        // SAFETY: Main-thread message globals (`cmdline_row`, `Rows`, `e_wildexpand`) are initialized.
+        unsafe {
             if command_failed {
                 message::reovim_msg_putchar(10);
                 *crate::startup::globals_retired::cmdline_row
@@ -260,22 +256,21 @@ fn read_output_from_path(path: &Path) -> Result<Vec<u8>, ReadError> {
     Ok(buffer)
 }
 
-unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
-    // SAFETY: Caller passes a valid NUL-terminated temporary filename pointer and `e_cant_read_file_str` is a static format string.
-    unsafe {
-        let name_bytes = bytes(name);
-        let result = with_path_from_bytes(name_bytes, read_output_from_path)
-            .unwrap_or(Err(ReadError::NoFile));
-        if result == Err(ReadError::Read) {
+fn read_output(name: &CStr) -> Result<Vec<u8>, ReadError> {
+    let result = with_path_from_bytes(name.to_bytes(), read_output_from_path)
+        .unwrap_or(Err(ReadError::NoFile));
+    if result == Err(ReadError::Read) {
+        // SAFETY: `name` is a valid C string and `e_cant_read_file_str` is a static format string.
+        unsafe {
             crate::message::semsg_fmt(
                 reovim_text_gettext(
                     (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
                 ),
-                &[crate::message::FormatArg::Str(name)],
+                &[crate::message::FormatArg::Str(name.as_ptr().cast())],
             );
         }
-        result
     }
+    result
 }
 
 // Return byte offsets in the now NUL-separated buffer.
@@ -376,16 +371,16 @@ fn shell_expand_opts(flags: i32) -> i32 {
         }
 }
 
-unsafe fn select_files(
+fn select_files(
     mut buffer: Vec<u8>,
     style: Style,
     flags: i32,
-    num: *mut i32,
-    out: *mut *mut *mut u8,
+    num: &mut i32,
+    out: &mut *mut *mut u8,
 ) -> bool {
-    // SAFETY: Caller passes valid writable `num`/`out` pointers; `buffer` holds valid NUL-terminated entries.
+    let mut matches = Vec::new();
+    // SAFETY: `names()` splits `buffer` into NUL-terminated entries within `buffer`; `allocate_list` allocates `matches.len()` pointers.
     unsafe {
-        let mut matches = Vec::new();
         for start in names(&mut buffer, style) {
             let p = buffer.as_ptr().add(start);
             if should_check_path_exists(flags) && !reovim_os_path_exists(p) {
@@ -414,8 +409,8 @@ unsafe fn select_files(
         *num = matches.len() as i32;
         *out = allocate_list(matches.len());
         ptr::copy_nonoverlapping(matches.as_ptr(), *out, matches.len());
-        true
     }
+    true
 }
 /// # Safety
 /// Retains Neovim's `os_expand_wildcards` C entry point contract.
@@ -426,6 +421,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
     out: *mut *mut *mut u8,
     flags: i32,
 ) -> i32 {
+    // SAFETY: Caller satisfies Neovim's `os_expand_wildcards` pointer contracts for `list`, `num`, and `out`.
     unsafe {
         *num = 0;
         *out = ptr::null_mut();
@@ -434,7 +430,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             .iter()
             .any(|&p| reovim_path_wild(p, crate::paths::HOST_PATH_FLAGS, 0))
         {
-            reovim_save_patterns(count, list, num, out);
+            reovim_save_patterns(pats, &mut *num, &mut *out);
             return 1;
         }
         let pat_slices: Vec<&[u8]> = pats.iter().map(|&p| bytes(p)).collect();
@@ -457,8 +453,8 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             ));
             return 0;
         }
-        let style = style(pats);
-        let (mut cmd, background) = command(pats, style, bytes(name), flags);
+        let style = style(&pat_slices);
+        let (mut cmd, background) = command(&pat_slices, style, bytes(name), flags);
         let extra = match shell_expand_extra_arg(style, has_dollar_in_patterns(&pat_slices)) {
             ShellExpandExtraArg::PrintNoGlob => c"-G".as_ptr().cast_mut().cast(),
             ShellExpandExtraArg::GlobNoExpand => c"-f".as_ptr().cast_mut().cast(),
@@ -477,11 +473,11 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
                 return 0;
             }
         } else {
-            let result = read_output(name);
+            let result = read_output(CStr::from_ptr(name.cast()));
             free(name);
             match result {
                 Ok(buf) => {
-                    if select_files(buf, style, flags, num, out) {
+                    if select_files(buf, style, flags, &mut *num, &mut *out) {
                         return 1;
                     }
                 }
@@ -490,7 +486,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             }
         }
         if flags & NOTFOUND != 0 {
-            reovim_save_patterns(count, list, num, out);
+            reovim_save_patterns(pats, &mut *num, &mut *out);
             1
         } else {
             0

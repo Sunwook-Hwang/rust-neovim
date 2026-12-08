@@ -19,17 +19,18 @@ const HLF_SE: i32 = 72;
 const HLF_SO: i32 = 73;
 const UI_MESSAGES: i32 = 4;
 
-unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
+fn utfc_ptr2len_len(bytes: &[u8]) -> i32 {
+    if bytes.is_empty() || bytes[0] == 0 {
+        return 0;
+    }
+    if bytes[0] < 0x80 && (bytes.len() == 1 || bytes[1] < 0x80) {
+        return 1;
+    }
+    // SAFETY: `bytes` is readable for `bytes.len()` bytes and message host globals are initialized.
     unsafe {
-        if size < 1 || *p == 0 {
-            return 0;
-        }
-        if *p < 0x80 && (size == 1 || *p.add(1) < 0x80) {
-            return 1;
-        }
         crate::grapheme::reovim_cluster_len(
-            p,
-            size,
+            bytes.as_ptr(),
+            bytes.len() as i32,
             true,
             crate::message::host::breaks(),
             *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
@@ -152,7 +153,7 @@ impl<const N: usize> RingTail<N> {
 static THROTTLE: Mutex<ThrottleState> = Mutex::new(ThrottleState::new());
 static SAVED_TAIL: Mutex<RingTail<CHUNK>> = Mutex::new(RingTail::new());
 
-pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> bool {
+pub(super) fn reovim_out_data_decide_throttle(size: usize) -> bool {
     let decision = THROTTLE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -178,39 +179,31 @@ pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> 
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_out_data_ring(data: *const u8, size: usize) {
-    if data.is_null() {
-        if size == 0 {
-            SAVED_TAIL
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clear();
-        } else {
-            debug_assert_eq!(size, usize::MAX);
-            let mut snapshot = {
-                let mut guard = SAVED_TAIL
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                core::mem::replace(&mut *guard, RingTail::new())
-            };
-            // SAFETY: `snapshot` is an owned local buffer; `append_to_screen` reads `snapshot.buf[..snapshot.len]`.
-            unsafe {
-                reovim_out_data_append_to_screen(
-                    snapshot.buf.as_ptr(),
-                    &raw mut snapshot.len,
-                    STDOUT_FILENO,
-                    true,
-                );
-            }
-            if snapshot.len > 0 {
-                *SAVED_TAIL
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
-            }
-        }
-    } else if size != 0 {
-        // SAFETY: Caller passes readable `data[..size]`.
-        let bytes = unsafe { core::slice::from_raw_parts(data, size) };
+pub(super) fn reovim_out_data_ring_clear() {
+    SAVED_TAIL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
+pub(super) fn reovim_out_data_ring_flush() {
+    let mut snapshot = {
+        let mut guard = SAVED_TAIL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        core::mem::replace(&mut *guard, RingTail::new())
+    };
+    let len = reovim_out_data_append_to_screen(snapshot.as_slice(), STDOUT_FILENO, true);
+    snapshot.len = len;
+    if snapshot.len > 0 {
+        *SAVED_TAIL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
+    }
+}
+
+pub(super) fn reovim_out_data_ring_push(bytes: &[u8]) {
+    if !bytes.is_empty() {
         SAVED_TAIL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -218,6 +211,7 @@ pub(super) unsafe extern "C" fn reovim_out_data_ring(data: *const u8, size: usiz
     }
 }
 unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
+    // SAFETY: Caller passes `argv` populated by `reovim_out_data_append_to_screen` with an owned `xmemdupz` buffer, size, and fd.
     unsafe {
         let text = *argv;
         let size = (*argv.add(1)).addr();
@@ -262,23 +256,14 @@ fn complete_utf8_prefix_len(
     data.len()
 }
 
-unsafe extern "C" fn reovim_out_data_append_to_screen(
-    data: *const u8,
-    count: *mut usize,
-    fd: i32,
-    eof: bool,
-) {
-    // SAFETY: Caller supplies `data` readable for `*count` bytes and writable `count`.
+fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
+    let count = complete_utf8_prefix_len(data, eof, |tail| utfc_ptr2len_len(tail) as usize);
+    // SAFETY: `data` is readable for `count` bytes and `main_loop` fast events queue is valid on the main thread.
     unsafe {
-        let input = core::slice::from_raw_parts(data, *count);
-        *count = complete_utf8_prefix_len(input, eof, |tail| {
-            // SAFETY: `tail` is within the caller-provided buffer of length `tail.len()`.
-            utfc_ptr2len_len(tail.as_ptr(), tail.len() as i32) as usize
-        });
-        let copy = xmemdupz(data.cast(), *count).cast();
+        let copy = xmemdupz(data.as_ptr().cast(), count).cast();
         let mut args = [ptr::null_mut(); 10];
         args[0] = copy;
-        args[1] = ptr::without_provenance_mut(*count);
+        args[1] = ptr::without_provenance_mut(count);
         args[2] = ptr::without_provenance_mut(fd as usize);
         if crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
             let fast_events = *proc_host::proc_hf::main_loop()
@@ -295,23 +280,17 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
             reovim_out_data_event(args.as_mut_ptr());
         }
     }
+    count
 }
-pub(super) unsafe extern "C" fn reovim_out_data_cb(
-    stream: *mut c_void,
-    data: *const u8,
-    mut count: usize,
-    eof: bool,
-) -> usize {
-    unsafe {
-        if count > 0 {
-            if reovim_out_data_decide_throttle(count) {
-                reovim_out_data_ring(data, count);
-            } else {
-                let fd = stream.byte_add(stream_host::FD).cast::<i32>().read();
-                reovim_out_data_append_to_screen(data, &mut count, fd, eof);
-            }
-        }
-        count
+pub(super) fn reovim_out_data_cb(fd: i32, data: &[u8], eof: bool) -> usize {
+    if data.is_empty() {
+        return 0;
+    }
+    if reovim_out_data_decide_throttle(data.len()) {
+        reovim_out_data_ring_push(data);
+        data.len()
+    } else {
+        reovim_out_data_append_to_screen(data, fd, eof)
     }
 }
 

@@ -4,7 +4,7 @@ use crate::upcalls::*;
 use core::{ffi::c_void, marker::PhantomData, mem};
 use reovim_base::{
     Position,
-    typed_refs::{BufferRef, buf},
+    typed_refs::{LiveBuffer, buf},
 };
 
 pub(super) use crate::upcalls::{
@@ -137,12 +137,10 @@ pub(super) unsafe extern "C" fn utf_composinglike(
     unsafe { reovim_base::upcalls::reovim_upcall_l0_utf_composinglike(p1, p2, state) }
 }
 
-pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
-    // SAFETY: Caller guarantees `buffer` is a live `buf_T` with an initialized `MarkTree`.
+pub(super) fn metadata(buffer: LiveBuffer<'_>, kind: i32) -> u32 {
+    let tree = buffer.field_ptr(buf::MARKTREE).cast::<u8>();
+    // SAFETY: `LiveBuffer` guarantees `buffer` is a live `buf_T` with an initialized `MarkTree`.
     unsafe {
-        let tree = BufferRef::from_raw_unchecked(buffer)
-            .field(buf::MARKTREE)
-            .cast::<u8>();
         let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
         *meta.add(if kind == 0 {
             K_MT_META_LINES
@@ -152,7 +150,7 @@ pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 
     }
 }
 
-pub(super) unsafe extern "C" fn open_cinkeys(dir: i32, white: bool) -> bool {
+pub(super) unsafe fn open_cinkeys(dir: i32, white: bool) -> bool {
     let key = if dir == FORWARD {
         KEY_OPEN_FORW
     } else {

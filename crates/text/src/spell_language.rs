@@ -84,49 +84,49 @@ use crate::spell_characters::syntax;
 use crate::spell_dictionary::field;
 use crate::spell_output::buffer as current_buffer;
 /// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
-///
-/// # Safety
-/// Caller guarantees `a` and `b` are either null or NUL-terminated paths.
-pub unsafe fn same_file(a: *const u8, b: *const u8) -> bool {
-    // SAFETY: caller guarantees valid NUL-terminated path strings when non-null.
+pub fn same_file(a: Option<&CStr>, b: Option<&CStr>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    let mut expanded = [0u8; 4096];
+    // SAFETY: `a` is NUL-terminated and `expanded` has 4096 writable bytes.
     unsafe {
-        if a.is_null() || b.is_null() {
-            return false;
+        expand_env(a.as_ptr().cast(), expanded.as_mut_ptr(), 4096);
+    }
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::MetadataExt;
+        let expanded_bytes = CStr::from_bytes_until_nul(&expanded)
+            .map(CStr::to_bytes)
+            .unwrap_or(&expanded);
+        let pa = OsStr::from_bytes(expanded_bytes);
+        let pb = OsStr::from_bytes(b.to_bytes());
+        match (std::fs::metadata(pa), std::fs::metadata(pb)) {
+            (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+            _ => false,
         }
-        let mut expanded = [0u8; 4096];
-        expand_env(a, expanded.as_mut_ptr(), 4096);
-        #[cfg(unix)]
-        {
-            use core::ffi::CStr;
-            use std::ffi::OsStr;
-            use std::os::unix::ffi::OsStrExt;
-            use std::os::unix::fs::MetadataExt;
-            let pa = OsStr::from_bytes(CStr::from_ptr(expanded.as_ptr().cast()).to_bytes());
-            let pb = OsStr::from_bytes(CStr::from_ptr(b.cast()).to_bytes());
-            match (std::fs::metadata(pa), std::fs::metadata(pb)) {
-                (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
-                _ => false,
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            same_file_nonunix(expanded.as_ptr(), b)
-        }
+    }
+    #[cfg(not(unix))]
+    {
+        // SAFETY: `expanded` is NUL-terminated by `expand_env` and `b` is a valid `CStr`.
+        unsafe { same_file_nonunix(expanded.as_ptr(), b.as_ptr().cast()) }
     }
 }
 // snprintf's fixed literal/%s output, preserving raw bytes and capacity-1 truncation.
-/// # Safety
-/// Caller guarantees `out` has `capacity >= 1` bytes and each entry in `parts` is NUL-terminated.
-pub unsafe fn join(out: *mut u8, capacity: usize, parts: &[*const u8]) {
-    unsafe {
-        let mut used = 0;
-        for p in parts {
-            let n = text::length(*p).min(capacity - 1 - used);
-            ptr::copy_nonoverlapping(*p, out.add(used), n);
-            used += n;
-        }
-        *out.add(used) = 0;
+pub fn join(out: &mut [u8], parts: &[&[u8]]) {
+    if out.is_empty() {
+        return;
     }
+    let limit = out.len() - 1;
+    let mut used = 0;
+    for p in parts {
+        let n = p.len().min(limit - used);
+        out[used..used + n].copy_from_slice(&p[..n]);
+        used += n;
+    }
+    out[used] = 0;
 }
 unsafe fn callback(count: i32, names: *mut *mut u8, all: bool, state: *mut LoadState) -> bool {
     unsafe {
@@ -166,7 +166,6 @@ fn load(lang_cstr: &CStr) {
     // SAFETY: `lang` is a valid NUL-terminated `CStr`; runtimepath and buffer lock run on the main thread.
     unsafe {
         let mut filename = [0u8; 85];
-        let file = filename.as_mut_ptr();
         let mut state = LoadState::default();
         let lang_bytes = lang_cstr.to_bytes();
         let copy_len = lang_bytes.len().min(state.sl_lang.len() - 1);
@@ -175,35 +174,21 @@ fn load(lang_cstr: &CStr) {
         *field::<i32>(current_buffer(), OFF_B_LOCKED) += 1;
         let mut result = 0;
         for round in 1..=2 {
+            let enc_bytes = CStr::from_ptr(characters::encoding().cast()).to_bytes();
             join(
-                file,
-                80,
-                &[
-                    c"spell/".as_ptr().cast(),
-                    lang,
-                    c".".as_ptr().cast(),
-                    characters::encoding(),
-                    c".spl".as_ptr().cast(),
-                ],
+                &mut filename[..80],
+                &[b"spell/", lang_bytes, b".", enc_bytes, b".spl"],
             );
             result = do_in_runtimepath(
-                file,
+                filename.as_mut_ptr(),
                 0,
                 runtime_callback,
                 (&mut state as *mut LoadState).cast(),
             );
             if result == 0 && state.sl_lang[0] != 0 {
-                join(
-                    file,
-                    80,
-                    &[
-                        c"spell/".as_ptr().cast(),
-                        lang,
-                        c".ascii.spl".as_ptr().cast(),
-                    ],
-                );
+                join(&mut filename[..80], &[b"spell/", lang_bytes, b".ascii.spl"]);
                 result = do_in_runtimepath(
-                    file,
+                    filename.as_mut_ptr(),
                     0,
                     runtime_callback,
                     (&mut state as *mut LoadState).cast(),
@@ -229,14 +214,11 @@ fn load(lang_cstr: &CStr) {
             if *reovim_upcall_l2_undo_global_ptr(17).cast::<i32>() != 0 {
                 let mut command = [0u8; 512];
                 join(
-                    command.as_mut_ptr(),
-                    512,
+                    &mut command,
                     &[
-                        c"autocmd VimEnter * call v:lua.require'nvim.spellfile'.get('"
-                            .as_ptr()
-                            .cast(),
-                        lang,
-                        c"')|set spell".as_ptr().cast(),
+                        b"autocmd VimEnter * call v:lua.require'nvim.spellfile'.get('",
+                        lang_bytes,
+                        b"')|set spell",
                     ],
                 );
                 do_cmdline_cmd(command.as_ptr());
@@ -255,10 +237,14 @@ fn load(lang_cstr: &CStr) {
                 );
             }
         } else if !state.sl_slang.is_null() {
-            let end = text::length(file);
-            ptr::copy_nonoverlapping(c"add.spl".as_ptr().cast::<u8>(), file.add(end - 3), 8);
+            let end = text::length(filename.as_ptr());
+            ptr::copy_nonoverlapping(
+                c"add.spl".as_ptr().cast::<u8>(),
+                filename.as_mut_ptr().add(end - 3),
+                8,
+            );
             do_in_runtimepath(
-                file,
+                filename.as_mut_ptr(),
                 1,
                 runtime_callback,
                 (&mut state as *mut LoadState).cast(),
@@ -352,7 +338,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 let mut language = dictionary::first_lang_get();
                 while !language.is_null() {
                     let matched = if filename {
-                        same_file(name, (*language).fname_ptr())
+                        same_file(Some(CStr::from_ptr(name.cast())), (*language).fname_cstr())
                     } else {
                         crate::spell_output::case_equal(
                             name,
@@ -390,7 +376,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 language = dictionary::first_lang_get();
                 while !language.is_null() {
                     let matched = if filename {
-                        same_file(name, (*language).fname_ptr())
+                        same_file(Some(CStr::from_ptr(name.cast())), (*language).fname_cstr())
                     } else {
                         crate::spell_output::case_equal(
                             name,
@@ -455,8 +441,8 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     let mut i = 0;
                     while i < array.len {
                         let old = (*(*array.data.cast::<Language>().add(i as usize)).lp_slang)
-                            .fname_ptr();
-                        if !old.is_null() && same_file(file, old) {
+                            .fname_cstr();
+                        if old.is_some() && same_file(Some(CStr::from_ptr(file.cast())), old) {
                             break;
                         }
                         i += 1;
@@ -467,7 +453,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 }
                 let mut language = dictionary::first_lang_get();
                 while !language.is_null() {
-                    if same_file(file, (*language).fname_ptr()) {
+                    if same_file(Some(CStr::from_ptr(file.cast())), (*language).fname_cstr()) {
                         break;
                     }
                     language = (*language).sl_next;

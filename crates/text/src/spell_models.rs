@@ -253,6 +253,13 @@ impl Slang {
             .map_or(&[], |b| b.strip_suffix(&[0]).unwrap_or(b))
     }
 
+    #[inline]
+    pub fn fname_cstr(&self) -> Option<&core::ffi::CStr> {
+        self.sl_fname
+            .as_deref()
+            .and_then(|b| core::ffi::CStr::from_bytes_until_nul(b).ok())
+    }
+
     /// Increment the occurrence count for `word` by `count`, saturating at `u16::MAX`.
     pub fn record_wordcount(&mut self, word: &[u8], count: u8) {
         if let Some(entry) = self.sl_wordcount.get_mut(word) {

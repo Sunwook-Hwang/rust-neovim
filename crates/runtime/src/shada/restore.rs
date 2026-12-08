@@ -64,7 +64,7 @@ fn empty_view() -> View {
         skipcol: 0,
     }
 }
-unsafe fn search(mut e: Entry, force: bool) {
+fn search(mut e: Entry, force: bool) {
     // SAFETY: Main-thread search pattern restore; transfers ownership of `pattern` and `extra` when applied.
     unsafe {
         let EntryData::Search(s) = e.data else {
@@ -102,7 +102,7 @@ unsafe fn search(mut e: Entry, force: bool) {
         }
     }
 }
-unsafe fn replacement(mut e: Entry, force: bool) {
+fn replacement(mut e: Entry, force: bool) {
     // SAFETY: Main-thread substitute replacement restore; transfers ownership of `text` and `extra` when applied.
     unsafe {
         let EntryData::Substitution(text) = e.data else {
@@ -127,7 +127,7 @@ unsafe fn replacement(mut e: Entry, force: bool) {
         regtilde(text, i32::from(magic_isset()), false);
     }
 }
-unsafe fn register(mut e: Entry, force: bool) {
+fn register(mut e: Entry, force: bool) {
     // SAFETY: Main-thread register restore; transfers ownership of `contents` and `extra` when saved.
     unsafe {
         let EntryData::Register(r) = e.data else {
@@ -156,7 +156,7 @@ unsafe fn register(mut e: Entry, force: bool) {
         }
     }
 }
-unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool) {
+fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool) {
     // SAFETY: Caller supplies a valid global-mark or jump entry on the main thread.
     unsafe {
         let is_global = matches!(e.data, EntryData::GlobalMark(_));
@@ -253,7 +253,7 @@ unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, forc
         }
     }
 }
-unsafe fn buffers(mut e: Entry) {
+fn buffers(mut e: Entry) {
     // SAFETY: Main-thread buffer list restore; transfers `b.extra` to created buffers and drops the rest.
     unsafe {
         let EntryData::Buffers(items) = &mut e.data else {
@@ -302,7 +302,7 @@ struct Restore {
     histories: [Merger; 5],
 }
 impl Restore {
-    unsafe fn local_mark(&mut self, mut e: Entry) {
+    fn local_mark(&mut self, mut e: Entry) {
         // SAFETY: Caller supplies a valid local-mark or change entry on the main thread.
         unsafe {
             let is_local = matches!(e.data, EntryData::LocalMark(_));
@@ -369,29 +369,29 @@ impl Restore {
         }
     }
     fn consume(&mut self, mut e: Entry) {
-        // SAFETY: Main-thread dispatch of a parsed ShaDa `Entry` from `reovim_shada_read_next_item`.
-        unsafe {
-            match &mut e.data {
-                EntryData::Empty => std::process::abort(),
-                EntryData::Unknown { .. } | EntryData::Header(_) => {}
-                EntryData::Search(_) => search(e, self.force),
-                EntryData::Substitution(_) => replacement(e, self.force),
-                EntryData::History(h) => {
-                    if let Some(merger) = self.histories.get_mut(h.kind as usize) {
-                        reovim_shada_hms_insert(merger, e, true);
-                    }
+        match &mut e.data {
+            EntryData::Empty => std::process::abort(),
+            EntryData::Unknown { .. } | EntryData::Header(_) => {}
+            EntryData::Search(_) => search(e, self.force),
+            EntryData::Substitution(_) => replacement(e, self.force),
+            EntryData::History(h) => {
+                if let Some(merger) = self.histories.get_mut(h.kind as usize) {
+                    reovim_shada_hms_insert(merger, e, true);
                 }
-                EntryData::Register(_) => register(e, self.force),
-                EntryData::Variable(v) => {
-                    var_set_global(v.name, v.value);
-                    v.value.kind = 0;
-                }
-                EntryData::GlobalMark(_) | EntryData::Jump(_) => {
-                    global_mark(&mut self.files, e, self.force)
-                }
-                EntryData::Buffers(_) => buffers(e),
-                EntryData::LocalMark(_) | EntryData::Change(_) => self.local_mark(e),
             }
+            EntryData::Register(_) => register(e, self.force),
+            EntryData::Variable(v) => {
+                // SAFETY: Main-thread global variable assignment from a decoded ShaDa `Variable`.
+                unsafe {
+                    var_set_global(v.name, v.value);
+                }
+                v.value.kind = 0;
+            }
+            EntryData::GlobalMark(_) | EntryData::Jump(_) => {
+                global_mark(&mut self.files, e, self.force)
+            }
+            EntryData::Buffers(_) => buffers(e),
+            EntryData::LocalMark(_) | EntryData::Change(_) => self.local_mark(e),
         }
     }
     fn finish(&mut self, history: bool) {

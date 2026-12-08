@@ -5,7 +5,10 @@ use super::{
     retired::diff_update_host,
 };
 use crate::options::{field, load};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 struct Edit {
     first: i32,
@@ -37,73 +40,71 @@ impl Edit {
 
     // A deletion can cross several blocks. Consume only the part before the
     // next block and adjust the equivalent range in the other buffers.
-    unsafe fn delete_from(
+    fn delete_from(
         &mut self,
-        block: *mut Block,
+        block: &mut Block,
+        next_line: Option<i32>,
         last: i32,
         slot: usize,
         slots: &Buffers,
     ) -> bool {
-        unsafe {
-            let start = (*block).line[slot];
-            let next = (*block).next;
-            let next_line = next
-                .as_ref()
-                .map(|b| b.line[slot])
-                .filter(|&n| n - 1 <= self.last);
-            let mut trim = false;
-            let mut offset = 0;
-            let extra;
-            if start >= self.first {
-                if last <= self.last {
-                    extra = if let Some(n) = next_line {
-                        let used = n - self.remaining_from;
-                        self.deleted -= used;
-                        self.remaining_from = n;
-                        used - (*block).count[slot]
-                    } else {
-                        self.deleted - (*block).count[slot]
-                    };
-                    (*block).count[slot] = 0;
-                } else {
-                    offset = start - self.remaining_from;
-                    extra = offset;
-                    (*block).count[slot] -= self.last - start + 1;
-                    trim = true;
-                }
-                (*block).line[slot] = self.first;
-            } else if last < self.last {
-                (*block).count[slot] -= last - self.remaining_from + 1;
+        let start = block.line[slot];
+        let mut trim = false;
+        let mut offset = 0;
+        let extra;
+        if start >= self.first {
+            if last <= self.last {
                 extra = if let Some(n) = next_line {
-                    self.deleted -= n - self.remaining_from;
+                    let used = n - self.remaining_from;
+                    self.deleted -= used;
                     self.remaining_from = n;
-                    n - 1 - last
+                    used - block.count[slot]
                 } else {
-                    self.last - last
+                    self.deleted - block.count[slot]
                 };
-                trim = true;
+                block.count[slot] = 0;
             } else {
-                extra = 0;
-                (*block).count[slot] -= self.deleted;
+                offset = start - self.remaining_from;
+                extra = offset;
+                block.count[slot] -= self.last - start + 1;
+                trim = true;
             }
-            for i in active_slots(slots).filter(|&i| i != slot) {
-                (*block).line[i] = ((*block).line[i] - offset).max(1);
-                (*block).count[i] += extra;
-            }
-            trim
+            block.line[slot] = self.first;
+        } else if last < self.last {
+            block.count[slot] -= last - self.remaining_from + 1;
+            extra = if let Some(n) = next_line {
+                self.deleted -= n - self.remaining_from;
+                self.remaining_from = n;
+                n - 1 - last
+            } else {
+                self.last - last
+            };
+            trim = true;
+        } else {
+            extra = 0;
+            block.count[slot] -= self.deleted;
         }
+        for i in active_slots(slots).filter(|&i| i != slot) {
+            block.line[i] = (block.line[i] - offset).max(1);
+            block.count[i] += extra;
+        }
+        trim
     }
 }
 
 unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTabs) {
+    // SAFETY: `tab` is a live `tabpage_T` with verified `h` offsets and valid `Block` linked list.
     unsafe {
         let update = diff_update_host();
-        if reovim_diff_internal(super::retired::diff_flags(), *(*update.files).expr) {
+        if reovim_diff_internal(
+            super::retired::diff_flags(),
+            CStr::from_ptr((*(*update.files).expr).cast()),
+        ) {
             *field::<i32>(tab, h.invalid) = 1;
             *field::<i32>(tab, h.update) = 1;
         }
         let slots = &*field::<Buffers>(tab, h.buffers);
-        let head = field::<*mut Block>(tab, h.first);
+        let head = &mut *field::<*mut Block>(tab, h.first);
         let mut previous: *mut Block = ptr::null_mut();
         let mut block = *head;
         loop {
@@ -145,7 +146,12 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
                     (*block).line[slot] += edit.after;
                 } else {
                     let trim = if edit.deleted > 0 {
-                        edit.delete_from(block, last, slot, slots)
+                        let next_line = (*block)
+                            .next
+                            .as_ref()
+                            .map(|b| b.line[slot])
+                            .filter(|&n| n - 1 <= edit.last);
+                        edit.delete_from(&mut *block, next_line, last, slot, slots)
                     } else if start <= edit.first {
                         (*block).count[slot] += edit.inserted;
                         true

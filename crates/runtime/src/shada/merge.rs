@@ -62,7 +62,7 @@ use crate::upcalls_l3::{
 fn same_position(a: Mark, b: Mark) -> bool {
     a.position[..2] == b.position[..2]
 }
-unsafe fn same_file(a: Mark, b: Mark) -> bool {
+fn same_file(a: Mark, b: Mark) -> bool {
     // SAFETY: Caller supplies marks with valid NUL-terminated filenames.
     unsafe { CStr::from_ptr(a.filename.cast()) == CStr::from_ptr(b.filename.cast()) }
 }
@@ -89,7 +89,7 @@ pub(super) fn file_marks<'a>(
     }
     files.get_mut(name).unwrap()
 }
-unsafe fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
+fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
     // SAFETY: Caller supplies a valid local-mark `entry` on the main thread.
     unsafe {
         let Some(&m) = entry.mark() else {
@@ -141,60 +141,54 @@ unsafe fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
         *target = entry;
     }
 }
-unsafe fn merge_jump(list: &mut [Entry; 100], length: &mut usize, entry: Entry, check_file: bool) {
-    // SAFETY: Caller supplies mark entries with valid NUL-terminated filenames when `check_file` is set.
-    unsafe {
-        let Some(&em) = entry.mark() else {
-            return;
-        };
-        let mut i = *length as i32;
-        while i > 0 {
-            let old = &list[i as usize - 1];
-            if old.timestamp <= entry.timestamp {
-                if let Some(&om) = old.mark()
-                    && same_position(om, em)
-                    && (!check_file || same_file(om, em))
-                {
-                    i = -1;
-                }
-                break;
+fn merge_jump(list: &mut [Entry; 100], length: &mut usize, entry: Entry, check_file: bool) {
+    let Some(&em) = entry.mark() else {
+        return;
+    };
+    let mut i = *length as i32;
+    while i > 0 {
+        let old = &list[i as usize - 1];
+        if old.timestamp <= entry.timestamp {
+            if let Some(&om) = old.mark()
+                && same_position(om, em)
+                && (!check_file || same_file(om, em))
+            {
+                i = -1;
             }
-            i -= 1;
+            break;
         }
-        if let Some(pos) = marklist_insert_slot(list, *length, i as isize) {
-            list[pos] = entry;
-            *length = (*length + 1).min(100);
-        }
+        i -= 1;
+    }
+    if let Some(pos) = marklist_insert_slot(list, *length, i as isize) {
+        list[pos] = entry;
+        *length = (*length + 1).min(100);
     }
 }
-unsafe fn merge_numbered(list: &mut [Entry; 10], entry: Entry) {
-    // SAFETY: Caller supplies global-mark entries with valid NUL-terminated filenames.
-    unsafe {
-        let Some(&em) = entry.mark() else {
-            return;
+fn merge_numbered(list: &mut [Entry; 10], entry: Entry) {
+    let Some(&em) = entry.mark() else {
+        return;
+    };
+    for i in (0..10).rev() {
+        let old = &list[i];
+        let EntryData::GlobalMark(om) = old.data else {
+            continue;
         };
-        for i in (0..10).rev() {
-            let old = &list[i];
-            let EntryData::GlobalMark(om) = old.data else {
-                continue;
-            };
-            if old.timestamp == entry.timestamp
-                && old.extra.is_null()
-                && entry.extra.is_null()
-                && same_position(om, em)
-                && same_file(om, em)
-            {
-                return;
-            }
-            if old.timestamp >= entry.timestamp {
-                if i < 9 {
-                    replace_numbered_mark(list, i + 1, entry);
-                }
-                return;
-            }
+        if old.timestamp == entry.timestamp
+            && old.extra.is_null()
+            && entry.extra.is_null()
+            && same_position(om, em)
+            && same_file(om, em)
+        {
+            return;
         }
-        replace_numbered_mark(list, 0, entry);
+        if old.timestamp >= entry.timestamp {
+            if i < 9 {
+                replace_numbered_mark(list, i + 1, entry);
+            }
+            return;
+        }
     }
+    replace_numbered_mark(list, 0, entry);
 }
 pub(super) fn reovim_shada_read_when_writing(
     fp: &mut File,

@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
     ptr,
 };
@@ -360,7 +360,8 @@ unsafe fn defer(
 ) {
     unsafe {
         let ev = reovim_base::array_host::alloc(size_of::<Deferred>()).cast::<Deferred>();
-        let (filename, filename_size) = execution::duplicate_with_size(fname);
+        let fname_cstr = (!fname.is_null()).then(|| CStr::from_ptr(fname.cast()));
+        let (filename, filename_size) = execution::duplicate_with_size(fname_cstr);
         let io_copy = if !fname.is_null() && fname == io {
             // The first owned copy already contains the same terminated bytes.
             let size = filename_size;
@@ -368,7 +369,8 @@ unsafe fn defer(
             ptr::copy_nonoverlapping(filename, copied, size);
             copied
         } else {
-            execution::duplicate(io)
+            let io_cstr = (!io.is_null()).then(|| CStr::from_ptr(io.cast()));
+            execution::duplicate(io_cstr)
         };
         ev.write(Deferred {
             event,

@@ -392,12 +392,13 @@ pub unsafe fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *co
             CStr::from_ptr(text.cast()).to_bytes()
         };
         let group = find_bytes(bytes);
+        let text_cstr = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
         if group == ERROR {
-            super::retired::reovim_autocmd_group_message(0, text);
+            super::retired::reovim_autocmd_group_message(0, text_cstr);
             return;
         }
         if group == current_group() {
-            super::retired::reovim_autocmd_group_message(1, text);
+            super::retired::reovim_autocmd_group_message(1, None);
             return;
         }
         for event in 0..crate::autocmd::registry::COUNT {
@@ -408,7 +409,7 @@ pub unsafe fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *co
                 let pat = (*ac).pattern;
                 if !pat.is_null() && (*pat).group == group {
                     if legacy {
-                        super::retired::reovim_autocmd_group_message(2, text);
+                        super::retired::reovim_autocmd_group_message(2, None);
                         REGISTRY
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -459,13 +460,13 @@ pub unsafe fn reovim_autocmd_event_skip(
         match scan_event_list(bytes) {
             Ok(end_off) => input.add(end_off),
             Err(EventScanError::WildcardTrailing) => {
-                super::retired::reovim_autocmd_group_message(3, input);
+                super::retired::reovim_autocmd_group_message(3, Some(CStr::from_ptr(input.cast())));
                 ptr::null_mut()
             }
             Err(EventScanError::UnknownEvent(off)) => {
                 super::retired::reovim_autocmd_group_message(
                     if have_group { 4 } else { 5 },
-                    input.add(off),
+                    Some(CStr::from_ptr(input.add(off).cast())),
                 );
                 ptr::null_mut()
             }

@@ -309,7 +309,7 @@ pub fn fold(slang: &Slang, input: &[u8], folded: bool, res: &mut [u8; 254]) {
     }
 }
 
-unsafe fn eval(word: *const u8) -> *mut u8 {
+fn eval(word: &CStr) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `word` on the main thread.
     unsafe {
         let w = window();
@@ -322,22 +322,22 @@ unsafe fn eval(word: *const u8) -> *mut u8 {
                 let p = (*language).lp_slang;
                 if (*p).sl_sal.has_rules() {
                     let mut sound = [0u8; 254];
-                    let bytes = CStr::from_ptr(word.cast()).to_bytes();
-                    fold(&*p, bytes, false, &mut sound);
+                    fold(&*p, word.to_bytes(), false, &mut sound);
                     return allocation::reovim_xstrdup(sound.as_ptr());
                 }
                 i += 1;
             }
         }
-        allocation::reovim_xstrdup(word)
+        allocation::reovim_xstrdup(word.as_ptr().cast())
     }
 }
 
 /// # Safety
 /// `word` is a valid NUL-terminated C string on the main thread.
 pub unsafe extern "C-unwind" fn reovim_spell_phonetic_eval(word: *const u8) -> *mut u8 {
-    // SAFETY: Forwarded to `eval` with caller's NUL-terminated `word`.
-    unsafe { eval(word) }
+    // SAFETY: `word` is a valid NUL-terminated C string on the main thread.
+    let word = unsafe { CStr::from_ptr(word.cast()) };
+    eval(word)
 }
 
 /// Pure Safe Rust check for whether a SAL rule suffix contains the `<` follow-up directive.

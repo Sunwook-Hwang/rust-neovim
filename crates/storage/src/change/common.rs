@@ -35,10 +35,17 @@ fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i
 
 /// # Safety
 /// Buffer and all tab windows remain live across Native folding/diff callbacks.
-pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end: i32, extra: i32) {
-    // SAFETY: Caller guarantees `buffer` and all tab/window chains remain live on the main thread.
+pub unsafe fn change_common(
+    buf_ref: LiveBuffer<'_>,
+    mut line: i32,
+    column: i32,
+    end: i32,
+    extra: i32,
+) {
+    // SAFETY: Caller guarantees `buf_ref` and all tab/window chains remain live on the main thread.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(buffer);
+        let buffer = buf_ref.as_ptr();
+        let buf_ref = buf_ref.raw();
         notify::reovim_change_modified(buffer);
         for win in WindowIter::from_raw(*window::first_win()) {
             if win.read(win::BUFFER) == buffer

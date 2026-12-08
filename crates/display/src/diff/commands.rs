@@ -91,7 +91,8 @@ unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
     }
 }
 
-unsafe fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
+fn include_neighbor(e: &mut Exarg) {
+    // SAFETY: Current window and buffer are live editor objects on the main thread.
     unsafe {
         let mut status = 0;
         if e.line1
@@ -120,7 +121,8 @@ unsafe fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
     }
 }
 
-unsafe fn finish(tabs: &DiffTabs) {
+fn finish(tabs: &DiffTabs) {
+    // SAFETY: `tabs` is verified and main-thread window/buffer/tabpage globals are live.
     unsafe {
         let update = diff_update_host();
         super::retired::set_diff_busy(false);
@@ -178,7 +180,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
         };
         super::retired::set_diff_busy(true);
         if (*e).addr_count == 0 {
-            include_neighbor(&mut *e, tabs);
+            include_neighbor(&mut *e);
         }
         let mut save = MaybeUninit::<AutoCommandSave>::uninit();
         if (*e).cmdidx != commands.get {
@@ -208,14 +210,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
                 return;
             }
         }
-        reovim_diffgetput(
-            (*e).addr_count,
-            current as i32,
-            from as i32,
-            to as i32,
-            (*e).line1,
-            (*e).line2,
-        );
+        reovim_diffgetput((*e).addr_count, current, from, to, (*e).line1, (*e).line2);
         if (*e).cmdidx != commands.get {
             if *crate::startup::globals_retired::KeyTyped
                 .get()

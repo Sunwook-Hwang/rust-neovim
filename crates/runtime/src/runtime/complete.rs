@@ -93,7 +93,7 @@ fn scan_pack_subdir(
 /// (e.g. `getcompletion("", "color")`, `getcompletion("", "filetype")`).
 /// Returns `None` if `'wildignore'` is non-empty or any `rtp`/`pp` entry uses glob
 /// metacharacters so callers fall back to `reovim_globpath`.
-unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> Option<GArray> {
+fn fast_empty_rt_dir_matches(flags: i32, names: &[&CStr]) -> Option<GArray> {
     // SAFETY: Main-thread read of global `p_wig` (`'wildignore'`).
     let wig = unsafe {
         *crate::startup::globals_retired::p_wig
@@ -113,17 +113,13 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
             .cast_const()
             .cast::<i32>()
     } != 0;
-    let mut dir_names = Vec::new();
-    // SAFETY: `names` is a NULL-terminated array of NUL-terminated C strings.
-    unsafe {
-        while !(*names).is_null() {
-            let dir = CStr::from_ptr((*names).cast()).to_str().ok()?;
-            if dir.is_empty() {
-                return None;
-            }
-            dir_names.push(dir);
-            names = names.add(1);
+    let mut dir_names = Vec::with_capacity(names.len());
+    for &name in names {
+        let dir = name.to_str().ok()?;
+        if dir.is_empty() {
+            return None;
         }
+        dir_names.push(dir);
     }
     let rtp_entries = if flags & NO_RTP == 0 {
         // SAFETY: Main-thread read of global `p_rtp`.
@@ -214,29 +210,23 @@ unsafe fn collect(
         reovim_globpath(path, pat.as_mut_ptr(), output, flags, dirs);
     }
 }
-unsafe fn finish(output: GArray, count: *mut i32, files: *mut *mut *mut u8) -> i32 {
-    unsafe {
-        *count = output.len;
-        *files = output.data.cast();
-        i32::from(output.len > 0)
-    }
+fn finish(output: GArray, count: &mut i32, files: &mut *mut *mut u8) -> i32 {
+    *count = output.len;
+    *files = output.data.cast();
+    i32::from(output.len > 0)
 }
-unsafe fn runtime_matches(
-    pattern: &[u8],
-    flags: i32,
-    keep_ext: bool,
-    mut names: *const *const u8,
-) -> GArray {
-    if pattern.is_empty() && !keep_ext {
-        // SAFETY: `names` is a NULL-terminated array of C strings on the main thread.
-        if let Some(fast) = unsafe { fast_empty_rt_dir_matches(flags, names) } {
-            return fast;
-        }
+fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) -> GArray {
+    if pattern.is_empty()
+        && !keep_ext
+        && let Some(fast) = fast_empty_rt_dir_matches(flags, names)
+    {
+        return fast;
     }
     let mut output = new_matches();
+    // SAFETY: Main-thread read of `p_rtp`/`p_pp` and mutation of glob-expanded match `GArray`.
     unsafe {
-        while !(*names).is_null() {
-            let dir = CStr::from_ptr((*names).cast()).to_bytes();
+        for &name in names {
+            let dir = name.to_bytes();
             let mut base = dir.to_vec();
             if !dir.is_empty() {
                 base.push(b'/');
@@ -285,7 +275,6 @@ unsafe fn runtime_matches(
                     }
                 }
             }
-            names = names.add(1);
         }
         let sep_count = pattern
             .iter()
@@ -337,8 +326,19 @@ pub(crate) unsafe fn reovim_expand_rt_dir(
     // SAFETY: `pat` is a NUL-terminated C string, `names` is a NULL-terminated array of C strings,
     // and `count`/`files` are valid output pointers on the main thread.
     unsafe {
-        let output = runtime_matches(CStr::from_ptr(pat.cast()).to_bytes(), flags, false, names);
-        finish(output, count, files)
+        let mut dir_names = Vec::new();
+        let mut cur = names;
+        while !(*cur).is_null() {
+            dir_names.push(CStr::from_ptr((*cur).cast()));
+            cur = cur.add(1);
+        }
+        let output = runtime_matches(
+            CStr::from_ptr(pat.cast()).to_bytes(),
+            flags,
+            false,
+            &dir_names,
+        );
+        finish(output, &mut *count, &mut *files)
     }
 }
 pub(super) unsafe fn reovim_expand_runtime_cmd(
@@ -350,12 +350,7 @@ pub(super) unsafe fn reovim_expand_runtime_cmd(
     // SAFETY: `pat` is a NUL-terminated C string and `count`/`files` are valid output pointers.
     unsafe {
         let prefix = CStr::from_ptr(pat.cast()).to_bytes();
-        let mut output = runtime_matches(
-            prefix,
-            flags,
-            true,
-            [c"".as_ptr().cast(), ptr::null()].as_ptr(),
-        );
+        let mut output = runtime_matches(prefix, flags, true, &[c""]);
         if flags == 0 {
             for value in [c"START", c"OPT", c"PACK", c"ALL"] {
                 if value.to_bytes().starts_with(prefix) {
@@ -366,7 +361,7 @@ pub(super) unsafe fn reovim_expand_runtime_cmd(
                 }
             }
         }
-        finish(output, count, files)
+        finish(output, &mut *count, &mut *files)
     }
 }
 pub(crate) unsafe fn reovim_expand_packadd_dir(
@@ -401,6 +396,6 @@ pub(crate) unsafe fn reovim_expand_packadd_dir(
         if output.len != 0 {
             ga_remove_duplicate_strings(&mut output);
         }
-        finish(output, count, files)
+        finish(output, &mut *count, &mut *files)
     }
 }

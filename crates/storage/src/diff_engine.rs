@@ -147,7 +147,8 @@ fn validate_file_sizes(a_size: i32, b_size: i32) -> bool {
     a_size <= MAX_DIFF_FILE_SIZE && b_size <= MAX_DIFF_FILE_SIZE
 }
 
-unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
+fn folded_line(source: &CStr, destination: &mut [u8]) {
+    let source = source.to_bytes();
     let mut i = 0;
     while i < source.len() {
         let byte = source[i];
@@ -156,8 +157,8 @@ unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
             i += 1;
             continue;
         }
-        // SAFETY: `source` is a NUL-terminated editor line slice so `source.as_ptr().add(i)`
-        // is valid for UTF-8 cluster and case-fold inspection.
+        // SAFETY: `source` comes from a `&CStr` (NUL-terminated editor line), so
+        // `source.as_ptr().add(i)` is valid for UTF-8 cluster and case-fold inspection.
         unsafe {
             let p = source.as_ptr().add(i);
             let cluster = crate::upcalls::reovim_upcall_l2_diff_cluster(p) as usize;
@@ -216,12 +217,12 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
         let data = xmalloc(size as usize).cast::<u8>();
         let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
         for n in start..=end {
-            let src =
-                CStr::from_ptr(crate::upcalls::reovim_upcall_l2s_ml_get_buf(buffer, n).cast())
-                    .to_bytes();
+            let src_cstr =
+                CStr::from_ptr(crate::upcalls::reovim_upcall_l2s_ml_get_buf(buffer, n).cast());
+            let src = src_cstr.to_bytes();
             let (line, rest) = dest.split_at_mut(src.len());
             if ignore_case {
-                folded_line(src, line);
+                folded_line(src_cstr, line);
             } else {
                 copy_escaped_line(src, line);
             }

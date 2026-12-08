@@ -23,7 +23,8 @@ unsafe fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Bloc
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool {
+pub(super) unsafe fn reovim_valid_diff(needle: *const Block) -> bool {
+    // SAFETY: `current_head()` heads a valid linked list of `Block`s; `needle` is only compared by address.
     unsafe {
         let mut current = diff_tabs().current_head();
         while !current.is_null() {
@@ -71,26 +72,24 @@ pub struct DiffLine {
     pub offset: i32,
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_change_parse(
+pub(super) fn reovim_diff_change_parse(
     line: &DiffLine,
     change: &Change,
-    start: *mut i32,
-    end: *mut i32,
+    start: &mut i32,
+    end: &mut i32,
     simple: bool,
 ) -> bool {
     let slot = line.slot as usize;
-    unsafe {
-        *start = if change.start_line[slot] < line.offset {
-            0
-        } else {
-            change.start[slot]
-        };
-        *end = if change.end_line[slot] > line.offset {
-            i32::MAX
-        } else {
-            change.end[slot]
-        };
-    }
+    *start = if change.start_line[slot] < line.offset {
+        0
+    } else {
+        change.start[slot]
+    };
+    *end = if change.end_line[slot] > line.offset {
+        i32::MAX
+    } else {
+        change.end[slot]
+    };
     !simple
         && (0..SLOTS).all(|i| {
             i == slot
@@ -163,14 +162,20 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
                     .read(reovim_state::typed_refs::win::BOTLINE)
             && !(*block).matched
             && reovim_diff_linematch(
-                block,
+                &*block,
                 slots,
                 flags & 0x1000 != 0,
                 super::retired::linematch_lines(),
             )
             && reovim_diff_check_sanity(&*block, slots, crate::value::window::BUF_LINES)
         {
-            reovim_run_linematch_algorithm(block, slots, flags & 0x18 != 0, first, flags & 4 != 0);
+            reovim_run_linematch_algorithm(
+                block,
+                slots,
+                flags & 0x18 != 0,
+                &mut *first,
+                flags & 4 != 0,
+            );
         }
         let mut fill = 0;
         while line == (*block).line[slot] + (*block).count[slot] {
@@ -206,7 +211,8 @@ pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> 
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32) {
+pub(super) fn reovim_diff_fold_update(block: &Block, skip: i32) {
+    // SAFETY: Main-thread window list and current tabpage diff buffers are live editor state.
     unsafe {
         let tabs = diff_tabs();
         let mut win = *crate::value::window::host::first_win();

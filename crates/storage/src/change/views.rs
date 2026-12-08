@@ -88,7 +88,7 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
                 .cast::<usize>()
                 > 0
         {
-            end += 1 + i32::from(extra < 0 && retired::metadata(b, 0) != 0);
+            end += 1 + i32::from(extra < 0 && retired::metadata(buf_ref.as_live(), 0) != 0);
         }
         let next = update_mod_region(
             ModRegion {
@@ -146,8 +146,15 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
         }
         if (extra < 0
             && win_ref.read(win::WRAP) != 0
-            && retired::metadata(win_ref.read(win::BUFFER), 1) != 0)
-            || (extra != 0 && retired::metadata(win_ref.read(win::BUFFER), 0) != 0)
+            && retired::metadata(
+                BufferRef::from_raw_unchecked(win_ref.read(win::BUFFER)).as_live(),
+                1,
+            ) != 0)
+            || (extra != 0
+                && retired::metadata(
+                    BufferRef::from_raw_unchecked(win_ref.read(win::BUFFER)).as_live(),
+                    0,
+                ) != 0)
         {
             end += 1;
         }
@@ -220,7 +227,13 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
         {
             diff_redraw(line, end);
         }
-        common::change_common(b, line, col, end, extra);
+        common::change_common(
+            BufferRef::from_raw_unchecked(b).as_live(),
+            line,
+            col,
+            end,
+            extra,
+        );
         if event {
             retired::update_changes(
                 b,
@@ -238,9 +251,15 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
     // SAFETY: Main-thread current buffer and window globals are live across notification callbacks.
     unsafe {
         reovim_change_redraw_range(current(), line, line + 1, 0);
-        common::change_common(current(), line, col, line + 1, 0);
+        common::change_common(
+            BufferRef::from_raw_unchecked(current()).as_live(),
+            line,
+            col,
+            line + 1,
+            0,
+        );
         if retired::spell_check_window(*window::current_win())
-            && line < (*lines(current())).count
+            && line < (*lines(BufferRef::from_raw_unchecked(current()).as_live())).count
             && !CStr::from_ptr((*glob::CPO.ptr()).cast())
                 .to_bytes()
                 .contains(&b'$')

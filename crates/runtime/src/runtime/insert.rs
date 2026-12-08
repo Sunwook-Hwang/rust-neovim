@@ -138,8 +138,9 @@ pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -
             return 0;
         };
         let afterdir = crate::paths::native::concat_fnames(fname, c"after".as_ptr().cast());
+        let ad_cstr = CStr::from_ptr(afterdir.cast());
         let has_after = if is_pack {
-            reovim_pack_has_entries(afterdir)
+            reovim_pack_has_entries(ad_cstr)
         } else {
             reovim_os_isdir(afterdir)
         };
@@ -152,7 +153,7 @@ pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -
         )
         .to_bytes();
         let file = CStr::from_ptr(fname.cast()).to_bytes();
-        let ad = CStr::from_ptr(afterdir.cast()).to_bytes();
+        let ad = ad_cstr.to_bytes();
         let addlen = file.len() + 1;
         let afterlen = if has_after { ad.len() + 1 } else { 0 };
         let (mut new_buf, first, after_pos) =

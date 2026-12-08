@@ -7,7 +7,7 @@ use crate::{
     value::{Callback, CallbackPayload, abi_types::ScriptContext, mbyte::Position},
 };
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     mem::size_of,
     ptr,
     sync::atomic::{AtomicU64, Ordering},
@@ -44,16 +44,9 @@ fn next_intern_tick() -> u64 {
 }
 
 #[inline(never)]
-pub(super) unsafe fn intern_or_compile_regex(
-    text: *const u8,
-    length: usize,
-) -> Option<(*mut c_void, i8)> {
-    // SAFETY: Caller guarantees `text..text+length` is valid and runs on the main editor thread.
-    let (pat_slice, compile_opts) = unsafe {
-        let pat_slice = core::slice::from_raw_parts(text, length);
-        let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
-        (pat_slice, compile_opts)
-    };
+pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, i8)> {
+    // SAFETY: Main-thread editor call; reads option globals used as regex cache key.
+    let compile_opts = unsafe { reovim_base::globals_retired::regex_compile_options_key() };
     if let Some(hit) = INTERNED_REGEX.with(|c| {
         let mut cache = c.borrow_mut();
         cache
@@ -73,11 +66,11 @@ pub(super) unsafe fn intern_or_compile_regex(
         return Some(hit);
     }
     let mut allow_dirs: i8 = 0;
-    // SAFETY: `text..text+length` is the caller's valid pattern slice and `allow_dirs` is a live local.
+    // SAFETY: `pat_slice` is a valid byte slice of length `pat_slice.len()` and `allow_dirs` is a live local.
     let regex = unsafe {
         super::retired::file_pat_to_reg_pat(
-            text,
-            text.add(length),
+            pat_slice.as_ptr(),
+            pat_slice.as_ptr().add(pat_slice.len()),
             ptr::addr_of_mut!(allow_dirs).cast(),
             1,
         )
@@ -184,14 +177,6 @@ pub struct ActiveCommand {
     pub data: *mut ApiObject,
     pub next: *mut ActiveCommand,
 }
-unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        let p = reovim_base::array_host::alloc(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, length);
-        *p.add(length) = 0;
-        p
-    }
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i8)]
 pub(crate) enum FastPatternKind {
@@ -286,8 +271,13 @@ unsafe fn register(
         let mut number = 0;
         let mut normalized = [0u8; 25];
         if local {
-            number = local_number(text, length);
-            normalize(normalized.as_mut_ptr(), text, length, number);
+            let pat_slice = if length > 0 {
+                core::slice::from_raw_parts(text, length as usize)
+            } else {
+                &[]
+            };
+            number = local_number(pat_slice);
+            normalize(&mut normalized, pat_slice, number);
             text = normalized.as_ptr();
             length = string_len(text) as i32;
         }
@@ -326,9 +316,7 @@ unsafe fn register(
                 if let Some(fast_kind) = classify_fast_pattern(target_bytes) {
                     (*pat).regex = ptr::null_mut();
                     (*pat).allow_dirs = fast_kind as i8;
-                } else if let Some((prog, allow_dirs)) =
-                    intern_or_compile_regex(text, length as usize)
-                {
+                } else if let Some((prog, allow_dirs)) = intern_or_compile_regex(target_bytes) {
                     (*pat).regex = prog;
                     (*pat).allow_dirs = allow_dirs;
                 } else {
@@ -337,7 +325,7 @@ unsafe fn register(
                 }
             }
             (*pat).refs = 0;
-            (*pat).pattern = duplicate(text, length as usize);
+            (*pat).pattern = super::execution::duplicate_bytes(target_bytes);
             (*pat).len = length;
             if event == EVENTS[0]
                 && (*crate::autocmd::registry::COMMANDS.add(EVENTS[0] as usize)).size == 0
@@ -384,7 +372,8 @@ unsafe fn register(
         (*ac).pattern = pat;
         (*ac).id = id;
         if !command.is_null() {
-            (*ac).command = duplicate(command, string_len(command));
+            (*ac).command =
+                super::execution::duplicate_bytes(CStr::from_ptr(command.cast()).to_bytes());
             // Repeated deletion can reach callback_free after clearing command.
             // The inactive callback must carry a defined NONE value in Rust storage.
             (*ac).callback = Callback {
@@ -410,7 +399,7 @@ unsafe fn register(
         (*ac).desc = if desc.is_null() {
             ptr::null_mut()
         } else {
-            duplicate(desc, string_len(desc))
+            super::execution::duplicate_bytes(CStr::from_ptr(desc.cast()).to_bytes())
         };
         1
     }
@@ -439,8 +428,13 @@ unsafe fn event(
         while length != 0 {
             let end = text.add(length as usize);
             if local_pattern(text, length) {
-                let number = local_number(text, length);
-                normalize(normalized.as_mut_ptr(), text, length, number);
+                let pat_slice = if length > 0 {
+                    core::slice::from_raw_parts(text, length as usize)
+                } else {
+                    &[]
+                };
+                let number = local_number(pat_slice);
+                normalize(&mut normalized, pat_slice, number);
                 text = normalized.as_ptr();
                 length = string_len(text) as i32;
             }

@@ -40,7 +40,8 @@ fn split_output_lines(data: &mut [u8], binary: bool) -> (Vec<(usize, usize)>, us
     }
     (lines, start)
 }
-pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
+pub(super) fn reovim_read_input(out: &mut NativeVec<u8>) {
+    // SAFETY: `current_buf()` points to a live `buf_T` and `out` is a valid `NativeVec<u8>` out-buffer.
     unsafe {
         let buf = *crate::value::window::host::current_buf();
         window::reovim_read_buffer_into(
@@ -51,67 +52,60 @@ pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
             buf.byte_add(crate::storage::undo::retired::B_OP_END)
                 .cast::<i32>()
                 .read(),
-            out.cast(),
+            (out as *mut NativeVec<u8>).cast(),
         );
     }
 }
-unsafe fn cursor() -> *mut i32 {
-    // SAFETY: `current_win()` points to a live `win_T` and `Position::line` is its first `i32` field.
+fn append(line: &mut [u8], explicit_len: bool) -> i32 {
+    let len = if explicit_len { line.len() as i32 } else { 0 };
+    // SAFETY: `current_win()` points to a live `win_T`, `win::CURSOR` starts with `i32` line, and `line` is valid for `ml_append_current`.
     unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+        let lnum = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
         )
         .field(reovim_state::typed_refs::win::CURSOR)
-        .cast()
-    }
-}
-unsafe fn append(data: *mut u8, len: i32) {
-    unsafe {
-        let lnum = cursor();
+        .cast::<i32>();
         let before = *lnum;
         *lnum = before + 1;
-        memline::reovim_ml_append_current(before, data, len, 0);
+        memline::reovim_ml_append_current(before, line.as_mut_ptr(), len, 0);
+        *lnum
     }
 }
-pub(super) unsafe extern "C" fn reovim_write_output(
-    data: *mut u8,
-    size: usize,
-    eof: bool,
-) -> usize {
-    // SAFETY: Caller provides `data` writable for `size` bytes (or null) on the main thread.
-    unsafe {
-        if data.is_null() {
-            return 0;
-        }
+pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
+    let size = data.len();
+    // SAFETY: `current_buf()` points to a live `buf_T` on the main thread.
+    let binary = unsafe {
         let current = crate::value::window::host::current_buf();
-        let binary = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
             .read(reovim_state::typed_refs::buf::BINARY)
-            != 0;
-        let (lines, mut start) =
-            split_output_lines(core::slice::from_raw_parts_mut(data, size), binary);
-        for (line_start, line_len) in lines {
-            append(data.add(line_start), line_len as i32);
-        }
+            != 0
+    };
+    let (lines, mut start) = split_output_lines(data, binary);
+    for (line_start, line_len) in lines {
+        append(&mut data[line_start..line_start + line_len], true);
+    }
+    let lnum = if eof && start < size {
+        let mut tail = Vec::with_capacity(size - start + 1);
+        tail.extend_from_slice(&data[start..size]);
+        tail.push(0);
+        start = size;
+        append(&mut tail, false)
+    } else {
+        0
+    };
+    // SAFETY: `current_buf()` points to a live `buf_T` on the main thread, and `reovim_upcall_l6u_flush()` flushes UI output.
+    unsafe {
         if eof {
-            let lnum = if start < size {
-                append(data.add(start), 0);
-                start = size;
-                *cursor()
-            } else {
-                0
-            };
+            let current = crate::value::window::host::current_buf();
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
                 .write(reovim_state::typed_refs::buf::NOEOL_LINE, lnum);
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        start
     }
+    start
 }
-pub(super) unsafe extern "C" fn reovim_shell_write_cb(
-    stream: *mut c_void,
-    status: i32,
-    error: *const u8,
-) {
+pub(super) unsafe fn reovim_shell_write_cb(stream: *mut c_void, status: i32, error: *const u8) {
+    // SAFETY: Caller passes a valid libuv `stream` pointer and NUL-terminated `error` format string.
     unsafe {
         if status != 0 {
             let mut args = [

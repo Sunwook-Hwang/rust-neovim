@@ -581,9 +581,10 @@ unsafe fn match_backref(sub: *mut Sub, idx: i32, length: *mut i32) -> i32 {
         }
     }
 }
-unsafe fn match_zref(idx: i32, length: *mut i32) -> i32 {
+fn match_zref(idx: i32, length: &mut i32) -> i32 {
+    cleanup_zsubexpr();
+    // SAFETY: `ext_in()` and `rex().input` point to valid C strings for active `\z1`-`\z9` matching.
     unsafe {
-        cleanup_zsubexpr();
         let m = *ext_in();
         if m.is_null() || (*m).matches[idx as usize].is_null() {
             *length = 0;
@@ -616,10 +617,10 @@ pub(super) unsafe fn nfa_regtry(
         // Single-line positions and used counts are already zeroed above.
         // Multi-line positions require the distinct -1 sentinel.
         if (*rex()).single.is_null() {
-            clear_sub(&raw mut subs.normal);
-            clear_sub(&raw mut subs.syntax);
-            clear_sub(&raw mut m.normal);
-            clear_sub(&raw mut m.syntax);
+            clear_sub(&mut subs.normal);
+            clear_sub(&mut subs.syntax);
+            clear_sub(&mut m.normal);
+            clear_sub(&mut m.syntax);
         }
         let result = execution::nfa_regmatch(prog, (*prog).start, &mut subs, &mut m);
         if result == 0 || result == -1 {
@@ -679,16 +680,18 @@ pub(super) unsafe fn nfa_regtry(
                     {
                         let mut line = ptr::null_mut();
                         reg_getline_common(pos.start_line, 1, &mut line, ptr::null_mut());
-                        (**ext_out()).matches[i] = duplicate(
+                        (**ext_out()).matches[i] = duplicate(core::slice::from_raw_parts(
                             line.offset(pos.start_col as isize),
                             (pos.end_col - pos.start_col) as usize,
-                        );
+                        ));
                     }
                 } else {
                     let pos = subs.syntax.positions.single[i];
                     if !pos.start.is_null() && !pos.end.is_null() {
-                        (**ext_out()).matches[i] =
-                            duplicate(pos.start, pos.end.offset_from(pos.start) as usize);
+                        (**ext_out()).matches[i] = duplicate(core::slice::from_raw_parts(
+                            pos.start,
+                            pos.end.offset_from(pos.start) as usize,
+                        ));
                     }
                 }
             }
@@ -972,84 +975,82 @@ unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
 fn emit(c: i32) {
     postfix_push(c);
 }
-unsafe fn nfa_regconcat() -> i32 {
-    unsafe {
-        let mut first = true;
-        loop {
-            let c = peekchr();
-            match c {
-                0 | -132 | -218 | -215 => return 1,
-                -166 | -157 | -189 => {
-                    regflags_or(match c {
-                        -166 => 8,
-                        -157 => 1,
-                        _ => 2,
-                    });
-                    skipchr_keepstart();
+fn nfa_regconcat() -> i32 {
+    let mut first = true;
+    loop {
+        let c = peekchr();
+        match c {
+            0 | -132 | -218 | -215 => return 1,
+            -166 | -157 | -189 => {
+                regflags_or(match c {
+                    -166 => 8,
+                    -157 => 1,
+                    _ => 2,
+                });
+                skipchr_keepstart();
+            }
+            -138 | -147 | -179 | -170 => {
+                reg_magic_set(match c {
+                    -138 => 4,
+                    -147 => 3,
+                    -179 => 2,
+                    _ => 1,
+                });
+                skipchr_keepstart();
+                PARSER_CURSOR.set_curchr(-1);
+            }
+            _ => {
+                if nfa_regpiece() == 0 {
+                    return 0;
                 }
-                -138 | -147 | -179 | -170 => {
-                    reg_magic_set(match c {
-                        -138 => 4,
-                        -147 => 3,
-                        -179 => 2,
-                        _ => 1,
-                    });
-                    skipchr_keepstart();
-                    PARSER_CURSOR.set_curchr(-1);
-                }
-                _ => {
-                    if nfa_regpiece() == 0 {
-                        return 0;
-                    }
-                    if first {
-                        first = false;
-                    } else {
-                        emit(NFA_CONCAT);
-                    }
+                if first {
+                    first = false;
+                } else {
+                    emit(NFA_CONCAT);
                 }
             }
         }
     }
 }
-unsafe fn nfa_regbranch() -> i32 {
-    unsafe {
-        let mut pos = postfix_len();
+fn nfa_regbranch() -> i32 {
+    let mut pos = postfix_len();
+    if nfa_regconcat() == 0 {
+        return 0;
+    }
+    while peekchr() == -218 {
+        skipchr();
+        if pos == postfix_len() {
+            emit(NFA_EMPTY);
+        }
+        emit(NFA_NOPEN);
+        emit(NFA_PREV_ATOM_NO_WIDTH);
+        pos = postfix_len();
         if nfa_regconcat() == 0 {
             return 0;
-        }
-        while peekchr() == -218 {
-            skipchr();
-            if pos == postfix_len() {
-                emit(NFA_EMPTY);
-            }
-            emit(NFA_NOPEN);
-            emit(NFA_PREV_ATOM_NO_WIDTH);
-            pos = postfix_len();
-            if nfa_regconcat() == 0 {
-                return 0;
-            }
-            if pos == postfix_len() {
-                emit(NFA_EMPTY);
-            }
-            emit(NFA_CONCAT);
         }
         if pos == postfix_len() {
             emit(NFA_EMPTY);
         }
-        1
+        emit(NFA_CONCAT);
     }
+    if pos == postfix_len() {
+        emit(NFA_EMPTY);
+    }
+    1
 }
-unsafe fn compile_error(message: *const u8) -> i32 {
+fn compile_error(msg: &core::ffi::CStr) -> i32 {
+    // SAFETY: `msg` is a valid CStr and `rc_did_emsg()` is the editor-thread flag.
     unsafe {
-        super::message(message);
+        super::message(msg.as_ptr().cast());
         *rc_did_emsg() = true;
     }
     0
 }
-unsafe fn bracket_error(message: *const u8) -> i32 {
+fn bracket_error(msg: &core::ffi::CStr) -> i32 {
+    // SAFETY: `msg` is a valid CStr and `rc_did_emsg()` is the editor-thread flag.
     unsafe {
         crate::spell_affix::semsg_fmt(
-            message,
+            msg.as_ptr().cast(),
             &[crate::spell_affix::FormatArg::Str(
                 if reg_magic_get() == 4 { c"" } else { c"\\" }
                     .as_ptr()
@@ -1060,58 +1061,48 @@ unsafe fn bracket_error(message: *const u8) -> i32 {
     }
     0
 }
-unsafe fn nfa_reg(paren: i32) -> i32 {
-    unsafe {
-        let mut number = 0;
-        if paren == 1 {
-            if regnpar_get() >= 10 {
-                return compile_error(c"E872: (NFA regexp) Too many '('".as_ptr().cast());
-            }
-            number = regnpar_fetch_inc();
-        } else if paren == 2 {
-            if regnzpar_get() >= 10 {
-                return compile_error(c"E879: (NFA regexp) Too many \\z(".as_ptr().cast());
-            }
-            number = regnzpar_fetch_inc();
+fn nfa_reg(paren: i32) -> i32 {
+    let mut number = 0;
+    if paren == 1 {
+        if regnpar_get() >= 10 {
+            return compile_error(c"E872: (NFA regexp) Too many '('");
         }
+        number = regnpar_fetch_inc();
+    } else if paren == 2 {
+        if regnzpar_get() >= 10 {
+            return compile_error(c"E879: (NFA regexp) Too many \\z(");
+        }
+        number = regnzpar_fetch_inc();
+    }
+    if nfa_regbranch() == 0 {
+        return 0;
+    }
+    while peekchr() == -132 {
+        skipchr();
         if nfa_regbranch() == 0 {
             return 0;
         }
-        while peekchr() == -132 {
-            skipchr();
-            if nfa_regbranch() == 0 {
-                return 0;
-            }
-            emit(NFA_OR);
-        }
-        if paren != 0 && getchr() != -215 {
-            return bracket_error(
-                if paren == 3 {
-                    c"E53: Unmatched %s%%("
-                } else {
-                    c"E54: Unmatched %s("
-                }
-                .as_ptr()
-                .cast(),
-            );
-        } else if paren == 0 && peekchr() != 0 {
-            if peekchr() == -215 {
-                return bracket_error(c"E55: Unmatched %s)".as_ptr().cast());
-            }
-            return compile_error(
-                c"E873: (NFA regexp) proper termination error"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        if paren == 1 {
-            had_endbrace_set(number as usize);
-            emit(NFA_MOPEN + number);
-        } else if paren == 2 {
-            emit(NFA_ZOPEN + number);
-        }
-        1
+        emit(NFA_OR);
     }
+    if paren != 0 && getchr() != -215 {
+        return bracket_error(if paren == 3 {
+            c"E53: Unmatched %s%%("
+        } else {
+            c"E54: Unmatched %s("
+        });
+    } else if paren == 0 && peekchr() != 0 {
+        if peekchr() == -215 {
+            return bracket_error(c"E55: Unmatched %s)");
+        }
+        return compile_error(c"E873: (NFA regexp) proper termination error");
+    }
+    if paren == 1 {
+        had_endbrace_set(number as usize);
+        emit(NFA_MOPEN + number);
+    } else if paren == 2 {
+        emit(NFA_ZOPEN + number);
+    }
+    1
 }
 unsafe fn nfa_postprocess(prog: *mut NfaProg) {
     unsafe {
@@ -1176,7 +1167,7 @@ pub fn check_ascii_nfa_char_class(cls: i32, c: i32) -> Option<bool> {
     })
 }
 
-unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
+fn check_char_class(cls: i32, c: i32) -> i32 {
     if let Some(ok) = check_ascii_nfa_char_class(cls, c) {
         return i32::from(ok);
     }
@@ -1262,7 +1253,8 @@ pub fn recognize_nfa_char_class_bytes(body: &[u8], extra: i32) -> i32 {
     };
     extra + class
 }
-unsafe fn nfa_regpiece() -> i32 {
+fn nfa_regpiece() -> i32 {
+    // SAFETY: Error reporting writes to editor-thread message state and `rc_did_emsg()`.
     unsafe {
         let old = save_parse_state();
         let start = postfix_len();
@@ -1405,9 +1397,8 @@ fn nfa_emit_equi_class(c: i32) {
 }
 
 #[inline]
-pub(super) unsafe fn re2post() -> bool {
-    // SAFETY: Caller has initialized NFA compile state via `nfa_regcomp_start`.
-    if unsafe { nfa_reg(0) } == 0 {
+pub(super) fn re2post() -> bool {
+    if nfa_reg(0) == 0 {
         return false;
     }
     emit(NFA_MOPEN);
@@ -1569,7 +1560,8 @@ fn count_nfa_states(postfix: &[i32]) -> i32 {
     total + 1
 }
 
-unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
+fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
+    // SAFETY: `state_ptr_get()` has capacity for `nstate_get()` states allocated in `nfa_regcomp`.
     unsafe {
         if postfix.is_empty() {
             return ptr::null_mut();
@@ -1779,15 +1771,11 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
             }
             let e = pop!();
             if !stack.is_empty() {
-                compile_error(c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack".as_ptr().cast());
+                compile_error(c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack");
                 break 'build ptr::null_mut();
             }
             if istate_get() >= nstate_get() {
-                compile_error(
-                    c"E876: (NFA regexp) Not enough space to store the whole NFA "
-                        .as_ptr()
-                        .cast(),
-                );
+                compile_error(c"E876: (NFA regexp) Not enough space to store the whole NFA ");
                 break 'build ptr::null_mut();
             }
             let matched = state_ptr_get().add(istate_fetch_inc() as usize);
@@ -1803,7 +1791,8 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
     }
 }
 
-unsafe fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
+fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
+    // SAFETY: Diagnostic message bytes are valid UTF-8 and `rc_did_emsg()` is editor-thread state.
     unsafe {
         if let Some((is_internal, msg)) = super::format_regex_bt_error(kind, false, c) {
             if is_internal {
@@ -1842,7 +1831,8 @@ unsafe fn literal_atom(mut c: i32, start: *mut u8) -> i32 {
         1
     }
 }
-unsafe fn nfa_regatom() -> i32 {
+fn nfa_regatom() -> i32 {
+    // SAFETY: `regparse_get()`, `had_eol()`, `extmatch_flags()`, and `rex()` hold editor-thread state.
     unsafe {
         let mut old = regparse_get();
         let saved_start = PARSER_CURSOR.prev_at_start();
@@ -1851,11 +1841,7 @@ unsafe fn nfa_regatom() -> i32 {
         if underscore {
             c = no_Magic(getchr());
             if c == 0 {
-                return compile_error(
-                    c"E865: (NFA) Regexp end encountered prematurely"
-                        .as_ptr()
-                        .cast(),
-                );
+                return compile_error(c"E865: (NFA) Regexp end encountered prematurely");
             }
             if c == 94 {
                 emit(NFA_BOL);
@@ -1896,11 +1882,7 @@ unsafe fn nfa_regatom() -> i32 {
         }
         match c {
             0 => {
-                return compile_error(
-                    c"E865: (NFA) Regexp end encountered prematurely"
-                        .as_ptr()
-                        .cast(),
-                );
+                return compile_error(c"E865: (NFA) Regexp end encountered prematurely");
             }
             -162 => emit(NFA_BOL),
             -220 => {
@@ -1969,22 +1951,20 @@ unsafe fn nfa_regatom() -> i32 {
                             (*rex()).zend = 1;
                         }
                         let name = if c == 115 { c"\\zs" } else { c"\\ze" };
-                        if !re_mult_next(name.as_ptr().cast_mut().cast()) {
+                        if !re_mult_next(name) {
                             return 0;
                         }
                     }
                     49..=57 => {
                         if *extmatch_flags() & 2 == 0 {
-                            return compile_error(
-                                c"E67: \\z1 - \\z9 not allowed here".as_ptr().cast(),
-                            );
+                            return compile_error(c"E67: \\z1 - \\z9 not allowed here");
                         }
                         emit(NFA_ZREF1 + c - 49);
                         re_has_z_set(2);
                     }
                     40 => {
                         if *extmatch_flags() != 1 {
-                            return compile_error(c"E66: \\z( not allowed here".as_ptr().cast());
+                            return compile_error(c"E66: \\z( not allowed here");
                         }
                         if nfa_reg(2) == 0 {
                             return 0;
@@ -2001,7 +1981,8 @@ unsafe fn nfa_regatom() -> i32 {
         1
     }
 }
-unsafe fn percent_atom(saved_start: i32) -> i32 {
+fn percent_atom(saved_start: i32) -> i32 {
+    // SAFETY: `regparse_get()` and window cursor upcalls rely on editor-thread regex state.
     unsafe {
         let mut c = no_Magic(getchr());
         match c {
@@ -2020,9 +2001,7 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
                     _ => gethexchrs(8),
                 };
                 if value < 0 || value > i64::from(i32::MAX) {
-                    return bracket_error(
-                        c"E678: Invalid character after %s%%[dxouU]".as_ptr().cast(),
-                    );
+                    return bracket_error(c"E678: Invalid character after %s%%[dxouU]");
                 }
                 emit(if value == 0 { 10 } else { value as i32 });
             }
@@ -2041,7 +2020,7 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
                 let mut number = 0;
                 while peekchr() != 93 {
                     if peekchr() == 0 {
-                        return bracket_error(c"E69: Missing ] after %s%%[".as_ptr().cast());
+                        return bracket_error(c"E69: Missing ] after %s%%[");
                     }
                     if nfa_regatom() == 0 {
                         return 0;
@@ -2050,7 +2029,7 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
                 }
                 getchr();
                 if number == 0 {
-                    return bracket_error(c"E70: Empty %s%%[]".as_ptr().cast());
+                    return bracket_error(c"E70: Empty %s%%[]");
                 }
                 emit(NFA_OPT_CHARS);
                 emit(number);
@@ -2158,7 +2137,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
         let end = skip_anyof(regparse_get());
         if *end != 93 {
             if reg_strict_get() != 0 {
-                return compile_error(c"E769: Missing ] after %s[".as_ptr().cast());
+                return compile_error(c"E769: Missing ] after %s[");
             }
             return literal_atom(c, old);
         }
@@ -2276,9 +2255,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                         start = coll_get_char();
                         if start == i32::MAX {
                             return compile_error(
-                                c"E1541: Value too large, max Unicode codepoint is U+10FFFF"
-                                    .as_ptr()
-                                    .cast(),
+                                c"E1541: Value too large, max Unicode codepoint is U+10FFFF",
                             );
                         }
                         collated = true;
@@ -2296,9 +2273,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                 endpoint = true;
                 start = previous;
                 if start > last {
-                    return compile_error(
-                        c"E944: Reverse range in character class".as_ptr().cast(),
-                    );
+                    return compile_error(c"E944: Reverse range in character class");
                 }
                 if last > start + 2 {
                     if start == 0 {

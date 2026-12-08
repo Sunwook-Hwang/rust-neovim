@@ -22,41 +22,17 @@ pub(super) struct Input {
     pub filename: *mut u8,
     pub memory: File,
 }
+#[repr(C)]
 pub(super) struct Output {
     pub filename: *mut u8,
-    pub hunks: Vec<super::hunk::Hunk>,
+    pub hunks: GArray,
 }
+#[repr(C)]
 pub(super) struct Io {
     pub original: Input,
     pub new: Input,
     pub output: Output,
     pub internal: i32,
-}
-
-impl Io {
-    pub(super) fn new(internal: i32) -> Self {
-        Self {
-            original: Input {
-                filename: ptr::null_mut(),
-                memory: File {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-            },
-            new: Input {
-                filename: ptr::null_mut(),
-                memory: File {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-            },
-            output: Output {
-                filename: ptr::null_mut(),
-                hunks: Vec::new(),
-            },
-            internal,
-        }
-    }
 }
 
 #[repr(C)]
@@ -67,7 +43,7 @@ pub(super) struct Files {
     pub(super) modifiers: *mut i32,
     pub(super) expr: *const *const u8,
     pub(super) redirect: *const *const u8,
-    pub error: unsafe extern "C" fn(i32),
+    pub error: fn(i32),
 }
 
 use crate::ffi::libc_ext::fwrite;
@@ -116,19 +92,19 @@ fn is_external_diff_header(line: &[u8]) -> bool {
     line.starts_with(b"1c1") || line.starts_with(b"@@ -1 +1 @@")
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_write(
+pub(super) unsafe fn reovim_diff_write(
     buf: *mut c_void,
-    input: *mut Input,
+    input: &mut Input,
     start: i32,
     mut end: i32,
     h: &Files,
 ) -> i32 {
     // SAFETY: Caller provides a live buffer `buf`, valid `Input`, and initialized `Files` table.
     unsafe {
-        if (*input).filename.is_null() {
+        if input.filename.is_null() {
             return i32::from(engine::reovim_diff_write_buffer(
                 buf,
-                &raw mut (*input).memory,
+                &raw mut input.memory,
                 start,
                 end,
                 super::retired::diff_flags() & 4 != 0,
@@ -155,7 +131,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
         }
         let result = reovim_buf_write(
             buf,
-            (*input).filename,
+            input.filename,
             ptr::null_mut(),
             start,
             write_end,
@@ -173,24 +149,20 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 {
+pub(super) unsafe fn reovim_diff_file(io: &mut Io, h: &Files) -> i32 {
     // SAFETY: Caller provides valid `Io` with NUL-terminated filenames and initialized `Files`.
     unsafe {
-        let (a, b, out) = (
-            (*io).original.filename,
-            (*io).new.filename,
-            (*io).output.filename,
-        );
+        let (a, b, out) = (io.original.filename, io.new.filename, io.output.filename);
         if **h.expr != 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_diff(a, b, out);
             return 1;
         }
         let flags = super::retired::diff_flags();
-        if (*io).internal != 0 {
+        if io.internal != 0 {
             let ok = engine::reovim_diff_file_internal(
-                &raw mut (*io).original.memory,
-                &raw mut (*io).new.memory,
-                (&raw mut (*io).output.hunks).cast(),
+                &raw mut io.original.memory,
+                &raw mut io.new.memory,
+                &raw mut io.output.hunks,
                 super::retired::diff_algorithm(),
                 flags,
             );
@@ -228,16 +200,12 @@ unsafe fn sample(file: *mut c_void, line: &[u8; 6]) -> bool {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &Files) -> i32 {
+pub(super) unsafe fn reovim_check_external_diff(io: &mut Io, h: &Files) -> i32 {
     // SAFETY: Caller provides valid `Io` with NUL-terminated filenames and initialized `Files`.
     unsafe {
         let mut io_error = false;
         loop {
-            let (a, b, out) = (
-                (*io).original.filename,
-                (*io).new.filename,
-                (*io).output.filename,
-            );
+            let (a, b, out) = (io.original.filename, io.new.filename, io.output.filename);
             let mut ok = false;
             let first = os_fopen(a, c"w".as_ptr().cast());
             if first.is_null() {

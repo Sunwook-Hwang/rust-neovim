@@ -85,11 +85,15 @@ impl ShadaFile {
         if err == 0 { Ok(Self(file)) } else { Err(err) }
     }
 
-    unsafe fn open_buffer(data: *mut u8, size: usize) -> Self {
+    fn open_buffer(bytes: &[u8]) -> Self {
         let mut file = File::default();
-        // SAFETY: `data` is readable for `size` bytes for the lifetime of this `ShadaFile`.
+        // SAFETY: `bytes` is readable for `bytes.len()` bytes for the lifetime of this `ShadaFile`.
         unsafe {
-            file_open_buffer((&raw mut file).cast(), data, size);
+            file_open_buffer(
+                (&raw mut file).cast(),
+                bytes.as_ptr().cast_mut(),
+                bytes.len(),
+            );
         }
         Self(file)
     }
@@ -571,9 +575,10 @@ pub(crate) fn reovim_check_marks_read() {
     }
 }
 pub(crate) unsafe fn reovim_shada_read_string(data: ApiString, flags: i32) {
-    if data.size != 0 {
-        // SAFETY: `data` is a valid `ApiString` on the main thread.
-        let mut file = unsafe { ShadaFile::open_buffer(data.data, data.size) };
+    if data.size != 0 && !data.data.is_null() {
+        // SAFETY: `data` is a valid non-empty `ApiString` on the main thread.
+        let bytes = unsafe { core::slice::from_raw_parts(data.data, data.size) };
+        let mut file = ShadaFile::open_buffer(bytes);
         restore::reovim_shada_read(file.as_mut(), flags);
     }
 }

@@ -581,7 +581,7 @@ pub unsafe extern "C-unwind" fn c_f_getscriptinfo(
     _fptr: *mut c_void,
 ) {
     // SAFETY: Builtin function entry point with valid `argvars` and `rettv`.
-    unsafe { script_info::reovim_f_getscriptinfo(argvars, rettv) }
+    unsafe { script_info::reovim_f_getscriptinfo(&*argvars, &mut *rettv) }
 }
 
 #[unsafe(export_name = "f_getstacktrace")]
@@ -591,7 +591,7 @@ pub unsafe extern "C" fn c_f_getstacktrace(
     _fptr: *mut c_void,
 ) {
     // SAFETY: Builtin function entry point with valid `rettv`.
-    unsafe { super::reovim_f_getstacktrace(rettv) }
+    unsafe { super::reovim_f_getstacktrace(&mut *rettv) }
 }
 
 pub(crate) unsafe fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {

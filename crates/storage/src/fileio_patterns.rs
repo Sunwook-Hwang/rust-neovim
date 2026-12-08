@@ -237,8 +237,7 @@ pub unsafe fn matches_list(
                 Some(pos) => pos,
                 None => {
                     if cache.len() >= FILEPAT_CACHE_SLOTS {
-                        let old = cache.remove(0);
-                        free_progs(old.progs);
+                        cache.remove(0);
                     }
                     cache.push(FilePatList {
                         key: key.to_vec(),
@@ -251,8 +250,15 @@ pub unsafe fn matches_list(
                 }
             };
             let entry = &mut cache[pos];
-            for (prog, dirs) in &mut entry.progs {
-                if matches(ptr::null_mut(), prog, full, short, tail, *dirs) {
+            for compiled in &mut entry.progs {
+                if matches(
+                    ptr::null_mut(),
+                    &mut compiled.prog,
+                    full,
+                    short,
+                    tail,
+                    compiled.dirs,
+                ) {
                     return true;
                 }
             }
@@ -287,10 +293,10 @@ pub unsafe fn matches_list(
                         entry.pending = start;
                         false
                     } else {
-                        entry.progs.push((prog, dirs));
+                        entry.progs.push(CompiledProg { prog, dirs });
                         entry.pending = p.offset_from(list) as usize;
                         let last = entry.progs.last_mut().unwrap();
-                        matches(ptr::null_mut(), &mut last.0, full, short, tail, dirs)
+                        matches(ptr::null_mut(), &mut last.prog, full, short, tail, dirs)
                     }
                 };
                 reovim_xfree(pat.cast());
@@ -303,13 +309,27 @@ pub unsafe fn matches_list(
     }
 }
 
+struct CompiledProg {
+    prog: *mut c_void,
+    dirs: i32,
+}
+
+impl Drop for CompiledProg {
+    fn drop(&mut self) {
+        if !self.prog.is_null() {
+            // SAFETY: `self.prog` was compiled by `reovim_upcall_l3_vim_regcomp` and is owned by `CompiledProg`.
+            unsafe { reovim_upcall_l3_regex_free_program(self.prog) };
+        }
+    }
+}
+
 /// Compiled `'wildignore'`/`'backupskip'`-style lists, keyed by the exact option text (`RS-217`).
 /// Parts are compiled lazily in list order; `pending` is the byte offset of the first part not in
 /// `progs`, and `failed` marks that part as malformed, so it and later parts are never cached.
 struct FilePatList {
     key: Vec<u8>,
     compile_opts: (i32, bool),
-    progs: Vec<(*mut c_void, i32)>,
+    progs: Vec<CompiledProg>,
     pending: usize,
     failed: bool,
 }
@@ -319,15 +339,6 @@ const FILEPAT_CACHE_SLOTS: usize = 4;
 thread_local! {
     static FILEPAT_CACHE: core::cell::RefCell<Vec<FilePatList>> =
         const { core::cell::RefCell::new(Vec::new()) };
-}
-
-unsafe fn free_progs(progs: Vec<(*mut c_void, i32)>) {
-    for (prog, _) in progs {
-        if !prog.is_null() {
-            // SAFETY: `prog` was compiled by `compile_list` and is no longer referenced.
-            unsafe { reovim_upcall_l3_regex_free_program(prog) };
-        }
-    }
 }
 
 #[cfg(test)]

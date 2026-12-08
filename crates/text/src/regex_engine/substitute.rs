@@ -47,7 +47,7 @@ pub fn normalize_eval_sub_bytes(bytes: &mut [u8], preserve_linebreak: bool) -> b
     slash
 }
 
-unsafe fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
+fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
     // SAFETY: `case_upper` / `case_lower` operate on valid Unicode scalar/Vim char codes.
     unsafe {
         match next_case_transform(once, all) {
@@ -61,15 +61,16 @@ unsafe fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
 pub const fn has_sub_room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
     !(copy && offset as i64 + needed as i64 > capacity as i64)
 }
-unsafe fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
-    unsafe {
-        if !has_sub_room(copy, offset, needed, capacity) {
-            const MSG: &[u8] = b"vim_regsub_both(): not enough space";
+fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
+    if !has_sub_room(copy, offset, needed, capacity) {
+        const MSG: &[u8] = b"vim_regsub_both(): not enough space";
+        // SAFETY: `MSG` is a static UTF-8 byte slice.
+        unsafe {
             crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
-            false
-        } else {
-            true
         }
+        false
+    } else {
+        true
     }
 }
 unsafe fn vim_regsub_both_inner<const BULK: bool>(

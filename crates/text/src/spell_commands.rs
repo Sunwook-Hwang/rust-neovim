@@ -80,7 +80,7 @@ pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
     // SAFETY: Walks live `first_lang` chain and reloads matching `.spl` files on the main thread.
     unsafe {
         while !slang.is_null() {
-            if same_file(fname.as_ptr().cast(), (*slang).fname_ptr()) {
+            if same_file(Some(fname), (*slang).fname_cstr()) {
                 dictionary::clear(&mut *slang);
                 if file_read::reovim_spell_file_load(
                     fname.as_ptr().cast_mut().cast(),

@@ -124,7 +124,7 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
                     .cast_const()
                     .cast::<*mut u8>(),
             ) as usize;
-            let is_after = reovim_path_is_after(buf.as_ptr(), length);
+            let is_after = reovim_path_is_after(&buf[..length]);
             if is_after {
                 cursor = start;
                 break;
@@ -157,7 +157,7 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
             let length = next_option(&mut cursor, &mut buf);
             work.expand_rtp_entry(
                 CStr::from_ptr(buf.as_ptr().cast()),
-                reovim_path_is_after(buf.as_ptr(), length),
+                reovim_path_is_after(&buf[..length]),
                 start.offset_from(
                     *crate::startup::globals_retired::p_rtp
                         .get()

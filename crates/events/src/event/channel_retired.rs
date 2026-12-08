@@ -8,6 +8,7 @@ use crate::{
     startup::globals_retired,
 };
 use core::{
+    ffi::CStr,
     ptr,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
@@ -55,7 +56,7 @@ pub(super) fn set_did_stdio(v: bool) {
     DID_STDIO.store(v, Ordering::Relaxed);
 }
 
-pub(super) unsafe fn stderr_redirect() {
+pub(super) fn stderr_redirect() {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     // SAFETY: `/dev/null` and `"w"` are valid NUL-terminated static strings and `stderr` is the libc stream.
     unsafe {
@@ -63,13 +64,13 @@ pub(super) unsafe fn stderr_redirect() {
     }
 }
 
-pub(super) unsafe fn fd_duplicate(fd: i32) -> i32 {
-    // SAFETY: Caller passes a valid open file descriptor (0 or 1).
+pub(super) fn fd_duplicate(fd: i32) -> i32 {
+    // SAFETY: `fcntl(F_DUPFD_CLOEXEC)` on an integer descriptor is memory-safe (returns `EBADF` if invalid).
     unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3i32) }
 }
 
-pub(super) unsafe fn fd_redirect(from: i32, to: i32) -> i32 {
-    // SAFETY: Caller passes valid file descriptors.
+pub(super) fn fd_redirect(from: i32, to: i32) -> i32 {
+    // SAFETY: `dup2` on integer descriptors is memory-safe (returns `EBADF` if invalid).
     unsafe { dup2(from, to) }
 }
 
@@ -77,9 +78,10 @@ pub(super) fn console_noop(_op: i32, _arg: isize) -> isize {
     0
 }
 
-pub(super) unsafe fn channel_error(kind: i32, name: *const u8, number: u64) {
+pub(super) fn channel_error(kind: i32, name: Option<&CStr>, number: u64) {
     use crate::message::{FormatArg, semsg_fmt};
-    // SAFETY: Format globals are static C strings and `name` is a valid C string when used by `kind` 1 or 2.
+    let name_ptr: *const u8 = name.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
+    // SAFETY: Format globals are static C strings and `name_ptr` is a valid NUL-terminated C string.
     unsafe {
         match kind {
             0 => {
@@ -95,14 +97,14 @@ pub(super) unsafe fn channel_error(kind: i32, name: *const u8, number: u64) {
                     (&raw const globals_retired::e_jobspawn).cast(),
                     &[
                         FormatArg::Str(UvError(number as i32).message_ptr()),
-                        FormatArg::Str(name),
+                        FormatArg::Str(name_ptr),
                     ],
                 );
             }
             2 => {
                 semsg_fmt(
                     (&raw const globals_retired::e_streamkey).cast(),
-                    &[FormatArg::Str(name), FormatArg::Unsigned(number)],
+                    &[FormatArg::Str(name_ptr), FormatArg::Unsigned(number)],
                 );
             }
             _ => std::process::abort(),
@@ -110,7 +112,7 @@ pub(super) unsafe fn channel_error(kind: i32, name: *const u8, number: u64) {
     }
 }
 
-pub(super) unsafe fn log_accept_error(error: i32) {
+pub(super) fn log_accept_error(error: i32) {
     // SAFETY: `UvError::message_ptr()` returns a static NUL-terminated string.
     unsafe {
         let err_s = crate::logging::cstr_lossy(UvError(error).message_ptr());

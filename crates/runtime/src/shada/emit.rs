@@ -167,7 +167,7 @@ fn header(out: &mut Packer, limit: usize) -> bool {
             },
             ApiPair {
                 key: s(b"version"),
-                value: string(cstring(*longVersion.get())),
+                value: string(cstring(CStr::from_ptr((*longVersion.get()).cast()))),
             },
             ApiPair {
                 key: s(b"max_kbyte"),
@@ -179,11 +179,12 @@ fn header(out: &mut Packer, limit: usize) -> bool {
             },
             ApiPair {
                 key: s(b"encoding"),
-                value: string(cstring(
-                    *crate::startup::globals_retired::p_enc
+                value: string(cstring(CStr::from_ptr(
+                    (*crate::startup::globals_retired::p_enc
                         .get()
-                        .cast::<*mut u8>(),
-                )),
+                        .cast::<*mut u8>())
+                    .cast(),
+                ))),
             },
         ];
         let mut entry = Entry {
@@ -199,7 +200,7 @@ fn header(out: &mut Packer, limit: usize) -> bool {
         reovim_shada_pack_entry(out, &mut entry, 0) != 2
     }
 }
-unsafe fn variable_allowed(v: &Value) -> bool {
+fn variable_allowed(v: &Value) -> bool {
     // SAFETY: `v` is a live `Value` on the main thread; dict/list pointers are valid for their discriminant.
     unsafe {
         match v.kind {
@@ -320,20 +321,17 @@ unsafe fn capture_file(w: &mut WriterState, buf: Native) {
         }
     }
 }
-unsafe fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> bool {
-    // SAFETY: Caller supplies an initialized `Packer` and valid `Entry` slice.
-    unsafe {
-        for e in items {
-            if !e.is_empty() {
-                let status = reovim_shada_pack_entry(out, e, limit);
-                *e = Entry::empty();
-                if status == 2 {
-                    return false;
-                }
+fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> bool {
+    for e in items {
+        if !e.is_empty() {
+            let status = reovim_shada_pack_entry(out, e, limit);
+            *e = Entry::empty();
+            if status == 2 {
+                return false;
             }
         }
-        true
     }
+    true
 }
 fn write_records(
     w: &mut WriterState,

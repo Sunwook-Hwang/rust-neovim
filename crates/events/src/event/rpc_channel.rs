@@ -179,13 +179,16 @@ unsafe fn text<'a>(p: *const u8) -> &'a [u8] {
     // SAFETY: Caller guarantees `p` is a valid NUL-terminated C string.
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-unsafe fn string(p: *const u8) -> String {
-    // SAFETY: `p` is either null or a valid NUL-terminated C string.
-    unsafe {
-        String {
-            data: p.cast_mut(),
-            size: if p.is_null() { 0 } else { text(p).len() },
-        }
+fn string(p: Option<&CStr>) -> String {
+    match p {
+        None => String {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+        Some(s) => String {
+            data: s.as_ptr().cast_mut().cast(),
+            size: s.to_bytes().len(),
+        },
     }
 }
 fn arena() -> Arena {
@@ -316,12 +319,16 @@ pub(crate) unsafe fn send_event(channel_id: u64, name: *const u8, args: Array) -
         true
     }
 }
-unsafe fn invalid(err: *mut Error, channel_id: u64) {
+fn invalid(err: &mut Error, channel_id: u64) {
     let mut msg = Message::new();
     let _ = write!(msg, "Invalid channel: {channel_id}");
-    // SAFETY: `err` is a valid `ApiError*` and `msg.bytes` is NUL-terminated.
+    // SAFETY: `err` is a valid `ApiError` reference and `msg.bytes` is NUL-terminated.
     unsafe {
-        reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(err.cast(), 0, msg.bytes.as_ptr());
+        reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
+            (&raw mut *err).cast(),
+            0,
+            msg.bytes.as_ptr(),
+        );
     }
 }
 pub(crate) unsafe fn send_call(
@@ -335,7 +342,7 @@ pub(crate) unsafe fn send_call(
     unsafe {
         let ch = find(channel_id);
         if ch.is_null() {
-            invalid(err, channel_id);
+            invalid(&mut *err, channel_id);
             return EMPTY;
         }
         channel::incref(ch);
@@ -375,7 +382,7 @@ pub(crate) unsafe fn send_call(
         }
         (*stack).size -= 1;
         if !frame.returned {
-            invalid(err, channel_id);
+            invalid(&mut *err, channel_id);
             channel::decref(ch);
             return EMPTY;
         }
@@ -753,7 +760,8 @@ unsafe fn close_error(ch: Channel, message: *const u8, level: i32) {
             (*frame).returned = true;
             (*frame).errored = true;
             let arena = ptr::addr_of_mut!((*(*rpc).unpacker).arena);
-            let value = string(message);
+            let msg_cstr = (!message.is_null()).then(|| CStr::from_ptr(message.cast()));
+            let value = string(msg_cstr);
             let data = if value.size == 0 {
                 c"".as_ptr().cast_mut().cast()
             } else {
@@ -861,7 +869,8 @@ unsafe fn serialize_request(
         if request != 0 {
             packer::uint(&mut buffer.cursor, request);
         }
-        packer::reovim_rpc_mpack_str(string(method), &mut buffer);
+        let method_cstr = (!method.is_null()).then(|| CStr::from_ptr(method.cast()));
+        packer::reovim_rpc_mpack_str(string(method_cstr), &mut buffer);
         packer::reovim_rpc_mpack_object_array(args, &mut buffer);
         buffer_finish(&mut buffer);
     }
@@ -884,6 +893,8 @@ unsafe fn serialize_response(
                 );
                 reovim_api_api_clear_error_native(err);
             } else {
+                let err_msg =
+                    (!(*err).message.is_null()).then(|| CStr::from_ptr((*err).message.cast()));
                 let mut items = [
                     Object {
                         kind: 2,
@@ -894,7 +905,7 @@ unsafe fn serialize_response(
                     Object {
                         kind: 4,
                         data: ApiData {
-                            string: string((*err).message),
+                            string: string(err_msg),
                         },
                     },
                 ];
@@ -920,9 +931,11 @@ unsafe fn serialize_response(
         header(&mut buffer, 1);
         packer::uint(&mut buffer.cursor, response);
         if (*err).kind != -1 {
+            let err_msg =
+                (!(*err).message.is_null()).then(|| CStr::from_ptr((*err).message.cast()));
             header(&mut buffer, 0x92);
             packer::reovim_rpc_mpack_integer(&mut buffer.cursor, (*err).kind as i64);
-            packer::reovim_rpc_mpack_str(string((*err).message), &mut buffer);
+            packer::reovim_rpc_mpack_str(string(err_msg), &mut buffer);
             header(&mut buffer, 0xc0);
         } else {
             header(&mut buffer, 0xc0);

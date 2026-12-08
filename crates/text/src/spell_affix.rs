@@ -332,14 +332,14 @@ pub(crate) unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
     }
 }
 
-unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
+fn message(kind: i32, fname: Option<&CStr>, lnum: i32, text: Option<&CStr>) {
     fn smsg_bytes(_: i32, b: &[u8]) {
         // SAFETY: slice pointer and length are valid.
         unsafe { crate::upcalls::reovim_upcall_l3_smsg_bytes(b.as_ptr(), b.len()) }
     }
-    let s = FormatArg::Str;
+    let s = |v: Option<&CStr>| FormatArg::Str(v.map_or(ptr::null(), |c| c.as_ptr().cast()));
     let u = |v: i32| FormatArg::Unsigned(v as u64);
-    // SAFETY: Caller passes valid NUL-terminated `fname`/`text` (or null when unused by `kind`).
+    // SAFETY: `fname`/`text` are valid `CStr`s when present, or null when unused by `kind`.
     unsafe {
         match kind {
             M_NOTOPEN => {
@@ -363,7 +363,9 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
                     &[
                         s(fname),
                         s(text),
-                        s(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>()),
+                        FormatArg::Str(
+                            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>(),
+                        ),
                     ],
                 );
             }
@@ -578,21 +580,24 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
         }
     }
 }
-pub unsafe fn eq(s: *const u8, name: &CStr) -> bool {
-    // SAFETY: Caller supplies a valid NUL-terminated string `s`.
-    unsafe { CStr::from_ptr(s.cast()).to_bytes() == name.to_bytes() }
+pub fn eq(s: &CStr, name: &CStr) -> bool {
+    s.to_bytes() == name.to_bytes()
 }
 /// Pure Safe Rust check for whether a byte slice contains any non-ASCII byte (`>= 128`).
 pub fn has_non_ascii_byte(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b >= 128)
 }
-unsafe fn is_rule(items: *const *mut u8, itemcnt: i32, name: *const u8, mincount: i32) -> bool {
-    // SAFETY: Caller supplies valid NUL-terminated `items[0..itemcnt]` and `name`.
-    unsafe {
-        CStr::from_ptr((*items).cast()).to_bytes() == CStr::from_ptr(name.cast()).to_bytes()
-            && (itemcnt == mincount
-                || (itemcnt > mincount && **items.add(mincount as usize) == b'#'))
-    }
+fn is_rule(
+    first: &CStr,
+    itemcnt: usize,
+    trailing: Option<&CStr>,
+    name: &CStr,
+    mincount: usize,
+) -> bool {
+    first.to_bytes() == name.to_bytes()
+        && (itemcnt == mincount
+            || (itemcnt > mincount
+                && trailing.is_some_and(|t| t.to_bytes().first() == Some(&b'#'))))
 }
 /// Pure Safe Rust classifier for spell `.aff` metadata header keys.
 pub fn is_affix_info_key(bytes: &[u8]) -> bool {
@@ -643,25 +648,22 @@ pub(crate) fn parse_affix_flag_item(flagtype: i32, bytes: &[u8]) -> (u32, usize)
     (res as u32, consumed)
 }
 
-unsafe fn item_flag(flagtype: i32, item: *mut u8, fname: *const u8, lnum: i32) -> u32 {
-    // SAFETY: Caller passes NUL-terminated `item` and `fname`.
-    unsafe {
-        let bytes = CStr::from_ptr(item.cast()).to_bytes();
-        let (res, consumed) = parse_affix_flag_item(flagtype, bytes);
-        if res == 0 {
-            let kind = if flagtype == AFT_NUM {
-                M_FLAG_NOT_NUMBER
-            } else {
-                M_ILLEGAL_FLAG
-            };
-            message(kind, fname, lnum, item);
-        }
-        if consumed < bytes.len() {
-            message(M_NAME_TOO_LONG, fname, lnum, item);
-            return 0;
-        }
-        res
+fn item_flag(flagtype: i32, item: &CStr, fname: &CStr, lnum: i32) -> u32 {
+    let bytes = item.to_bytes();
+    let (res, consumed) = parse_affix_flag_item(flagtype, bytes);
+    if res == 0 {
+        let kind = if flagtype == AFT_NUM {
+            M_FLAG_NOT_NUMBER
+        } else {
+            M_ILLEGAL_FLAG
+        };
+        message(kind, Some(fname), lnum, Some(item));
     }
+    if consumed < bytes.len() {
+        message(M_NAME_TOO_LONG, Some(fname), lnum, Some(item));
+        return 0;
+    }
+    res
 }
 /// Pure Safe Rust membership check for `flag` in `afflist` under `flagtype`.
 pub fn in_list_bytes(flagtype: i32, afflist: &[u8], flag: u32) -> bool {
@@ -856,20 +858,14 @@ fn add_fromto(list: &mut Vec<RepEntry>, from: &[u8], to: &[u8]) {
 }
 fn check_number(spinval: i32, affval: i32, name: &CStr) {
     if spinval != 0 && spinval != affval {
-        // SAFETY: `name` is a static NUL-terminated CStr.
-        unsafe {
-            message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
-        }
+        message(M_VALUE_DIFFERS, None, 0, Some(name));
     }
 }
 fn check_string(spinval: Option<&[u8]>, affval: &[u8], name: &CStr) {
     if let Some(prev) = spinval
         && prev != affval
     {
-        // SAFETY: `name` is a static NUL-terminated CStr.
-        unsafe {
-            message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
-        }
+        message(M_VALUE_DIFFERS, None, 0, Some(name));
     }
 }
 /// Pure Safe Rust equivalent of `snprintf(buf, MAXLINELEN, "^%s" or "%s$", s)`.
@@ -943,7 +939,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
 
         let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            message(M_NOTOPEN, fname, 0, ptr::null());
+            message(M_NOTOPEN, Some(fname_cstr), 0, None);
             return None;
         }
         let mut msg = b"Reading affix file ".to_vec();
@@ -975,7 +971,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             if spin.conv_slot.conv_kind != 0 {
                 pc = reovim_spell_affix_convert(spin.conv_slot.as_spin_ptr(), rline.as_mut_ptr());
                 if pc.is_null() {
-                    message(M_CONV_FAILURE, fname, lnum, rline.as_ptr());
+                    message(
+                        M_CONV_FAILURE,
+                        Some(fname_cstr),
+                        lnum,
+                        Some(CStr::from_ptr(rline.as_ptr().cast())),
+                    );
                     continue;
                 }
                 line = pc;
@@ -997,12 +998,16 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             if itemcnt == 0 {
                 continue;
             }
-            let cnt = itemcnt as i32;
-            let rule =
-                |name: &CStr, min: i32| is_rule(items.as_ptr(), cnt, name.as_ptr().cast(), min);
+            let item_cstr = |i: usize| CStr::from_ptr(items[i].cast());
+            let rule = |name: &CStr, min: usize| {
+                let trailing = (itemcnt > min).then(|| item_cstr(min));
+                is_rule(item_cstr(0), itemcnt, trailing, name, min)
+            };
             let flagtype = aff.flagtype;
-            let flag_of = move |item: *mut u8| item_flag(flagtype, item, fname, lnum);
-            let is_affix = eq(items[0], c"PFX") || eq(items[0], c"SFX");
+            let flag_of = move |item: *mut u8| {
+                item_flag(flagtype, CStr::from_ptr(item.cast()), fname_cstr, lnum)
+            };
+            let is_affix = eq(item_cstr(0), c"PFX") || eq(item_cstr(0), c"SFX");
             let is_prefix = *items[0] == b'P';
 
             if rule(c"SET", 2) && aff.enc.is_null() {
@@ -1010,18 +1015,19 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 if !ascii
                     && reovim_spell_affix_conv_setup_failed(spin.conv_slot.as_spin_ptr(), aff.enc)
                 {
-                    message(M_CONV_UNSUPPORTED, fname, 0, aff.enc);
+                    let enc_cstr = (!aff.enc.is_null()).then(|| CStr::from_ptr(aff.enc.cast()));
+                    message(M_CONV_UNSUPPORTED, Some(fname_cstr), 0, enc_cstr);
                 }
                 spin.conv_slot.conv_fail = true;
             } else if rule(c"FLAG", 2) && aff.flagtype == AFT_CHAR {
-                if eq(items[1], c"long") {
+                if eq(item_cstr(1), c"long") {
                     aff.flagtype = AFT_LONG;
-                } else if eq(items[1], c"num") {
+                } else if eq(item_cstr(1), c"num") {
                     aff.flagtype = AFT_NUM;
-                } else if eq(items[1], c"caplong") {
+                } else if eq(item_cstr(1), c"caplong") {
                     aff.flagtype = AFT_CAPLONG;
                 } else {
-                    message(M_FLAG_VALUE, fname, lnum, items[1]);
+                    message(M_FLAG_VALUE, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
                 if aff.rare != 0
                     || aff.keepcase != 0
@@ -1035,7 +1041,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                     || !aff.suff.is_empty()
                     || !aff.pref.is_empty()
                 {
-                    message(M_FLAG_AFTER, fname, lnum, items[1]);
+                    message(M_FLAG_AFTER, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
             } else if is_affix_info_key(CStr::from_ptr(items[0].cast()).to_bytes()) && itemcnt > 1 {
                 let k = CStr::from_ptr(items[0].cast()).to_bytes();
@@ -1065,12 +1071,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             } else if rule(c"COMPOUNDFORBIDFLAG", 2) && aff.compforbid == 0 {
                 aff.compforbid = flag_of(items[1]);
                 if !aff.pref.is_empty() {
-                    message(M_FORBID_AFTER_PFX, fname, lnum, ptr::null());
+                    message(M_FORBID_AFTER_PFX, Some(fname_cstr), lnum, None);
                 }
             } else if rule(c"COMPOUNDPERMITFLAG", 2) && aff.comppermit == 0 {
                 aff.comppermit = flag_of(items[1]);
                 if !aff.pref.is_empty() {
-                    message(M_PERMIT_AFTER_PFX, fname, lnum, ptr::null());
+                    message(M_PERMIT_AFTER_PFX, Some(fname_cstr), lnum, None);
                 }
             } else if rule(c"COMPOUNDFLAG", 2) && flags.is_none() {
                 // Turn "COMPOUNDFLAG f" into the rule "f+".
@@ -1081,7 +1087,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 flags = Some(v);
             } else if rule(c"COMPOUNDRULES", 2) {
                 if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
-                    message(M_COMPOUNDRULES, fname, lnum, items[1]);
+                    message(M_COMPOUNDRULES, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
             } else if rule(c"COMPOUNDRULE", 2) {
                 // A lone number is the old rule count; anything else is a rule.
@@ -1096,17 +1102,22 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             } else if rule(c"COMPOUNDWORDMAX", 2) && compmax == 0 {
                 compmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compmax == 0 {
-                    message(M_COMPOUNDWORDMAX, fname, lnum, items[1]);
+                    message(
+                        M_COMPOUNDWORDMAX,
+                        Some(fname_cstr),
+                        lnum,
+                        Some(item_cstr(1)),
+                    );
                 }
             } else if rule(c"COMPOUNDMIN", 2) && compminlen == 0 {
                 compminlen = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compminlen == 0 {
-                    message(M_COMPOUNDMIN, fname, lnum, items[1]);
+                    message(M_COMPOUNDMIN, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
             } else if rule(c"COMPOUNDSYLMAX", 2) && compsylmax == 0 {
                 compsylmax = parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes());
                 if compsylmax == 0 {
-                    message(M_COMPOUNDSYLMAX, fname, lnum, items[1]);
+                    message(M_COMPOUNDSYLMAX, Some(fname_cstr), lnum, Some(item_cstr(1)));
                 }
             } else if rule(c"CHECKCOMPOUNDDUP", 1) {
                 compoptions |= COMP_CHECKDUP;
@@ -1118,7 +1129,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 compoptions |= COMP_CHECKTRIPLE;
             } else if rule(c"CHECKCOMPOUNDPATTERN", 2) {
                 if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
-                    message(M_CHECKCOMPOUNDPATTERN, fname, lnum, items[1]);
+                    message(
+                        M_CHECKCOMPOUNDPATTERN,
+                        Some(fname_cstr),
+                        lnum,
+                        Some(item_cstr(1)),
+                    );
                 }
             } else if rule(c"CHECKCOMPOUNDPATTERN", 3) {
                 // Only add the pair when it is not there yet.
@@ -1152,10 +1168,15 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 };
                 if let Some(existing) = map.get_mut(&key_vec) {
                     if existing.combine != combine {
-                        message(M_COMBINING, fname, lnum, items[1]);
+                        message(M_COMBINING, Some(fname_cstr), lnum, Some(item_cstr(1)));
                     }
                     if existing.follows == 0 {
-                        message(M_DUPLICATE_AFFIX, fname, lnum, items[1]);
+                        message(
+                            M_DUPLICATE_AFFIX,
+                            Some(fname_cstr),
+                            lnum,
+                            Some(item_cstr(1)),
+                        );
                     }
                 } else {
                     let flag = flag_of(items[1]);
@@ -1171,7 +1192,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                         || flag == aff.needcomp
                         || flag == aff.comproot
                     {
-                        message(M_AFFIX_ALSO_USED, fname, lnum, items[1]);
+                        message(
+                            M_AFFIX_ALSO_USED,
+                            Some(fname_cstr),
+                            lnum,
+                            Some(item_cstr(1)),
+                        );
                     }
                     let map = if is_prefix {
                         &mut aff.pref
@@ -1196,17 +1222,17 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 };
                 let cur = map.get_mut(&key_vec).expect("affix header just inserted");
                 // An "S" after the count means another block for this affix follows.
-                if itemcnt > lasti && eq(items[lasti], c"S") {
+                if itemcnt > lasti && eq(item_cstr(lasti), c"S") {
                     lasti += 1;
                     cur.follows = 1;
                 } else {
                     cur.follows = 0;
                 }
                 if itemcnt > lasti && !aff.ignoreextra && *items[lasti] != b'#' {
-                    message(M_TRAILING, fname, lnum, items[lasti]);
+                    message(M_TRAILING, Some(fname_cstr), lnum, Some(item_cstr(lasti)));
                 }
-                if !eq(items[2], c"Y") && !eq(items[2], c"N") {
-                    message(M_Y_OR_N, fname, lnum, items[2]);
+                if !eq(item_cstr(2), c"Y") && !eq(item_cstr(2), c"N") {
+                    message(M_Y_OR_N, Some(fname_cstr), lnum, Some(item_cstr(2)));
                 }
                 if is_prefix && aff.pfxpostpone != 0 {
                     if cur.new_id == 0 {
@@ -1231,16 +1257,16 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 // A "-" as the last item is allowed for Myspell compatibility.
                 if itemcnt > lasti
                     && *items[lasti] != b'#'
-                    && (!eq(items[lasti], c"-") || itemcnt != lasti + 1)
+                    && (!eq(item_cstr(lasti), c"-") || itemcnt != lasti + 1)
                 {
-                    message(M_TRAILING, fname, lnum, items[lasti]);
+                    message(M_TRAILING, Some(fname_cstr), lnum, Some(item_cstr(lasti)));
                 }
                 aff_todo -= 1;
                 let mut e = AffEntry::default();
-                if !eq(items[2], c"0") {
+                if !eq(item_cstr(2), c"0") {
                     e.chop = Some(CStr::from_ptr(items[2].cast()).to_bytes().to_vec());
                 }
-                if !eq(items[3], c"0") {
+                if !eq(item_cstr(3), c"0") {
                     let add_bytes = CStr::from_ptr(items[3].cast()).to_bytes();
                     // Flags after a slash belong to the affix itself.
                     if let Some(slash) = find_affix_flags_slash(add_bytes) {
@@ -1258,7 +1284,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                     || e.add.as_deref().is_some_and(has_non_ascii_byte);
                 if !ascii || !has_non_ascii {
                     let mut buf = [0u8; MAXLINELEN];
-                    if !eq(items[4], c".") {
+                    if !eq(item_cstr(4), c".") {
                         let cond_bytes = CStr::from_ptr(items[4].cast()).to_bytes();
                         e.cond = Some(cond_bytes.to_vec());
                         format_affix_condition(&mut buf, is_prefix, cond_bytes);
@@ -1268,7 +1294,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                         );
                         e.prog.set(compiled);
                         if compiled.is_null() {
-                            message(M_BROKEN_CONDITION, fname, lnum, items[4]);
+                            message(
+                                M_BROKEN_CONDITION,
+                                Some(fname_cstr),
+                                lnum,
+                                Some(item_cstr(4)),
+                            );
                         }
                     }
 
@@ -1367,12 +1398,12 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 upp = true;
             } else if rule(c"REP", 2) || rule(c"REPSAL", 2) {
                 if !(*items[1]).is_ascii_digit() {
-                    message(M_REP_COUNT, fname, lnum, ptr::null());
+                    message(M_REP_COUNT, Some(fname_cstr), lnum, None);
                 }
-            } else if (eq(items[0], c"REP") || eq(items[0], c"REPSAL")) && itemcnt >= 3 {
+            } else if (eq(item_cstr(0), c"REP") || eq(item_cstr(0), c"REPSAL")) && itemcnt >= 3 {
                 let is_sal = *items[0].add(3) == b'S';
                 if itemcnt > 3 && *items[3] != b'#' {
-                    message(M_TRAILING, fname, lnum, items[3]);
+                    message(M_TRAILING, Some(fname_cstr), lnum, Some(item_cstr(3)));
                 }
                 if if is_sal { do_repsal } else { do_rep } {
                     // An underscore stands for a space.
@@ -1400,28 +1431,28 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                     // The first line is the count.
                     found_map = true;
                     if !(*items[1]).is_ascii_digit() {
-                        message(M_MAP_COUNT, fname, lnum, ptr::null());
+                        message(M_MAP_COUNT, Some(fname_cstr), lnum, None);
                     }
                 } else if do_mapline {
                     // A character may appear in only one MAP item.
                     let line_bytes = CStr::from_ptr(items[1].cast()).to_bytes();
                     if map_line_has_duplicate_char(&spin.map, line_bytes) {
-                        message(M_MAP_DUPLICATE, fname, lnum, ptr::null());
+                        message(M_MAP_DUPLICATE, Some(fname_cstr), lnum, None);
                     }
                     spin.map.extend_from_slice(line_bytes);
                     spin.map.push(b'/');
                 }
             } else if rule(c"SAL", 3) {
                 if do_sal {
-                    if eq(items[1], c"followup") {
+                    if eq(item_cstr(1), c"followup") {
                         spin.followup = is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
-                    } else if eq(items[1], c"collapse_result") {
+                    } else if eq(item_cstr(1), c"collapse_result") {
                         spin.collapse = is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
-                    } else if eq(items[1], c"remove_accents") {
+                    } else if eq(item_cstr(1), c"remove_accents") {
                         spin.rem_accents =
                             is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
                     } else {
-                        let to = if eq(items[2], c"_") {
+                        let to = if eq(item_cstr(2), c"_") {
                             &[][..]
                         } else {
                             CStr::from_ptr(items[2].cast()).to_bytes()
@@ -1437,13 +1468,13 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                 sofofrom = Some(CStr::from_ptr(items[1].cast()).to_bytes().to_vec());
             } else if rule(c"SOFOTO", 2) && sofoto.is_none() {
                 sofoto = Some(CStr::from_ptr(items[1].cast()).to_bytes().to_vec());
-            } else if eq(items[0], c"COMMON") {
+            } else if eq(item_cstr(0), c"COMMON") {
                 for &item in &items[1..itemcnt] {
                     spin.commonwords
                         .insert(CStr::from_ptr(item.cast()).to_bytes().to_vec());
                 }
             } else {
-                message(M_UNRECOGNIZED, fname, lnum, items[0]);
+                message(M_UNRECOGNIZED, Some(fname_cstr), lnum, Some(item_cstr(0)));
             }
         }
 
@@ -1463,7 +1494,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
         }
         if compsylmax != 0 {
             if syllable.is_none() {
-                message(M_SYLMAX_WITHOUT_SYLLABLE, ptr::null(), 0, ptr::null());
+                message(M_SYLMAX_WITHOUT_SYLLABLE, None, 0, None);
             }
             check_number(spin.compsylmax, compsylmax, c"COMPOUNDSYLMAX");
             spin.compsylmax = compsylmax;
@@ -1485,7 +1516,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             } else {
                 M_TOO_MANY_BOTH
             };
-            message(kind, ptr::null(), 0, ptr::null());
+            message(kind, None, 0, None);
         }
 
         if let Some(syl) = syllable {
@@ -1494,11 +1525,11 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
         }
         match (sofofrom, sofoto) {
             (None, None) => {}
-            (None, Some(_)) => message(M_MISSING_SOFO, fname, 0, c"FROM".as_ptr().cast()),
-            (Some(_), None) => message(M_MISSING_SOFO, fname, 0, c"TO".as_ptr().cast()),
+            (None, Some(_)) => message(M_MISSING_SOFO, Some(fname_cstr), 0, Some(c"FROM")),
+            (Some(_), None) => message(M_MISSING_SOFO, Some(fname_cstr), 0, Some(c"TO")),
             (Some(sf), Some(st)) => {
                 if !spin.sal.is_empty() {
-                    message(M_SAL_AND_SOFO, fname, 0, ptr::null());
+                    message(M_SAL_AND_SOFO, Some(fname_cstr), 0, None);
                 } else {
                     check_string(spin.sofofr.as_deref(), &sf, c"SOFOFROM");
                     check_string(spin.sofoto.as_deref(), &st, c"SOFOTO");

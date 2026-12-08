@@ -11,7 +11,7 @@ use crate::{
     options::{field, load},
     value::{Value, control::reovim_value_number},
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
 use std::sync::Mutex;
 
 #[repr(C)]
@@ -43,20 +43,22 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
     id: 0,
 });
 
-unsafe fn tick(buf: *mut c_void) -> i64 {
+fn tick(buf: reovim_state::typed_refs::LiveBuffer<'_>) -> i64 {
+    // SAFETY: `LiveBuffer` guarantees `buf` is live and `TICK_VALUE` holds an initialized `Value`.
     unsafe {
-        (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-            .field(reovim_state::typed_refs::buf::TICK_VALUE)
+        (*buf
+            .field_ptr(reovim_state::typed_refs::buf::TICK_VALUE)
             .cast::<Value>())
         .data
         .number
     }
 }
 
-pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
+pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: &mut Value) {
+    // SAFETY: Caller passes valid `args` for `difffiller()` and `current_win()` is live.
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
-        (*ret).data.number = i64::from(
+        ret.data.number = i64::from(
             reovim_diff_check_fill(*crate::value::window::host::current_win(), line).max(0),
         );
     }
@@ -64,10 +66,11 @@ pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
 
 pub(super) unsafe fn reovim_f_diff_hl_id(
     args: *const Value,
-    ret: *mut Value,
+    ret: &mut Value,
     hl: &Highlights,
     simple: *mut Change,
 ) {
+    // SAFETY: Caller passes valid `args` for `diff_hlID()` and a live `simple` scratch buffer.
     unsafe {
         let cached = super::retired::diff_flags() & (0x8000 | 0x10000) == 0;
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
@@ -75,14 +78,14 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         let mut c = *CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::window::host::current_buf(),
+        )
+        .as_live();
         if !cached
             || line != c.line
-            || tick(*crate::value::window::host::current_buf()) != c.tick
-            || reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::buf::NUMBER)
-                != c.buffer
+            || tick(cur_buf) != c.tick
+            || cur_buf.read(reovim_state::typed_refs::buf::NUMBER) != c.buffer
             || super::retired::diff_flags() != c.flags
         {
             let mut status = 0;
@@ -115,11 +118,8 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
             };
             if cached {
                 c.line = line;
-                c.tick = tick(*crate::value::window::host::current_buf());
-                c.buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::buf::NUMBER);
+                c.tick = tick(cur_buf);
+                c.buffer = cur_buf.read(reovim_state::typed_refs::buf::NUMBER);
                 c.flags = super::retired::diff_flags();
             }
         }
@@ -138,8 +138,8 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
                     let added = reovim_diff_change_parse(
                         &result,
                         change,
-                        &raw mut c.start,
-                        &raw mut c.end,
+                        &mut c.start,
+                        &mut c.end,
                         ptr::eq(change, simple),
                     );
                     if col >= c.start && col < c.end {
@@ -155,6 +155,6 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         *CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = c;
-        (*ret).data.number = i64::from(c.id);
+        ret.data.number = i64::from(c.id);
     }
 }

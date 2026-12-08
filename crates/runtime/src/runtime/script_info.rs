@@ -111,8 +111,8 @@ fn reovim_get_script_local_funcs(id: i32) -> *mut List {
     }
 }
 
-pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value) {
-    // SAFETY: `args` and `ret` are valid builtin function value pointers on the main thread.
+pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid builtin function value references on the main thread.
     unsafe {
         let h = super::retired::script_info_host();
         let list = value::reovim_tv_list_alloc_ret(ret, (*script_items.get()).len as isize);
@@ -125,8 +125,8 @@ pub(super) unsafe fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value)
             ic: *crate::startup::globals_retired::p_ic.get().cast::<i32>() != 0,
             ..Match::default()
         };
-        if (*args).kind == 5 {
-            let dict = (*args).data.dict;
+        if args.kind == 5 {
+            let dict = args.data.dict;
             let sid = value::reovim_tv_dict_find(dict, c"sid".as_ptr().cast(), 3);
             let mut buffer = [0u8; 65];
             if sid.is_null() {

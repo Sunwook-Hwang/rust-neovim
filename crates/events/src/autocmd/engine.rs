@@ -7,7 +7,11 @@ use super::{
 use crate::{
     script::api_object::ApiObject, value::abi_types::SavedCall, value::abi_types::SavedRedo,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem::MaybeUninit,
+    ptr,
+};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
 /// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
@@ -224,13 +228,14 @@ pub(super) unsafe fn apply(
                 }
             }
             // One allocation holds the names that live exactly as long as this fire.
+            let opt_cstr = |p: *mut u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()));
             let (pack, [original, packed_short, packed_fname]) = execution::pack_names([
-                original_src,
-                short_src,
+                opt_cstr(original_src),
+                opt_cstr(short_src),
                 if full.is_null() {
-                    fname
+                    opt_cstr(fname)
                 } else {
-                    ptr::null_mut()
+                    None
                 },
             ]);
             FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);

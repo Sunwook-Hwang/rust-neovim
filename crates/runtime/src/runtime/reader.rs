@@ -1,9 +1,11 @@
 //! Physical and continued Vimscript lines from a FILE or a buffer/string source cookie.
-use super::{StackEntry, exestack, lines::reovim_concat_continued_line};
+use super::{
+    StackEntry, exestack,
+    lines::{LineContinuation, classify_continued_line, reovim_concat_continued_line},
+};
 use crate::{
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     options::{field, load},
-    text::reovim_text_skipwhite_len,
     value::mbyte::{Conversion, reovim_string_convert_ext},
 };
 use core::{
@@ -46,11 +48,10 @@ unsafe fn source_line() -> *mut i32 {
     }
 }
 
-unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: *const Reader) -> *mut u8 {
-    // SAFETY: `cookie` points to a valid `SourceCookie` and `reader` points to `READER`.
+unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: &Reader) -> *mut u8 {
+    // SAFETY: `cookie` points to a valid `SourceCookie` and `reader` is `READER`.
     unsafe {
         let layout = super::retired::cookie();
-        let reader = &*reader;
         let mut arr = byte_array(250);
         let mut have_read = false;
         let number = field::<i32>(cookie, layout.line);
@@ -139,13 +140,11 @@ unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: *const Reader) 
     }
 }
 
-unsafe fn continued(p: *const u8) -> bool {
-    unsafe {
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        let first = reovim_text_skipwhite_len(p, bytes.len());
-        let suffix = &bytes[first.offset_from(p) as usize..];
-        suffix.starts_with(b"\\") || suffix.starts_with(b"\"\\ ")
-    }
+fn continued(bytes: &[u8]) -> bool {
+    !matches!(
+        classify_continued_line(bytes),
+        LineContinuation::NotContinued
+    )
 }
 
 pub(crate) unsafe fn reovim_getsourceline(
@@ -197,15 +196,14 @@ pub(crate) unsafe fn reovim_getsourceline(
         {
             *number -= 1;
             *next = reovim_get_one_sourceline(cookie, reader);
-            if !(*next).is_null() && continued(*next) {
+            if !(*next).is_null() && continued(CStr::from_ptr((*next).cast()).to_bytes()) {
                 let mut arr = byte_array(400);
                 ga_concat(&mut arr, line);
                 while !(*next).is_null()
                     && reovim_concat_continued_line(
                         &mut arr,
                         400,
-                        *next,
-                        CStr::from_ptr((*next).cast()).count_bytes(),
+                        CStr::from_ptr((*next).cast()).to_bytes(),
                     )
                 {
                     ga_free((*next).cast());

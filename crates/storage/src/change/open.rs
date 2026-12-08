@@ -364,7 +364,8 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                 if length == 0 && *text == b'#' {
                     let mut backslash = false;
                     while (*text == b'#' || backslash)
-                        && (*cursor()).line < (*lines(current())).count
+                        && (*cursor()).line
+                            < (*lines(BufferRef::from_raw_unchecked(current()).as_live())).count
                     {
                         let line_bytes = CStr::from_ptr(text.cast()).to_bytes();
                         backslash = line_bytes.ends_with(b"\\");
@@ -397,7 +398,7 @@ unsafe fn comment(
     second: i32,
     do_si: bool,
     do_cindent: bool,
-    did_comment: *mut bool,
+    did_comment: Option<&mut bool>,
 ) {
     // SAFETY: Caller guarantees `w.saved`, current buffer, and comments option remain live.
     unsafe {
@@ -427,8 +428,8 @@ unsafe fn comment(
                 );
                 if w.lead_len != 0 {
                     w.lead_len += start;
-                    if !did_comment.is_null() {
-                        *did_comment = true;
+                    if let Some(flag) = did_comment {
+                        *flag = true;
                     }
                 }
             }
@@ -716,7 +717,16 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 || *BufferRef::from_raw_unchecked(current()).read(buf::INDENTEXPR) != 0)
             && retired::open_cinkeys(dir, retired::linewhite((*cursor()).line))
             && flags & 64 == 0;
-        comment(&mut w, dir, flags, second, do_si, do_cindent, did_comment);
+        let did_comment_ref = (!did_comment.is_null()).then(|| &mut *did_comment);
+        comment(
+            &mut w,
+            dir,
+            flags,
+            second,
+            do_si,
+            do_cindent,
+            did_comment_ref,
+        );
         let mut less_cols = 0;
         let mut less_off = 0;
         if !w.extra.is_null() {

@@ -226,16 +226,17 @@ fn buffer_is_lua() -> bool {
     }
 }
 
-unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
+fn source_vim(cookie: &mut Cookie) -> *mut u8 {
+    // SAFETY: `cookie` is a valid `Cookie` on the main editor thread.
     unsafe {
-        let raw = cookie.cast();
+        let raw = ptr::from_mut(cookie).cast();
         let mut line = super::reader::reovim_getsourceline(0, raw, 0, true);
         if !line.is_null()
             && CStr::from_ptr(line.cast())
                 .to_bytes()
                 .starts_with(&[0xef, 0xbb, 0xbf])
         {
-            let conversion = &raw mut (*cookie).conversion;
+            let conversion = &raw mut cookie.conversion;
             convert_setup(
                 conversion,
                 c"utf-8".as_ptr().cast_mut().cast(),
@@ -346,10 +347,12 @@ pub(crate) unsafe fn reovim_do_source_ext(
             autocmd(h.source_pre, name.as_mut_ptr());
         }
         if !cookie.from_memory {
-            cookie.file = super::commands::reovim_open_script(name.as_mut_ptr());
+            cookie.file =
+                super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
         }
         if cookie.file.is_null() && check_other && alternate_rc(name.as_mut_ptr()) {
-            cookie.file = super::commands::reovim_open_script(name.as_mut_ptr());
+            cookie.file =
+                super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
         }
         if cookie.file.is_null() && !cookie.from_memory {
             verbose(1, fname);
@@ -491,7 +494,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
         } else if !item.is_null() && load::<bool>(item, h.lua) {
             nlua_exec_file(name.as_mut_ptr());
         } else {
-            firstline = OwnedCString::from_raw(source_vim(&raw mut cookie));
+            firstline = OwnedCString::from_raw(source_vim(&mut cookie));
         }
         source_cleanup.armed = false;
 

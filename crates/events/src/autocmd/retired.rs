@@ -11,13 +11,15 @@ use super::{
     registry, triggers,
 };
 use crate::{
-    garray::string_len,
     message::{emsg, msg_putchar},
     script::api_object::{ApiObject, ApiString},
     value::abi_types::{Commands, Config},
     value::{Callback, abi_types::AutoCommandSave},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use reovim_base::SyncCell;
 pub use reovim_state::autocmd_facade::retired::{
     aucmd_span_pattern, aupat_is_buflocal, check_nomodeline,
@@ -409,15 +411,16 @@ pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(e.name, e.length) }
 }
 
-pub(super) unsafe fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
+pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
     use crate::message::{FormatArg, semsg_fmt};
-    // SAFETY: Format literals are static C strings and `name` is a valid C string when used.
+    let name_ptr: *const u8 = name.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
+    // SAFETY: Format literals are static C strings and `name_ptr` is a valid NUL-terminated C string.
     unsafe {
         match kind {
             0 => {
                 semsg_fmt(
                     c"E367: No such group: \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
+                    &[FormatArg::Str(name_ptr)],
                 );
             }
             1 => {
@@ -433,27 +436,28 @@ pub(super) unsafe fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
             3 => {
                 semsg_fmt(
                     c"E215: Illegal character after *: %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
+                    &[FormatArg::Str(name_ptr)],
                 );
             }
             4 => {
                 semsg_fmt(
                     c"E216: No such event: %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
+                    &[FormatArg::Str(name_ptr)],
                 );
             }
             5 => {
                 semsg_fmt(
                     c"E216: No such group or event: %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
+                    &[FormatArg::Str(name_ptr)],
                 );
             }
             _ => {}
         }
     }
 }
-pub(super) unsafe fn reovim_autocmd_execution_verbose(kind: i32, text: *const u8) {
-    // SAFETY: Format literals are static C strings and `text` is a valid C string for kinds 1/4.
+pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
+    let text_ptr: *const u8 = text.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
+    // SAFETY: Format literals are static C strings and `text_ptr` is a valid NUL-terminated C string.
     unsafe {
         match kind {
             0 => verbose_enter(),
@@ -461,7 +465,7 @@ pub(super) unsafe fn reovim_autocmd_execution_verbose(kind: i32, text: *const u8
                 crate::message::smsg_fmt(
                     0,
                     c"Executing %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
+                    &[crate::message::FormatArg::Str(text_ptr)],
                 );
             }
             2 => verbose_leave(),
@@ -470,7 +474,7 @@ pub(super) unsafe fn reovim_autocmd_execution_verbose(kind: i32, text: *const u8
                 crate::message::smsg_fmt(
                     0,
                     c"autocommand %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
+                    &[crate::message::FormatArg::Str(text_ptr)],
                 );
                 msg_puts(c"\n".as_ptr().cast());
             }
@@ -480,35 +484,39 @@ pub(super) unsafe fn reovim_autocmd_execution_verbose(kind: i32, text: *const u8
     }
 }
 /// `set_option_direct(kOptEventignore, CSTR_AS_OPTVAL(text), 0, SID_NONE)`.
-pub(super) unsafe fn reovim_autocmd_set_ignore(text: *mut u8) {
-    // SAFETY: `text` is either null or a valid NUL-terminated C string.
+pub(super) fn reovim_autocmd_set_ignore(text: Option<&CStr>) {
+    let (data, size) = match text {
+        None => (ptr::null_mut(), 0),
+        Some(s) => (s.as_ptr().cast_mut().cast(), s.to_bytes().len()),
+    };
+    let value = crate::options::OptionValue {
+        kind: OPT_VAL_STRING,
+        data: crate::options::OptionData {
+            string: crate::options::OptionString { data, size },
+        },
+    };
+    // SAFETY: `value` carries either null/0 or a valid NUL-terminated string for `OPT_EVENTIGNORE`.
     unsafe {
-        let size = if text.is_null() { 0 } else { string_len(text) };
-        let value = crate::options::OptionValue {
-            kind: OPT_VAL_STRING,
-            data: crate::options::OptionData {
-                string: crate::options::OptionString { data: text, size },
-            },
-        };
         crate::options::option_retired::c_set_option_direct(OPT_EVENTIGNORE, value, 0, SID_NONE);
     }
 }
-pub(super) unsafe fn reovim_autocmd_command_message(kind: i32, text: *const u8, number: i32) {
-    // SAFETY: Format/message literals are static C strings and `text` is a valid C string when used.
+pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, number: i32) {
+    let text_ptr: *const u8 = text.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
+    // SAFETY: Format/message literals are static C strings and `text_ptr` is a valid NUL-terminated C string.
     unsafe {
         match kind {
             0 => msg_start(),
             1 => msg_ext_set_kind(c"list_cmd".as_ptr().cast()),
-            2 => msg_puts(text),
+            2 => msg_puts(text_ptr),
             3 => msg_clr_eos(),
             4 => {
                 msg_end();
             }
             5 => msg_putchar(i32::from(b'\n')),
-            6 => msg_puts_hl(text, number, false),
+            6 => msg_puts_hl(text_ptr, number, false),
             7 => msg_advance(number),
             8 => {
-                msg_outtrans(text, 0, false);
+                msg_outtrans(text_ptr, 0, false);
             }
             9 => msg_puts_title(c"\n--- Autocommands ---".as_ptr().cast()),
             // _(e_argreq), _(e_cannot_define_autocommands_for_all_events)
@@ -536,17 +544,17 @@ pub(super) unsafe fn reovim_autocmd_configure_window(window: *mut c_void) {
     }
 }
 
-pub(super) unsafe fn reovim_autocmd_get_bang() -> i64 {
+pub(super) fn reovim_autocmd_get_bang() -> i64 {
     // SAFETY: Editor main thread with initialized v: variables.
     unsafe { get_vim_var_nr(VV_CMDBANG) }
 }
 
-pub(super) unsafe fn reovim_autocmd_set_bang(number: i64) {
+pub(super) fn reovim_autocmd_set_bang(number: i64) {
     // SAFETY: Editor main thread with initialized v: variables.
     unsafe { set_vim_var_nr(VV_CMDBANG, number) }
 }
 
-pub(super) unsafe fn reovim_autocmd_deep_error() {
+pub(super) fn reovim_autocmd_deep_error() {
     // SAFETY: Static NUL-terminated error message on the main thread.
     unsafe {
         emsg(c"E218: Autocommand nesting too deep".as_ptr().cast());
@@ -559,13 +567,14 @@ pub(super) fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
     text
 }
 
-pub(super) unsafe fn reovim_autocmd_response() -> *mut u8 {
+pub(super) fn reovim_autocmd_response() -> *mut u8 {
     // SAFETY: Editor main thread with initialized v: variables.
     unsafe { get_vim_var_str(VV_TERMRESPONSE) }
 }
 
-pub(super) unsafe fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8) {
-    // SAFETY: Format strings are static literals; `text` is a valid C string when `kind != 0`.
+pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {
+    let text_ptr: *const u8 = text.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
+    // SAFETY: Format strings are static literals; `text_ptr` is a valid NUL-terminated C string.
     unsafe {
         if kind == 0 {
             emsg(
@@ -577,7 +586,7 @@ pub(super) unsafe fn reovim_autocmd_dispatch_message(kind: i32, text: *const u8)
             crate::message::smsg_fmt(
                 0,
                 c"No matching autocommands: %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(text)],
+                &[crate::message::FormatArg::Str(text_ptr)],
             );
         }
     }

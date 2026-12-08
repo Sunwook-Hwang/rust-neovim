@@ -331,12 +331,11 @@ fn str_bytes(s: &[u8]) -> ApiString {
     }
 }
 
-pub(super) unsafe fn cstring(s: *const u8) -> ApiString {
-    // SAFETY: Caller passes a valid NUL-terminated C string.
-    unsafe { str_bytes(CStr::from_ptr(s.cast()).to_bytes()) }
+pub(super) fn cstring(s: &CStr) -> ApiString {
+    str_bytes(s.to_bytes())
 }
 
-unsafe fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
+fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
     // SAFETY: `e.data` holds valid NUL-terminated strings/slices for the active variant.
     unsafe {
         let (extra_count, extra_bytes) = additional_parts(e.extra);
@@ -428,7 +427,7 @@ unsafe fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
     }
 }
 
-pub(super) unsafe fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: usize) -> i32 {
+pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: usize) -> i32 {
     // SAFETY: `e` is a valid `Entry` and `out` is an initialized `Packer`.
     unsafe {
         let mut payload = MsgPackVec::new();

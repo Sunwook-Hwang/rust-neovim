@@ -1,7 +1,7 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
-    field, flag, groups, local_number, local_pattern, normalize, parse, pattern_span, registry,
-    white,
+    field, flag, groups, local_number, local_pattern, normalize, parse_event, pattern_span,
+    registry, white,
 };
 use crate::{
     event::multiqueue::{self, Queue},
@@ -127,12 +127,12 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
             let mut last_pattern = ptr::null_mut();
             let end = text.add(length as usize);
             if local_pattern(text, length) {
-                normalize(
-                    normalized.as_mut_ptr(),
-                    text,
-                    length,
-                    local_number(text, length),
-                );
+                let pat_slice = if length > 0 {
+                    core::slice::from_raw_parts(text, length as usize)
+                } else {
+                    &[]
+                };
+                normalize(&mut normalized, pat_slice, local_number(pat_slice));
                 text = normalized.as_ptr();
                 length = string_len(text) as i32;
             }
@@ -161,48 +161,60 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                     if *INTERRUPTED {
                         return;
                     }
-                    super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
+                    super::retired::reovim_autocmd_command_message(5, None, 0);
                     if *INTERRUPTED {
                         return;
                     }
                     if (*(*ac).pattern).group != -1 {
                         if name.is_null() {
+                            let deleted = groups::deleted();
                             super::retired::reovim_autocmd_command_message(
                                 6,
-                                groups::deleted(),
+                                (!deleted.is_null()).then(|| CStr::from_ptr(deleted.cast())),
                                 HIGHLIGHTS[0],
                             );
                         } else {
-                            super::retired::reovim_autocmd_command_message(6, name, HIGHLIGHTS[1]);
+                            super::retired::reovim_autocmd_command_message(
+                                6,
+                                Some(CStr::from_ptr(name.cast())),
+                                HIGHLIGHTS[1],
+                            );
                         }
-                        super::retired::reovim_autocmd_command_message(2, c"  ".as_ptr().cast(), 0);
+                        super::retired::reovim_autocmd_command_message(2, Some(c"  "), 0);
                     }
+                    let ev_name = (*super::NAMES.add(event as usize)).name;
                     super::retired::reovim_autocmd_command_message(
                         6,
-                        (*super::NAMES.add(event as usize)).name,
+                        (!ev_name.is_null()).then(|| CStr::from_ptr(ev_name.cast())),
                         HIGHLIGHTS[1],
                     );
                 }
                 if last_pattern != (*ac).pattern {
                     last_pattern = (*ac).pattern;
-                    super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
+                    super::retired::reovim_autocmd_command_message(5, None, 0);
                     if *INTERRUPTED {
                         return;
                     }
-                    super::retired::reovim_autocmd_command_message(7, ptr::null(), 4);
-                    super::retired::reovim_autocmd_command_message(8, (*(*ac).pattern).pattern, 0);
+                    super::retired::reovim_autocmd_command_message(7, None, 4);
+                    let pat_ptr = (*(*ac).pattern).pattern;
+                    super::retired::reovim_autocmd_command_message(
+                        8,
+                        (!pat_ptr.is_null()).then(|| CStr::from_ptr(pat_ptr.cast())),
+                        0,
+                    );
                 }
                 if *INTERRUPTED {
                     return;
                 }
                 if reovim_base::editor_globals::msg_col() >= 14 {
-                    super::retired::reovim_autocmd_command_message(5, ptr::null(), 0);
+                    super::retired::reovim_autocmd_command_message(5, None, 0);
                 }
-                super::retired::reovim_autocmd_command_message(7, ptr::null(), 14);
+                super::retired::reovim_autocmd_command_message(7, None, 14);
                 if *INTERRUPTED {
                     return;
                 }
                 let handler = registry::reovim_autocmd_handler_string(ac, ptr::null());
+                let handler_cstr = (!handler.is_null()).then(|| CStr::from_ptr(handler.cast()));
                 if !(*ac).desc.is_null() {
                     let desc_bytes = CStr::from_ptr((*ac).desc.cast()).to_bytes();
                     let mut msg = [0u8; 101];
@@ -210,14 +222,22 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                         let handler_bytes = CStr::from_ptr(handler.cast()).to_bytes();
                         format_handler_desc(Some(handler_bytes), desc_bytes, &mut msg);
                     } else {
-                        super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
+                        super::retired::reovim_autocmd_command_message(
+                            6,
+                            handler_cstr,
+                            HIGHLIGHTS[2],
+                        );
                         format_handler_desc(None, desc_bytes, &mut msg);
                     }
-                    super::retired::reovim_autocmd_command_message(8, msg.as_ptr(), 0);
+                    super::retired::reovim_autocmd_command_message(
+                        8,
+                        CStr::from_bytes_until_nul(&msg).ok(),
+                        0,
+                    );
                 } else if !(*ac).command.is_null() {
-                    super::retired::reovim_autocmd_command_message(8, handler, 0);
+                    super::retired::reovim_autocmd_command_message(8, handler_cstr, 0);
                 } else {
-                    super::retired::reovim_autocmd_command_message(6, handler, HIGHLIGHTS[2]);
+                    super::retired::reovim_autocmd_command_message(6, handler_cstr, HIGHLIGHTS[2]);
                 }
                 reovim_base::array_host::free(handler.cast());
                 if *VERBOSE > 0 {
@@ -243,32 +263,32 @@ unsafe fn show_all(group: i32, text: *const u8) {
         }
     }
 }
-unsafe fn group(arg: *mut u8, delete: bool) {
-    unsafe {
-        if delete {
-            if *arg == 0 {
-                super::retired::reovim_autocmd_command_message(10, ptr::null(), 0);
-            } else {
-                groups::reovim_autocmd_group_delete(arg, true, ptr::null());
-            }
-        } else if core::ffi::CStr::from_ptr(arg.cast())
-            .to_bytes()
-            .eq_ignore_ascii_case(b"end")
-        {
-            groups::set_current_group(-1);
-        } else if *arg != 0 {
-            let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-            groups::set_current_group(groups::add_bytes(bytes));
+unsafe fn group(arg: &CStr, delete: bool) {
+    let bytes = arg.to_bytes();
+    if delete {
+        if bytes.is_empty() {
+            super::retired::reovim_autocmd_command_message(10, None, 0);
         } else {
-            super::retired::reovim_autocmd_command_message(0, ptr::null(), 0);
-            super::retired::reovim_autocmd_command_message(1, ptr::null(), 0);
-            for display_name in groups::list_display_names() {
-                super::retired::reovim_autocmd_command_message(2, display_name.as_ptr(), 0);
-                super::retired::reovim_autocmd_command_message(2, c"  ".as_ptr().cast(), 0);
-            }
-            super::retired::reovim_autocmd_command_message(3, ptr::null(), 0);
-            super::retired::reovim_autocmd_command_message(4, ptr::null(), 0);
+            // SAFETY: Main thread; `arg` is a valid NUL-terminated C string.
+            unsafe { groups::reovim_autocmd_group_delete(arg.as_ptr().cast(), true, ptr::null()) };
         }
+    } else if bytes.eq_ignore_ascii_case(b"end") {
+        groups::set_current_group(-1);
+    } else if !bytes.is_empty() {
+        groups::set_current_group(groups::add_bytes(bytes));
+    } else {
+        super::retired::reovim_autocmd_command_message(0, None, 0);
+        super::retired::reovim_autocmd_command_message(1, None, 0);
+        for display_name in groups::list_display_names() {
+            super::retired::reovim_autocmd_command_message(
+                2,
+                CStr::from_bytes_with_nul(&display_name).ok(),
+                0,
+            );
+            super::retired::reovim_autocmd_command_message(2, Some(c"  "), 0);
+        }
+        super::retired::reovim_autocmd_command_message(3, None, 0);
+        super::retired::reovim_autocmd_command_message(4, None, 0);
     }
 }
 unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
@@ -342,18 +362,18 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             }
         }
         if force == 0 && *cmd == 0 {
-            super::retired::reovim_autocmd_command_message(1, ptr::null(), 0);
-            super::retired::reovim_autocmd_command_message(9, ptr::null(), 0);
+            super::retired::reovim_autocmd_command_message(1, None, 0);
+            super::retired::reovim_autocmd_command_message(9, None, 0);
             if *arg == b'*' || *arg == b'|' || *arg == 0 {
                 show_all(group, pattern);
             } else {
-                let event = parse(arg, &mut arg);
+                let (event, _) = parse_event(CStr::from_ptr(arg.cast()).to_bytes());
                 debug_assert!(event < super::COUNT);
                 show(group, event, pattern);
             }
         } else if *arg == b'*' || *arg == 0 || *arg == b'|' {
             if *cmd != 0 {
-                super::retired::reovim_autocmd_command_message(11, ptr::null(), 0);
+                super::retired::reovim_autocmd_command_message(11, None, 0);
             } else {
                 super::registration::reovim_autocmd_all_events(
                     pattern,
@@ -367,7 +387,8 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             }
         } else {
             while *arg != 0 && *arg != b'|' && !white(*arg) {
-                let event = parse(arg, &mut arg);
+                let (event, next) = parse_event(CStr::from_ptr(arg.cast()).to_bytes());
+                arg = arg.add(next);
                 debug_assert!(event < super::COUNT);
                 if super::registration::reovim_autocmd_event_modify(
                     event,
@@ -428,7 +449,7 @@ pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
 export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,text));
 export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,text));
-export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(arg,delete));
+export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
 export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),||command(eap,arg,force));
 export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,||context(xp,arg,doautocmd));
 export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});

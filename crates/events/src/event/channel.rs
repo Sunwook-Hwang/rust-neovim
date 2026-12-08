@@ -158,21 +158,21 @@ fn number(n: i64) -> Object {
         data: ApiData { integer: n },
     }
 }
-fn string(p: *const u8) -> Object {
-    unsafe {
-        Object {
-            kind: 4,
-            data: ApiData {
-                string: String {
-                    data: p.cast_mut(),
-                    size: if p.is_null() {
-                        0
-                    } else {
-                        CStr::from_ptr(p.cast()).count_bytes()
-                    },
+fn string(p: Option<&CStr>) -> Object {
+    Object {
+        kind: 4,
+        data: ApiData {
+            string: match p {
+                None => String {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+                Some(s) => String {
+                    data: s.as_ptr().cast_mut().cast(),
+                    size: s.to_bytes().len(),
                 },
             },
-        }
+        },
     }
 }
 fn dict(d: ApiDict) -> Object {
@@ -184,8 +184,8 @@ fn dict(d: ApiDict) -> Object {
 unsafe fn reader(ch: Channel, offset: usize) -> *mut Reader {
     unsafe { ch.byte_add(offset).cast() }
 }
-unsafe fn set(r: *mut Reader) -> bool {
-    unsafe { (*r).callback.kind != 0 || !(*r).dict.is_null() }
+fn set(r: &Reader) -> bool {
+    r.callback.kind != 0 || !r.dict.is_null()
 }
 pub(crate) fn instream_offset(kind: i32) -> Option<usize> {
     match kind {
@@ -317,15 +317,11 @@ pub(crate) unsafe fn reader_free(r: *mut Reader) {
         garray::reovim_ga_clear(ptr::addr_of_mut!((*r).buffer));
     }
 }
-unsafe fn reader_start(r: *mut Reader, name: *const u8) {
-    // SAFETY: `r` points to a `CallbackReader` and `name` is a static NUL-terminated C string.
+fn reader_start(r: &mut Reader, name: &'static CStr) {
+    // SAFETY: `r.buffer` is freshly zeroed or cleared and `name` is a static NUL-terminated C string.
     unsafe {
-        garray::reovim_ga_init(
-            ptr::addr_of_mut!((*r).buffer),
-            mem::size_of::<*mut u8>() as i32,
-            32,
-        );
-        (*r).kind = name;
+        garray::reovim_ga_init(&raw mut r.buffer, mem::size_of::<*mut u8>() as i32, 32);
+        r.kind = name.as_ptr().cast();
     }
 }
 unsafe fn destroy(ch: Channel) {
@@ -590,13 +586,17 @@ pub(crate) unsafe fn send(
         written
     }
 }
-unsafe fn buffer_list(bytes: *const u8, len: usize) -> *mut List {
-    // SAFETY: `bytes` is valid for `len` bytes when `len > 0`.
+fn buffer_list(bytes: &[u8]) -> *mut List {
+    // SAFETY: Allocates a Vim `List` on the main thread and encodes `bytes` into it.
     unsafe {
         let list = value::reovim_tv_list_alloc(LIST_LEN);
         value::reovim_tv_list_append_string(list, c"".as_ptr().cast(), 0);
-        if len > 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(list.cast(), bytes, len);
+        if !bytes.is_empty() {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(
+                list.cast(),
+                bytes.as_ptr(),
+                bytes.len(),
+            );
         }
         list
     }
@@ -621,7 +621,7 @@ unsafe fn output(
         if WINDOWS && (*r).forward_error && count > 0 {
             return retired::os_write(1, bytes, count, false).max(0) as usize;
         }
-        if set(r) {
+        if set(&*r) {
             garray::reovim_ga_concat_len(ptr::addr_of_mut!((*r).buffer), bytes, count);
             schedule(ch);
         }
@@ -688,7 +688,12 @@ unsafe fn reader_callbacks(ch: Channel, r: *mut Reader) {
             if (*r).eof {
                 if !(*r).dict.is_null() {
                     if value::reovim_tv_dict_find((*r).dict, (*r).kind, -1).is_null() {
-                        let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize);
+                        let bytes = if (*r).buffer.len > 0 {
+                            core::slice::from_raw_parts((*r).buffer.data, (*r).buffer.len as usize)
+                        } else {
+                            &[]
+                        };
+                        let list = buffer_list(bytes);
                         value::reovim_tv_dict_add_list(
                             (*r).dict,
                             (*r).kind,
@@ -696,7 +701,9 @@ unsafe fn reader_callbacks(ch: Channel, r: *mut Reader) {
                             list,
                         );
                     } else {
-                        retired::channel_error(2, (*r).kind, read(ch, ID));
+                        let kind_cstr =
+                            (!(*r).kind.is_null()).then(|| CStr::from_ptr((*r).kind.cast()));
+                        retired::channel_error(2, kind_cstr, read(ch, ID));
                     }
                 } else {
                     callback_call(ch, r);
@@ -759,7 +766,12 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader) {
         };
         let callback;
         if !r.is_null() {
-            let list = buffer_list((*r).buffer.data, (*r).buffer.len as usize);
+            let bytes = if (*r).buffer.len > 0 {
+                core::slice::from_raw_parts((*r).buffer.data, (*r).buffer.len as usize)
+            } else {
+                &[]
+            };
+            let list = buffer_list(bytes);
             (*list).refs += 1;
             argv[1] = Value {
                 kind: 4,
@@ -952,13 +964,14 @@ unsafe fn add(d: *mut ApiDict, key: &CStr, value: Object) {
         (*d).size = i + 1;
     }
 }
-unsafe fn api_array(arena: *mut Arena, size: usize) -> Array {
-    // SAFETY: `arena` is either null or a valid `Arena`.
+fn api_array(arena: Option<&mut Arena>, size: usize) -> Array {
+    let arena_ptr = arena.map_or(ptr::null_mut(), |a| &raw mut *a);
+    // SAFETY: `arena_ptr` is either null or a valid `Arena`.
     unsafe {
         Array {
             size: 0,
             capacity: size,
-            items: reovim_arena_alloc(arena, size * mem::size_of::<Object>(), true).cast(),
+            items: reovim_arena_alloc(arena_ptr, size * mem::size_of::<Object>(), true).cast(),
         }
     }
 }
@@ -984,8 +997,8 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
             let p = ch.byte_add(PROCESS);
             if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
                 let name = retired::pty_proc_tty_name(p);
-                let value = string(name);
-                let copied = if value.data.string.size == 0 {
+                let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
+                let copied = if name_cstr.is_none_or(|s| s.to_bytes().is_empty()) {
                     if arena.is_null() {
                         reovim_xstrdup(c"".as_ptr().cast())
                     } else {
@@ -994,7 +1007,8 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
                 } else {
                     reovim_arena_strdup(arena, name)
                 };
-                add(&mut d, c"pty", string(copied));
+                let copied_cstr = (!copied.is_null()).then(|| CStr::from_ptr(copied.cast()));
+                add(&mut d, c"pty", string(copied_cstr));
             }
             let args = read::<*mut *mut u8>(p, crate::event::proc_host::ARGV);
             let mut n = 0;
@@ -1010,10 +1024,12 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
                     items: ptr::null_mut(),
                 }
             } else {
-                api_array(arena, n)
+                api_array(arena.as_mut(), n)
             };
             for i in 0..n {
-                a.items.add(i).write(string(*args.add(i)));
+                let arg = *args.add(i);
+                let arg_cstr = (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()));
+                a.items.add(i).write(string(arg_cstr));
                 a.size += 1;
             }
             add(
@@ -1035,7 +1051,7 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
             );
         }
         let desc = stream_kind_name(kind);
-        add(&mut d, c"stream", string(desc.as_ptr().cast()));
+        add(&mut d, c"stream", string(Some(desc)));
         let is_rpc = read::<bool>(ch, IS_RPC);
         let term = if is_rpc {
             ptr::null_mut()
@@ -1074,7 +1090,7 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
             );
         }
         let mode = channel_mode_name(is_rpc, !term.is_null());
-        add(&mut d, c"mode", string(mode.as_ptr().cast()));
+        add(&mut d, c"mode", string(Some(mode)));
         d
     }
 }
@@ -1082,7 +1098,7 @@ pub(crate) unsafe fn all_info(arena: *mut Arena) -> Array {
     // SAFETY: Main thread; `arena` is either null or a valid `Arena`.
     unsafe {
         let ordered = sorted_ids();
-        let mut a = api_array(arena, ordered.len());
+        let mut a = api_array(arena.as_mut(), ordered.len());
         for id in ordered {
             a.items.add(a.size).write(dict(info(id, arena)));
             a.size += 1;
@@ -1118,7 +1134,7 @@ pub(crate) unsafe fn job_start(
         let p = ch.byte_add(PROCESS);
         if pty {
             if detach {
-                retired::channel_error(0, ptr::null(), 0);
+                retired::channel_error(0, None, 0);
                 reovim_shell_free_argv(argv);
                 if !env.is_null() {
                     value::reovim_tv_dict_free(env);
@@ -1173,8 +1189,8 @@ pub(crate) unsafe fn job_start(
             has_out = true;
             has_err = false;
         } else {
-            has_out = rpc_mode || set(reader(ch, DATA_READER));
-            has_err = set(reader(ch, ERR_READER));
+            has_out = rpc_mode || set(&*reader(ch, DATA_READER));
+            has_err = set(&*reader(ch, ERR_READER));
             write(
                 p,
                 proc_host::FWD_ERR,
@@ -1192,7 +1208,11 @@ pub(crate) unsafe fn job_start(
         let has_in = stdin == 0;
         let result = proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err);
         if result != 0 {
-            retired::channel_error(1, cmd.as_ptr().cast(), result as i64 as u64);
+            retired::channel_error(
+                1,
+                CStr::from_bytes_with_nul(&cmd).ok(),
+                result as i64 as u64,
+            );
             let env = read::<*mut Dict>(p, PROCESS_ENV);
             if !env.is_null() {
                 value::reovim_tv_dict_free(env);
@@ -1218,7 +1238,7 @@ pub(crate) unsafe fn job_start(
         if rpc_mode {
             rpc::start(ch);
         } else if has_out {
-            reader_start(reader(ch, DATA_READER), c"stdout".as_ptr().cast());
+            reader_start(&mut *reader(ch, DATA_READER), c"stdout");
             rstream::reovim_event_rstream_rstream_start(
                 p.byte_add(crate::event::proc_host::OUT),
                 Some(data),
@@ -1226,7 +1246,7 @@ pub(crate) unsafe fn job_start(
             );
         }
         if has_err {
-            reader_start(reader(ch, ERR_READER), c"stderr".as_ptr().cast());
+            reader_start(&mut *reader(ch, ERR_READER), c"stderr");
             rstream::reovim_event_rstream_rstream_init(p.byte_add(crate::event::proc_host::ERR));
             rstream::reovim_event_rstream_rstream_start(
                 p.byte_add(crate::event::proc_host::ERR),
@@ -1282,7 +1302,7 @@ pub(crate) unsafe fn connect(
                 rpc::start(ch);
             } else {
                 *reader(ch, DATA_READER) = ptr::read(out);
-                reader_start(reader(ch, DATA_READER), c"data".as_ptr().cast());
+                reader_start(&mut *reader(ch, DATA_READER), c"data");
                 rstream::reovim_event_rstream_rstream_start(socket, Some(data), ch);
             }
         }
@@ -1394,7 +1414,7 @@ pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const 
             rpc::start(ch);
         } else {
             *reader(ch, DATA_READER) = out;
-            reader_start(reader(ch, DATA_READER), c"stdin".as_ptr().cast());
+            reader_start(&mut *reader(ch, DATA_READER), c"stdin");
             rstream::reovim_event_rstream_rstream_start(ch.byte_add(STDIO_IN), Some(data), ch);
         }
         read(ch, ID)

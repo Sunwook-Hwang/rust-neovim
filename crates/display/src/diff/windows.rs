@@ -63,7 +63,7 @@ fn diff_split_flags(diff_flags: i32) -> i32 {
     if diff_flags & 0x080 != 0 { 2 } else { 0 }
 }
 
-unsafe fn horizontal_scroll(enable: bool) {
+fn horizontal_scroll(enable: bool) {
     // SAFETY: `p_sbo` holds a live NUL-terminated global string option; cmdline dispatch is valid here.
     unsafe {
         let sbo = CStr::from_ptr(
@@ -80,7 +80,8 @@ unsafe fn horizontal_scroll(enable: bool) {
     }
 }
 
-unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
+unsafe fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
+    // SAFETY: Caller passes a live window pointer `win` and editor globals are initialized.
     unsafe {
         let h = diff_window_host();
         let _tabs = diff_tabs();
@@ -240,7 +241,8 @@ fn format_diff_foldcolumn(value: i32) -> [u8; 2] {
     [b'0' + n as u8, 0]
 }
 
-pub(super) unsafe fn reovim_ex_diffthis() {
+pub(super) fn reovim_ex_diffthis() {
+    // SAFETY: `current_win()` points to a live `win_T` on the main thread.
     unsafe {
         reovim_diff_win_options(*crate::value::window::host::current_win(), true);
     }
@@ -290,7 +292,8 @@ unsafe fn restore_options(win: *mut c_void) {
     }
 }
 
-pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
+pub(super) fn reovim_ex_diffoff(force: bool) {
+    // SAFETY: Main-thread window list and current tabpage are live editor state.
     unsafe {
         let tabs = diff_tabs();
         let mut any = false;
@@ -329,13 +332,13 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
             let tab = *crate::value::window::host::current_tab();
             *field::<i32>(tab, tabs.invalid) = 0;
             *field::<i32>(tab, tabs.update) = 0;
-            reovim_diff_clear(field(tab, tabs.first));
+            reovim_diff_clear(&mut *field(tab, tabs.first));
             horizontal_scroll(false);
         }
     }
 }
 
-unsafe fn split_window() -> bool {
+fn split_window() -> bool {
     // SAFETY: `diff_window_host` and `diff_tabs` are initialized editor globals.
     unsafe {
         *diff_window_host().tab_modifier = 0;

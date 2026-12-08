@@ -7,7 +7,7 @@ use crate::{
     allocation::xmemdupz,
     event::{
         libuv_proc, libuv_proc_host, loop_state, multiqueue as q, proc as child, proc_host,
-        rstream, runtime, wstream,
+        rstream, runtime, stream_host, wstream,
     },
     message as msg,
     text::reovim_text_strlcpy,
@@ -49,9 +49,20 @@ unsafe extern "C" fn forward(
     _: *mut c_void,
     eof: bool,
 ) -> usize {
-    unsafe { display::reovim_out_data_cb(stream, data, count, eof) }
+    if count == 0 {
+        return 0;
+    }
+    // SAFETY: `stream` is a live rstream with `FD` and `data` is readable for `count` bytes.
+    let (fd, bytes) = unsafe {
+        (
+            stream.byte_add(stream_host::FD).cast::<i32>().read(),
+            core::slice::from_raw_parts(data, count),
+        )
+    };
+    display::reovim_out_data_cb(fd, bytes, eof)
 }
 unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32) {
+    // SAFETY: Caller passes a valid libuv `stream` pointer and gettext string literal is NUL-terminated.
     unsafe {
         let message = reovim_text_gettext(
             c"E5677: Error writing input to shell-command: %s"
@@ -68,6 +79,7 @@ unsafe fn start_streams(
     buf: *mut Vec<u8>,
     has_input: bool,
 ) -> bool {
+    // SAFETY: `proc` points to a live spawned child process struct and `buf` outlives stream callbacks until `wait` completes.
     unsafe {
         let _h = proc_host::native_host();
         let input = proc.byte_add(crate::event::proc_host::INPUT);
@@ -103,7 +115,8 @@ unsafe fn start_streams(
     }
 }
 
-unsafe fn wait(proc: *mut c_void, r: &Request, buf: *const Vec<u8>) -> i32 {
+unsafe fn wait(proc: *mut c_void, r: &Request) -> i32 {
+    // SAFETY: `proc` is a live running child process.
     unsafe {
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
@@ -122,7 +135,7 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: *const Vec<u8>) -> i32 {
             .cast::<bool>()
             && display::reovim_out_data_decide_throttle(0)
         {
-            display::reovim_out_data_ring(ptr::null(), usize::MAX);
+            display::reovim_out_data_ring_flush();
         }
         if r.forward {
             *crate::startup::globals_retired::no_wait_return
@@ -137,21 +150,12 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: *const Vec<u8>) -> i32 {
                 .cast::<bool>() = false;
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
-        if !r.output.is_null() {
-            let captured = &*buf;
-            *r.nread = captured.len();
-            if captured.is_empty() {
-                *r.output = ptr::null_mut();
-            } else {
-                *r.output = xmemdupz(captured.as_ptr().cast(), captured.len()).cast();
-            }
-        }
         code
     }
 }
-unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
+unsafe fn run(r: &Request, proc: *mut c_void) -> i32 {
+    // SAFETY: `proc` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv`/`r.input` follow `Request` contract.
     unsafe {
-        let r = &*context.cast::<Request>();
         let _h = proc_host::native_host();
         let _runtime = runtime::native_host();
         let has_input = !r.input.is_null() && r.len > 0;
@@ -189,7 +193,15 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
         } else if !start_streams(proc, r, &raw mut buf, has_input) {
             -1
         } else {
-            let code = wait(proc, r, &raw const buf);
+            let code = wait(proc, r);
+            if !r.output.is_null() {
+                *r.nread = buf.len();
+                if buf.is_empty() {
+                    *r.output = ptr::null_mut();
+                } else {
+                    *r.output = xmemdupz(buf.as_ptr().cast(), buf.len()).cast();
+                }
+            }
             debug_assert!(q::reovim_multiqueue_empty(events));
             code
         };
@@ -228,7 +240,7 @@ mod windows {
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_do_os_system(
+pub(super) unsafe fn reovim_do_os_system(
     argv: *mut *mut u8,
     input: *const u8,
     len: usize,
@@ -237,15 +249,16 @@ pub(super) unsafe extern "C" fn reovim_do_os_system(
     silent: bool,
     forward: bool,
 ) -> i32 {
+    // SAFETY: Caller passes valid `argv`, optional `input[..len]`, and optional writable `output`/`nread`.
     unsafe {
         #[cfg(windows)]
         let windows = windows::prepare();
         display::reovim_out_data_decide_throttle(0);
-        display::reovim_out_data_ring(ptr::null(), 0);
+        display::reovim_out_data_ring_clear();
         if !nread.is_null() {
             *nread = 0;
         }
-        let mut r = Request {
+        let r = Request {
             argv,
             input,
             len,
@@ -255,7 +268,7 @@ pub(super) unsafe extern "C" fn reovim_do_os_system(
             forward,
         };
         let mut storage = vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)];
-        let code = run((&raw mut r).cast(), storage.as_mut_ptr().cast());
+        let code = run(&r, storage.as_mut_ptr().cast());
         #[cfg(windows)]
         windows::restore(windows);
         code

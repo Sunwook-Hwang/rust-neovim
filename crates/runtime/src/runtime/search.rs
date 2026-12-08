@@ -62,15 +62,8 @@ fn wild_flags(flags: i32, cached: bool) -> i32 {
     wild
 }
 
-pub(super) unsafe fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
-    // SAFETY: `path` points to a NUL-terminated string of at least `length` bytes.
-    unsafe {
-        if length < 5 {
-            return false;
-        }
-        let bytes = core::slice::from_raw_parts(path, length);
-        path_is_after_bytes(bytes, crate::paths::native::is_separator) && *path.add(length) == 0
-    }
+pub(super) fn reovim_path_is_after(bytes: &[u8]) -> bool {
+    bytes.len() >= 5 && path_is_after_bytes(bytes, crate::paths::native::is_separator)
 }
 
 pub(super) unsafe fn reovim_gen_expand_wildcards_and_cb(
@@ -205,7 +198,8 @@ pub(crate) unsafe fn reovim_do_in_path(
         while *cursor != 0 && query.keep_searching() {
             let length =
                 reovim_copy_option_part(&mut cursor, buf, limit, c",".as_ptr().cast_mut().cast());
-            if flags & (NO_AFTER | AFTER) != 0 && !allowed(reovim_path_is_after(buf, length), flags)
+            if flags & (NO_AFTER | AFTER) != 0
+                && !allowed(reovim_path_is_after(&buf_vec[..length]), flags)
             {
                 continue;
             }

@@ -90,10 +90,12 @@ pub(crate) unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
     }
 }
 use ml_append_current as append;
-unsafe fn format(parts: &[*const u8]) {
-    unsafe {
-        language::join(reovim_upcall_l2_undo_global_ptr(9).cast(), IOSIZE, parts);
-    }
+fn format(parts: &[&[u8]]) {
+    // SAFETY: `reovim_upcall_l2_undo_global_ptr(9)` returns `NameBuff` with at least `IOSIZE` writable bytes.
+    let buf = unsafe {
+        core::slice::from_raw_parts_mut(reovim_upcall_l2_undo_global_ptr(9).cast::<u8>(), IOSIZE)
+    };
+    language::join(buf, parts);
 }
 // Keep the Native argument boundary without an extra one-use context type.
 #[allow(clippy::too_many_arguments)]
@@ -172,7 +174,7 @@ unsafe fn word(
                             break;
                         }
                     }
-                    format(&[untagged, c"\t".as_ptr().cast(), digits.as_ptr().add(at)]);
+                    format(&[untagged_bytes, b"\t", &digits[at..5]]);
                     p = reovim_upcall_l2_undo_global_ptr(9).cast();
                 }
             }
@@ -364,7 +366,10 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
             i += 1;
         }
         if do_region && !regions.is_null() && pattern.is_null() {
-            format(&[c"/regions=".as_ptr().cast(), regions]);
+            format(&[
+                b"/regions=",
+                core::ffi::CStr::from_ptr(regions.cast()).to_bytes(),
+            ]);
             let _ = append(n, reovim_upcall_l2_undo_global_ptr(9).cast(), 0, 0);
             n += 1;
         } else {
@@ -379,7 +384,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
                 continue;
             }
             if pattern.is_null() {
-                format(&[c"# file: ".as_ptr().cast(), (*lang).fname_ptr()]);
+                format(&[b"# file: ", (*lang).fname_bytes()]);
                 let _ = append(n, reovim_upcall_l2_undo_global_ptr(9).cast(), 0, 0);
                 n += 1;
             }

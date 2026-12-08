@@ -165,17 +165,18 @@ pub(crate) fn suggest_file_good_word_len(tail: &[u8]) -> usize {
 }
 
 /// Find suggestions in file `fname`: lines of "bad/good".
-unsafe fn suggest_file(su: &mut SugInfo, fname: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated filename `fname` on the main thread.
+fn suggest_file(su: &mut SugInfo, fname: &CStr) {
+    let fname_ptr: *const u8 = fname.as_ptr().cast();
+    // SAFETY: `fname` is a valid NUL-terminated filename on the main thread.
     unsafe {
         let mut line = [0u8; MAXWLEN * 2];
         let mut cword = [0u8; MAXWLEN];
         // Open the file.
-        let fd = os_fopen(fname, c"r".as_ptr().cast());
+        let fd = os_fopen(fname_ptr, c"r".as_ptr().cast());
         if fd.is_null() {
             crate::spell_affix::semsg_fmt(
                 c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(fname)],
+                &[crate::spell_affix::FormatArg::Str(fname_ptr)],
             );
             return;
         }
@@ -514,7 +515,7 @@ pub unsafe fn find_suggest(
                 }
             } else if item.starts_with(b"file:") {
                 // Use list of suggestions in a file.
-                suggest_file(su_ref, buf.as_ptr().add(5));
+                suggest_file(su_ref, CStr::from_ptr(buf.as_ptr().add(5).cast()));
             } else if item.starts_with(b"timeout:") {
                 *spell_suggest_timeout.get() = atoi(&item[8..]);
             } else if !did_intern {

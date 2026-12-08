@@ -71,13 +71,13 @@ pub unsafe fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LineContinuation<'a> {
+pub(super) enum LineContinuation<'a> {
     Comment,
     Continued(&'a [u8]),
     NotContinued,
 }
 
-fn classify_continued_line(line: &[u8]) -> LineContinuation<'_> {
+pub(super) fn classify_continued_line(line: &[u8]) -> LineContinuation<'_> {
     let start = line
         .iter()
         .position(|&b| !matches!(b, b' ' | b'\t'))
@@ -108,29 +108,19 @@ fn split_source_lines(mut rest: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-pub(super) unsafe fn reovim_concat_continued_line(
-    arr: *mut GArray,
-    initial: i32,
-    p: *const u8,
-    len: usize,
-) -> bool {
-    // SAFETY: `arr` is a valid byte `GArray` and `p` points to `len` valid bytes.
-    unsafe {
-        let raw = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(p, len)
-        };
-        match classify_continued_line(raw) {
-            LineContinuation::Comment => true,
-            LineContinuation::NotContinued => false,
-            LineContinuation::Continued(rest) => {
-                if let Some(growsize) = next_growsize((*arr).len, initial) {
+pub(super) fn reovim_concat_continued_line(arr: &mut GArray, initial: i32, raw: &[u8]) -> bool {
+    match classify_continued_line(raw) {
+        LineContinuation::Comment => true,
+        LineContinuation::NotContinued => false,
+        LineContinuation::Continued(rest) => {
+            // SAFETY: `arr` is a valid byte `GArray` and `rest` is a live byte slice.
+            unsafe {
+                if let Some(growsize) = next_growsize(arr.len, initial) {
                     ga_set_growsize(arr, growsize);
                 }
                 ga_concat_len(arr, rest.as_ptr(), rest.len());
-                true
             }
+            true
         }
     }
 }

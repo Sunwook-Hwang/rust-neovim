@@ -217,7 +217,7 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     // SAFETY: Walks live `first_lang` linked list and optionally loads `.spl` via `reovim_spell_file_load`.
     unsafe {
         while !slang_ptr.is_null() {
-            if same_file(wfname.as_ptr().cast(), (*slang_ptr).fname_ptr()) {
+            if same_file(Some(wfname), (*slang_ptr).fname_cstr()) {
                 break;
             }
             slang_ptr = (*slang_ptr).sl_next;

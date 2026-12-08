@@ -135,13 +135,13 @@ unsafe extern "C" fn reovim_add_opt_pack_plugins(
     }
     n > 0
 }
-pub(super) unsafe fn reovim_pack_has_entries(mut pattern: *mut u8) -> bool {
+pub(super) fn reovim_pack_has_entries(pattern: &CStr) -> bool {
     // SAFETY: `pattern` is a valid NUL-terminated glob pattern.
     unsafe {
+        let mut pat = pattern.as_ptr().cast_mut().cast();
         let mut num = 0;
         let mut files = ptr::null_mut();
-        if crate::paths::native::gen_expand_wildcards(1, &mut pattern, &mut num, &mut files, 1) == 1
-        {
+        if crate::paths::native::gen_expand_wildcards(1, &mut pat, &mut num, &mut files, 1) == 1 {
             crate::paths::native::free_wild(num, files);
         }
         num > 0
@@ -161,7 +161,9 @@ unsafe extern "C" fn reovim_add_pack_start_dir(
                     continue;
                 }
                 let mut pattern = joined(name.to_bytes(), suffix);
-                if reovim_pack_has_entries(pattern.as_mut_ptr()) {
+                if let Ok(cstr) = CStr::from_bytes_with_nul(&pattern)
+                    && reovim_pack_has_entries(cstr)
+                {
                     super::insert::reovim_add_pack_dir_to_rtp(pattern.as_mut_ptr(), true);
                 }
             }

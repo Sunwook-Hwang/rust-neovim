@@ -180,11 +180,11 @@ pub(crate) fn reovim_ex_options() {
 }
 
 /// Opens a buffered stdio stream for `:source`, or returns null on failure.
-pub(super) unsafe fn reovim_open_script(filename: *const u8) -> *mut c_void {
+pub(super) fn reovim_open_script(filename: &CStr) -> *mut c_void {
     // SAFETY: `filename` is a valid NUL-terminated C string.
     unsafe {
         let h = super::retired::commands_host();
-        let fd = crate::filesystem::reovim_os_open(filename, h.open_flags, 0);
+        let fd = crate::filesystem::reovim_os_open(filename.as_ptr().cast(), h.open_flags, 0);
         if fd < 0 {
             return ptr::null_mut();
         }

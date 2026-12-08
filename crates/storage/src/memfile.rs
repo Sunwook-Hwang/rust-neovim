@@ -15,7 +15,7 @@ pub const MFS_BARRIER: i32 = 0x20;
 
 /// Orders `fd`'s writes before any later write without a full device flush (APFS
 /// `F_BARRIERFSYNC`). Falls back to `os_fsync` where the barrier is missing or refused.
-unsafe fn barrier_fsync(fd: i32) -> i32 {
+fn barrier_fsync(fd: i32) -> i32 {
     #[cfg(target_os = "macos")]
     {
         const F_BARRIERFSYNC: i32 = 85;
@@ -825,9 +825,12 @@ use crate::upcalls::{
     reovim_upcall_l5i_os_char_avail as os_char_avail,
 };
 
-unsafe fn error(kind: i32) {
-    let emit_err = |msg: &[u8]| unsafe {
-        reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+fn error(kind: i32) {
+    let emit_err = |msg: &[u8]| {
+        // SAFETY: `msg` is a valid readable byte slice for the duration of the upcall.
+        unsafe {
+            reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
+        }
     };
     let perror = |prefix: &str| {
         let os_err = std::io::Error::last_os_error();
