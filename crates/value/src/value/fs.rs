@@ -216,38 +216,39 @@ filesystem!(reovim_fs_getfperm,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     (*result).data.string = text;
 });
-filesystem!(reovim_fs_getfsize,(h,args:*mut Value,result:*mut Value)->(),{
-    let name = control::reovim_value_get_string(args);
-    (*result).kind = NUMBER;
-    if !name.is_null()
-        && let Some(data) = h.stat(core::ffi::CStr::from_ptr(name.cast()))
+pub(super) fn f_getfsize(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let mut nbuf = [0u8; 65];
+    let size = args
+        .get(0)
+        .and_then(|arg| arg.str_bytes(&mut nbuf))
+        .and_then(|bytes| std::ffi::CString::new(bytes).ok())
+        .and_then(|cstr| Fs.stat(&cstr))
+        .map_or(-1, |data| {
+            file_size_result(is_mode(data.mode, 2), data.size)
+        });
+    ret.set_number(size);
+}
+pub(super) fn f_getftime(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let mut nbuf = [0u8; 65];
+    let time = args
+        .get(0)
+        .and_then(|arg| arg.str_bytes(&mut nbuf))
+        .and_then(|bytes| std::ffi::CString::new(bytes).ok())
+        .and_then(|cstr| Fs.stat(&cstr))
+        .map_or(-1, |data| data.time);
+    ret.set_number(time);
+}
+pub(super) fn f_getftype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_empty_string();
+    let mut nbuf = [0u8; 65];
+    if let Some(arg0) = args.get(0)
+        && let Some(bytes) = arg0.str_bytes(&mut nbuf)
+        && let Ok(cstr) = std::ffi::CString::new(bytes)
+        && let Some(data) = retired::fs_lstat(&cstr)
     {
-        (*result).data.number = file_size_result(crate::filesystem::reovim_os_isdir(name), data.size);
-    } else {
-        (*result).data.number = -1;
+        ret.set_bytes(file_type_name(data.mode).to_bytes());
     }
-});
-filesystem!(reovim_fs_getftime,(h,args:*mut Value,result:*mut Value)->(),{
-    let name = control::reovim_value_get_string(args);
-    (*result).data.number = if name.is_null() {
-        -1
-    } else {
-        h.stat(core::ffi::CStr::from_ptr(name.cast()))
-            .map_or(-1, |data| data.time)
-    };
-});
-filesystem!(reovim_fs_getftype,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).kind = STRING;
-    let mut text = ptr::null_mut();
-    let name = control::reovim_value_get_string(args);
-    if !name.is_null()
-        && let Some(data) = retired::fs_lstat(core::ffi::CStr::from_ptr(name.cast()))
-    {
-        let name = file_type_name(data.mode);
-        text = crate::allocation::reovim_xstrdup(name.as_ptr().cast());
-    }
-    (*result).data.string = text;
-});
+}
 filesystem!(reovim_fs_pathshorten,(h,args:*mut Value,result:*mut Value)->(),{
     let trim = if (*args.add(1)).kind == UNKNOWN {
         1
@@ -459,18 +460,18 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
         crate::paths::native::adjust_slashes((*result).data.string);
     }
 });
-filesystem!(reovim_fs_haslocaldir,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).kind = NUMBER;
-    (*result).data.number = 0;
-    let Some((scope, tab, window)) = directory_scope(h, EvalArgs::from_raw(args)) else {
+pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let h = Fs;
+    ret.set_number(0);
+    let Some((scope, tab, window)) = directory_scope(h, args) else {
         return;
     };
-    (*result).data.number = i64::from(select_haslocaldir_scope(
+    ret.set_number(i64::from(select_haslocaldir_scope(
         scope,
         !h.window_local(window).is_null(),
         !h.tab_local(tab).is_null(),
-    ));
-});
+    )));
+}
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
     let mut found: *mut u8 = ptr::null_mut();
     let mut path = retired::fs_search_path();
@@ -1829,16 +1830,22 @@ filesystem!(reovim_fs_tempname,(h,_args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     (*result).data.string = retired::vim_tempname();
 });
-filesystem!(reovim_fs_isabsolutepath,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = i64::from(crate::paths::native::is_absolute(control::reovim_value_get_string(args)));
-});
-filesystem!(reovim_fs_browse,(_h,_args:*mut Value,result:*mut Value)->(),{
-    (*result).data.string = ptr::null_mut();
-    (*result).kind = STRING;
-});
-filesystem!(reovim_fs_browsedir,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_fs_browse(args, result);
-});
+pub(super) fn f_isabsolutepath(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let mut nbuf = [0u8; 65];
+    let abs = args
+        .get(0)
+        .and_then(|arg| arg.str_bytes(&mut nbuf))
+        .is_some_and(|bytes| {
+            reovim_base::paths::is_absolute_bytes(bytes, reovim_base::paths::HOST_PATH_FLAGS)
+        });
+    ret.set_number(i64::from(abs));
+}
+pub(super) fn f_browse(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    ret.set_empty_string();
+}
+pub(super) fn f_browsedir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    f_browse(args, ret);
+}
 
 impl Fs {
     #[inline]

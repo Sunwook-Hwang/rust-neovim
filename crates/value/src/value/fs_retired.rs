@@ -204,6 +204,25 @@ pub unsafe extern "C" fn entry_modify_fname(
 }
 
 macro_rules! eval_entry {
+    (safe $($c:literal => $entry:ident => $kernel:ident;)*) => {$(
+        /// # Safety
+        /// Retains the C entry point of the retired `eval/fs.c`; same contract as the C builtin.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $entry(
+            argvars: *mut Value,
+            rettv: *mut Value,
+            _fptr: *mut c_void,
+        ) {
+            // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
+            let (eval_args, mut ret_val) = unsafe {
+                (
+                    super::EvalArgs::from_raw(argvars),
+                    super::ValueMut::from_raw(rettv),
+                )
+            };
+            super::$kernel(eval_args, &mut ret_val);
+        }
+    )*};
     ($($c:literal => $entry:ident => $kernel:ident;)*) => {$(
         /// # Safety
         /// Retains the C entry point of the retired `eval/fs.c`; same contract as the C builtin.
@@ -220,8 +239,17 @@ macro_rules! eval_entry {
 }
 
 eval_entry! {
-    "f_browse" => entry_f_browse => reovim_fs_browse;
-    "f_browsedir" => entry_f_browsedir => reovim_fs_browsedir;
+    safe
+    "f_browse" => entry_f_browse => f_browse;
+    "f_browsedir" => entry_f_browsedir => f_browsedir;
+    "f_getfsize" => entry_f_getfsize => f_getfsize;
+    "f_getftime" => entry_f_getftime => f_getftime;
+    "f_getftype" => entry_f_getftype => f_getftype;
+    "f_haslocaldir" => entry_f_haslocaldir => f_haslocaldir;
+    "f_isabsolutepath" => entry_f_isabsolutepath => f_isabsolutepath;
+}
+
+eval_entry! {
     "f_chdir" => entry_f_chdir => reovim_fs_chdir;
     "f_delete" => entry_f_delete => reovim_fs_delete;
     "f_executable" => entry_f_executable => reovim_fs_executable;
@@ -234,14 +262,9 @@ eval_entry! {
     "f_fnamemodify" => entry_f_fnamemodify => reovim_fs_fnamemodify;
     "f_getcwd" => entry_f_getcwd => reovim_fs_getcwd;
     "f_getfperm" => entry_f_getfperm => reovim_fs_getfperm;
-    "f_getfsize" => entry_f_getfsize => reovim_fs_getfsize;
-    "f_getftime" => entry_f_getftime => reovim_fs_getftime;
-    "f_getftype" => entry_f_getftype => reovim_fs_getftype;
     "f_glob" => entry_f_glob => reovim_fs_glob;
     "f_glob2regpat" => entry_f_glob2regpat => reovim_fs_glob2regpat;
     "f_globpath" => entry_f_globpath => reovim_fs_globpath;
-    "f_haslocaldir" => entry_f_haslocaldir => reovim_fs_haslocaldir;
-    "f_isabsolutepath" => entry_f_isabsolutepath => reovim_fs_isabsolutepath;
     "f_isdirectory" => entry_f_isdirectory => reovim_fs_isdirectory;
     "f_mkdir" => entry_f_mkdir => reovim_fs_mkdir;
     "f_pathshorten" => entry_f_pathshorten => reovim_fs_pathshorten;

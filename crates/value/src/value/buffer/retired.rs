@@ -9,7 +9,6 @@ use core::{ffi::c_void, ptr};
 
 pub(super) use crate::autocmd::block_autocmds;
 use crate::autocmd::unblock_autocmds;
-use crate::paths::retired::entry_path_with_url as path_with_url;
 use crate::upcalls_l2::{
     reovim_upcall_l2_buf_has_signs as buf_has_signs,
     reovim_upcall_l2_get_buffer_signs as get_buffer_signs,
@@ -71,8 +70,7 @@ pub(super) fn native_find_name(
     }
 }
 pub(super) fn native_url(s: &core::ffi::CStr) -> bool {
-    // SAFETY: `s` is a valid NUL-terminated path C string on the editor main thread.
-    unsafe { path_with_url(s.as_ptr().cast()) != 0 }
+    reovim_base::paths::with_url_bytes(s.to_bytes()) != 0
 }
 pub(super) fn native_nofilename(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     // SAFETY: `b` is a live `buf_T` on the editor main thread.
@@ -149,9 +147,11 @@ pub(super) fn native_has_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bo
     // SAFETY: `b` is a live `buf_T` on the editor main thread.
     unsafe { buf_has_signs(b.as_ptr()) }
 }
-pub(super) fn native_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> *mut List {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread.
-    unsafe { get_buffer_signs(b.as_ptr()) }
+pub(super) fn native_signs(
+    b: reovim_base::typed_refs::LiveBuffer<'_>,
+) -> Option<super::ListMut<'static>> {
+    // SAFETY: `b` is a live `buf_T` on the editor main thread and `get_buffer_signs` returns null or a valid `List`.
+    unsafe { super::ListMut::from_raw(get_buffer_signs(b.as_ptr())) }
 }
 pub(super) fn native_line(b: reovim_base::typed_refs::LiveBuffer<'_>, n: i32) -> *const u8 {
     // SAFETY: `b` is a live `buf_T` and `n` is a 1-based line number on the main thread.

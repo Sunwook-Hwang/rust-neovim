@@ -59,9 +59,7 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     while let Some(buf) = cur {
         let s_bytes = buf.read_cstr_bytes(buf::SFNAME);
         if !buf.read(buf::SFNAME).is_null() && s_bytes == target_bytes {
-            let is_url = std::ffi::CString::new(s_bytes)
-                .ok()
-                .is_some_and(|s_cstr| retired::native_url(&s_cstr));
+            let is_url = reovim_base::paths::with_url_bytes(s_bytes) != 0;
             if is_url || retired::native_nofilename(buf) {
                 return Some(buf);
             }
@@ -273,16 +271,10 @@ fn get_buffer_info_windows_live(
             });
         }
     });
-    if retired::native_has_signs(live_buf) {
-        // SAFETY: `live_buf` and `d` are live editor structs on the main thread.
-        unsafe {
-            dict_add_list(
-                d.as_ptr(),
-                b"signs".as_ptr(),
-                5,
-                retired::native_signs(live_buf),
-            );
-        }
+    if retired::native_has_signs(live_buf)
+        && let Some(signs) = retired::native_signs(live_buf)
+    {
+        d.add_list(b"signs", signs);
     }
     d.add_number(b"lastused", live_buf.read(buf::LAST_USED));
     Some(d)
@@ -567,9 +559,9 @@ fn set_buffer_lines(
                     retired::u_sync(true);
                 }
                 if !append && line_number <= curbuf_lines() {
-                    let old = crate::value::window::host::curbuf_live()
-                        .map_or(ptr::null(), |cb| retired::native_line(cb, line_number));
-                    let old_length = garray::string_len(old) as i32;
+                    let old_length = crate::value::window::host::curbuf_live().map_or(0, |cb| {
+                        retired::native_line_bytes(cb, line_number).len() as i32
+                    });
                     if retired::u_savesub(line_number) != 0
                         && retired::native_replace(
                             line_number,
