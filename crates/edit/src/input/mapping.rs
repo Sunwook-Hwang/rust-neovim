@@ -1167,53 +1167,136 @@ export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*cons
     ptr::null()
 });
 
-export!(reovim_put_escstr,(file:*mut c_void,text:*const u8,what:i32)->i32,h,{
-    if *text==0 && what==1 {return i32::from(fputs(c"<Nop>".as_ptr().cast(),file)>=0);}
-    let mut cursor=text;
-    let mut buffer=[0u8;6];
-    while *cursor!=0 {
-        let decoded=crate::text_unicode::reovim_text_mb_unescape(&mut cursor,buffer.as_mut_ptr(),128,254,88);
-        if !decoded.is_null() {
-            for byte in CStr::from_ptr(decoded.cast()).to_bytes() {
-                if fputc(*byte as i32,file)<0 {return 0;}
-            }
+/// Maps a `:makemap` mode bitmask and abbreviation flag to its mode prefix bytes (empty slice
+/// for global `map`/`abbr`) and command name, or `None` for illegal modes (`E228`).
+fn makemap_mode_spec(mode: i32, abbreviation: bool) -> Option<(&'static [u8], &'static CStr)> {
+    let default_cmd = if abbreviation { c"abbr" } else { c"map" };
+    match mode {
+        71 => Some((b"", default_cmd)),
+        1 => Some((b"n", default_cmd)),
+        2 => Some((b"x", default_cmd)),
+        64 => Some((b"s", default_cmd)),
+        4 => Some((b"o", default_cmd)),
+        3 => Some((b"nx", default_cmd)),
+        65 => Some((b"ns", default_cmd)),
+        5 => Some((b"no", default_cmd)),
+        66 => Some((b"v", default_cmd)),
+        6 => Some((b"xo", default_cmd)),
+        68 => Some((b"so", default_cmd)),
+        67 => Some((b"nv", default_cmd)),
+        7 => Some((b"nxo", default_cmd)),
+        69 => Some((b"nso", default_cmd)),
+        70 => Some((b"vo", default_cmd)),
+        24 => Some((b"", if abbreviation { c"abbr" } else { c"map!" })),
+        8 => Some((b"c", default_cmd)),
+        16 => Some((b"i", default_cmd)),
+        32 => Some((b"l", default_cmd)),
+        128 => Some((b"t", default_cmd)),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust formatter for `reovim_put_escstr`: escapes mapping/option strings for `:mkexrc`
+/// output (`what = 0` LHS, `1` RHS, `2` option string).
+fn format_escstr_bytes(
+    text: &[u8],
+    what: i32,
+    mut unescape_mb: impl FnMut(&[u8], &mut [u8; 6]) -> Option<(usize, usize, i32)>,
+    mut append_special: impl FnMut(i32, i32, &mut Vec<u8>),
+) -> Vec<u8> {
+    if text.is_empty() && what == 1 {
+        return b"<Nop>".to_vec();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut buffer = [0u8; 6];
+    let mut i = 0usize;
+    while i < text.len() {
+        if let Some((consumed, len, _)) = unescape_mb(&text[i..], &mut buffer) {
+            out.extend_from_slice(&buffer[..len]);
+            i = (i + consumed.max(1)).min(text.len());
             continue;
         }
-        let mut character= *cursor as i32;
-        if character==128 && what!=2 {
-            let mut modifiers=0;
-            if *cursor.add(1)==252 {
-                modifiers= *cursor.add(2) as i32;cursor=cursor.add(3);
-                let decoded=crate::text_unicode::reovim_text_mb_unescape(&mut cursor,buffer.as_mut_ptr(),128,254,88);
-                if decoded.is_null() {character= *cursor as i32;}
-                else {character=crate::utf8::reovim_utf_ptr2char(decoded);cursor=cursor.sub(1);}
+        let mut character = i32::from(text[i]);
+        if character == 128 && what != 2 {
+            let mut modifiers = 0;
+            if text.get(i + 1) == Some(&252) {
+                modifiers = i32::from(text.get(i + 2).copied().unwrap_or(0));
+                i = (i + 3).min(text.len());
+                if let Some((consumed, _, ch)) = unescape_mb(&text[i..], &mut buffer) {
+                    character = ch;
+                    i = (i + consumed).saturating_sub(1).min(text.len());
+                } else {
+                    character = i32::from(text.get(i).copied().unwrap_or(0));
+                }
             }
-            if character==128 {
-                character=match *cursor.add(1) {
-                    254=>128,255=>-(255+(88<<8)),
-                    second=>-(second as i32+((*cursor.add(2) as i32)<<8)),
+            if character == 128 {
+                let second = text.get(i + 1).copied().unwrap_or(0);
+                let third = text.get(i + 2).copied().unwrap_or(0);
+                character = match second {
+                    254 => 128,
+                    255 => -(255 + (88 << 8)),
+                    s => -(i32::from(s) + (i32::from(third) << 8)),
                 };
-                cursor=cursor.add(2);
+                i = (i + 2).min(text.len());
             }
-            if character<0 || modifiers!=0 {
-                let name=crate::keycodes::reovim_get_special_key_name(character,modifiers);
-                if fputs(name,file)<0 {return 0;}
-                cursor=cursor.add(1);continue;
+            if character < 0 || modifiers != 0 {
+                append_special(character, modifiers, &mut out);
+                i = (i + 1).min(text.len());
+                continue;
             }
         }
-        if character==10 {
-            let escaped=if what==2 {c"\\\x16\n"} else {c"<NL>"};
-            if fputs(escaped.as_ptr().cast(),file)<0 {return 0;}
-            cursor=cursor.add(1);continue;
+        if character == 10 {
+            out.extend_from_slice(if what == 2 { b"\\\x16\n" } else { b"<NL>" });
+            i += 1;
+            continue;
         }
-        if what==2 && (matches!(character,32|9|34|92)) {
-            if fputc(92,file)<0 {return 0;}
-        } else if (!(32..=126).contains(&character) || character==124
-            || (what==0 && character==32) || (what==1 && cursor==text && character==32)
-            || (what!=2 && character==60))
-            && fputc(22,file)<0 {return 0;}
-        if fputc(character,file)<0 {return 0;}
-        cursor=cursor.add(1);
+        if what == 2 && matches!(character, 32 | 9 | 34 | 92) {
+            out.push(92);
+        } else if !(32..=126).contains(&character)
+            || character == 124
+            || (what == 0 && character == 32)
+            || (what == 1 && i == 0 && character == 32)
+            || (what != 2 && character == 60)
+        {
+            out.push(22);
+        }
+        out.push(character as u8);
+        i += 1;
+    }
+    out
+}
+
+export!(reovim_put_escstr,(file:*mut c_void,text:*const u8,what:i32)->i32,h,{
+    let out = format_escstr_bytes(
+        CStr::from_ptr(text.cast()).to_bytes(),
+        what,
+        |rest, buf| {
+            let mut cursor = rest.as_ptr();
+            let decoded = crate::text_unicode::reovim_text_mb_unescape(
+                &mut cursor,
+                buf.as_mut_ptr(),
+                128,
+                254,
+                88,
+            );
+            if decoded.is_null() {
+                None
+            } else {
+                let consumed = cursor.offset_from(rest.as_ptr()) as usize;
+                let len = CStr::from_ptr(decoded.cast()).to_bytes().len();
+                let ch = crate::utf8::reovim_utf_ptr2char(decoded);
+                Some((consumed, len, ch))
+            }
+        },
+        |character, modifiers, buf| {
+            let name = crate::keycodes::reovim_get_special_key_name(character, modifiers);
+            buf.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
+        },
+    );
+    for byte in out {
+        if fputc(i32::from(byte), file) < 0 {
+            return 0;
+        }
     }
     1
 });
@@ -1226,21 +1309,12 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                 let current=entry;entry=(*current).next;
                 if (*current).noremap == -2 || (*current).lua_reference != -2 {continue;}
                 if CStr::from_ptr((*current).text.cast()).to_bytes().windows(3).any(|bytes|bytes==[128,253,82]) {continue;}
-                let mut prefixes=[0u8;3];
-                let mut command=if abbreviation {c"abbr"} else {c"map"};
-                match (*current).mode {
-                    71=>{},1=>prefixes[0]=b'n',2=>prefixes[0]=b'x',64=>prefixes[0]=b's',4=>prefixes[0]=b'o',
-                    3=>prefixes[..2].copy_from_slice(b"nx"),65=>prefixes[..2].copy_from_slice(b"ns"),
-                    5=>prefixes[..2].copy_from_slice(b"no"),66=>prefixes[0]=b'v',
-                    6=>prefixes[..2].copy_from_slice(b"xo"),68=>prefixes[..2].copy_from_slice(b"so"),
-                    67=>prefixes[..2].copy_from_slice(b"nv"),7=>prefixes.copy_from_slice(b"nxo"),
-                    69=>prefixes.copy_from_slice(b"nso"),70=>prefixes[..2].copy_from_slice(b"vo"),
-                    24=>{if !abbreviation {command=c"map!";}},8=>prefixes[0]=b'c',16=>prefixes[0]=b'i',
-                    32=>prefixes[0]=b'l',128=>prefixes[0]=b't',
-                    _=>{crate::message::reovim_iemsg(host::translate(c"E228: makemap: Illegal mode".as_ptr().cast()));return 0;}
-                }
-                for (round,prefix) in prefixes.iter().enumerate() {
-                    if round!=0 && *prefix==0 {break;}
+                let Some((prefixes, command)) = makemap_mode_spec((*current).mode, abbreviation) else {
+                    crate::message::reovim_iemsg(host::translate(c"E228: makemap: Illegal mode".as_ptr().cast()));
+                    return 0;
+                };
+                let rounds: &[u8] = if prefixes.is_empty() { &[0] } else { prefixes };
+                for &prefix in rounds {
                     if !saved_compatibility {
                         saved_compatibility= *(*current).text==0
                             || CStr::from_ptr((*current).text.cast()).to_bytes().iter().any(|byte|matches!(byte,128|10))
@@ -1249,7 +1323,7 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                             || host::put_end_of_line(file)<0 || fputs(c"set cpo&vim".as_ptr().cast(),file)<0
                             || host::put_end_of_line(file)<0) {return 0;}
                     }
-                    if *prefix!=0 && fputc(*prefix as i32,file)<0 {return 0;}
+                    if prefix!=0 && fputc(i32::from(prefix),file)<0 {return 0;}
                     if (*current).noremap!=0 && fputs(c"nore".as_ptr().cast(),file)<0 {return 0;}
                     if fputs(command.as_ptr().cast(),file)<0 {return 0;}
                     for (enabled,text) in [(!buffer.is_null(),c" <buffer>"),((*current).nowait!=0,c" <nowait>"),
@@ -1870,5 +1944,51 @@ mod tests {
                 buf.extend_from_slice(b"<C-a>");
             });
         assert_eq!(with_special, b"<C-a>x");
+    }
+
+    #[test]
+    fn makemap_mode_spec_and_format_escstr_bytes_cover_all_modes() {
+        assert_eq!(
+            super::makemap_mode_spec(71, false),
+            Some((&b""[..], c"map"))
+        );
+        assert_eq!(
+            super::makemap_mode_spec(24, false),
+            Some((&b""[..], c"map!"))
+        );
+        assert_eq!(
+            super::makemap_mode_spec(24, true),
+            Some((&b""[..], c"abbr"))
+        );
+        assert_eq!(
+            super::makemap_mode_spec(7, false),
+            Some((&b"nxo"[..], c"map"))
+        );
+        assert_eq!(super::makemap_mode_spec(999, false), None);
+
+        assert_eq!(
+            super::format_escstr_bytes(b"", 1, |_, _| None, |_, _, _| {}),
+            b"<Nop>"
+        );
+        assert_eq!(
+            super::format_escstr_bytes(b" a|\n<", 1, |_, _| None, |_, _, _| {}),
+            b"\x16 a\x16|<NL>\x16<"
+        );
+        assert_eq!(
+            super::format_escstr_bytes(b"a b\"\n", 2, |_, _| None, |_, _, _| {}),
+            b"a\\ b\\\"\\\x16\n"
+        );
+        assert_eq!(
+            super::format_escstr_bytes(
+                &[128, 252, 4, b'a'],
+                0,
+                |_, _| None,
+                |ch, mods, buf| {
+                    assert_eq!((ch, mods), (i32::from(b'a'), 4));
+                    buf.extend_from_slice(b"<C-a>");
+                }
+            ),
+            b"<C-a>"
+        );
     }
 }
