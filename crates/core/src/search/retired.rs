@@ -8,6 +8,7 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicUsize};
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
@@ -163,29 +164,31 @@ pub(super) fn reovim_search_changedtick() -> i64 {
     crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::changedtick)
 }
 
-pub(super) unsafe fn reovim_path_resolve(
-    text: *mut u8,
+pub(super) fn reovim_path_resolve(
+    text: &CStr,
     len: usize,
     use_match: bool,
-    parent: *mut u8,
+    parent: Option<&CStr>,
 ) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated `text` and `parent` pointers on the main thread.
+    let text_ptr = text.as_ptr().cast_mut().cast();
+    let parent_ptr = parent.map_or(ptr::null_mut(), |p| p.as_ptr().cast_mut().cast());
+    // SAFETY: `text` and optional `parent` are valid NUL-terminated CStr references on the main thread.
     unsafe {
         if use_match {
             crate::paths::file_search::find_file_name_in_path(
-                text,
+                text_ptr,
                 len,
                 FNAME_PATH_FLAGS,
                 1,
-                parent,
+                parent_ptr,
             )
         } else {
             crate::paths::file_search::file_name_in_line(
-                text,
+                text_ptr,
                 0,
                 FNAME_PATH_FLAGS,
                 1,
-                parent,
+                parent_ptr,
                 ptr::null_mut(),
             )
         }
@@ -194,19 +197,19 @@ pub(super) unsafe fn reovim_path_resolve(
 
 /// Typed UI events emitted during `:ilist` / `:checkpath` / include-file path search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PathUiEvent {
+pub(super) enum PathUiEvent<'a> {
     IncludedFilesHeader,
     Indent,
     NotFoundInHeader,
     InPathHeader,
-    HomeReplace(*const u8),
+    HomeReplace(&'a CStr),
     PreviouslyListedNote,
     ArrowNewline,
-    OutTrans(*const u8),
+    OutTrans(&'a CStr),
     AlreadyListed,
     NotFound,
-    ScanningFile(*const u8),
-    SearchingVerbose(*const u8),
+    ScanningFile(&'a CStr),
+    SearchingVerbose(&'a CStr),
     ErrMatchOnCurrentLine,
     AllIncludedFound,
     NoIncludedFiles,
@@ -224,8 +227,8 @@ pub(super) enum PathPrepareAction {
     ValidateAndRedraw,
 }
 
-pub(super) unsafe fn emit_path_ui(event: PathUiEvent) {
-    // SAFETY: Caller passes valid NUL-terminated path pointers when required by `event` on the main thread.
+pub(super) fn emit_path_ui(event: PathUiEvent<'_>) {
+    // SAFETY: Runs on the editor main thread; all string payloads in `PathUiEvent` are valid `&CStr`.
     unsafe {
         match event {
             PathUiEvent::IncludedFilesHeader => {
@@ -238,13 +241,15 @@ pub(super) unsafe fn emit_path_ui(event: PathUiEvent) {
             PathUiEvent::InPathHeader => {
                 crate::message::reovim_msg_puts_title(c"in path ---\n".as_ptr().cast())
             }
-            PathUiEvent::HomeReplace(text) => crate::message::reovim_msg_home_replace(text),
+            PathUiEvent::HomeReplace(text) => {
+                crate::message::reovim_msg_home_replace(text.as_ptr().cast())
+            }
             PathUiEvent::PreviouslyListedNote => crate::message::reovim_msg_puts(
                 c" (includes previously listed match)".as_ptr().cast(),
             ),
             PathUiEvent::ArrowNewline => crate::message::reovim_msg_puts(c" -->\n".as_ptr().cast()),
             PathUiEvent::OutTrans(text) => {
-                crate::message::reovim_msg_outtrans(text, HLF_D, false);
+                crate::message::reovim_msg_outtrans(text.as_ptr().cast(), HLF_D, false);
             }
             PathUiEvent::AlreadyListed => {
                 crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast())
@@ -259,7 +264,7 @@ pub(super) unsafe fn emit_path_ui(event: PathUiEvent) {
                     buf.as_mut_ptr(),
                     buf.len(),
                     c"Scanning included file: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
+                    &[crate::message::FormatArg::Str(text.as_ptr().cast())],
                 );
                 crate::message::reovim_msg_trunc(buf.as_mut_ptr(), true, HLF_R);
             }
@@ -268,7 +273,7 @@ pub(super) unsafe fn emit_path_ui(event: PathUiEvent) {
                 crate::message::smsg_fmt(
                     0,
                     c"Searching included file %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
+                    &[crate::message::FormatArg::Str(text.as_ptr().cast())],
                 );
                 crate::message::reovim_verbose_leave();
             }

@@ -8,9 +8,8 @@ use super::{
 use crate::{
     message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
     options::reovim_shortmess,
-    text::reovim_text_strlcat,
 };
-use core::ptr;
+use core::{ffi::CStr, ptr};
 
 fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
     if conv_error != 0 {
@@ -25,58 +24,57 @@ fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn report(
+pub(super) fn report(
     out: &Output,
     source: &Input,
-    short: *mut u8,
+    short: Option<&CStr>,
     line_count: i32,
     no_eol: i32,
     kind: FileInputKind,
 ) {
-    // SAFETY: Caller passes valid `out`, `source`, and `short` on the editor main thread.
+    // SAFETY: Runs on the editor main thread with initialized message I/O buffer and live `curbuf`.
     unsafe {
-        let current = *crate::value::window::host::current_buf();
+        let current = crate::value::window::host::curbuf_live();
         let buffer = crate::message::host::io_buffer();
         let capacity = crate::message::host::io_capacity();
-        file_messages::quoted(buffer, capacity, current, short);
         let mut tagged = false;
-        let mut append = |msg: FileInputMsg| {
-            reovim_text_strlcat(buffer, msg.as_cstr().as_ptr().cast(), capacity);
-            tagged = true;
-        };
-        if let Some(tag) = kind.special_tag() {
-            append(tag);
-        }
-        if reovim_base::typed_refs::LiveBuffer::from_raw(current)
-            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0)
         {
-            append(if reovim_shortmess(i32::from(b'r')) {
-                FileInputMsg::Ro
-            } else {
-                FileInputMsg::ReadOnly
-            });
-        }
-        if no_eol != 0 {
-            append(FileInputMsg::NoEol);
-        }
-        if out.format_error == DOS {
-            append(FileInputMsg::CrMissing);
-        }
-        if out.splits != 0 {
-            append(FileInputMsg::LongLinesSplit);
-        }
-        if out.not_converted {
-            append(FileInputMsg::NotConverted);
-        } else if out.converted {
-            append(FileInputMsg::Converted);
-        }
-        if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
             let io_buf = core::slice::from_raw_parts_mut(buffer, capacity);
-            file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
-            tagged = true;
-        } else if out.error {
-            append(FileInputMsg::ReadErrors);
+            file_messages::quoted(io_buf, current, short);
+            let mut append = |msg: FileInputMsg| {
+                file_messages::append_cstr_bytes(io_buf, msg.as_cstr().to_bytes());
+                tagged = true;
+            };
+            if let Some(tag) = kind.special_tag() {
+                append(tag);
+            }
+            if current.is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0) {
+                append(if reovim_shortmess(i32::from(b'r')) {
+                    FileInputMsg::Ro
+                } else {
+                    FileInputMsg::ReadOnly
+                });
+            }
+            if no_eol != 0 {
+                append(FileInputMsg::NoEol);
+            }
+            if out.format_error == DOS {
+                append(FileInputMsg::CrMissing);
+            }
+            if out.splits != 0 {
+                append(FileInputMsg::LongLinesSplit);
+            }
+            if out.not_converted {
+                append(FileInputMsg::NotConverted);
+            } else if out.converted {
+                append(FileInputMsg::Converted);
+            }
+            if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
+                file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
+                tagged = true;
+            } else if out.error {
+                append(FileInputMsg::ReadErrors);
+            }
         }
         tagged |= file_messages::format(out.format);
         file_messages::count(i32::from(tagged), line_count, out.bytes);

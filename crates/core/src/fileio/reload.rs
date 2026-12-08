@@ -17,7 +17,10 @@ use crate::{
         window::{self, BufferRef},
     },
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 const fn empty_buffer_ref() -> BufferRef {
     BufferRef {
@@ -145,14 +148,16 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                     cur_w.write(wf::BUFFER, buf);
                 }
             }
-            if backup.is_null()
+            let backup_live = LiveBuffer::from_raw(backup);
+            if backup_live.is_none()
                 || saved == 0
                 || buf != *current
-                || super::read_support::move_lines(buf, backup) == 0
+                || !backup_live.is_some_and(|to| super::read_support::move_lines(live_buf, to))
             {
+                let fname = live_buf.read(bf::FNAME);
                 retired::reload_error(
                     retired::ReloadError::PrepareFailed,
-                    live_buf.read(bf::FNAME).cast_const(),
+                    (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
                 );
                 saved = 0;
             }
@@ -177,9 +182,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             ) != 1
             {
                 if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
+                    let fname = live_buf.read(bf::FNAME);
                     retired::reload_error(
                         retired::ReloadError::ReloadFailed,
-                        live_buf.read(bf::FNAME).cast_const(),
+                        (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
                     );
                 }
                 if backup_valid() && buf == *current {
@@ -188,7 +194,9 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                             break;
                         }
                     }
-                    super::read_support::move_lines(backup, buf);
+                    if let Some(backup_live) = LiveBuffer::from_raw(backup) {
+                        super::read_support::move_lines(backup_live, live_buf);
+                    }
                 }
             } else if buf == *current {
                 change::reovim_change_unchanged(buf, true, true);

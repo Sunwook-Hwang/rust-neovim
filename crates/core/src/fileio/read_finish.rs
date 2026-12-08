@@ -3,7 +3,6 @@ use super::{
     read::{Reader, check_marks_read, close},
     read_lines,
     read_stream::Output,
-    read_support,
 };
 use crate::{
     allocation::reovim_xfree,
@@ -21,9 +20,9 @@ use crate::{
     upcalls_l4_display::reovim_upcall_l4d_diff_invalidate,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
 };
-use core::ptr;
+use core::{ffi::CStr, ptr};
 impl Reader {
-    pub(super) unsafe fn finish(&self, mut s: Output) -> i32 {
+    pub(super) fn finish(&self, mut s: Output) -> i32 {
         use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win};
         // SAFETY: Called on the editor main thread with valid `Output` and live `curbuf`/`curwin`.
         unsafe {
@@ -145,7 +144,10 @@ impl Reader {
                 }
                 if *crate::message::host::interrupt() {
                     if i.flags & 0x10 == 0 {
-                        self.message(self.short, super::retired::FileInputMsg::Interrupted);
+                        self.message(
+                            (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                            super::retired::FileInputMsg::Interrupted,
+                        );
                         if i.newfile()
                             && let Some(mut cur) =
                                 LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
@@ -158,7 +160,14 @@ impl Reader {
                     return self.end(1);
                 }
                 if !i.filter() && i.flags & 0x10 == 0 && !self.silent {
-                    super::read_report::report(&s, i, self.short, lines, no_eol, self.kind);
+                    super::read_report::report(
+                        &s,
+                        i,
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                        lines,
+                        no_eol,
+                        self.kind,
+                    );
                 }
                 if i.newfile()
                     && (s.error || s.conv_error != 0 || (s.illegal > 0 && s.bad != -1))
@@ -223,19 +232,19 @@ impl Reader {
                 if i.filter() {
                     self.event(
                         super::retired::FileReadEvent::FilterReadPost,
-                        ptr::null_mut(),
-                        *crate::value::window::host::current_buf(),
+                        None,
+                        crate::value::window::host::curbuf_live(),
                     );
                 } else if i.newfile() || (i.buffer() && !self.short.is_null()) {
                     self.event(
                         super::retired::FileReadEvent::BufReadPost,
-                        ptr::null_mut(),
-                        *crate::value::window::host::current_buf(),
+                        None,
+                        crate::value::window::host::curbuf_live(),
                     );
                     let b = *crate::value::window::host::current_buf();
                     if let Some(lb) = LiveBuffer::from_raw(b) {
                         let ft = lb.read(buf::FILETYPE);
-                        if !*read_support::autocmd_did_filetype(b) && *ft != 0 {
+                        if !lb.read(buf::AU_DID_FILETYPE) && *ft != 0 {
                             reovim_autocmd_apply(
                                 super::retired::FileReadEvent::FileType.event_id(),
                                 ft,
@@ -248,8 +257,8 @@ impl Reader {
                 } else {
                     self.event(
                         super::retired::FileReadEvent::FileReadPost,
-                        self.short,
-                        ptr::null_mut(),
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                        None,
                     );
                 }
                 if *crate::message::host::scrolled() == n {

@@ -64,28 +64,32 @@ impl Names {
     }
 }
 impl Reader {
-    pub(super) unsafe fn event(&self, ev: FileReadEvent, name: *mut u8, buf: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid event arguments and `self.i.cmd` on the editor main thread.
+    pub(super) fn event(
+        &self,
+        ev: FileReadEvent,
+        name: Option<&CStr>,
+        buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    ) -> bool {
+        let name_ptr = name.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
+        let buf_ptr = buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
+        // SAFETY: Runs on the editor main thread with valid `self.i.cmd`, optional CStr `name`, and live `buf`.
         unsafe {
             reovim_autocmd_apply_exarg(
                 ev.event_id(),
-                name,
+                name_ptr,
                 self.short,
                 false,
-                buf,
+                buf_ptr,
                 self.i.cmd.cast(),
             )
         }
     }
-    pub(super) unsafe fn message(&self, name: *mut u8, msg: FileInputMsg) {
-        // SAFETY: Called on the editor main thread with a valid `name` pointer.
-        unsafe {
-            file_messages::message(
-                *crate::value::window::host::current_buf(),
-                name,
-                msg.as_cstr().as_ptr().cast(),
-            );
-        }
+    pub(super) fn message(&self, name: Option<&CStr>, msg: FileInputMsg) {
+        file_messages::message(
+            crate::value::window::host::curbuf_live(),
+            name,
+            msg.as_cstr(),
+        );
     }
     pub(super) fn end(&self, status: i32) -> i32 {
         use reovim_base::typed_refs::{LiveBuffer, buf};
@@ -109,13 +113,13 @@ impl Reader {
             mac: i32::from(f.contains(&b'm')),
         }
     }
-    unsafe fn prepare(&mut self) -> Result<(), i32> {
+    fn prepare(&mut self) -> Result<(), i32> {
         use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
         // SAFETY: Called on the editor main thread with initialized `Reader` and live `curbuf`.
         unsafe {
             let b = *crate::value::window::host::current_buf();
-            *read_support::autocmd_did_filetype(b) = false;
             if let Some(mut lb) = LiveBufferMut::from_raw(b) {
+                lb.write(buf::AU_DID_FILETYPE, false);
                 lb.write(buf::NOEOL_LINE, 0);
                 if lb.read(buf::FULL_NAME).is_null()
                     && !self.i.filter()
@@ -124,7 +128,10 @@ impl Reader {
                         .to_bytes()
                         .contains(&b'f')
                     && self.i.flags & 0x10 == 0
-                    && read_support::set_name(self.i.name, self.short) == 0
+                    && !read_support::set_name(
+                        Some(CStr::from_ptr(self.i.name.cast())),
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                    )
                 {
                     return Err(0);
                 }
@@ -167,9 +174,13 @@ impl Reader {
             if !self.i.filter() && !self.i.stdin() && !self.i.buffer() {
                 let old = set_start(b);
                 let intercepted = if self.i.newfile() {
-                    self.event(FileReadEvent::BufReadCmd, ptr::null_mut(), b)
+                    self.event(FileReadEvent::BufReadCmd, None, LiveBuffer::from_raw(b))
                 } else {
-                    self.event(FileReadEvent::FileReadCmd, self.short, ptr::null_mut())
+                    self.event(
+                        FileReadEvent::FileReadCmd,
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                        None,
+                    )
                 };
                 if intercepted {
                     let ok = !reovim_upcall_feat_ex_aborting();
@@ -201,7 +212,7 @@ impl Reader {
             let name = self.i.name;
             let reject = |msg: FileInputMsg, status| {
                 if msg != FileInputMsg::IsDirectory || !self.silent {
-                    self.message(name, msg);
+                    self.message((!name.is_null()).then(|| CStr::from_ptr(name.cast())), msg);
                 }
                 reovim_msg_end();
                 reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
@@ -288,7 +299,7 @@ impl Reader {
                     let big = self.i.fd == super::retired::UV_EFBIG
                         || self.i.fd == super::retired::UV_EOVERFLOW;
                     self.message(
-                        self.short,
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
                         if big {
                             FileInputMsg::FileTooBig
                         } else {
@@ -313,7 +324,7 @@ impl Reader {
                 }
                 if !self.silent {
                     self.message(
-                        self.short,
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
                         if crate::paths::native::directory_exists(name) {
                             FileInputMsg::New
                         } else {
@@ -330,8 +341,8 @@ impl Reader {
                 }
                 self.event(
                     FileReadEvent::BufNewFile,
-                    self.short,
-                    *crate::value::window::host::current_buf(),
+                    (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                    crate::value::window::host::curbuf_live(),
                 );
                 reovim_change_save_format(*crate::value::window::host::current_buf());
                 return Err(i32::from(!reovim_upcall_feat_ex_aborting()));
@@ -401,23 +412,27 @@ impl Reader {
                 if self.i.filter() {
                     self.event(
                         FileReadEvent::FilterReadPre,
-                        ptr::null_mut(),
-                        *crate::value::window::host::current_buf(),
+                        None,
+                        crate::value::window::host::curbuf_live(),
                     );
                 } else if self.i.stdin() {
                     self.event(
                         FileReadEvent::StdinReadPre,
-                        ptr::null_mut(),
-                        *crate::value::window::host::current_buf(),
+                        None,
+                        crate::value::window::host::curbuf_live(),
                     );
                 } else if self.i.newfile() {
                     self.event(
                         FileReadEvent::BufReadPre,
-                        ptr::null_mut(),
-                        *crate::value::window::host::current_buf(),
+                        None,
+                        crate::value::window::host::curbuf_live(),
                     );
                 } else {
-                    self.event(FileReadEvent::FileReadPre, self.short, ptr::null_mut());
+                    self.event(
+                        FileReadEvent::FileReadPre,
+                        (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                        None,
+                    );
                 }
                 self.i.formats = self.read_formats();
                 if let Some(mut cur) =
@@ -475,7 +490,10 @@ impl Reader {
                 && !self.i.stdin()
                 && !self.i.buffer()
             {
-                self.message(self.short, FileInputMsg::Empty);
+                self.message(
+                    (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),
+                    FileInputMsg::Empty,
+                );
             }
             reovim_base::editor_globals::set_msg_scroll(0);
             self.i.lines_before = cur_ro.map_or(0, |lb| lb.read(buf::LINES));

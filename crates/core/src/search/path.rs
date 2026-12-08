@@ -61,9 +61,12 @@ const fn empty_match() -> Match {
     }
 }
 
-unsafe fn path_match(m: &mut Match, line: *mut u8, col: i32) -> bool {
-    // SAFETY: `m.prog` is null or a compiled regex program and `line` is NUL-terminated.
-    unsafe { !m.prog.is_null() && reovim_vim_regexec_string(m, line, col, false) }
+fn path_match(m: &mut Match, line: &core::ffi::CStr, col: i32) -> bool {
+    if m.prog.is_null() {
+        return false;
+    }
+    // SAFETY: `m.prog` is a non-null compiled regex program and `line` is NUL-terminated.
+    unsafe { reovim_vim_regexec_string(m, line.as_ptr().cast_mut().cast(), col, false) }
 }
 /// Pure Safe Rust builder for NUL-terminated path-search regex patterns, optionally
 /// wrapped in `\<...\>` word boundaries and stopping at the first embedded NUL.
@@ -166,7 +169,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             let mut line_number = start_line.min(end_line);
             let mut line = super::state::reovim_search_copy_line(line_number, file_line);
             'lines: loop {
-                if path_match(&mut include, line, 0) {
+                if path_match(&mut include, core::ffi::CStr::from_ptr(line.cast()), 0) {
                     let parent = if current_name == curbuf_ptr_field(buf::FNAME) {
                         curbuf_ptr_field(buf::FULL_NAME)
                     } else {
@@ -178,10 +181,10 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         include.end[0]
                     };
                     let mut new_name = super::retired::reovim_path_resolve(
-                        from,
+                        core::ffi::CStr::from_ptr(from.cast()),
                         include.end[0].offset_from(include.start[0]) as usize,
                         use_match,
-                        parent,
+                        (!parent.is_null()).then(|| core::ffi::CStr::from_ptr(parent.cast())),
                     );
                     let mut seen = false;
                     if !new_name.is_null() {
@@ -195,7 +198,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     super::message_char(10);
                                     if !*crate::value::host::got_int() {
                                         super::retired::emit_path_ui(
-                                            super::retired::PathUiEvent::HomeReplace(new_name),
+                                            super::retired::PathUiEvent::HomeReplace(
+                                                core::ffi::CStr::from_ptr(new_name.cast()),
+                                            ),
                                         );
                                         super::retired::emit_path_ui(
                                             super::retired::PathUiEvent::PreviouslyListedNote,
@@ -234,7 +239,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 super::retired::emit_path_ui(super::retired::PathUiEvent::Indent);
                             }
                             super::retired::emit_path_ui(super::retired::PathUiEvent::HomeReplace(
-                                active[displayed_depth as usize].name,
+                                core::ffi::CStr::from_ptr(
+                                    active[displayed_depth as usize].name.cast(),
+                                ),
                             ));
                             super::retired::emit_path_ui(super::retired::PathUiEvent::ArrowNewline);
                         }
@@ -244,7 +251,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             }
                             if !new_name.is_null() {
                                 super::retired::emit_path_ui(
-                                    super::retired::PathUiEvent::OutTrans(new_name),
+                                    super::retired::PathUiEvent::OutTrans(
+                                        core::ffi::CStr::from_ptr(new_name.cast()),
+                                    ),
                                 );
                             } else {
                                 let mut p = from;
@@ -277,7 +286,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 let saved = *p.add(n);
                                 *p.add(n) = 0;
                                 super::retired::emit_path_ui(
-                                    super::retired::PathUiEvent::OutTrans(p),
+                                    super::retired::PathUiEvent::OutTrans(
+                                        core::ffi::CStr::from_ptr(p.cast()),
+                                    ),
                                 );
                                 *p.add(n) = saved;
                             }
@@ -307,11 +318,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             current_name = new_name;
                             if action == 5 && !super::short_message(b'C') && !silent {
                                 super::retired::emit_path_ui(
-                                    super::retired::PathUiEvent::ScanningFile(new_name),
+                                    super::retired::PathUiEvent::ScanningFile(
+                                        core::ffi::CStr::from_ptr(new_name.cast()),
+                                    ),
                                 );
                             } else if *crate::spell::retired::p_verbose_ptr() >= 5 {
                                 super::retired::emit_path_ui(
-                                    super::retired::PathUiEvent::SearchingVerbose(new_name),
+                                    super::retired::PathUiEvent::SearchingVerbose(
+                                        core::ffi::CStr::from_ptr(new_name.cast()),
+                                    ),
                                 );
                             }
                         }
@@ -320,7 +335,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     let mut p = line;
                     loop {
                         let mut defined = false;
-                        if path_match(&mut define, line, 0) {
+                        if path_match(&mut define, core::ffi::CStr::from_ptr(line.cast()), 0) {
                             p = define.end[0];
                             while *p != 0
                                 && !crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
@@ -353,7 +368,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 {
                                     hit = false;
                                 }
-                            } else if path_match(&mut matched, line, p.offset_from(line) as i32) {
+                            } else if path_match(
+                                &mut matched,
+                                core::ffi::CStr::from_ptr(line.cast()),
+                                p.offset_from(line) as i32,
+                            ) {
                                 hit = true;
                                 start = matched.start[0];
                                 if skip_comments {
@@ -511,9 +530,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if shown {
                                     super::message_char(10);
                                 }
-                                if !*crate::value::host::got_int() {
+                                if !*crate::value::host::got_int() && !current_name.is_null() {
                                     super::retired::emit_path_ui(
-                                        super::retired::PathUiEvent::HomeReplace(current_name),
+                                        super::retired::PathUiEvent::HomeReplace(
+                                            core::ffi::CStr::from_ptr(current_name.cast()),
+                                        ),
                                     );
                                 }
                                 previous_name = current_name;
@@ -616,11 +637,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if preview != 0
                                     && *retired::current_win() != saved_window
                                     && valid_window(saved_window)
+                                    && let Some(saved_live) = LiveWindow::from_raw(saved_window)
                                 {
                                     super::retired::prepare_path_window(
                                         super::retired::PathPrepareAction::ValidateAndRedraw,
                                     );
-                                    enter_window(saved_window);
+                                    enter_window(saved_live);
                                 }
                                 break 'lines;
                             }
@@ -713,15 +735,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 }
 
 #[inline]
-pub(crate) unsafe fn split_window() -> bool {
+fn split_window() -> bool {
     // SAFETY: Called on the main thread with valid editor window state.
     unsafe { crate::value::window::reovim_win_split(0, 0) != 0 }
 }
 pub(crate) use crate::value::window::control::valid_window;
 #[inline]
-pub(crate) unsafe fn enter_window(a0: *mut c_void) {
-    // SAFETY: Caller verified `a0` is a valid window pointer on the main thread.
-    unsafe { crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16) }
+fn enter_window(win: LiveWindow<'_>) {
+    // SAFETY: `win` is a verified live window pointer on the main thread.
+    unsafe { crate::value::window::reovim_win_enter_ext(win.as_ptr(), 1 | 8 | 16) }
 }
 
 #[cfg(test)]

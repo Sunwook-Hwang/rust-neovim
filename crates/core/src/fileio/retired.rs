@@ -349,10 +349,14 @@ impl ReloadError {
     }
 }
 
-pub(super) unsafe fn reload_error(kind: ReloadError, name: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated `name` on the main thread.
+pub(super) fn reload_error(kind: ReloadError, name: Option<&CStr>) {
+    let name_ptr = name.map_or(ptr::null(), |c| c.as_ptr().cast());
+    // SAFETY: Runs on the editor main thread with static format string and nullable NUL-terminated `name_ptr`.
     unsafe {
-        semsg_fmt(kind.format_cstr().as_ptr().cast(), &[FormatArg::Str(name)]);
+        semsg_fmt(
+            kind.format_cstr().as_ptr().cast(),
+            &[FormatArg::Str(name_ptr)],
+        );
     }
 }
 
@@ -405,19 +409,9 @@ pub(crate) enum TempLogEvent {
     DisappearedNotice(i32),
 }
 
-pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const u8) {
-    // SAFETY: `path` and `user` are null or valid NUL-terminated C strings.
+pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
+    // SAFETY: Runs on the editor main thread with valid UTF-8 `path`/`user` slices and static C function name.
     unsafe {
-        let p = if path.is_null() {
-            ""
-        } else {
-            CStr::from_ptr(path.cast()).to_str().unwrap_or("")
-        };
-        let u = if user.is_null() {
-            ""
-        } else {
-            CStr::from_ptr(user.cast()).to_str().unwrap_or("")
-        };
         match event {
             TempLogEvent::TmpdirUnset => {
                 let _ = crate::logging::log_fmt(
@@ -436,7 +430,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{p}\""),
+                    format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{path}\""),
                 );
             }
             TempLogEvent::RootNotOwned => {
@@ -446,7 +440,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("tempdir root not owned by current user ({u}): {p}"),
+                    format_args!("tempdir root not owned by current user ({user}): {path}"),
                 );
             }
             TempLogEvent::RootNotDir => {
@@ -456,7 +450,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("tempdir root not a directory: {p}"),
+                    format_args!("tempdir root not a directory: {path}"),
                 );
             }
             TempLogEvent::RootBadPerms(perm) => {
@@ -466,7 +460,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("tempdir root has invalid permissions ({perm:o}): {p}"),
+                    format_args!("tempdir root has invalid permissions ({perm:o}): {path}"),
                 );
             }
             TempLogEvent::CreateFailed(code) => {
@@ -479,7 +473,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("tempdir create failed: {err}: {p}"),
+                    format_args!("tempdir create failed: {err}: {path}"),
                 );
             }
             TempLogEvent::Disappeared => {
@@ -489,7 +483,7 @@ pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("tempdir disappeared (antivirus or broken cleanup job?): {p}"),
+                    format_args!("tempdir disappeared (antivirus or broken cleanup job?): {path}"),
                 );
             }
             TempLogEvent::DisappearedNotice(count) => {

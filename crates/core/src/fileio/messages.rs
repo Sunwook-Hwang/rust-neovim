@@ -7,9 +7,9 @@ use crate::{
         reovim_msg_progress, reovim_msg_putchar, reovim_msg_start,
     },
     options::reovim_shortmess,
-    text::reovim_text_strlcat,
 };
-use core::ffi::c_void;
+use core::ffi::CStr;
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 fn should_add_fileformat(eol: i32, is_windows: bool) -> bool {
     eol == 2 || (eol == 0 && is_windows) || (eol == 1 && !is_windows)
@@ -50,49 +50,44 @@ pub(super) fn append_cstr_bytes(dst: &mut [u8], text: &[u8]) {
     dst[existing + take] = 0;
 }
 
-pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name: *const u8) {
-    // SAFETY: Caller passes writable `dst` of at least `cap` bytes and nullable `buffer`/`name`.
+pub(super) fn quoted(dst: &mut [u8], buffer: Option<LiveBuffer<'_>>, name: Option<&CStr>) {
+    if dst.is_empty() {
+        return;
+    }
+    let help = buffer.is_some_and(|b| b.read(buf::HELP));
+    dst[0] = b'"';
+    let name_ptr = name.unwrap_or(c"-stdin-").as_ptr().cast();
+    // SAFETY: `dst` has at least 1 byte; `dst[1..]` has `dst.len() - 1` writable bytes and `name_ptr` is NUL-terminated.
     unsafe {
-        if cap == 0 {
-            return;
-        }
-        let help = reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
-            .is_some_and(|b| b.read(reovim_base::typed_refs::buf::HELP));
-        *dst = b'"';
         reovim_home_replace(
             help,
-            if name.is_null() {
-                c"-stdin-".as_ptr().cast()
-            } else {
-                name
-            },
-            dst.add(1),
-            cap.saturating_sub(4),
+            name_ptr,
+            dst.as_mut_ptr().add(1),
+            dst.len().saturating_sub(4),
             true,
         );
-        reovim_text_strlcat(dst, c"\" ".as_ptr().cast(), cap);
     }
+    append_cstr_bytes(dst, b"\" ");
 }
 
-pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8) {
-    // SAFETY: Called on the main thread with valid buffer, NUL-terminated `name`, and `text` pointers.
-    unsafe {
-        let prev = reovim_base::editor_globals::msg_col();
-        if reovim_base::editor_globals::msg_silent() != 0 {
-            return;
-        }
-        quoted(
+pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &CStr) {
+    let prev = reovim_base::editor_globals::msg_col();
+    if reovim_base::editor_globals::msg_silent() != 0 {
+        return;
+    }
+    // SAFETY: Global message I/O buffer is initialized on the main thread for `io_capacity()` bytes.
+    let io_buf = unsafe {
+        core::slice::from_raw_parts_mut(
             crate::message::host::io_buffer(),
-            crate::message::host::io_capacity() - 100,
-            buf,
-            name,
-        );
-        reovim_text_strlcat(
-            crate::message::host::io_buffer(),
-            text,
             crate::message::host::io_capacity(),
-        );
-        let scroll = reovim_base::editor_globals::msg_scroll();
+        )
+    };
+    let quoted_len = io_buf.len().saturating_sub(100);
+    quoted(&mut io_buf[..quoted_len], buf, name);
+    append_cstr_bytes(io_buf, text.to_bytes());
+    let scroll = reovim_base::editor_globals::msg_scroll();
+    // SAFETY: Runs on the editor main thread where message and option globals are initialized.
+    unsafe {
         if reovim_shortmess(b'O'.into())
             && msg_listdo_overwrite() == 0
             && !*crate::message::host::exiting()
@@ -109,7 +104,7 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
         }
         reovim_base::editor_globals::set_msg_scroll(scroll);
         reovim_base::editor_globals::set_msg_scrolled_ign(true);
-        if *text == 0 {
+        if text.to_bytes().is_empty() {
             reovim_msg_progress(
                 crate::message::host::io_buffer(),
                 c"bufwrite".as_ptr().cast(),

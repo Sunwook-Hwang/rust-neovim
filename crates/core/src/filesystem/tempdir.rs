@@ -106,11 +106,11 @@ fn open_dir() {
 #[cfg(not(unix))]
 fn open_dir() {}
 
-unsafe fn set(name: *const u8) -> bool {
+fn set(name: &CStr) -> bool {
     let mut tmp = vec![0u8; MAXPATHL + 2];
-    // SAFETY: Caller passes a valid NUL-terminated `name`; `tmp` has capacity `MAXPATHL + 2`.
+    // SAFETY: `name` is a valid NUL-terminated CStr; `tmp` has capacity `MAXPATHL + 2`.
     unsafe {
-        crate::paths::native::full_into(name, tmp.as_mut_ptr(), MAXPATHL);
+        crate::paths::native::full_into(name.as_ptr().cast(), tmp.as_mut_ptr(), MAXPATHL);
         let len = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes().len();
         let trailing_sep =
             (!crate::paths::native::after_separator(tmp.as_ptr(), tmp.as_ptr().add(len)))
@@ -131,7 +131,9 @@ fn make() {
                 *byte = b'_';
             }
         }
-        let user = CStr::from_ptr(username.as_ptr().cast()).to_bytes();
+        let user_cstr = CStr::from_ptr(username.as_ptr().cast());
+        let user = user_cstr.to_bytes();
+        let user_str = user_cstr.to_str().unwrap_or("");
         let capacity = TEMP_FILE_PATH_MAXLEN;
         let mask = temp_mask(0o077);
         let mut tmp = vec![0u8; capacity];
@@ -153,7 +155,8 @@ fn make() {
                     } else {
                         TempLogEvent::TmpdirUnset
                     };
-                    log(event, data, username.as_ptr());
+                    let data_str = CStr::from_ptr(data.cast()).to_str().unwrap_or("");
+                    log(event, data_str, user_str);
                 }
                 continue;
             }
@@ -176,23 +179,25 @@ fn make() {
             if is_dir && owned && (perm & 0o777) == 0o700 {
                 append_sep(&mut n);
             } else {
+                let data_str = CStr::from_ptr(data.cast()).to_str().unwrap_or("");
                 if !owned {
-                    log(TempLogEvent::RootNotOwned, data, username.as_ptr());
+                    log(TempLogEvent::RootNotOwned, data_str, user_str);
                 } else if !is_dir {
-                    log(TempLogEvent::RootNotDir, data, username.as_ptr());
+                    log(TempLogEvent::RootNotDir, data_str, user_str);
                 }
                 if (perm & 0o777) != 0o700 {
-                    log(TempLogEvent::RootBadPerms(perm), data, username.as_ptr());
+                    log(TempLogEvent::RootBadPerms(perm), data_str, user_str);
                 }
                 n -= user.len();
             }
             tmp[n..n + 7].copy_from_slice(b"XXXXXX\0");
             let result = reovim_os_mkdtemp(data, path.as_mut_ptr(), capacity);
             if result != 0 {
-                log(TempLogEvent::CreateFailed(result), data, username.as_ptr());
+                let data_str = CStr::from_ptr(data.cast()).to_str().unwrap_or("");
+                log(TempLogEvent::CreateFailed(result), data_str, user_str);
                 continue;
             }
-            if set(path.as_ptr()) {
+            if set(CStr::from_ptr(path.as_ptr().cast())) {
                 break;
             }
             reovim_os_rmdir(path.as_ptr());
@@ -214,7 +219,8 @@ pub unsafe fn get() -> *mut u8 {
                 } else {
                     TempLogEvent::DisappearedNotice(count)
                 };
-                log(event, cur, ptr::null());
+                let cur_str = CStr::from_ptr(cur.cast()).to_str().unwrap_or("");
+                log(event, cur_str, "");
                 TEMP_DIR.with(|cell| cell.borrow_mut().clear_dir());
             }
             make();
