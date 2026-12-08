@@ -137,17 +137,21 @@ fn buffer_message(msg: BufferMessage<'_>) -> bool {
         BufferMessage::Winfixbuf => {
             return emsg_cstr(c"E1513: Cannot switch buffer. 'winfixbuf' is enabled");
         }
-        BufferMessage::JobRunning(arg) => {
-            (b"E947: Job still running in buffer \"".as_slice(), arg, b"\"".as_slice())
-        }
+        BufferMessage::JobRunning(arg) => (
+            b"E947: Job still running in buffer \"".as_slice(),
+            arg,
+            b"\"".as_slice(),
+        ),
         BufferMessage::NoWriteSinceLastChange(arg) => (
             b"E162: No write since last change for buffer \"".as_slice(),
             arg,
             b"\"".as_slice(),
         ),
-        BufferMessage::CompilerNotSupported(arg) => {
-            (b"E666: Compiler not supported: ".as_slice(), Some(arg), b"".as_slice())
-        }
+        BufferMessage::CompilerNotSupported(arg) => (
+            b"E666: Compiler not supported: ".as_slice(),
+            Some(arg),
+            b"".as_slice(),
+        ),
     };
     let mut buf = [0u8; 1025];
     format_buffer_emsg_slice(&mut buf, prefix, arg, suffix);

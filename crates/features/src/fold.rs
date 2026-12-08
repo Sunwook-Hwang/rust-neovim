@@ -2388,7 +2388,10 @@ mod tests {
             b"code  tail"
         );
         assert_eq!(super::build_line_without_marker(b"{{{end", 0, 3), b"end");
-        assert_eq!(super::build_line_without_marker(b"start{{{", 5, 3), b"start");
+        assert_eq!(
+            super::build_line_without_marker(b"start{{{", 5, 3),
+            b"start"
+        );
     }
 
     #[test]
