@@ -3,12 +3,11 @@
 use super::{
     CallbackSlot, HandleKind, LuvStack, RawHandle, SafeMethod, context, handle, signal, stream,
 };
-use crate::{
-    ffi::luajit as lua,
-    lua::converter::State,
-    runtime_rs::uv::{luv_handle, luv_process as uv},
+use crate::runtime_rs::uv::{luv_handle, luv_process as uv};
+use core::{
+    ffi::{CStr, c_char},
+    ptr,
 };
-use core::{ffi::c_char, ptr};
 
 const KIND: HandleKind = HandleKind::Process;
 const NIL: i32 = 0;
@@ -21,55 +20,62 @@ unsafe extern "C-unwind" fn exit_cb(h: RawHandle, status: i64, signal: i32) {
     // SAFETY: libuv calls this on the process loop with its still-rooted Lua userdata.
     unsafe {
         let data = handle::data(h);
-        let l = (*(*data).ctx).state;
-        lua::lua_pushinteger(l, status as isize);
-        lua::lua_pushinteger(l, signal as isize);
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        s.push_integer(status as isize);
+        s.push_integer(signal as isize);
         handle::call_callback(data, CallbackSlot::Event, 2);
     }
 }
 
-unsafe fn string_array(
-    l: *mut State,
+struct SpawnArgErr {
+    arg_idx: i32,
+    msg: &'static CStr,
+}
+
+struct ParsedSpawnOptions {
+    opts: uv::SpawnOptions,
+    _args: Vec<*const c_char>,
+    _env: Option<Vec<*const c_char>>,
+    _stdio: Vec<uv::Stdio>,
+}
+
+fn collect_string_array(
+    s: LuvStack,
     source: i32,
     first: Option<*const c_char>,
-) -> *const *const c_char {
-    // SAFETY: Lua owns the terminated pointer array and an anchor table for converted values.
-    // Both stay on the stack until spawn finishes, even if a later option getter collects garbage.
-    unsafe {
-        let count = if lua::lua_type(l, source) == TABLE {
-            lua::lua_objlen(l, source)
-        } else {
-            0
-        };
-        let offset = usize::from(first.is_some());
-        let slots = count + offset + 1;
-        let Some(bytes) = slots.checked_mul(size_of::<*const c_char>()) else {
-            let message = if first.is_some() {
-                c"Problem allocating args"
-            } else {
-                c"Problem allocating env"
-            };
-            lua::luaL_error(l, message.as_ptr().cast());
-            return ptr::null();
-        };
-        let strings = lua::lua_newuserdata(l, bytes).cast::<*const c_char>();
-        if let Some(first) = first {
-            strings.write(first);
-        }
-        lua::lua_createtable(l, count as i32, 0);
-        for row in 0..count {
-            lua::lua_rawgeti(l, source, (row + 1) as i32);
-            if first.is_none() && lua::lua_isstring(l, -1) == 0 {
-                lua::luaL_argerror(l, 2, c"env table entries must be strings".as_ptr().cast());
-            }
-            // A non-string args entry becomes NULL in luv, terminating argv at that entry.
-            let bytes = lua::lua_tolstring(l, -1, ptr::null_mut());
-            strings.add(row + offset).write(bytes.cast());
-            lua::lua_rawseti(l, -2, (row + 1) as i32);
-        }
-        strings.add(slots - 1).write(ptr::null());
-        strings
+) -> Result<Vec<*const c_char>, SpawnArgErr> {
+    let count = if s.type_at(source) == TABLE {
+        s.obj_len(source)
+    } else {
+        0
+    };
+    let offset = usize::from(first.is_some());
+    let slots = count + offset + 1;
+    let mut strings = Vec::with_capacity(slots);
+    if let Some(first) = first {
+        strings.push(first);
     }
+    // Anchor converted strings in a Lua table on the stack until `uv::spawn` finishes.
+    s.create_table(count as i32, 0);
+    for row in 0..count {
+        s.raw_geti(source, (row + 1) as i32);
+        if first.is_none() && !s.is_string(-1) {
+            return Err(SpawnArgErr {
+                arg_idx: 2,
+                msg: c"env table entries must be strings",
+            });
+        }
+        // A non-string args entry becomes NULL in luv, terminating argv at that entry.
+        let ptr = if s.is_string(-1) {
+            s.bytes_at(-1).as_ptr().cast::<c_char>()
+        } else {
+            ptr::null()
+        };
+        strings.push(ptr);
+        s.raw_seti(-2, (row + 1) as i32);
+    }
+    strings.push(ptr::null());
+    Ok(strings)
 }
 
 fn sparse_len(s: LuvStack, table: i32) -> usize {
@@ -87,115 +93,127 @@ fn sparse_len(s: LuvStack, table: i32) -> usize {
     max as usize
 }
 
-unsafe fn stdio(l: *mut State, source: i32, opts: &mut uv::SpawnOptions) {
-    // SAFETY: aligned Lua userdata owns the descriptor array through spawn. Each entry is filled
-    // by the native backend using the concrete stream pointer returned by the membership check.
-    unsafe {
-        let count = sparse_len(LuvStack::from_raw(l), source);
-        let Some(bytes) = count.checked_mul(size_of::<uv::Stdio>()) else {
-            lua::luaL_error(l, c"Problem allocating stdio".as_ptr().cast());
-            return;
+fn collect_stdio(s: LuvStack, source: i32) -> Result<Vec<uv::Stdio>, SpawnArgErr> {
+    let count = sparse_len(s, source);
+    let mut entries = Vec::with_capacity(count);
+    s.create_table(0, 0);
+    for i in 0..count {
+        s.raw_geti(source, (i + 1) as i32);
+        let desc = match s.type_at(-1) {
+            NIL => uv::Stdio::ignored(),
+            NUMBER => uv::Stdio::inherited_fd(s.to_integer(-1) as i32),
+            USERDATA => {
+                let st = stream::check(s, -1);
+                // SAFETY: `stream::check` validated the live `uv_stream_t` handle on the stack.
+                unsafe { uv::Stdio::from_stream(i, st) }
+            }
+            _ => {
+                return Err(SpawnArgErr {
+                    arg_idx: 2,
+                    msg: c"stdio table entries must be nil, uv_stream_t, or integer",
+                });
+            }
         };
-        let entries = lua::lua_newuserdata(l, bytes).cast::<uv::Stdio>();
-        lua::lua_createtable(l, 0, 0);
-        for i in 0..count {
-            lua::lua_rawgeti(l, source, (i + 1) as i32);
-            let desc = match lua::lua_type(l, -1) {
-                NIL => uv::Stdio::ignored(),
-                NUMBER => uv::Stdio::inherited_fd(lua::lua_tointeger(l, -1) as i32),
-                USERDATA => uv::Stdio::from_stream(i, stream::check(LuvStack::from_raw(l), -1)),
-                _ => {
-                    lua::luaL_argerror(
-                        l,
-                        2,
-                        c"stdio table entries must be nil, uv_stream_t, or integer"
-                            .as_ptr()
-                            .cast(),
-                    );
-                    return;
-                }
-            };
-            entries.add(i).write(desc);
-            lua::lua_rawseti(l, -2, (i + 1) as i32);
-        }
-        opts.stdio_count = count as i32;
-        opts.stdio = entries;
+        entries.push(desc);
+        s.raw_seti(-2, (i + 1) as i32);
     }
+    Ok(entries)
 }
 
-unsafe fn options(l: *mut State, file: *const c_char) -> uv::SpawnOptions {
-    // SAFETY: option field reads follow luv's order. Temporary arrays, converted strings,
-    // inherited streams and the working directory all stay on the Lua stack until uv_spawn returns.
-    unsafe {
-        let mut opts = uv::SpawnOptions::for_lua(file, exit_cb);
-        lua::lua_getfield(l, 2, c"args".as_ptr().cast());
-        if !matches!(lua::lua_type(l, -1), NIL | TABLE) {
-            lua::luaL_argerror(l, 3, c"args option must be table".as_ptr().cast());
-        }
-        opts.args = string_array(l, lua::lua_gettop(l), Some(file));
+fn parse_options(s: LuvStack, file: *const c_char) -> Result<ParsedSpawnOptions, SpawnArgErr> {
+    let mut opts = uv::SpawnOptions::for_lua(file, exit_cb);
+    s.get_field(2, c"args");
+    if !matches!(s.type_at(-1), NIL | TABLE) {
+        return Err(SpawnArgErr {
+            arg_idx: 3,
+            msg: c"args option must be table",
+        });
+    }
+    let args = collect_string_array(s, s.get_top(), Some(file))?;
+    opts.args = args.as_ptr();
 
-        lua::lua_getfield(l, 2, c"stdio".as_ptr().cast());
-        match lua::lua_type(l, -1) {
-            NIL => (),
-            TABLE => stdio(l, lua::lua_gettop(l), &mut opts),
-            _ => {
-                lua::luaL_argerror(l, 2, c"stdio option must be table".as_ptr().cast());
-            }
+    s.get_field(2, c"stdio");
+    let mut stdio = match s.type_at(-1) {
+        NIL => Vec::new(),
+        TABLE => collect_stdio(s, s.get_top())?,
+        _ => {
+            return Err(SpawnArgErr {
+                arg_idx: 2,
+                msg: c"stdio option must be table",
+            });
         }
-        lua::lua_getfield(l, 2, c"env".as_ptr().cast());
-        match lua::lua_type(l, -1) {
-            NIL => (),
-            TABLE => opts.env = string_array(l, lua::lua_gettop(l), None),
-            _ => {
-                lua::luaL_argerror(l, 2, c"env option must be table".as_ptr().cast());
-            }
-        }
-        lua::lua_getfield(l, 2, c"cwd".as_ptr().cast());
-        match lua::lua_type(l, -1) {
-            NIL => (),
-            STRING => opts.cwd = lua::lua_tolstring(l, -1, ptr::null_mut()).cast(),
-            _ => {
-                lua::luaL_argerror(l, 2, c"cwd option must be string".as_ptr().cast());
-            }
-        }
+    };
+    if !stdio.is_empty() {
+        opts.stdio_count = stdio.len() as i32;
+        opts.stdio = stdio.as_mut_ptr();
+    }
 
-        for (key, flag, message) in [
-            (c"uid", 1, c"uid option must be number"),
-            (c"gid", 2, c"gid option must be number"),
-        ] {
-            lua::lua_getfield(l, 2, key.as_ptr().cast());
-            match lua::lua_type(l, -1) {
-                NIL => (),
-                NUMBER => {
-                    let id = lua::lua_tointeger(l, -1) as _;
-                    if flag == 1 {
-                        opts.uid = id;
-                    } else {
-                        opts.gid = id;
-                    }
-                    opts.flags |= flag;
-                }
-                _ => {
-                    lua::luaL_argerror(l, 2, message.as_ptr().cast());
-                }
-            }
-            lua::lua_settop(l, -2);
+    s.get_field(2, c"env");
+    let env = match s.type_at(-1) {
+        NIL => None,
+        TABLE => Some(collect_string_array(s, s.get_top(), None)?),
+        _ => {
+            return Err(SpawnArgErr {
+                arg_idx: 2,
+                msg: c"env option must be table",
+            });
         }
-        for (key, flag) in [
-            (c"verbatim", 4),
-            (c"detached", 8),
-            (c"hide", 16),
-            (c"hide_console", 32),
-            (c"hide_gui", 64),
-        ] {
-            lua::lua_getfield(l, 2, key.as_ptr().cast());
-            if lua::lua_toboolean(l, -1) != 0 {
+    };
+    if let Some(ref env_vec) = env {
+        opts.env = env_vec.as_ptr();
+    }
+
+    s.get_field(2, c"cwd");
+    match s.type_at(-1) {
+        NIL => (),
+        STRING => opts.cwd = s.bytes_at(-1).as_ptr().cast(),
+        _ => {
+            return Err(SpawnArgErr {
+                arg_idx: 2,
+                msg: c"cwd option must be string",
+            });
+        }
+    }
+
+    for (key, flag, msg) in [
+        (c"uid", 1, c"uid option must be number"),
+        (c"gid", 2, c"gid option must be number"),
+    ] {
+        s.get_field(2, key);
+        match s.type_at(-1) {
+            NIL => (),
+            NUMBER => {
+                let id = s.to_integer(-1) as _;
+                if flag == 1 {
+                    opts.uid = id;
+                } else {
+                    opts.gid = id;
+                }
                 opts.flags |= flag;
             }
-            lua::lua_settop(l, -2);
+            _ => return Err(SpawnArgErr { arg_idx: 2, msg }),
         }
-        opts
+        s.pop(1);
     }
+    for (key, flag) in [
+        (c"verbatim", 4),
+        (c"detached", 8),
+        (c"hide", 16),
+        (c"hide_console", 32),
+        (c"hide_gui", 64),
+    ] {
+        s.get_field(2, key);
+        if s.to_bool(-1) {
+            opts.flags |= flag;
+        }
+        s.pop(1);
+    }
+    Ok(ParsedSpawnOptions {
+        opts,
+        _args: args,
+        _env: env,
+        _stdio: stdio,
+    })
 }
 
 fn spawn(s: LuvStack) -> i32 {
@@ -204,29 +222,57 @@ fn spawn(s: LuvStack) -> i32 {
         s.set_top(3);
     }
     let has_cb = s.type_at(3) != NIL;
-    // SAFETY: options use Lua-owned POD storage. The handle has its metatable, callback and
-    // registry root before uv_spawn; synchronous failure retains them until libuv's close callback.
-    unsafe {
-        let ctx = context(s);
-        let file = lua::luaL_checklstring(s.raw(), 1, ptr::null_mut()).cast();
-        let opts = options(s.raw(), file);
-        if has_cb {
+    // Validate `file` before allocating any Rust `Vec`s in `parse_options`.
+    let file = s.check_cstr_ptr(1).cast::<c_char>();
+    let parsed = match parse_options(s, file) {
+        Ok(p) => p,
+        Err(err) => s.arg_error(err.arg_idx, err.msg),
+    };
+    if has_cb {
+        // Validate callback before `handle::alloc` — drop `parsed` on error?
+        // `check_callable` raises on non-callable; validate callable via `is_callable` first?
+        // Actually `s.check_callable` can raise, so check after dropping? No, we need `parsed` for `uv::spawn`!
+        // Keep `check_callable` BEFORE `parse_options`? No, arg order is file(1), opts(2), cb(3)!
+        // We already validated opts(2); if cb(3) is invalid we can drop `parsed` first!
+        let callable = if s.get_metafield(3, c"__call") {
+            let ok = s.type_at(-1) == super::FUNCTION;
+            s.pop(1);
+            ok
+        } else {
+            s.type_at(3) == super::FUNCTION
+        };
+        if !callable {
+            drop(parsed);
             s.check_callable(3);
+            unreachable!();
         }
+    }
+    // SAFETY: `parsed` keeps all option arrays alive across synchronous `uv::spawn`.
+    // The handle has its metatable, callback and registry root before `uv::spawn`.
+    let pid_or_err: Result<isize, i32> = unsafe {
+        let ctx = context(s);
         let process = handle::alloc(s, KIND);
         uv::prepare(process);
         let data = handle::setup(s, ctx, process, KIND);
         if has_cb {
             handle::set_callback(s, &mut *data, CallbackSlot::Event, 3);
         }
-        let status = uv::spawn((*ctx).loop_, process, &opts);
+        let status = uv::spawn((*ctx).loop_, process, &parsed.opts);
         if status < 0 {
             luv_handle::close(process, handle::close_cb);
-            return s.push_error(status);
+            Err(status)
+        } else {
+            Ok(uv::pid(process) as isize)
         }
-        s.push_integer(uv::pid(process) as isize);
+    };
+    drop(parsed);
+    match pid_or_err {
+        Ok(pid) => {
+            s.push_integer(pid);
+            2
+        }
+        Err(status) => s.push_error(status),
     }
-    2
 }
 
 pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
