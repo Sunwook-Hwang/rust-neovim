@@ -1160,7 +1160,10 @@ pub(crate) unsafe fn job_start(
         }
         let path = read::<*const u8>(p, PROCESS_EXEPATH);
         let path = if path.is_null() { *argv } else { path };
-        let cmd = reovim_xstrdup(path);
+        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
+        let mut cmd = Vec::with_capacity(path_bytes.len() + 1);
+        cmd.extend_from_slice(path_bytes);
+        cmd.push(0);
         let has_out;
         let mut has_err;
         if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
@@ -1186,8 +1189,7 @@ pub(crate) unsafe fn job_start(
         let has_in = stdin == 0;
         let result = proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err);
         if result != 0 {
-            retired::channel_error(1, cmd.cast(), result as i64 as u64);
-            reovim_xfree(cmd.cast());
+            retired::channel_error(1, cmd.as_ptr().cast(), result as i64 as u64);
             let env = read::<*mut Dict>(p, PROCESS_ENV);
             if !env.is_null() {
                 value::reovim_tv_dict_free(env);
@@ -1196,7 +1198,7 @@ pub(crate) unsafe fn job_start(
             *status = read::<i32>(p, proc_host::STATUS) as i64;
             return ptr::null_mut();
         }
-        reovim_xfree(cmd.cast());
+        drop(cmd);
         let env = read::<*mut Dict>(p, PROCESS_ENV);
         if !env.is_null() {
             value::reovim_tv_dict_free(env);

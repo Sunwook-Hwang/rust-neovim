@@ -24,7 +24,7 @@ use crate::upcalls_l6_ui::{
 use crate::{
     allocation::{
         Arena, Block, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
-        reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc,
+        reovim_xfree, reovim_xmalloc, reovim_xrealloc,
     },
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
@@ -59,6 +59,21 @@ pub struct Frames {
     pub size: usize,
     pub capacity: usize,
     pub items: *mut *mut Frame,
+}
+impl Frames {
+    #[inline]
+    pub const fn empty() -> Self {
+        Self {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        }
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.size == 0
+    }
 }
 #[repr(C)]
 pub struct State {
@@ -269,15 +284,12 @@ pub(crate) unsafe fn start(ch: Channel) {
         write(ch, retired::CHANNEL_IS_RPC, true);
         let rpc = state(ch);
         (*rpc).closed = false;
-        (*rpc).unpacker = reovim_xcalloc(1, mem::size_of::<unpacker::Unpacker>()).cast();
-        unpacker::reovim_unpacker_init((*rpc).unpacker);
+        let unpacker = Box::into_raw(Box::new(mem::zeroed::<unpacker::Unpacker>()));
+        unpacker::reovim_unpacker_init(unpacker);
+        (*rpc).unpacker = unpacker;
         (*rpc).next_request = 1;
         (*rpc).info = EMPTY_DICT;
-        (*rpc).frames = Frames {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
+        (*rpc).frames = Frames::empty();
         if read::<i32>(ch, retired::CHANNEL_STREAMTYPE) != 4 {
             let out = outstream(ch);
             rstream::reovim_event_rstream_rstream_start(out, Some(receive), ch);
@@ -520,15 +532,14 @@ unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array) {
             reovim_arena_mem_free(reovim_arena_finish(ptr::addr_of_mut!((*p).arena)));
             return;
         }
-        let event = reovim_xmalloc(mem::size_of::<Request>()).cast::<Request>();
-        event.write(Request {
+        let event = Box::into_raw(Box::new(Request {
             kind: (*p).kind,
             channel: ch,
             handler: (*p).handler,
             args,
             request: (*p).request,
             arena: ptr::read(ptr::addr_of!((*p).arena)),
-        });
+        }));
         (*p).arena = arena();
         channel::incref(ch);
         if (*p).handler.fast {
@@ -570,29 +581,29 @@ unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array) {
     }
 }
 unsafe extern "C" fn request_event(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `handle` with `argv[0]` owning a heap-allocated `Request`.
+    // SAFETY: Queued by `handle` with `argv[0]` owning a `Box<Request>` from `Box::into_raw`.
     unsafe {
-        let e = (*argv).cast::<Request>();
-        let ch = (*e).channel;
-        let handler = (*e).handler;
+        let mut e = Box::from_raw((*argv).cast::<Request>());
+        let ch = e.channel;
+        let handler = e.handler;
         let mut err = error();
         if !(*state(ch)).closed {
             let mut result = handler.function.expect("validated handler")(
                 id(ch),
-                (*e).args,
-                ptr::addr_of_mut!((*e).arena),
+                e.args,
+                &raw mut e.arena,
                 &mut err,
             );
-            if (*e).kind == 0 || err.kind != -1 {
-                serialize_response(ch, handler, (*e).kind, (*e).request, &mut err, &mut result);
+            if e.kind == 0 || err.kind != -1 {
+                serialize_response(ch, handler, e.kind, e.request, &mut err, &mut result);
             }
             if handler.allocated {
                 reovim_api_api_free_object_native(result);
             }
         }
-        reovim_arena_mem_free(reovim_arena_finish(ptr::addr_of_mut!((*e).arena)));
+        reovim_arena_mem_free(reovim_arena_finish(&raw mut e.arena));
         channel::decref(ch);
-        reovim_xfree(e.cast());
+        drop(e);
         reovim_api_api_clear_error_native(&mut err);
     }
 }
@@ -721,9 +732,13 @@ pub(crate) unsafe fn free(ch: Channel) {
     // SAFETY: `ch` is an RPC `Channel` being destroyed with zero remaining references.
     unsafe {
         let rpc = state(ch);
-        unpacker::reovim_unpacker_teardown((*rpc).unpacker);
-        reovim_xfree((*rpc).unpacker.cast());
+        if !(*rpc).unpacker.is_null() {
+            unpacker::reovim_unpacker_teardown((*rpc).unpacker);
+            drop(Box::from_raw((*rpc).unpacker));
+            (*rpc).unpacker = ptr::null_mut();
+        }
         reovim_xfree((*rpc).frames.items.cast());
+        (*rpc).frames = Frames::empty();
         reovim_api_api_free_dict_native((*rpc).info);
     }
 }
@@ -1020,6 +1035,11 @@ mod tests {
 
         assert_eq!(close_error_log_level(retired::UV_EPIPE), 2);
         assert_eq!(close_error_log_level(retired::UV_EPIPE - 1), 4);
+
+        let frames = Frames::empty();
+        assert!(frames.is_empty());
+        assert_eq!(frames.capacity, 0);
+        assert!(frames.items.is_null());
     }
 
     #[test]
