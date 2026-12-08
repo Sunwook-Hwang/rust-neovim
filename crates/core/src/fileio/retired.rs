@@ -900,12 +900,12 @@ mod tests {
             c"E246: FileChangedShell autocommand deleted buffer"
         );
         assert_eq!(
-            ReloadError::PrepareFailed.format_cstr(),
-            c"E462: Could not prepare for reloading \"%s\""
+            ReloadError::PrepareFailed.prefix(),
+            b"E462: Could not prepare for reloading \""
         );
         assert_eq!(
-            ReloadError::ReloadFailed.format_cstr(),
-            c"E321: Could not reload \"%s\""
+            ReloadError::ReloadFailed.prefix(),
+            b"E321: Could not reload \""
         );
     }
 

@@ -523,8 +523,7 @@ fn format_digraph_glyph(code: i32) -> [u8; 8] {
 
 fn format_digraph_codepoint(code: i32) -> [u8; 30] {
     let mut buffer = [0u8; 30];
-    // SAFETY: `cells` queries static character width tables for `code`.
-    let prefix = usize::from(unsafe { cells(code) } == 1);
+    let prefix = usize::from(cells(code) == 1);
     if prefix != 0 {
         buffer[0] = b' ';
     }
