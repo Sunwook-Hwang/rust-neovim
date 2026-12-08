@@ -11,10 +11,9 @@ use crate::input::{
     reovim_history_set_table, reovim_history_table, reovim_init_history,
 };
 use crate::value::Value;
-use core::cell::Cell;
+use core::cell::{Cell, UnsafeCell};
 use core::ffi::{CStr, c_void};
 use core::ptr;
-use reovim_base::SyncCell;
 
 // IOSIZE
 const IOSIZE: usize = 1024 + 1;
@@ -25,19 +24,29 @@ use crate::startup::globals_retired::{
     Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, p_hi,
 };
 
-/// `static histentry_T *(history[HIST_COUNT])` of the retired `cmdhist.c`.
-static history: SyncCell<[*mut HistoryEntry; HIST_COUNT]> =
-    SyncCell::new([ptr::null_mut(); HIST_COUNT]);
-/// `static int hisidx[HIST_COUNT]`: last used entry.
-static hisidx: SyncCell<[i32; HIST_COUNT]> = SyncCell::new([-1; HIST_COUNT]);
-/// `static int hisnum[HIST_COUNT]`: identifying number of the newest entry.
-static hisnum: SyncCell<[i32; HIST_COUNT]> = SyncCell::new([0; HIST_COUNT]);
+/// Thread-local runtime state for command-line history tables (0 `SyncCell`s in `cmdhist_retired.rs`).
+struct CmdhistRuntimeState {
+    tables: UnsafeCell<[*mut HistoryEntry; HIST_COUNT]>,
+    indices: UnsafeCell<[i32; HIST_COUNT]>,
+    numbers: UnsafeCell<[i32; HIST_COUNT]>,
+    length: Cell<i32>,
+    last_maptick: Cell<i32>,
+}
+
+impl CmdhistRuntimeState {
+    const fn new() -> Self {
+        Self {
+            tables: UnsafeCell::new([ptr::null_mut(); HIST_COUNT]),
+            indices: UnsafeCell::new([-1; HIST_COUNT]),
+            numbers: UnsafeCell::new([0; HIST_COUNT]),
+            length: Cell::new(0),
+            last_maptick: Cell::new(-1),
+        }
+    }
+}
 
 thread_local! {
-    /// Actual length of the history tables (`hislen`).
-    static HISTORY_LENGTH: Cell<i32> = const { Cell::new(0) };
-    /// Last seen maptick (`last_maptick`).
-    static LAST_MAPTICK: Cell<i32> = const { Cell::new(-1) };
+    static CMDHIST_STATE: CmdhistRuntimeState = const { CmdhistRuntimeState::new() };
 }
 
 /// Immutable history kind names used by `:history` and `hist*()` builtins.
@@ -107,6 +116,13 @@ mod cmdhist_retired_safe_tests {
         assert_eq!(super::input_hf::history_name(0), Some(c"cmd"));
         assert_eq!(super::input_hf::history_name(4), Some(c"debug"));
         assert_eq!(super::input_hf::history_name(5), None);
+
+        let mut state = super::CmdhistRuntimeState::new();
+        assert!(state.tables.get_mut().iter().all(|p| p.is_null()));
+        assert_eq!(*state.indices.get_mut(), [-1; super::HIST_COUNT]);
+        assert_eq!(*state.numbers.get_mut(), [0; super::HIST_COUNT]);
+        assert_eq!(state.length.get(), 0);
+        assert_eq!(state.last_maptick.get(), -1);
     }
 }
 
@@ -115,23 +131,23 @@ pub mod input_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn history() -> *mut *mut HistoryEntry {
-        super::history.get().cast()
+        CMDHIST_STATE.with(|s| s.tables.get().cast())
     }
     #[inline(always)]
     pub(crate) fn indices() -> *mut i32 {
-        hisidx.get().cast()
+        CMDHIST_STATE.with(|s| s.indices.get().cast())
     }
     #[inline(always)]
     pub(crate) fn numbers() -> *mut i32 {
-        hisnum.get().cast()
+        CMDHIST_STATE.with(|s| s.numbers.get().cast())
     }
     #[inline(always)]
     pub(crate) fn length() -> i32 {
-        HISTORY_LENGTH.with(Cell::get)
+        CMDHIST_STATE.with(|s| s.length.get())
     }
     #[inline(always)]
     pub(crate) fn set_length(len: i32) {
-        HISTORY_LENGTH.with(|cell| cell.set(len));
+        CMDHIST_STATE.with(|s| s.length.set(len));
     }
     #[inline(always)]
     pub(crate) fn option_length() -> *const i64 {
@@ -139,11 +155,11 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn last_mapping_tick() -> i32 {
-        LAST_MAPTICK.with(Cell::get)
+        CMDHIST_STATE.with(|s| s.last_maptick.get())
     }
     #[inline(always)]
     pub(crate) fn set_last_mapping_tick(tick: i32) {
-        LAST_MAPTICK.with(|cell| cell.set(tick));
+        CMDHIST_STATE.with(|s| s.last_maptick.set(tick));
     }
     #[inline(always)]
     pub(crate) fn command_flags() -> *const i32 {

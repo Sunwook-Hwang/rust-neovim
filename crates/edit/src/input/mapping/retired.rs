@@ -15,8 +15,7 @@ use crate::{
     script::api_object::UiArena as Arena,
     value::Value,
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::{cell::UnsafeCell, ffi::c_void, ptr};
 
 use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
@@ -29,12 +28,24 @@ const KEYMAP_DESC: u32 = 1;
 /// `MAX_MAPHASH`.
 const MAX_MAPHASH: usize = 256;
 
-// File-scope state of the retired file.
-/// `static mapblock_T *first_abbr = NULL;`
-static first_abbr: SyncCell<*mut MapBlock> = SyncCell::new(ptr::null_mut());
-/// `static mapblock_T *(maphash[MAX_MAPHASH]) = { 0 };`
-static maphash: SyncCell<[*mut MapBlock; MAX_MAPHASH]> =
-    SyncCell::new([ptr::null_mut(); MAX_MAPHASH]);
+/// Thread-local mapping and abbreviation hash tables (0 `SyncCell`s in `mapping/retired.rs`).
+struct MappingTableState {
+    first_abbr: UnsafeCell<*mut MapBlock>,
+    maphash: UnsafeCell<[*mut MapBlock; MAX_MAPHASH]>,
+}
+
+impl MappingTableState {
+    const fn new() -> Self {
+        Self {
+            first_abbr: UnsafeCell::new(ptr::null_mut()),
+            maphash: UnsafeCell::new([ptr::null_mut(); MAX_MAPHASH]),
+        }
+    }
+}
+
+std::thread_local! {
+    static MAPPING_TABLE_STATE: MappingTableState = const { MappingTableState::new() };
+}
 
 // Error texts of the retired file (`N_()` is the identity).
 const fn s(text: &core::ffi::CStr) -> *const u8 {
@@ -57,7 +68,8 @@ const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 
 /// `static linenr_T reovim_mapping_source_line(void) { return SOURCING_LNUM; }`
-pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
+pub(super) unsafe fn reovim_mapping_source_line() -> i32 {
+    // SAFETY: Caller ensures `exestack` is non-empty when querying `SOURCING_LNUM`.
     unsafe {
         let stack = crate::runtime::retired::exestack.get().cast_const();
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
@@ -82,11 +94,11 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn global_maps() -> *mut *mut MapBlock {
-        maphash.get().cast()
+        MAPPING_TABLE_STATE.with(|s| s.maphash.get().cast())
     }
     #[inline(always)]
     pub(crate) fn global_abbreviation() -> *mut *mut MapBlock {
-        first_abbr.get()
+        MAPPING_TABLE_STATE.with(|s| s.first_abbr.get())
     }
     #[inline(always)]
     pub(crate) fn current_buffer() -> *const *mut c_void {
@@ -269,4 +281,18 @@ ex_entry! {
     ex_unmap => 4;
     ex_mapclear => 3;
     ex_abclear => 1;
+}
+
+#[cfg(test)]
+mod mapping_retired_safe_tests {
+    use super::{MAX_MAPHASH, MappingTableState};
+
+    #[test]
+    fn mapping_table_state_initializes_empty_buckets_and_abbr() {
+        let mut state = MappingTableState::new();
+        assert!(state.first_abbr.get_mut().is_null());
+        let buckets = state.maphash.get_mut();
+        assert_eq!(buckets.len(), MAX_MAPHASH);
+        assert!(buckets.iter().all(|b| b.is_null()));
+    }
 }
