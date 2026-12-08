@@ -2,6 +2,7 @@
 use crate::{options::OptionSet, value::Callback};
 use core::ptr;
 pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
+    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
         let global = super::retired::tfu_cb_ptr();
         let cb = buffer
@@ -15,6 +16,7 @@ pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     }
 }
 pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
+    // SAFETY: Caller passes a live `OptionSet*` with valid buffer/string fields on the main thread.
     unsafe {
         let buffer = (*args).buffer;
         let result;
@@ -54,7 +56,8 @@ pub(crate) fn reovim_tag_option_reference(id: i32) -> bool {
     }
 }
 #[allow(dead_code)]
-pub(crate) unsafe fn reovim_tag_free_all() {
+pub(crate) fn reovim_tag_free_all() {
+    // SAFETY: Editor teardown runs on the main thread with live/null `curwin`.
     unsafe {
         super::retired::clear_tag_fnames();
         if !(*super::retired::curwin_ptr()).is_null() {

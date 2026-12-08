@@ -296,7 +296,8 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     while *p == b'\t' {
                         p = p.add(1);
                     }
-                    if super::results::prefix(p, c"file:".as_ptr().cast(), 5)
+                    let p_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                    if super::results::has_bounded_c_prefix(p_bytes, b"file:", 5)
                         && matches!(*p.add(5), 9..=13 | 32)
                     {
                         p = p.add(5);
@@ -304,7 +305,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     }
                     if p == (*t).kind
                         || (p.wrapping_add(5) == (*t).kind
-                            && super::results::prefix(p, c"kind:".as_ptr().cast(), 5))
+                            && super::results::has_bounded_c_prefix(p_bytes, b"kind:", 5))
                     {
                         p = (*t).kind_end;
                         continue;

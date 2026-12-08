@@ -177,26 +177,24 @@ fn line(lnum: i32) -> *mut u8 {
         )
     }
 }
-unsafe fn cleanup(base: *mut u8) {
-    // SAFETY: Caller guarantees `base` is a mutable NUL-terminated buffer and `curbuf`/current window are valid.
+fn cleanup(buf: &mut [u8]) {
+    // SAFETY: `curbuf` and current window are live on the editor main thread.
     unsafe {
         let w = window();
-        let cms_ptr = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+        let cms_ptr = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::startup::globals_retired::curbuf
                 .get()
                 .cast_const()
                 .cast::<*mut c_void>(),
         )
-        .field(reovim_state::typed_refs::buf::COMMENTSTRING);
+        .read(reovim_state::typed_refs::buf::COMMENTSTRING);
         let cms = core::slice::from_raw_parts(cms_ptr, garray::string_len(cms_ptr));
         parse_markers(w);
-        let start_ptr = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
-            .field(reovim_state::typed_refs::win::FOLDMARKER);
+        let start_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+            .read(reovim_state::typed_refs::win::FOLDMARKER);
         let start_marker = core::slice::from_raw_parts(start_ptr, retired::start_marker_len());
         let (end_ptr, end_len) = retired::end_marker();
         let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
-        let text_len = garray::string_len(base);
-        let buf = core::slice::from_raw_parts_mut(base, text_len + 1);
         cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {
             retired::utfc_ptr2len(slice.as_ptr()) as usize
         });
@@ -420,7 +418,8 @@ pub(super) unsafe fn builtin(result: *mut Value) {
             let prefix = garray::string_len(r);
             ptr::copy_nonoverlapping(text_slice.as_ptr(), r.add(prefix), text_length);
             *r.add(prefix + text_length) = 0;
-            cleanup(r.add(prefix));
+            let text_buf = core::slice::from_raw_parts_mut(r.add(prefix), text_length + 1);
+            cleanup(text_buf);
             (*result).data.string = r;
         }
     }

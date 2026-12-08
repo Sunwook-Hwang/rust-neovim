@@ -3,7 +3,7 @@ use super::Pointers;
 use crate::value::{self, Dict, List};
 use core::{ffi::c_void, ptr};
 
-fn has_bounded_c_prefix(haystack: &[u8], needle: &[u8], n: usize) -> bool {
+pub(super) fn has_bounded_c_prefix(haystack: &[u8], needle: &[u8], n: usize) -> bool {
     let h = &haystack[..haystack.len().min(n)];
     let p = &needle[..needle.len().min(n)];
     h == p
@@ -103,28 +103,17 @@ fn build_expanded_tag_prefix(name: &[u8], kind: Option<u8>, out: &mut Vec<u8>) {
     out.push(0);
 }
 
-unsafe fn duplicate(field: *const u8) {
-    // SAFETY: Caller guarantees `field` is null or NUL-terminated and message IO buffer is valid.
+fn duplicate(field: Option<&[u8]>) {
+    // SAFETY: Message IO buffer and verbose hooks are live on the editor main thread.
     unsafe {
         crate::message::reovim_verbose_enter();
         let cap = crate::message::host::io_capacity();
         if cap > 0 {
             let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
-            let field_bytes =
-                (!field.is_null()).then(|| core::ffi::CStr::from_ptr(field.cast()).to_bytes());
-            format_duplicate_field(dst, field_bytes);
+            format_duplicate_field(dst, field);
         }
         crate::message::reovim_smsg(0);
         crate::message::reovim_verbose_leave();
-    }
-}
-#[inline]
-pub(super) unsafe fn prefix(p: *const u8, s: *const u8, n: usize) -> bool {
-    // SAFETY: Caller guarantees `p` and `s` are valid NUL-terminated strings.
-    unsafe {
-        let p_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let s_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        has_bounded_c_prefix(p_bytes, s_bytes, n)
     }
 }
 pub(crate) unsafe fn reovim_tag_expand(
@@ -138,10 +127,9 @@ pub(crate) unsafe fn reovim_tag_expand(
     unsafe {
         let slash = *pat == b'/';
         let flags = tag_expand_flags(names, slash);
-        let filename = *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(super::enumerate::BUFFER_FILENAME)
-            .cast::<*mut u8>();
+        let filename =
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::retired::curbuf_ptr())
+                .read(reovim_state::typed_refs::buf::FULL_NAME);
         let result = super::search::reovim_tag_find(
             if slash { pat.add(1) } else { pat },
             count,
@@ -177,7 +165,9 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) 
     unsafe {
         if !value::reovim_tv_dict_find(d, key, -1).is_null() {
             if *super::retired::p_verbose_ptr() > 0 {
-                duplicate(key);
+                let key_bytes =
+                    (!key.is_null()).then(|| core::ffi::CStr::from_ptr(key.cast()).to_bytes());
+                duplicate(key_bytes);
             }
             return 0;
         }

@@ -69,25 +69,25 @@ unsafe fn folded(a: *const u8, b: *const u8, n: usize) -> i32 {
         )
     }
 }
-pub(crate) unsafe fn reovim_tag_parse_candidate(
+pub(crate) fn reovim_tag_parse_candidate(
     s: &mut State,
-    t: *mut Pointers,
+    t: &mut Pointers,
     a: &mut MatchArgs,
     i: &mut SearchInfo,
 ) -> i32 {
-    // SAFETY: Caller guarantees `t` and the tag line/pattern buffers are valid.
+    // SAFETY: `s.line` and `s.pattern` buffers are live main-thread tag buffers.
     unsafe {
         let pattern = &raw mut s.pattern;
         let line_ptr = s.line.as_mut_ptr();
         let status;
         if (*pattern).head_len != 0 {
-            t.write_bytes(0, 1);
-            (*t).name = line_ptr;
-            (*t).name_end = crate::text_unicode::entry_vim_strchr(line_ptr, i32::from(b'\t'));
-            if (*t).name_end.is_null() {
+            *t = Pointers::default();
+            t.name = line_ptr;
+            t.name_end = crate::text_unicode::entry_vim_strchr(line_ptr, i32::from(b'\t'));
+            if t.name_end.is_null() {
                 return 2;
             }
-            let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
+            let raw_name_len = t.name_end.offset_from(t.name) as i32;
             let mut n = clamp_tag_length(raw_name_len, *super::retired::p_tl_ptr());
             if s.flags & 4 != 0 && (*pattern).head_len < n {
                 n = (*pattern).head_len;
@@ -95,14 +95,14 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                 return 4;
             }
             if s.state == 2 {
-                let c = initial_sort_char(*(*t).name, a.sorted_case);
+                let c = initial_sort_char(*t.name, a.sorted_case);
                 if c < i.low_char || c > i.high_char {
                     a.sort_error = true;
                 }
                 let mut cmp = if a.sorted_case {
-                    super::compare((*t).name, (*pattern).head, n as usize)
+                    super::compare(t.name, (*pattern).head, n as usize)
                 } else {
-                    let name_slice = core::slice::from_raw_parts((*t).name, n as usize);
+                    let name_slice = core::slice::from_raw_parts(t.name, n as usize);
                     let head_slice =
                         core::slice::from_raw_parts((*pattern).head, (*pattern).head_len as usize);
                     compare_c_prefix(name_slice, head_slice, n as usize) as i32
@@ -119,25 +119,25 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                     i.current = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
                     if i.current < i.high {
                         i.low = i.current;
-                        i.low_char = initial_sort_char(*(*t).name, a.sorted_case);
+                        i.low_char = initial_sort_char(*t.name, a.sorted_case);
                         return 4;
                     }
                 }
                 if cmp > 0 && i.current != i.high {
                     i.high = i.current;
-                    i.high_char = initial_sort_char(*(*t).name, a.sorted_case);
+                    i.high_char = initial_sort_char(*t.name, a.sorted_case);
                     return 4;
                 }
                 return 3;
             } else if s.state == 3 {
-                if folded((*t).name, (*pattern).head, n as usize) != 0 {
+                if folded(t.name, (*pattern).head, n as usize) != 0 {
                     s.state = 4;
                 } else {
                     i.current = i.used;
                 }
                 return 4;
             } else if s.state == 4 {
-                if folded((*t).name, (*pattern).head, n as usize) != 0 {
+                if folded(t.name, (*pattern).head, n as usize) != 0 {
                     return if s.file.as_ref().map_or(0, super::stream::TagReader::tell) > i.matched
                     {
                         3
@@ -145,16 +145,15 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                         4
                     };
                 }
-            } else if folded((*t).name, (*pattern).head, n as usize) != 0 {
+            } else if folded(t.name, (*pattern).head, n as usize) != 0 {
                 return 4;
             }
-            (*t).filename = (*t).name_end.add(1);
-            (*t).filename_end =
-                crate::text_unicode::entry_vim_strchr((*t).filename, i32::from(b'\t'));
-            if (*t).filename_end.is_null() {
+            t.filename = t.name_end.add(1);
+            t.filename_end = crate::text_unicode::entry_vim_strchr(t.filename, i32::from(b'\t'));
+            if t.filename_end.is_null() {
                 status = 0;
             } else {
-                (*t).command = (*t).filename_end.add(1);
+                t.command = t.filename_end.add(1);
                 status = 1;
             }
         } else {

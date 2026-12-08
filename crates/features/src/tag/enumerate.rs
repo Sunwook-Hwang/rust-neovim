@@ -5,7 +5,6 @@ use core::{
     ptr,
 };
 const BUFFER_TAGS: usize = 10856;
-pub(super) const BUFFER_FILENAME: usize = 160;
 const RUNTIME_FLAGS: i32 = 1;
 unsafe extern "C" fn found_cb(
     count: i32,
@@ -61,6 +60,7 @@ fn split_stopdir_in_place(buf: &mut [u8]) -> Option<usize> {
 }
 #[inline]
 unsafe fn shift(p: *mut u8) {
+    // SAFETY: Caller supplies a NUL-terminated buffer with at least 1 spare trailing byte.
     unsafe {
         ptr::copy(p, p.add(1), crate::text::length(p) + 1);
     }
@@ -167,10 +167,10 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 shift(filename);
                 *filename = 0;
                 filename = filename.add(1);
-                let relative = *(*super::retired::curbuf_ptr())
-                    .cast::<u8>()
-                    .add(BUFFER_FILENAME)
-                    .cast::<*mut u8>();
+                let relative = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *super::retired::curbuf_ptr(),
+                )
+                .read(reovim_state::typed_refs::buf::FULL_NAME);
                 (*n).context = crate::paths::file_search::vim_findfile_init(
                     buf,
                     filename,

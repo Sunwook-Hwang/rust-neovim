@@ -179,16 +179,14 @@ fn tag_match_bucket(static_tag: bool, current: bool, ic_mismatch: bool, regexp: 
     bucket
 }
 
-unsafe fn searching(filename: *const u8) {
-    // SAFETY: `filename` is null or NUL-terminated; message IO buffer is valid on main thread.
+fn searching(filename: Option<&[u8]>) {
+    // SAFETY: Message IO buffer and verbose hooks are live on the editor main thread.
     unsafe {
         crate::message::reovim_verbose_enter();
         let cap = crate::message::host::io_capacity();
         if cap > 0 {
             let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
-            let fname = (!filename.is_null())
-                .then(|| core::ffi::CStr::from_ptr(filename.cast()).to_bytes());
-            format_searching_tags(dst, fname);
+            format_searching_tags(dst, filename);
         }
         crate::message::reovim_smsg(0);
         crate::message::reovim_verbose_leave();
@@ -196,17 +194,17 @@ unsafe fn searching(filename: *const u8) {
 }
 unsafe fn add(
     s: &mut State,
-    t: *mut Pointers,
+    t: &mut Pointers,
     a: &mut MatchArgs,
     buffer_file: *mut u8,
-    hash: *mut usize,
+    hash: &mut usize,
     frame: *mut c_void,
 ) {
-    // SAFETY: Caller passes valid `Pointers*`, optional `buffer_file`, and `frame` on the main thread.
+    // SAFETY: Caller passes valid `Pointers`, optional `buffer_file`, and `frame` on the main thread.
     unsafe {
         let current = super::files::reovim_tag_current_file(
-            (*t).filename,
-            (*t).filename_end,
+            t.filename,
+            t.filename_end,
             s.filename.as_mut_ptr(),
             buffer_file,
             frame,
@@ -220,25 +218,25 @@ unsafe fn add(
         );
         let record;
         if s.help_only {
-            *(*t).name_end = 0;
-            let len = (*t).name_end.offset_from((*t).name) as usize;
+            *t.name_end = 0;
+            let len = t.name_end.offset_from(t.name) as usize;
             let size = len + 15;
             record = crate::regex::alloc(size).cast::<u8>();
-            ptr::copy_nonoverlapping((*t).name, record, len + 1);
+            ptr::copy_nonoverlapping(t.name, record, len + 1);
             *record.add(len) = b'@';
             let lang = s.language.as_ptr();
             ptr::copy_nonoverlapping(lang, record.add(len + 1), crate::text::length(lang) + 1);
             let rank = crate::upcalls_l4_eval::reovim_upcall_l4e_help_heuristic(
-                (*t).name,
+                t.name,
                 if a.regexp { a.offset } else { 0 },
                 !a.exact_case,
             ) + s.priority;
             let rank_dst = core::slice::from_raw_parts_mut(record.add(len + 4), size - (len + 4));
             format_help_rank(rank_dst, rank);
-            *(*t).name_end = b'\t';
+            *t.name_end = b'\t';
         } else if s.flags & 2 != 0 {
             if s.search_pattern {
-                let command = (*t).command;
+                let command = t.command;
                 let mut end = command;
                 if *end == b'/' {
                     while *end != 0 && *end != b'\r' && *end != b'\n' && *end != b'$' {
@@ -256,9 +254,9 @@ unsafe fn add(
                 }
                 s.search_pattern = false;
             } else {
-                let len = (*t).name_end.offset_from((*t).name) as usize;
+                let len = t.name_end.offset_from(t.name) as usize;
                 record = crate::regex::alloc(len + 2).cast();
-                ptr::copy_nonoverlapping((*t).name, record, len);
+                ptr::copy_nonoverlapping(t.name, record, len);
                 *record.add(len) = 0;
                 if *super::retired::state_ptr() & 16 != 0 {
                     s.search_pattern = *super::retired::p_sft_ptr() != 0;
@@ -354,7 +352,7 @@ unsafe fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 info.current = 0;
                 continue;
             }
-            let result = super::matching::reovim_tag_parse_candidate(s, &raw mut tag, a, &mut info);
+            let result = super::matching::reovim_tag_parse_candidate(s, &mut tag, a, &mut info);
             if result == 4 {
                 continue;
             }
@@ -369,7 +367,7 @@ unsafe fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 return;
             }
             if super::matching::reovim_tag_match_candidate(s, &raw mut tag, a) {
-                add(s, &raw mut tag, a, buffer_file, &mut hash, frame);
+                add(s, &mut tag, a, buffer_file, &mut hash, frame);
             }
         }
     }
@@ -399,7 +397,8 @@ pub(crate) unsafe fn reovim_tag_in_file(
             return;
         }
         if *super::retired::p_verbose_ptr() >= 5 {
-            searching(s.filename.as_ptr());
+            let fname = core::ffi::CStr::from_ptr(s.filename.as_ptr().cast()).to_bytes();
+            searching(Some(fname));
         }
         s.opened = true;
         s.state = 0;

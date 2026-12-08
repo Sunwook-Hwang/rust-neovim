@@ -198,7 +198,8 @@ fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
     written
 }
 
-unsafe fn swap_message(name: *const u8) -> usize {
+fn swap_message(name: Option<&[u8]>) -> usize {
+    // SAFETY: `IObuff` and message IO capacity are valid on the editor main thread.
     unsafe {
         let cap = crate::message::host::io_capacity();
         let io = super::retired::iobuff_ptr();
@@ -206,9 +207,7 @@ unsafe fn swap_message(name: *const u8) -> usize {
             return 0;
         }
         let dst = core::slice::from_raw_parts_mut(io, cap);
-        let name_bytes =
-            (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()).to_bytes());
-        format_swap_message(dst, name_bytes)
+        format_swap_message(dst, name)
     }
 }
 use crate::allocation::reovim_xstrdup as duplicate;
@@ -728,7 +727,9 @@ pub(crate) unsafe fn reovim_tag_control(
                             crate::message::reovim_msg_delay(1007, true);
                         }
                     }
-                    let n = swap_message(name);
+                    let name_bytes = (!name.is_null())
+                        .then(|| core::ffi::CStr::from_ptr(name.cast()).to_bytes());
+                    let n = swap_message(name_bytes);
                     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         SWAP_VARIABLE,
                         io,
