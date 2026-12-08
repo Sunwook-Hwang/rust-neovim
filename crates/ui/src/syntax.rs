@@ -7,6 +7,7 @@ use core::ffi::c_void;
 use core::mem;
 use core::ptr;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
+use std::collections::HashMap;
 /// `offsetof(buf_T, b_mod_xlines)`.
 pub const BUF_MOD_XLINES: usize = 284;
 /// `offsetof(expand_T, xp_buf)`.
@@ -109,10 +110,6 @@ pub(crate) mod syn_hf {
     #[inline(always)]
     pub(crate) fn set_depth(value: i32) {
         REOVIM_SYNTAX_DEPTH.with(|c| c.set(value));
-    }
-    #[inline(always)]
-    pub fn hash_removed() -> *const u8 {
-        &raw const super::hash_removed
     }
     #[inline(always)]
     pub(crate) fn last_matchgroup() -> i32 {
@@ -239,10 +236,6 @@ pub(crate) mod syn_hf {
         }
     }
     pub(crate) use crate::allocation::reovim_xstrnsave as strndup;
-    pub(crate) use crate::hashtab::reovim_hash_add_item_full as hash_add;
-    pub(crate) use crate::hashtab::reovim_hash_clear as hash_clear;
-    pub(crate) use crate::hashtab::reovim_hash_remove_full as hash_remove;
-    pub(crate) use crate::hashtab::reovim_hash_unlock_full as hash_unlock;
     pub(crate) use crate::message::reovim_msg_advance as advance_col;
     pub(crate) use crate::message::reovim_msg_outnum as outnum;
     pub(crate) use crate::message::reovim_msg_outtrans as msg_outtrans;
@@ -525,12 +518,14 @@ impl SynStatePool {
 struct SynBlockStore {
     patterns: Vec<SynPattern>,
     clusters: Vec<SynCluster>,
+    keywords: HashMap<Vec<u8>, Vec<KeywordEntry>>,
+    keywords_ic: HashMap<Vec<u8>, Vec<KeywordEntry>>,
     states: SynStatePool,
 }
 
 thread_local! {
-    static SYN_STORES: RefCell<std::collections::HashMap<usize, SynBlockStore>> =
-        RefCell::new(std::collections::HashMap::new());
+    static SYN_STORES: RefCell<HashMap<usize, SynBlockStore>> =
+        RefCell::new(HashMap::new());
 }
 
 #[inline]
@@ -1076,7 +1071,11 @@ fn syn_stack_free_block(block: &mut SynBlock) {
         store.states.allocated = false;
         store.states.target_len = 0;
         let entries = mem::take(&mut store.states.entries);
-        if store.patterns.is_empty() && store.clusters.is_empty() {
+        if store.patterns.is_empty()
+            && store.clusters.is_empty()
+            && store.keywords.is_empty()
+            && store.keywords_ic.is_empty()
+        {
             map.remove(&key);
         }
         entries
@@ -2682,21 +2681,16 @@ pub struct SynCluster {
     upper: Vec<u8>,
     list: *mut i16,
 }
-#[repr(C)]
-pub struct Keyword {
-    next: *mut Keyword,
+struct KeywordEntry {
+    name: std::ffi::CString,
     syn: SpSyn,
     next_list: *mut i16,
     flags: i32,
     cchar: i32,
-    name: [u8; 0],
 }
 fn window_block() -> *mut SynBlock {
     crate::value::window::host::curwin_live()
         .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast())
-}
-fn is_empty_hash_item(item: &crate::hashtab::HashItem) -> bool {
-    item.key.is_null() || item.key == syn_hf::hash_removed()
 }
 fn syn_clear_pattern_entry(pat: &SynPattern, prev_kind: Option<u8>) {
     // SAFETY: `pat` owns valid C pattern/regexp/list allocations on the main thread.
@@ -2751,85 +2745,58 @@ fn syn_remove_pattern(block: &mut SynBlock, index: i32) {
     });
     block.patterns.len = new_len as i32;
 }
-fn syn_clear_keyword(id: i32, table: &mut HashTable) {
-    // SAFETY: `syn_clear_keyword` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        crate::hashtab::reovim_hash_lock(table);
-        let mut remaining = table.used;
-        if remaining > 0 {
-            let slots = core::slice::from_raw_parts_mut(table.array, table.mask + 1);
-            for slot in slots {
-                if remaining == 0 {
-                    break;
-                }
-                if is_empty_hash_item(slot) {
-                    continue;
-                }
-                remaining -= 1;
-                let mut previous: *mut Keyword = ptr::null_mut();
-                let mut entry = slot
-                    .key
-                    .sub(mem::offset_of!(Keyword, name))
-                    .cast_mut()
-                    .cast::<Keyword>();
-                while !entry.is_null() {
-                    if i32::from((*entry).syn.id) == id {
-                        let next = (*entry).next;
-                        if previous.is_null() {
-                            if next.is_null() {
-                                syn_hf::hash_remove(table, slot as *mut _);
-                            } else {
-                                slot.key = ptr::addr_of!((*next).name).cast();
-                            }
-                        } else {
-                            (*previous).next = next;
-                        }
-                        crate::allocation::xfree((*entry).next_list.cast());
-                        crate::allocation::xfree((*entry).syn.cont_in_list.cast());
-                        crate::allocation::xfree(entry.cast());
-                        entry = next;
-                    } else {
-                        previous = entry;
-                        entry = (*entry).next;
-                    }
+fn retain_keywords_not_id(
+    map: &mut HashMap<Vec<u8>, Vec<KeywordEntry>>,
+    id: i32,
+    removed: &mut Vec<KeywordEntry>,
+) -> usize {
+    let mut remaining = 0usize;
+    map.retain(|_, entries| {
+        if entries.iter().any(|entry| i32::from(entry.syn.id) == id) {
+            let old = mem::take(entries);
+            for entry in old {
+                if i32::from(entry.syn.id) == id {
+                    removed.push(entry);
+                } else {
+                    entries.push(entry);
                 }
             }
         }
-        syn_hf::hash_unlock(table);
-    }
+        remaining += entries.len();
+        !entries.is_empty()
+    });
+    remaining
 }
-fn clear_keywtab(table: &mut HashTable) {
-    // SAFETY: `clear_keywtab` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        let mut remaining = table.used;
-        if remaining > 0 {
-            let slots = core::slice::from_raw_parts(table.array, table.mask + 1);
-            for slot in slots {
-                if remaining == 0 {
-                    break;
-                }
-                if is_empty_hash_item(slot) {
-                    continue;
-                }
-                remaining -= 1;
-                let mut entry = slot
-                    .key
-                    .sub(mem::offset_of!(Keyword, name))
-                    .cast_mut()
-                    .cast::<Keyword>();
-                while !entry.is_null() {
-                    let next = (*entry).next;
-                    crate::allocation::xfree((*entry).next_list.cast());
-                    crate::allocation::xfree((*entry).syn.cont_in_list.cast());
-                    crate::allocation::xfree(entry.cast());
-                    entry = next;
-                }
-            }
-        }
-        syn_hf::hash_clear(table);
-        crate::hashtab::reovim_hash_init(table);
-    }
+
+fn syn_clear_keyword(block: &mut SynBlock, id: i32) -> Vec<KeywordEntry> {
+    let mut removed = Vec::new();
+    let (used, used_ic) = with_store_mut(block_key(block), |store| {
+        (
+            retain_keywords_not_id(&mut store.keywords, id, &mut removed),
+            retain_keywords_not_id(&mut store.keywords_ic, id, &mut removed),
+        )
+    });
+    block.keywords.used = used;
+    block.keywords_ic.used = used_ic;
+    removed
 }
+
+fn clear_keywtab(block: &mut SynBlock) -> Vec<KeywordEntry> {
+    let (keywords, keywords_ic) = with_store_mut(block_key(block), |store| {
+        (
+            mem::take(&mut store.keywords),
+            mem::take(&mut store.keywords_ic),
+        )
+    });
+    block.keywords.used = 0;
+    block.keywords_ic.used = 0;
+    keywords
+        .into_values()
+        .flatten()
+        .chain(keywords_ic.into_values().flatten())
+        .collect()
+}
+
 fn syntax_clear(block: &mut SynBlock) {
     let key = block_key(block);
     let (patterns, clusters) = with_store_mut(key, |store| {
@@ -2838,6 +2805,7 @@ fn syntax_clear(block: &mut SynBlock) {
             mem::take(&mut store.clusters),
         )
     });
+    let keywords = clear_keywtab(block);
     // SAFETY: `block` owns live `keywords`, `patterns`, `clusters`, and `linecont_*` allocations.
     unsafe {
         block.error = false;
@@ -2847,8 +2815,10 @@ fn syntax_clear(block: &mut SynBlock) {
         block.spell = 0;
         block.containedin = 0;
         block.conceal = 0;
-        clear_keywtab(&mut block.keywords);
-        clear_keywtab(&mut block.keywords_ic);
+        for entry in keywords {
+            crate::allocation::xfree(entry.next_list.cast());
+            crate::allocation::xfree(entry.syn.cont_in_list.cast());
+        }
         for index in (0..patterns.len()).rev() {
             let prev_kind = index.checked_sub(1).map(|p| patterns[p].kind);
             syn_clear_pattern_entry(&patterns[index], prev_kind);
@@ -2917,8 +2887,10 @@ fn syn_clear_one(id: i32, syncing: bool) {
     // SAFETY: `window_block()` is live on the main editor thread.
     unsafe {
         if !syncing {
-            syn_clear_keyword(id, &mut (*block).keywords);
-            syn_clear_keyword(id, &mut (*block).keywords_ic);
+            for entry in syn_clear_keyword(&mut *block, id) {
+                crate::allocation::xfree(entry.next_list.cast());
+                crate::allocation::xfree(entry.syn.cont_in_list.cast());
+            }
         }
         for index in matching_indices {
             syn_remove_pattern(&mut *block, index);
@@ -2940,79 +2912,63 @@ fn reset_synblock(window: LiveWindow<'_>) {
     }
 }
 export!(entry_body "reset_synblock", entry_reset_synblock, reovim_reset_synblock, (window:*mut c_void)->(), if let Some(live_win) = LiveWindow::from_raw(window) { reset_synblock(live_win); });
-unsafe fn add_keyword(
+fn add_keyword(
+    block: &mut SynBlock,
     name: &core::ffi::CStr,
     id: i32,
     flags: i32,
-    contained: *mut i16,
-    next: *mut i16,
+    contained: Option<&[i16]>,
+    next: Option<&[i16]>,
     cchar: i32,
 ) {
-    // SAFETY: `name` is NUL-terminated and `window_block()` is live on the main editor thread.
-    unsafe {
+    let ic = block.ic != 0;
+    let entry_name = if ic {
         let name_bytes = name.to_bytes();
         let mut folded = [0u8; 81];
-        let (text, text_len) = if (*window_block()).ic != 0 {
-            let p = syn_hf::foldcase(
+        // SAFETY: `name_bytes` is valid for `name_bytes.len()` bytes; `folded` has 81 bytes.
+        unsafe {
+            syn_hf::foldcase(
                 name_bytes.as_ptr(),
                 name_bytes.len() as i32,
                 folded.as_mut_ptr(),
-                81,
+                folded.len() as i32,
             );
-            (p, std::ffi::CStr::from_ptr(p.cast()).count_bytes())
-        } else {
-            (name_bytes.as_ptr().cast_mut(), name_bytes.len())
-        };
-        let entry = crate::allocation::xmalloc(mem::offset_of!(Keyword, name) + text_len + 1)
-            .cast::<Keyword>();
-        let key = ptr::addr_of_mut!((*entry).name).cast::<u8>();
-        let copy_len = std::ffi::CStr::from_ptr(text.cast()).count_bytes() + 1;
-        let src = core::slice::from_raw_parts(text, copy_len);
-        let dst = core::slice::from_raw_parts_mut(key, copy_len);
-        dst.copy_from_slice(src);
-        (*entry).syn.id = id as i16;
-        (*entry).syn.inc_tag = syn_hf::current_syn_inc_tag();
-        (*entry).flags = flags;
-        (*entry).cchar = cchar;
-        (*entry).syn.cont_in_list = if contained.is_null() {
-            ptr::null_mut()
-        } else {
-            alloc_id_list(id_list_slice(contained), true)
-        };
-        if !contained.is_null() {
-            (*window_block()).containedin = 1;
         }
-        (*entry).next_list = if next.is_null() {
-            ptr::null_mut()
+        core::ffi::CStr::from_bytes_until_nul(&folded)
+            .expect("foldcase output is NUL-terminated")
+            .to_owned()
+    } else {
+        name.to_owned()
+    };
+    let key_bytes = entry_name.as_bytes().to_vec();
+    let cont_in_list = contained.map_or(ptr::null_mut(), |ids| alloc_id_list(ids, true));
+    if contained.is_some() {
+        block.containedin = 1;
+    }
+    let next_list = next.map_or(ptr::null_mut(), |ids| alloc_id_list(ids, true));
+    let entry = KeywordEntry {
+        name: entry_name,
+        syn: SpSyn {
+            inc_tag: syn_hf::current_syn_inc_tag(),
+            id: id as i16,
+            cont_in_list,
+        },
+        next_list,
+        flags,
+        cchar,
+    };
+    with_store_mut(block_key(block), |store| {
+        let table = if ic {
+            &mut store.keywords_ic
         } else {
-            alloc_id_list(id_list_slice(next), true)
+            &mut store.keywords
         };
-        let hash = reovim_state::reovim_hash_hash(key.cast());
-        let block = window_block();
-        let table = if (*block).ic != 0 {
-            ptr::addr_of_mut!((*block).keywords_ic)
-        } else {
-            ptr::addr_of_mut!((*block).keywords)
-        };
-        let slot = crate::hashtab::reovim_hash_lookup(
-            (*table).array,
-            (*table).mask,
-            key,
-            std::ffi::CStr::from_ptr(key.cast()).count_bytes(),
-            hash,
-            syn_hf::hash_removed(),
-        );
-        if is_empty_hash_item(&*slot) {
-            (*entry).next = ptr::null_mut();
-            syn_hf::hash_add(table, slot, key, hash);
-        } else {
-            (*entry).next = (*slot)
-                .key
-                .sub(mem::offset_of!(Keyword, name))
-                .cast_mut()
-                .cast::<Keyword>();
-            (*slot).key = key;
-        }
+        table.entry(key_bytes).or_default().push(entry);
+    });
+    if ic {
+        block.keywords_ic.used += 1;
+    } else {
+        block.keywords.used += 1;
     }
 }
 fn decode_id_list_prefix(first: i16, inc_tag: i32, flags: i32) -> Option<bool> {
@@ -3088,40 +3044,26 @@ unsafe fn in_id_list(si_idx: Option<usize>, list: *mut i16, syn: &SpSyn, flags: 
     }
 }
 
-unsafe fn keyword_from_slot(
-    slot: *mut crate::hashtab::HashItem,
-    si_idx: Option<usize>,
-) -> *mut Keyword {
-    // SAFETY: `slot` points to a valid `HashItem` in a `Keyword` table on the main thread.
-    unsafe {
-        if !is_empty_hash_item(&*slot) {
-            let (next_list, cont_list) = with_rt(|rt| {
-                (
-                    rt.current_next_list,
-                    si_idx.map_or(ptr::null_mut(), |idx| rt.current_state[idx].cont_list),
-                )
-            });
-            let mut entry = (*slot)
-                .key
-                .sub(mem::offset_of!(Keyword, name))
-                .cast_mut()
-                .cast::<Keyword>();
-            while !entry.is_null() {
-                let found = if !next_list.is_null() {
-                    in_id_list(None, next_list, &(*entry).syn, 0) != 0
-                } else if si_idx.is_none() {
-                    (*entry).flags & 1 == 0
-                } else {
-                    in_id_list(si_idx, cont_list, &(*entry).syn, (*entry).flags) != 0
-                };
-                if found {
-                    return entry;
-                }
-                entry = (*entry).next;
-            }
+fn select_keyword(entries: &[KeywordEntry], si_idx: Option<usize>) -> Option<&KeywordEntry> {
+    let (next_list, cont_list) = with_rt(|rt| {
+        (
+            rt.current_next_list,
+            si_idx.map_or(ptr::null_mut(), |idx| rt.current_state[idx].cont_list),
+        )
+    });
+    entries.iter().rev().find(|entry| {
+        if !next_list.is_null() || si_idx.is_some() {
+            let (idx_arg, list_arg, flags_arg) = if !next_list.is_null() {
+                (None, next_list, 0)
+            } else {
+                (si_idx, cont_list, entry.flags)
+            };
+            // SAFETY: `list_arg` is null or a live `0`-terminated ID list on the main thread.
+            unsafe { in_id_list(idx_arg, list_arg, &entry.syn, flags_arg) != 0 }
+        } else {
+            entry.flags & 1 == 0
         }
-        ptr::null_mut()
-    }
+    })
 }
 #[inline]
 fn syn_chartab_is_ascii_word(chartab: &[u64; 4], byte: u8) -> bool {
@@ -3152,6 +3094,16 @@ struct KeywordMatch {
     cchar: i32,
 }
 
+fn keyword_match_from_entry(entry: &KeywordEntry, end: i32) -> KeywordMatch {
+    KeywordMatch {
+        id: i32::from(entry.syn.id),
+        end,
+        flags: entry.flags,
+        next: entry.next_list,
+        cchar: entry.cchar,
+    }
+}
+
 unsafe fn check_keyword_id(
     line: *mut u8,
     start: i32,
@@ -3178,42 +3130,36 @@ unsafe fn check_keyword_id(
                 break;
             }
         }
-        let mut entry = ptr::null_mut();
-        if (*block).keywords.used != 0 {
-            let table = &(*block).keywords;
-            let slot = crate::hashtab::reovim_hash_find_len(
-                table.array,
-                table.mask,
-                text,
-                len as usize,
-                syn_hf::hash_removed(),
-            );
-            entry = keyword_from_slot(slot, si_idx);
-        }
-        if entry.is_null() && (*block).keywords_ic.used != 0 {
-            let mut storage = [0u8; 81];
-            let key = storage.as_mut_ptr();
-            syn_hf::foldcase(text, len, key, 81);
-            let table = ptr::addr_of_mut!((*block).keywords_ic);
-            let slot = crate::hashtab::reovim_hash_find(
-                (*table).array,
-                (*table).mask,
-                key,
-                syn_hf::hash_removed(),
-            );
-            entry = keyword_from_slot(slot, si_idx);
-        }
-        if entry.is_null() {
-            None
-        } else {
-            Some(KeywordMatch {
-                id: i32::from((*entry).syn.id),
-                end: start + len,
-                flags: (*entry).flags,
-                next: (*entry).next_list,
-                cchar: (*entry).cchar,
+        let store_key = block_key(block);
+        let end = start + len;
+        let matched = if (*block).keywords.used != 0 {
+            let key_slice = &text_bytes[..len as usize];
+            with_store(store_key, |store| {
+                store
+                    .keywords
+                    .get(key_slice)
+                    .and_then(|entries| select_keyword(entries, si_idx))
+                    .map(|entry| keyword_match_from_entry(entry, end))
             })
+            .flatten()
+        } else {
+            None
+        };
+        if matched.is_some() || (*block).keywords_ic.used == 0 {
+            return matched;
         }
+        let mut storage = [0u8; 81];
+        syn_hf::foldcase(text, len, storage.as_mut_ptr(), storage.len() as i32);
+        let folded_key =
+            core::ffi::CStr::from_bytes_until_nul(&storage).map_or(&storage[..], |c| c.to_bytes());
+        with_store(store_key, |store| {
+            store
+                .keywords_ic
+                .get(folded_key)
+                .and_then(|entries| select_keyword(entries, si_idx))
+                .map(|entry| keyword_match_from_entry(entry, end))
+        })
+        .flatten()
     }
 }
 use crate::ffi::libc_ext::strcmp;
@@ -3257,7 +3203,6 @@ fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) 
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 use crate::startup::globals_retired;
-use reovim_base::hashtab_retired::HASH_REMOVED as hash_removed;
 
 thread_local! {
     static SYN_TM: Cell<*mut u64> = const { Cell::new(ptr::null_mut()) };
@@ -4381,86 +4326,82 @@ impl KeywordListState {
     }
 }
 
-fn syn_list_keywords(id: i32, table: &HashTable, mut did_header: bool, hl_id: i32) -> bool {
-    // SAFETY: `syn_list_keywords` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        if table.used == 0 || table.array.is_null() {
+fn syn_list_keywords(key: usize, id: i32, ic: bool, mut did_header: bool, hl_id: i32) -> bool {
+    with_store(key, |store| {
+        let table = if ic {
+            &store.keywords_ic
+        } else {
+            &store.keywords
+        };
+        if table.is_empty() {
             return did_header;
         }
         let mut prev = KeywordListState::default();
-        let mut remaining = table.used;
-        let buckets = core::slice::from_raw_parts(table.array, table.mask + 1);
-        for slot in buckets {
-            if remaining == 0 || syn_hf::got_int() {
+        for entries in table.values() {
+            if syn_hf::got_int() {
                 break;
             }
-            if is_empty_hash_item(slot) {
-                continue;
-            }
-            remaining -= 1;
-            let mut entry = slot
-                .key
-                .sub(mem::offset_of!(Keyword, name))
-                .cast_mut()
-                .cast::<Keyword>();
-            while !entry.is_null() && !syn_hf::got_int() {
-                if i32::from((*entry).syn.id) == id {
-                    let force_newline = prev.needs_newline(
-                        (*entry).flags,
-                        (*entry).syn.cont_in_list,
-                        (*entry).next_list,
-                    );
-                    let outlen = if force_newline {
-                        0
-                    } else {
-                        std::ffi::CStr::from_ptr(ptr::addr_of!((*entry).name).cast()).count_bytes()
-                            as i32
-                    };
+            for entry in entries.iter().rev() {
+                if syn_hf::got_int() {
+                    break;
+                }
+                if i32::from(entry.syn.id) != id {
+                    continue;
+                }
+                let force_newline =
+                    prev.needs_newline(entry.flags, entry.syn.cont_in_list, entry.next_list);
+                let outlen = if force_newline {
+                    0
+                } else {
+                    entry.name.as_bytes().len() as i32
+                };
+                // SAFETY: `syn_list_keywords` upholds native syntax pointer and host message lifetime invariants.
+                unsafe {
                     if reovim_syntax_list_header(did_header, outlen, id, force_newline) {
                         prev.reset();
                     }
                     did_header = true;
-                    if prev.contained != (*entry).flags & 1 {
+                    if prev.contained != entry.flags & 1 {
                         syn_hf::puts_hl(c"contained".as_ptr().cast(), hl_id, false);
                         syn_hf::putchar(32);
-                        prev.contained = (*entry).flags & 1;
+                        prev.contained = entry.flags & 1;
                     }
-                    if (*entry).syn.cont_in_list != prev.containedin.cast_mut() {
+                    if entry.syn.cont_in_list != prev.containedin.cast_mut() {
                         put_id_list(
                             c"containedin".as_ptr().cast(),
-                            (*entry).syn.cont_in_list,
+                            entry.syn.cont_in_list,
                             hl_id,
                         );
                         syn_hf::putchar(32);
-                        prev.containedin = (*entry).syn.cont_in_list;
+                        prev.containedin = entry.syn.cont_in_list;
                     }
-                    if (*entry).next_list != prev.next.cast_mut() {
-                        put_id_list(c"nextgroup".as_ptr().cast(), (*entry).next_list, hl_id);
+                    if entry.next_list != prev.next.cast_mut() {
+                        put_id_list(c"nextgroup".as_ptr().cast(), entry.next_list, hl_id);
                         syn_hf::putchar(32);
-                        prev.next = (*entry).next_list;
-                        if (*entry).flags & 0x80 != 0 {
+                        prev.next = entry.next_list;
+                        if entry.flags & 0x80 != 0 {
                             syn_hf::puts_hl(c"skipnl".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
-                            prev.skipnl = (*entry).flags & 0x80;
+                            prev.skipnl = entry.flags & 0x80;
                         }
-                        if (*entry).flags & 0x100 != 0 {
+                        if entry.flags & 0x100 != 0 {
                             syn_hf::puts_hl(c"skipwhite".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
-                            prev.skipwhite = (*entry).flags & 0x100;
+                            prev.skipwhite = entry.flags & 0x100;
                         }
-                        if (*entry).flags & 0x200 != 0 {
+                        if entry.flags & 0x200 != 0 {
                             syn_hf::puts_hl(c"skipempty".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
-                            prev.skipempty = (*entry).flags & 0x200;
+                            prev.skipempty = entry.flags & 0x200;
                         }
                     }
-                    syn_hf::msg_outtrans(ptr::addr_of!((*entry).name).cast(), 0, false);
+                    syn_hf::msg_outtrans(entry.name.as_ptr().cast(), 0, false);
                 }
-                entry = (*entry).next;
             }
         }
         did_header
-    }
+    })
+    .unwrap_or(did_header)
 }
 fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
     let block = window_block();
@@ -4470,8 +4411,8 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
         let mut did_header = false;
         let hl_id = syn_hf::directory_highlight();
         if !syncing {
-            did_header = syn_list_keywords(id, &(*block).keywords, false, hl_id);
-            did_header = syn_list_keywords(id, &(*block).keywords_ic, did_header, hl_id);
+            did_header = syn_list_keywords(key, id, false, false, hl_id);
+            did_header = syn_list_keywords(key, id, true, did_header, hl_id);
         }
         let pat_len = with_patterns(key, |pats| pats.len() as i32);
         let mut index = 0;
@@ -5875,6 +5816,10 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                 }
                 if !command_skipped(args) {
                     syn_incl_toplevel(id, &mut opt.flags);
+                    let contained =
+                        (!opt.cont_in_list.is_null()).then(|| id_list_slice(opt.cont_in_list));
+                    let next = (!opt.next_list.is_null()).then(|| id_list_slice(opt.next_list));
+                    let block = &mut *window_block();
                     let mut scratch = Vec::new();
                     for raw_kw in buffer.split(|&b| b == 0).take(count) {
                         let res = expand_syn_keyword_optional(
@@ -5887,12 +5832,7 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                                 if let Ok(kw_cstr) = core::ffi::CStr::from_bytes_with_nul(&scratch)
                                 {
                                     add_keyword(
-                                        kw_cstr,
-                                        id,
-                                        opt.flags,
-                                        opt.cont_in_list,
-                                        opt.next_list,
-                                        conceal,
+                                        block, kw_cstr, id, opt.flags, contained, next, conceal,
                                     );
                                 }
                             },
@@ -6845,7 +6785,6 @@ mod layout_tests {
             mem::size_of::<SynBlock>()
                 >= mem::offset_of!(SynBlock, last_tick) + mem::size_of::<u64>()
         );
-        assert_eq!(mem::offset_of!(Keyword, next), 0);
         assert_eq!(mem::offset_of!(TimeEntry, total), 0);
         assert_eq!(mem::offset_of!(SynOptions, flags), 0);
         assert_eq!(mem::offset_of!(KeyValue, key), 0);
@@ -7940,5 +7879,65 @@ mod tests {
         assert!(!st.needs_newline(0x101, ptr::null(), ptr::null()));
         st.reset();
         assert_eq!(st, KeywordListState::default());
+    }
+
+    #[test]
+    fn syn_block_store_keyword_insertion_lifo_and_clearing_without_unsafe() {
+        let mut block = Box::new(blank_syn_block());
+        let key = block_key(&*block);
+
+        add_keyword(&mut block, c"if", 1, 0, None, None, 0);
+        add_keyword(&mut block, c"if", 2, 1, None, None, 0);
+        add_keyword(&mut block, c"else", 1, 0, None, None, 0);
+        assert_eq!(block.keywords.used, 3);
+        assert!(block.is_present());
+
+        // LIFO order: newest entry is checked first; top-level (`si_idx = None`) skips
+        // `contained` (`flags & 1 != 0`) and selects the earlier non-contained entry (`id = 1`).
+        let selected_top = with_store(key, |store| {
+            let entries = store.keywords.get(b"if".as_slice()).unwrap();
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].syn.id, 1);
+            assert_eq!(entries[1].syn.id, 2);
+            select_keyword(entries, None).map(|e| e.syn.id)
+        })
+        .flatten();
+        assert_eq!(selected_top, Some(1));
+
+        // Adding another non-contained entry for `"if"` takes priority over `id = 1` via LIFO.
+        add_keyword(&mut block, c"if", 3, 0, None, None, 0);
+        assert_eq!(block.keywords.used, 4);
+        let selected_lifo = with_store(key, |store| {
+            select_keyword(store.keywords.get(b"if".as_slice()).unwrap(), None).map(|e| e.syn.id)
+        })
+        .flatten();
+        assert_eq!(selected_lifo, Some(3));
+
+        // `syn_clear_keyword` removes only matching `id` while preserving LIFO order of others.
+        let removed_id1 = syn_clear_keyword(&mut block, 1);
+        assert_eq!(removed_id1.len(), 2);
+        assert_eq!(block.keywords.used, 2);
+        with_store(key, |store| {
+            assert!(!store.keywords.contains_key(b"else".as_slice()));
+            let entries = store.keywords.get(b"if".as_slice()).unwrap();
+            let ids: Vec<i16> = entries.iter().map(|e| e.syn.id).collect();
+            assert_eq!(ids, vec![2, 3]);
+            assert_eq!(select_keyword(entries, None).map(|e| e.syn.id), Some(3));
+        });
+
+        // `syn_stack_free_block` must preserve keyword tables even when patterns/clusters are empty.
+        syn_stack_free_block(&mut block);
+        assert!(
+            with_store(key, |store| store.keywords.contains_key(b"if".as_slice())).unwrap_or(false)
+        );
+
+        // `clear_keywtab` clears both maps and resets mirrored counts.
+        let remaining = clear_keywtab(&mut block);
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(block.keywords.used, 0);
+        assert_eq!(block.keywords_ic.used, 0);
+        assert!(!block.is_present());
+        syn_stack_free_block(&mut block);
+        assert!(with_store(key, |_| ()).is_none());
     }
 }
