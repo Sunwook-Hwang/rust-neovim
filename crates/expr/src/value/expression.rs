@@ -62,10 +62,7 @@ impl ExpressionFrame {
     }
     #[inline]
     fn set_var_number(&self, which: usize, number: i64) {
-        self.with_var(which, |slot| {
-            slot.kind = NUMBER;
-            slot.data.number = number;
-        });
+        self.with_var(which, |slot| slot.set_number(number));
     }
     #[inline]
     fn set_var_copy(&self, which: usize, src: &Value) {
@@ -587,13 +584,28 @@ fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::
     })
 }
 #[inline]
+fn lock_error_msg(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
+    if lock == 0 {
+        return None;
+    }
+    assert!(matches!(lock, 1 | 2));
+    Some(match (lock == 1, has_name) {
+        (true, false) => c"E741: Value is locked",
+        (false, false) => c"E742: Cannot change value",
+        (true, true) => c"E741: Value is locked: %s",
+        (false, true) => c"E742: Cannot change value of %s",
+    })
+}
+#[inline]
 fn check_lock_msg(lock: i32, msg: Option<&CStr>) -> bool {
-    let (name, len) = match msg {
-        Some(m) => (m.as_ptr().cast(), crate::value::TV_TRANSLATE),
-        None => (ptr::null(), 0),
+    let Some(fmt) = lock_error_msg(lock, msg.is_some()) else {
+        return false;
     };
-    // SAFETY: `msg` is either null or a valid static NUL-terminated C string for `TV_TRANSLATE`.
-    unsafe { value_check_lock(&ExpressionFrame::new(), lock, name, len) }
+    match msg {
+        Some(m) => safe_tv::emit_string_error(fmt, m),
+        None => safe_tv::emit_error(fmt),
+    }
+    true
 }
 expression!(value_check_lock, reovim_value_check_lock, (_e, lock: i32, name: *const u8, name_len: usize) -> bool, {
     let Some(fmt) = classify_lock_error(lock, !name.is_null()) else {
@@ -993,21 +1005,20 @@ expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: boo
 expression!(eval_addblob, reovim_eval_addblob, (e, a: *mut Value, b: *mut Value) -> (), {
     // SAFETY: `a` and `b` are live `BLOB` `Value`s; allocates disjoint result before clearing `a`.
     unsafe {
-        let dest = blob_alloc();
+        let dest = Blob::alloc_new();
         let s1 = blob_bytes(&*a);
         let s2 = blob_bytes(&*b);
         if let Some(total) = s1.len().checked_add(s2.len())
             && let Ok(n) = i32::try_from(total)
-            && !dest.is_null()
         {
-            garray::grow(ptr::addr_of_mut!((*dest).array), n);
-            (*dest).array.len = n;
-            let dst = blob_bytes_mut(&mut *dest);
+            garray::grow(ptr::addr_of_mut!(dest.array), n);
+            dest.array.len = n;
+            let dst = blob_bytes_mut(dest);
             dst[..s1.len()].copy_from_slice(s1);
             dst[s1.len()..].copy_from_slice(s2);
         }
         clear_val(&mut *a);
-        blob_set_ret(a, dest);
+        (*a).set_blob(Some(dest));
     }
 });
 expression!(eval_addlist, reovim_eval_addlist, (e, a: *mut Value, b: *mut Value) -> i32, {
@@ -1073,6 +1084,7 @@ fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
     }
 }
 expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize, keep: bool) -> *mut List, {
+    let list = List::alloc_new(-1).map_or(ptr::null_mut(), |l| l as *mut List);
     // SAFETY: caller supplies a readable slice of `len` bytes.
     unsafe {
         let trimmed = if len == 0 {
@@ -1080,7 +1092,6 @@ expression!(string_to_list, reovim_string_to_list, (e, s: *const u8, len: usize,
         } else {
             trim_trailing_newline_len(core::slice::from_raw_parts(s, len), keep)
         };
-        let list = list_alloc(-1);
         crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), s, trimmed);
         list
     }
@@ -1445,12 +1456,16 @@ pub(crate) fn flatten_common(
         }
         copy_temporary(&args[0], ret);
     }
+    let Some(src_list) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
+        copy_temporary(&args[0], ret);
+        return;
+    };
     // SAFETY: `!is_null_container(&args[0], LIST)` and non-locked when in-place; `list_copy` / `list_flatten` preserve ownership.
     unsafe {
         let l = if make_copy {
             let copied = list_copy(
                 ptr::null(),
-                args[0].data.list,
+                src_list,
                 false,
                 crate::value::expression::evaluator::retired::get_copyID(),
             );
@@ -1461,7 +1476,7 @@ pub(crate) fn flatten_common(
             }
             copied
         } else {
-            args[0].data.list
+            src_list
         };
         list_flatten(l, ptr::null_mut(), i64::from((*l).len), i64::from(depth));
     }
@@ -1893,20 +1908,20 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
         }
         BLOB => {
             let src = blob_bytes(&args[0]);
+            let dest = ret.alloc_blob();
+            let Some(len) = repeat_blob_byte_len(src.len(), n) else {
+                return;
+            };
             // SAFETY: `args[0].kind == BLOB`; `dest` is freshly allocated and populated within `len`.
             unsafe {
-                let dest = blob_alloc_ret(ret);
-                let Some(len) = repeat_blob_byte_len(src.len(), n) else {
-                    return;
-                };
-                garray::grow(ptr::addr_of_mut!((*dest).array), len);
-                (*dest).array.len = len;
+                garray::grow(ptr::addr_of_mut!(dest.array), len);
+                dest.array.len = len;
                 if src.iter().all(|&b| b == 0) {
                     return;
                 }
                 let count = n as usize;
                 if src.len().checked_mul(count) == Some(len as usize) {
-                    fill_repeated_bytes(src, count, blob_bytes_mut(&mut *dest));
+                    fill_repeated_bytes(src, count, blob_bytes_mut(dest));
                 } else {
                     let slen = src.len() as i32;
                     for i in 0..n {
@@ -1964,9 +1979,12 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         }
         _ => None,
     };
-    // SAFETY: `args[0]` is a `LIST`; transfers removed node or range ownership to `ret`.
+    let Some(l) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
+        safe_tv::emit_number_error(list_index_err_fmt(), idx);
+        return;
+    };
+    // SAFETY: `args[0]` is a non-null `LIST`; transfers removed node or range ownership to `ret`.
     unsafe {
-        let l = args[0].data.list;
         let item = list_find(l, idx as i32);
         if item.is_null() {
             safe_tv::emit_number_error(list_index_err_fmt(), idx);
@@ -2021,10 +2039,15 @@ fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
     if !is_new && check_lock_msg(list_lock_val(&args[0]), Some(message)) {
         return;
     }
+    let Some(src_one) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
+        return;
+    };
+    let two = TypvalRef::from_ref(&args[1])
+        .as_list_ptr()
+        .unwrap_or(ptr::null_mut());
     // SAFETY: `args[0]` and `args[1]` are `LIST`s; new-copy failure/index error cleanup preserves refcounts.
     unsafe {
-        let mut one = args[0].data.list;
-        let two = args[1].data.list;
+        let mut one = src_one;
         if is_new {
             one = list_copy(
                 ptr::null(),
@@ -2096,10 +2119,15 @@ fn extend_dict(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
     if !is_new && check_lock_msg(dict_lock_val(&args[0]), Some(message)) {
         return;
     }
+    let (Some(src_one), Some(two)) = (
+        TypvalRef::from_ref(&args[0]).as_dict_ptr(),
+        TypvalRef::from_ref(&args[1]).as_dict_ptr(),
+    ) else {
+        return;
+    };
     // SAFETY: `args[0]` and `args[1]` are non-null `DICT`s; `action` stays live across `dict_extend`.
     unsafe {
-        let mut one = args[0].data.dict;
-        let two = args[1].data.dict;
+        let mut one = src_one;
         if is_new {
             one = dict_copy(
                 ptr::null(),
@@ -2258,8 +2286,10 @@ fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
         }
         LIST => {
             if !check_lock_msg(list_lock_val(&args[0]), Some(c"reverse() argument")) {
-                // SAFETY: `args[0]` is a non-locked `LIST`; reverses in-place.
-                unsafe { list_reverse(args[0].data.list) };
+                if let Some(l) = TypvalRef::from_ref(&args[0]).as_list_ptr() {
+                    // SAFETY: `args[0]` is a non-locked non-null `LIST`; reverses in-place.
+                    unsafe { list_reverse(l) };
+                }
                 copy_temporary(&args[0], ret);
             }
         }
@@ -2610,9 +2640,11 @@ fn tv_dict_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
     let Some(key) = safe_tv::get_string_buf(&args[1], &mut buf) else {
         return;
     };
+    let Some(d) = TypvalRef::from_ref(&args[0]).as_dict_ptr() else {
+        return;
+    };
     // SAFETY: `args[0]` is a non-null `DICT`; transfers removed item value ownership before notification.
     unsafe {
-        let d = args[0].data.dict;
         let item = dict_find(d, key.as_ptr().cast(), -1);
         if item.is_null() {
             safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", key);
@@ -2815,9 +2847,12 @@ fn filter_map_eval_body<const MODE: i32>(
 ) -> bool {
     *newtv = empty_value();
     let result = if MODE == 3 && expr.kind == STRING {
-        // SAFETY: `expr.kind == STRING` guarantees `expr.data.string` is active.
+        let cmd = TypvalRef::from_ref(expr)
+            .as_str_ptr()
+            .unwrap_or(ptr::null());
+        // SAFETY: `cmd` is null or a NUL-terminated Vimscript command string from `expr`.
         unsafe {
-            crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(expr.data.string);
+            crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(cmd);
         }
         e.with_did_emsg(|d| *d == 0)
     } else {
@@ -2867,9 +2902,11 @@ fn filter_map_list_mode<const MODE: i32>(
     } else {
         ptr::null_mut()
     };
+    let Some(l) = TypvalRef::from_ref(list_val).as_list_ptr() else {
+        return;
+    };
     // SAFETY: preserves list lock across callbacks; item links are reread after callbacks/removals.
     unsafe {
-        let l = list_val.data.list;
         let prev = (*l).lock;
         if prev == 0 {
             (*l).lock = 1;
@@ -2929,9 +2966,11 @@ fn filter_map_dict_mode<const MODE: i32>(
     } else {
         ptr::null_mut()
     };
+    let Some(d) = TypvalRef::from_ref(dict_val).as_dict_ptr() else {
+        return;
+    };
     // SAFETY: locked hash slots stay stable across callbacks; value/key temporaries follow original cleanup.
     unsafe {
-        let d = dict_val.data.dict;
         let prev = (*d).lock;
         if prev == 0 {
             (*d).lock = 1;
@@ -3882,6 +3921,15 @@ mod safe_helper_tests {
         assert_eq!(
             classify_lock_error(2, true),
             Some(c"E742: Cannot change value of %.*s")
+        );
+        assert_eq!(super::lock_error_msg(0, false), None);
+        assert_eq!(
+            super::lock_error_msg(1, false),
+            Some(c"E741: Value is locked")
+        );
+        assert_eq!(
+            super::lock_error_msg(2, true),
+            Some(c"E742: Cannot change value of %s")
         );
 
         assert_eq!(scan_literal_key_bytes(b"foo-bar \t: 1"), Some((7, 9)));
