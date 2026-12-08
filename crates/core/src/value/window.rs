@@ -108,7 +108,7 @@ fn first_win_live_mut<'a>(
 }
 
 /// Pure Safe Rust check whether `wp` has a window number in `tp`.
-fn win_has_winnr_live(
+pub fn win_has_winnr_live(
     wp: reovim_base::typed_refs::LiveWindow<'_>,
     tp: reovim_base::typed_refs::LiveTabpage<'_>,
 ) -> bool {

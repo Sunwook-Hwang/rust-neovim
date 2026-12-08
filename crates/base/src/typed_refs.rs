@@ -1444,6 +1444,10 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_OPTIONS_INITIALIZED);
     pub const PROMPT_MARK: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(oc::BUFFER_PROMPT_MARK);
+    pub const PROMPT_START_LINE: FieldOffset<BufferTag, i32> =
+        FieldOffset::new(oc::BUFFER_PROMPT_MARK);
+    pub const PROMPT_START_COL: FieldOffset<BufferTag, i32> =
+        FieldOffset::new(oc::BUFFER_PROMPT_MARK + 4);
     pub const READONLY: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READONLY);
     pub const SCRIPT_CONTEXTS: FieldOffset<BufferTag, oc::OptionContext> =
         FieldOffset::new(oc::BUFFER_SCRIPT_CONTEXTS);

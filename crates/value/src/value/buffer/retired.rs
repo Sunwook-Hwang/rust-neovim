@@ -6,7 +6,7 @@
 use super::ChangeContext;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 pub(super) use crate::autocmd::block_autocmds;
 use crate::autocmd::unblock_autocmds;
@@ -263,15 +263,6 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
 
 // C entry points of the retired file.
 macro_rules! builtin {
-    ($c:literal, $name:ident, $kernel:ident) => {
-        /// # Safety
-        /// Retains the C builtin of the retired `eval/buffer.c`; same contract.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name(args: *mut Value, ret: *mut Value, data: *mut c_void) {
-            // SAFETY: Caller passes valid builtin `argvars`, `rettv`, and `data` on the main thread.
-            unsafe { super::$kernel(args, ret, data) }
-        }
-    };
     (eval $c:literal, $name:ident, $kernel:ident) => {
         /// # Safety
         /// Retains the C builtin of the retired `eval/buffer.c`; same contract.
@@ -291,11 +282,11 @@ macro_rules! builtin {
 builtin!(eval "f_append", entry_f_append, f_append);
 builtin!(eval "f_appendbufline", entry_f_appendbufline, f_appendbufline);
 builtin!(
-    "f_prompt_appendbuf",
+    eval "f_prompt_appendbuf",
     entry_f_prompt_appendbuf,
     f_prompt_appendbuf
 );
-builtin!("f_bufadd", entry_f_bufadd, f_bufadd);
+builtin!(eval "f_bufadd", entry_f_bufadd, f_bufadd);
 builtin!(eval "f_bufexists", entry_f_bufexists, f_bufexists);
 builtin!(eval "f_buflisted", entry_f_buflisted, f_buflisted);
 builtin!(eval "f_bufload", entry_f_bufload, f_bufload);
@@ -321,18 +312,23 @@ builtin!(
     f_prompt_setinterrupt
 );
 builtin!(
-    "f_prompt_setprompt",
+    eval "f_prompt_setprompt",
     entry_f_prompt_setprompt,
     f_prompt_setprompt
 );
 
 /// # Safety
-/// Retains `f_deletebufline()`, which kept a `cob_T` on its stack for the Rust kernel.
+/// Retains `f_deletebufline()` with the C builtin ABI.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, data: Data) {
-    let mut context = MaybeUninit::<ChangeContext>::uninit();
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { super::f_deletebufline(args, ret, data.null.cast_mut(), context.as_mut_ptr().cast()) }
+pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, _data: Data) {
+    // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
+    let (eval_args, mut ret_val) = unsafe {
+        (
+            super::EvalArgs::from_raw(args),
+            super::ValueMut::from_raw(ret),
+        )
+    };
+    super::f_deletebufline(eval_args, &mut ret_val);
 }
 /// # Safety
 /// Retains `find_buffer()`; same contract as the C function.
