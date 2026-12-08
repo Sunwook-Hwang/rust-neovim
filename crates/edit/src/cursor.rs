@@ -188,6 +188,124 @@ fn char_before_col_in_cstr(line_cstr: &[u8], col: i32) -> i32 {
     crate::utf8::decode_with_length_slice(&line_cstr[start..]).1
 }
 
+/// Pure Safe Rust initial grapheme-cluster `StrCharInfo` decoder over a NUL-terminated line slice.
+fn decode_cstr_char_info(bytes: &[u8], ptr: *mut u8) -> crate::render::StrCharInfo {
+    const CORRECTIONS: [u32; 7] = [
+        1 << 31,
+        1 << 31,
+        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
+    ];
+    let first = bytes.first().copied().unwrap_or(0);
+    if first < 0x80 {
+        return crate::render::StrCharInfo {
+            ptr,
+            chr: crate::render::CharInfo {
+                value: i32::from(first),
+                len: 1,
+            },
+        };
+    }
+    let len = crate::utf8::lead_length(first);
+    let check_count = len.max(2);
+    let mut code = u32::from(first);
+    let value = if let Some(seq) = bytes.get(1..check_count)
+        && seq.iter().all(|&b| b & 0xc0 == 0x80)
+    {
+        for &b in seq {
+            code = (code << 6).wrapping_add(u32::from(b));
+        }
+        code.wrapping_add(CORRECTIONS[len]) as i32
+    } else {
+        -1
+    };
+    crate::render::StrCharInfo {
+        ptr,
+        chr: crate::render::CharInfo {
+            value,
+            len: if value < 0 { 1 } else { len as i32 },
+        },
+    }
+}
+
+/// Pure Safe Rust grapheme cluster byte length at `col` within a NUL-terminated line slice.
+fn cluster_len_in_cstr(line_cstr: &[u8], col: usize, arabic_shaping: bool) -> usize {
+    let tail = line_cstr.get(col..).unwrap_or(&[]);
+    let Some(&b0) = tail.first() else {
+        return 0;
+    };
+    if b0 == 0 {
+        return 0;
+    }
+    if b0 < 0x80 && tail.get(1).copied().unwrap_or(0) < 0x80 {
+        return 1;
+    }
+    crate::grapheme::cluster_len_slice::<false>(tail, arabic_shaping, |c1, c2, state| {
+        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state))
+    })
+}
+
+/// Pure Safe Rust cursor increment (`inc_cursor` / `ml_increment`) over a NUL-terminated line slice.
+fn inc_pos_on_slice(
+    pos: &mut Position,
+    line_cstr: &[u8],
+    line_count: i32,
+    arabic_shaping: bool,
+) -> i32 {
+    if pos.col != MAXCOL
+        && let Ok(col) = usize::try_from(pos.col)
+        && line_cstr.get(col).copied().unwrap_or(0) != 0
+    {
+        let len = cluster_len_in_cstr(line_cstr, col, arabic_shaping);
+        pos.col += len as i32;
+        return if line_cstr.get(col + len).copied().unwrap_or(0) != 0 {
+            0
+        } else {
+            2
+        };
+    }
+    if pos.line != line_count {
+        pos.col = 0;
+        pos.line += 1;
+        pos.extra = 0;
+        1
+    } else {
+        -1
+    }
+}
+
+/// First phase of `dec_cursor` (`ml_decrement`): updates `pos.extra`/`pos.line`/`pos.col`
+/// and returns `None` at BOF (`(1, 0)`), or `Some(step_result)` (`0` same line, `1` prev line).
+fn dec_pos_step(pos: &mut Position) -> Option<i32> {
+    pos.extra = 0;
+    if pos.col == MAXCOL {
+        Some(0)
+    } else if pos.col > 0 {
+        pos.col -= 1;
+        Some(0)
+    } else if pos.line > 1 {
+        pos.line -= 1;
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Second phase of `dec_cursor` (`ml_decrement`): clamps `pos.col` to the target line's
+/// NUL-terminated slice and steps back to the grapheme cluster head.
+fn dec_pos_finish_on_slice(pos: &mut Position, line_cstr: &[u8], step_result: i32) -> i32 {
+    if pos.col == MAXCOL || step_result == 1 {
+        pos.col = line_cstr.len().saturating_sub(1) as i32;
+    }
+    if let Ok(col_idx) = usize::try_from(pos.col) {
+        pos.col -= crate::value::mbyte::utf_head_off_slice(line_cstr, col_idx) as i32;
+    }
+    step_result
+}
+
 #[repr(C)]
 pub struct CharSize {
     pub width: i32,
@@ -231,8 +349,7 @@ fn win_buffer(w: WindowRef) -> BufferRef {
 }
 #[inline]
 pub(crate) fn buf_line_len(b: BufferRef, line: i32) -> i32 {
-    // SAFETY: `BufferRef` carries a live `buf_T` pointer.
-    unsafe { crate::storage::memline::reovim_ml_get_length(b.as_ptr(), line) }
+    with_buf_line(b, line, |bytes| bytes.len() as i32)
 }
 #[inline]
 pub(crate) fn buf_line_count(b: BufferRef) -> i32 {
@@ -332,8 +449,7 @@ impl LineWalker<'_> {
 #[inline]
 fn with_line_walker<R>(b: BufferRef, line: i32, f: impl FnOnce(LineWalker<'_>) -> R) -> R {
     with_buf_line_cstr_raw(b, line, |bytes_with_nul, base| {
-        // SAFETY: `base` points to the NUL-terminated line slice `bytes_with_nul`.
-        let ci = unsafe { crate::render::char_info(base) };
+        let ci = decode_cstr_char_info(bytes_with_nul, base);
         f(LineWalker {
             bytes_with_nul,
             base,
@@ -419,13 +535,13 @@ fn visual_active() -> bool {
 }
 #[inline]
 fn selection_first_byte() -> u8 {
-    // SAFETY: Single-threaded editor runtime; `p_sel` is a live NUL-terminated option pointer.
+    // SAFETY: Single-threaded editor runtime; `p_sel` is a live optional NUL-terminated option pointer.
     unsafe {
         let p: *const *mut u8 = crate::startup::globals_retired::p_sel
             .get()
             .cast_const()
             .cast();
-        **p
+        if (*p).is_null() { 0 } else { **p }
     }
 }
 #[inline]
@@ -480,9 +596,11 @@ pub(crate) fn cursor_pos(w: WindowRef) -> Position {
 }
 #[inline]
 pub(crate) fn with_cursor_mut<R>(w: WindowRef, f: impl FnOnce(&mut Position) -> R) -> R {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer with an initialized `w_cursor`.
-    let pos = unsafe { &mut *live_win_mut(w).field_ptr(win::CURSOR) };
-    f(pos)
+    let mut live = live_win_mut(w);
+    let mut pos = live.read(win::CURSOR);
+    let out = f(&mut pos);
+    live.write(win::CURSOR, pos);
+    out
 }
 fn one_more(wcol: i32, flags: u32) -> bool {
     editor_state() & (0x10 | 0x80) != 0
@@ -630,8 +748,7 @@ pub(crate) fn get_cursor_rel_lnum(w: WindowRef, line: i32) -> i32 {
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
 pub unsafe fn reovim_get_cursor_rel_lnum(w: *mut c_void, line: i32) -> i32 {
-    // SAFETY: Caller guarantees `w` is a valid live `win_T` pointer.
-    get_cursor_rel_lnum(unsafe { WindowRef::from_raw_unchecked(w) }, line)
+    get_cursor_rel_lnum(WindowRef::from_raw(w).expect("live window pointer"), line)
 }
 pub(crate) fn check_cursor_lnum(w: WindowRef) {
     let count = buf_line_count(win_buffer(w));
@@ -647,8 +764,7 @@ pub(crate) fn check_cursor_lnum(w: WindowRef) {
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
 pub unsafe fn reovim_check_cursor_lnum(w: *mut c_void) {
-    // SAFETY: Caller guarantees `w` is a valid live `win_T` pointer.
-    check_cursor_lnum(unsafe { WindowRef::from_raw_unchecked(w) });
+    check_cursor_lnum(WindowRef::from_raw(w).expect("live window pointer"));
 }
 pub(crate) fn check_cursor_col(w: WindowRef) {
     let flags = win_ve_flags(w);
@@ -673,8 +789,7 @@ pub(crate) fn check_cursor_col(w: WindowRef) {
 /// # Safety
 /// `w` must be a valid live `win_T` pointer.
 pub unsafe fn reovim_check_cursor_col(w: *mut c_void) {
-    // SAFETY: Caller guarantees `w` is a valid live `win_T` pointer.
-    check_cursor_col(unsafe { WindowRef::from_raw_unchecked(w) });
+    check_cursor_col(WindowRef::from_raw(w).expect("live window pointer"));
 }
 pub fn reovim_check_visual_pos() {
     let buf = curbuf();
@@ -767,15 +882,26 @@ pub fn reovim_pchar_cursor(character: u8) {
     });
 }
 pub fn reovim_inc_cursor() -> i32 {
-    with_cursor_mut(curwin(), |pos| {
-        // SAFETY: `pos` is a valid mutable `w_cursor` in `curwin` and `curbuf` is live.
-        unsafe { crate::storage::memline::reovim_ml_increment(pos) }
+    let w = curwin();
+    let b = curbuf();
+    let line_count = buf_line_count(b);
+    let arabic = crate::value::mbyte::arabic_shaping();
+    with_cursor_mut(w, |pos| {
+        with_buf_line_cstr(b, pos.line, |line_cstr| {
+            inc_pos_on_slice(pos, line_cstr, line_count, arabic)
+        })
     })
 }
 pub fn reovim_dec_cursor() -> i32 {
-    with_cursor_mut(curwin(), |pos| {
-        // SAFETY: `pos` is a valid mutable `w_cursor` in `curwin` and `curbuf` is live.
-        unsafe { crate::storage::memline::reovim_ml_decrement(pos) }
+    let w = curwin();
+    let b = curbuf();
+    with_cursor_mut(w, |pos| {
+        let Some(step_result) = dec_pos_step(pos) else {
+            return -1;
+        };
+        with_buf_line_cstr(b, pos.line, |line_cstr| {
+            dec_pos_finish_on_slice(pos, line_cstr, step_result)
+        })
     })
 }
 pub(crate) fn check_cursor(w: WindowRef) {
@@ -785,8 +911,7 @@ pub(crate) fn check_cursor(w: WindowRef) {
 /// # Safety
 /// `window` must be a valid live `win_T` pointer.
 pub unsafe fn reovim_check_cursor(window: *mut c_void) {
-    // SAFETY: Caller guarantees `window` is a valid live `win_T` pointer.
-    check_cursor(unsafe { WindowRef::from_raw_unchecked(window) });
+    check_cursor(WindowRef::from_raw(window).expect("live window pointer"));
 }
 pub fn reovim_check_pos(buffer: BufferRef, position: &mut Position) {
     position.line = position.line.min(buf_line_count(buffer));
@@ -844,15 +969,9 @@ pub unsafe fn init_size(
     line: i32,
     text: *mut u8,
 ) -> bool {
+    let win = WindowRef::from_raw(window).expect("live window pointer");
     // SAFETY: Caller supplies valid `CharacterSizeContext`, `win_T`, and optional `text` pointer.
-    unsafe {
-        plines::init(
-            &mut *context.cast(),
-            WindowRef::from_raw_unchecked(window),
-            line,
-            text,
-        )
-    }
+    unsafe { plines::init(&mut *context.cast(), win, line, text) }
 }
 pub unsafe fn char_size(
     fast: bool,
@@ -976,5 +1095,66 @@ mod tests {
         assert_eq!(char_before_col_in_cstr(b"abc\0", 1), i32::from(b'a'));
         assert_eq!(char_before_col_in_cstr(b"abc\0", 3), i32::from(b'c'));
         assert_eq!(char_before_col_in_cstr(b"abc\0", 4), -1);
+    }
+
+    #[test]
+    fn decode_cstr_char_info_matches_utf8_and_invalid_boundaries() {
+        let ascii = decode_cstr_char_info(b"abc\0", ptr::null_mut());
+        assert_eq!((ascii.chr.value, ascii.chr.len), (i32::from(b'a'), 1));
+
+        let nul = decode_cstr_char_info(b"\0", ptr::null_mut());
+        assert_eq!((nul.chr.value, nul.chr.len), (0, 1));
+
+        let box_char = decode_cstr_char_info(b"\xe2\x94\x80x\0", ptr::null_mut());
+        assert_eq!((box_char.chr.value, box_char.chr.len), (0x2500, 3));
+
+        let invalid = decode_cstr_char_info(b"\x80\0", ptr::null_mut());
+        assert_eq!((invalid.chr.value, invalid.chr.len), (-1, 1));
+    }
+
+    #[test]
+    fn inc_and_dec_pos_helpers_walk_clusters_and_lines() {
+        let mut pos = Position {
+            line: 1,
+            col: 0,
+            extra: 2,
+        };
+        assert_eq!(inc_pos_on_slice(&mut pos, b"a\xe2\x94\x80\0", 2, false), 0);
+        assert_eq!((pos.line, pos.col), (1, 1));
+
+        assert_eq!(inc_pos_on_slice(&mut pos, b"a\xe2\x94\x80\0", 2, false), 2);
+        assert_eq!((pos.line, pos.col), (1, 4));
+
+        assert_eq!(inc_pos_on_slice(&mut pos, b"a\xe2\x94\x80\0", 2, false), 1);
+        assert_eq!((pos.line, pos.col, pos.extra), (2, 0, 0));
+
+        assert_eq!(inc_pos_on_slice(&mut pos, b"\0", 2, false), -1);
+
+        let mut dec = Position {
+            line: 2,
+            col: 0,
+            extra: 3,
+        };
+        let step = dec_pos_step(&mut dec).expect("prev line");
+        assert_eq!(
+            dec_pos_finish_on_slice(&mut dec, b"a\xe2\x94\x80\0", step),
+            1
+        );
+        assert_eq!((dec.line, dec.col, dec.extra), (1, 4, 0));
+
+        let step2 = dec_pos_step(&mut dec).expect("prev char");
+        assert_eq!(
+            dec_pos_finish_on_slice(&mut dec, b"a\xe2\x94\x80\0", step2),
+            0
+        );
+        assert_eq!((dec.line, dec.col), (1, 1));
+
+        let mut bof = Position {
+            line: 1,
+            col: 0,
+            extra: 1,
+        };
+        assert_eq!(dec_pos_step(&mut bof), None);
+        assert_eq!((bof.line, bof.col, bof.extra), (1, 0, 0));
     }
 }
