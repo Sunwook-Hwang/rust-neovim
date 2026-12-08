@@ -14,8 +14,7 @@ fn negative(state: &State) -> bool {
 }
 fn copy_offsets(to: &mut Subs, from: &Subs) {
     copy_sub_off(&mut to.normal, &from.normal);
-    // SAFETY: `REX` is the editor-thread regex state; this only reads its `zgroups` flag.
-    if unsafe { (*rex()).zgroups } != 0 {
+    if rex_get().zgroups != 0 {
         copy_sub_off(&mut to.syntax, &from.syntax);
     }
 }
@@ -107,16 +106,13 @@ fn character_class(state: i32, c: i32) -> bool {
 }
 fn interrupted() -> bool {
     reg_breakcheck();
-    // SAFETY: Global interrupt flag and time limit pointers are valid on the editor thread.
-    unsafe {
-        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
-            return true;
-        }
-        if !time_limit_get().is_null() && time_count_tick() {
-            return nfa_did_time_out() != 0;
-        }
-        false
+    if got_int() {
+        return true;
     }
+    if !time_limit_get().is_null() && time_count_tick() {
+        return nfa_did_time_out() != 0;
+    }
+    false
 }
 
 /// Larger buffers (patterns of roughly 690+ states) are freed rather than kept.
@@ -226,9 +222,7 @@ pub(super) fn nfa_regmatch(
     // SAFETY: `prog`, `start`, `submatch`, and `m` belong to the active main-thread NFA execution frame.
     unsafe {
         reg_breakcheck();
-        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
-            || nfa_did_time_out() != 0
-        {
+        if got_int() || nfa_did_time_out() != 0 {
             return 0;
         }
         matched_set(0);

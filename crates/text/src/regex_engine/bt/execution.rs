@@ -32,14 +32,7 @@ fn push_frame(frame: super::super::RegFrame) -> bool {
     if super::super::regstack_try_push(frame, crate::regex_engine::maxmem_value()) {
         true
     } else {
-        // SAFETY: `message()` displays a static NUL-terminated error message on overflow.
-        unsafe {
-            super::super::message(
-                c"E363: Pattern uses more memory than 'maxmempattern'"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+        super::super::emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
         false
     }
 }
@@ -510,7 +503,7 @@ pub(super) fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     32767i64 << 16
                 };
                 let count = i64::from(regrepeat(operand, max));
-                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                if super::super::got_int() {
                     return FAIL;
                 }
                 if count < min.min(max) {
@@ -622,9 +615,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
             reg_breakcheck();
             let mut status;
             loop {
-                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
-                    || scan.is_null()
-                {
+                if super::super::got_int() || scan.is_null() {
                     status = FAIL;
                     break;
                 }
@@ -868,9 +859,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
                                         }
                                         star.count += 1;
                                     }
-                                    if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20)
-                                        .cast::<bool>()
-                                    {
+                                    if super::super::got_int() {
                                         break;
                                     }
                                 } else {

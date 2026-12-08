@@ -63,11 +63,7 @@ pub const fn has_sub_room(copy: bool, offset: usize, needed: usize, capacity: i3
 }
 fn room(copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
     if !has_sub_room(copy, offset, needed, capacity) {
-        const MSG: &[u8] = b"vim_regsub_both(): not enough space";
-        // SAFETY: `MSG` is a static UTF-8 byte slice.
-        unsafe {
-            crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
-        }
+        super::siemsg_str("vim_regsub_both(): not enough space");
         false
     } else {
         true
@@ -84,16 +80,14 @@ fn vim_regsub_both_inner<const BULK: bool>(
     unsafe {
         let copy = flags & 1 != 0;
         if source.is_null() && expr.is_null() || dest.is_null() {
-            const MSG: &[u8] = b"E38: Null argument";
-            crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
+            super::semsg_str("E38: Null argument");
             return 0;
         }
         if prog_magic_wrong() != 0 {
             return 0;
         }
         if super::sub_nesting_get() == 4 {
-            const MSG: &[u8] = b"E1290: substitute nesting too deep";
-            crate::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len());
+            super::semsg_str("E1290: substitute nesting too deep");
             return 0;
         }
         let nested = super::sub_nesting_get() as usize;
@@ -116,7 +110,7 @@ fn vim_regsub_both_inner<const BULK: bool>(
                 (*super::rsm()).first = (*super::rex()).first;
                 (*super::rsm()).maxline = (*super::rex()).maxline;
                 (*super::rsm()).linebreak = i32::from((*super::rex()).linebreak);
-                let mut raw = {
+                let raw = {
                     let _nesting_guard = super::SubNestingGuard::enter();
                     if !expr.is_null() {
                         crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(
@@ -131,15 +125,11 @@ fn vim_regsub_both_inner<const BULK: bool>(
                     let len = garray::string_len(raw);
                     let slice = core::slice::from_raw_parts_mut(raw, len);
                     let slash = normalize_eval_sub_bytes(slice, (*super::rsm()).linebreak != 0);
-                    if slash && flags & 4 != 0 {
-                        let text = super::reovim_regex_escape_backslash(core::ffi::CStr::from_ptr(
-                            raw.cast(),
-                        ));
-                        super::free(raw.cast());
-                        raw = text;
-                    }
-                    let final_len = garray::string_len(raw);
-                    let owned = core::slice::from_raw_parts(raw, final_len).to_vec();
+                    let owned = if slash && flags & 4 != 0 {
+                        super::escape_backslash_bytes(slice, super::arabic_enabled())
+                    } else {
+                        slice.to_vec()
+                    };
                     super::free(raw.cast());
                     out += owned.len();
                     super::store_eval_sub(nested, owned);

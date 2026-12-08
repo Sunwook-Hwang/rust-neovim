@@ -23,37 +23,31 @@ export!(reovim_regex_bt_string,(matched:*mut Match,line:*mut u8,col:i32,newlines
 export!(reovim_regex_bt_free,(prog:*mut Prog)->(),r,{super::free(prog.cast());});
 export!(reovim_regex_lower,(dest:*mut i32,character:i32)->(),r,{*dest=super::case_lower(character);});
 export!(reovim_regex_upper,(dest:*mut i32,character:i32)->(),r,{*dest=super::case_upper(character);});
-export!(reovim_regex_free_scratch,()->(),r,{
+pub fn reovim_regex_free_scratch() {
     super::cache::drain_unreferenced();
     super::regstack_clear();
     super::backpos_clear();
     super::clear_line_copy_buf();
     super::clear_previous_sub();
-});
-export!(reovim_regex_cpo_flags,()->(),r,{
-    let cpo: *mut u8 = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(7).cast::<*mut u8>();
-    super::reg_cpo_lit_set(i32::from(
-        !cpo.is_null()
-            && super::cpo_has_literal_backslash(core::ffi::CStr::from_ptr(cpo.cast()).to_bytes()),
-    ));
-});
+}
+pub fn reovim_regex_cpo_flags() {
+    super::reg_cpo_lit_set(i32::from(super::cpo_literal()));
+}
 export!(reovim_regex_multiline,(prog:*const Prog)->i32,_r,{((*prog).flags&4)as i32});
-export!(reovim_regex_breakcheck,()->(),r,{super::reg_breakcheck()});
-export!(reovim_regex_get_line,(line:i32)->*mut u8,r,{
-    let mut out=ptr::null_mut();super::reg_getline_common(line,1,&mut out,ptr::null_mut());out
-});
-export!(reovim_regex_get_line_len,(line:i32)->i32,r,{
-    let mut out=0;super::reg_getline_common(line,2,ptr::null_mut(),&mut out);out
-});
-export!(reovim_regex_submatch_line,(line:i32)->*mut u8,r,{
-    let mut out=ptr::null_mut();super::reg_getline_common(line,5,&mut out,ptr::null_mut());out
-});
-export!(reovim_regex_submatch_line_len,(line:i32)->i32,r,{
-    let mut out=0;super::reg_getline_common(line,6,ptr::null_mut(),&mut out);out
-});
-export!(reovim_regex_word,(character:i32)->bool,r,{super::reovim_regex_is_word_buf(character,(*super::rex()).buf)});
+pub fn reovim_regex_breakcheck() {
+    super::reg_breakcheck();
+}
+export!(reovim_regex_get_line,(line:i32)->*mut u8,r,{super::line(line)});
+export!(reovim_regex_get_line_len,(line:i32)->i32,r,{super::line_len(line)});
+export!(reovim_regex_submatch_line,(line:i32)->*mut u8,r,{super::submatch_line(line)});
+export!(reovim_regex_submatch_line_len,(line:i32)->i32,r,{super::submatch_length(line)});
+pub fn reovim_regex_word(character: i32) -> bool {
+    super::reovim_regex_is_word_buf(character, super::rex_get().buf)
+}
 export!(reovim_regex_skip,(start:*mut u8,delimiter:i32,magic:i32)->*mut u8,r,{super::skip_regexp_ex(start,delimiter,magic,ptr::null_mut(),ptr::null_mut(),ptr::null_mut())});
-export!(reovim_regex_had_eol,()->i32,r,{*super::had_eol()});
+pub fn reovim_regex_had_eol() -> i32 {
+    super::had_eol_get()
+}
 export!(reovim_regex_exec,(matched:*mut Match,line:*const u8,col:i32)->bool,r,{super::vim_regexec_string(matched,line,col,false)});
 export!(reovim_regex_exec_newlines,(matched:*mut Match,line:*const u8,col:i32)->bool,r,{super::vim_regexec_string(matched,line,col,true)});
 export!(reovim_regex_exec_program,(prog:*mut *mut Prog,ignore_case:bool,line:*const u8,col:i32)->bool,r,{

@@ -28,25 +28,12 @@ const SPSTART: i32 = 4;
 const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
 fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
-    // SAFETY: `msg` is valid UTF-8 for `msg.len()` bytes and `rc_did_emsg()` is the editor-thread flag.
-    unsafe {
-        if let Some((is_internal, msg)) = super::format_regex_bt_error(kind, magic, c) {
-            if is_internal {
-                crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
-            } else {
-                crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
-            }
-        }
-        *super::rc_did_emsg() = true;
-    }
+    super::report_pattern_error(kind, magic, c, true);
     ptr::null_mut()
 }
 fn message(text: &core::ffi::CStr) -> *mut u8 {
-    // SAFETY: `text` is a NUL-terminated CStr and `rc_did_emsg()` is the editor-thread flag.
-    unsafe {
-        super::message(text.as_ptr().cast());
-        *super::rc_did_emsg() = true;
-    }
+    super::emsg_cstr(text);
+    super::rc_did_emsg_set(true);
     ptr::null_mut()
 }
 /// Pure Safe Rust classifier for Vim's `\@=` / `\@!` / `\@>` / `\@<=` / `\@<!` lookaround ops.
@@ -482,10 +469,8 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
                     }
                     (a, b.offset_from(a) as usize)
                 };
-                let out = super::alloc(len + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(start, out, len);
-                *out.add(len) = 0;
-                (**super::ext_out()).matches[i] = out;
+                (**super::ext_out()).matches[i] =
+                    super::duplicate(core::slice::from_raw_parts(start, len));
             }
         }
         1 + (*r).line_number
@@ -516,8 +501,7 @@ pub(super) fn bt_regexec_both(
         let mut result = 0;
         'execute: {
             if prog.is_null() || text.is_null() {
-                const MSG: &[u8] = b"E38: Null argument";
-                crate::upcalls::reovim_upcall_l0_siemsg_bytes(MSG.as_ptr(), MSG.len());
+                super::siemsg_str("E38: Null argument");
                 break 'execute;
             }
             if prog_magic_wrong() != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
@@ -568,7 +552,7 @@ pub(super) fn bt_regexec_both(
                 }
             } else {
                 let mut time_count = 0;
-                while !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                while !super::got_int() {
                     if (*prog).start != 0 {
                         let s = cstrchr((*r).line.offset(col as isize), (*prog).start);
                         if s.is_null() {
@@ -675,7 +659,7 @@ fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
             reg_nextline();
             scan = (*r).input;
             end = ptr::null_mut();
-            if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+            if super::got_int() {
                 break;
             }
         }
@@ -734,7 +718,7 @@ fn repeat_set<const BITSET: bool>(
                 }
                 reg_nextline();
                 scan = (*r).input;
-                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                if super::got_int() {
                     break;
                 }
             } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -812,7 +796,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         }
                         reg_nextline();
                         scan = (*r).input;
-                        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                        if super::got_int() {
                             break;
                         }
                     } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -837,7 +821,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         }
                         reg_nextline();
                         scan = (*r).input;
-                        if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                        if super::got_int() {
                             break;
                         }
                     } else {
@@ -909,7 +893,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         reg_nextline();
                     }
                     scan = (*r).input;
-                    if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                    if super::got_int() {
                         break;
                     }
                 }
@@ -924,18 +908,15 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
 }
 
 fn atom_error(text: &core::ffi::CStr, magic: bool) -> *mut u8 {
-    // SAFETY: `text` is a valid CStr and `rc_did_emsg()` is the editor-thread flag.
-    unsafe {
-        crate::spell_affix::semsg_fmt(
-            text.as_ptr().cast(),
-            &[crate::spell_affix::FormatArg::Str(if magic {
-                c"".as_ptr().cast()
-            } else {
-                c"\\".as_ptr().cast()
-            })],
-        );
-        *super::rc_did_emsg() = true;
-    }
+    crate::spell_affix::semsg_fmt(
+        text.as_ptr().cast(),
+        &[crate::spell_affix::FormatArg::Str(if magic {
+            c"".as_ptr().cast()
+        } else {
+            c"\\".as_ptr().cast()
+        })],
+    );
+    super::rc_did_emsg_set(true);
     ptr::null_mut()
 }
 fn one_error() -> *mut u8 {

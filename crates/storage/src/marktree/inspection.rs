@@ -1,5 +1,5 @@
 //! Mark-tree inspection formatting using safe Rust buffers with a single FFI handoff in `mt_inspect`.
-use super::*;
+use super::{iterator::NodeRef, *};
 use crate::{
     decoration::ApiString,
     garray::{self, GArray},
@@ -92,53 +92,41 @@ pub(crate) fn format_dot_node_header(
     }
 }
 
-fn inspect_node_into(out: &mut Vec<u8>, keys: bool, node: *const Node, offset: Pos) {
-    // SAFETY: Caller guarantees `node` is a live marktree node with valid keys, intersections, and children.
-    unsafe {
-        let n = &*node;
-        let count = n.count as usize;
-        out.push(b'[');
-        if keys && !n.intersect.is_empty() {
-            format_intersections_bracket(out, n.intersect.as_slice());
-        }
-        if n.level != 0 {
-            inspect_node_into(out, keys, (*inner(node.cast_mut())).children[0], offset);
-        }
-        for i in 0..count {
-            let key = n.keys[i];
-            let mut pos = key.pos;
-            unrelative(offset, &mut pos);
-            format_key_entry(out, pos, &key, keys);
-            if n.level != 0 {
-                inspect_node_into(out, keys, (*inner(node.cast_mut())).children[i + 1], pos);
-            } else {
-                out.push(b',');
-            }
-        }
-        out.push(b']');
+fn inspect_node_into(out: &mut Vec<u8>, keys: bool, node: NodeRef<'_>, offset: Pos) {
+    out.push(b'[');
+    if keys && !node.intersect().is_empty() {
+        format_intersections_bracket(out, node.intersect());
     }
+    if node.level() != 0 {
+        inspect_node_into(out, keys, node.child(0), offset);
+    }
+    for (i, &key) in node.keys().iter().enumerate() {
+        let mut pos = key.pos;
+        unrelative(offset, &mut pos);
+        format_key_entry(out, pos, &key, keys);
+        if node.level() != 0 {
+            inspect_node_into(out, keys, node.child(i + 1), pos);
+        } else {
+            out.push(b',');
+        }
+    }
+    out.push(b']');
 }
 
 fn inspect_dotfile_node_into(
     out: &mut Vec<u8>,
-    node: *const Node,
+    node: NodeRef<'_>,
     offset: Pos,
     parent: Option<&str>,
 ) {
-    // SAFETY: Caller guarantees `node` is a live marktree node with valid keys, intersections, and children.
-    unsafe {
-        let n = &*node;
-        let count = n.count as usize;
-        let name = format_dot_node_name(parent, n.level, n.parent_index);
-        format_dot_node_header(out, &name, parent, n.intersect.as_slice(), &n.keys[..count]);
-        if n.level != 0 {
-            let children = &(*inner(node.cast_mut())).children;
-            inspect_dotfile_node_into(out, children[0], offset, Some(&name));
-            for i in 0..count {
-                let mut pos = n.keys[i].pos;
-                unrelative(offset, &mut pos);
-                inspect_dotfile_node_into(out, children[i + 1], pos, Some(&name));
-            }
+    let name = format_dot_node_name(parent, node.level(), node.parent_index());
+    format_dot_node_header(out, &name, parent, node.intersect(), node.keys());
+    if node.level() != 0 {
+        inspect_dotfile_node_into(out, node.child(0), offset, Some(&name));
+        for (i, key) in node.keys().iter().enumerate() {
+            let mut pos = key.pos;
+            unrelative(offset, &mut pos);
+            inspect_dotfile_node_into(out, node.child(i + 1), pos, Some(&name));
         }
     }
 }
@@ -147,16 +135,16 @@ fn inspect_dotfile_node_into(
 /// Tree and allocation host are live; caller takes ownership of the returned Native string.
 pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool) -> ApiString {
     // SAFETY: Caller guarantees `tree` is live and its root subtree is valid; `ga` is initialized
-    // with `reovim_ga_init` before concatenating the formatted bytes.
+    // with `reovim_ga_concat_len` before concatenating the formatted bytes.
     unsafe {
         let mut buf = Vec::with_capacity(80);
-        if !(*tree).root.is_null() {
+        if let Some(root) = NodeRef::root(&*tree) {
             if dot {
                 buf.extend_from_slice(b"digraph D {\n\n");
-                inspect_dotfile_node_into(&mut buf, (*tree).root, Pos::default(), None);
+                inspect_dotfile_node_into(&mut buf, root, Pos::default(), None);
                 buf.extend_from_slice(b"\n}");
             } else {
-                inspect_node_into(&mut buf, keys, (*tree).root, Pos::default());
+                inspect_node_into(&mut buf, keys, root, Pos::default());
             }
         }
         let mut ga = GArray {

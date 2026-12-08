@@ -183,14 +183,49 @@ pub fn strnicmp(a: &[u8], b: &[u8]) -> i32 {
     compare(a, b)
 }
 #[inline]
+pub(crate) fn emsg_cstr(msg: &core::ffi::CStr) {
+    // SAFETY: `msg` is a valid NUL-terminated CStr on the editor thread.
+    unsafe { message(msg.as_ptr().cast()) }
+}
+#[inline]
+pub(crate) fn siemsg_str(msg: &str) {
+    // SAFETY: `msg` is valid UTF-8 for `msg.len()` bytes on the editor thread.
+    unsafe { crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len()) }
+}
+#[inline]
+pub(crate) fn semsg_str(msg: &str) {
+    // SAFETY: `msg` is valid UTF-8 for `msg.len()` bytes on the editor thread.
+    unsafe { crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len()) }
+}
+pub(crate) fn report_pattern_error(kind: i32, magic: bool, c: i32, set_rc_did_emsg: bool) {
+    if let Some((is_internal, msg)) = format_regex_bt_error(kind, magic, c) {
+        if is_internal {
+            siemsg_str(&msg);
+        } else {
+            semsg_str(&msg);
+        }
+        if set_rc_did_emsg {
+            rc_did_emsg_set(true);
+        }
+    }
+}
+#[inline]
+pub(crate) fn got_int() -> bool {
+    // SAFETY: Global interrupt flag pointer is valid on the editor thread.
+    unsafe { *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() }
+}
+#[inline]
+pub(crate) fn verbose_level() -> i64 {
+    // SAFETY: Global `'verbose'` option pointer is valid on the editor thread.
+    unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() }
+}
+#[inline]
 pub fn recursive_error() {
-    // SAFETY: static C string.
-    unsafe { message(c"E956: Cannot use pattern recursively".as_ptr().cast()) }
+    emsg_cstr(c"E956: Cannot use pattern recursively");
 }
 #[inline]
 pub fn sub_too_long() {
-    // SAFETY: static C string.
-    unsafe { message(c"E1240: Resulting text too long".as_ptr().cast()) }
+    emsg_cstr(c"E1240: Resulting text too long");
 }
 #[inline]
 pub fn mark_position(name: i32) -> Option<Pos> {
@@ -1115,6 +1150,22 @@ pub(crate) fn rex_get() -> Rex {
 #[inline(always)]
 pub(crate) fn rex_set(v: Rex) {
     REX.with(|c| c.set(v));
+}
+#[inline(always)]
+pub(crate) fn rex_set_backref() {
+    REX.with(|c| {
+        let mut r = c.get();
+        r.backref = 1;
+        c.set(r);
+    });
+}
+#[inline(always)]
+pub(crate) fn rex_set_zend() {
+    REX.with(|c| {
+        let mut r = c.get();
+        r.zend = 1;
+        c.set(r);
+    });
 }
 #[inline(always)]
 pub(crate) fn rsm() -> *mut SubMatch {
@@ -2458,50 +2509,45 @@ safe_kernel!(read_limits,(min:&mut i32,max:&mut i32)->i32, {
     skipchr();
     1
 });
-kernel!(reg_getline_common,(n:i32,flags:i32,line:*mut *mut u8,length:*mut i32)->(), {
-    let r = &*rex();
-    let (first, max) = if flags & 4 != 0 {
-        ((*rsm()).first + n, (*rsm()).maxline)
+#[inline]
+fn getline_target(n: i32, submatch: bool) -> (i32, i32, *mut c_void) {
+    let r = rex_get();
+    let (first, max) = if submatch {
+        let sm = rsm_get();
+        (sm.first + n, sm.maxline)
     } else {
         (r.first + n, r.maxline)
     };
+    (first, max, r.buf)
+}
+#[inline]
+fn getline_ptr(n: i32, submatch: bool) -> *mut u8 {
+    let (first, max, buf) = getline_target(n, submatch);
+    if first < 1 {
+        return ptr::null_mut();
+    }
+    if n > max {
+        return c"".as_ptr().cast_mut().cast();
+    }
+    // SAFETY: Caller upholds active `rex` buffer contract for line lookup.
+    unsafe { get_line(buf, first) }
+}
+#[inline]
+fn getline_len(n: i32, submatch: bool) -> i32 {
+    let (first, max, buf) = getline_target(n, submatch);
     if first < 1 || n > max {
-        if flags & 1 != 0 {
-            *line = if first < 1 {
-                ptr::null_mut()
-            } else {
-                c"".as_ptr().cast_mut().cast()
-            }
-        }
-        if flags & 2 != 0 {
-            *length = 0
-        }
-        return;
+        return 0;
     }
-    if flags & 1 != 0 {
-        *line = get_line(r.buf, first)
-    }
-    if flags & 2 != 0 {
-        *length = reovim_regex_line_len(r.buf, first)
-    }
-});
+    // SAFETY: Caller upholds active `rex` buffer contract for line length lookup.
+    unsafe { reovim_regex_line_len(buf, first) }
+}
 #[inline]
 fn line(n: i32) -> *mut u8 {
-    let mut p = ptr::null_mut();
-    // SAFETY: Caller upholds active `rex` buffer contract for line lookup.
-    unsafe {
-        reg_getline_common(n, 1, &mut p, ptr::null_mut());
-    }
-    p
+    getline_ptr(n, false)
 }
 #[inline]
 fn line_len(n: i32) -> i32 {
-    let mut len = 0;
-    // SAFETY: Caller upholds active `rex` buffer contract for line length lookup.
-    unsafe {
-        reg_getline_common(n, 2, ptr::null_mut(), &mut len);
-    }
-    len
+    getline_len(n, false)
 }
 safe_kernel!(make_extmatch,()->*mut ExtMatch, {
     let p = calloc(1, size_of::<ExtMatch>()).cast::<ExtMatch>();
@@ -2627,7 +2673,7 @@ safe_kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_c
         *bytes = 0;
         n += 1;
         col = 0;
-        if *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+        if got_int() {
             return 1;
         }
     }
@@ -4121,6 +4167,13 @@ mod indent_host_tests {
             parse_tabstop_spec_bytes(b"1,,2"),
             Err(TabstopParseError::InvalidAt(2))
         );
+
+        assert_eq!(escape_backslash_bytes(b"abc", false), b"abc");
+        assert_eq!(escape_backslash_bytes(b"a\\b\\", false), b"a\\\\b\\\\");
+        assert_eq!(
+            escape_backslash_bytes("\\\u{0301}x".as_bytes(), false),
+            "\\\u{0301}x".as_bytes()
+        );
     }
 }
 
@@ -5149,11 +5202,8 @@ fn report_re_switch(pattern: Option<&core::ffi::CStr>) {
     let Some(pat) = pattern else {
         return;
     };
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 0 {
-            switch_message(pat);
-        }
+    if verbose_level() > 0 {
+        switch_message(pat);
     }
 }
 /// Pure Safe Rust check for whether `'cpoptions'` includes `'l'` (literal backslash in `[]`).
@@ -5245,7 +5295,7 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         let extmatch = extmatch_flags_get();
         let can_cache = !expr_arg.is_null()
             && extmatch == 0
-            && *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() == 0;
+            && verbose_level() == 0;
         let mut pat_bytes: &[u8] = &[];
         let mut cpo_lit = false;
         if can_cache {
@@ -5451,20 +5501,10 @@ pub unsafe extern "C" fn reovim_vim_regexec_multi(
     vim_regexec_multi(m, win, buf, line, col, time, timeout)
 }
 fn submatch_line(n: i32) -> *mut u8 {
-    let mut p = ptr::null_mut();
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        reg_getline_common(n, 5, &mut p, ptr::null_mut());
-    }
-    p
+    getline_ptr(n, true)
 }
 fn submatch_length(n: i32) -> i32 {
-    let mut len = 0;
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        reg_getline_common(n, 6, ptr::null_mut(), &mut len);
-    }
-    len
+    getline_len(n, true)
 }
 fn reg_submatch(no: i32) -> *mut u8 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
@@ -5671,12 +5711,7 @@ fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
                 *source = 0;
                 (source, 0)
             }
-            Ok(Some(buf)) => {
-                let replacement = alloc(buf.len() + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(buf.as_ptr(), replacement, buf.len());
-                *replacement.add(buf.len()) = 0;
-                (replacement, buf.len())
-            }
+            Ok(Some(buf)) => (duplicate(&buf), buf.len()),
         };
 
         if !preview {
@@ -6084,10 +6119,6 @@ pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
         unicode::reovim_mb_class(p, chartab, prop_cb)
     }
 }
-unsafe extern "C" fn reovim_regex_alloc_u8(size: usize) -> *mut u8 {
-    // SAFETY: forwards to `reovim_xmalloc` with process-lifetime allocation host.
-    unsafe { allocation::reovim_xmalloc(size).cast() }
-}
 /// # Safety
 /// Pure character-table filename check.
 pub unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
@@ -6142,26 +6173,31 @@ pub(crate) fn reovim_regex_exec_multi(
         ((*engine).regexec_multi)(m, w, b, line, col, t, timeout)
     }
 }
-unsafe extern "C" fn reovim_regex_rem_backslash(p: *const u8) -> bool {
-    // SAFETY: caller supplies NUL-terminated string pointer `p`.
-    unsafe { *p == b'\\' && *p.add(1) != 0 }
-}
-pub(crate) fn reovim_regex_escape_backslash(s: &core::ffi::CStr) -> *mut u8 {
-    let arabic = arabic_enabled();
-    // SAFETY: `s` and the backslash literal are NUL-terminated; `reovim_regex_alloc_u8` returns
-    // writable memory of the requested size.
-    unsafe {
-        text_unicode::reovim_text_escape(
-            s.as_ptr().cast(),
-            c"\\".as_ptr().cast(),
-            b'\\' as core::ffi::c_char,
-            false,
-            reovim_regex_rem_backslash,
-            utf8proc_grapheme_break_stateful,
-            arabic,
-            reovim_regex_alloc_u8,
-        )
+/// Pure Safe Rust backslash-escaping for evaluated regex substitution strings (`\=`),
+/// doubling every standalone `\` byte that is not part of a multibyte grapheme cluster.
+pub(crate) fn escape_backslash_bytes(src: &[u8], arabic: bool) -> Vec<u8> {
+    let needs_escape = |pos: usize, b: u8| {
+        b == b'\\'
+            && (src.get(pos + 1).copied().unwrap_or(0) < 128
+                || cluster_slice(&src[pos..], arabic) == 1)
+    };
+    let extra = src
+        .iter()
+        .enumerate()
+        .filter(|&(pos, &b)| needs_escape(pos, b))
+        .count();
+    let mut out = Vec::with_capacity(src.len() + extra);
+    if extra == 0 {
+        out.extend_from_slice(src);
+        return out;
     }
+    for (pos, &b) in src.iter().enumerate() {
+        if needs_escape(pos, b) {
+            out.push(b'\\');
+        }
+        out.push(b);
+    }
+    out
 }
 
 /// # Safety
@@ -6214,8 +6250,7 @@ pub unsafe extern "C" fn entry_vim_regfree(prog: *mut Prog) {
 /// # Safety
 /// Retains Neovim's C `free_regexp_stuff` entry point contract.
 pub unsafe extern "C" fn entry_free_regexp_stuff() {
-    // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { boundaries::reovim_regex_free_scratch() }
+    boundaries::reovim_regex_free_scratch();
 }
 /// # Safety
 /// Retains Neovim's C `vim_regexec_prog` entry point contract.

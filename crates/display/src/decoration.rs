@@ -159,7 +159,7 @@ fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
 }
 
 /// Safe mutable slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
-fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
+pub(crate) fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
     if vec.size == 0 || vec.items.is_null() {
         &mut []
     } else {
@@ -889,12 +889,12 @@ pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
         *slot = item;
         index
     } else {
-        // SAFETY: `h.items()` points to live `decor_items` and `reserve_sign()` returns a writable slot.
+        let index = decor_items_slice().len() as u32;
+        // SAFETY: `reserve_sign()` returns a newly allocated writable slot at `index`.
         unsafe {
-            let index = (*h.items()).size as u32;
             crate::decoration_retired::reserve_sign().write(item);
-            index
         }
+        index
     }
 }
 fn free_owned_range(range: &mut DecorRange) {
@@ -1064,7 +1064,7 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
     // SAFETY: Caller guarantees `position`, `attr`, and highlight upcalls are valid on the main thread.
     unsafe {
         next_virt_text_chunk_slice(chunks, &mut *position, &mut *attr, |cur, hl| {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
+            crate::highlight_core::hl_combine_attr_safe(
                 cur,
                 crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(hl),
             )
@@ -1191,7 +1191,7 @@ fn redraw_sign(_h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, s
         if sh.flags & 128 != 0 {
             let mut cur = LiveWindow::from_raw(*crate::value::window::host::first_win());
             while let Some(win) = cur {
-                if win.buffer().is_some_and(|b| b.as_ptr() == buffer.as_ptr()) {
+                if win.buffer().is_some_and(|b| b.raw() == buffer.raw()) {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(
                         win.as_ptr(),
                     );
@@ -1305,7 +1305,7 @@ fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: boo
                 tab.first_win()
             };
             while let Some(win) = win_opt {
-                if win.buffer().is_some_and(|b| b.as_ptr() == buffer.as_ptr())
+                if win.buffer().is_some_and(|b| b.raw() == buffer.raw())
                     && win.read(win::MIN_SIGN_WIDTH) == -2
                     && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
                     && (unplace || win.read(win::NRWIDTH_WIDTH) < 2)
@@ -1548,21 +1548,18 @@ fn mark_current(iterator: &MarkIter) -> MarkKey {
     }
 }
 #[inline]
-fn mark_end(
-    tree: &mut crate::marktree::Tree,
-    key: MarkKey,
-    iterator: Option<&mut MarkIter>,
-    _h: &Decorations,
-) -> MarkPos {
-    // SAFETY: `MarkIter`/`marktree::Iter` and `MarkKey`/`marktree::Key` have identical repr(C) layouts.
-    let pos = unsafe {
-        let itr_opt = iterator.map(|it| &mut *mark_iter(it));
-        crate::marktree::abi::reovim_mt_marktree_get_altpos(
-            tree,
-            core::mem::transmute::<MarkKey, crate::marktree::Key>(key),
-            itr_opt,
-        )
+fn mark_end(tree: &mut crate::marktree::Tree, key: MarkKey) -> MarkPos {
+    let mt_key = crate::marktree::Key {
+        pos: crate::marktree::Pos {
+            row: key.position.row,
+            col: key.position.col,
+        },
+        namespace: key.namespace,
+        id: key.id,
+        flags: key.flags,
+        decor: crate::marktree::DecorData::default(),
     };
+    let pos = crate::marktree::abi::reovim_mt_marktree_get_altpos(tree, mt_key, None);
     MarkPos {
         row: pos.row,
         col: pos.col,
@@ -2259,7 +2256,7 @@ fn redraw_col(
                 && mark.flags & MARK_DECOR != 0
                 && crate::decoration_retired::visible_namespace(mark.namespace, window.as_ptr())
             {
-                let end = mark_end(&mut *marks, mark, None, h);
+                let end = mark_end(&mut *marks, mark);
                 add_inline(
                     h,
                     state,
@@ -2327,9 +2324,7 @@ fn redraw_col(
                     col_last = col_last.min(range.end_col - 1);
                 }
                 if range.attr > 0 {
-                    attr = crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
-                        attr, range.attr,
-                    );
+                    attr = crate::highlight_core::hl_combine_attr_safe(attr, range.attr);
                 }
                 if range.kind == 0 && range.data.sign.flags & 64 != 0 {
                     conceal = 1;
@@ -2348,7 +2343,8 @@ fn redraw_col(
                         spell = 0;
                     }
                     if !sh.url.is_null() {
-                        attr = crate::highlight_core::abi::reovim_hlcore_hl_add_url(attr, sh.url);
+                        let url = core::ffi::CStr::from_ptr(sh.url.cast()).to_bytes();
+                        attr = crate::highlight_core::hl_add_url_bytes(attr, url);
                     }
                 }
             }
@@ -2472,8 +2468,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
             let range = &slots[idx as usize].range;
             virtual_pos |= range.start_row == row && virtual_position(range);
             if range.kind == 0 && range.data.sign.flags & 2 != 0 {
-                *attr =
-                    crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(*attr, range.attr);
+                *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
             }
         }
         virtual_pos
@@ -2650,6 +2645,20 @@ fn apply_row_signs(
         }
     }
 }
+fn collect_row_sign(
+    mark_id: u32,
+    sign_index: u32,
+    items: &[SignHighlight],
+    signs: &mut Vec<(SignHighlight, u32)>,
+    num_text: &mut i32,
+) {
+    if let Some(idx) = find_sign_index(items, sign_index) {
+        let sh = items[idx];
+        *num_text += i32::from(sh.text[0] != 0);
+        signs.push((sh, mark_id));
+    }
+}
+
 /// # Safety
 /// Inputs and output pointers reference live native editor sign/grid storage.
 pub unsafe extern "C" fn reovim_decor_redraw_signs(
@@ -2671,6 +2680,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
         }
         let h = &Decorations;
         let marks = tree(h, buf);
+        let items = decor_items_slice();
         let mut iterator = empty_mark_iter();
         let mut pair = MarkPair::default();
         let mut signs = Vec::<(SignHighlight, u32)>::new();
@@ -2689,14 +2699,16 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             let mark = pair.start;
             if mark.flags & MARK_INVALID == 0
                 && mark.flags & ((1 << 9) | (1 << 10)) != 0
-                && crate::decoration_retired::visible_namespace(mark.namespace, win.as_ptr())
                 && mark.flags & MARK_EXT != 0
-                && let Some(idx) =
-                    find_sign_index(decor_items_slice(), mark.decoration.ext.sign_index)
+                && crate::decoration_retired::visible_namespace(mark.namespace, win.as_ptr())
             {
-                let sh = decor_items_slice()[idx];
-                num_text += i32::from(sh.text[0] != 0);
-                signs.push((sh, mark.id));
+                collect_row_sign(
+                    mark.id,
+                    mark.decoration.ext.sign_index,
+                    items,
+                    &mut signs,
+                    &mut num_text,
+                );
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
@@ -2711,14 +2723,16 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             }
             if mark.flags & (MARK_INVALID | MARK_END) == 0
                 && mark.flags & ((1 << 9) | (1 << 10)) != 0
-                && crate::decoration_retired::visible_namespace(mark.namespace, win.as_ptr())
                 && mark.flags & MARK_EXT != 0
-                && let Some(idx) =
-                    find_sign_index(decor_items_slice(), mark.decoration.ext.sign_index)
+                && crate::decoration_retired::visible_namespace(mark.namespace, win.as_ptr())
             {
-                let sh = decor_items_slice()[idx];
-                num_text += i32::from(sh.text[0] != 0);
-                signs.push((sh, mark.id));
+                collect_row_sign(
+                    mark.id,
+                    mark.decoration.ext.sign_index,
+                    items,
+                    &mut signs,
+                    &mut num_text,
+                );
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
                 marks.cast(),
@@ -2784,7 +2798,7 @@ fn update_signcol_histogram(
     }
 }
 
-fn buf_signcols_count_range(
+pub(crate) fn buf_signcols_count_range(
     buffer: &mut LiveBufferMut<'_>,
     row1: i32,
     row2: i32,
@@ -2830,7 +2844,7 @@ fn buf_signcols_count_range(
                 break;
             }
             if mark.flags & (1 << 9) != 0 && mark.flags & (MARK_INVALID | MARK_END) == 0 {
-                let end = mark_end(&mut *marks, mark, None, h);
+                let end = mark_end(&mut *marks, mark);
                 for i in mark.position.row..=row2.min(end.row) {
                     counts[(i - row1) as usize] += 1;
                 }
