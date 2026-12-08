@@ -7,7 +7,8 @@ pub(super) use crate::message::FormatArg;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `semsg(_(e_invargNval), "index", "out of bounds")`.
-pub unsafe extern "C" fn reovim_context_invalid_index() {
+pub(super) fn context_invalid_index() {
+    // SAFETY: `e_invargNval` and literals are static NUL-terminated C strings.
     unsafe {
         crate::message::semsg_fmt(
             (&raw const e_invargNval).cast(),

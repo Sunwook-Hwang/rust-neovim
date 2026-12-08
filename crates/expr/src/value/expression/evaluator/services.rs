@@ -1,34 +1,139 @@
 //! Dialog and library builtin argument control leaves platform calls at the host boundary.
 use super::*;
-const DIALOG_TYPES: [i32; 5] = [0, 1, 4, 3, 2];
-macro_rules! service {
- ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Native values and platform services follow pinned builtin argument contracts.
-  pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
+
+const DIALOG_GENERIC: i32 = 0;
+const DIALOG_ERROR: i32 = 1;
+const DIALOG_WARNING: i32 = 2;
+const DIALOG_INFO: i32 = 3;
+const DIALOG_QUESTION: i32 = 4;
+
+/// Pure Safe Rust parser for `confirm()` dialog type prefix byte (`E`, `Q`, `I`, `W`, `G`).
+#[inline]
+pub(crate) const fn parse_dialog_kind(first_byte: u8, fallback: i32) -> i32 {
+    match first_byte.to_ascii_uppercase() {
+        b'E' => DIALOG_ERROR,
+        b'Q' => DIALOG_QUESTION,
+        b'I' => DIALOG_INFO,
+        b'W' => DIALOG_WARNING,
+        b'G' => DIALOG_GENERIC,
+        _ => fallback,
+    }
 }
-service!(f_confirm,reovim_f_confirm,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut msgbuf=[0u8;65];let mut buttonbuf=[0u8;65];let mut typebuf=[0u8;65];let mut buttons=ptr::null();let mut default=1;let mut kind=DIALOG_TYPES[0];let mut error=false;let message=crate::value::reovim_tv_get_string_buf_chk(args,msgbuf.as_mut_ptr());if message.is_null(){error=true;}
-  if (*args.add(1)).kind!=UNKNOWN{buttons=crate::value::reovim_tv_get_string_buf_chk(args.add(1),buttonbuf.as_mut_ptr());if buttons.is_null(){error=true;}
-if (*args.add(2)).kind!=UNKNOWN{default=crate::value::reovim_tv_get_number_chk(args.add(2),&mut error) as i32;if (*args.add(3)).kind!=UNKNOWN{let type_string=crate::value::reovim_tv_get_string_buf_chk(args.add(3),typebuf.as_mut_ptr());if type_string.is_null(){error=true;}else{kind=match (*type_string).to_ascii_uppercase(){b'E'=>DIALOG_TYPES[1],b'Q'=>DIALOG_TYPES[2],b'I'=>DIALOG_TYPES[3],b'W'=>DIALOG_TYPES[4],b'G'=>DIALOG_TYPES[0],_=>kind};}}}}
-  if buttons.is_null() || *buttons==0{buttons=crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast());}
-if !error{(*ret).data.number=i64::from(services_funcs_retired::reovim_service_dialog(kind,message,buttons,default));}
- }
-});
-service!(libcall_common,reovim_libcall_common,(h,args:*mut Value,ret:*mut Value,output_kind:i32)->(),{
- // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{(*ret).kind=output_kind;if output_kind!=NUMBER{(*ret).data.string=ptr::null_mut();}
-if crate::value::expression::evaluator::eval_host::secure(){return;}
-if (*args).kind!=STRING || (*args.add(1)).kind!=STRING{return;}
-  let library=(*args).data.string;let function=(*args.add(1)).data.string;let string=if (*args.add(2)).kind==STRING{(*args.add(2)).data.string}else{ptr::null_mut()};let input=(*args.add(2)).data.number as i32;let output=if output_kind==STRING{ptr::addr_of_mut!((*ret).data.string)}else{ptr::null_mut()};let mut number=0;
-  if !funcs_retired::native::os_libcall(library,function,string,input,output,&mut number){(crate::value::typval_retired::reovim_value_string_error)(c"E364: Library call failed for \"%s()\"".as_ptr().cast(),function);return;}
-if output_kind==NUMBER{(*ret).data.number=i64::from(number);}
- }
-});
-service!(f_libcall,reovim_f_libcall,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{libcall_common(args,ret,STRING)}});
-service!(f_libcallnr,reovim_f_libcallnr,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{libcall_common(args,ret,NUMBER)}});
+
+pub(crate) unsafe fn reovim_f_confirm(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+    unsafe {
+        let mut msgbuf = [0u8; 65];
+        let mut buttonbuf = [0u8; 65];
+        let mut typebuf = [0u8; 65];
+        let mut buttons = ptr::null();
+        let mut default = 1;
+        let mut kind = DIALOG_GENERIC;
+        let mut error = false;
+        let message = crate::value::reovim_tv_get_string_buf_chk(args, msgbuf.as_mut_ptr());
+        if message.is_null() {
+            error = true;
+        }
+        if (*args.add(1)).kind != UNKNOWN {
+            buttons =
+                crate::value::reovim_tv_get_string_buf_chk(args.add(1), buttonbuf.as_mut_ptr());
+            if buttons.is_null() {
+                error = true;
+            }
+            if (*args.add(2)).kind != UNKNOWN {
+                default = crate::value::reovim_tv_get_number_chk(args.add(2), &mut error) as i32;
+                if (*args.add(3)).kind != UNKNOWN {
+                    let type_string = crate::value::reovim_tv_get_string_buf_chk(
+                        args.add(3),
+                        typebuf.as_mut_ptr(),
+                    );
+                    if type_string.is_null() {
+                        error = true;
+                    } else {
+                        kind = parse_dialog_kind(*type_string, kind);
+                    }
+                }
+            }
+        }
+        if buttons.is_null() || *buttons == 0 {
+            buttons = crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast());
+        }
+        if !error {
+            (*ret).data.number = i64::from(services_funcs_retired::service_dialog(
+                kind, message, buttons, default,
+            ));
+        }
+    }
+}
+
+unsafe fn libcall_common(args: *mut Value, ret: &mut Value, output_kind: i32) {
+    // SAFETY: Builtin caller supplies valid `args` array on the main thread.
+    unsafe {
+        ret.kind = output_kind;
+        if output_kind != NUMBER {
+            ret.data.string = ptr::null_mut();
+        }
+        if crate::value::expression::evaluator::eval_host::secure() {
+            return;
+        }
+        if (*args).kind != STRING || (*args.add(1)).kind != STRING {
+            return;
+        }
+        let library = (*args).data.string;
+        let function = (*args.add(1)).data.string;
+        let string = if (*args.add(2)).kind == STRING {
+            (*args.add(2)).data.string
+        } else {
+            ptr::null_mut()
+        };
+        let input = (*args.add(2)).data.number as i32;
+        let output = if output_kind == STRING {
+            ptr::addr_of_mut!(ret.data.string)
+        } else {
+            ptr::null_mut()
+        };
+        let mut number = 0;
+        if !funcs_retired::native::os_libcall(library, function, string, input, output, &mut number)
+        {
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E364: Library call failed for \"%s()\"".as_ptr().cast(),
+                function,
+            );
+            return;
+        }
+        if output_kind == NUMBER {
+            ret.data.number = i64::from(number);
+        }
+    }
+}
+
+pub(crate) unsafe fn reovim_f_libcall(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+    unsafe { libcall_common(args, &mut *ret, STRING) }
+}
+
+pub(crate) unsafe fn reovim_f_libcallnr(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+    unsafe { libcall_common(args, &mut *ret, NUMBER) }
+}
 
 #[path = "services_funcs_retired.rs"]
 pub(crate) mod services_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DIALOG_ERROR, DIALOG_GENERIC, DIALOG_INFO, DIALOG_QUESTION, DIALOG_WARNING,
+        parse_dialog_kind,
+    };
+
+    #[test]
+    fn parse_dialog_kind_handles_case_and_fallback() {
+        assert_eq!(parse_dialog_kind(b'e', DIALOG_GENERIC), DIALOG_ERROR);
+        assert_eq!(parse_dialog_kind(b'Q', DIALOG_GENERIC), DIALOG_QUESTION);
+        assert_eq!(parse_dialog_kind(b'i', DIALOG_GENERIC), DIALOG_INFO);
+        assert_eq!(parse_dialog_kind(b'W', DIALOG_GENERIC), DIALOG_WARNING);
+        assert_eq!(parse_dialog_kind(b'g', DIALOG_ERROR), DIALOG_GENERIC);
+        assert_eq!(parse_dialog_kind(b'x', DIALOG_INFO), DIALOG_INFO);
+    }
+}

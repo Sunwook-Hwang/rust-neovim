@@ -6,12 +6,13 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `do_dialog(kind, NULL, message, buttons, default_button, NULL, false)`.
-pub unsafe extern "C" fn reovim_service_dialog(
+pub(super) unsafe fn service_dialog(
     kind: i32,
     message: *const u8,
     buttons: *const u8,
     default_button: i32,
 ) -> i32 {
+    // SAFETY: Caller supplies NUL-terminated `message` and `buttons` strings on the main thread.
     unsafe {
         do_dialog(
             kind,
