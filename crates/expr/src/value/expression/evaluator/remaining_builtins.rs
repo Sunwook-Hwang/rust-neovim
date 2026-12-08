@@ -402,7 +402,7 @@ pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i3
                     *wrapscan = ws;
                 }
                 crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
-                    text.add(bad_offset),
+                    core::ffi::CStr::from_ptr(text.add(bad_offset).cast()),
                 );
                 0
             }

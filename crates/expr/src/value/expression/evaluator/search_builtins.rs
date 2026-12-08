@@ -364,7 +364,7 @@ pub(crate) unsafe fn reovim_search_common(
             let mut time =
                 crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
             if invalid_search_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(funcs_retired::native::tv_get_string(args.add(1)));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(1)).cast()));
                 break 'search;
             }
             let saved_cursor = *cursor();
@@ -641,7 +641,7 @@ pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut P
                 break 'pair;
             }
             if invalid_pair_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(funcs_retired::native::tv_get_string(args.add(3)));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(3)).cast()));
                 break 'pair;
             }
             if flags & REPEAT != 0 {
@@ -656,14 +656,14 @@ pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut P
                     stop =
                         crate::value::reovim_tv_get_number_chk(args.add(5), ptr::null_mut()) as i32;
                     if stop < 0 {
-                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(funcs_retired::native::tv_get_string(args.add(5)));
+                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(5)).cast()));
                         break 'pair;
                     }
                     if (*args.add(6)).kind != UNKNOWN {
                         limit =
                             crate::value::reovim_tv_get_number_chk(args.add(6), ptr::null_mut());
                         if limit < 0 {
-                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(funcs_retired::native::tv_get_string(args.add(6)));
+                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(6)).cast()));
                             break 'pair;
                         }
                     }

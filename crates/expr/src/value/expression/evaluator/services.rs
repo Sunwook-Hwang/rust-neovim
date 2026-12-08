@@ -59,8 +59,10 @@ pub(crate) unsafe fn reovim_f_confirm(args: *mut Value, ret: *mut Value) {
             buttons = crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast());
         }
         if !error {
+            let msg_cstr = (!message.is_null()).then(|| core::ffi::CStr::from_ptr(message.cast()));
+            let btn_cstr = (!buttons.is_null()).then(|| core::ffi::CStr::from_ptr(buttons.cast()));
             (*ret).data.number = i64::from(services_funcs_retired::service_dialog(
-                kind, message, buttons, default,
+                kind, msg_cstr, btn_cstr, default,
             ));
         }
     }

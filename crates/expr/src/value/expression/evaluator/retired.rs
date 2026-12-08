@@ -180,10 +180,10 @@ entry!(internal "string_slice",string_slice,(s:*const c_void, first:i64, last:i6
 entry!(internal "handle_subscript",handle_subscript,(arg:*mut c_void, ret:*mut c_void, context:*mut c_void, verbose:bool)->i32,crate::value::expression::evaluator::parser::reovim_handle_subscript(arg.cast(), ret.cast(), context.cast(), verbose));
 entry!(internal "set_selfdict",set_selfdict,(ret:*mut c_void, dict:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_set_selfdict(ret.cast(), dict.cast()));
 entry!(internal "var_item_copy",var_item_copy,(conversion:*const c_void, source:*const c_void, target:*mut c_void, deep:bool, copy_id:i32)->i32,crate::value::expression::evaluator::parser::reovim_var_item_copy(conversion.cast(), source.cast(), target.cast(), deep, copy_id));
-entry!("ex_echo",ex_echo,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_echo(command.cast()));
-entry!("ex_echohl",ex_echohl,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_highlight(command.cast()));
+entry!("ex_echo",ex_echo,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_echo(&mut *command.cast()));
+entry!("ex_echohl",ex_echohl,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_highlight(&*command.cast()));
 entry!(safe internal "get_echo_hl_id",get_echo_hl_id,()->i32,crate::value::expression::evaluator::message::get_echo_hl_id());
-entry!("ex_execute",ex_execute,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_execute(command.cast()));
+entry!("ex_execute",ex_execute,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_execute(&mut *command.cast()));
 entry!(internal "find_option_var_end",find_option_var_end,(arg:*mut c_void, index:*mut c_void, flags:*mut c_void)->*const c_void,crate::value::expression::evaluator::parser::reovim_find_option_var_end(arg.cast(), index.cast(), flags.cast()).cast());
 entry!(internal "var_flavour",var_flavour,(source:*const c_void)->i32,crate::value::expression::evaluator::parser::reovim_var_flavour(source.cast()));
 entry!(internal "var_set_global",var_set_global,(name:*const c_void, value:Value)->(),crate::value::expression::evaluator::parser::reovim_var_set_global(name.cast(), value));

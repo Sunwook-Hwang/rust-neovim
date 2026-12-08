@@ -64,9 +64,12 @@ pub(crate) fn format_terminal_bufname(
     dst[pos] = 0;
     pos
 }
-unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
-    // SAFETY: `dict` is a live `Dict*` and `key` is a static NUL-terminated ASCII string.
-    unsafe { crate::value::reovim_tv_dict_get_number_def(dict, key, 0) }
+fn option(dict: Option<&Dict>, key: &core::ffi::CStr) -> i64 {
+    let Some(dict) = dict else {
+        return 0;
+    };
+    // SAFETY: `dict` is a live `Dict` and `key` is a valid NUL-terminated C string.
+    unsafe { crate::value::reovim_tv_dict_get_number_def(dict, key.as_ptr().cast(), 0) }
 }
 unsafe fn live_terminal(channel: *mut u8) -> bool {
     // SAFETY: `channel` is a live `Channel*` on the editor main thread.
@@ -92,11 +95,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
             return;
         }
         if (*args.add(1)).kind != DICT && (*args.add(1)).kind != UNKNOWN {
-            job_start_funcs_retired::reovim_job_diagnostic(
-                0,
-                c"expected dictionary".as_ptr().cast(),
-                0,
-            );
+            job_start_funcs_retired::reovim_job_diagnostic(0, Some(c"expected dictionary"), 0);
             funcs_retired::native::shell_free_argv(argv);
             return;
         }
@@ -120,20 +119,22 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
         let mut environment = ptr::null_mut();
         if (*args.add(1)).kind == DICT {
             options = (*args.add(1)).data.dict;
-            detach = option(options, c"detach".as_ptr().cast()) != 0;
-            rpc = option(options, c"rpc".as_ptr().cast()) != 0;
-            term = option(options, c"term".as_ptr().cast()) != 0;
-            pty = term || option(options, c"pty".as_ptr().cast()) != 0;
-            clear = option(options, c"clear_env".as_ptr().cast()) != 0;
-            overlapped = option(options, c"overlapped".as_ptr().cast()) != 0;
+            let opts_ref = options.as_ref();
+            detach = option(opts_ref, c"detach") != 0;
+            rpc = option(opts_ref, c"rpc") != 0;
+            term = option(opts_ref, c"term") != 0;
+            pty = term || option(opts_ref, c"pty") != 0;
+            clear = option(opts_ref, c"clear_env") != 0;
+            overlapped = option(opts_ref, c"overlapped") != 0;
             let input =
                 funcs_retired::native::tv_dict_get_string(options, c"stdin".as_ptr().cast(), false);
             if !input.is_null() {
-                let text = std::ffi::CStr::from_ptr(input.cast()).to_bytes();
+                let input_cstr = core::ffi::CStr::from_ptr(input.cast());
+                let text = input_cstr.to_bytes();
                 if text == b"null" {
                     stdin = 1;
                 } else if text != b"pipe" {
-                    job_start_funcs_retired::reovim_job_diagnostic(1, input, 0);
+                    job_start_funcs_retired::reovim_job_diagnostic(1, Some(input_cstr), 0);
                 }
             }
             let terminal = crate::value::reovim_tv_dict_find(options, c"term".as_ptr().cast(), 4);
@@ -147,7 +148,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 None
             };
             if let Some(message) = invalid {
-                job_start_funcs_retired::reovim_job_diagnostic(0, message.as_ptr().cast(), 0);
+                job_start_funcs_retired::reovim_job_diagnostic(0, Some(message), 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
@@ -158,7 +159,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 if !funcs_retired::native::os_isdir(cwd) {
                     job_start_funcs_retired::reovim_job_diagnostic(
                         0,
-                        c"expected valid directory".as_ptr().cast(),
+                        Some(c"expected valid directory"),
                         0,
                     );
                     funcs_retired::native::shell_free_argv(argv);
@@ -167,7 +168,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
             }
             environment = crate::value::reovim_tv_dict_find(options, c"env".as_ptr().cast(), 3);
             if !environment.is_null() && (*environment).value.kind != DICT {
-                job_start_funcs_retired::reovim_job_diagnostic(0, c"env".as_ptr().cast(), 0);
+                job_start_funcs_retired::reovim_job_diagnostic(0, Some(c"env"), 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
@@ -176,8 +177,8 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 return;
             }
         }
-        let mut width = option(options, c"width".as_ptr().cast()) as u16;
-        let mut height = option(options, c"height".as_ptr().cast()) as u16;
+        let mut width = option(options.as_ref(), c"width") as u16;
+        let mut height = option(options.as_ref(), c"height") as u16;
         let mut term_name: *const u8 = ptr::null();
         if term {
             if funcs_retired::native::text_locked() {
@@ -186,7 +187,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 return;
             }
             if *(*BUFFER).add(OFFSETS[0]).cast::<i32>() != 0 {
-                job_start_funcs_retired::reovim_job_diagnostic(2, ptr::null(), 0);
+                job_start_funcs_retired::reovim_job_diagnostic(2, None, 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
@@ -195,7 +196,7 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 if funcs_retired::native::terminal_running(current_terminal.cast()) {
                     job_start_funcs_retired::reovim_job_diagnostic(
                         3,
-                        ptr::null(),
+                        None,
                         *(*BUFFER).add(OFFSETS[2]).cast::<i32>(),
                     );
                     funcs_retired::native::shell_free_argv(argv);
@@ -278,7 +279,10 @@ pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
                 break 'terminal;
             }
             funcs_retired::native::vim_FullName(cwd, NAME_BUFFER, HOST_NAME_SIZE, false);
-            let len = job_start_funcs_retired::reovim_job_home(NAME_BUFFER, IO, HOST_IO_SIZE);
+            let len = job_start_funcs_retired::reovim_job_home(
+                core::ffi::CStr::from_ptr(NAME_BUFFER.cast()),
+                core::slice::from_raw_parts_mut(IO, HOST_IO_SIZE),
+            );
             let cwd_slice = core::slice::from_raw_parts(IO, len.min(HOST_IO_SIZE));
             let cmd_slice = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
             let name_slice = core::slice::from_raw_parts_mut(NAME_BUFFER, HOST_NAME_SIZE);

@@ -52,11 +52,12 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         if (*input).kind != LIST {
             let mut buf = [0u8; 65];
             let command = crate::value::reovim_tv_get_string_buf_chk(input, buf.as_mut_ptr());
-            capture_funcs_retired::reovim_capture_command(if command.is_null() {
-                crate::value::host::empty()
+            let cmd = if command.is_null() {
+                c""
             } else {
-                command
-            });
+                core::ffi::CStr::from_ptr(command.cast())
+            };
+            capture_funcs_retired::reovim_capture_command(cmd);
         } else {
             let list = (*input).data.list;
             if !list.is_null() {

@@ -6,9 +6,9 @@ pub(super) use super::*;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `strcase_save(key, true)`.
-pub(crate) unsafe fn environment_uppercase(key: *const u8) -> *mut u8 {
-    // SAFETY: Caller supplies a valid NUL-terminated string `key`.
-    unsafe { strcase_save(key, true) }
+pub(crate) fn environment_uppercase(key: &core::ffi::CStr) -> *mut u8 {
+    // SAFETY: `key` is a valid NUL-terminated C string.
+    unsafe { strcase_save(key.as_ptr().cast(), true) }
 }
 pub use crate::environment::stdpaths::{
     entry_get_appname as reovim_environment_app, entry_get_xdg_home as reovim_environment_home,

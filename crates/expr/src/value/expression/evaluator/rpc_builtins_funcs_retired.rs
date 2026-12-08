@@ -14,10 +14,13 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(super) const VIML_INTERNAL_CALL: u64 = 1 << 63;
 
 /// `semsg(_(e_invarg2), text)`.
-pub(crate) unsafe fn rpc_invalid(text: *const u8) {
-    // SAFETY: `e_invarg2` is static and `text` is a valid NUL-terminated string.
+pub(crate) fn rpc_invalid(text: &CStr) {
+    // SAFETY: `e_invarg2` is static and `text` is a valid NUL-terminated C string.
     unsafe {
-        crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
+        crate::message::semsg_fmt(
+            (&raw const e_invarg2).cast(),
+            &[FormatArg::Str(text.as_ptr().cast())],
+        );
     }
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.

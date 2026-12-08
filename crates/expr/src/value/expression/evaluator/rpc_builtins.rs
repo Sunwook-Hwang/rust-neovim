@@ -107,13 +107,11 @@ pub(crate) unsafe fn reovim_rpc_notify(args: *mut Value, result: *mut Value) {
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number < 0 {
-            rpc_builtins_funcs_retired::rpc_invalid(
-                c"Channel id must be a positive integer".as_ptr().cast(),
-            );
+            rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
             return;
         }
         if (*args.add(1)).kind != STRING {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Event type must be a string".as_ptr().cast());
+            rpc_builtins_funcs_retired::rpc_invalid(c"Event type must be a string");
             return;
         }
         let mut storage = [empty_api_object(); 20];
@@ -128,7 +126,7 @@ pub(crate) unsafe fn reovim_rpc_notify(args: *mut Value, result: *mut Value) {
         let ok = funcs_retired::native::rpc_send_event((*args).data.number as u64, name, array);
         finish(&mut arena);
         if !ok {
-            rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist".as_ptr().cast());
+            rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist");
             return;
         }
         (*result).data.number = 1;
@@ -145,15 +143,11 @@ pub(crate) unsafe fn reovim_rpc_request(args: *mut Value, result: *mut Value) {
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number <= 0 {
-            rpc_builtins_funcs_retired::rpc_invalid(
-                c"Channel id must be a positive integer".as_ptr().cast(),
-            );
+            rpc_builtins_funcs_retired::rpc_invalid(c"Channel id must be a positive integer");
             return;
         }
         if (*args.add(1)).kind != STRING {
-            rpc_builtins_funcs_retired::rpc_invalid(
-                c"Method name must be a string".as_ptr().cast(),
-            );
+            rpc_builtins_funcs_retired::rpc_invalid(c"Method name must be a string");
             return;
         }
         let mut storage = [empty_api_object(); 20];

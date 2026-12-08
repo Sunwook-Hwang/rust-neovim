@@ -70,14 +70,14 @@ pub(crate) fn reovim_tv_get_buf_from_arg(tv: &mut Value) -> *mut c_void {
     buffer
 }
 
-pub(crate) unsafe fn reovim_get_buf_arg(tv: *mut Value) -> *mut c_void {
-    // SAFETY: Caller supplies a valid `Value` pointer on the main thread.
-    unsafe {
-        reovim_base::editor_globals::add_emsg_off(1);
-        let buffer = reovim_tv_get_buf(&mut *tv, 0);
-        reovim_base::editor_globals::add_emsg_off(-1);
-        if buffer.is_null() {
-            let mut numbuf = [0u8; 65];
+pub(crate) fn reovim_get_buf_arg(tv: &mut Value) -> *mut c_void {
+    reovim_base::editor_globals::add_emsg_off(1);
+    let buffer = reovim_tv_get_buf(tv, 0);
+    reovim_base::editor_globals::add_emsg_off(-1);
+    if buffer.is_null() {
+        let mut numbuf = [0u8; 65];
+        // SAFETY: `tv` and `numbuf` are valid references on the editor main thread.
+        unsafe {
             let text = crate::value::reovim_tv_get_string_buf_chk(tv, numbuf.as_mut_ptr());
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E158: Invalid buffer name: %s".as_ptr().cast(),
@@ -88,8 +88,8 @@ pub(crate) unsafe fn reovim_get_buf_arg(tv: *mut Value) -> *mut c_void {
                 },
             );
         }
-        buffer
     }
+    buffer
 }
 
 #[path = "buffer_builtins_funcs_retired.rs"]

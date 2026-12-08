@@ -18,22 +18,34 @@ pub(super) unsafe fn reovim_job_autocmd(event: i32, buf: *mut u8) {
     }
 }
 /// `home_replace(NULL.cast(), name, dest, size, true)`.
-pub(super) unsafe fn reovim_job_home(name: *const u8, dest: *mut u8, size: usize) -> usize {
-    // SAFETY: `name` is NUL-terminated and `dest` is writable for `size` bytes.
-    unsafe { home_replace(ptr::null(), name, dest, size, true) }
+pub(super) fn reovim_job_home(name: &core::ffi::CStr, dest: &mut [u8]) -> usize {
+    // SAFETY: `name` is a valid C string and `dest` is writable for `dest.len()` bytes.
+    unsafe {
+        home_replace(
+            ptr::null(),
+            name.as_ptr().cast(),
+            dest.as_mut_ptr(),
+            dest.len(),
+            true,
+        )
+    }
 }
 /// Reports an invalid `jobstart()` request.
-pub(super) unsafe fn reovim_job_diagnostic(kind: i32, text: *const u8, number: i32) {
-    // SAFETY: `text` is a valid NUL-terminated string when used by `kind == 0 | 1`.
+pub(super) fn reovim_job_diagnostic(kind: i32, text: Option<&core::ffi::CStr>, number: i32) {
+    let text_ptr = text.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: Static error formats and optional valid C string `text` on the main thread.
     unsafe {
         match kind {
             0 => {
-                crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
+                crate::message::semsg_fmt(
+                    (&raw const e_invarg2).cast(),
+                    &[FormatArg::Str(text_ptr)],
+                );
             }
             1 => {
                 let args = [
                     FormatArg::Str(c"stdin".as_ptr().cast()),
-                    FormatArg::Str(text),
+                    FormatArg::Str(text_ptr),
                 ];
                 crate::message::semsg_fmt((&raw const e_invargNval).cast(), &args);
             }

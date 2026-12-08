@@ -6,19 +6,21 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `do_dialog(kind, NULL, message, buttons, default_button, NULL, false)`.
-pub(super) unsafe fn service_dialog(
+pub(super) fn service_dialog(
     kind: i32,
-    message: *const u8,
-    buttons: *const u8,
+    message: Option<&core::ffi::CStr>,
+    buttons: Option<&core::ffi::CStr>,
     default_button: i32,
 ) -> i32 {
-    // SAFETY: Caller supplies NUL-terminated `message` and `buttons` strings on the main thread.
+    let msg_ptr = message.map_or(ptr::null(), |s| s.as_ptr().cast());
+    let btn_ptr = buttons.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `msg_ptr` and `btn_ptr` are null or valid NUL-terminated C strings on the main thread.
     unsafe {
         do_dialog(
             kind,
             ptr::null(),
-            message,
-            buttons,
+            msg_ptr,
+            btn_ptr,
             default_button,
             ptr::null(),
             0,

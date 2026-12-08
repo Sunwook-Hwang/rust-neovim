@@ -69,7 +69,9 @@ pub(crate) unsafe fn reovim_f_environ(_args: *mut Value, ret: *mut Value) {
             if MICROSOFT {
                 let saved = *text.add(len);
                 *text.add(len) = 0;
-                let key = environment_funcs_retired::environment_uppercase(text);
+                let key = environment_funcs_retired::environment_uppercase(
+                    core::ffi::CStr::from_ptr(text.cast()),
+                );
                 *text.add(len) = saved;
                 if crate::value::reovim_tv_dict_find((*ret).data.dict, key, len as isize).is_null()
                 {
