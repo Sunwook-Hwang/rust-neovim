@@ -6,7 +6,7 @@
 //! (checked by `tests/render_retired_grid_compositor_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    Grid, Layers, reovim_ui_comp_attach, reovim_ui_comp_compose_grid, reovim_ui_comp_detach,
+    Grid, reovim_ui_comp_attach, reovim_ui_comp_compose_grid, reovim_ui_comp_detach,
     reovim_ui_comp_free_all_mem, reovim_ui_comp_get_grid_at_coord, reovim_ui_comp_grid_cursor_goto,
     reovim_ui_comp_grid_resize, reovim_ui_comp_grid_scroll, reovim_ui_comp_init,
     reovim_ui_comp_layers_adjust, reovim_ui_comp_mouse_focus, reovim_ui_comp_msg_set_pos,
@@ -16,9 +16,7 @@ use super::{
 };
 use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
 use core::ptr;
-use reovim_base::SyncCell;
 
-use crate::allocation::xrealloc;
 pub(super) use crate::ui::retired::{
     ui_call_flush, ui_composed_call_grid_cursor_goto, ui_composed_call_grid_resize,
     ui_composed_call_grid_scroll, ui_composed_call_raw_line,
@@ -40,34 +38,11 @@ pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
 };
 
 // File-scope state of the retired file.
-/// `kvec_t(ScreenGrid *) layers` (non-static in C).
-pub static layers: SyncCell<Layers> = SyncCell::new(Layers {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
 static CHK_WIDTH: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 static CHK_HEIGHT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
 // `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
 // `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
-pub(super) unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
-    unsafe {
-        if count > (*layers.get()).capacity {
-            // kv_resize(layers, layers.capacity ? layers.capacity * 2 : 8)
-            (*layers.get()).capacity = if (*layers.get()).capacity != 0 {
-                (*layers.get()).capacity * 2
-            } else {
-                8
-            };
-            (*layers.get()).items = xrealloc(
-                (*layers.get()).items.cast(),
-                size_of::<*mut Grid>() * (*layers.get()).capacity,
-            )
-            .cast();
-        }
-    }
-}
 pub(super) unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
     // HL_ATTR(HLF_MSGSEP)
     unsafe {

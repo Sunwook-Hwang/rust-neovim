@@ -7,14 +7,11 @@ use core::ptr;
 use reovim_state::typed_refs::{WindowRef, win as win_fields};
 pub(crate) mod retired;
 pub use crate::value::abi_types::ScreenGrid as Grid;
-#[repr(C)]
-pub struct Layers {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut *mut Grid,
-}
-/// Safe Rust runtime state for UI compositor, replacing 11 raw `SyncCell` globals in `compositor/retired.rs`.
+
+/// Safe Rust runtime state for UI compositor, replacing raw `SyncCell` globals
+/// and the C `kvec_t(ScreenGrid *) layers` vector in `compositor/retired.rs`.
 struct CompositorState {
+    layers: Vec<*mut Grid>,
     composed_uis: i32,
     curgrid: *mut Grid,
     valid_screen: bool,
@@ -31,6 +28,7 @@ struct CompositorState {
 impl CompositorState {
     const fn new() -> Self {
         Self {
+            layers: Vec::new(),
             composed_uis: 0,
             curgrid: ptr::null_mut(),
             valid_screen: true,
@@ -155,10 +153,6 @@ fn with_comp_state<R>(f: impl FnOnce(&mut CompositorState) -> R) -> R {
 pub struct Compositor;
 
 impl Compositor {
-    #[inline(always)]
-    pub(crate) fn layers(&self) -> *mut Layers {
-        retired::layers.get()
-    }
     #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut Grid {
         crate::startup::globals_retired::default_grid.get().cast()
@@ -535,22 +529,26 @@ fn scroll_recompose_rows(top: i64, bottom: i64, rows: i64) -> core::ops::Range<i
     start..end
 }
 
-unsafe fn layer(h: &Compositor, i: usize) -> *mut Grid {
-    // SAFETY: Caller ensures `i < (*h.layers()).size` and `items` is live.
-    unsafe { *(*h.layers()).items.add(i) }
+#[inline]
+fn layer_count() -> usize {
+    with_comp_state(|s| s.layers.len())
+}
+#[inline]
+fn layer_at(i: usize) -> *mut Grid {
+    with_comp_state(|s| s.layers[i])
 }
 fn should_draw() -> bool {
     with_comp_state(|s| s.should_draw())
 }
-unsafe fn set_grid(h: &Compositor, handle: i32) -> bool {
+unsafe fn set_grid(handle: i32) -> bool {
     // SAFETY: Caller guarantees `curgrid` and `layers` contain live `Grid` pointers.
     unsafe {
         let cur = with_comp_state(|s| s.curgrid);
         if (*cur).handle == handle {
             return true;
         }
-        for i in 0..(*h.layers()).size {
-            let grid = layer(h, i);
+        for i in 0..layer_count() {
+            let grid = layer_at(i);
             if (*grid).handle == handle {
                 with_comp_state(|s| s.curgrid = grid);
                 return true;
@@ -628,8 +626,8 @@ unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags
         };
         while (col as i64) < end {
             let mut until = 0;
-            for i in 0..(*h.layers()).size {
-                let g = layer(h, i);
+            for i in 0..layer_count() {
+                let g = layer_at(i);
                 let width = (*g).cols.min((*g).comp_width);
                 if !layer_covers_row(
                     (*g).comp_row,
@@ -757,13 +755,19 @@ unsafe fn compose_grid(h: &Compositor, grid: *mut Grid) {
 unsafe fn covered_above(h: &Compositor, row: i32) -> bool {
     // SAFETY: Compositor layers, current grid, and message grid state are initialized.
     unsafe {
-        let count = (*h.layers()).size;
-        let (cur, msg_row, msg_scrolled) =
-            with_comp_state(|s| (s.curgrid, s.msg_current_row, s.msg_was_scrolled));
+        let (count, top_grid, cur, msg_row, msg_scrolled) = with_comp_state(|s| {
+            (
+                s.layers.len(),
+                s.layers[s.layers.len() - 1],
+                s.curgrid,
+                s.msg_current_row,
+                s.msg_was_scrolled,
+            )
+        });
         is_covered_above(
             count,
             (*cur).comp_index,
-            layer(h, count - 1) == h.message_grid(),
+            top_grid == h.message_grid(),
             row,
             msg_row,
             msg_scrolled,
@@ -771,18 +775,15 @@ unsafe fn covered_above(h: &Compositor, row: i32) -> bool {
     }
 }
 unsafe fn raise_grid(h: &Compositor, grid: *mut Grid, index: usize) {
-    // SAFETY: `grid` is in `layers` at `old <= index < layers.size`.
+    // SAFETY: `grid` is in `layers` at `old <= index < layers.len()`.
     unsafe {
         let old = (*grid).comp_index;
-        for i in old..index {
-            let moved = layer(h, i + 1);
-            *(*h.layers()).items.add(i) = moved;
+        with_comp_state(|s| s.layers[old..=index].rotate_left(1));
+        for i in old..=index {
+            let moved = layer_at(i);
             (*moved).comp_index = i;
             (*moved).pending_comp_index_update = true;
         }
-        *(*h.layers()).items.add(index) = grid;
-        (*grid).comp_index = index;
-        (*grid).pending_comp_index_update = true;
         let grid_rect = GridRect::new(
             (*grid).comp_row,
             (*grid).comp_col,
@@ -790,7 +791,7 @@ unsafe fn raise_grid(h: &Compositor, grid: *mut Grid, index: usize) {
             (*grid).cols,
         );
         for i in old..index {
-            let other = layer(h, i);
+            let other = layer_at(i);
             let other_rect = GridRect::new(
                 (*other).comp_row,
                 (*other).comp_col,
@@ -828,22 +829,31 @@ internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), _h, {
     }
     (*ui).composed = false;
 });
-internal!(reovim_ui_comp_layers_adjust, (index: usize, raise: bool) -> (), h, {
-    let mut index = index;
-    let size = (*h.layers()).size;
-    let grid = layer(h, index);
+internal!(reovim_ui_comp_layers_adjust, (index: usize, raise: bool) -> (), _h, {
+    let size = layer_count();
+    let grid = layer_at(index);
+    let mut target = index;
     if raise {
-        while index < size - 1 && (*grid).zindex > (*layer(h, index + 1)).zindex {
-            let moved = layer(h, index + 1); *(*h.layers()).items.add(index) = moved;
-            (*moved).comp_index = index; (*moved).pending_comp_index_update = true; index += 1;
+        while target < size - 1 && (*grid).zindex > (*layer_at(target + 1)).zindex {
+            target += 1;
+        }
+        with_comp_state(|s| s.layers[index..=target].rotate_left(1));
+        for i in index..=target {
+            let moved = layer_at(i);
+            (*moved).comp_index = i;
+            (*moved).pending_comp_index_update = true;
         }
     } else {
-        while index > 0 && (*grid).zindex < (*layer(h, index - 1)).zindex {
-            let moved = layer(h, index - 1); *(*h.layers()).items.add(index) = moved;
-            (*moved).comp_index = index; (*moved).pending_comp_index_update = true; index -= 1;
+        while target > 0 && (*grid).zindex < (*layer_at(target - 1)).zindex {
+            target -= 1;
+        }
+        with_comp_state(|s| s.layers[target..=index].rotate_right(1));
+        for i in target..=index {
+            let moved = layer_at(i);
+            (*moved).comp_index = i;
+            (*moved).pending_comp_index_update = true;
         }
     }
-    *(*h.layers()).items.add(index) = grid; (*grid).comp_index = index; (*grid).pending_comp_index_update = true;
 });
 internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height: i32, width: i32, valid: bool, on_top: bool) -> bool, h, {
     (*grid).pending_comp_index_update = true;
@@ -862,18 +872,16 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
         (*grid).comp_row = row; (*grid).comp_col = col;
     } else {
         moved = true;
-        debug_assert!((0..(*h.layers()).size).all(|i| layer(h, i) != grid));
-        let mut index = (*h.layers()).size;
-        while index > 0 && (*layer(h, index - 1)).zindex > (*grid).zindex { index -= 1; }
+        debug_assert!(with_comp_state(|s| !s.layers.contains(&grid)));
+        let mut index = layer_count();
+        while index > 0 && (*layer_at(index - 1)).zindex > (*grid).zindex { index -= 1; }
         let win = *crate::value::window::host::current_win();
-        if !win.is_null() && layer(h, index - 1) == win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>() && (*layer(h, index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
-        retired::reovim_compositor_reserve((*h.layers()).size + 1);
-        (*h.layers()).size += 1;
-        for i in (index + 1..(*h.layers()).size).rev() {
-            let moved = layer(h, i - 1); *(*h.layers()).items.add(i) = moved;
+        if !win.is_null() && layer_at(index - 1) == win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>() && (*layer_at(index - 1)).zindex == (*grid).zindex && !on_top { index -= 1; }
+        with_comp_state(|s| s.layers.insert(index, grid));
+        for i in index + 1..layer_count() {
+            let moved = layer_at(i);
             (*moved).comp_index = i; (*moved).pending_comp_index_update = true;
         }
-        *(*h.layers()).items.add(index) = grid;
         (*grid).comp_row = row; (*grid).comp_col = col; (*grid).comp_index = index; (*grid).pending_comp_index_update = true;
     }
     (*grid).comp_height = height; (*grid).comp_width = width;
@@ -882,38 +890,40 @@ internal!(reovim_ui_comp_put_grid, (grid: *mut Grid, row: i32, col: i32, height:
 });
 internal!(reovim_ui_comp_remove_grid, (grid: *mut Grid) -> (), h, {
     debug_assert!(grid != h.default_grid());
-    if (*grid).comp_index == 0 { return; }
+    let removed_idx = (*grid).comp_index;
+    if removed_idx == 0 { return; }
     let default_grid = h.default_grid();
     with_comp_state(|s| {
         if s.curgrid == grid {
             s.curgrid = default_grid;
         }
+        s.layers.remove(removed_idx);
     });
-    for i in (*grid).comp_index..(*h.layers()).size - 1 {
-        let moved = layer(h, i + 1); *(*h.layers()).items.add(i) = moved;
+    for i in removed_idx..layer_count() {
+        let moved = layer_at(i);
         (*moved).comp_index = i; (*moved).pending_comp_index_update = true;
     }
-    (*h.layers()).size -= 1; (*grid).comp_index = 0; (*grid).pending_comp_index_update = true;
+    (*grid).comp_index = 0; (*grid).pending_comp_index_update = true;
     compose_grid(h, grid);
 });
-internal!(reovim_ui_comp_set_grid, (handle: i32) -> bool, h, { set_grid(h, handle) });
+internal!(reovim_ui_comp_set_grid, (handle: i32) -> bool, _h, { set_grid(handle) });
 internal!(reovim_ui_comp_raise_grid, (grid: *mut Grid, index: usize) -> (), h, { raise_grid(h, grid, index); });
 internal!(reovim_ui_comp_grid_cursor_goto, (handle: i64, row: i64, col: i64) -> (), h, {
-    if !set_grid(h, handle as i32) { return; }
+    if !set_grid(handle as i32) { return; }
     let grid = with_comp_state(|s| s.curgrid);
     let row = (*grid).comp_row + row as i32;
     let col = (*grid).comp_col + col as i32;
     if grid != h.default_grid() {
-        let mut index = (*h.layers()).size - 1;
-        while index > 1 && (*layer(h, index)).zindex > (*grid).zindex { index -= 1; }
+        let mut index = layer_count() - 1;
+        while index > 1 && (*layer_at(index)).zindex > (*grid).zindex { index -= 1; }
         if (*grid).comp_index < index { raise_grid(h, grid, index); }
     }
     if col >= (*h.default_grid()).cols || row >= (*h.default_grid()).rows { return; }
     retired::ui_composed_call_grid_cursor_goto(1, row as i64, col as i64);
 });
-internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
-    for i in (1..(*h.layers()).size).rev() {
-        let grid = layer(h, i);
+internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, _h, {
+    for i in (1..layer_count()).rev() {
+        let grid = layer_at(i);
         let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
         if (*grid).mouse_enabled && rect.contains(row, col) { return grid; }
     }
@@ -930,8 +940,8 @@ internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
     ptr::null_mut()
 });
 internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h, {
-    for i in (1..(*h.layers()).size).rev() {
-        let grid = layer(h, i);
+    for i in (1..layer_count()).rev() {
+        let grid = layer_at(i);
         let rect = GridRect::new((*grid).comp_row, (*grid).comp_col, (*grid).rows, (*grid).cols);
         if rect.contains(row, col) { return grid; }
     }
@@ -949,7 +959,7 @@ export!(reovim_compose_line, (row: i64, start: i64, end: i64, flags: i32) -> (),
 export!(reovim_compose_debug, (start_row: i64, end_row: i64, start: i64, end: i64, syntax: i32, delay: bool) -> (), h, { compose_debug(h, start_row, end_row, start, end, syntax, delay); });
 internal!(reovim_compose_area, (start_row: i64, end_row: i64, start: i64, end: i64) -> (), h, { compose_area(h, start_row, end_row, start, end); });
 internal!(reovim_ui_comp_raw_line, (handle: i64, row: i64, start: i64, end: i64, clear: i64, attr: i64, flags: i32, chars: *const u32, attrs: *const i32) -> (), h, {
-    if !should_draw() || !set_grid(h, handle as i32) { return; }
+    if !should_draw() || !set_grid(handle as i32) { return; }
     let cur = with_comp_state(|s| s.curgrid);
     let (mut row, mut start, mut end, mut clear, mut flags) = (row, start, end, clear, flags);
     row += (*cur).comp_row as i64; start += (*cur).comp_col as i64;
@@ -1031,7 +1041,7 @@ internal!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, sep
     });
 });
 internal!(reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom: i64, left: i64, right: i64, rows: i64, cols: i64) -> (), h, {
-    if !should_draw() || !set_grid(h, handle as i32) { return; }
+    if !should_draw() || !set_grid(handle as i32) { return; }
     let cur = with_comp_state(|s| s.curgrid);
     let (mut top, mut bottom, mut left, mut right) = (top, bottom, left, right);
     top += (*cur).comp_row as i64; bottom += (*cur).comp_row as i64;
@@ -1060,12 +1070,24 @@ internal!(reovim_ui_comp_compose_grid, (grid: *mut Grid) -> (), h, { compose_gri
 internal!(reovim_curgrid_covered_above, (row: i32) -> bool, h, { covered_above(h, row) });
 internal!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); });
 
-export!(reovim_ui_comp_init, () -> (), h, {
- let size=(*h.layers()).size;retired::reovim_compositor_reserve(size+1);*(*h.layers()).items.add(size)=h.default_grid();(*h.layers()).size=size+1;
- let default_grid = h.default_grid();
- with_comp_state(|s| s.curgrid = default_grid);
-});
-export!(reovim_ui_comp_free_all_mem, () -> (), h, { crate::allocation::reovim_xfree((*h.layers()).items.cast()); compose_line_buf_release(); });
+/// # Safety
+/// Native compositor state is live; arguments obey the native UI contract.
+pub unsafe fn reovim_ui_comp_init() {
+    let default_grid = Compositor.default_grid();
+    with_comp_state(|s| {
+        s.layers.push(default_grid);
+        s.curgrid = default_grid;
+    });
+}
+/// # Safety
+/// Native compositor state is live; arguments obey the native UI contract.
+pub unsafe fn reovim_ui_comp_free_all_mem() {
+    with_comp_state(|s| {
+        s.layers.clear();
+        s.layers.shrink_to_fit();
+    });
+    compose_line_buf_release();
+}
 export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), _h, { with_comp_state(CompositorState::attach); (*ui).composed=true; });
 /// # Safety
 /// Native compositor state is live; arguments obey the native UI contract.
@@ -1341,5 +1363,35 @@ mod tests {
                 end_col: 80,
             }
         );
+    }
+
+    #[test]
+    fn compositor_state_layers_vec_operations_match_rotate_and_insert_order() {
+        let mut s = CompositorState::new();
+        let g0 = core::ptr::without_provenance_mut::<Grid>(0x100);
+        let g1 = core::ptr::without_provenance_mut::<Grid>(0x200);
+        let g2 = core::ptr::without_provenance_mut::<Grid>(0x300);
+        let g3 = core::ptr::without_provenance_mut::<Grid>(0x400);
+
+        s.layers.push(g0);
+        s.layers.push(g1);
+        s.layers.push(g2);
+        s.layers.insert(1, g3);
+        assert_eq!(s.layers, vec![g0, g3, g1, g2]);
+
+        // Raise index 1 -> 3 (rotate_left)
+        s.layers[1..=3].rotate_left(1);
+        assert_eq!(s.layers, vec![g0, g1, g2, g3]);
+
+        // Lower index 3 -> 1 (rotate_right)
+        s.layers[1..=3].rotate_right(1);
+        assert_eq!(s.layers, vec![g0, g3, g1, g2]);
+
+        // Remove index 2
+        assert_eq!(s.layers.remove(2), g1);
+        assert_eq!(s.layers, vec![g0, g3, g2]);
+
+        s.layers.clear();
+        assert!(s.layers.is_empty());
     }
 }

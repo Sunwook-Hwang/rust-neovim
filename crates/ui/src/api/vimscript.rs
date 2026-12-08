@@ -619,23 +619,17 @@ unsafe fn parse(
             put(&mut ret, c"highlight", array(output));
         }
         viml::destroy(colors.as_mut_ptr());
-        let mut stack = MaybeUninit::<viml::Vector<Convert, 16>>::uninit();
-        viml::initialize(stack.as_mut_ptr());
-        let stack = stack.as_mut_ptr();
+        let mut stack = Vec::with_capacity(16);
         let mut output = NIL;
-        viml::push(
-            stack,
-            Convert {
-                node: ptr::addr_of_mut!(tree.root),
-                output: &mut output,
-            },
-        );
-        while (*stack).size != 0 {
-            let cur = *(*stack).items.add((*stack).size - 1);
+        stack.push(Convert {
+            node: ptr::addr_of_mut!(tree.root),
+            output: &mut output,
+        });
+        while let Some(&cur) = stack.last() {
             let node = *cur.node;
             if node.is_null() {
-                assert!((*stack).size == 1);
-                (*stack).size -= 1;
+                assert!(stack.len() == 1);
+                stack.pop();
                 continue;
             }
             let kind = (*node).kind;
@@ -657,23 +651,17 @@ unsafe fn parse(
                     add(&mut children, NIL);
                 }
                 put(d, c"children", array(children));
-                viml::push(
-                    stack,
-                    Convert {
-                        node: ptr::addr_of_mut!((*node).children),
-                        output: children.items,
-                    },
-                );
+                stack.push(Convert {
+                    node: ptr::addr_of_mut!((*node).children),
+                    output: children.items,
+                });
             } else if !(*node).next.is_null() {
-                viml::push(
-                    stack,
-                    Convert {
-                        node: ptr::addr_of_mut!((*node).next),
-                        output: cur.output.add(1),
-                    },
-                );
+                stack.push(Convert {
+                    node: ptr::addr_of_mut!((*node).next),
+                    output: cur.output.add(1),
+                });
             } else {
-                (*stack).size -= 1;
+                stack.pop();
                 put(
                     d,
                     c"type",
@@ -783,7 +771,6 @@ unsafe fn parse(
                 *cur.node = ptr::null_mut();
             }
         }
-        viml::destroy(stack);
         put(&mut ret, c"ast", output);
         assert!(ret.size == ret.capacity);
         ast::reovim_viml_free_ast(tree);
