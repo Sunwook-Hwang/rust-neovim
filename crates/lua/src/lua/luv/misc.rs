@@ -153,19 +153,16 @@ pub(super) fn luv_chdir(s: LuvStack) -> i32 {
 
 /// `uv.exepath() -> string | (nil, err, name)`
 pub(super) fn luv_exepath(s: LuvStack) -> i32 {
-    match std::env::current_exe() {
-        Ok(path) => {
-            #[cfg(unix)]
-            s.push_bytes(path.as_os_str().as_bytes());
-            #[cfg(not(unix))]
-            s.push_bytes(path.to_string_lossy().as_bytes());
-            1
-        }
-        Err(err) => {
-            let code = err.raw_os_error().map(|e| -e).unwrap_or(-libc::ENOENT);
-            s.push_uv_error(code, None)
-        }
+    const CAPACITY: usize = 2048;
+    let mut buf = [0u8; CAPACITY];
+    let mut size = CAPACITY;
+    // SAFETY: `buf` is writable for `CAPACITY` bytes; on success `exepath_into` writes `size` bytes.
+    let status = unsafe { os::exepath_into(buf.as_mut_ptr(), &mut size) };
+    if status < 0 {
+        return s.push_uv_error(status as c_int, None);
     }
+    s.push_bytes(&buf[..size]);
+    1
 }
 
 /// `uv.os_homedir() -> string | (nil, err, name)`
