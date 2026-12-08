@@ -762,13 +762,12 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                 conflict(e, c"pattern", c"buf");
                 break 'query;
             }
-            let mut filters_storage = mem::MaybeUninit::<[*const u8; 256]>::uninit();
-            let filters = filters_storage.as_mut_ptr().cast::<*const u8>();
-            let mut count = 0;
+            let mut filters = [ptr::null::<u8>(); 256];
+            let mut count = 0usize;
             if has(2) {
                 match o.pattern.kind {
                     4 => {
-                        *filters.add(0) = o.pattern.data.string.data;
+                        filters[0] = o.pattern.data.string.data;
                         count = 1;
                     }
                     5 => {
@@ -777,13 +776,17 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                             helpers::set_error(e, 1, b"Too many patterns (maximum of 256)");
                             break 'query;
                         }
-                        for i in 0..input.size {
-                            let value = *input.items.add(i);
+                        let items = if input.items.is_null() || input.size == 0 {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(input.items, input.size)
+                        };
+                        for &value in items {
                             if value.kind != 4 {
                                 expect(e, c"pattern", c"String", value.kind);
                                 break 'query;
                             }
-                            *filters.add(count) = value.data.string.data;
+                            filters[count] = value.data.string.data;
                             count += 1;
                         }
                     }
@@ -798,7 +801,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                 if (*e).kind != -1 {
                     break 'query;
                 }
-                *filters.add(count) = value.data.string.data;
+                filters[count] = value.data.string.data;
                 count += 1;
             } else if buf.kind == 5 {
                 let input = buf.data.array;
@@ -806,8 +809,12 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                     helpers::set_error(e, 1, b"Too many buffers (maximum of 256)");
                     break 'query;
                 }
-                for i in 0..input.size {
-                    let value = *input.items.add(i);
+                let items = if input.items.is_null() || input.size == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(input.items, input.size)
+                };
+                for &value in items {
                     if !matches!(value.kind, 2 | 8) {
                         expect(e, c"buffer", c"Integer", value.kind);
                         break 'query;
@@ -816,14 +823,14 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                     if (*e).kind != -1 {
                         break 'query;
                     }
-                    *filters.add(count) = pat.data.string.data;
+                    filters[count] = pat.data.string.data;
                     count += 1;
                 }
             } else if has_buf {
                 expect(e, c"buffer", c"Integer or Array", buf.kind);
                 break 'query;
             }
-            let active_filters = core::slice::from_raw_parts_mut(filters, count);
+            let active_filters = &mut filters[..count];
             for filter in active_filters.iter_mut() {
                 let n = CStr::from_ptr((*filter).cast()).to_bytes().len() as i32;
                 if aupat_is_buflocal(*filter, n) {

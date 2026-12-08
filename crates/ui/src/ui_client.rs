@@ -249,14 +249,18 @@ const fn empty_key_highlight() -> KeyHighlight {
     }
 }
 
-const fn empty_callback_reader() -> crate::value::expression::evaluator::CallbackReader {
-    crate::value::expression::evaluator::CallbackReader {
-        callback: crate::value::Callback {
-            data: crate::value::CallbackPayload {
-                pointer: ptr::null_mut(),
-            },
-            kind: 0,
+pub(crate) const fn empty_callback() -> crate::value::Callback {
+    crate::value::Callback {
+        data: crate::value::CallbackPayload {
+            pointer: ptr::null_mut(),
         },
+        kind: 0,
+    }
+}
+
+pub(crate) const fn empty_callback_reader() -> crate::value::expression::evaluator::CallbackReader {
+    crate::value::expression::evaluator::CallbackReader {
+        callback: empty_callback(),
         dict: ptr::null_mut(),
         buffer: crate::garray::GArray {
             len: 0,

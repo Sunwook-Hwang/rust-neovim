@@ -195,10 +195,10 @@ pub(crate) static EVENT_HANDLERS: EventHandlers = EventHandlers([
 
 pub(super) unsafe fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *const u8) -> u64 {
     unsafe {
-        let on_out = core::mem::zeroed::<CallbackReader>();
-        let mut on_err = core::mem::zeroed::<CallbackReader>();
+        let on_out = crate::ui_client::empty_callback_reader();
+        let mut on_err = crate::ui_client::empty_callback_reader();
         on_err.forward_error = true;
-        let on_exit = core::mem::zeroed::<Callback>();
+        let on_exit = crate::ui_client::empty_callback();
         let mut exit_status: i64 = 0;
         let channel = channel_job_start(
             args,

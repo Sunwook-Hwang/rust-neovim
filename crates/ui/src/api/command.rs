@@ -486,6 +486,25 @@ pub struct CommandOptions {
     pub addr: String,
     pub nextcmd: String,
 }
+
+impl Default for CommandOptions {
+    fn default() -> Self {
+        Self {
+            present: 0,
+            cmd: helpers::empty_string(),
+            range: helpers::empty_array(),
+            count: 0,
+            reg: helpers::empty_string(),
+            bang: false,
+            args: helpers::empty_array(),
+            magic: helpers::empty_dict(),
+            mods: helpers::empty_dict(),
+            nargs: helpers::nil(),
+            addr: helpers::empty_string(),
+            nextcmd: helpers::empty_string(),
+        }
+    }
+}
 unsafe fn borrowed(p: *const u8) -> String {
     unsafe {
         if p.is_null() {
@@ -541,7 +560,7 @@ unsafe fn parse(
     e: *mut Error,
 ) -> CommandOptions {
     unsafe {
-        let mut out = mem::zeroed::<CommandOptions>();
+        let mut out = CommandOptions::default();
         let mut ea = mem::zeroed::<Exarg>();
         let mut info = mem::zeroed::<ParseInfo>();
         let mut cmdline =
@@ -1667,5 +1686,19 @@ mod tests {
         assert_eq!(super::parse_c_atoi(b"abc"), 0);
         assert_eq!(super::parse_c_decimal_opt(b" 80x"), Some(80));
         assert_eq!(super::parse_c_decimal_opt(b"   "), None);
+    }
+
+    #[test]
+    fn command_options_default_is_zeroed_without_unsafe() {
+        let opts = super::CommandOptions::default();
+        assert_eq!(opts.present, 0);
+        assert_eq!(opts.count, 0);
+        assert!(!opts.bang);
+        assert!(opts.cmd.data.is_null());
+        assert_eq!(opts.range.size, 0);
+        assert_eq!(opts.args.size, 0);
+        assert_eq!(opts.magic.size, 0);
+        assert_eq!(opts.mods.size, 0);
+        assert_eq!(opts.nargs.kind, 0);
     }
 }

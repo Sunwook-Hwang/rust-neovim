@@ -483,10 +483,19 @@ pub unsafe fn object_to_vim(obj: *mut Object, tv: *mut Value, take: bool, _err: 
             5 => {
                 let a = (*obj).data.array;
                 let list = value::reovim_tv_list_alloc(a.size as isize);
-                for i in 0..a.size {
-                    let mut item = mem::MaybeUninit::<Value>::uninit();
-                    object_to_vim(a.items.add(i), item.as_mut_ptr(), take, _err);
-                    value::reovim_tv_list_append_owned_tv(list, item.assume_init());
+                let items = if a.items.is_null() || a.size == 0 {
+                    &mut []
+                } else {
+                    core::slice::from_raw_parts_mut(a.items, a.size)
+                };
+                for elem in items {
+                    let mut item = Value {
+                        kind: 0,
+                        lock: 0,
+                        data: Payload { number: 0 },
+                    };
+                    object_to_vim(elem, &mut item, take, _err);
+                    value::reovim_tv_list_append_owned_tv(list, item);
                 }
                 (*list).refs += 1;
                 (*tv).kind = 4;

@@ -859,7 +859,7 @@ pub unsafe extern "C" fn buf_delete_signs(
         if ns < 0 {
             return 0;
         }
-        let mut itr: Iter = mem::zeroed();
+        let mut itr = crate::marktree::Iter::default();
         let row = if atline > 0 { atline - 1 } else { 0 };
         let mut best: Option<crate::marktree::Key> = None;
         let mut select = |mark: crate::marktree::Key| {
@@ -874,7 +874,7 @@ pub unsafe extern "C" fn buf_delete_signs(
             if !marktree_itr_get_overlap(t, row, 0, &mut itr) {
                 return 0;
             }
-            let mut pair: Pair = mem::zeroed();
+            let mut pair = Pair::default();
             while marktree_itr_step_overlap(t, &mut itr, &mut pair) {
                 if (ns == u32::MAX as i64 || ns == pair.start.namespace as i64)
                     && is_sign(pair.start)
@@ -1030,7 +1030,7 @@ pub unsafe extern "C" fn get_buffer_signs(buffer: *mut c_void) -> *mut List {
     unsafe {
         use crate::marktree::iterator::*;
         let list = value::reovim_tv_list_alloc(-3);
-        let mut itr = mem::zeroed();
+        let mut itr = crate::marktree::Iter::default();
         let t = tree(buffer);
         if crate::marktree::has_invalidated_mark() {
             marktree_itr_get(t, 0, 0, &mut itr);
@@ -1088,7 +1088,7 @@ pub unsafe extern "C" fn sign_get_placed_in_buf(
             return;
         }
         let t = tree(buffer);
-        let mut itr = mem::zeroed();
+        let mut itr = crate::marktree::Iter::default();
         let mut signs: Vec<crate::marktree::Key> = Vec::new();
         let start_row = if line != 0 { line - 1 } else { 0 };
         let stop_row = if line != 0 { line } else { i32::MAX };

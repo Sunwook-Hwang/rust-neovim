@@ -195,7 +195,7 @@ pub unsafe extern "C" fn sign_list_placed(requested: *mut c_void, group: *const 
             }
             if ns >= 0 {
                 let mut signs: Vec<crate::marktree::Key> = Vec::new();
-                let mut itr = mem::zeroed();
+                let mut itr = crate::marktree::Iter::default();
                 let t = tree(buffer);
                 marktree_itr_get(t, 0, 0, &mut itr);
                 while !itr.node.is_null() {
