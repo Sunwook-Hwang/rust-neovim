@@ -137,7 +137,8 @@ unsafe impl Sync for SavedOptions {}
 unsafe impl Send for Commands {}
 unsafe impl Sync for Commands {}
 
-unsafe extern "C" fn diff_file_error(code: i32) {
+extern "C" fn diff_file_error(code: i32) {
+    // SAFETY: Static C-string error messages are NUL-terminated; single-threaded editor runtime.
     unsafe {
         match code {
             0 => {
