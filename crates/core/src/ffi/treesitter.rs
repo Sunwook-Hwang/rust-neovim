@@ -315,17 +315,22 @@ pub unsafe fn reovim_ts_input_chunk(
     output: *mut u8,
     capacity: usize,
 ) -> *const u8 {
+    use reovim_base::typed_refs::{LiveBuffer, buf};
     // SAFETY: `buffer` is a live `buf_T *` on the main thread; `bytes_read` and `output` are writable.
     unsafe {
-        let count = *buffer.byte_add(BUF_ML_LINE_COUNT).cast::<i32>();
+        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
+            *bytes_read = 0;
+            return c"".as_ptr().cast();
+        };
+        let count = live_buf.read(buf::LINES);
         if position.row as i32 >= count {
             *bytes_read = 0;
             return c"".as_ptr().cast();
         }
-        let binary = *buffer.byte_add(BUF_P_BIN).cast::<i32>();
-        let fixed = *buffer.byte_add(BUF_P_FIXEOL).cast::<i32>();
-        let eol = *buffer.byte_add(BUF_P_EOL).cast::<i32>();
-        let no_eol = *buffer.byte_add(BUF_NO_EOL_LNUM).cast::<i32>();
+        let binary = live_buf.read(buf::BINARY);
+        let fixed = live_buf.read(buf::FIXEOL);
+        let eol = live_buf.read(buf::EOL);
+        let no_eol = live_buf.read(buf::NOEOL_LINE);
 
         let written = pack_lines_into_chunk(
             position.row as i32,

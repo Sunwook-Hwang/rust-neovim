@@ -2,9 +2,9 @@
 #[cfg(unix)]
 use super::{Query, metadata};
 use super::{reovim_fs_modes, reovim_os_getperm};
-use crate::allocation::{xfree, xstrdup};
+use crate::allocation::xstrdup;
 use crate::decoration::ApiString;
-use crate::environment::reovim_os_getenv;
+use crate::environment::access::getenv_bytes;
 use crate::message::{reovim_verbose_enter, reovim_verbose_leave};
 #[cfg(windows)]
 use crate::options::{OptionHost, reovim_copy_option_part};
@@ -283,16 +283,40 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
 #[cfg(not(windows))]
 use reovim_is_executable as reovim_is_executable_ext;
 
+/// Pure Safe Rust `PATH` search loop building NUL-terminated `<dir>/<name>` candidates.
+fn find_executable_in_path_bytes(
+    name: &[u8],
+    path_env: &[u8],
+    env_sep: u8,
+    path_sep: u8,
+    is_sep: impl Fn(u8) -> bool,
+    prepend_dot: bool,
+    mut try_candidate: impl FnMut(&[u8]) -> bool,
+) -> bool {
+    let mut buf = Vec::with_capacity(name.len() + path_env.len() + 4);
+    prepend_dot
+        .then_some(&b"."[..])
+        .into_iter()
+        .chain(path_env.split(|&b| b == env_sep))
+        .any(|dir| {
+            buf.clear();
+            buf.extend_from_slice(dir);
+            if !dir.is_empty() && !dir.last().copied().is_some_and(&is_sep) {
+                buf.push(path_sep);
+            }
+            buf.extend_from_slice(name);
+            buf.push(0);
+            try_candidate(&buf)
+        })
+}
+
 unsafe fn reovim_is_executable_in_path(name: *const u8, absolute: *mut *mut u8) -> bool {
+    let Some(dirs) = getenv_bytes(c"PATH") else {
+        return false;
+    };
     // SAFETY: Caller passes a valid NUL-terminated `name` and optional writable `absolute`.
     unsafe {
-        let env = reovim_os_getenv(c"PATH".as_ptr().cast());
-        if env.is_null() {
-            return false;
-        }
-        let dirs = CStr::from_ptr(env.cast()).to_bytes();
-        let sep = ENV_SEP;
-        let size = length(name) + dirs.len() + 2;
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         #[cfg(windows)]
         let prepend = !crate::environment::reovim_os_env_exists(
             c"NoDefaultCurrentDirectoryInExePath".as_ptr().cast(),
@@ -300,19 +324,15 @@ unsafe fn reovim_is_executable_in_path(name: *const u8, absolute: *mut *mut u8) 
         ) && shell_contains(b"cmd.exe");
         #[cfg(not(windows))]
         let prepend = false;
-        let mut buf = vec![0u8; size + if prepend { 2 } else { 0 }];
-        let found = prepend
-            .then_some(&b"."[..])
-            .into_iter()
-            .chain(dirs.split(|&b| b == sep))
-            .any(|dir| {
-                buf[..dir.len()].copy_from_slice(dir);
-                buf[dir.len()] = 0;
-                crate::paths::native::append(buf.as_mut_ptr(), name, buf.len());
-                reovim_is_executable_ext(buf.as_ptr(), absolute)
-            });
-        xfree(env.cast());
-        found
+        find_executable_in_path_bytes(
+            name_bytes,
+            &dirs,
+            ENV_SEP,
+            crate::paths::native::separator_byte(),
+            crate::paths::native::is_separator,
+            prepend,
+            |candidate_z| reovim_is_executable_ext(candidate_z.as_ptr(), absolute),
+        )
     }
 }
 
@@ -366,5 +386,49 @@ mod tests {
         assert_eq!(classify_unix_nodetype(DIR | 0o755, MASK, DIR), 0);
         assert_eq!(classify_unix_nodetype(S_IFBLK | 0o600, MASK, DIR), 2);
         assert_eq!(classify_unix_nodetype(CHR | 0o600, MASK, DIR), 1);
+    }
+
+    #[test]
+    fn find_executable_in_path_bytes_walks_dirs_and_stops_on_match() {
+        let mut tried = Vec::new();
+        let found = find_executable_in_path_bytes(
+            b"rvim",
+            b"/usr/local/bin:/usr/bin/:/bin",
+            b':',
+            b'/',
+            |b| b == b'/',
+            false,
+            |cand| {
+                tried.push(cand.to_vec());
+                cand == b"/usr/bin/rvim\0"
+            },
+        );
+        assert!(found);
+        assert_eq!(
+            tried,
+            vec![
+                b"/usr/local/bin/rvim\0".to_vec(),
+                b"/usr/bin/rvim\0".to_vec()
+            ]
+        );
+
+        let mut tried_dot = Vec::new();
+        let found_dot = find_executable_in_path_bytes(
+            b"tool",
+            b"/bin",
+            b':',
+            b'/',
+            |b| b == b'/',
+            true,
+            |cand| {
+                tried_dot.push(cand.to_vec());
+                false
+            },
+        );
+        assert!(!found_dot);
+        assert_eq!(
+            tried_dot,
+            vec![b"./tool\0".to_vec(), b"/bin/tool\0".to_vec()]
+        );
     }
 }
