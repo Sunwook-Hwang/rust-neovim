@@ -290,6 +290,82 @@ fn append_quoted(out: &mut Vec<u8>, name: &[u8]) {
         out.push(b'\'');
     }
 }
+fn format_invalid_error(name: &[u8], text: Option<&[u8]>, n: i64, quote: bool) -> Vec<u8> {
+    let number = if text.is_none() {
+        Some(n.to_string())
+    } else {
+        None
+    };
+    let value = match (text, &number) {
+        (Some(t), _) => t,
+        (None, Some(num)) => num.as_bytes(),
+        (None, None) => unreachable!(),
+    };
+    let suffix = if text.is_none() || !value.is_empty() {
+        2 + value.len() + if quote && text.is_some() { 2 } else { 0 }
+    } else {
+        0
+    };
+    let mut out = Vec::with_capacity(8 + quoted_len(name) + suffix);
+    out.extend_from_slice(b"Invalid ");
+    append_quoted(&mut out, name);
+    if suffix != 0 {
+        out.extend_from_slice(b": ");
+        if quote && text.is_some() {
+            out.push(b'\'');
+        }
+        out.extend_from_slice(value);
+        if quote && text.is_some() {
+            out.push(b'\'');
+        }
+    }
+    out
+}
+
+fn format_expected_error(name: &[u8], want: &[u8], got: Option<&[u8]>) -> Vec<u8> {
+    let mut out =
+        Vec::with_capacity(8 + quoted_len(name) + 11 + want.len() + got.map_or(0, |g| 6 + g.len()));
+    out.extend_from_slice(b"Invalid ");
+    append_quoted(&mut out, name);
+    out.extend_from_slice(b": expected ");
+    out.extend_from_slice(want);
+    if let Some(got) = got {
+        out.extend_from_slice(b", got ");
+        out.extend_from_slice(got);
+    }
+    out
+}
+
+fn format_required_error(name: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10 + quoted_len(name));
+    out.extend_from_slice(b"Required: ");
+    append_quoted(&mut out, name);
+    out
+}
+
+fn format_conflict_error(name: &[u8], other: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(11 + name.len() + 19 + quoted_len(other));
+    out.extend_from_slice(b"Conflict: '");
+    out.extend_from_slice(name);
+    out.extend_from_slice(b"' not allowed with ");
+    append_quoted(&mut out, other);
+    out
+}
+
+fn format_exception_error(name: &[u8], line: i32, value: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if !name.is_empty() {
+        out.extend_from_slice(name);
+        if line != 0 {
+            out.extend_from_slice(b", line ");
+            out.extend_from_slice(line.to_string().as_bytes());
+        }
+        out.extend_from_slice(b": ");
+    }
+    out.extend_from_slice(value);
+    out
+}
+
 pub(crate) unsafe fn invalid(
     err: *mut Error,
     name: *const u8,
@@ -297,36 +373,14 @@ pub(crate) unsafe fn invalid(
     n: i64,
     quote: bool,
 ) {
+    // SAFETY: Caller passes valid `err`, NUL-terminated `name`, and optional NUL-terminated `text`.
     unsafe {
-        let name = bytes(name);
-        let number = if text.is_null() {
-            Some(n.to_string())
-        } else {
-            None
-        };
-        let value = if let Some(ref number) = number {
-            number.as_bytes()
-        } else {
-            bytes(text)
-        };
-        let suffix = if text.is_null() || !value.is_empty() {
-            2 + value.len() + if quote && !text.is_null() { 2 } else { 0 }
-        } else {
-            0
-        };
-        let mut out = Vec::with_capacity(8 + quoted_len(name) + suffix);
-        out.extend_from_slice(b"Invalid ");
-        append_quoted(&mut out, name);
-        if suffix != 0 {
-            out.extend_from_slice(b": ");
-            if quote && !text.is_null() {
-                out.push(b'\'');
-            }
-            out.extend_from_slice(value);
-            if quote && !text.is_null() {
-                out.push(b'\'');
-            }
-        }
+        let out = format_invalid_error(
+            bytes(name),
+            (!text.is_null()).then(|| bytes(text)),
+            n,
+            quote,
+        );
         set_error(err, 1, &out);
     }
 }
@@ -336,49 +390,27 @@ pub(crate) unsafe fn expected(
     want: *const u8,
     actual: *const u8,
 ) {
+    // SAFETY: Caller passes valid `err`, NUL-terminated `name`/`want`, and optional NUL-terminated `actual`.
     unsafe {
-        let name = bytes(name);
-        let want = bytes(want);
-        let got = if actual.is_null() {
-            &[][..]
-        } else {
-            bytes(actual)
-        };
-        let mut out = Vec::with_capacity(
-            8 + quoted_len(name)
-                + 11
-                + want.len()
-                + if actual.is_null() { 0 } else { 6 + got.len() },
+        let out = format_expected_error(
+            bytes(name),
+            bytes(want),
+            (!actual.is_null()).then(|| bytes(actual)),
         );
-        out.extend_from_slice(b"Invalid ");
-        append_quoted(&mut out, name);
-        out.extend_from_slice(b": expected ");
-        out.extend_from_slice(want);
-        if !actual.is_null() {
-            out.extend_from_slice(b", got ");
-            out.extend_from_slice(got);
-        }
         set_error(err, 1, &out);
     }
 }
 unsafe fn required(err: *mut Error, name: *const u8) {
+    // SAFETY: Caller passes valid `err` and NUL-terminated `name`.
     unsafe {
-        let name = bytes(name);
-        let mut out = Vec::with_capacity(10 + quoted_len(name));
-        out.extend_from_slice(b"Required: ");
-        append_quoted(&mut out, name);
+        let out = format_required_error(bytes(name));
         set_error(err, 1, &out);
     }
 }
 unsafe fn conflict(err: *mut Error, name: *const u8, other: *const u8) {
+    // SAFETY: Caller passes valid `err` and NUL-terminated `name`/`other`.
     unsafe {
-        let name = bytes(name);
-        let other = bytes(other);
-        let mut out = Vec::with_capacity(11 + name.len() + 19 + quoted_len(other));
-        out.extend_from_slice(b"Conflict: '");
-        out.extend_from_slice(name);
-        out.extend_from_slice(b"' not allowed with ");
-        append_quoted(&mut out, other);
+        let out = format_conflict_error(bytes(name), bytes(other));
         set_error(err, 1, &out);
     }
 }
@@ -423,11 +455,12 @@ unsafe fn check_strings(arr: Array, name: *const u8, no_newline: bool, err: *mut
             let item = *arr.items.add(i);
             if item.kind != 4 {
                 let label = format_item_label(bytes(name));
-                const { assert!(IOSIZE > 0) };
-                let n = label.len().min(IOSIZE - 1);
-                ptr::copy_nonoverlapping(label.as_ptr(), helpers_hf::scratch(), n);
-                *helpers_hf::scratch().add(n) = 0;
-                expected(err, helpers_hf::scratch(), typename(4), typename(item.kind));
+                let out = format_expected_error(
+                    &label,
+                    bytes(typename(4)),
+                    Some(bytes(typename(item.kind))),
+                );
+                set_error(err, 1, &out);
                 return false;
             }
             let s = item.data.string;
@@ -1125,16 +1158,7 @@ unsafe fn try_leave(s: *const TryState, err: *mut Error) {
                 .read();
             let line = exception.byte_add(EXCEPT_THROW_LNUM).cast::<i32>().read();
             let value = exception.byte_add(EXCEPT_VALUE).cast::<*const u8>().read();
-            let mut out = Vec::new();
-            if *name != 0 {
-                out.extend_from_slice(bytes(name));
-                if line != 0 {
-                    out.extend_from_slice(b", line ");
-                    out.extend_from_slice(line.to_string().as_bytes());
-                }
-                out.extend_from_slice(b": ");
-            }
-            out.extend_from_slice(bytes(value));
+            let out = format_exception_error(bytes(name), line, bytes(value));
             set_error(err, 0, &out);
             crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
@@ -1926,5 +1950,43 @@ mod tests {
         assert_eq!(super::truncate_at_nul(b"a"), b"a");
         assert_eq!(super::truncate_at_nul(b"abc\0def"), b"abc");
         assert_eq!(super::truncate_at_nul(b"abcdef"), b"abcdef");
+    }
+
+    #[test]
+    fn api_error_formatters_cover_quoting_numbers_and_exceptions() {
+        assert_eq!(
+            super::format_invalid_error(b"buffer id", None, 42, false),
+            b"Invalid buffer id: 42"
+        );
+        assert_eq!(
+            super::format_invalid_error(b"mode", Some(b"xyz"), 0, true),
+            b"Invalid 'mode': 'xyz'"
+        );
+        assert_eq!(
+            super::format_invalid_error(b"mode", Some(b""), 0, true),
+            b"Invalid 'mode'"
+        );
+        assert_eq!(
+            super::format_expected_error(b"opts", b"Dict", Some(b"Integer")),
+            b"Invalid 'opts': expected Dict, got Integer"
+        );
+        assert_eq!(
+            super::format_expected_error(b"'lines' item", b"String", None),
+            b"Invalid 'lines' item: expected String"
+        );
+        assert_eq!(super::format_required_error(b"buf"), b"Required: 'buf'");
+        assert_eq!(
+            super::format_conflict_error(b"a", b"b"),
+            b"Conflict: 'a' not allowed with 'b'"
+        );
+        assert_eq!(
+            super::format_exception_error(b"foo.vim", 12, b"boom"),
+            b"foo.vim, line 12: boom"
+        );
+        assert_eq!(
+            super::format_exception_error(b"foo.vim", 0, b"boom"),
+            b"foo.vim: boom"
+        );
+        assert_eq!(super::format_exception_error(b"", 5, b"boom"), b"boom");
     }
 }
