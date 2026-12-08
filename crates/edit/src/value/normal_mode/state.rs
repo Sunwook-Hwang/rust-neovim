@@ -200,10 +200,7 @@ pub fn reovim_normal_cmd(oap: &mut OperatorArguments, toplevel: bool) {
     core::mem::swap(&mut storage.oa, oap);
     normal_prepare(&mut storage);
     let key = buffer::reovim_safe_vgetc();
-    // SAFETY: `storage.state` is the `VimState` header of a live `NormalState`.
-    unsafe {
-        commands::normal_execute(&raw mut storage.state, key);
-    }
+    commands::normal_execute_state(&mut storage, key);
     core::mem::swap(&mut storage.oa, oap);
 }
 
@@ -232,7 +229,6 @@ pub fn reovim_check_text_or_curbuf_locked(mut oa: Option<&mut OperatorArguments>
 }
 pub(super) use reovim_check_text_or_curbuf_locked as check_text_or_curbuf_locked;
 
-const NV_CMDS_LEN: usize = 188;
 const KEYS_LEN: usize = 21;
 const NV_NCH: u16 = 1;
 const NV_NCH_NOP: u16 = 3;
@@ -241,17 +237,12 @@ const NV_SS: u16 = 16;
 const NV_SSS: u16 = 32;
 const NV_STS: u16 = 64;
 
-fn command_flags(idx: i32) -> u16 {
-    if idx < 0 || (idx as usize) >= NV_CMDS_LEN {
-        return 0;
-    }
-    // SAFETY: `idx` is bounds-checked against the static `NV_CMDS_LEN`-element `NV_CMDS` table.
-    unsafe { (*crate::value::normal_mode::host::commands().add(idx as usize)).flags }
+pub(super) fn command_flags(idx: i32) -> u16 {
+    crate::value::normal_mode::retired::command_flags(idx)
 }
 
-fn keys_table() -> &'static [i32; KEYS_LEN] {
-    // SAFETY: `host::keys()` points to the static `KEYS_LEN`-element `KEYS` array.
-    unsafe { &*crate::value::normal_mode::host::keys().cast::<[i32; KEYS_LEN]>() }
+pub(super) fn keys_table() -> &'static [i32; KEYS_LEN] {
+    crate::value::normal_mode::retired::keys_table()
 }
 
 fn start_selection_keys_enabled() -> bool {
@@ -535,9 +526,14 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
     false
 }
 
-fn msg_nowait_active() -> bool {
+pub(super) fn msg_nowait_get_or_set(next: Option<bool>) -> bool {
     // SAFETY: Single-threaded editor runtime; `nowait` is a live `*mut bool`.
-    unsafe { *crate::message::host::nowait() }
+    unsafe {
+        match next {
+            Some(v) => crate::message::host::nowait().replace(v),
+            None => *crate::message::host::nowait(),
+        }
+    }
 }
 
 fn error_silent_count() -> i32 {
@@ -563,7 +559,7 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
         && (reovim_base::editor_globals::msg_didout()
             || (reovim_base::editor_globals::msg_didany()
                 && reovim_base::editor_globals::msg_scroll() != 0))
-        && !msg_nowait_active()
+        && !msg_nowait_get_or_set(None)
         && crate::value::normal_mode::retired::callbacks::key_typed();
     (mode_overwrites_message
         || (restart
@@ -671,10 +667,7 @@ fn normal_redraw_mode_message() {
 
 fn validate_current_cursor() {
     crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        // SAFETY: Single-threaded editor runtime; `w` is the live current window.
-        unsafe {
-            crate::cursor::viewport::reovim_validate_cursor(w.as_ptr());
-        }
+        crate::cursor::viewport::validate_cursor_win(w.raw());
     });
 }
 
@@ -752,19 +745,13 @@ fn terminal_check_refresh() {
 }
 
 fn check_change_events() {
-    // SAFETY: Single-threaded editor runtime; `change_events()` is a live static `NormalEvents`.
-    let events = unsafe { &*crate::value::normal_mode::host::change_events() };
-    crate::value::normal_events::reovim_normal_check_change_events(events);
+    crate::value::normal_events::reovim_normal_check_change_events(
+        crate::value::normal_mode::retired::normal_events(),
+    );
 }
 
 fn with_curtab_mut<R>(f: impl FnOnce(&mut reovim_state::typed_refs::LiveTabpageMut<'_>) -> R) -> R {
-    // SAFETY: Single-threaded editor runtime; `current_tab()` points to a live mutable `tabpage_T`.
-    let mut live = unsafe {
-        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-            *crate::value::window::host::current_tab(),
-        )
-        .as_live_mut()
-    };
+    let mut live = crate::value::window::host::curtab_live_mut().expect("curtab is live");
     f(&mut live)
 }
 

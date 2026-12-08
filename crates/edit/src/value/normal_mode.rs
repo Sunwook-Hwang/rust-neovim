@@ -102,13 +102,11 @@ impl Drop for InsertStateGuard {
 }
 
 fn keys_table() -> &'static [i32; 21] {
-    // SAFETY: `host::keys()` points to the static 21-element `KEYS` table.
-    unsafe { &*host::keys().cast::<[i32; 21]>() }
+    retired::keys_table()
 }
 
 fn fdo_ids_table() -> &'static [i32; 5] {
-    // SAFETY: `host::fdo_ids()` points to the static 5-element `FDO_IDS` table.
-    unsafe { &*host::fdo_ids().cast::<[i32; 5]>() }
+    retired::fdo_ids_table()
 }
 
 #[inline]
@@ -547,14 +545,18 @@ pub fn reovim_op_pending() -> bool {
 }
 use reovim_op_pending as op_pending;
 
+pub(super) fn set_vcount_values(count: i64, count1: i64, set_prevcount: bool) {
+    // SAFETY: Single-threaded editor runtime; `set_vcount` updates v:count/v:count1/v:prevcount.
+    unsafe {
+        retired::set_vcount(count, count1, set_prevcount);
+    }
+}
+
 /// Set v:count and v:count1 according to "cap".
 /// Set v:prevcount only when "set_prevcount" is true.
 fn set_vcount_ca(cap: &Command, set_prevcount: &mut bool) {
     let (count, count1) = compute_vcount(cap.count, cap.operator_count);
-    // SAFETY: Single-threaded editor runtime; `set_vcount` updates v:count/v:count1/v:prevcount.
-    unsafe {
-        retired::set_vcount(count, count1, *set_prevcount);
-    }
+    set_vcount_values(count, count1, *set_prevcount);
     *set_prevcount = false; // only set v:prevcount once
 }
 

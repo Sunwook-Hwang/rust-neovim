@@ -77,8 +77,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 key = ptr::null_mut();
             }
         }
-        let lang = replace
-            || (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags & 8 != 0;
+        let lang = replace || command_flags(s.idx) & 8 != 0;
         if !key.is_null() {
             if replace {
                 *crate::value::normal_mode::host::state() = 0x110;
@@ -108,10 +107,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
             s.need_flushbuf |= showcmd::add_to_showcmd(*key);
             if !literal {
                 if *key == 11
-                    && ((*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags
-                        & 8
-                        != 0
-                        || g)
+                    && (command_flags(s.idx) & 8 != 0 || g)
                     && !core::ffi::CStr::from_ptr(
                         (*crate::value::window::host::buffer_cpoptions()).cast(),
                     )
@@ -183,10 +179,7 @@ fn normal_finish_command(s: &mut NormalState) {
         if !s.command_finished {
             if !*crate::value::normal_mode::host::finish_op()
                 && s.oa.operation == OP_NOP
-                && (s.idx < 0
-                    || (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags
-                        & 0x100
-                        == 0)
+                && command_flags(s.idx) & 0x100 == 0
             {
                 clearop(&mut s.oa);
                 reset_register();
@@ -194,8 +187,8 @@ fn normal_finish_command(s: &mut NormalState) {
             if s.old_mapped_len > 0 {
                 s.old_mapped_len = buffer::reovim_typebuf_maplen();
             }
-            if s.ca.character != *crate::value::normal_mode::host::keys().add(K_IGNORE)
-                && s.ca.character != *crate::value::normal_mode::host::showcmd_ignored().add(4)
+            if s.ca.character != keys_table()[K_IGNORE]
+                && s.ca.character != crate::value::normal_mode::retired::showcmd_ignored()[4]
             {
                 visual_op = *crate::value::normal_mode::host::visual_active()
                     && !matches!(s.oa.operation, OP_NOP | 10);
@@ -209,7 +202,7 @@ fn normal_finish_command(s: &mut NormalState) {
                 normal_redraw_mode_message();
             }
         }
-        *crate::message::host::nowait() = false;
+        let _ = msg_nowait_get_or_set(Some(false));
         if *crate::value::normal_mode::host::finish_op() || visual_op {
             reset_register();
         }
@@ -300,9 +293,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
             clearopbeep(&mut s.oa);
             return false;
         }
-        if (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags & 0x200 != 0
-            && check_text_or_curbuf_locked(Some(&mut s.oa))
-        {
+        if command_flags(s.idx) & 0x200 != 0 && check_text_or_curbuf_locked(Some(&mut s.oa)) {
             return false;
         }
         if *crate::value::normal_mode::host::visual_active()
@@ -317,7 +308,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
             != 0
             && *crate::input::buffer::buffer_hf::key_typed()
             && !reovim_base::editor_globals::key_stuffed()
-            && (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags & 0x80 != 0
+            && command_flags(s.idx) & 0x80 != 0
         {
             normal_invert_horizontal(s);
         }
@@ -327,7 +318,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         if s.need_flushbuf {
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
-        if s.ca.character != *crate::value::normal_mode::host::keys().add(K_IGNORE)
+        if s.ca.character != keys_table()[K_IGNORE]
             && s.ca.character != crate::input::state::EVENT_KEY
         {
             *crate::value::normal_mode::host::did_cursorhold() = false;
@@ -337,7 +328,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
             clearop(&mut s.oa);
             return false;
         }
-        if s.ca.character != *crate::value::normal_mode::host::keys().add(K_IGNORE) {
+        if s.ca.character != keys_table()[K_IGNORE] {
             reovim_base::editor_globals::set_msg_didout(false);
             reovim_base::editor_globals::set_msg_col(0);
         }
@@ -345,7 +336,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         if !*crate::value::normal_mode::host::visual_active()
             && *crate::value::normal_mode::host::start_selection_keys()
         {
-            let flags = (*crate::value::normal_mode::host::commands().add(s.idx as usize)).flags;
+            let flags = command_flags(s.idx);
             if flags & NV_SS != 0 {
                 start_selection();
                 unshift_special(&mut s.ca);
@@ -359,92 +350,89 @@ fn dispatch_command(s: &mut NormalState) -> bool {
                 );
             }
         }
-        let command = &*crate::value::normal_mode::host::commands().add(s.idx as usize);
-        s.ca.argument = i32::from(command.argument);
-        (command.handler)(&mut s.ca);
+        if let Some(command) = crate::value::normal_mode::retired::normal_command(s.idx) {
+            s.ca.argument = i32::from(command.cmd_arg);
+            (command.cmd_func)(&mut s.ca);
+        }
         true
     }
+}
+
+pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
+    s.command_finished = false;
+    s.ctrl_w = false;
+    s.old_col = crate::value::window::host::curwin_live()
+        .expect("curwin is live")
+        .read(reovim_state::typed_refs::win::CURSWANT);
+    s.c = crate::input::reader::language(key, crate::input::state::reovim_get_real_state() != 0x40);
+    let visual_active = crate::value::normal_mode::retired::callbacks::visual_active();
+    if reovim_base::editor_globals::restart_edit() == 0 {
+        s.old_mapped_len = 0;
+    } else if s.old_mapped_len != 0
+        || (visual_active && s.mapped_len == 0 && buffer::reovim_typebuf_maplen() > 0)
+    {
+        s.old_mapped_len = buffer::reovim_typebuf_maplen();
+    }
+    if s.c == 0 {
+        s.c = crate::value::normal_mode::ZERO_KEY as i32;
+    }
+    if visual_active
+        && visual_select_active()
+        && (crate::value::mbyte::isprintc_direct(s.c)
+            || matches!(s.c, 10 | 13)
+            || s.c == crate::value::normal_mode::KEYPAD_ENTER as i32)
+    {
+        let len = buffer::reovim_ins_char_typebuf(
+            reovim_base::editor_globals::vgetc_char(),
+            reovim_base::editor_globals::vgetc_mod_mask(),
+            true,
+        );
+        if crate::value::normal_mode::retired::callbacks::key_typed() {
+            buffer::reovim_ungetchars(len);
+        }
+        s.c = i32::from(if reovim_base::editor_globals::restart_edit() != 0 {
+            b'd'
+        } else {
+            b'c'
+        });
+        let _ = msg_nowait_get_or_set(Some(true));
+        s.old_mapped_len = 0;
+    }
+    s.need_flushbuf = showcmd::add_to_showcmd(s.c);
+    while normal_get_command_count(s) {}
+    if s.c == crate::input::state::EVENT_KEY {
+        s.oa.previous_operator_count = s.ca.operator_count;
+        s.oa.previous_count = s.ca.count;
+    } else {
+        s.ca.count = combine_operator_count(s.ca.count, s.ca.operator_count);
+    }
+    s.ca.operator_count = s.ca.count;
+    s.ca.count_one = if s.ca.count == 0 { 1 } else { s.ca.count };
+    if s.toplevel && buffer::reovim_readbuf1_empty() {
+        crate::value::normal_mode::set_vcount_values(
+            i64::from(s.ca.count),
+            i64::from(s.ca.count_one),
+            s.set_prevcount,
+        );
+    }
+    if s.ctrl_w {
+        s.ca.next = s.c;
+        s.ca.character = 23;
+    } else {
+        s.ca.character = s.c;
+    }
+    refresh_index(s);
+    if !dispatch_command(s) {
+        s.command_finished = true;
+    }
+    normal_finish_command(s);
+    1
 }
 
 /// # Safety
 /// `state` is the `VimState` header of a live `NormalState`.
 pub unsafe fn reovim_normal_execute(state: *mut VimState, key: i32) -> i32 {
     // SAFETY: `state` is the `VimState` header of a live `NormalState`.
-    unsafe {
-        let s = &mut *state.cast::<NormalState>();
-        s.command_finished = false;
-        s.ctrl_w = false;
-        s.old_col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::normal_mode::host::current_win(),
-        )
-        .read(reovim_state::typed_refs::win::CURSWANT);
-        s.c = crate::input::reader::language(
-            key,
-            crate::input::state::reovim_get_real_state() != 0x40,
-        );
-        if reovim_base::editor_globals::restart_edit() == 0 {
-            s.old_mapped_len = 0;
-        } else if s.old_mapped_len != 0
-            || (*crate::value::normal_mode::host::visual_active()
-                && s.mapped_len == 0
-                && buffer::reovim_typebuf_maplen() > 0)
-        {
-            s.old_mapped_len = buffer::reovim_typebuf_maplen();
-        }
-        if s.c == 0 {
-            s.c = crate::value::normal_mode::ZERO_KEY as i32;
-        }
-        if *crate::value::normal_mode::host::visual_active()
-            && *crate::value::normal_mode::host::visual_select()
-            && (crate::options::retired::vim_isprintc(s.c)
-                || matches!(s.c, 10 | 13)
-                || s.c == crate::value::normal_mode::KEYPAD_ENTER as i32)
-        {
-            let len = buffer::reovim_ins_char_typebuf(
-                reovim_base::editor_globals::vgetc_char(),
-                reovim_base::editor_globals::vgetc_mod_mask(),
-                true,
-            );
-            if *crate::input::buffer::buffer_hf::key_typed() {
-                buffer::reovim_ungetchars(len);
-            }
-            s.c = i32::from(if reovim_base::editor_globals::restart_edit() != 0 {
-                b'd'
-            } else {
-                b'c'
-            });
-            *crate::message::host::nowait() = true;
-            s.old_mapped_len = 0;
-        }
-        s.need_flushbuf = showcmd::add_to_showcmd(s.c);
-        while normal_get_command_count(s) {}
-        if s.c == crate::input::state::EVENT_KEY {
-            s.oa.previous_operator_count = s.ca.operator_count;
-            s.oa.previous_count = s.ca.count;
-        } else {
-            s.ca.count = combine_operator_count(s.ca.count, s.ca.operator_count);
-        }
-        s.ca.operator_count = s.ca.count;
-        s.ca.count_one = if s.ca.count == 0 { 1 } else { s.ca.count };
-        if s.toplevel && buffer::reovim_readbuf1_empty() {
-            crate::value::normal_mode::retired::set_vcount(
-                i64::from(s.ca.count),
-                i64::from(s.ca.count_one),
-                s.set_prevcount,
-            );
-        }
-        if s.ctrl_w {
-            s.ca.next = s.c;
-            s.ca.character = 23;
-        } else {
-            s.ca.character = s.c;
-        }
-        refresh_index(s);
-        if !dispatch_command(s) {
-            s.command_finished = true;
-        }
-        normal_finish_command(s);
-        1
-    }
+    let s = unsafe { &mut *state.cast::<NormalState>() };
+    normal_execute_state(s, key)
 }
-pub(super) use reovim_normal_execute as normal_execute;

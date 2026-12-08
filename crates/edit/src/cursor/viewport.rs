@@ -668,7 +668,15 @@ viewport!(reovim_validate_cursor_col,(w:*mut c_void)->(),h,{
 });
 viewport!(reovim_validate_virtcol,(w:*mut c_void)->(),h,{validate_vcol(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_validate_cheight,(w:*mut c_void)->(),h,{validate_height(WindowRef::from_raw_unchecked(w))});
-viewport!(reovim_validate_cursor,(w:*mut c_void)->(),h,{let win=WindowRef::from_raw_unchecked(w);crate::cursor::reovim_check_cursor_lnum(w);check_moved(win);if *flags(win)&3!=3{scroll::columns_win(win,true);}});
+/// Validate the cursor line number, movement state, and viewport columns for `win`.
+pub fn validate_cursor_win(win: WindowRef) {
+    crate::cursor::check_cursor_lnum(win);
+    check_moved(win);
+    if super::win_flags_get(win) & 3 != 3 {
+        scroll::columns_win(win, true);
+    }
+}
+viewport!(reovim_validate_cursor,(w:*mut c_void)->(),h,{validate_cursor_win(WindowRef::from_raw_unchecked(w));});
 viewport!(reovim_validate_botline_win,(w:*mut c_void)->(),h,{let win=WindowRef::from_raw_unchecked(w);if *flags(win)&32==0{botline(win);}});
 viewport!(reovim_set_empty_rows,(w:*mut c_void,used:i32)->(),h,{empty_rows(WindowRef::from_raw_unchecked(w),used)});
 viewport!(reovim_plines_correct_topline,(w:*mut c_void,n:i32,next:*mut i32,limit:bool,folded:*mut bool)->i32,h,{correct_topline(WindowRef::from_raw_unchecked(w),n,next.as_mut(),limit,folded.as_mut())});

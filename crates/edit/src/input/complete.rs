@@ -2490,8 +2490,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn validate_cursor(win: WindowRef) {
-        // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-        unsafe { crate::cursor::viewport::reovim_validate_cursor(win.as_ptr()) }
+        crate::cursor::viewport::validate_cursor_win(win);
     }
 
     #[inline]

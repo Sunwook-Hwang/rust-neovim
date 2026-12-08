@@ -313,11 +313,11 @@ const getexline: LineGetter = unsafe { core::mem::transmute::<ExLine, LineGetter
 
 /// `struct nv_cmd` of normal.c.
 #[repr(C)]
-struct NvCmd {
+pub(super) struct NvCmd {
     cmd_char: i32,
-    cmd_func: fn(&mut Command),
-    cmd_flags: u16,
-    cmd_arg: i16,
+    pub(super) cmd_func: fn(&mut Command),
+    pub(super) cmd_flags: u16,
+    pub(super) cmd_arg: i16,
 }
 const NV_CMDS_SIZE: usize = 188;
 /// One entry for every Normal or Visual mode command (`nv_cmds[]`, same order).
@@ -1468,6 +1468,30 @@ pub(crate) fn find_normal_command(key: i32) -> i32 {
     let (index, max_linear) = &*NV_CMD_INDEX;
     super::command_index::find_command_keys(key, &NV_CMDS, |c| c.cmd_char, index, *max_linear)
 }
+
+pub(super) fn normal_command(idx: i32) -> Option<&'static NvCmd> {
+    usize::try_from(idx).ok().and_then(|i| NV_CMDS.get(i))
+}
+
+pub(super) fn command_flags(idx: i32) -> u16 {
+    normal_command(idx).map_or(0, |cmd| cmd.cmd_flags)
+}
+
+pub(super) fn fdo_ids_table() -> &'static [i32; 5] {
+    &FDO_IDS
+}
+
+pub(super) fn keys_table() -> &'static [i32; 21] {
+    &KEYS
+}
+
+pub(super) fn showcmd_ignored() -> &'static [i32; 23] {
+    &SHOWCMD_IGNORED
+}
+
+pub(super) fn normal_events() -> &'static crate::value::normal_events::NormalEvents {
+    &NORMAL_EVENTS
+}
 /// `reovim_normal_mode_fdo[]`: kOptFdoFlagHor, kOptFdoFlagSearch, kOptFdoFlagPercent, kOptFdoFlagMark, kOptFdoFlagJump.
 static FDO_IDS: [i32; 5] = [4, 64, 16, 8, 1024];
 /// `reovim_normal_mode_keys[]`: K_S_RIGHT, K_RIGHT, K_S_LEFT, K_LEFT, K_S_UP, K_UP, K_S_DOWN, K_DOWN, K_S_HOME, K_HOME, K_S_END, K_END, K_DEL, K_KDEL, K_BS, K_CMDWIN, K_IGNORE, K_INS, K_KINS, K_C_RIGHT, K_C_LEFT.
@@ -1481,31 +1505,18 @@ static SHOWCMD_IGNORED: [i32; 23] = [
     -19709, -19965, -20221, -23037, -23293, -23549, -23805, -24061, -24317, -26365, 0,
 ];
 
-/// `ReovimNormalEvents` of normal.c (the layout of `value::normal_events::NormalEvents`).
-#[repr(C)]
-struct Events {
-    last_window: *mut c_void,
-    last_cursor: *mut c_void,
-    changedtick: usize,
-    last_tick: usize,
-    modified_pending: usize,
-    cursor_moved: i32,
-    text_changed: i32,
-    modified_set: i32,
-}
-// SAFETY: immutable; the pointers name process-lifetime objects.
-unsafe impl Sync for Events {}
 /// `normal_events` of normal.c.
-static NORMAL_EVENTS: Events = Events {
-    last_window: globals::last_cursormoved_win.get().cast(),
-    last_cursor: globals::last_cursormoved.get().cast(),
-    changedtick: 224,
-    last_tick: 248,
-    modified_pending: 212,
-    cursor_moved: 39,
-    text_changed: 124,
-    modified_set: 8,
-};
+static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
+    crate::value::normal_events::NormalEvents {
+        last_window: globals::last_cursormoved_win.get().cast(),
+        last_cursor: globals::last_cursormoved.get().cast(),
+        changedtick: 224,
+        last_tick: 248,
+        modified_pending: 212,
+        cursor_moved: 39,
+        text_changed: 124,
+        modified_set: 8,
+    };
 
 /// Fixed scalars are the C initializer values; pointers name the same C objects.
 /// A callback address; immutable and process-lifetime.

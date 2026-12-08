@@ -6,15 +6,18 @@ use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, win
 
 #[repr(C)]
 pub struct NormalEvents {
-    last_window: *mut *mut c_void,
-    last_cursor: *mut Position,
-    changedtick: usize,
-    last_tick: usize,
-    modified_pending: usize,
-    cursor_moved: i32,
-    text_changed: i32,
-    modified_set: i32,
+    pub(crate) last_window: *mut *mut c_void,
+    pub(crate) last_cursor: *mut Position,
+    pub(crate) changedtick: usize,
+    pub(crate) last_tick: usize,
+    pub(crate) modified_pending: usize,
+    pub(crate) cursor_moved: i32,
+    pub(crate) text_changed: i32,
+    pub(crate) modified_set: i32,
 }
+
+// SAFETY: immutable; the pointers name process-lifetime objects.
+unsafe impl Sync for NormalEvents {}
 
 impl NormalEvents {
     fn watching(&self, event: i32) -> bool {
