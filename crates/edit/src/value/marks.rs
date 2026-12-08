@@ -3,8 +3,8 @@ use super::*;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char};
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveWinInfoMut,
-    LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, tab, win, wininfo,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveExarg, LiveTabpage,
+    LiveWinInfoMut, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, exarg, tab, win, wininfo,
 };
 
 #[inline]
@@ -137,9 +137,14 @@ fn win_tag_pos_offset(idx: usize) -> FieldOffset<WindowTag, Position> {
 }
 
 #[inline]
+fn win_tag_entry_offset(idx: usize) -> FieldOffset<WindowTag, [u8; MARKHOST_TAG_SIZE]> {
+    assert!(idx < TAGSTACK_CAPACITY);
+    FieldOffset::new(win::TAGSTACK.offset() + idx * MARKHOST_TAG_SIZE)
+}
+
+#[inline]
 fn os_time_now() -> u64 {
-    // SAFETY: Single-threaded editor runtime; `reovim_os_time` is always valid.
-    unsafe { crate::os_time::reovim_os_time() }
+    reovim_base::upcalls::os_time_secs()
 }
 
 #[inline]
@@ -152,14 +157,12 @@ fn xfree_ptr(p: *mut c_void) {
 
 #[inline]
 fn command_flags() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `cmdmod` global is always initialized.
-    unsafe { *host::command_flags() }
+    crate::value::window::host::command_flags_val()
 }
 
 #[inline]
 fn jump_flags() -> u32 {
-    // SAFETY: Single-threaded editor runtime; `jop_flags` global is always initialized.
-    unsafe { *host::jump_flags() }
+    crate::value::window::host::jump_options_val()
 }
 
 #[inline]
@@ -279,49 +282,116 @@ fn with_saved_cursor<R>(f: impl FnOnce(&mut Position) -> R) -> R {
     unsafe { f(&mut *host::saved_cursor()) }
 }
 
+/// Safe abstraction over jumplist storage (either a slice/array in tests or a live `win_T`).
+trait JumplistStorage {
+    fn cap(&self) -> usize;
+    fn get(&self, idx: usize) -> ExtendedMark;
+    fn set(&mut self, idx: usize, mark: ExtendedMark);
+    fn shift_left(&mut self, from: usize, end: usize, dst: usize) {
+        for offset in 0..(end - from) {
+            let val = self.get(from + offset);
+            self.set(dst + offset, val);
+        }
+    }
+}
+
+impl JumplistStorage for [ExtendedMark] {
+    fn cap(&self) -> usize {
+        self.len()
+    }
+    fn get(&self, idx: usize) -> ExtendedMark {
+        self[idx]
+    }
+    fn set(&mut self, idx: usize, mark: ExtendedMark) {
+        self[idx] = mark;
+    }
+    fn shift_left(&mut self, from: usize, end: usize, dst: usize) {
+        self.copy_within(from..end, dst);
+    }
+}
+
+impl<const N: usize> JumplistStorage for [ExtendedMark; N] {
+    fn cap(&self) -> usize {
+        N
+    }
+    fn get(&self, idx: usize) -> ExtendedMark {
+        self[idx]
+    }
+    fn set(&mut self, idx: usize, mark: ExtendedMark) {
+        self[idx] = mark;
+    }
+    fn shift_left(&mut self, from: usize, end: usize, dst: usize) {
+        self.copy_within(from..end, dst);
+    }
+}
+
+struct WindowJumplist<'a, 'w> {
+    win: &'a mut LiveWindowMut<'w>,
+}
+
+impl JumplistStorage for WindowJumplist<'_, '_> {
+    fn cap(&self) -> usize {
+        JUMPLIST_CAPACITY
+    }
+    fn get(&self, idx: usize) -> ExtendedMark {
+        self.win.as_ref().read(win_jumplist_entry_offset(idx))
+    }
+    fn set(&mut self, idx: usize, mark: ExtendedMark) {
+        self.win.write(win_jumplist_entry_offset(idx), mark);
+    }
+}
+
 fn with_window_jumplist_mut<R>(
     w: &mut LiveWindowMut<'_>,
-    f: impl FnOnce(&mut [ExtendedMark; JUMPLIST_CAPACITY], &mut i32, &mut i32) -> R,
+    f: impl FnOnce(&mut WindowJumplist<'_, '_>, &mut i32, &mut i32) -> R,
 ) -> R {
     let mut len = w.read(win::JUMPLIST_LEN);
     let mut idx = w.read(win::JUMPLIST_IDX);
-    let items_ptr = w
-        .field_ptr(win::JUMPLIST)
-        .cast::<[ExtendedMark; JUMPLIST_CAPACITY]>();
-    // SAFETY: `win::JUMPLIST` is an inline `[ExtendedMark; 100]` array inside live `win_T`,
-    // and `f` performs non-reentrant slice updates.
-    let res = unsafe { f(&mut *items_ptr, &mut len, &mut idx) };
+    let res = {
+        let mut store = WindowJumplist { win: w };
+        f(&mut store, &mut len, &mut idx)
+    };
     w.write(win::JUMPLIST_LEN, len);
     w.write(win::JUMPLIST_IDX, idx);
     res
 }
 
-fn with_window_tagstack_mut<R>(
-    w: &mut LiveWindowMut<'_>,
-    f: impl FnOnce(&mut [u8], &mut i32, &mut i32) -> R,
-) -> R {
-    let mut len = w.read(win::TAGSTACK_LEN);
-    let mut idx = w.read(win::TAGSTACK_INDEX);
-    let cur_len = (len.max(0) as usize).min(TAGSTACK_CAPACITY);
-    let ptr = w.field_ptr(win::TAGSTACK).cast::<u8>();
-    // SAFETY: `win::TAGSTACK` is an inline `[taggy_T; 20]` array of `MARKHOST_TAG_SIZE`-byte entries.
-    let buf = unsafe { core::slice::from_raw_parts_mut(ptr, cur_len * MARKHOST_TAG_SIZE) };
-    let res = f(buf, &mut len, &mut idx);
-    w.write(win::TAGSTACK_LEN, len);
-    w.write(win::TAGSTACK_INDEX, idx);
-    res
+/// Safe abstraction over fixed-size tagstack entry storage (byte slices in tests or `win_T`).
+trait TagstackStorage {
+    fn len_cap(&self) -> usize;
+    fn copy_entry(&mut self, from: usize, to: usize);
 }
 
-fn with_buf_named_marks_ref<R>(b: LiveBuffer<'_>, f: impl FnOnce(&[Mark; 26]) -> R) -> R {
-    let ptr = b.field_ptr(buf::NAMED_MARKS).cast::<[Mark; 26]>();
-    // SAFETY: `buf::NAMED_MARKS` is an inline `[Mark; 26]` array inside live `buf_T`.
-    let marks = unsafe { &*ptr };
-    f(marks)
+#[cfg(test)]
+struct ByteTagstack<'a> {
+    buf: &'a mut [u8],
+    entry_size: usize,
+}
+
+#[cfg(test)]
+impl TagstackStorage for ByteTagstack<'_> {
+    fn len_cap(&self) -> usize {
+        self.buf.len().checked_div(self.entry_size).unwrap_or(0)
+    }
+    fn copy_entry(&mut self, from: usize, to: usize) {
+        let es = self.entry_size;
+        self.buf.copy_within(from * es..(from + 1) * es, to * es);
+    }
+}
+
+impl TagstackStorage for LiveWindowMut<'_> {
+    fn len_cap(&self) -> usize {
+        TAGSTACK_CAPACITY
+    }
+    fn copy_entry(&mut self, from: usize, to: usize) {
+        let entry = self.as_ref().read(win_tag_entry_offset(from));
+        self.write(win_tag_entry_offset(to), entry);
+    }
 }
 
 #[inline]
 fn msg_ext_set_list_cmd() {
-    // SAFETY: Static NUL-terminated literal passed to editor message subsystem on the main thread.
+    // SAFETY: Static NUL-terminated message kind on the main thread.
     unsafe {
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
     }
@@ -345,7 +415,7 @@ fn msg_puts_cstr(s: &CStr) {
 
 #[inline]
 fn msg_putchar(c: i32) {
-    // SAFETY: Single-threaded editor runtime; message output subsystem is live.
+    // SAFETY: Single-threaded editor runtime; message output is initialized.
     unsafe {
         crate::message::reovim_msg_putchar(c);
     }
@@ -461,7 +531,7 @@ fn api_string(s: &[u8]) -> ApiString {
     }
 }
 fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
-    // SAFETY: Single-threaded editor runtime; autocmd event table is live.
+    // SAFETY: Single-threaded editor runtime; autocmd event table is initialized.
     if !unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(82) } {
         return;
     }
@@ -508,7 +578,7 @@ fn do_markset_autocmd(c: i8, pos: Position, b: BufferRef) {
             },
         },
     };
-    // SAFETY: `name` and `obj` are live stack values for this deferred autocmd call and `b` is live.
+    // SAFETY: `name`, `b`, and `obj` are valid for the duration of the synchronous defer call.
     unsafe {
         crate::autocmd::context::reovim_autocmd_defer(
             82,
@@ -622,28 +692,54 @@ pub unsafe fn reovim_setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut 
 }
 /// Removes all jumplist entries for buffer `num` in place, adjusting `len` and `idx`
 /// and invoking `on_drop` on each removed entry.
-fn jumplist_forget_file_slice(
-    items: &mut [ExtendedMark],
+fn jumplist_forget_file_slice<S: JumplistStorage + ?Sized>(
+    items: &mut S,
     len: &mut i32,
     idx: &mut i32,
     num: i32,
     mut on_drop: impl FnMut(ExtendedMark),
 ) {
-    let mut cur_len = (*len).max(0) as usize;
+    let mut cur_len = ((*len).max(0) as usize).min(items.cap());
     for i in (0..cur_len).rev() {
-        if items[i].mark.number == num {
-            on_drop(items[i]);
+        let entry = items.get(i);
+        if entry.mark.number == num {
+            on_drop(entry);
             if *idx > i as i32 {
                 *idx -= 1;
             }
             cur_len -= 1;
-            items.copy_within(i + 1..cur_len + 1, i);
+            items.shift_left(i + 1, cur_len + 1, i);
+        }
+    }
+    *len = cur_len as i32;
+}
+
+/// Removes matching fixed-size tagstack entries from `store` in place, adjusting `len` and `idx`.
+fn tagstack_forget_entries<S: TagstackStorage>(
+    store: &mut S,
+    len: &mut i32,
+    idx: &mut i32,
+    mut is_match: impl FnMut(&S, usize) -> bool,
+    mut on_drop: impl FnMut(&mut S, usize),
+) {
+    let mut cur_len = ((*len).max(0) as usize).min(store.len_cap());
+    for i in (0..cur_len).rev() {
+        if is_match(store, i) {
+            on_drop(store, i);
+            if *idx > i as i32 {
+                *idx -= 1;
+            }
+            cur_len -= 1;
+            for j in i..cur_len {
+                store.copy_entry(j + 1, j);
+            }
         }
     }
     *len = cur_len as i32;
 }
 
 /// Removes matching fixed-size tagstack entries from `buf` in place, adjusting `len` and `idx`.
+#[cfg(test)]
 fn tagstack_forget_file_bytes(
     buf: &mut [u8],
     entry_size: usize,
@@ -652,40 +748,40 @@ fn tagstack_forget_file_bytes(
     mut is_match: impl FnMut(&[u8]) -> bool,
     mut on_drop: impl FnMut(&mut [u8]),
 ) {
-    let mut cur_len = (*len).max(0) as usize;
-    for i in (0..cur_len).rev() {
-        let start = i * entry_size;
-        let end = start + entry_size;
-        if is_match(&buf[start..end]) {
-            on_drop(&mut buf[start..end]);
-            if *idx > i as i32 {
-                *idx -= 1;
-            }
-            cur_len -= 1;
-            let tail_end = (cur_len + 1) * entry_size;
-            buf.copy_within(end..tail_end, start);
-        }
-    }
-    *len = cur_len as i32;
+    let mut store = ByteTagstack { buf, entry_size };
+    tagstack_forget_entries(
+        &mut store,
+        len,
+        idx,
+        |s, i| {
+            let start = i * s.entry_size;
+            is_match(&s.buf[start..start + s.entry_size])
+        },
+        |s, i| {
+            let start = i * s.entry_size;
+            on_drop(&mut s.buf[start..start + s.entry_size]);
+        },
+    );
 }
 
 /// Reserves and returns the slot index for a new jumplist entry in the 100-slot ring,
 /// truncating forward entries in stack mode (`jumpoptions=stack`) and evicting slot 0 when full.
-fn jumplist_push_slot(
-    items: &mut [ExtendedMark; 100],
+fn jumplist_push_slot<S: JumplistStorage + ?Sized>(
+    items: &mut S,
     len: &mut i32,
     idx: &mut i32,
     stack_mode: bool,
     mut on_evict: impl FnMut(ExtendedMark),
 ) -> usize {
+    let cap = items.cap();
     if stack_mode && *idx < *len - 1 {
         *len = *idx + 1;
     }
     *len += 1;
-    if *len > 100 {
-        *len = 100;
-        on_evict(items[0]);
-        items.copy_within(1..100, 0);
+    if *len > cap as i32 {
+        *len = cap as i32;
+        on_evict(items.get(0));
+        items.shift_left(1, cap, 0);
     }
     *idx = *len;
     (*len - 1) as usize
@@ -707,37 +803,38 @@ fn changelist_step(idx: i32, len: i32, count: i32) -> Option<i32> {
     }
 }
 
-/// Compacts a jumplist slice in place by deduplicating `(number, line)` entries (respecting
+/// Compacts a jumplist in place by deduplicating `(number, line)` entries (respecting
 /// `stack_mode`), remapping `idx`, and invoking `on_free` with the dropped entry's `name`.
-fn compact_jumplist_slice(
-    items: &mut [ExtendedMark],
+fn compact_jumplist_slice<S: JumplistStorage + ?Sized>(
+    items: &mut S,
     len: &mut i32,
     idx: &mut i32,
     stack_mode: bool,
     mut on_free: impl FnMut(*mut u8),
 ) {
-    let cur_len = (*len).max(0) as usize;
+    let cur_len = ((*len).max(0) as usize).min(items.cap());
     let mut to = 0usize;
     for from in 0..cur_len {
         if *idx == from as i32 {
             *idx = to as i32;
         }
-        let num = items[from].mark.number;
-        let line = items[from].mark.position.line;
+        let cur = items.get(from);
+        let num = cur.mark.number;
+        let line = cur.mark.position.line;
         let dup_pos = if num != 0 {
-            items[from + 1..cur_len]
-                .iter()
-                .position(|next| next.mark.number == num && next.mark.position.line == line)
-                .map(|rel| from + 1 + rel)
+            (from + 1..cur_len).find(|&next| {
+                let entry = items.get(next);
+                entry.mark.number == num && entry.mark.position.line == line
+            })
         } else {
             None
         };
         let mustfree = dup_pos.is_some_and(|i| i == from + 1 || !stack_mode);
         if mustfree {
-            on_free(items[from].name);
+            on_free(cur.name);
         } else {
             if to != from {
-                items[to] = items[from];
+                items.set(to, cur);
             }
             to += 1;
         }
@@ -750,8 +847,8 @@ fn compact_jumplist_slice(
 
 /// Returns true when `cleanup_jumplist` should drop the trailing entry because it matches
 /// the current buffer and cursor line while `idx == len`.
-fn should_drop_trailing_jumplist_entry(
-    items: &[ExtendedMark],
+fn should_drop_trailing_jumplist_entry<S: JumplistStorage + ?Sized>(
+    items: &S,
     len: i32,
     idx: i32,
     cur_buf_num: i32,
@@ -760,7 +857,11 @@ fn should_drop_trailing_jumplist_entry(
     if len <= 0 || idx != len {
         return false;
     }
-    let last = &items[(len - 1) as usize];
+    let pos = (len - 1) as usize;
+    if pos >= items.cap() {
+        return false;
+    }
+    let last = items.get(pos);
     last.mark.number == cur_buf_num && last.mark.position.line == cur_line
 }
 
@@ -769,10 +870,7 @@ fn mark_jumplist_forget_file_live(w: &mut LiveWindowMut<'_>, num: i32) {
         return;
     }
     with_window_jumplist_mut(w, |items, len, idx| {
-        let cur_len = (*len).max(0) as usize;
-        if cur_len > 0 {
-            jumplist_forget_file_slice(&mut items[..cur_len], len, idx, num, free_extended);
-        }
+        jumplist_forget_file_slice(items, len, idx, num, free_extended);
     });
 }
 
@@ -782,38 +880,31 @@ pub fn reovim_mark_jumplist_forget_file(w: WindowRef, num: i32) {
 }
 use reovim_mark_jumplist_forget_file as mark_jumplist_forget_file;
 
-fn tagstack_clear_entry(entry: &mut [u8]) {
-    // SAFETY: `entry` is a live `MARKHOST_TAG_SIZE`-byte `taggy_T` slot inside `win_T.w_tagstack`.
+fn tagstack_clear_entry_live(w: &mut LiveWindowMut<'_>, idx: usize) {
+    let ptr = w.field_ptr(win_tag_entry_offset(idx)).cast();
+    // SAFETY: `ptr` points to live `taggy_T` slot `idx < TAGSTACK_CAPACITY` inside `win_T.w_tagstack`.
     unsafe {
-        crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(
-            entry.as_mut_ptr().cast(),
-        );
+        crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(ptr);
     }
 }
 
 pub fn reovim_mark_forget_file(w: WindowRef, num: i32) {
     let mut live_w = win_live_mut(w);
     mark_jumplist_forget_file_live(&mut live_w, num);
-    if live_w.as_ref().read(win::TAGSTACK_LEN) <= 0 {
+    let mut len = live_w.as_ref().read(win::TAGSTACK_LEN);
+    if len <= 0 {
         return;
     }
-    with_window_tagstack_mut(&mut live_w, |buf, len, idx| {
-        if !buf.is_empty() {
-            tagstack_forget_file_bytes(
-                buf,
-                MARKHOST_TAG_SIZE,
-                len,
-                idx,
-                |entry| {
-                    let fnum_bytes: [u8; 4] = entry[MARKHOST_TAG_FNUM..MARKHOST_TAG_FNUM + 4]
-                        .try_into()
-                        .unwrap();
-                    i32::from_ne_bytes(fnum_bytes) == num
-                },
-                tagstack_clear_entry,
-            );
-        }
-    });
+    let mut idx = live_w.as_ref().read(win::TAGSTACK_INDEX);
+    tagstack_forget_entries(
+        &mut live_w,
+        &mut len,
+        &mut idx,
+        |win, i| win.as_ref().read(win_tag_fnum_offset(i)) == num,
+        tagstack_clear_entry_live,
+    );
+    live_w.write(win::TAGSTACK_LEN, len);
+    live_w.write(win::TAGSTACK_INDEX, idx);
 }
 use reovim_mark_forget_file as mark_forget_file;
 
@@ -899,13 +990,11 @@ fn cleanup_jumplist_live(w: &mut LiveWindowMut<'_>, loadfiles: bool) {
     let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     let cur_line = w.as_ref().read(win::CURSOR).line;
     with_window_jumplist_mut(w, |items, len, idx| {
-        let active_len = (*len).max(0) as usize;
-        let slice = &mut items[..active_len.min(JUMPLIST_CAPACITY)];
-        compact_jumplist_slice(slice, len, idx, stack_mode, |name| xfree_ptr(name.cast()));
+        compact_jumplist_slice(items, len, idx, stack_mode, |name| xfree_ptr(name.cast()));
         if loadfiles
-            && should_drop_trailing_jumplist_entry(slice, *len, *idx, cur_buf_num, cur_line)
+            && should_drop_trailing_jumplist_entry(items, *len, *idx, cur_buf_num, cur_line)
         {
-            xfree_ptr(slice[(*len - 1) as usize].name.cast());
+            xfree_ptr(items.get((*len - 1) as usize).name.cast());
             *len -= 1;
             *idx -= 1;
         }
@@ -1006,11 +1095,11 @@ pub fn reovim_mark_get_visual(b: BufferRef, name: i32) -> *mut Mark {
 use reovim_mark_get_visual as mark_get_visual;
 
 fn find_motion_mark(name: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `curwin`/`curbuf` and textobject state are live.
-    unsafe {
-        match name {
-            123 | 125 => {
-                let mut inclusive = false;
+    match name {
+        123 | 125 => {
+            let mut inclusive = false;
+            // SAFETY: Single-threaded editor runtime; `curwin`/`curbuf` and textobject state are live.
+            unsafe {
                 crate::value::textobject_retired::findpar(
                     &raw mut inclusive,
                     if name == 125 { 1 } else { -1 },
@@ -1019,11 +1108,11 @@ fn find_motion_mark(name: i32) -> bool {
                     false,
                 )
             }
-            40 | 41 => {
-                crate::value::textobject_retired::findsent(if name == 41 { 1 } else { -1 }, 1) != 0
-            }
-            _ => false,
         }
+        40 | 41 => {
+            crate::value::textobject_retired::findsent(if name == 41 { 1 } else { -1 }, 1) != 0
+        }
+        _ => false,
     }
 }
 
@@ -1209,7 +1298,7 @@ use reovim_mark_check as mark_check;
 fn switch_to_mark_buf(m: &Mark, pcmark: bool) -> i32 {
     let cur_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
     if m.number != cur_num {
-        // SAFETY: Single-threaded editor runtime; buffer list is live.
+        // SAFETY: Single-threaded editor runtime; `m.number` and `m.position.line` are valid mark coordinates.
         if unsafe {
             crate::value::window::reovim_buflist_getfile(
                 m.number,
@@ -1326,9 +1415,14 @@ pub unsafe fn reovim_mark_move_to(m: *mut Mark, flags: i32) -> i32 {
 }
 use reovim_mark_move_to as mark_move_to;
 
-/// Pure Safe Rust search over named buffer marks (`a..=z`) for the closest mark after (`dir == 1`)
+/// Pure Safe Rust search over mark positions for the closest mark after (`dir == 1`)
 /// or before (`dir != 1`) `start`.
-fn find_next_mark(marks: &[Mark], start: Position, dir: i32, begin: bool) -> Option<usize> {
+fn find_next_mark_positions(
+    positions: impl Iterator<Item = Position>,
+    start: Position,
+    dir: i32,
+    begin: bool,
+) -> Option<usize> {
     let mut pos = start;
     if begin {
         pos.col = match dir {
@@ -1338,20 +1432,25 @@ fn find_next_mark(marks: &[Mark], start: Position, dir: i32, begin: bool) -> Opt
         };
     }
     let mut best: Option<(usize, Position)> = None;
-    for (idx, m) in marks.iter().enumerate() {
-        if m.position.line <= 0 {
+    for (idx, m_pos) in positions.enumerate() {
+        if m_pos.line <= 0 {
             continue;
         }
         let take = if dir == 1 {
-            best.is_none_or(|(_, best_pos)| less(m.position, best_pos)) && less(pos, m.position)
+            best.is_none_or(|(_, best_pos)| less(m_pos, best_pos)) && less(pos, m_pos)
         } else {
-            best.is_none_or(|(_, best_pos)| less(best_pos, m.position)) && less(m.position, pos)
+            best.is_none_or(|(_, best_pos)| less(best_pos, m_pos)) && less(m_pos, pos)
         };
         if take {
-            best = Some((idx, m.position));
+            best = Some((idx, m_pos));
         }
     }
     best.map(|(idx, _)| idx)
+}
+
+#[cfg(test)]
+fn find_next_mark(marks: &[Mark], start: Position, dir: i32, begin: bool) -> Option<usize> {
+    find_next_mark_positions(marks.iter().map(|m| m.position), start, dir, begin)
 }
 
 /// # Safety
@@ -1362,9 +1461,12 @@ pub unsafe fn reovim_getnextmark(start: *mut Position, dir: i32, begin: i32) -> 
     let Some(curbuf) = crate::value::window::host::curbuf_live() else {
         return ptr::null_mut();
     };
-    let idx = with_buf_named_marks_ref(curbuf, |marks| {
-        find_next_mark(marks, start_pos, dir, begin != 0)
-    });
+    let idx = find_next_mark_positions(
+        (0..26).map(|i| curbuf.read(buf_named_mark_pos_offset(i))),
+        start_pos,
+        dir,
+        begin != 0,
+    );
     idx.map_or(ptr::null_mut(), |i| {
         curbuf.field_ptr(buf_named_mark_offset(i))
     })
@@ -1410,8 +1512,7 @@ pub fn reovim_fmarks_check_names(b: BufferRef) {
                 w.write(off, m);
             }
         }
-        let next = w.as_ref().read(win::NEXT);
-        w_opt = live_win_mut_from_raw(next);
+        w_opt = w.into_next();
     }
 }
 use reovim_fmarks_check_names as fmarks_check_names;
@@ -1668,25 +1769,50 @@ pub fn reovim_free_all_marks() {
 }
 use reovim_free_all_marks as free_all_marks;
 
+/// Pure Safe Rust multibyte column/extra adjustment on a line byte slice.
+fn adjust_mb_pos_bytes(
+    line: &[u8],
+    p: &mut Position,
+    is_printable: impl Fn(i32) -> bool,
+    ptr_cells: impl Fn(&[u8]) -> i32,
+) {
+    let col_idx = usize::try_from(p.col).unwrap_or(usize::MAX);
+    if line.is_empty() || line.len() < col_idx {
+        p.col = 0;
+    } else {
+        let off = crate::value::mbyte::utf_head_off_slice(line, col_idx);
+        p.col -= off as i32;
+    }
+    let adjusted_idx = usize::try_from(p.col).unwrap_or(0);
+    let rest = line.get(adjusted_idx..).unwrap_or(&[]);
+    if p.extra == 1 && rest.first().copied().unwrap_or(0) != b'\t' {
+        let (_, ch) = crate::utf8::decode_with_length_slice(rest);
+        if is_printable(ch) && ptr_cells(rest) > 1 {
+            p.extra = 0;
+        }
+    }
+}
+
 pub(crate) fn adjust_mb_pos(b: BufferRef, p: &mut Position) {
     if p.col > 0 || p.extra > 1 {
         let raw_b = b.as_ptr();
         // SAFETY: `b` is a live `BufferRef` and `p.line` is a valid buffer line.
         unsafe {
             let s = crate::storage::memline::reovim_ml_get_buf(raw_b, p.line);
-            if *s == 0 || crate::storage::memline::reovim_ml_get_length(raw_b, p.line) < p.col {
-                p.col = 0;
+            let line = if *s == 0 {
+                &[]
             } else {
-                p.col -= crate::value::mbyte::reovim_utf_head_off(s, s.add(p.col as usize));
-            }
-            let text = s.add(p.col as usize);
-            if p.extra == 1
-                && *text != b'\t'
-                && crate::value::mbyte::isprintc_direct(crate::utf8::reovim_utf_ptr2char(text))
-                && crate::value::mbyte::ptr2cells_direct(text) > 1
-            {
-                p.extra = 0;
-            }
+                let len =
+                    crate::storage::memline::reovim_ml_get_length(raw_b, p.line).max(0) as usize;
+                core::slice::from_raw_parts(s, len)
+            };
+            adjust_mb_pos_bytes(line, p, crate::value::mbyte::isprintc_direct, |rest| {
+                if rest.is_empty() {
+                    0
+                } else {
+                    crate::value::mbyte::ptr2cells_direct(rest.as_ptr())
+                }
+            });
         }
     }
 }
@@ -1775,7 +1901,7 @@ pub unsafe fn reovim_get_global_marks(l: *mut List) {
     for i in 0..GLOBAL_MARKS_COUNT {
         let m = global_mark_read(i);
         let fname = if m.mark.number != 0 {
-            // SAFETY: Single-threaded editor runtime; buffer list is live.
+            // SAFETY: Single-threaded editor runtime; `reovim_buflist_nr2name` returns an owned C string or null.
             OwnedMarkName::owned(unsafe {
                 crate::value::window::reovim_buflist_nr2name(m.mark.number, 1, 1)
             })
@@ -2391,21 +2517,21 @@ fn adjust_window_topline(
     }
 }
 
-fn all_windows_live(mut visit: impl FnMut(LiveWindowMut<'_>)) {
-    let curtab = crate::value::window::host::curtab_live();
-    let mut tab_opt = crate::value::window::host::firsttab_live();
-    while let Some(tab) = tab_opt {
-        let mut win_opt = if curtab == Some(tab) {
+fn all_windows_live(mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
+    let curtab_raw = crate::value::window::host::curtab_live().map(LiveTabpage::raw);
+    let mut tab_opt = crate::value::window::host::firsttab_live_mut();
+    while let Some(mut tab) = tab_opt {
+        let is_curtab = curtab_raw == Some(tab.raw());
+        let mut win_opt = if is_curtab {
             crate::value::window::host::firstwin_live_mut()
         } else {
-            live_win_mut_from_raw(tab.read(tab::FIRST))
+            tab.first_win_mut()
         };
-        while let Some(win) = win_opt {
-            let next = win.read(win::NEXT);
-            visit(win);
-            win_opt = live_win_mut_from_raw(next);
+        while let Some(mut win) = win_opt {
+            visit(&mut win);
+            win_opt = win.into_next();
         }
-        tab_opt = tab.read_linked(tab::NEXT);
+        tab_opt = tab.into_next();
     }
 }
 
@@ -2450,9 +2576,8 @@ fn qf_mark_adjust(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn mark_adjust_live_buf(
-    mut live_b: LiveBufferMut<'_>,
+#[derive(Clone, Copy)]
+struct MarkAdjustParams {
     first: i32,
     last: i32,
     amount: i32,
@@ -2460,7 +2585,18 @@ fn mark_adjust_live_buf(
     adjust_folds: bool,
     mode: i32,
     op: i32,
-) {
+}
+
+fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams) {
+    let MarkAdjustParams {
+        first,
+        last,
+        amount,
+        after,
+        adjust_folds,
+        mode,
+        op,
+    } = params;
     let b_raw = live_b.raw();
     let b_ptr = live_b.as_ptr();
     let num = live_b.as_ref().number();
@@ -2553,7 +2689,7 @@ fn mark_adjust_live_buf(
     }
     let curwin_raw = crate::value::window::host::curwin_live().map(LiveWindow::raw);
     let buf_lines = live_b.as_ref().line_count();
-    all_windows_live(|mut w| {
+    all_windows_live(|w| {
         if !lockmarks {
             let jl_len =
                 (w.as_ref().read(win::JUMPLIST_LEN).max(0) as usize).min(JUMPLIST_CAPACITY);
@@ -2572,7 +2708,7 @@ fn mark_adjust_live_buf(
                     (w.as_ref().read(win::TAGSTACK_LEN).max(0) as usize).min(TAGSTACK_CAPACITY);
                 for i in 0..tag_len {
                     if w.as_ref().read(win_tag_fnum_offset(i)) == num {
-                        shift_win_pos::<true>(&mut w, win_tag_pos_offset(i), shift);
+                        shift_win_pos::<true>(w, win_tag_pos_offset(i), shift);
                     }
                 }
             }
@@ -2638,7 +2774,18 @@ pub unsafe fn reovim_mark_adjust_buf(
     let Some(live_b) = live_buf_mut_from_raw(b) else {
         return;
     };
-    mark_adjust_live_buf(live_b, first, last, amount, after, adjust_folds, mode, op);
+    mark_adjust_live_buf(
+        live_b,
+        MarkAdjustParams {
+            first,
+            last,
+            amount,
+            after,
+            adjust_folds,
+            mode,
+            op,
+        },
+    );
 }
 use reovim_mark_adjust_buf as mark_adjust_buf;
 
@@ -2799,8 +2946,7 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
                 visit_win_pos(&mut w, win::CURSOR, &mut f);
             }
         }
-        let next = w.as_ref().read(win::NEXT);
-        w_opt = live_win_mut_from_raw(next);
+        w_opt = w.into_next();
     }
 }
 
@@ -2837,7 +2983,7 @@ pub fn reovim_fm_getname(m: &Mark, lead: i32) -> *mut u8 {
     if m.number == cur_num {
         return mark_line(&m.position, lead);
     }
-    // SAFETY: Single-threaded editor runtime; buffer list is live.
+    // SAFETY: Single-threaded editor runtime; `reovim_buflist_nr2name` returns an owned C string or null.
     unsafe { crate::value::window::reovim_buflist_nr2name(m.number, 0, 1) }
 }
 use reovim_fm_getname as fm_getname;
@@ -2870,7 +3016,18 @@ pub fn reovim_mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i3
     let Some(live_b) = crate::value::window::host::curbuf_live_mut() else {
         return;
     };
-    mark_adjust_live_buf(live_b, first, last, amount, after, true, 0, op);
+    mark_adjust_live_buf(
+        live_b,
+        MarkAdjustParams {
+            first,
+            last,
+            amount,
+            after,
+            adjust_folds: true,
+            mode: 0,
+            op,
+        },
+    );
 }
 use reovim_mark_adjust as mark_adjust;
 
@@ -2878,20 +3035,26 @@ pub fn reovim_mark_adjust_nofold(first: i32, last: i32, amount: i32, after: i32,
     let Some(live_b) = crate::value::window::host::curbuf_live_mut() else {
         return;
     };
-    mark_adjust_live_buf(live_b, first, last, amount, after, false, 0, op);
+    mark_adjust_live_buf(
+        live_b,
+        MarkAdjustParams {
+            first,
+            last,
+            amount,
+            after,
+            adjust_folds: false,
+            mode: 0,
+            op,
+        },
+    );
 }
 use reovim_mark_adjust_nofold as mark_adjust_nofold;
 
 pub fn reovim_set_last_cursor(w: WindowRef) {
-    let live_w = win_live_mut(w);
-    if let Some(mut live_b) = live_buf_mut_from_raw(live_w.as_ref().read(win::BUFFER)) {
-        update_buf_mark(
-            &mut live_b,
-            BUF_LAST_CURSOR,
-            live_w.as_ref().read(win::CURSOR),
-            0,
-            default_view(),
-        );
+    let mut live_w = win_live_mut(w);
+    let cursor = live_w.as_ref().read(win::CURSOR);
+    if let Some(mut live_b) = live_w.linked_mut::<BufferTag>(win::BUFFER) {
+        update_buf_mark(&mut live_b, BUF_LAST_CURSOR, cursor, 0, default_view());
     }
 }
 use reovim_set_last_cursor as set_last_cursor;
@@ -3342,5 +3505,45 @@ mod tests {
         assert_eq!(find_next_set_global_index(0, occupied), Some(2));
         assert_eq!(find_next_set_global_index(3, occupied), Some(30));
         assert_eq!(find_next_set_global_index(31, occupied), None);
+    }
+
+    #[test]
+    fn adjust_mb_pos_bytes_clamps_col_aligns_utf8_head_and_resets_extra() {
+        // Out-of-bounds or empty line resets col to 0.
+        let mut p = Position {
+            line: 1,
+            col: 5,
+            extra: 0,
+        };
+        adjust_mb_pos_bytes(b"", &mut p, |_| true, |_| 1);
+        assert_eq!(p.col, 0);
+
+        p.col = 10;
+        adjust_mb_pos_bytes(b"abc", &mut p, |_| true, |_| 1);
+        assert_eq!(p.col, 0);
+
+        // Mid-UTF-8 byte snaps back to character head and clears extra == 1 on wide printable char.
+        let line = "a가b".as_bytes();
+        let mut mid = Position {
+            line: 1,
+            col: 3, // inside '가' (bytes 1..4)
+            extra: 1,
+        };
+        adjust_mb_pos_bytes(
+            line,
+            &mut mid,
+            |_| true,
+            |rest| if rest[0] >= 0x80 { 2 } else { 1 },
+        );
+        assert_eq!((mid.col, mid.extra), (1, 0));
+
+        // Tab preserves extra == 1 even if multi-cell.
+        let mut tab_pos = Position {
+            line: 1,
+            col: 0,
+            extra: 1,
+        };
+        adjust_mb_pos_bytes(b"\trest", &mut tab_pos, |_| true, |_| 4);
+        assert_eq!((tab_pos.col, tab_pos.extra), (0, 1));
     }
 }
