@@ -15,7 +15,6 @@ unsafe extern "C" fn found_cb(
 ) -> bool {
     // SAFETY: Caller passes `count` valid NUL-terminated strings in `names`.
     unsafe {
-        let fnames = &mut *super::retired::tag_fnames.get();
         for i in 0..count {
             let src = CStr::from_ptr((*names.add(i as usize)).cast()).to_bytes();
             let mut copy = Vec::with_capacity(src.len() + 1);
@@ -27,7 +26,7 @@ unsafe extern "C" fn found_cb(
             super::retired::simplify_filename(copy.as_mut_ptr());
             let new_len = CStr::from_ptr(copy.as_ptr().cast()).to_bytes().len();
             copy.truncate(new_len + 1);
-            fnames.push(copy);
+            super::retired::push_tag_fname(copy);
             if !all {
                 break;
             }
@@ -78,7 +77,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             .cast::<bool>()
         {
             if first != 0 {
-                (*super::retired::tag_fnames.get()).clear();
+                super::retired::clear_tag_fnames();
                 crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                     c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
                     RUNTIME_FLAGS,
@@ -86,8 +85,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     ptr::null_mut(),
                 );
             }
-            let names = &*super::retired::tag_fnames.get();
-            let count = names.len() as i32;
+            let count = super::retired::tag_fnames_len() as i32;
             if (*n).help_index >= count {
                 if (*n).help_index > count || **super::retired::p_hf_ptr() == 0 {
                     return 0;
@@ -105,16 +103,14 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                 }
                 super::retired::simplify_filename(buf);
                 let buf_bytes = CStr::from_ptr(buf.cast()).to_bytes();
-                if names
-                    .iter()
-                    .any(|entry| entry.strip_suffix(&[0]).unwrap_or(entry) == buf_bytes)
-                {
+                if super::retired::tag_fnames_contains(buf_bytes) {
                     return 0;
                 }
-            } else {
-                let src = &names[(*n).help_index as usize];
+            } else if let Some(src) = super::retired::tag_fname_copy((*n).help_index as usize) {
                 (*n).help_index += 1;
                 crate::text::reovim_text_strlcpy(buf, src.as_ptr(), super::files::MAX_PATH);
+            } else {
+                return 0;
             }
             return 1;
         }

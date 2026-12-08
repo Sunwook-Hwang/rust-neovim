@@ -1,9 +1,17 @@
 //! Tagfunc arguments and returned dictionaries share canonical Rust value owners.
 use crate::{
     garray::GArray,
-    value::{self, Callback, Value, mbyte::Position},
+    value::{self, Callback, Payload, Value, mbyte::Position},
 };
-use core::{mem::MaybeUninit, ptr};
+use core::ptr;
+
+const fn empty_value() -> Value {
+    Value {
+        kind: 0,
+        lock: 0,
+        data: Payload { number: 0 },
+    }
+}
 const BUFFER_OPTION: usize = 10328;
 pub(super) const BUFFER_CALLBACK: usize = 10336;
 pub(super) const WINDOW_STACK: usize = 9016;
@@ -82,12 +90,11 @@ pub(crate) unsafe fn reovim_tag_function(
         {
             return 0;
         }
-        let mut args = MaybeUninit::<[Value; 4]>::uninit();
-        let argv = args.as_mut_ptr().cast::<Value>();
+        let mut args = [empty_value(); 4];
         let mut flags_string = [0u8; 4];
-        (*argv).kind = 2;
-        (*argv).data.string = pat;
-        (*argv.add(1)).kind = 2;
+        args[0].kind = 2;
+        args[0].data.string = pat;
+        args[1].kind = 2;
         let dict = value::reovim_tv_dict_alloc_lock(2);
         if flags & 64 == 0 && !tag.is_null() {
             let data = *tag.add(STACK_USER).cast::<*mut u8>();
@@ -105,9 +112,9 @@ pub(crate) unsafe fn reovim_tag_function(
             );
         }
         (*dict).refs += 1;
-        (*argv.add(2)).kind = 5;
-        (*argv.add(2)).data.dict = dict;
-        (*argv.add(3)).kind = 0;
+        args[2].kind = 5;
+        args[2].data.dict = dict;
+        args[3].kind = 0;
         let mut n = 0;
         if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
             flags_string[n] = b'c';
@@ -120,20 +127,20 @@ pub(crate) unsafe fn reovim_tag_function(
         if flags & 4 != 0 {
             flags_string[n] = b'r';
         }
-        (*argv.add(1)).data.string = flags_string.as_mut_ptr();
+        args[1].data.string = flags_string.as_mut_ptr();
         let saved = *(*super::retired::curwin_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>();
-        let mut returned = MaybeUninit::<Value>::uninit();
-        let ret = returned.as_mut_ptr();
+        let mut returned = empty_value();
+        let ret = &raw mut returned;
         let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
             (*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_CALLBACK)
                 .cast(),
             3,
-            argv,
+            args.as_mut_ptr(),
             ret,
         );
         *(*super::retired::curwin_ptr())

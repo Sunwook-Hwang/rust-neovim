@@ -1,7 +1,7 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
 use super::Pointers;
 use crate::value::{self, Dict, List};
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 fn has_bounded_c_prefix(haystack: &[u8], needle: &[u8], n: usize) -> bool {
     let h = &haystack[..haystack.len().min(n)];
@@ -207,19 +207,17 @@ pub(crate) unsafe fn reovim_tag_get_results(
 ) -> i32 {
     // SAFETY: Caller guarantees `list`, `pat`, `filename`, and `frame` follow tag search contracts.
     unsafe {
-        let mut count = MaybeUninit::<i32>::uninit();
-        let mut matches = MaybeUninit::<*mut *mut u8>::uninit();
+        let mut count: i32 = 0;
+        let mut matches: *mut *mut u8 = ptr::null_mut();
         let mut result = super::search::reovim_tag_find(
             pat,
-            count.as_mut_ptr(),
-            matches.as_mut_ptr(),
+            &raw mut count,
+            &raw mut matches,
             4 | 8,
             i32::MAX,
             filename,
             frame,
         );
-        let count = count.assume_init();
-        let matches = matches.assume_init();
         if result != 1 || count <= 0 {
             return result;
         }

@@ -9,8 +9,7 @@ use crate::{
     startup::globals_retired,
     value::Value,
 };
-use core::ffi::c_char;
-use reovim_base::SyncCell;
+use core::{cell::Cell, ffi::c_char};
 
 use crate::message::emsg;
 pub(super) use crate::storage::change::retired::changed_lines;
@@ -49,25 +48,156 @@ pub(super) use crate::upcalls_l6_screen::{
 };
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 
-// File-scope state of the retired C file.
-/// Set when redrawing is needed.
-pub(super) static fold_changed: SyncCell<bool> = SyncCell::new(false);
-/// Lines between `invalid_top` and `invalid_bot` have an undefined fold level while the
-/// folds of the window being updated are rebuilt.
-pub(super) static invalid_top: SyncCell<i32> = SyncCell::new(0);
-pub(super) static invalid_bot: SyncCell<i32> = SyncCell::new(0);
-/// Line whose fold level is cached in `prev_lnum_lvl`; zero when none is.
-pub(super) static prev_lnum: SyncCell<i32> = SyncCell::new(0);
-pub(super) static prev_lnum_lvl: SyncCell<i32> = SyncCell::new(-1);
-pub(super) static foldstartmarkerlen: SyncCell<usize> = SyncCell::new(0);
-pub(super) static foldendmarker: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-pub(super) static foldendmarkerlen: SyncCell<usize> = SyncCell::new(0);
-pub(super) static reovim_fold_text_state: SyncCell<TextState> = SyncCell::new(TextState {
-    error: false,
-    window: ptr::null_mut(),
-    line: 0,
-    entered: false,
-});
+/// Thread-local runtime state for the folding subsystem (replacing the retired C file-scope globals).
+pub(super) struct FoldRuntimeState {
+    fold_changed: Cell<bool>,
+    invalid_top: Cell<i32>,
+    invalid_bot: Cell<i32>,
+    prev_lnum: Cell<i32>,
+    prev_lnum_lvl: Cell<i32>,
+    fold_start_marker_len: Cell<usize>,
+    fold_end_marker: Cell<*mut u8>,
+    fold_end_marker_len: Cell<usize>,
+    text_state: Cell<TextState>,
+}
+
+impl FoldRuntimeState {
+    const fn new() -> Self {
+        Self {
+            fold_changed: Cell::new(false),
+            invalid_top: Cell::new(0),
+            invalid_bot: Cell::new(0),
+            prev_lnum: Cell::new(0),
+            prev_lnum_lvl: Cell::new(-1),
+            fold_start_marker_len: Cell::new(0),
+            fold_end_marker: Cell::new(ptr::null_mut()),
+            fold_end_marker_len: Cell::new(0),
+            text_state: Cell::new(TextState {
+                error: false,
+                window: ptr::null_mut(),
+                line: 0,
+                entered: false,
+            }),
+        }
+    }
+}
+
+std::thread_local! {
+    static FOLD_STATE: FoldRuntimeState = const { FoldRuntimeState::new() };
+}
+
+#[inline]
+pub(super) fn fold_changed() -> bool {
+    FOLD_STATE.with(|s| s.fold_changed.get())
+}
+
+#[inline]
+pub(super) fn set_fold_changed(changed: bool) {
+    FOLD_STATE.with(|s| s.fold_changed.set(changed));
+}
+
+#[inline]
+pub(super) fn invalid_top() -> i32 {
+    FOLD_STATE.with(|s| s.invalid_top.get())
+}
+
+#[inline]
+pub(super) fn invalid_range() -> (i32, i32) {
+    FOLD_STATE.with(|s| (s.invalid_top.get(), s.invalid_bot.get()))
+}
+
+#[inline]
+pub(super) fn set_invalid_range(top: i32, bot: i32) {
+    FOLD_STATE.with(|s| {
+        s.invalid_top.set(top);
+        s.invalid_bot.set(bot);
+    });
+}
+
+#[inline]
+pub(super) fn clear_invalid_range() {
+    FOLD_STATE.with(|s| s.invalid_top.set(0));
+}
+
+#[inline]
+pub(super) fn prev_level() -> (i32, i32) {
+    FOLD_STATE.with(|s| (s.prev_lnum.get(), s.prev_lnum_lvl.get()))
+}
+
+#[inline]
+pub(super) fn set_prev_level(line: i32, level: i32) {
+    FOLD_STATE.with(|s| {
+        s.prev_lnum.set(line);
+        s.prev_lnum_lvl.set(level);
+    });
+}
+
+#[inline]
+pub(super) fn clear_prev_level() {
+    FOLD_STATE.with(|s| s.prev_lnum.set(0));
+}
+
+#[inline]
+pub(super) fn start_marker_len() -> usize {
+    FOLD_STATE.with(|s| s.fold_start_marker_len.get())
+}
+
+#[inline]
+pub(super) fn end_marker() -> (*mut u8, usize) {
+    FOLD_STATE.with(|s| (s.fold_end_marker.get(), s.fold_end_marker_len.get()))
+}
+
+#[inline]
+pub(super) fn set_markers(start_len: usize, end_ptr: *mut u8, end_len: usize) {
+    FOLD_STATE.with(|s| {
+        s.fold_start_marker_len.set(start_len);
+        s.fold_end_marker.set(end_ptr);
+        s.fold_end_marker_len.set(end_len);
+    });
+}
+
+#[inline]
+pub(super) fn text_state() -> TextState {
+    FOLD_STATE.with(|s| s.text_state.get())
+}
+
+#[inline]
+pub(super) fn set_text_state(state: TextState) {
+    FOLD_STATE.with(|s| s.text_state.set(state));
+}
+
+#[inline]
+pub(super) fn update_text_state(f: impl FnOnce(&mut TextState)) {
+    FOLD_STATE.with(|s| {
+        let mut state = s.text_state.get();
+        f(&mut state);
+        s.text_state.set(state);
+    });
+}
+
+/// Unwind-safe guard that marks `foldtextresult()` as entered and clears it on drop.
+pub(super) struct FoldTextEnteredGuard;
+
+impl FoldTextEnteredGuard {
+    pub(super) fn try_enter() -> Option<Self> {
+        FOLD_STATE.with(|s| {
+            let mut state = s.text_state.get();
+            if state.entered {
+                None
+            } else {
+                state.entered = true;
+                s.text_state.set(state);
+                Some(Self)
+            }
+        })
+    }
+}
+
+impl Drop for FoldTextEnteredGuard {
+    fn drop(&mut self) {
+        update_text_state(|state| state.entered = false);
+    }
+}
 
 /// `kExtmarkUndo` (extmark_defs.h).
 pub(super) const EXTMARK_UNDO: i32 = 1;
@@ -230,3 +360,34 @@ entry!("f_foldtext",entry_f_foldtext,(_args:*mut Value,result:*mut Value,_data:*
     text::builtin(result));
 entry!("f_foldtextresult",entry_f_foldtextresult,(args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
     text::builtin_result(args,result));
+
+#[cfg(test)]
+mod runtime_state_tests {
+    use super::*;
+
+    #[test]
+    fn fold_runtime_state_tracks_invalid_range_prev_level_and_entered_guard() {
+        set_fold_changed(true);
+        assert!(fold_changed());
+        set_fold_changed(false);
+        assert!(!fold_changed());
+
+        set_invalid_range(10, 25);
+        assert_eq!(invalid_range(), (10, 25));
+        clear_invalid_range();
+        assert_eq!(invalid_top(), 0);
+
+        set_prev_level(12, 3);
+        assert_eq!(prev_level(), (12, 3));
+        clear_prev_level();
+        assert_eq!(prev_level().0, 0);
+
+        {
+            let _guard = FoldTextEnteredGuard::try_enter().expect("first enter succeeds");
+            assert!(text_state().entered);
+            assert!(FoldTextEnteredGuard::try_enter().is_none());
+        }
+        assert!(!text_state().entered);
+        assert!(FoldTextEnteredGuard::try_enter().is_some());
+    }
+}

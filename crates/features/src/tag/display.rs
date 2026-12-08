@@ -252,7 +252,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             super::parse_match(record, t);
             let selected = !new_tag
                 && ((reovim_base::editor_globals::g_do_tagpreview() != 0
-                    && i == (*super::retired::ptag_entry.get()).current)
+                    && i == super::retired::ptag_current())
                     || (use_stack && i == (*entries.add(index as usize)).current));
             let priority = super::retired::MT_NAMES[usize::from(*record) & PRIORITY_MASK]
                 .as_ptr()

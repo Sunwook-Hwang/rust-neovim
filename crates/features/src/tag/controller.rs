@@ -5,28 +5,45 @@ use crate::value::{
     mbyte::Position,
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
 };
-use reovim_base::SyncCell;
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Cache {
     pub count: i32,
     pub maximum: i32,
     pub matches: *mut *mut u8,
     pub flags: i32,
 }
-static CACHE: SyncCell<Cache> = SyncCell::new(Cache {
-    count: 0,
-    maximum: 0,
-    matches: ptr::null_mut(),
-    flags: 0,
-});
+
+impl Cache {
+    const fn empty() -> Self {
+        Self {
+            count: 0,
+            maximum: 0,
+            matches: ptr::null_mut(),
+            flags: 0,
+        }
+    }
+}
+
+std::thread_local! {
+    static TAG_CACHE: Cell<Cache> = const { Cell::new(Cache::empty()) };
+}
+
+#[inline]
+fn cache_ptr() -> *mut Cache {
+    TAG_CACHE.with(Cell::as_ptr)
+}
+
 pub(super) unsafe fn free_cache() {
+    // SAFETY: `cache_ptr()` points to the thread-local tag match cache.
     unsafe {
-        crate::paths::retired::entry_free_wild((*CACHE.get()).count, (*CACHE.get()).matches);
-        (*CACHE.get()).count = 0;
+        let cache = cache_ptr();
+        crate::paths::retired::entry_free_wild((*cache).count, (*cache).matches);
+        (*cache).count = 0;
     }
 }
 const VIEW_FLAG: u32 = 2;
@@ -204,8 +221,8 @@ pub(crate) unsafe fn reovim_tag_control(
     frame: *mut c_void,
 ) {
     unsafe {
-        let cache = CACHE.get();
-        let preview = super::retired::ptag_entry.get();
+        let cache = cache_ptr();
+        let preview = super::retired::ptag_entry_ptr();
         let io = super::retired::iobuff_ptr();
         let entries = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
@@ -231,8 +248,21 @@ pub(crate) unsafe fn reovim_tag_control(
         let mut no_regexp = false;
         let mut error_match = 0;
         let mut save_position = false;
-        let mut saved = MaybeUninit::<Mark>::uninit();
-        let saved = saved.as_mut_ptr();
+        let mut saved = Mark {
+            position: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+            number: 0,
+            timestamp: 0,
+            view: View {
+                top_offset: super::stack::MAX_LINE,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        };
+        let saved = &raw mut saved;
         let mut skip_message = false;
         let mut filename = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
@@ -240,7 +270,7 @@ pub(crate) unsafe fn reovim_tag_control(
         .field(reovim_state::typed_refs::buf::FULL_NAME);
         let mut use_function = true;
         let mut owned: *mut u8 = ptr::null_mut();
-        if *super::retired::tfu_in_use.get() {
+        if super::retired::tfu_in_use() {
             error(0);
             return;
         }
@@ -255,20 +285,7 @@ pub(crate) unsafe fn reovim_tag_control(
             use_function = false;
         }
         let previous_count = (*cache).count;
-        if *super::retired::nofile_fname.get() != crate::options::host::empty() {
-            crate::allocation::xfree((*super::retired::nofile_fname.get()).cast());
-        }
-        *super::retired::nofile_fname.get() = ptr::null_mut();
-        (*saved).position = Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        };
-        (*saved).number = 0;
-        (*saved).view = View {
-            top_offset: super::stack::MAX_LINE,
-            skipcol: 0,
-        };
+        super::retired::clear_nofile_fname();
         assert!(!tag.is_null());
         let use_stack;
         'done: {
@@ -526,14 +543,11 @@ pub(crate) unsafe fn reovim_tag_control(
                 } else {
                     name = tag;
                 }
-                let other = (*super::retired::tagmatchname.get()).is_null()
-                    || core::ffi::CStr::from_ptr((*super::retired::tagmatchname.get()).cast())
-                        .to_bytes()
-                        != core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+                let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+                let other = super::retired::tag_match_name_differs(name_bytes);
                 if new_tag || (current >= (*cache).count && (*cache).maximum != i32::MAX) || other {
                     if other {
-                        crate::allocation::xfree((*super::retired::tagmatchname.get()).cast());
-                        *super::retired::tagmatchname.get() = duplicate(name);
+                        super::retired::set_tag_match_name(name_bytes);
                     }
                     if matches!(kind, 7 | 9 | 11) {
                         current = i32::MAX - 1;
@@ -551,19 +565,17 @@ pub(crate) unsafe fn reovim_tag_control(
                     };
                     (*cache).flags |= if verbose { 32 } else { 0 };
                     (*cache).flags |= if !use_function { 256 } else { 0 };
-                    let mut new_count = MaybeUninit::<i32>::uninit();
-                    let mut new_matches = MaybeUninit::<*mut *mut u8>::uninit();
+                    let mut new_count: i32 = 0;
+                    let mut new_matches: *mut *mut u8 = ptr::null_mut();
                     let found = super::search::reovim_tag_find(
                         name,
-                        new_count.as_mut_ptr(),
-                        new_matches.as_mut_ptr(),
+                        &raw mut new_count,
+                        &raw mut new_matches,
                         (*cache).flags,
                         (*cache).maximum,
                         filename,
                         frame,
                     );
-                    let new_count = new_count.assume_init();
-                    let new_matches = new_matches.assume_init();
                     if found == 1 && new_count < (*cache).maximum {
                         (*cache).maximum = i32::MAX;
                     }
@@ -659,8 +671,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         current = n - 1;
                     }
                     if current >= (*cache).count {
-                        if matches!(kind, 3 | 5) && (*super::retired::nofile_fname.get()).is_null()
-                        {
+                        if matches!(kind, 3 | 5) && !super::retired::has_nofile_fname() {
                             error(if (*cache).count == 1 { 6 } else { 7 });
                             skip_message = true;
                         }
@@ -689,8 +700,10 @@ pub(crate) unsafe fn reovim_tag_control(
                         (*preview).current = current;
                         (*preview).number = number;
                     }
-                    if !(*super::retired::nofile_fname.get()).is_null() && error_match != current {
-                        formatted(2, *super::retired::nofile_fname.get());
+                    if error_match != current
+                        && let Some(mut nofile) = super::retired::clone_nofile_fname()
+                    {
+                        formatted(2, nofile.as_mut_ptr());
                     }
                     let ic = *(*(*cache).matches.add(current as usize)) & 4 != 0;
                     if !matches!(kind, 1 | 7 | 9) && ((*cache).count > 1 || ic) && !skip_message {
@@ -747,7 +760,11 @@ pub(crate) unsafe fn reovim_tag_control(
                             }
                             continue;
                         }
-                        formatted(1, *super::retired::nofile_fname.get());
+                        if let Some(mut nofile) = super::retired::clone_nofile_fname() {
+                            formatted(1, nofile.as_mut_ptr());
+                        } else {
+                            formatted(1, ptr::null_mut());
+                        }
                     } else if use_stack
                         && index
                             > *reovim_state::typed_refs::WindowRef::from_raw_unchecked(

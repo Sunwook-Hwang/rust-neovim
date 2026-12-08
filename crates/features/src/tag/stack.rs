@@ -5,7 +5,7 @@ use crate::value::{
     abi_types::{Mark, MarkView as View},
     mbyte::Position,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -222,12 +222,16 @@ unsafe fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
             if from.is_null() {
                 continue;
             }
-            let mut pos = MaybeUninit::<Position>::uninit();
-            let mut file = MaybeUninit::<i32>::uninit();
+            let mut pos = Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            };
+            let mut file: i32 = 0;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_e_list2fpos(
                 ptr::addr_of_mut!((*from).value),
-                pos.as_mut_ptr().cast(),
-                file.as_mut_ptr(),
+                (&raw mut pos).cast(),
+                &raw mut file,
                 ptr::null_mut(),
                 false,
             ) == 1
@@ -240,7 +244,6 @@ unsafe fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
                     num_buf,
                 );
                 if !name.is_null() {
-                    let mut pos = pos.assume_init();
                     if pos.col > 0 {
                         pos.col -= 1;
                     }
@@ -257,7 +260,7 @@ unsafe fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
                         USER_DATA_HASH,
                         num_buf,
                     );
-                    stack.push_with(name, number, current, pos, file.assume_init(), user, |e| {
+                    stack.push_with(name, number, current, pos, file, user, |e| {
                         reovim_tag_stack_free(e)
                     });
                 }
@@ -269,7 +272,7 @@ unsafe fn add_list(stack: &mut TagStack<'_>, list: *mut List) {
 pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) -> i32 {
     // SAFETY: `w` and `d` obey the `settagstack()` main-thread contract.
     unsafe {
-        if *super::retired::tfu_in_use.get() {
+        if super::retired::tfu_in_use() {
             error(0);
             return 0;
         }

@@ -24,11 +24,11 @@ use crate::{
     },
 };
 use core::{
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     ptr,
 };
-use reovim_base::SyncCell;
 
 macro_rules! global_ptr {
     (cell $fn_name:ident, $sym:ident, $ty:ty) => {
@@ -70,42 +70,182 @@ const EXPAND_SIZE: usize = 392;
 struct Expand([u8; EXPAND_SIZE]);
 const _: () = assert!(size_of::<Expand>() == EXPAND_SIZE);
 
+impl Expand {
+    const fn empty() -> Self {
+        Self([0; EXPAND_SIZE])
+    }
+}
+
 // File-scope statics previously owned by `tag.c`.
 
 pub(super) static MT_NAMES: [&CStr; 8] = [
     c"FSC", c"F C", c"F  ", c"FS ", c" SC", c"  C", c"   ", c" S ",
 ];
 
-pub(super) static nofile_fname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-pub(super) static tagmatchname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-pub(super) static tag_fnames: SyncCell<Vec<Vec<u8>>> = SyncCell::new(Vec::new());
-pub(super) static ptag_entry: SyncCell<Entry> = SyncCell::new(Entry {
-    name: ptr::null_mut(),
-    mark: Mark {
-        position: Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        },
-        number: 0,
-        timestamp: 0,
-        view: View {
-            top_offset: i32::MAX,
-            skipcol: 0,
-        },
-        additional: ptr::null_mut(),
-    },
-    current: 0,
-    number: 0,
-    user: ptr::null_mut(),
-});
-pub(super) static tfu_in_use: SyncCell<bool> = SyncCell::new(false);
-pub(super) static tfu_cb: SyncCell<Callback> = SyncCell::new(Callback {
-    data: CallbackPayload {
-        pointer: ptr::null_mut(),
-    },
-    kind: 0,
-});
+/// Thread-local runtime state for the tag subsystem (replacing the retired C file-scope globals).
+struct TagRuntimeState {
+    nofile_fname: RefCell<Option<Vec<u8>>>,
+    tag_match_name: RefCell<Option<Vec<u8>>>,
+    tag_fnames: RefCell<Vec<Vec<u8>>>,
+    ptag_entry: Cell<Entry>,
+    tfu_in_use: Cell<bool>,
+    tfu_cb: Cell<Callback>,
+}
+
+impl TagRuntimeState {
+    const fn new() -> Self {
+        Self {
+            nofile_fname: RefCell::new(None),
+            tag_match_name: RefCell::new(None),
+            tag_fnames: RefCell::new(Vec::new()),
+            ptag_entry: Cell::new(Entry {
+                name: ptr::null_mut(),
+                mark: Mark {
+                    position: Position {
+                        line: 0,
+                        col: 0,
+                        extra: 0,
+                    },
+                    number: 0,
+                    timestamp: 0,
+                    view: View {
+                        top_offset: i32::MAX,
+                        skipcol: 0,
+                    },
+                    additional: ptr::null_mut(),
+                },
+                current: 0,
+                number: 0,
+                user: ptr::null_mut(),
+            }),
+            tfu_in_use: Cell::new(false),
+            tfu_cb: Cell::new(Callback {
+                data: CallbackPayload {
+                    pointer: ptr::null_mut(),
+                },
+                kind: 0,
+            }),
+        }
+    }
+}
+
+std::thread_local! {
+    static TAG_STATE: TagRuntimeState = const { TagRuntimeState::new() };
+}
+
+fn to_nul_terminated(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 1);
+    out.extend_from_slice(bytes);
+    out.push(0);
+    out
+}
+
+#[inline]
+pub(super) fn clear_nofile_fname() {
+    TAG_STATE.with(|s| *s.nofile_fname.borrow_mut() = None);
+}
+
+#[inline]
+pub(super) fn has_nofile_fname() -> bool {
+    TAG_STATE.with(|s| s.nofile_fname.borrow().is_some())
+}
+
+#[inline]
+pub(super) fn set_nofile_fname(bytes: &[u8]) {
+    TAG_STATE.with(|s| *s.nofile_fname.borrow_mut() = Some(to_nul_terminated(bytes)));
+}
+
+#[inline]
+pub(super) fn clone_nofile_fname() -> Option<Vec<u8>> {
+    TAG_STATE.with(|s| s.nofile_fname.borrow().clone())
+}
+
+#[inline]
+pub(super) fn clear_tag_match_name() {
+    TAG_STATE.with(|s| *s.tag_match_name.borrow_mut() = None);
+}
+
+#[inline]
+pub(super) fn tag_match_name_differs(name: &[u8]) -> bool {
+    TAG_STATE.with(|s| {
+        let current = s.tag_match_name.borrow();
+        match current.as_deref() {
+            Some(buf) => buf.strip_suffix(&[0]).unwrap_or(buf) != name,
+            None => true,
+        }
+    })
+}
+
+#[inline]
+pub(super) fn set_tag_match_name(name: &[u8]) {
+    TAG_STATE.with(|s| *s.tag_match_name.borrow_mut() = Some(to_nul_terminated(name)));
+}
+
+#[inline]
+pub(super) fn clear_tag_fnames() {
+    TAG_STATE.with(|s| s.tag_fnames.borrow_mut().clear());
+}
+
+#[inline]
+pub(super) fn push_tag_fname(name: Vec<u8>) {
+    TAG_STATE.with(|s| s.tag_fnames.borrow_mut().push(name));
+}
+
+#[inline]
+pub(super) fn tag_fnames_len() -> usize {
+    TAG_STATE.with(|s| s.tag_fnames.borrow().len())
+}
+
+#[inline]
+pub(super) fn tag_fname_copy(index: usize) -> Option<Vec<u8>> {
+    TAG_STATE.with(|s| s.tag_fnames.borrow().get(index).cloned())
+}
+
+#[inline]
+pub(super) fn tag_fnames_contains(path: &[u8]) -> bool {
+    TAG_STATE.with(|s| {
+        s.tag_fnames
+            .borrow()
+            .iter()
+            .any(|entry| entry.strip_suffix(&[0]).unwrap_or(entry) == path)
+    })
+}
+
+#[inline]
+pub(super) fn ptag_entry_ptr() -> *mut Entry {
+    TAG_STATE.with(|s| s.ptag_entry.as_ptr())
+}
+
+#[inline]
+pub(super) fn ptag_current() -> i32 {
+    TAG_STATE.with(|s| s.ptag_entry.get().current)
+}
+
+#[inline]
+pub(super) fn tfu_in_use() -> bool {
+    TAG_STATE.with(|s| s.tfu_in_use.get())
+}
+
+/// Unwind-safe guard that sets `tfu_in_use` while invoking `tagfunc` and clears it on drop.
+pub(super) struct TagFuncInUseGuard;
+
+impl TagFuncInUseGuard {
+    pub(super) fn enter() -> Self {
+        TAG_STATE.with(|s| s.tfu_in_use.set(true));
+        Self
+    }
+}
+
+impl Drop for TagFuncInUseGuard {
+    fn drop(&mut self) {
+        TAG_STATE.with(|s| s.tfu_in_use.set(false));
+    }
+}
+
+#[inline]
+pub(super) fn tfu_cb_ptr() -> *mut Callback {
+    TAG_STATE.with(|s| s.tfu_cb.as_ptr())
+}
 
 // All 14 non-static C entry points of the retired `tag.c`.
 
@@ -124,7 +264,8 @@ pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const 
 /// Runs on exit under `exitfree`.
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe extern "C" fn free_tagfunc_option() {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(tfu_cb.get().cast()) }
+    // SAFETY: `tfu_cb_ptr()` points to the thread-local global `tagfunc` callback.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(tfu_cb_ptr().cast()) }
 }
 
 /// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`
@@ -138,17 +279,10 @@ pub unsafe extern "C-unwind" fn do_tag(
     forceit: i32,
     verbose: bool,
 ) {
-    let mut frame = MaybeUninit::<Expand>::uninit();
+    let mut frame = Expand::empty();
     // SAFETY: Caller satisfies `do_tag` contract; `frame` provides aligned `expand_T` scratch storage.
     unsafe {
-        reovim_tag_control(
-            tag,
-            kind,
-            count,
-            forceit,
-            verbose,
-            frame.as_mut_ptr().cast(),
-        );
+        reovim_tag_control(tag, kind, count, forceit, verbose, (&raw mut frame).cast());
     }
 }
 
@@ -164,7 +298,7 @@ pub unsafe extern "C-unwind" fn find_tags(
     mincount: i32,
     buf_ffname: *mut u8,
 ) -> i32 {
-    let mut frame = MaybeUninit::<Expand>::uninit();
+    let mut frame = Expand::empty();
     // SAFETY: Caller satisfies `find_tags` contract; `frame` provides aligned `expand_T` scratch storage.
     unsafe {
         reovim_tag_find(
@@ -174,7 +308,7 @@ pub unsafe extern "C-unwind" fn find_tags(
             flags,
             mincount,
             buf_ffname,
-            frame.as_mut_ptr().cast(),
+            (&raw mut frame).cast(),
         )
     }
 }
@@ -189,9 +323,9 @@ pub unsafe extern "C-unwind" fn expand_tags(
     num_file: *mut i32,
     file: *mut *mut *mut u8,
 ) -> i32 {
-    let mut frame = MaybeUninit::<Expand>::uninit();
+    let mut frame = Expand::empty();
     // SAFETY: Caller satisfies `expand_tags` contract; `frame` provides aligned `expand_T` scratch storage.
-    unsafe { reovim_tag_expand(tagnames, pat, num_file, file, frame.as_mut_ptr().cast()) }
+    unsafe { reovim_tag_expand(tagnames, pat, num_file, file, (&raw mut frame).cast()) }
 }
 
 /// `int get_tags(list_T *list, char *pat, char *buf_fname)`
@@ -199,7 +333,46 @@ pub unsafe extern "C-unwind" fn expand_tags(
 /// # Safety
 /// Arguments follow the C `get_tags` contract.
 pub unsafe extern "C-unwind" fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
-    let mut frame = MaybeUninit::<Expand>::uninit();
+    let mut frame = Expand::empty();
     // SAFETY: Caller satisfies `get_tags` contract; `frame` provides aligned `expand_T` scratch storage.
-    unsafe { reovim_tag_get_results(list, pat, buf_fname, frame.as_mut_ptr().cast()) }
+    unsafe { reovim_tag_get_results(list, pat, buf_fname, (&raw mut frame).cast()) }
+}
+
+#[cfg(test)]
+mod runtime_state_tests {
+    use super::*;
+
+    #[test]
+    fn tag_runtime_state_tracks_nofile_match_name_fnames_and_guard() {
+        clear_nofile_fname();
+        assert!(!has_nofile_fname());
+        set_nofile_fname(b"missing.c");
+        assert!(has_nofile_fname());
+        assert_eq!(clone_nofile_fname().as_deref(), Some(&b"missing.c\0"[..]));
+        clear_nofile_fname();
+        assert!(!has_nofile_fname());
+
+        clear_tag_match_name();
+        assert!(tag_match_name_differs(b"foo"));
+        set_tag_match_name(b"foo");
+        assert!(!tag_match_name_differs(b"foo"));
+        assert!(tag_match_name_differs(b"bar"));
+        clear_tag_match_name();
+
+        clear_tag_fnames();
+        push_tag_fname(b"doc/tags\0".to_vec());
+        assert_eq!(tag_fnames_len(), 1);
+        assert!(tag_fnames_contains(b"doc/tags"));
+        assert!(!tag_fnames_contains(b"other/tags"));
+        assert_eq!(tag_fname_copy(0).as_deref(), Some(&b"doc/tags\0"[..]));
+        clear_tag_fnames();
+        assert_eq!(tag_fnames_len(), 0);
+
+        assert!(!tfu_in_use());
+        {
+            let _guard = TagFuncInUseGuard::enter();
+            assert!(tfu_in_use());
+        }
+        assert!(!tfu_in_use());
+    }
 }

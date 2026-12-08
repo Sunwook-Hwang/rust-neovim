@@ -4,12 +4,23 @@ use crate::{
     decoration::{ApiData, ApiError, ApiObject, NativeVec, VirtChunk},
     value::Value,
 };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct TextState {
     pub error: bool,
     pub window: *mut c_void,
     pub line: i32,
     pub entered: bool,
+}
+impl Default for TextState {
+    fn default() -> Self {
+        Self {
+            error: false,
+            window: ptr::null_mut(),
+            line: 0,
+            entered: false,
+        }
+    }
 }
 use crate::ffi::libc_ext::snprintf;
 use crate::text::reovim_text_skipwhite as white;
@@ -181,10 +192,9 @@ unsafe fn cleanup(base: *mut u8) {
         parse_markers(w);
         let start_ptr = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
             .field(reovim_state::typed_refs::win::FOLDMARKER);
-        let start_marker =
-            core::slice::from_raw_parts(start_ptr, *retired::foldstartmarkerlen.get());
-        let end_ptr = *retired::foldendmarker.get();
-        let end_marker = core::slice::from_raw_parts(end_ptr, *retired::foldendmarkerlen.get());
+        let start_marker = core::slice::from_raw_parts(start_ptr, retired::start_marker_len());
+        let (end_ptr, end_len) = retired::end_marker();
+        let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
         let text_len = garray::string_len(base);
         let buf = core::slice::from_raw_parts_mut(base, text_len + 1);
         cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {
@@ -203,19 +213,16 @@ pub(super) unsafe fn get_text(
     // SAFETY: Caller guarantees `w`, `buf`, `vt`, and global foldtext state are valid.
     unsafe {
         let mut result = ptr::null_mut();
-        let state = retired::reovim_fold_text_state.get();
+        let mut state = retired::text_state();
         let saved_error = *crate::startup::globals_retired::did_emsg
             .get()
             .cast_const()
             .cast::<i32>();
-        if (*state).window.is_null()
-            || (*state).window != w
-            || (*state).line > first
-            || (*state).line == 0
-        {
-            (*state).error = false;
+        if state.window.is_null() || state.window != w || state.line > first || state.line == 0 {
+            state.error = false;
+            retired::set_text_state(state);
         }
-        if !(*state).error {
+        if !state.error {
             *crate::startup::globals_retired::did_emsg
                 .get()
                 .cast::<i32>() = 0;
@@ -234,7 +241,7 @@ pub(super) unsafe fn get_text(
                 level as isize,
             );
             retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
-            if !(*state).error {
+            if !state.error {
                 let current = super::host::current().cast_mut();
                 let saved_window = *current;
                 let saved_context = *crate::startup::globals_retired::current_sctx
@@ -294,7 +301,7 @@ pub(super) unsafe fn get_text(
                         .cast::<i32>()
                         != 0
                 {
-                    (*state).error = true;
+                    retired::update_text_state(|s| s.error = true);
                 }
                 *current = saved_window;
                 *crate::startup::globals_retired::curbuf
@@ -307,8 +314,10 @@ pub(super) unsafe fn get_text(
                     .get()
                     .cast::<crate::value::abi_types::ScriptContext>() = saved_context;
             }
-            (*state).line = first;
-            (*state).window = w;
+            retired::update_text_state(|s| {
+                s.line = first;
+                s.window = w;
+            });
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                 retired::VV_FOLDDASHES,
                 ptr::null(),
@@ -420,11 +429,9 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
     unsafe {
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
-        let state = retired::reovim_fold_text_state.get();
-        if (*state).entered {
+        let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
             return;
-        }
-        (*state).entered = true;
+        };
         let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let info = reovim_fold_info(window(), n);
         if info.lines > 0 {
@@ -468,7 +475,6 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
             crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext(&mut vt);
             (*result).data.string = text;
         }
-        (*state).entered = false;
     }
 }
 

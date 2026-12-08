@@ -22,10 +22,6 @@ pub mod host {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn changed() -> *mut bool {
-        retired::fold_changed.get()
-    }
-    #[inline(always)]
     pub(crate) fn state() -> *const i32 {
         crate::startup::globals_retired::State
             .get()
@@ -58,22 +54,6 @@ pub mod host {
             .get()
             .cast_const()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_top() -> *const i32 {
-        retired::invalid_top.get().cast_const()
-    }
-    #[inline(always)]
-    pub(crate) fn invalid_bottom() -> *const i32 {
-        retired::invalid_bot.get().cast_const()
-    }
-    #[inline(always)]
-    pub(crate) fn previous_line() -> *const i32 {
-        retired::prev_lnum.get().cast_const()
-    }
-    #[inline(always)]
-    pub(crate) fn previous_level() -> *const i32 {
-        retired::prev_lnum_lvl.get().cast_const()
     }
     #[inline(always)]
     pub fn foldlevel() -> usize {
@@ -664,14 +644,14 @@ export!(reovim_fold_delete_tree,(buffer:*mut c_void,array:*mut GArray)->(),{let 
 export!(reovim_fold_deepest_tree,(array:*mut GArray)->i32,{deepest_safe(FoldList::from_ref(&*array).as_slice())});
 export!(reovim_fold_small_maybe,(array:*mut GArray)->(),{small_maybe_safe(FoldListMut::from_mut(&mut *array).as_mut_slice())});
 export!(reovim_fold_insert,(array:*mut GArray,index:i32)->(),{FoldListMut::from_mut(&mut *array).insert_slot(index as usize)});
-export!(reovim_fold_split,(buffer:*mut c_void,array:*mut GArray,index:i32,top:i32,bottom:i32)->(),{let _=buffer;split_safe(&mut FoldListMut::from_mut(&mut *array),index as usize,top,bottom);*host::changed()=true;});
-export!(reovim_fold_remove,(window:*mut c_void,array:*mut GArray,top:i32,bottom:i32)->(),{let _=window;if remove_safe(&mut FoldListMut::from_mut(&mut *array),top,bottom,*host::state()&MODE_INSERT!=0){*host::changed()=true;}});
+export!(reovim_fold_split,(buffer:*mut c_void,array:*mut GArray,index:i32,top:i32,bottom:i32)->(),{let _=buffer;split_safe(&mut FoldListMut::from_mut(&mut *array),index as usize,top,bottom);retired::set_fold_changed(true);});
+export!(reovim_fold_remove,(window:*mut c_void,array:*mut GArray,top:i32,bottom:i32)->(),{let _=window;if remove_safe(&mut FoldListMut::from_mut(&mut *array),top,bottom,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
 export!(reovim_fold_reverse,(array:*mut GArray,start:i32,end:i32)->(),{
     if start < end {
         FoldListMut::from_mut(&mut *array).as_mut_slice()[start as usize..=end as usize].reverse();
     }
 });
-export!(reovim_fold_truncate,(window:*mut c_void,fold:*mut Fold,end:i32)->(),{let _=window;if truncate_safe(&mut *fold,end,*host::state()&MODE_INSERT!=0){*host::changed()=true;}});
+export!(reovim_fold_truncate,(window:*mut c_void,fold:*mut Fold,end:i32)->(),{let _=window;if truncate_safe(&mut *fold,end,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
 export!(reovim_fold_merge,(window:*mut c_void,first:*mut Fold,array:*mut GArray,second:*mut Fold)->(),{
     let _ = window;
     let base = (*array).data.cast::<Fold>();
@@ -684,7 +664,7 @@ export!(reovim_fold_merge,(window:*mut c_void,first:*mut Fold,array:*mut GArray,
     } else {
         merge_into_safe(&mut *first, &mut list, second_idx);
     }
-    *host::changed() = true;
+    retired::set_fold_changed(true);
 });
 export!(reovim_fold_adjust_tree,(window:*mut c_void,array:*mut GArray,line1:i32,line2:i32,amount:i32,after:i32)->(),{let _=window;adjust_safe(&mut FoldListMut::from_mut(&mut *array),line1,line2,amount,after,*host::state()&MODE_INSERT!=0)});
 export!(reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);let insert_mode=*host::state()&MODE_INSERT!=0;if insert_mode&&amount==1&&line2==i32::MAX{line1-=1;}let ga=&mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();adjust_safe(&mut FoldListMut::from_mut(ga),line1,line2,amount,after,insert_mode)});
@@ -890,7 +870,7 @@ control_export!(reovim_fold_manual_window,(window:*mut c_void,line:i32,opening:b
 control_export!(reovim_fold_new_level_window,(window:*mut c_void)->(),{check_update(window);if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLD_MANUAL){let array=&mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();for f in FoldListMut::from_mut(array).as_mut_slice(){f.flags=LEVEL;}*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLD_MANUAL)=false;}retired::changed_window_setting(window);});
 control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,{check_update(window);let ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();deepest_safe(FoldList::from_ref(ga).as_slice())});
 control_export!(reovim_fold_check_close,()->(),{if **host::foldclose()!=0{let window=*host::current();check_update(window);let ga = &mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();if close_recursive_safe(FoldListMut::from_mut(ga).as_mut_slice(),*field(window,retired::W_CURSOR),*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL) as i32){retired::changed_window_setting(window);}}});
-control_export!(reovim_fold_level,(line:i32)->i32,{let window=*host::current();if *host::invalid_top()==0{check_update(window);}else if line==*host::previous_line()&&*host::previous_level()>=0{return *host::previous_level();}else if line>=*host::invalid_top()&&line<=*host::invalid_bottom(){return -1;}
+control_export!(reovim_fold_level,(line:i32)->i32,{let window=*host::current();let (inv_top,inv_bot)=retired::invalid_range();let (prev_line,prev_lvl)=retired::prev_level();if inv_top==0{check_update(window);}else if line==prev_line&&prev_lvl>=0{return prev_lvl;}else if line>=inv_top&&line<=inv_bot{return -1;}
 if reovim_fold_any(window)==0{0}else{let ga=&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();level_safe(FoldList::from_ref(ga),line)}});
 
 use crate::value::mbyte::Position;
@@ -1648,7 +1628,7 @@ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 mutation_export!(reovim_fold_create,(window:*mut c_void,start:Position,end:Position)->(),{create_fold(window,start,end)});
 mutation_export!(reovim_fold_delete,(window:*mut c_void,start:i32,end:i32,recursive:i32,visual:bool)->(),{delete_fold(window,start,end,recursive!=0,visual)});
-mutation_export!(reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),{let _=window;if move_range_safe(&mut FoldListMut::from_mut(&mut *array),first,last,destination,*host::state()&MODE_INSERT!=0){*host::changed()=true;}});
+mutation_export!(reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),{let _=window;if move_range_safe(&mut FoldListMut::from_mut(&mut *array),first,last,destination,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
 mutation_export!(reovim_fold_move_to,(updown:bool,direction:i32,count:i32)->i32,{move_to(updown,direction,count)});
 mutation_export!(reovim_fold_update,(window:*mut c_void,top:i32,bottom:i32)->(),{update_folds(window,top,bottom)});
 mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDINVALID)=true;retired::redraw_later(window,retired::UPD_NOT_VALID);});
@@ -1786,9 +1766,7 @@ unsafe fn parse_markers(window: *mut c_void) {
         let fmr = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
         let (start_len, end_offset, end_len) =
             parse_foldmarker_option(fmr).unwrap_or((fmr.len(), fmr.len(), 0));
-        *retired::foldstartmarkerlen.get() = start_len;
-        *retired::foldendmarker.get() = start.add(end_offset);
-        *retired::foldendmarkerlen.get() = end_len;
+        retired::set_markers(start_len, start.add(end_offset), end_len);
     }
 }
 /// Pure Safe Rust builder for appending a fold marker (wrapped in `commentstring` when
@@ -1908,18 +1886,14 @@ unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
             return;
         }
         parse_markers(window);
+        let (end_ptr, end_len) = retired::end_marker();
         add_marker(
             buffer,
             start,
             *field(window, retired::W_P_FMR),
-            *retired::foldstartmarkerlen.get(),
+            retired::start_marker_len(),
         );
-        add_marker(
-            buffer,
-            end,
-            *retired::foldendmarker.get(),
-            *retired::foldendmarkerlen.get(),
-        );
+        add_marker(buffer, end, end_ptr, end_len);
         retired::changed_lines(buffer, start.line, 0, end.line, 0, false);
         let count = i64::from(1 + end.line - start.line);
         self::retired::buf_updates_send_changes(buffer, start.line, count, count);
@@ -1934,21 +1908,22 @@ unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, 
                 delete_markers(window, child, true, child_offset);
             }
         }
+        let (end_ptr, end_len) = retired::end_marker();
         delete_marker(
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::BUFFER)
                 .cast(),
             (*fold).top + offset,
             *field(window, retired::W_P_FMR),
-            *retired::foldstartmarkerlen.get(),
+            retired::start_marker_len(),
         );
         delete_marker(
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::BUFFER)
                 .cast(),
             (*fold).top + offset + (*fold).len - 1,
-            *retired::foldendmarker.get(),
-            *retired::foldendmarkerlen.get(),
+            end_ptr,
+            end_len,
         );
     }
 }
@@ -1962,11 +1937,9 @@ unsafe fn marker_level(info: *mut FoldLine) {
                 .field(reovim_state::typed_refs::win::FOLDMARKER)
                 .cast::<*const u8>();
         let start_marker =
-            core::slice::from_raw_parts(start_marker_ptr, *retired::foldstartmarkerlen.get());
-        let end_marker = core::slice::from_raw_parts(
-            *retired::foldendmarker.get(),
-            *retired::foldendmarkerlen.get(),
-        );
+            core::slice::from_raw_parts(start_marker_ptr, retired::start_marker_len());
+        let (end_ptr, end_len) = retired::end_marker();
+        let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
             .field(reovim_state::typed_refs::win::BUFFER);
         let line_ptr = retired::ml_get_buf(buffer, (*info).line + (*info).offset);

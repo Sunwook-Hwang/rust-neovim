@@ -62,8 +62,7 @@ pub mod upcall_exports {
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_freematch")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {
-        // SAFETY: Global tag match state is owned by main thread.
-        unsafe { tag::files::reovim_tag_free_match() }
+        tag::files::reovim_tag_free_match();
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_find_tags")]
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_find_tags(

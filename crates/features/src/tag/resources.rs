@@ -3,7 +3,7 @@ use crate::{options::OptionSet, value::Callback};
 use core::ptr;
 pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     unsafe {
-        let global = super::retired::tfu_cb.get();
+        let global = super::retired::tfu_cb_ptr();
         let cb = buffer
             .cast::<u8>()
             .add(super::function::BUFFER_CALLBACK)
@@ -29,7 +29,7 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
         } else {
             result = crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
-                super::retired::tfu_cb.get(),
+                super::retired::tfu_cb_ptr(),
             );
             if result == 1 && (*args).flags & 1 == 0 {
                 reovim_tag_option_local(buffer);
@@ -45,7 +45,7 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
 pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
-            super::retired::tfu_cb.get(),
+            super::retired::tfu_cb_ptr(),
             id,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -55,11 +55,11 @@ pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_tag_free_all() {
     unsafe {
-        (*super::retired::tag_fnames.get()).clear();
+        super::retired::clear_tag_fnames();
         if !(*super::retired::curwin_ptr()).is_null() {
             super::controller::free_cache();
         }
         super::files::reovim_tag_free_match();
-        super::stack::reovim_tag_stack_free(super::retired::ptag_entry.get());
+        super::stack::reovim_tag_stack_free(super::retired::ptag_entry_ptr());
     }
 }

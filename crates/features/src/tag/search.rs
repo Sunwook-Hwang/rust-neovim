@@ -8,7 +8,7 @@ unsafe fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
     // SAFETY: Caller passes valid `pat`/`filename` pointers on the editor main thread.
     unsafe {
         if s.flags & 256 != 0
-            || *super::retired::tfu_in_use.get()
+            || super::retired::tfu_in_use()
             || **(*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_TAGFUNC)
@@ -17,16 +17,14 @@ unsafe fn apply(s: &mut State, pat: *mut u8, filename: *mut u8) -> i32 {
         {
             return 2;
         }
-        *super::retired::tfu_in_use.get() = true;
-        let result = super::function::reovim_tag_function(
+        let _guard = super::retired::TagFuncInUseGuard::enter();
+        super::function::reovim_tag_function(
             pat,
             s.arrays.as_mut_ptr(),
             &raw mut s.count,
             s.flags,
             filename,
-        );
-        *super::retired::tfu_in_use.get() = false;
-        result
+        )
     }
 }
 /// # Safety

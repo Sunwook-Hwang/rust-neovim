@@ -103,10 +103,8 @@ pub(crate) unsafe fn reovim_tag_jump(
                 )
             {
                 ret = 99;
-                crate::regex::free((*super::retired::nofile_fname.get()).cast());
-                let n = crate::text::length(filename) + 1;
-                *super::retired::nofile_fname.get() = crate::regex::alloc(n).cast();
-                ptr::copy_nonoverlapping(filename, *super::retired::nofile_fname.get(), n);
+                let fname_bytes = core::ffi::CStr::from_ptr(filename.cast()).to_bytes();
+                super::retired::set_nofile_fname(fname_bytes);
                 break 'work;
             }
             *crate::value::window::host::redrawing_disabled() += 1;

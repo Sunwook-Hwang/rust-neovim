@@ -338,7 +338,7 @@ unsafe fn recurse(
                                     f.len += fold_top - first_line;
                                     f.top = first_line;
                                     f.small = NONE;
-                                    *super::host::changed() = true;
+                                    retired::set_fold_changed(true);
                                 } else if ((*info).start != 0 && level == depth)
                                     || first_line != start_line
                                 {
@@ -358,7 +358,7 @@ unsafe fn recurse(
                                         )
                                     };
                                     if removed {
-                                        *super::host::changed() = true;
+                                        retired::set_fold_changed(true);
                                     }
                                     split_safe(
                                         &mut FoldListMut::from_mut(&mut *array),
@@ -366,7 +366,7 @@ unsafe fn recurse(
                                         first,
                                         last - 1,
                                     );
-                                    *super::host::changed() = true;
+                                    retired::set_fold_changed(true);
                                     idx += 1;
                                     if getter.extends() {
                                         finish = true;
@@ -385,7 +385,7 @@ unsafe fn recurse(
                                             idx - 1,
                                             idx,
                                         );
-                                        *super::host::changed() = true;
+                                        retired::set_fold_changed(true);
                                         idx -= 1;
                                     }
                                 }
@@ -410,7 +410,7 @@ unsafe fn recurse(
                                     0,
                                     insert_mode,
                                 );
-                                *super::host::changed() = true;
+                                retired::set_fold_changed(true);
                             }
                         }
                         Err(index) => {
@@ -442,7 +442,7 @@ unsafe fn recurse(
                             if getter.extends() {
                                 finish = true;
                             }
-                            *super::host::changed() = true;
+                            retired::set_fold_changed(true);
                             fold_idx = Some(index);
                             break;
                         }
@@ -481,8 +481,7 @@ unsafe fn recurse(
                 (*info).line = (*info).saved_line;
                 let next_line = (*info).line + 1;
                 while !*interrupted {
-                    *retired::prev_lnum.get() = (*info).line;
-                    *retired::prev_lnum_lvl.get() = (*info).level;
+                    retired::set_prev_level((*info).line, (*info).level);
                     (*info).line += 1;
                     if (*info).line > line_count {
                         break;
@@ -493,7 +492,7 @@ unsafe fn recurse(
                         break;
                     }
                 }
-                *retired::prev_lnum.get() = 0;
+                retired::clear_prev_level();
                 if (*info).line > line_count {
                     break;
                 }
@@ -510,7 +509,7 @@ unsafe fn recurse(
             if f.len < (*info).line - f.top {
                 f.len = (*info).line - f.top;
                 f.small = NONE;
-                *super::host::changed() = true;
+                retired::set_fold_changed(true);
             } else if f.top + f.len > line_count {
                 f.len = line_count - f.top + 1;
             }
@@ -520,7 +519,7 @@ unsafe fn recurse(
                 (*info).line - 1 - f.top,
                 insert_mode,
             ) {
-                *super::host::changed() = true;
+                retired::set_fold_changed(true);
             }
             if level < depth && f.len != (*info).line - f.top {
                 if f.top + f.len - 1 > bottom {
@@ -538,7 +537,7 @@ unsafe fn recurse(
                 } else {
                     f.len = (*info).line - f.top;
                 }
-                *super::host::changed() = true;
+                retired::set_fold_changed(true);
             }
         }
         loop {
@@ -560,15 +559,15 @@ unsafe fn recurse(
                     );
                     slice[next_idx].len -= (*info).line - next_top;
                     slice[next_idx].top = (*info).line;
-                    *super::host::changed() = true;
+                    retired::set_fold_changed(true);
                 }
                 if level >= depth {
                     merge_siblings_safe(&mut FoldListMut::from_mut(&mut *array), idx, next_idx);
-                    *super::host::changed() = true;
+                    retired::set_fold_changed(true);
                 }
                 break;
             }
-            *super::host::changed() = true;
+            retired::set_fold_changed(true);
             delete_entry_safe(&mut FoldListMut::from_mut(&mut *array), next_idx, true);
         }
         bottom.max((*info).line - 1)
@@ -578,7 +577,7 @@ unsafe fn recurse(
 #[allow(clippy::while_immutable_condition)]
 unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
     unsafe {
-        if *retired::invalid_top.get() != 0 {
+        if retired::invalid_top() != 0 {
             return;
         }
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -612,7 +611,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             ))
             .field(reovim_state::typed_refs::buf::LINES),
         );
-        *super::host::changed() = false;
+        retired::set_fold_changed(false);
         let mut info = FoldLine {
             window,
             line: 0,
@@ -624,8 +623,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             end: 21,
             previous_end: 21,
         };
-        *retired::invalid_top.get() = top;
-        *retired::invalid_bot.get() = bottom;
+        retired::set_invalid_range(top, bottom);
         let getter;
         if method(window, 2, b'r') {
             getter = Getter::Marker;
@@ -736,8 +734,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 }
             }
             if info.level > 0 {
-                *retired::invalid_top.get() = info.line;
-                *retired::invalid_bot.get() = end;
+                retired::set_invalid_range(info.line, end);
                 end = recurse(
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                         .field(reovim_state::typed_refs::win::FOLDS)
@@ -772,7 +769,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             start,
             end,
         );
-        if *super::host::changed()
+        if retired::fold_changed()
             && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::FOLDENABLE)
                 != 0
@@ -782,7 +779,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         if end != bottom {
             retired::redraw_win_range_later(window, top, end);
         }
-        *retired::invalid_top.get() = 0;
+        retired::clear_invalid_range();
     }
 }
 macro_rules! engine_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
