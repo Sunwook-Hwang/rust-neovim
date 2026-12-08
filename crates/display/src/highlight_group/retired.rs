@@ -4,7 +4,7 @@
 //! statics and static callbacks previously owned by `highlight_group.c`.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::ColorName;
+use super::{ColorName, Group};
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict;
 use crate::{
     allocation::Arena, autocmd::apply_autocmds, decoration::ApiString, garray::GArray,
@@ -90,15 +90,7 @@ thread_local! {
         })
     };
     static HIGHLIGHT_UNAMES: RefCell<HashMap<Box<[u8]>, i32>> = RefCell::new(HashMap::new());
-    static HIGHLIGHT_GA: UnsafeCell<GArray> = const {
-        UnsafeCell::new(GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
-        })
-    };
+    static HIGHLIGHT_GROUPS: RefCell<Vec<Group>> = const { RefCell::new(Vec::new()) };
     static COLOR_SCRATCH: UnsafeCell<[u8; 20]> = const { UnsafeCell::new([0; 20]) };
     static HAD_BOTH: Cell<bool> = const { Cell::new(false) };
     static LOADING_COLORS: Cell<bool> = const { Cell::new(false) };
@@ -108,8 +100,56 @@ pub(super) fn highlight_arena_ptr() -> *mut Arena {
     HIGHLIGHT_ARENA.with(UnsafeCell::get)
 }
 
-pub(super) fn highlight_ga_ptr() -> *mut GArray {
-    HIGHLIGHT_GA.with(UnsafeCell::get)
+pub(super) fn groups_len() -> i32 {
+    HIGHLIGHT_GROUPS.with(|g| g.borrow().len() as i32)
+}
+
+pub(super) fn get_group(index: i32) -> Group {
+    HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize])
+}
+
+pub(super) fn set_group(index: i32, value: Group) {
+    HIGHLIGHT_GROUPS.with(|g| {
+        g.borrow_mut()[index as usize] = value;
+    });
+}
+
+pub(super) fn update_group<R>(index: i32, f: impl FnOnce(&mut Group) -> R) -> R {
+    HIGHLIGHT_GROUPS.with(|g| f(&mut g.borrow_mut()[index as usize]))
+}
+
+pub(super) fn push_group(value: Group) -> i32 {
+    HIGHLIGHT_GROUPS.with(|g| {
+        let mut groups = g.borrow_mut();
+        if groups.is_empty() {
+            groups.reserve(450);
+        }
+        groups.push(value);
+        groups.len() as i32
+    })
+}
+
+pub(super) fn ensure_group_len(min_len: usize) {
+    HIGHLIGHT_GROUPS.with(|g| {
+        let mut groups = g.borrow_mut();
+        if groups.len() < min_len {
+            groups.resize(min_len, Group::zeroed());
+        }
+    });
+}
+
+pub(super) fn truncate_groups(len: usize) {
+    HIGHLIGHT_GROUPS.with(|g| {
+        g.borrow_mut().truncate(len);
+    });
+}
+
+pub(super) fn clear_groups() {
+    HIGHLIGHT_GROUPS.with(|g| {
+        let mut groups = g.borrow_mut();
+        groups.clear();
+        groups.shrink_to_fit();
+    });
 }
 
 pub(super) fn clear_highlight_unames() {

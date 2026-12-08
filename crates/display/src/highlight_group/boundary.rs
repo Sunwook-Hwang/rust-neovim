@@ -3,9 +3,10 @@ use super::*;
 /// # Safety
 /// Host owns the Native group array, name map and arena, with no live consumers.
 pub unsafe extern "C" fn reovim_group_free_highlight() {
+    super::retired::clear_groups();
+    super::retired::clear_highlight_unames();
+    // SAFETY: No live consumers remain when freeing the highlight name arena.
     unsafe {
-        garray::reovim_ga_clear(super::groups());
-        super::retired::clear_highlight_unames();
         let memory = crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr());
         crate::allocation::reovim_arena_mem_free(memory);
     }
@@ -27,12 +28,12 @@ pub unsafe extern "C" fn reovim_group_highlight_exists(name: *const u8) -> i32 {
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
 pub unsafe extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
-    unsafe { (*group(index)).name }
+    super::get_group(index).name
 }
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
 pub unsafe extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
-    unsafe { (*group(index)).link }
+    super::get_group(index).link
 }
 /// # Safety
 /// Count follows the Native list pacing range; host services obey message lifetimes.
@@ -61,7 +62,7 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
 /// # Safety
 /// Group array is live.
 pub unsafe extern "C" fn reovim_group_highlight_num_groups() -> i32 {
-    unsafe { (*super::groups()).len }
+    super::groups_len()
 }
 /// # Safety
 /// Current window and namespace/group services obey their Native lifetimes.
@@ -77,12 +78,10 @@ pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
 /// # Safety
 /// Host points to a live Native group array; result is borrowed storage.
 pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
-    unsafe {
-        if id <= 0 || id > (*super::groups()).len {
-            c"".as_ptr().cast::<u8>().cast_mut()
-        } else {
-            (*group(id - 1)).name
-        }
+    if id <= 0 || id > super::groups_len() {
+        c"".as_ptr().cast::<u8>().cast_mut()
+    } else {
+        super::get_group(id - 1).name
     }
 }
 /// # Safety
