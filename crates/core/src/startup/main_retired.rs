@@ -148,18 +148,21 @@ pub(super) fn time_start(mesg: &CStr) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.as_ptr().cast()) }
 }
 
-pub(super) unsafe fn path_tail(fname: *const c_char) -> *mut c_char {
-    // SAFETY: Caller passes a valid NUL-terminated path C string.
-    unsafe { crate::paths::retired::entry_path_tail(fname.cast()).cast() }
+pub(super) fn path_tail(fname: &CStr) -> *mut c_char {
+    // SAFETY: `fname` is a valid NUL-terminated path CStr.
+    unsafe { crate::paths::retired::entry_path_tail(fname.as_ptr().cast()).cast() }
 }
 
-pub(super) unsafe fn concat_fnames(
-    fname1: *const c_char,
-    fname2: *const c_char,
-    sep: bool,
-) -> *mut c_char {
-    // SAFETY: Caller passes valid NUL-terminated path C strings.
-    unsafe { crate::paths::retired::entry_concat_fnames(fname1.cast(), fname2.cast(), sep).cast() }
+pub(super) fn concat_fnames(fname1: &CStr, fname2: &CStr, sep: bool) -> *mut c_char {
+    // SAFETY: `fname1` and `fname2` are valid NUL-terminated path CStrs.
+    unsafe {
+        crate::paths::retired::entry_concat_fnames(
+            fname1.as_ptr().cast(),
+            fname2.as_ptr().cast(),
+            sep,
+        )
+        .cast()
+    }
 }
 
 pub(super) unsafe fn path_fix_case(name: *mut c_char) {
@@ -484,10 +487,12 @@ pub(super) fn scan_api_info() {
     }
 }
 
-pub(super) unsafe fn scan_error(kind: ScanError, opt: *const c_char, arg: *const c_char) -> ! {
-    // SAFETY: `opt` and `arg` are valid NUL-terminated C strings; `IObuff` has capacity `IOSIZE`.
-    unsafe {
-        if kind == ScanError::DuplicateScript {
+pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>) -> ! {
+    if kind == ScanError::DuplicateScript {
+        let opt_ptr = opt.map_or(ptr::null(), CStr::as_ptr);
+        let arg_ptr = arg.map_or(ptr::null(), CStr::as_ptr);
+        // SAFETY: `opt_ptr`/`arg_ptr` are valid NUL-terminated C strings; `IObuff` has capacity `IOSIZE`.
+        unsafe {
             crate::message::format_to_buf(
                 globals_retired::IObuff.get().cast(),
                 IOSIZE,
@@ -495,8 +500,8 @@ pub(super) unsafe fn scan_error(kind: ScanError, opt: *const c_char, arg: *const
                     .as_ptr()
                     .cast(),
                 &[
-                    crate::message::FormatArg::Str(opt.cast()),
-                    crate::message::FormatArg::Str(arg.cast()),
+                    crate::message::FormatArg::Str(opt_ptr.cast()),
+                    crate::message::FormatArg::Str(arg_ptr.cast()),
                 ],
             );
             fprintf(
@@ -506,10 +511,9 @@ pub(super) unsafe fn scan_error(kind: ScanError, opt: *const c_char, arg: *const
             );
             os_exit(2);
         }
-        let msg = scan_error_message(kind).unwrap_or(ERR_OPT_UNKNOWN);
-        let opt_cstr = (!opt.is_null()).then(|| CStr::from_ptr(opt));
-        diagnostics::mainerr(msg, opt_cstr, None)
     }
+    let msg = scan_error_message(kind).unwrap_or(ERR_OPT_UNKNOWN);
+    diagnostics::mainerr(msg, opt, None)
 }
 
 pub(super) fn scan_reserve_argument() {

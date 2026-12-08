@@ -9,13 +9,14 @@ use core::{
 /// packer comparison tests (`tests/rpc_*`, `tests/event_packer_compare.py`).
 pub static REOVIM_RPC_PACKER_FREE_LUAREF_HOOK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
-pub(super) unsafe fn api_free_luaref(reference: i32) {
+pub(super) fn api_free_luaref(reference: i32) {
     let hook = REOVIM_RPC_PACKER_FREE_LUAREF_HOOK.load(Ordering::Acquire);
     if !hook.is_null() {
         // SAFETY: `REOVIM_RPC_PACKER_FREE_LUAREF_HOOK` stores a valid `unsafe extern "C" fn(i32)` when non-null.
-        let cb: unsafe extern "C" fn(i32) = unsafe { core::mem::transmute(hook) };
-        // SAFETY: Test hook obeys `api_free_luaref(i32)` ABI.
-        unsafe { cb(reference) };
+        unsafe {
+            let cb: unsafe extern "C" fn(i32) = core::mem::transmute(hook);
+            cb(reference);
+        }
         return;
     }
     // SAFETY: `reference` is a valid Lua registry reference owned by the caller.

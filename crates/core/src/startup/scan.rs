@@ -81,9 +81,7 @@ impl LongOption {
 }
 
 fn fail(kind: ScanError, opt: Option<&CStr>) -> ! {
-    let opt_ptr = opt.map_or(ptr::null(), CStr::as_ptr);
-    // SAFETY: `opt_ptr` is null or a valid NUL-terminated CLI option string.
-    unsafe { host::scan_error(kind, opt_ptr, ptr::null()) }
+    host::scan_error(kind, opt, None)
 }
 
 fn default_shada() {
@@ -126,7 +124,8 @@ fn file(params: &mut StartupParams, arg: &CStr) {
         if params.diff_mode != 0 && os_isdir(name.cast()) {
             let first = host::scan_first_argument();
             if !first.is_null() && !os_isdir(first.cast()) {
-                let joined = host::concat_fnames(name, host::path_tail(first), true);
+                let tail = host::path_tail(CStr::from_ptr(first));
+                let joined = host::concat_fnames(CStr::from_ptr(name), CStr::from_ptr(tail), true);
                 xfree(name.cast());
                 name = joined;
             }
@@ -389,7 +388,11 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             }
                             b's' => {
                                 if !p.scriptin.is_null() {
-                                    host::scan_error(ScanError::DuplicateScript, arg, value);
+                                    host::scan_error(
+                                        ScanError::DuplicateScript,
+                                        Some(arg_cstr),
+                                        Some(CStr::from_ptr(value)),
+                                    );
                                 }
                                 p.scriptin = value;
                             }
@@ -406,7 +409,11 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             }
                             b'w' | b'W' => {
                                 if !p.scriptout.is_null() {
-                                    host::scan_error(ScanError::DuplicateScript, arg, value);
+                                    host::scan_error(
+                                        ScanError::DuplicateScript,
+                                        Some(arg_cstr),
+                                        Some(CStr::from_ptr(value)),
+                                    );
                                 }
                                 p.scriptout = value;
                                 p.scriptout_append = letter == b'w';

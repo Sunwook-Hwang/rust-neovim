@@ -133,7 +133,7 @@ fn free_highlight() {
 /// # Safety
 /// The native exit state, layout offsets and cleanup services are valid and exclusive.
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe fn reovim_free_all_mem() {
+pub(crate) fn reovim_free_all_mem() {
     // SAFETY: Runs once at editor exit on the main thread; all global tables are exclusively owned.
     unsafe {
         if entered_free_all_mem.swap(true, core::sync::atomic::Ordering::AcqRel) {
@@ -340,7 +340,6 @@ pub(crate) mod exitfree {
     /// # Safety
     /// Called once at exit by `main.c`, on the main thread.
     pub unsafe extern "C" fn free_all_mem() {
-        // SAFETY: Called once at editor exit on the main thread.
-        unsafe { reovim_free_all_mem() }
+        reovim_free_all_mem();
     }
 }
