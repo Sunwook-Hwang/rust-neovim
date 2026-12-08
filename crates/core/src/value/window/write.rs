@@ -1984,9 +1984,9 @@ unsafe fn buf_write(
                             super::host::set_permissions(destination, permissions);
                         }
                     }
-                    buf_set_file_id(buffer);
+                    buf_set_file_id(LiveBufferMut::from_raw(buffer));
                 } else if !live_buf.read(buf::FILE_ID_VALID) {
-                    buf_set_file_id(buffer);
+                    buf_set_file_id(LiveBufferMut::from_raw(buffer));
                 }
                 let close_error = super::host::write_close_descriptor(descriptor);
                 if close_error != 0 {

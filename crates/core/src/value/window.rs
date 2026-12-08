@@ -32,6 +32,24 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
+    (live_buf $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C" fn $symbol(buffer: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `buffer` is null or a live `buf_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }, $($arg),*)
+        }
+    };
+    (live_buf_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C" fn $symbol(buffer: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `buffer` is null or a live writable `buf_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveBufferMut::from_raw(buffer) }, $($arg),*)
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
