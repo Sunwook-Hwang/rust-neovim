@@ -269,12 +269,12 @@ pub mod host_fns {
         name: Option<&CStr>,
         output: &mut [u8],
     ) {
-        let buf_ptr = buffer.map_or(ptr::null(), |b| b.as_ptr().cast_const());
-        let name_ptr = name.map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut().cast());
-        // SAFETY: `buf_ptr` is null or a live `buf_T`, `name_ptr` is null or NUL-terminated, and `output` is writable for `output.len()` bytes.
+        let help = buffer.is_some_and(|b| b.read(reovim_base::typed_refs::buf::HELP));
+        let name_ptr = name.map_or(ptr::null(), CStr::as_ptr).cast();
+        // SAFETY: `name_ptr` is null or NUL-terminated, and `output` is writable for `output.len()` bytes.
         unsafe {
-            crate::environment::home::home_replace_c(
-                buf_ptr,
+            crate::environment::home::reovim_home_replace(
+                help,
                 name_ptr,
                 output.as_mut_ptr(),
                 output.len(),
@@ -1102,7 +1102,7 @@ pub mod host_fns {
         // SAFETY: `text` is a valid out-pointer for the cursor identifier slice on the editor main thread.
         unsafe {
             crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor(
-                (text as *mut *mut u8).cast(),
+                core::ptr::from_mut(text).cast(),
                 FIND_IDENT,
                 ptr::null_mut(),
             )
@@ -1228,8 +1228,8 @@ pub mod host_fns {
                 c"modelines".as_ptr().cast_mut().cast(),
                 line,
             );
-            0
         }
+        0
     }
     #[inline]
     pub(crate) fn modeline_pop(_length: i32) {

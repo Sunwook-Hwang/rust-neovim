@@ -3376,8 +3376,20 @@ pub mod host {
 
     #[inline]
     pub(crate) fn dirname_buf(buf: &mut [u8]) -> i32 {
-        // SAFETY: `buf` provides `buf.len()` writable bytes for `reovim_os_dirname`.
-        unsafe { dirname(buf.as_mut_ptr(), buf.len()) }
+        if buf.is_empty() {
+            return 0;
+        }
+        match crate::runtime_rs::uv::os::cwd() {
+            Ok(cwd) if cwd.len() < buf.len() => {
+                buf[..cwd.len()].copy_from_slice(&cwd);
+                buf[cwd.len()] = 0;
+                1
+            }
+            _ => {
+                buf[0] = 0;
+                0
+            }
+        }
     }
 
     #[inline]
@@ -3477,7 +3489,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn has_event(event: i32) -> bool {
-        // SAFETY: Queries main-thread autocmd event table for `event`.
+        // SAFETY: event is a valid autocmd event enum value.
         unsafe { super::eval_retired::reovim_window_has_event(event) }
     }
 
@@ -3862,7 +3874,7 @@ pub mod host {
 
     #[inline]
     pub fn is_window_aucmd(w: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
-        // SAFETY: `w` is a live `win_T` on the editor main thread.
+        // SAFETY: w.as_ptr() is a live window pointer.
         unsafe { super::eval_retired::reovim_window_aucmd(w.as_ptr()) }
     }
 

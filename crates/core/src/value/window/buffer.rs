@@ -172,22 +172,13 @@ fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
         return ptr::null_mut();
     };
     let live_buf = live_buf_mut.as_ref();
-    let name = if full != 0 {
-        live_buf.read(buf::FULL_NAME)
+    let field = if full != 0 {
+        buf::FULL_NAME
     } else {
-        live_buf.read(buf::FNAME)
+        buf::FNAME
     };
-    // SAFETY: `live_buf` is a live `buf_T` and `name` is its nullable NUL-terminated filename.
-    unsafe {
-        eval_retired::reovim_buffer_replace_home(
-            if help != 0 {
-                live_buf.as_ptr()
-            } else {
-                ptr::null_mut()
-            },
-            name,
-        )
-    }
+    let name_bytes = (!live_buf.read(field).is_null()).then(|| live_buf.read_cstr_bytes(field));
+    home_replace_alloc((help != 0).then_some(live_buf), name_bytes)
 }
 export!(safe reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
 /// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
@@ -1017,16 +1008,17 @@ fn do_autochdir() {
     if super::host::auto_chdir_val()
         && super::host::starting_val() == 0
         && let Some(cur_buf) = super::host::curbuf_live()
+        && !cur_buf.read(buf::FULL_NAME).is_null()
     {
-        let name = cur_buf.read(buf::FULL_NAME);
-        if !name.is_null() {
-            // SAFETY: `name` is a live NUL-terminated `curbuf->b_ffname` on the main thread.
+        let chdir_ok = with_cstr_bytes(cur_buf.read_cstr_bytes(buf::FULL_NAME), |name| {
+            eval_retired::reovim_buffer_chdir_file(name) == 1
+        });
+        if chdir_ok == Some(true) {
+            // SAFETY: `LAST_CHDIR_REASON` is the main-thread global `*mut u8` slot.
             unsafe {
-                if eval_retired::reovim_buffer_chdir_file(CStr::from_ptr(name.cast())) == 1 {
-                    *super::LAST_CHDIR_REASON = c"autochdir".as_ptr().cast_mut().cast();
-                    eval_retired::reovim_window_shorten_names();
-                }
+                *super::LAST_CHDIR_REASON = c"autochdir".as_ptr().cast_mut().cast();
             }
+            eval_retired::reovim_window_shorten_names();
         }
     }
 }
@@ -1188,7 +1180,11 @@ fn read_buffer_into(
                     builder,
                     len + usize::from(append_nl),
                 );
-                let input = core::slice::from_raw_parts(text, len);
+                let input = if len == 0 || text.is_null() {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(text, len)
+                };
                 encode_buffer_line_bytes(input, output, append_nl);
             }
             line = line.wrapping_add(1);
@@ -1821,6 +1817,42 @@ fn with_cstr_bytes<R>(bytes: &[u8], f: impl FnOnce(&CStr) -> R) -> Option<R> {
     }
 }
 
+/// Pure Safe Rust home-replacement wrapper writing into a stack buffer when small or heap otherwise.
+fn with_home_replaced_cstr<R>(
+    help_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    name: &CStr,
+    f: impl FnOnce(&CStr) -> R,
+) -> Option<R> {
+    let needed = name.to_bytes().len() + 3;
+    let mut stack = [0u8; 512];
+    let mut heap = Vec::new();
+    let out: &mut [u8] = if needed <= stack.len() {
+        &mut stack[..needed]
+    } else {
+        heap.resize(needed, 0);
+        &mut heap
+    };
+    super::host::buffer_home_replace(help_buf, Some(name), out);
+    CStr::from_bytes_until_nul(out).ok().map(f)
+}
+
+/// Pure Safe Rust owned home-replaced C string allocated for FFI callers (`xfree`-owned).
+fn home_replace_alloc(
+    help_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    name_bytes: Option<&[u8]>,
+) -> *mut u8 {
+    let Some(bytes) = name_bytes else {
+        return crate::value::duplicate_bytes(b"");
+    };
+    with_cstr_bytes(bytes, |cstr| {
+        with_home_replaced_cstr(help_buf, cstr, |replaced| {
+            crate::value::duplicate_bytes(replaced.to_bytes())
+        })
+    })
+    .flatten()
+    .unwrap_or_else(|| crate::value::duplicate_bytes(b""))
+}
+
 fn fname_matches_cstr(
     rm: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
     name_cstr: &CStr,
@@ -1830,29 +1862,16 @@ fn fname_matches_cstr(
     if rm.read(regmatch::PROGRAM).is_null() {
         return false;
     }
-    // SAFETY: `rm` is a live writable `regmatch_T` and `name_cstr` is a valid NUL-terminated path.
-    unsafe {
-        rm.write(
-            regmatch::IGNORE_CASE,
-            *super::host::file_ignore_case() != 0 || ignore_case,
-        );
-        if super::host::regex_execute(rm, name_cstr) {
-            return true;
-        }
-        if !rm.read(regmatch::PROGRAM).is_null() {
-            let home = eval_retired::reovim_buffer_replace_home(
-                ptr::null_mut(),
-                name_cstr.as_ptr().cast(),
-            );
-            let matches =
-                !home.is_null() && super::host::regex_execute(rm, CStr::from_ptr(home.cast()));
-            crate::allocation::xfree(home.cast());
-            if matches {
-                return true;
-            }
-        }
-        false
+    // SAFETY: `file_ignore_case()` returns the main-thread `p_fic` option scalar pointer.
+    let file_ignore_case = unsafe { *super::host::file_ignore_case() != 0 };
+    rm.write(regmatch::IGNORE_CASE, file_ignore_case || ignore_case);
+    if super::host::regex_execute(rm, name_cstr) {
+        return true;
     }
+    !rm.read(regmatch::PROGRAM).is_null()
+        && with_home_replaced_cstr(None, name_cstr, |home| {
+            super::host::regex_execute(rm, home)
+        }) == Some(true)
 }
 
 fn fname_match(
@@ -1925,8 +1944,11 @@ fn buflist_findpat(
             if converted.is_null() {
                 return -1;
             }
-            let length = CStr::from_ptr(converted.cast()).to_bytes().len();
-            let converted_bytes = core::slice::from_raw_parts_mut(converted, length + 1);
+            let mut converted_bytes = CStr::from_ptr(converted.cast())
+                .to_bytes_with_nul()
+                .to_vec();
+            crate::allocation::xfree(converted.cast());
+            let length = converted_bytes.len() - 1;
             let toggle_dollar = length > 1 && converted_bytes[length - 1] == b'$';
             let mut listed = 1;
             loop {
@@ -1934,22 +1956,20 @@ fn buflist_findpat(
                     if toggle_dollar {
                         converted_bytes[length - 1] = if attempt < 2 { 0 } else { b'$' };
                     }
-                    let begin = if converted_bytes[0] == b'^' && attempt & 1 == 0 {
-                        converted_bytes[1..].as_mut_ptr()
+                    let pat_slice = if converted_bytes[0] == b'^' && attempt & 1 == 0 {
+                        &converted_bytes[1..]
                     } else {
-                        converted_bytes.as_mut_ptr()
+                        &converted_bytes[..]
                     };
                     let mut storage = [0usize; 64];
                     let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
                         .expect("stack regmatch");
-                    rm.write(
-                        regmatch::PROGRAM,
-                        super::host::regex_compile(CStr::from_ptr(begin.cast())),
-                    );
+                    let compiled = CStr::from_bytes_until_nul(pat_slice)
+                        .map_or(ptr::null_mut(), super::host::regex_compile);
+                    rm.write(regmatch::PROGRAM, compiled);
                     for live_buf in core::iter::successors(super::host::lastbuf_live(), |b| b.prev())
                     {
                         if rm.read(regmatch::PROGRAM).is_null() {
-                            crate::allocation::xfree(converted.cast());
                             return -1;
                         }
                         if live_buf.read(buf::LISTED) == listed
@@ -1978,7 +1998,6 @@ fn buflist_findpat(
                 }
                 listed = 0;
             }
-            crate::allocation::xfree(converted.cast());
         }
         if found < 0 {
             let pat_str = core::str::from_utf8(pat_bytes).unwrap_or("");
@@ -2270,7 +2289,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
 }
 export!(live_buf_mut reovim_free_buffer,free_buffer,()->());
 fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, buf, win};
+    use reovim_base::typed_refs::{buf, win};
     let cur_buf = super::host::curbuf_live().expect("live curbuf");
     let buffer = cur_buf.as_ptr();
     if action == super::UNLOAD_BUFFER {
@@ -2287,20 +2306,14 @@ fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
     }
     super::host::set_jumpmark();
     let status = super::host::curwin_live().map_or(0, |cw| super::host::empty_edit(force, cw));
-    if super::host::curbuf_live().is_none_or(|b| b.as_ptr() != buffer) && bufref_valid(&reference)
+    if super::host::curbuf_live().is_none_or(|b| b.as_ptr() != buffer)
+        && bufref_valid(&reference)
+        && let Some(target_buf) = (reference.number > 0)
+            .then(|| buflist_findnr_live_mut(reference.number))
+            .flatten()
+            .filter(|b| b.as_ptr() == buffer && b.read(buf::WINDOWS) == 0)
     {
-        // SAFETY: `bufref_valid(&reference)` guarantees `buffer` is a live `buf_T` on the main thread.
-        unsafe {
-            if LiveBuffer::from_raw(buffer).is_some_and(|b| b.read(buf::WINDOWS) == 0) {
-                close_buffer(
-                    None,
-                    reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
-                    action,
-                    false,
-                    false,
-                );
-            }
-        }
+        close_buffer(None, Some(target_buf), action, false, false);
     }
     if !close_others {
         reovim_base::editor_globals::set_need_fileinfo(false);
@@ -4769,25 +4782,13 @@ fn ExpandBufnames(
     // SAFETY: `pat_cstr` is a valid NUL-terminated pattern string and editor globals are accessed on the main thread.
     unsafe {
         let fuzzy = super::host::completion_fuzzy(pattern);
-        let mut _owned_pattern: Option<Vec<u8>> = None;
         let mut storage = [0usize; 64];
         let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
             .expect("stack regmatch");
         if !fuzzy {
-            let pat_bytes = pat_cstr.to_bytes_with_nul();
-            let converted = if pat_bytes.len() > 2 && pat_bytes[0] == b'^' {
-                let owned = pat_bytes[1..].to_vec();
-                let ptr = owned.as_ptr().cast_mut();
-                _owned_pattern = Some(owned);
-                ptr
-            } else if pat_bytes[0] == b'^' {
-                c"".as_ptr().cast_mut().cast()
-            } else {
-                pattern
-            };
             rm.write(
                 regmatch::PROGRAM,
-                super::host::regex_compile(CStr::from_ptr(converted.cast())),
+                super::host::regex_compile(strip_leading_caret_cstr(pat_cstr)),
             );
         }
         let mut completions: Option<Vec<(LiveBuffer<'_>, *mut u8)>> = None;
@@ -4911,6 +4912,16 @@ export!(expand_bufnames reovim_ExpandBufnames, ExpandBufnames);
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
 struct RawXfMark([u8; super::EXTENDED_MARK_SIZE]);
+
+/// Pure Safe Rust helper stripping a single leading `^` anchor from a pattern `CStr`.
+#[inline]
+fn strip_leading_caret_cstr(pattern: &CStr) -> &CStr {
+    if pattern.to_bytes().starts_with(b"^") {
+        CStr::from_bytes_with_nul(&pattern.to_bytes_with_nul()[1..]).unwrap_or(c"")
+    } else {
+        pattern
+    }
+}
 
 /// Pure Safe Rust ordering helper for buffer completions:
 /// copies `items` into `out`, rotating the first entry to the end when `move_first_to_end` is true.
@@ -5314,5 +5325,13 @@ mod buffer_layout_tests {
             super::with_cstr_bytes(b"bad\0path", |c| c.to_bytes().len()),
             None
         );
+    }
+
+    #[test]
+    fn strip_leading_caret_cstr_handles_empty_caret_and_anchored() {
+        assert_eq!(super::strip_leading_caret_cstr(c""), c"");
+        assert_eq!(super::strip_leading_caret_cstr(c"^"), c"");
+        assert_eq!(super::strip_leading_caret_cstr(c"^foo"), c"foo");
+        assert_eq!(super::strip_leading_caret_cstr(c"foo^bar"), c"foo^bar");
     }
 }
