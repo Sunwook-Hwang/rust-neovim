@@ -116,10 +116,6 @@ fn append_port_into(buf: &mut [u8], len: usize, port: u16) -> usize {
     len + used
 }
 
-unsafe fn length(text: *const u8) -> usize {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer.
-    unsafe { CStr::from_ptr(text.cast()).to_bytes().len() }
-}
 unsafe fn host_end(address: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes null or a valid NUL-terminated address buffer.
     unsafe {
@@ -167,15 +163,17 @@ fn init_live(loop_: *mut c_void, sw: LiveSocketWatcher<'_>, endpoint: *const u8)
     // SAFETY: Caller passes valid `Loop`, live `SocketWatcher`, and NUL-terminated `endpoint`.
     unsafe {
         let addr = sw.addr_ptr();
-        let n = length(endpoint).min(socket_host::ADDRESS_SIZE - 1);
+        let endpoint_bytes = CStr::from_ptr(endpoint.cast()).to_bytes();
+        let n = endpoint_bytes.len().min(socket_host::ADDRESS_SIZE - 1);
         ptr::copy(endpoint, addr, n);
         *addr.add(n) = 0;
-        let end = host_end(addr);
+        let colon = find_host_port_colon(CStr::from_ptr(addr.cast()).to_bytes());
         let uv = sw.uv_ptr();
-        if !end.is_null() {
+        if let Some(colon_idx) = colon {
+            let end = addr.add(colon_idx);
             *end = 0;
             let mut port = end.add(1);
-            let port_bytes = core::ffi::CStr::from_ptr(port.cast()).to_bytes();
+            let port_bytes = CStr::from_ptr(port.cast()).to_bytes();
             let (parsed, _consumed, ok) = reovim_base::text::try_getdigits_bytes(port_bytes);
             if !ok || !(0..=65535).contains(&parsed) {
                 super::libuv_proc::retired::log_socket_event(
@@ -190,7 +188,6 @@ fn init_live(loop_: *mut c_void, sw: LiveSocketWatcher<'_>, endpoint: *const u8)
             let status =
                 legacy::resolve_socket(legacy::raw_loop(loop_), addr, port, false, &mut ai);
             if status != 0 {
-                let endpoint_bytes = core::ffi::CStr::from_ptr(endpoint.cast()).to_bytes();
                 super::libuv_proc::retired::log_socket_event(
                     super::libuv_proc::retired::SocketLogEvent::HostLookupFailed(endpoint_bytes),
                 );
@@ -215,7 +212,7 @@ fn append_port(sw: LiveSocketWatcher<'_>, port: u16) {
     // SAFETY: `sw` holds a `socket_host::ADDRESS_SIZE`-byte address buffer at `socket_host::ADDRESS`.
     unsafe {
         let addr = sw.addr_ptr();
-        let len = length(addr);
+        let len = CStr::from_ptr(addr.cast()).to_bytes().len();
         let buf = core::slice::from_raw_parts_mut(addr, socket_host::ADDRESS_SIZE);
         let _ = append_port_into(buf, len, port);
     }
@@ -243,12 +240,12 @@ fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
             }
             legacy::free_addresses(sw.read_field(socket_host::ADDRINFO));
         } else {
-            result = legacy::bind_pipe(uv, addr, length(addr), socket_host::NO_TRUNCATE as u32);
+            let addr_bytes = CStr::from_ptr(addr.cast()).to_bytes();
+            result = legacy::bind_pipe(uv, addr, addr_bytes.len(), socket_host::NO_TRUNCATE as u32);
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
                 let loop_ = legacy::handle_loop_owner(handle);
                 let mut stream_scratch = [0u64; 58];
                 let mut req_scratch = [0u64; 12];
-                let addr_bytes = core::ffi::CStr::from_ptr(addr.cast()).to_bytes();
                 if !alive(
                     loop_,
                     addr,
@@ -276,7 +273,7 @@ fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
                         result = legacy::bind_pipe(
                             uv,
                             addr,
-                            length(addr),
+                            addr_bytes.len(),
                             socket_host::NO_TRUNCATE as u32,
                         );
                     }

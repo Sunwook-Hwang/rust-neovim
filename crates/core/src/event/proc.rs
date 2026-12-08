@@ -155,28 +155,7 @@ fn until(loop_: LiveEventLoop<'_>, queue: *mut q::Queue, ms: i64, mut done: impl
         before = now;
     }
 }
-unsafe fn dispatch(
-    queue: *mut q::Queue,
-    handler: unsafe extern "C" fn(*mut *mut c_void),
-    value: *mut c_void,
-) {
-    // SAFETY: Caller passes null or a valid `MultiQueue` and valid callback argument `value`.
-    unsafe {
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = value;
-        if queue.is_null() {
-            handler(argv.as_mut_ptr());
-        } else {
-            q::reovim_multiqueue_put_event(
-                queue,
-                q::Event {
-                    handler: Some(handler),
-                    argv,
-                },
-            );
-        }
-    }
-}
+use super::watchers::dispatch;
 fn close_streams_live(lp: LiveProc<'_>) {
     for offset in [proc_host::INPUT, proc_host::OUT, proc_host::ERR] {
         // SAFETY: `lp` is a live `Proc` with embedded stdio `Stream` fields.

@@ -117,7 +117,7 @@ fn build_watcher_event(
     }
 }
 
-unsafe fn dispatch(
+pub(crate) unsafe fn dispatch(
     queue: *mut q::Queue,
     handler: unsafe extern "C" fn(*mut *mut c_void),
     watcher: *mut c_void,
