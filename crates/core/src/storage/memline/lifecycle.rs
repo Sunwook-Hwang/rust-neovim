@@ -393,7 +393,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open_file(b: *mut c_void) {
         let mut found = false;
         while *directory != 0 {
             let name =
-                super::native::find_swap_name(b, &mut directory, ptr::null_mut(), &mut found);
+                super::native::find_swap_name(&mut buf_mut, &mut directory, None, &mut found);
             if directory.is_null() {
                 break;
             }
@@ -436,8 +436,12 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
         let mut success = false;
         let mut directory = *directory();
         let mut found = false;
+        let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
         while *directory != 0 {
-            let name = super::native::find_swap_name(b, &mut directory, (*m).name, &mut found);
+            let old_cstr =
+                (!(*m).name.is_null()).then(|| core::ffi::CStr::from_ptr((*m).name.cast()));
+            let name =
+                super::native::find_swap_name(&mut buf_mut, &mut directory, old_cstr, &mut found);
             if directory.is_null() {
                 break;
             }

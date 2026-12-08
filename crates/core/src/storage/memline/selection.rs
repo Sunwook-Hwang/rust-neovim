@@ -40,22 +40,20 @@ fn decrement_swap_extension(name: &mut [u8]) -> bool {
     true
 }
 
-/// # Safety
-/// Buffer, option cursor and output flag follow findswapname's Native lifetime contracts.
-pub unsafe fn select_swap(
-    buffer: *mut c_void,
-    parts: *mut *mut u8,
-    old: *mut u8,
-    found_directory: *mut bool,
+pub fn select_swap(
+    buf_mut: &mut LiveBufferMut<'_>,
+    parts: &mut *mut u8,
+    old: Option<&CStr>,
+    found_directory: &mut bool,
 ) -> *mut u8 {
-    // SAFETY: Caller passes a live `buf_T`, valid option cursor, and writable `found_directory`.
+    let buffer = buf_mut.as_ptr();
+    let buffer_name = buf_mut.read(buf::FNAME);
+    // SAFETY: `buf_mut` is a live `buf_T`, `*parts` is a valid `'directory'` option cursor.
     unsafe {
-        let mut buf_mut = LiveBufferMut::from_raw(buffer).expect("live buffer");
-        let buffer_name = buf_mut.read(buf::FNAME);
         let directory_len = string_len(*parts) + 1;
         let mut directory_buf = vec![0u8; directory_len];
+        native::copy_option_part(parts, &mut directory_buf, c",");
         let directory = directory_buf.as_mut_ptr();
-        native::copy_option_part(parts, directory, directory_len, c",".as_ptr().cast());
         let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
         loop {
             if name.is_null() {
@@ -70,7 +68,9 @@ pub unsafe fn select_swap(
             if !native::link_exists(name) {
                 break;
             }
-            if !old.is_null() && super::native::path_fnamecmp(name, old) == 0 {
+            if let Some(old_cstr) = old
+                && super::native::path_fnamecmp(name, old_cstr.as_ptr().cast()) == 0
+            {
                 break;
             }
             let name_bytes = core::slice::from_raw_parts(name, length);
@@ -151,11 +151,9 @@ pub unsafe fn select_swap(
                     if choice == SwapExistsChoice::None
                         && reovim_base::editor_globals::swap_exists_action() != ACTIONS[0]
                         && native::has_swap_event(buffer_name, buffer)
-                        && let Some(live_buf) =
-                            reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
                     {
                         choice = discovery::reovim_storage_swap_exists(
-                            live_buf,
+                            buf_mut.as_ref(),
                             core::ffi::CStr::from_ptr(name.cast()),
                         );
                     }
@@ -169,7 +167,12 @@ pub unsafe fn select_swap(
                         *lifecycle::no_wait() += 1;
                         let mut message = Vec::with_capacity(native::IOSIZE);
                         let display = native::home_name(name);
-                        report::attention(buffer, name, display, &mut message);
+                        report::attention(
+                            buf_mut.as_ref(),
+                            CStr::from_ptr(name.cast()),
+                            (!display.is_null()).then(|| CStr::from_ptr(display.cast())),
+                            &mut message,
+                        );
                         *crate::startup::globals_retired::got_int
                             .get()
                             .cast::<bool>() = false;

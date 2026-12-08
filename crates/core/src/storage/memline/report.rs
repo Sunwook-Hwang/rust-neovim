@@ -157,15 +157,13 @@ pub(super) fn append_dialog_tail(out: &mut Vec<u8>, display_name: &[u8]) {
     report.push_str("\" already exists!");
 }
 
-/// # Safety
-/// `name` is a valid NUL-terminated path C string on the main thread.
-pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
-    assert!(!name.is_null());
+pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
+    let name_ptr = name.as_ptr().cast::<u8>().cast_mut();
     let mut report = SwapReport::new(out);
     let mut time = 0i64;
-    // SAFETY: Caller passes a valid NUL-terminated swapfile path on the main thread.
+    // SAFETY: `name` is a valid NUL-terminated swapfile path on the main thread.
     unsafe {
-        if let Some((stamp, uid)) = native::report_stat_pair(CStr::from_ptr(name.cast())) {
+        if let Some((stamp, uid)) = native::report_stat_pair(name) {
             let mut user = [0u8; 40];
             let owner = if cfg!(unix) && native::report_username(uid, &mut user) == 1 {
                 Some(nul_terminated_prefix(&user))
@@ -183,7 +181,7 @@ pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
             };
             report.append_owner_and_date(owner, date_bytes);
         }
-        let fd = native::os_open(name, 0i32, 0);
+        let fd = native::os_open(name_ptr, 0i32, 0);
         if fd >= 0 {
             let mut block = super::empty_zero_block();
             if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
@@ -200,7 +198,7 @@ pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
                 } else {
                     let pid = reovim_ml_bytes_to_long(z.pid.as_ptr());
                     let running = if pid != 0 {
-                        let r = lifecycle::reovim_storage_process_running(z_ptr, name);
+                        let r = lifecycle::reovim_storage_process_running(z_ptr, name_ptr);
                         native::set_proc_running(r);
                         r != 0
                     } else {
@@ -229,37 +227,30 @@ pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
     time
 }
 
-/// # Safety
-/// `buffer` is a live `buf_T`, and `name`/`display` are valid NUL-terminated path C strings.
-pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, out: &mut Vec<u8>) {
-    // SAFETY: Caller passes a live `buf_T` and valid NUL-terminated path strings on the main thread.
+pub fn attention(
+    buf_ref: reovim_base::typed_refs::LiveBuffer<'_>,
+    name: &CStr,
+    display: Option<&CStr>,
+    out: &mut Vec<u8>,
+) {
+    let fname = buf_ref.read(reovim_base::typed_refs::buf::FNAME);
+    assert!(!fname.is_null());
+    let display_bytes = display.map_or(&[][..], CStr::to_bytes);
+    let name_bytes = name.to_bytes();
+    native::attention_error();
+    {
+        let mut report = SwapReport::new(out);
+        report.push_str("Found a swap file by the name \"");
+        report.push_bytes(display_bytes);
+        report.push_str("\"\n");
+    }
+    let swap_time = swap_info(name, out);
+    // SAFETY: `buf_ref` owns a valid NUL-terminated `b_fname` on the main thread.
     unsafe {
-        let buf_ref = reovim_base::typed_refs::LiveBuffer::from_raw(buffer).expect("live buffer");
-        let fname = buf_ref.read(reovim_base::typed_refs::buf::FNAME);
-        assert!(!fname.is_null());
-        let fname_bytes = CStr::from_ptr(fname.cast()).to_bytes();
-        let display_bytes = if display.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(display.cast()).to_bytes()
-        };
-        let name_bytes = if name.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(name.cast()).to_bytes()
-        };
-        native::attention_error();
-        {
-            let mut report = SwapReport::new(out);
-            report.push_str("Found a swap file by the name \"");
-            report.push_bytes(display_bytes);
-            report.push_str("\"\n");
-        }
-        let swap_time = swap_info(name, out);
+        let fname_cstr = CStr::from_ptr(fname.cast());
+        let fname_bytes = fname_cstr.to_bytes();
         let mut date = [0u8; 50];
-        let file_date = if !fname.is_null()
-            && let Some((time, _uid)) = native::report_stat_pair(CStr::from_ptr(fname.cast()))
-        {
+        let file_date = if let Some((time, _uid)) = native::report_stat_pair(fname_cstr) {
             let date_ptr =
                 native::os_ctime_r((&time as *const i64).cast(), date.as_mut_ptr(), 50, true);
             let date_bytes = if date_ptr.is_null() {

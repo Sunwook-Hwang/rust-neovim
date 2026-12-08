@@ -146,14 +146,20 @@ pub(crate) use crate::fileio::retired::{
 };
 use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
 use crate::runtime_rs::uv::error::UvError;
-pub unsafe fn copy_option_part(
-    option: *mut *mut u8,
-    buf: *mut u8,
-    size: usize,
-    seps: *const u8,
+pub(super) fn copy_option_part(
+    option: &mut *mut u8,
+    buf: &mut [u8],
+    seps: &core::ffi::CStr,
 ) -> usize {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { crate::options::copy_option_part(option, buf, size, seps.cast_mut()) }
+    // SAFETY: `*option` is a valid option cursor, `buf` is writable for `buf.len()` bytes, `seps` is NUL-terminated.
+    unsafe {
+        crate::options::copy_option_part(
+            option,
+            buf.as_mut_ptr(),
+            buf.len(),
+            seps.as_ptr().cast_mut().cast(),
+        )
+    }
 }
 use crate::paths::after_pathsep;
 pub(super) use crate::startup::main_retired::getout;
@@ -446,7 +452,7 @@ pub(super) unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) 
         msg_puts(path_tail(name).cast());
         msg_putchar(i32::from(b'\n'));
         let mut message = Vec::with_capacity(IOSIZE);
-        report::swap_info(name, &mut message);
+        report::swap_info(core::ffi::CStr::from_ptr(name.cast()), &mut message);
         let mut need_clear = false;
         msg_multiline(
             ApiString {

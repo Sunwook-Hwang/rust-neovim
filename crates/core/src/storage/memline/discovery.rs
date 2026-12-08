@@ -291,8 +291,11 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         let mut parts = p_dir;
         let mut total = 0;
         while *parts != 0 {
-            let length =
-                native::copy_option_part(&mut parts, directory, 31000, c",".as_ptr().cast());
+            let length = native::copy_option_part(
+                &mut parts,
+                core::slice::from_raw_parts_mut(directory, 31000),
+                c",",
+            );
             let mut names = [ptr::null_mut::<u8>(); 6];
             let local = *directory == b'.' && *directory.add(1) == 0;
             let count = if name.is_null() {
