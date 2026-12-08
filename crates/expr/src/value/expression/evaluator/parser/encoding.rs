@@ -1090,7 +1090,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
     }
 }
 
-pub(super) unsafe fn encode(
+pub(in super::super) unsafe fn encode(
     _e: &EvaluatorFrame,
     output: *mut c_void,
     root: *mut Value,

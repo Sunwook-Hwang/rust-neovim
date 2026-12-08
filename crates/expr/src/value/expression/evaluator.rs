@@ -2295,7 +2295,7 @@ evaluation!(get_name_len, reovim_get_name_len, (e, arg: *mut *const u8, alias: *
             *arg = (*arg).add(3);
             return get_id_len(&e.expression, arg) + 3;
         }
-        let mut len = parser::eval_fname_script(e, *arg);
+        let mut len = parser::reovim_eval_fname_script(*arg);
         if len > 0 {
             *arg = (*arg).add(len as usize);
         }
@@ -3235,9 +3235,13 @@ evaluation!(list2fpos, reovim_list2fpos, (e, arg: *mut Value, position: *mut Pos
             {
                 return 0;
             }
-            column = parser::buf_charidx_to_byteidx(e,
+            column = parser::reovim_buf_charidx_to_byteidx(
                 buffer,
-                if line == 0 { eval_host::cursor_line() } else { line },
+                if line == 0 {
+                    eval_host::cursor_line()
+                } else {
+                    line
+                },
                 column,
             )
             .wrapping_add(1);
@@ -3908,7 +3912,14 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e, args: *mut Value, ret: *mut
             let tmpl = core::ffi::CStr::from_ptr(msg.cast()).to_bytes();
             let _ = eval_host::format_single_i32_template_into(&mut buf, tmpl, index);
             index = index.wrapping_add(1);
-            if parser::encode_messagepack(e, &mut packer, ptr::addr_of_mut!((*item).value), buf.as_ptr()) == 0 {
+            if parser::encoding::encode(
+                e,
+                ptr::addr_of_mut!(packer).cast(),
+                ptr::addr_of_mut!((*item).value),
+                buf.as_ptr(),
+                3,
+            ) == 0
+            {
                 break;
             }
             item = (*item).next;
@@ -4790,7 +4801,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                         break;
                     }
                     crate::allocation::xfree(free.cast());
-                    free = parser::encode_tv2echo(e,
+                    free = parser::reovim_encode_tv2echo(
                         ptr::addr_of_mut!((*item).value),
                         ptr::null_mut(),
                     );
