@@ -123,15 +123,69 @@ unsafe fn op_end() -> *mut Position {
             .cast()
     }
 }
-unsafe fn contains(mut s: *const u8, ch: u8) -> bool {
-    unsafe {
-        while *s != 0 {
-            if *s == ch {
-                return true;
+unsafe fn contains(s: *const u8, ch: u8) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated byte string.
+    unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes().contains(&ch) }
+}
+
+/// Pure Safe Rust core of `reovim_format_reg_type`: writes `"V"`, `"v"`, `"\x16<width+1>"`, or `""`
+/// NUL-terminated into `out` without allocation, returning the written byte length excluding NUL.
+fn format_reg_type_into(motion: i32, width: i32, out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    match motion {
+        1 => {
+            if out.len() > 1 {
+                out[0] = b'V';
+                out[1] = 0;
+                1
+            } else {
+                out[0] = 0;
+                0
             }
-            s = s.add(1);
         }
-        false
+        0 => {
+            if out.len() > 1 {
+                out[0] = b'v';
+                out[1] = 0;
+                1
+            } else {
+                out[0] = 0;
+                0
+            }
+        }
+        2 => {
+            let number = width.wrapping_add(1);
+            let negative = number < 0;
+            let mut remaining = number.unsigned_abs();
+            let mut digits = [0u8; 10];
+            let mut used = 0;
+            loop {
+                digits[used] = b'0' + (remaining % 10) as u8;
+                used += 1;
+                remaining /= 10;
+                if remaining == 0 {
+                    break;
+                }
+            }
+            let mut index = 0;
+            for byte in core::iter::once(22)
+                .chain(negative.then_some(b'-'))
+                .chain(digits[..used].iter().rev().copied())
+            {
+                if index + 1 < out.len() {
+                    out[index] = byte;
+                    index += 1;
+                }
+            }
+            out[index] = 0;
+            index
+        }
+        _ => {
+            out[0] = 0;
+            0
+        }
     }
 }
 
@@ -143,48 +197,11 @@ pub unsafe extern "C" fn reovim_format_reg_type(
     out: *mut u8,
     length: usize,
 ) {
+    // SAFETY: Caller guarantees `out` is writable for `length` bytes (`length > 1`).
     unsafe {
         debug_assert!(length > 1);
-        match motion {
-            1 => {
-                *out = b'V';
-                *out.add(1) = 0;
-            }
-            0 => {
-                *out = b'v';
-                *out.add(1) = 0;
-            }
-            2 => {
-                // Bounded decimal output without allocation or a libc format call.
-                let number = width.wrapping_add(1);
-                let negative = number < 0;
-                let mut remaining = number.unsigned_abs();
-                let mut digits = [0u8; 10];
-                let mut used = 0;
-                loop {
-                    digits[used] = b'0' + (remaining % 10) as u8;
-                    used += 1;
-                    remaining /= 10;
-                    if remaining == 0 {
-                        break;
-                    }
-                }
-                let mut index = 0;
-                for byte in core::iter::once(22)
-                    .chain(negative.then_some(b'-'))
-                    .chain(digits[..used].iter().rev().copied())
-                {
-                    if index + 1 < length {
-                        *out.add(index) = byte;
-                        index += 1;
-                    }
-                }
-                *out.add(index) = 0;
-            }
-            _ => {
-                *out = 0;
-            }
-        }
+        let buf = core::slice::from_raw_parts_mut(out, length);
+        let _ = format_reg_type_into(motion, width, buf);
     }
 }
 
@@ -474,19 +491,22 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
                             );
                             room -= 2;
                         }
-                        let mut text = (*(*reg).lines.add(index)).data;
-                        while *text != 0 {
-                            room -= value::expression::text::reovim_ptr2cells(text);
-                            if room < 0 {
-                                break;
-                            }
-                            let length = crate::grapheme::reovim_utfc_ptr2len(
-                                text,
-                                crate::value::mbyte::retired::utf_composinglike,
-                            );
-                            super::host::outtrans(text, length, 0, false);
-                            text = text.add(length as usize);
-                        }
+                        let text = (*(*reg).lines.add(index)).data;
+                        let line = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                        emit_reg_display_line(
+                            line,
+                            &mut room,
+                            |rest| value::expression::text::reovim_ptr2cells(rest.as_ptr()),
+                            |rest| {
+                                crate::grapheme::reovim_utfc_ptr2len(
+                                    rest.as_ptr(),
+                                    crate::value::mbyte::retired::utf_composinglike,
+                                ) as usize
+                            },
+                            |chunk| {
+                                super::host::outtrans(chunk.as_ptr(), chunk.len() as i32, 0, false);
+                            },
+                        );
                     }
                     if room > 1 && (*reg).motion == 1 {
                         put_highlight(
@@ -558,3 +578,68 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
 }
 
 pub(crate) use crate::cursor::viewport::scroll::reovim_update_topline as update_top;
+
+/// Pure Safe Rust stepper for `:display` register line output: emits character clusters while
+/// display `room` remains non-negative.
+fn emit_reg_display_line<'a>(
+    line: &'a [u8],
+    room: &mut i32,
+    char_cells: impl Fn(&[u8]) -> i32,
+    char_len: impl Fn(&[u8]) -> usize,
+    mut emit: impl FnMut(&'a [u8]),
+) {
+    let mut i = 0usize;
+    while i < line.len() {
+        *room -= char_cells(&line[i..]);
+        if *room < 0 {
+            break;
+        }
+        let step = char_len(&line[i..]).max(1).min(line.len() - i);
+        emit(&line[i..i + step]);
+        i += step;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{emit_reg_display_line, format_reg_type_into};
+
+    #[test]
+    fn format_reg_type_into_handles_char_line_block_and_truncation() {
+        let mut buf = [0xAAu8; 16];
+        assert_eq!(format_reg_type_into(0, 0, &mut buf), 1);
+        assert_eq!(&buf[..2], b"v\0");
+
+        assert_eq!(format_reg_type_into(1, 0, &mut buf), 1);
+        assert_eq!(&buf[..2], b"V\0");
+
+        assert_eq!(format_reg_type_into(2, 9, &mut buf), 3);
+        assert_eq!(&buf[..4], b"\x1610\0");
+
+        assert_eq!(format_reg_type_into(2, -5, &mut buf), 3);
+        assert_eq!(&buf[..4], b"\x16-4\0");
+
+        let mut tiny = [0xAAu8; 3];
+        assert_eq!(format_reg_type_into(2, 999, &mut tiny), 2);
+        assert_eq!(&tiny[..3], b"\x161\0");
+
+        assert_eq!(format_reg_type_into(99, 0, &mut buf), 0);
+        assert_eq!(buf[0], 0);
+    }
+
+    #[test]
+    fn emit_reg_display_line_stops_when_room_exhausted() {
+        let mut room = 3;
+        let mut emitted = Vec::new();
+        emit_reg_display_line(b"abcdef", &mut room, |_| 1, |_| 1, |c| emitted.push(c));
+        assert_eq!(emitted, vec![&b"a"[..], &b"b"[..], &b"c"[..]]);
+        assert_eq!(room, -1);
+
+        let mut wide_room = 3;
+        let mut wide_emitted = Vec::new();
+        let wide = "가나다".as_bytes();
+        emit_reg_display_line(wide, &mut wide_room, |_| 2, |_| 3, |c| wide_emitted.push(c));
+        assert_eq!(wide_emitted, vec!["가".as_bytes()]);
+        assert_eq!(wide_room, -1);
+    }
+}
