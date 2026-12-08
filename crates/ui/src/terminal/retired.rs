@@ -212,7 +212,6 @@ pub(super) fn clear_dirty_terminals() {
 }
 
 static REFRESH_TIMER: SyncCell<[u64; 32]> = SyncCell::new([0; 32]);
-static REFRESH_PENDING: SyncCell<bool> = SyncCell::new(false);
 
 unsafe extern "C" fn run_command_key() {
     unsafe {
@@ -391,7 +390,6 @@ pub(super) fn refresh_host() -> &'static Refresh {
             timer: timer_ptr,
             timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
             main_loop: MAIN_LOOP.cast(),
-            waiting: REFRESH_PENDING.get(),
             shape_entry: shape_table
                 .get()
                 .cast::<crate::cursor::shape::Entry>()

@@ -48,7 +48,6 @@ pub(super) struct Refresh {
     pub(super) timer: Terminal,
     pub(super) timer_events: *mut *mut Queue,
     pub(super) main_loop: Terminal,
-    pub(super) waiting: *mut bool,
     pub(super) shape_entry: *mut Entry,
     pub(super) block: i32,
     pub(super) hor: i32,
@@ -60,6 +59,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 const REFRESH_DELAY_MS: u64 = 10;
+static REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
 /// Number of consecutive damage flushes allowed at `0 ms` after an idle period
 /// (`>= REFRESH_DELAY_MS`). Allows multi-chunk shell startup sequences (e.g. macOS zsh
 /// `PROMPT_SP` marker/padding/CR followed immediately by the prompt) to flush immediately while
@@ -167,7 +167,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
         }
         super::cells::mark_dirty(term);
         let is_damage = start >= 0 && end > start;
-        if !*h.waiting {
+        if !REFRESH_PENDING.load(Ordering::Relaxed) {
             let delay = if is_damage {
                 leading_edge_refresh_delay_ms(
                     monotonic_ms(),
@@ -179,7 +179,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
             };
             WAITING_ON_NON_DAMAGE.store(!is_damage && delay > 0, Ordering::Relaxed);
             time_watcher_start(h.timer, reovim_terminal_refresh_timer_cb, delay, 0);
-            *h.waiting = true;
+            REFRESH_PENDING.store(true, Ordering::Relaxed);
         } else if is_damage
             && WAITING_ON_NON_DAMAGE.load(Ordering::Relaxed)
             && leading_edge_refresh_delay_ms(
@@ -210,7 +210,7 @@ pub unsafe extern "C" fn reovim_terminal_check_refresh() {
 unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: Terminal) {
     unsafe {
         let h = retired::refresh_host();
-        *h.waiting = false;
+        REFRESH_PENDING.store(false, Ordering::Relaxed);
         WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
         if *EXITING {
             return;

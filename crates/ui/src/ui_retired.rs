@@ -9,7 +9,7 @@
     dead_code
 )]
 
-use super::{EXT_COUNT, MAX_UI_COUNT, RemoteUi, reovim_ui_log};
+use super::{EXT_COUNT, RemoteUi, reovim_ui_log};
 pub use super::{
     reovim_do_autocmd_uienter_all as do_autocmd_uienter_all, reovim_ui_active as ui_active,
     reovim_ui_add_cb as ui_add_cb, reovim_ui_busy_start as ui_busy_start,
@@ -67,8 +67,6 @@ use crate::api::ui::{
 };
 
 // File-scope state of retired `ui.c`.
-pub(super) static uis: SyncCell<[*mut RemoteUi; MAX_UI_COUNT]> =
-    SyncCell::new([ptr::null_mut(); MAX_UI_COUNT]);
 pub(super) static ui_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
 pub(super) static ui_count: SyncCell<usize> = SyncCell::new(0);
 
@@ -327,8 +325,7 @@ pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: Api
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
                 any_call = true;
@@ -345,8 +342,7 @@ pub unsafe extern "C" fn ui_call_update_menu() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_update_menu(ui.cast());
                 any_call = true;
@@ -363,8 +359,7 @@ pub unsafe extern "C" fn ui_call_busy_start() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_busy_start(ui.cast());
                 any_call = true;
@@ -381,8 +376,7 @@ pub unsafe extern "C" fn ui_call_busy_stop() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_busy_stop(ui.cast());
                 any_call = true;
@@ -399,8 +393,7 @@ pub unsafe extern "C" fn ui_call_mouse_on() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_mouse_on(ui.cast());
                 any_call = true;
@@ -417,8 +410,7 @@ pub unsafe extern "C" fn ui_call_mouse_off() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_mouse_off(ui.cast());
                 any_call = true;
@@ -435,8 +427,7 @@ pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_mode_change(ui.cast(), mode, mode_idx);
                 any_call = true;
@@ -453,8 +444,7 @@ pub unsafe extern "C" fn ui_call_bell() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_bell(ui.cast());
                 any_call = true;
@@ -471,8 +461,7 @@ pub unsafe extern "C" fn ui_call_visual_bell() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_visual_bell(ui.cast());
                 any_call = true;
@@ -489,8 +478,7 @@ pub unsafe extern "C" fn ui_call_flush() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_flush(ui.cast());
                 any_call = true;
@@ -513,8 +501,7 @@ pub unsafe extern "C" fn ui_call_suspend() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_suspend(ui.cast());
                 any_call = true;
@@ -531,8 +518,7 @@ pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_set_title(ui.cast(), title);
                 any_call = true;
@@ -549,8 +535,7 @@ pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_set_icon(ui.cast(), icon);
                 any_call = true;
@@ -567,8 +552,7 @@ pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_screenshot(ui.cast(), path);
                 any_call = true;
@@ -585,8 +569,7 @@ pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_option_set(ui.cast(), name, value);
                 any_call = true;
@@ -603,8 +586,7 @@ pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_chdir(ui.cast(), path);
                 any_call = true;
@@ -621,8 +603,7 @@ pub unsafe extern "C" fn ui_call_stop() {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_stop(ui.cast());
                 any_call = true;
@@ -645,8 +626,7 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_default_colors_set(ui.cast(), rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg);
                 any_call = true;
@@ -661,13 +641,15 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
 
 /// Whether any attached UI asked for `ext_hlstate`, the only consumer of `hl_attr_define` info.
 pub(crate) fn any_ui_has_hlstate() -> bool {
-    // SAFETY: `uis[..ui_count]` are live attached UIs, read on the main thread.
-    unsafe {
-        (0..*ui_count.get()).any(|i| {
-            let ui = (*uis.get())[i];
-            !ui.is_null() && (*ui).extensions[7]
-        })
+    let mut i = 0usize;
+    while let Some(ui) = super::attached_ui_at(i) {
+        // SAFETY: Every pointer in `attached_uis` is a live attached `RemoteUi` on the main thread.
+        if !ui.is_null() && unsafe { (*ui).extensions[7] } {
+            return true;
+        }
+        i += 1;
     }
+    false
 }
 
 pub unsafe extern "C" fn ui_call_hl_attr_define(
@@ -679,8 +661,7 @@ pub unsafe extern "C" fn ui_call_hl_attr_define(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
                 any_call = true;
@@ -697,8 +678,7 @@ pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_hl_group_set(ui.cast(), name, id);
                 any_call = true;
@@ -716,8 +696,7 @@ pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64)
         ui_comp_grid_resize(grid, width, height);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if !(*ui).composed {
                 remote_ui_grid_resize(ui.cast(), grid, width, height);
                 any_call = true;
@@ -734,8 +713,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, hei
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if (*ui).composed {
                 remote_ui_grid_resize(ui.cast(), grid, width, height);
                 any_call = true;
@@ -752,8 +730,7 @@ pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_grid_clear(ui.cast(), grid);
                 any_call = true;
@@ -771,8 +748,7 @@ pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64)
         ui_comp_grid_cursor_goto(grid, row, col);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if !(*ui).composed {
                 remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
                 any_call = true;
@@ -789,8 +765,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, 
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if (*ui).composed {
                 remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
                 any_call = true;
@@ -816,8 +791,7 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
         ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if !(*ui).composed {
                 remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
                 any_call = true;
@@ -842,8 +816,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if (*ui).composed {
                 remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
                 any_call = true;
@@ -879,8 +852,7 @@ pub unsafe extern "C" fn ui_call_raw_line(
         );
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if !(*ui).composed {
                 remote_ui_raw_line(
                     ui.cast(),
@@ -918,8 +890,7 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if (*ui).composed {
                 remote_ui_raw_line(
                     ui.cast(),
@@ -1023,8 +994,7 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
         ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if !(*ui).composed {
                 remote_ui_msg_set_pos(ui.cast(), grid, row, scrolled, sep_char, zindex, compindex);
                 any_call = true;
@@ -1050,8 +1020,7 @@ pub unsafe extern "C" fn ui_call_win_viewport(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_win_viewport(
                     ui.cast(),
@@ -1085,8 +1054,7 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_win_viewport_margins(ui.cast(), grid, win, top, bottom, left, right);
                 any_call = true;
@@ -1306,8 +1274,7 @@ pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
     unsafe {
         let mut any_call = false;
         let mut i = 0usize;
-        while i < *ui_count.get() {
-            let ui = (*uis.get())[i];
+        while let Some(ui) = super::attached_ui_at(i) {
             if true {
                 remote_ui_error_exit(ui.cast(), status);
                 any_call = true;

@@ -45,6 +45,7 @@ fn position_key(index: i32, buf: &mut [u8; 30]) -> usize {
 pub unsafe fn matchadd_dict_arg(
     tv: *mut Value,
     conceal: *mut *const u8,
+    conceal_buf: &mut [u8; 65],
     window: *mut *mut c_void,
 ) -> i32 {
     unsafe {
@@ -55,7 +56,7 @@ pub unsafe fn matchadd_dict_arg(
         let dict = (*tv).data.dict;
         let item = dictionary_item(dict, c"conceal".as_ptr().cast());
         if !item.is_null() {
-            *conceal = string(ptr::addr_of!((*item).value), conceal_scratch())
+            *conceal = string(ptr::addr_of!((*item).value), conceal_buf.as_mut_ptr())
         }
         let item = dictionary_item(dict, c"window".as_ptr().cast());
         if item.is_null() {
@@ -220,11 +221,15 @@ pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value) {
             let priority =
                 value::reovim_tv_dict_get_number_def(dict, c"priority".as_ptr().cast(), 0) as i32;
             let id = value::reovim_tv_dict_get_number_def(dict, c"id".as_ptr().cast(), 0) as i32;
+            let mut conceal_buf = [0u8; 65];
             let conceal_item = dictionary_item(dict, c"conceal".as_ptr().cast());
             let conceal = if conceal_item.is_null() {
                 ptr::null()
             } else {
-                string(ptr::addr_of!((*conceal_item).value), conceal_scratch())
+                string(
+                    ptr::addr_of!((*conceal_item).value),
+                    conceal_buf.as_mut_ptr(),
+                )
             };
             if i == 0 {
                 let mut pattern_buf = [0u8; 65];
@@ -262,6 +267,7 @@ pub unsafe fn f_matchadd(args: *mut Value, ret: *mut Value) {
         if name.is_null() || pattern.is_null() {
             return;
         }
+        let mut conceal_buf = [0u8; 65];
         let (mut priority, mut id, mut error, mut conceal, mut window) =
             (10, -1, false, ptr::null(), *current_window());
         if (*args.add(2)).kind != 0 {
@@ -269,7 +275,8 @@ pub unsafe fn f_matchadd(args: *mut Value, ret: *mut Value) {
             if (*args.add(3)).kind != 0 {
                 id = value::reovim_tv_get_number_chk(args.add(3), &mut error) as i32;
                 if (*args.add(4)).kind != 0
-                    && matchadd_dict_arg(args.add(4), &mut conceal, &mut window) == 0
+                    && matchadd_dict_arg(args.add(4), &mut conceal, &mut conceal_buf, &mut window)
+                        == 0
                 {
                     return;
                 }
@@ -311,6 +318,7 @@ pub unsafe fn f_matchaddpos(args: *mut Value, ret: *mut Value) {
         if positions.is_null() || (*positions).len == 0 {
             return;
         }
+        let mut conceal_buf = [0u8; 65];
         let (mut priority, mut id, mut error, mut conceal, mut window) =
             (10, -1, false, ptr::null(), *current_window());
         if (*args.add(2)).kind != 0 {
@@ -318,7 +326,8 @@ pub unsafe fn f_matchaddpos(args: *mut Value, ret: *mut Value) {
             if (*args.add(3)).kind != 0 {
                 id = value::reovim_tv_get_number_chk(args.add(3), &mut error) as i32;
                 if (*args.add(4)).kind != 0
-                    && matchadd_dict_arg(args.add(4), &mut conceal, &mut window) == 0
+                    && matchadd_dict_arg(args.add(4), &mut conceal, &mut conceal_buf, &mut window)
+                        == 0
                 {
                     return;
                 }

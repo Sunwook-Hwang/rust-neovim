@@ -100,10 +100,6 @@ pub(crate) fn error_texts() -> *const *const u8 {
     (&raw const retired::reovim_match_error_texts).cast()
 }
 #[inline(always)]
-pub(crate) fn conceal_scratch() -> *mut u8 {
-    retired::conceal_scratch.get().cast()
-}
-#[inline(always)]
 pub(crate) fn trailing_error() -> *const u8 {
     (&raw const retired::e_trailing_arg).cast()
 }

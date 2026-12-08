@@ -107,6 +107,7 @@ struct UiRuntimeState {
     flush_cursor_obscured: bool,
     beep: BeepRateLimiter,
     uilog: UiLogCoalescer,
+    attached_uis: Vec<*mut RemoteUi>,
 }
 
 impl UiRuntimeState {
@@ -127,7 +128,23 @@ impl UiRuntimeState {
             flush_cursor_obscured: false,
             beep: BeepRateLimiter::new(),
             uilog: UiLogCoalescer::new(),
+            attached_uis: Vec::new(),
         }
+    }
+
+    fn attach_ui(&mut self, ui: *mut RemoteUi) -> usize {
+        self.attached_uis.push(ui);
+        self.attached_uis.len()
+    }
+
+    fn detach_ui(&mut self, ui: *mut RemoteUi) -> Option<usize> {
+        let index = self.attached_uis.iter().position(|&item| item == ui)?;
+        self.attached_uis.remove(index);
+        Some(self.attached_uis.len())
+    }
+
+    fn attached_ui_at(&self, index: usize) -> Option<*mut RemoteUi> {
+        self.attached_uis.get(index).copied()
     }
 
     fn reset_cursor_for_refresh(&mut self) {
@@ -472,10 +489,6 @@ pub struct RemoteUi {
 pub(crate) mod ui_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn clients() -> *mut *mut RemoteUi {
-        retired::uis.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn count() -> *mut usize {
         retired::ui_count.get()
     }
@@ -487,8 +500,11 @@ pub(crate) mod ui_hf {
     pub(crate) use crate::cursor::shape::reovim_cursor_get_mode_idx as mode_idx;
 }
 use crate::screen::field;
-unsafe fn client(index: usize) -> *mut RemoteUi {
-    unsafe { *ui_hf::clients().add(index) }
+pub(crate) fn attached_ui_at(index: usize) -> Option<*mut RemoteUi> {
+    with_ui_state(|s| s.attached_ui_at(index))
+}
+fn client(index: usize) -> *mut RemoteUi {
+    attached_ui_at(index).unwrap_or(core::ptr::null_mut())
 }
 unsafe fn string(text: *const u8) -> ApiString {
     unsafe {
@@ -831,8 +847,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
         {
             crate::compositor::reovim_ui_comp_attach(ui);
         }
-        *ui_hf::clients().add(*ui_hf::count()) = ui;
-        *ui_hf::count() += 1;
+        *ui_hf::count() = with_ui_state(|s| s.attach_ui(ui));
         crate::options::reovim_ui_refresh_options();
         crate::storage::buffer::reovim_buffer_reset_title();
         let mut cwd = vec![0u8; MAXPATHL];
@@ -862,24 +877,13 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
 /// UI is an attached native client; host points to native client and compositor state.
 pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut RemoteUi, channel: u64) {
     unsafe {
-        if *ui_hf::count() > 16 {
+        if *ui_hf::count() > MAX_UI_COUNT {
             std::process::abort();
         }
-        let mut index = 16;
-        for i in 0..*ui_hf::count() {
-            if client(i) == ui {
-                index = i;
-                break;
-            }
-        }
-        if index >= 16 {
+        let Some(new_count) = with_ui_state(|s| s.detach_ui(ui)) else {
             std::process::abort();
-        }
-        while index < *ui_hf::count() - 1 {
-            *ui_hf::clients().add(index) = *ui_hf::clients().add(index + 1);
-            index += 1;
-        }
-        *ui_hf::count() -= 1;
+        };
+        *ui_hf::count() = new_count;
         if *ui_hf::count() != 0
             && !*crate::startup::globals_retired::exiting
                 .get()
@@ -1819,5 +1823,34 @@ mod tests {
         assert!(!is_fast_ui_event(b"msg_show", Some(b"echo")));
         assert!(!is_fast_ui_event(b"msg_show", Some(b"lua_error")));
         assert!(!is_fast_ui_event(b"msg_show", Some(b"shell_out")));
+    }
+
+    #[test]
+    fn ui_runtime_state_attached_uis_preserves_order_on_attach_and_detach() {
+        let mut state = UiRuntimeState::new();
+        assert_eq!(state.attached_ui_at(0), None);
+
+        let a = core::ptr::without_provenance_mut::<RemoteUi>(0x1000);
+        let b = core::ptr::without_provenance_mut::<RemoteUi>(0x2000);
+        let c = core::ptr::without_provenance_mut::<RemoteUi>(0x3000);
+
+        assert_eq!(state.attach_ui(a), 1);
+        assert_eq!(state.attach_ui(b), 2);
+        assert_eq!(state.attach_ui(c), 3);
+        assert_eq!(state.attached_ui_at(0), Some(a));
+        assert_eq!(state.attached_ui_at(1), Some(b));
+        assert_eq!(state.attached_ui_at(2), Some(c));
+        assert_eq!(state.attached_ui_at(3), None);
+
+        // Detaching middle element shifts trailing elements left without gaps.
+        assert_eq!(state.detach_ui(b), Some(2));
+        assert_eq!(state.attached_ui_at(0), Some(a));
+        assert_eq!(state.attached_ui_at(1), Some(c));
+        assert_eq!(state.attached_ui_at(2), None);
+        assert_eq!(state.detach_ui(b), None);
+
+        assert_eq!(state.detach_ui(a), Some(1));
+        assert_eq!(state.detach_ui(c), Some(0));
+        assert_eq!(state.attached_ui_at(0), None);
     }
 }

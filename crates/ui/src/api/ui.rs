@@ -1521,8 +1521,7 @@ unsafe fn broadcast(_id: u64, content: String, _e: *mut crate::decoration::ApiEr
     unsafe {
         let mut i = 0;
         let mut any = false;
-        while i < *crate::ui::ui_hf::count() {
-            let ui = *crate::ui::ui_hf::clients().add(i);
+        while let Some(ui) = crate::ui::attached_ui_at(i) {
             ui_send(ui.cast(), content);
             any = true;
             i += 1;
