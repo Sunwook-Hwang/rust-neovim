@@ -626,10 +626,10 @@ fn format_mark_error(deleting: bool, mark_char: u8) -> Vec<u8> {
 }
 
 pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut Error) -> bool {
-    // SAFETY: `arr.items` has `arr.size` initialized `Object`s.
     let items = if arr.size == 0 {
         &[]
     } else {
+        // SAFETY: `arr.items` has `arr.size` initialized `Object`s.
         unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
     };
     for item in items {
@@ -639,10 +639,10 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
         }
         // SAFETY: `check_string_item_kind` verified `item.kind == ApiObjectKind::String`.
         let s = unsafe { item.data.string };
-        // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`.
         let s_bytes = if s.size == 0 {
             &[]
         } else {
+            // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`.
             unsafe { core::slice::from_raw_parts(s.data, s.size) }
         };
         if let Err(out) = check_string_item_bytes(s_bytes, name, no_newline) {
@@ -1940,55 +1940,39 @@ macro_rules! entry {
 }
 macro_rules! entry_export {
     (safe $symbol:literal, $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's `api/private/helpers.c` C entry point contract.
-        #[unsafe(export_name = $symbol)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
+        entry_export!(@emit $symbol, $name, ($($arg: $ty),*) -> $ret, { $kernel($($arg),*) });
+    };
+    (body $symbol:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
+        entry_export!(@emit $symbol, $name, ($($arg: $ty),*) -> $ret, $body);
     };
     ($symbol:literal, $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's `api/private/helpers.c` C entry point contract.
-        #[unsafe(export_name = $symbol)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        entry_export!(@emit $symbol, $name, ($($arg: $ty),*) -> $ret, {
             // SAFETY: Caller upholds the `api/private/helpers.c` C entry point contract.
             unsafe { $kernel($($arg),*) }
-        }
+        });
+    };
+    (@emit $symbol:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
+        /// # Safety
+        /// Retains Neovim's `api/private/helpers.c` C entry point contract.
+        #[allow(clippy::too_many_arguments)]
+        #[unsafe(export_name = $symbol)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret $body
     };
 }
-/// # Safety
-/// Retains Neovim's `api/private/helpers.c` C entry point contract.
-#[allow(clippy::too_many_arguments)]
-#[unsafe(export_name = "dict_set_var")]
-pub unsafe extern "C" fn entry_dict_set_var(
-    d: *mut VimDict,
-    key: String,
-    o: Object,
-    del: bool,
-    retval: bool,
-    arena: *mut Arena,
-    err: *mut Error,
-) -> Object {
+entry_export!(body "dict_set_var", entry_dict_set_var, (d: *mut VimDict, key: String, o: Object, del: bool, retval: bool, arena: *mut Arena, err: *mut Error) -> Object, {
     // SAFETY: Caller supplies valid `VimDict`, `ApiString`, `ApiObject`, optional `Arena`, and writable `Error`.
     unsafe { dict_set(d, key, o, del, retval, arena, &mut *err) }
-}
+});
 entry_export!("cstr_to_string",entry_cstr_to_string,cstr,(p:*const u8)->String);
 entry_export!("cbuf_to_string",entry_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
 entry_export!("string_to_array",entry_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
 entry_export!("arena_array",entry_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
 entry_export!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
 entry_export!("arena_string",entry_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
-/// # Safety
-/// Retains Neovim's `api/private/helpers.c` C entry point contract.
-#[unsafe(export_name = "arena_take_arraybuilder")]
-pub unsafe extern "C" fn entry_arena_take_arraybuilder(
-    arena: *mut Arena,
-    b: *mut Builder,
-) -> Array {
+entry_export!(body "arena_take_arraybuilder", entry_arena_take_arraybuilder, (arena: *mut Arena, b: *mut Builder) -> Array, {
     // SAFETY: Caller supplies null or valid writable `Arena` and valid writable `Builder`.
     unsafe { take_builder(arena, &mut *b) }
-}
+});
 entry_export!("api_free_object",entry_api_free_object,free_object,(o:Object)->());
 entry_export!("api_free_array",entry_api_free_array,free_array,(a:Array)->());
 entry_export!("api_free_dict",entry_api_free_dict,free_dict,(d:Dict)->());
@@ -1998,18 +1982,10 @@ entry_export!("copy_string",entry_copy_string,copy_string,(s:String,arena:*mut A
 entry_export!("copy_array",entry_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
 entry_export!("copy_dict",entry_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
 entry_export!("copy_object",entry_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
-/// # Safety
-/// Retains Neovim's `api/private/helpers.c` C entry point contract.
-#[unsafe(export_name = "api_dict_to_keydict")]
-pub unsafe extern "C" fn entry_api_dict_to_keydict(
-    v: *mut c_void,
-    hash: Hash,
-    d: Dict,
-    err: *mut Error,
-) -> bool {
+entry_export!(body "api_dict_to_keydict", entry_api_dict_to_keydict, (v: *mut c_void, hash: Hash, d: Dict, err: *mut Error) -> bool, {
     // SAFETY: Caller supplies valid keydict buffer, hash callback, `Dict`, and writable `Error`.
     unsafe { dict_to_key(v, hash, d, &mut *err) }
-}
+});
 entry!("api_keydict_to_dict",entry_api_keydict_to_dict,key_to_dict,(v:*mut c_void,table:*const Key,max:usize,arena:*mut Arena)->Dict);
 entry!("api_luarefs_free_object",entry_api_luarefs_free_object,luarefs_object,(o:Object)->());
 entry!("api_luarefs_free_keydict",entry_api_luarefs_free_keydict,luarefs_key,(v:*mut c_void,table:*const Key)->());

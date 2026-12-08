@@ -1614,6 +1614,7 @@ unsafe fn valid_mark(name: String, err: *mut Error) -> bool {
     }
 }
 unsafe fn del_mark(name: String, err: *mut Error) -> bool {
+    // SAFETY: Caller supplies valid `ApiString` and writable `Error` pointer.
     unsafe { valid_mark(name, err) && helpers::mark(None, name, 0, 0, &mut *err) }
 }
 unsafe fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: *mut Error) -> Array {
