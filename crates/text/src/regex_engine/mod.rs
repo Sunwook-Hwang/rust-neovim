@@ -22,7 +22,7 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
-    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation,
@@ -656,16 +656,36 @@ pub(crate) fn prev_at_start() -> *mut i32 {
     PREV_AT_START.get()
 }
 #[inline(always)]
-pub(crate) fn regnpar() -> *mut i32 {
-    REGNPAR.get()
+pub(crate) fn regnpar_get() -> i32 {
+    REGNPAR.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn regnzpar() -> *mut i32 {
-    REGNZPAR.get()
+pub(crate) fn regnpar_set(v: i32) {
+    REGNPAR.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn re_has_z() -> *mut i32 {
-    RE_HAS_Z.get()
+pub(crate) fn regnpar_fetch_inc() -> i32 {
+    REGNPAR.fetch_add(1, Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn regnzpar_get() -> i32 {
+    REGNZPAR.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn regnzpar_set(v: i32) {
+    REGNZPAR.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn regnzpar_fetch_inc() -> i32 {
+    REGNZPAR.fetch_add(1, Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn re_has_z_get() -> i32 {
+    RE_HAS_Z.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn re_has_z_set(v: i32) {
+    RE_HAS_Z.store(v, Ordering::Relaxed);
 }
 /// Set when the pattern being compiled embeds the previous substitute string (`~`).
 #[inline(always)]
@@ -681,36 +701,84 @@ pub fn had_eol() -> *mut i32 {
     HAD_EOL.get()
 }
 #[inline(always)]
-pub(crate) fn reg_magic() -> *mut i32 {
-    REG_MAGIC.get()
+pub(crate) fn reg_magic_get() -> i32 {
+    REG_MAGIC.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn reg_string() -> *mut i32 {
-    REG_STRING.get()
+pub(crate) fn reg_magic_set(v: i32) {
+    REG_MAGIC.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn reg_strict() -> *mut i32 {
-    REG_STRICT.get()
+pub(crate) fn reg_string_get() -> i32 {
+    REG_STRING.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn num_complex_braces() -> *mut i32 {
-    NUM_COMPLEX_BRACES.get()
+pub(crate) fn reg_string_set(v: i32) {
+    REG_STRING.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn reg_toolong() -> *mut i32 {
-    REG_TOOLONG.get()
+pub(crate) fn reg_strict_get() -> i32 {
+    REG_STRICT.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn nstate() -> *mut i32 {
-    NSTATE.get()
+pub(crate) fn reg_strict_set(v: i32) {
+    REG_STRICT.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn istate() -> *mut i32 {
-    ISTATE.get()
+pub(crate) fn num_complex_braces_get() -> i32 {
+    NUM_COMPLEX_BRACES.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn nfa_ll_index() -> *mut i32 {
-    NFA_LL_INDEX.get()
+pub(crate) fn num_complex_braces_set(v: i32) {
+    NUM_COMPLEX_BRACES.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn num_complex_braces_inc() {
+    NUM_COMPLEX_BRACES.fetch_add(1, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn reg_toolong_get() -> i32 {
+    REG_TOOLONG.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn reg_toolong_set(v: i32) {
+    REG_TOOLONG.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn nstate_get() -> i32 {
+    NSTATE.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn nstate_set(v: i32) {
+    NSTATE.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn nstate_add(delta: i32) {
+    NSTATE.fetch_add(delta, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn istate_get() -> i32 {
+    ISTATE.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn istate_set(v: i32) {
+    ISTATE.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn istate_fetch_inc() -> i32 {
+    ISTATE.fetch_add(1, Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn nfa_ll_index_get() -> i32 {
+    NFA_LL_INDEX.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn nfa_ll_index_inc() {
+    NFA_LL_INDEX.fetch_add(1, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn nfa_ll_index_dec() {
+    NFA_LL_INDEX.fetch_sub(1, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn wants_nfa_get() -> bool {
@@ -721,8 +789,12 @@ pub(crate) fn wants_nfa_set(v: bool) {
     WANTS_NFA.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub(crate) fn reg_cpo_lit() -> *mut i32 {
-    REG_CPO_LIT.get()
+pub(crate) fn reg_cpo_lit_get() -> i32 {
+    REG_CPO_LIT.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn reg_cpo_lit_set(v: i32) {
+    REG_CPO_LIT.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub fn rc_did_emsg() -> *mut bool {
@@ -733,12 +805,28 @@ pub(crate) fn regparse() -> *mut *mut u8 {
     REGPARSE.get()
 }
 #[inline(always)]
-pub(crate) fn regflags() -> *mut u32 {
-    REGFLAGS.get()
+pub(crate) fn regflags_get() -> u32 {
+    REGFLAGS.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn regsize() -> *mut i64 {
-    REGSIZE.get()
+pub(crate) fn regflags_set(v: u32) {
+    REGFLAGS.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn regflags_or(bits: u32) {
+    REGFLAGS.fetch_or(bits, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn regsize_get() -> i64 {
+    REGSIZE.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn regsize_set(v: i64) {
+    REGSIZE.store(v, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn regsize_add(delta: i64) {
+    REGSIZE.fetch_add(delta, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn regcode() -> *mut *mut u8 {
@@ -800,13 +888,83 @@ pub(crate) fn reg_startzpos() -> *mut Pos {
 pub(crate) fn reg_endzpos() -> *mut Pos {
     REG_ENDZPOS.get().cast()
 }
-#[inline(always)]
-pub(crate) fn reg_tofree() -> *mut *mut u8 {
-    REG_TOFREE.get()
+struct LineCopyBuffer {
+    buf: Vec<u8>,
 }
-#[inline(always)]
-pub(crate) fn reg_tofreelen() -> *mut u32 {
-    REG_TOFREELEN.get()
+
+impl LineCopyBuffer {
+    const fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    fn is_current_ptr(&self, ptr: *const u8) -> bool {
+        !self.buf.is_empty() && core::ptr::eq(self.buf.as_ptr(), ptr)
+    }
+
+    fn copy_nul_terminated(&mut self, src: &[u8]) -> *mut u8 {
+        if self.buf.capacity() <= src.len() {
+            self.buf = Vec::with_capacity(src.len() + 50);
+        }
+        self.buf.clear();
+        self.buf.extend_from_slice(src);
+        self.buf.push(0);
+        self.buf.as_mut_ptr()
+    }
+
+    fn trim_if_large(&mut self) {
+        if self.buf.capacity() > 400 {
+            self.buf = Vec::new();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.buf = Vec::new();
+    }
+}
+
+static LINE_COPY_BUF: std::sync::Mutex<LineCopyBuffer> =
+    std::sync::Mutex::new(LineCopyBuffer::new());
+
+pub(crate) fn trim_line_copy_buf() {
+    LINE_COPY_BUF
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .trim_if_large();
+}
+
+pub(crate) fn clear_line_copy_buf() {
+    LINE_COPY_BUF
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+static PREVIOUS_SUBSTITUTION: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+pub(crate) fn with_previous_sub<R>(f: impl FnOnce(Option<&[u8]>) -> R) -> R {
+    let guard = PREVIOUS_SUBSTITUTION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    f(guard.as_deref())
+}
+
+pub(crate) fn set_previous_sub(bytes: &[u8]) {
+    let mut guard = PREVIOUS_SUBSTITUTION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes.to_vec())
+    };
+    PREVIOUS_SUBSTITUTION_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn clear_previous_sub() {
+    let mut guard = PREVIOUS_SUBSTITUTION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = None;
 }
 #[inline(always)]
 pub(crate) fn eval_result() -> *mut *mut u8 {
@@ -933,14 +1091,6 @@ pub(crate) fn can_submatch_get() -> bool {
 #[inline(always)]
 pub(crate) fn can_submatch_set(v: bool) {
     CAN_F_SUBMATCH.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn previous_sub() -> *mut *mut u8 {
-    REG_PREV_SUB.get()
-}
-#[inline(always)]
-pub(crate) fn previous_sub_len() -> *mut usize {
-    REG_PREV_SUBLEN.get()
 }
 #[inline(always)]
 pub(crate) fn bt_engine() -> *const c_void {
@@ -1304,7 +1454,7 @@ kernel!(skip_anyof,(p:*mut u8)->*mut u8, {
             }
         } else if *p == b'\\'
             && (b"]^-n\\".contains(&*p.add(1))
-                || (*reg_cpo_lit() == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
+                || (reg_cpo_lit_get() == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
         {
             p = p.add(2)
         } else if *p == b'[' {
@@ -1404,7 +1554,7 @@ kernel!(save_parse_state,(p:*mut ParseState)->(), {
         next: *nextchr(),
         start: *at_start(),
         prev_start: *prev_at_start(),
-        groups: *regnpar(),
+        groups: regnpar_get(),
     };
 });
 kernel!(restore_parse_state,(p:*mut ParseState)->(), {
@@ -1416,7 +1566,7 @@ kernel!(restore_parse_state,(p:*mut ParseState)->(), {
     *nextchr() = (*p).next;
     *at_start() = (*p).start;
     *prev_at_start() = (*p).prev_start;
-    *regnpar() = (*p).groups;
+    regnpar_set((*p).groups);
 });
 kernel!(skipchr,()->(), {
     let p = *regparse();
@@ -1530,7 +1680,7 @@ kernel!(read_limits,(min:*mut i32,max:*mut i32)->i32, {
     if **regparse() != b'}' {
         crate::spell_affix::semsg_fmt(
             c"E554: Syntax error in %s{...}".as_ptr().cast(),
-            &[crate::spell_affix::FormatArg::Str(if *reg_magic() == 4 {
+            &[crate::spell_affix::FormatArg::Str(if reg_magic_get() == 4 {
                 c"".as_ptr().cast()
             } else {
                 c"\\".as_ptr().cast()
@@ -1679,18 +1829,15 @@ kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_col:i3
     }
     loop {
         let r = rex();
-        if (*r).line != *reg_tofree() {
+        let mut line_buf = LINE_COPY_BUF.lock().unwrap_or_else(|e| e.into_inner());
+        if !line_buf.is_current_ptr((*r).line) {
             let len = garray::string_len((*r).line);
-            if (*reg_tofree()).is_null() || len >= *reg_tofreelen() as usize {
-                free((*reg_tofree()).cast());
-                *reg_tofree() = alloc(len + 50).cast();
-                *reg_tofreelen() = (len + 50) as u32;
-            }
             let offset = (*r).input.offset_from((*r).line);
-            ptr::copy_nonoverlapping((*r).line, *reg_tofree(), len + 1);
-            (*r).line = *reg_tofree();
-            (*r).input = (*reg_tofree()).offset(offset);
+            let copied = line_buf.copy_nul_terminated(core::slice::from_raw_parts((*r).line, len));
+            (*r).line = copied;
+            (*r).input = copied.offset(offset);
         }
+        drop(line_buf);
         let p = line(n);
         debug_assert!(!p.is_null());
         let mut len = if n == end_line {
@@ -2027,19 +2174,19 @@ kernel!(init_regexec_multi,(m:*mut MultiMatch,win:*mut c_void,buf:*mut c_void,n:
 });
 kernel!(regcomp_start,(s:*mut u8,flags:i32)->(), {
     initchr(s);
-    *reg_magic() = if flags & 1 != 0 { 3 } else { 2 };
-    *reg_string() = flags & 2;
-    *reg_strict() = flags & 4;
+    reg_magic_set(if flags & 1 != 0 { 3 } else { 2 });
+    reg_string_set(flags & 2);
+    reg_strict_set(flags & 4);
     cpo();
-    *num_complex_braces() = 0;
-    *regnpar() = 1;
+    num_complex_braces_set(0);
+    regnpar_set(1);
     ptr::write_bytes(had_endbrace(), 0, 10);
-    *regnzpar() = 1;
-    *re_has_z() = 0;
+    regnzpar_set(1);
+    re_has_z_set(0);
     uses_prev_sub_set(false);
-    *regsize() = 0;
-    *reg_toolong() = 0;
-    *regflags() = 0;
+    regsize_set(0);
+    reg_toolong_set(0);
+    regflags_set(0);
     *had_eol() = 0;
 });
 kernel!(use_multibytecode,(c:i32)->bool, {
@@ -2047,7 +2194,7 @@ kernel!(use_multibytecode,(c:i32)->bool, {
 });
 kernel!(regc,(b:i32)->(), {
     if *regcode() as usize == usize::MAX {
-        *regsize() += 1
+        regsize_add(1);
     } else {
         **regcode() = b as u8;
         *regcode() = (*regcode()).add(1);
@@ -2055,7 +2202,7 @@ kernel!(regc,(b:i32)->(), {
 });
 kernel!(regmbc,(c:i32)->(), {
     if *regcode() as usize == usize::MAX {
-        *regsize() += char_bytes(c) as i64
+        regsize_add(char_bytes(c) as i64);
     } else {
         let n = unicode::reovim_utf_char2bytes(c, *regcode());
         *regcode() = (*regcode()).add(n as usize);
@@ -2064,7 +2211,7 @@ kernel!(regmbc,(c:i32)->(), {
 kernel!(regnode,(op:i32)->*mut u8, {
     let p = *regcode();
     if p as usize == usize::MAX {
-        *regsize() += 3
+        regsize_add(3);
     } else {
         *p = op as u8;
         *p.add(1) = 0;
@@ -2078,7 +2225,7 @@ kernel!(re_put_uint32,(p:*mut u8,value:u32)->*mut u8, {
     p.add(4)
 });
 kernel!(regnext,(p:*mut u8)->*mut u8, {
-    if p as usize == usize::MAX || *reg_toolong() != 0 {
+    if p as usize == usize::MAX || reg_toolong_get() != 0 {
         return ptr::null_mut();
     }
     let n = (usize::from(*p.add(1)) << 8) | usize::from(*p.add(2));
@@ -2108,7 +2255,7 @@ kernel!(regtail,(p:*mut u8,value:*const u8)->(), {
         value.offset_from(scan)
     } as i32;
     if n > 65535 {
-        *reg_toolong() = 1
+        reg_toolong_set(1);
     } else {
         *scan.add(1) = (n as u32 >> 8) as u8;
         *scan.add(2) = n as u8;
@@ -2124,7 +2271,7 @@ unsafe fn insert(op: i32, p: *mut u8, n: usize) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         if *regcode() as usize == usize::MAX {
-            *regsize() += n as i64;
+            regsize_add(n as i64);
             return false;
         }
         let count = (*regcode()).offset_from(p) as usize;
@@ -2373,8 +2520,8 @@ pub(crate) fn return_frag_stack() {
 }
 
 kernel!(nfa_regcomp_start,(s:*mut u8,flags:i32)->(), {
-    *nstate() = 0;
-    *istate() = 0;
+    nstate_set(0);
+    istate_set(0);
     let n = (garray::string_len(s) + 1) * 25 + 1000;
     let (buf, cap) = take_post_buf(n);
     *post_start() = buf;
@@ -2475,16 +2622,16 @@ kernel!(realloc_post_list,()->(), {
     *post_start() = p;
 });
 kernel!(#[inline] alloc_state,(c:i32,out:*mut State,out1:*mut State)->*mut State, {
-    if *istate() >= *nstate() {
+    if istate_get() >= nstate_get() {
         return ptr::null_mut();
     }
-    let p = (*state_ptr()).offset(*istate() as isize);
-    *istate() += 1;
+    let idx = istate_fetch_inc();
+    let p = (*state_ptr()).offset(idx as isize);
     (*p).c = c;
     (*p).out = out;
     (*p).out1 = out1;
     (*p).val = 0;
-    (*p).id = *istate();
+    (*p).id = idx + 1;
     (*p).last = [0, 0];
     p
 });
@@ -2686,7 +2833,7 @@ kernel!(has_state_with_pos,(l:*mut StateList,state:*mut State,subs:*mut Subs,pim
     false
 });
 kernel!(state_in_list,(l:*mut StateList,state:*mut State,subs:*mut Subs)->bool, {
-    (*state).last[*nfa_ll_index() as usize] == (*l).id
+    (*state).last[nfa_ll_index_get() as usize] == (*l).id
         && ((*rex()).backref == 0 || has_state_with_pos(l, state, subs, ptr::null_mut()))
 });
 kernel!(nfa_save_listids,(p:*mut NfaProg,list:*mut i32)->(), {
@@ -3989,7 +4136,7 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
     if (*r).maxcol > 0 && col >= (*r).maxcol {
         return 0;
     }
-    *nstate() = 0;
+    nstate_set(0);
     let states = (&raw mut (*p).state).cast::<State>();
     for i in 0..(*p).states {
         let s = states.offset(i as isize);
@@ -4046,7 +4193,7 @@ unsafe fn peekchr_inner(after_slash: bool) -> i32 {
         let p = *regparse();
         let mut c = i32::from(*p);
         *curchr() = c;
-        let magic = *reg_magic();
+        let magic = reg_magic_get();
         match *p {
             b'.' | b'[' | b'~' => {
                 if magic >= 3 {
@@ -4325,13 +4472,13 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
                 .cast::<*mut core::ffi::c_void>();
             compiler_engine_set((*prog).engine_number as i32);
             *self::had_eol() = had_eol_val;
-            *reg_magic() = if flags & 1 != 0 { 3 } else { 2 };
-            *reg_string() = flags & 2;
-            *reg_strict() = flags & 4;
-            *reg_cpo_lit() = i32::from(cpo_lit);
-            *re_has_z() = 0;
+            reg_magic_set(if flags & 1 != 0 { 3 } else { 2 });
+            reg_string_set(flags & 2);
+            reg_strict_set(flags & 4);
+            reg_cpo_lit_set(i32::from(cpo_lit));
+            re_has_z_set(0);
             uses_prev_sub_set(false);
-            *regflags() = (*prog).flags;
+            regflags_set((*prog).flags);
             if (*prog).engine.cast_const() == nfa_engine() {
                 let nfa = prog.cast::<NfaProg>();
                 (*rex()).zend = (*nfa).zend;
@@ -4399,7 +4546,7 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         if !prog.is_null() {
             (*prog).engine_number = compiler_engine_get() as u32;
             (*prog).re_flags = flags as u32;
-            if can_cache && *re_has_z() == 0 && !uses_prev_sub_get() {
+            if can_cache && re_has_z_get() == 0 && !uses_prev_sub_get() {
                 cache::insert(pat_bytes, flags, opt_engine, cpo_lit, prog, *had_eol());
             }
         }
@@ -4765,14 +4912,11 @@ unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
     unsafe {
         let source_len = garray::string_len(source);
         let source_slice = core::slice::from_raw_parts(source, source_len);
-        let prev_slice = if (*previous_sub()).is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(*previous_sub(), *previous_sub_len())
-        };
-
-        let expanded = expand_regtilde_bytes(source_slice, prev_slice, magic != 0, |tail| {
-            cluster(tail.as_ptr())
+        let expanded = with_previous_sub(|prev_opt| {
+            let prev_slice = prev_opt.unwrap_or(&[]);
+            expand_regtilde_bytes(source_slice, prev_slice, magic != 0, |tail| {
+                cluster(tail.as_ptr())
+            })
         });
 
         let (newsub, new_len) = match expanded {
@@ -4794,14 +4938,12 @@ unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
         };
 
         if !preview {
-            free((*previous_sub()).cast());
-            *previous_sub() = if new_len == 0 {
-                ptr::null_mut()
+            let new_slice = if new_len == 0 {
+                &[][..]
             } else {
-                duplicate(newsub, new_len)
+                core::slice::from_raw_parts(newsub, new_len)
             };
-            *previous_sub_len() = new_len;
-            PREVIOUS_SUBSTITUTION_REVISION.fetch_add(1, Ordering::Relaxed);
+            set_previous_sub(new_slice);
         }
         newsub
     }
@@ -5056,25 +5198,25 @@ static PREVPREVCHR: SyncCell<i32> = SyncCell::new(0);
 static NEXTCHR: SyncCell<i32> = SyncCell::new(0);
 static AT_START: SyncCell<i32> = SyncCell::new(0);
 static PREV_AT_START: SyncCell<i32> = SyncCell::new(0);
-static REGNPAR: SyncCell<i32> = SyncCell::new(0);
-static REGNZPAR: SyncCell<i32> = SyncCell::new(0);
-static RE_HAS_Z: SyncCell<i32> = SyncCell::new(0);
+static REGNPAR: AtomicI32 = AtomicI32::new(0);
+static REGNZPAR: AtomicI32 = AtomicI32::new(0);
+static RE_HAS_Z: AtomicI32 = AtomicI32::new(0);
 static USES_PREV_SUB: AtomicBool = AtomicBool::new(false);
 static HAD_EOL: SyncCell<i32> = SyncCell::new(0);
-static REG_MAGIC: SyncCell<i32> = SyncCell::new(0);
-static REG_STRING: SyncCell<i32> = SyncCell::new(0);
-static REG_STRICT: SyncCell<i32> = SyncCell::new(0);
-static NUM_COMPLEX_BRACES: SyncCell<i32> = SyncCell::new(0);
-static REG_TOOLONG: SyncCell<i32> = SyncCell::new(0);
-static NSTATE: SyncCell<i32> = SyncCell::new(0);
-static ISTATE: SyncCell<i32> = SyncCell::new(0);
-static NFA_LL_INDEX: SyncCell<i32> = SyncCell::new(0);
+static REG_MAGIC: AtomicI32 = AtomicI32::new(0);
+static REG_STRING: AtomicI32 = AtomicI32::new(0);
+static REG_STRICT: AtomicI32 = AtomicI32::new(0);
+static NUM_COMPLEX_BRACES: AtomicI32 = AtomicI32::new(0);
+static REG_TOOLONG: AtomicI32 = AtomicI32::new(0);
+static NSTATE: AtomicI32 = AtomicI32::new(0);
+static ISTATE: AtomicI32 = AtomicI32::new(0);
+static NFA_LL_INDEX: AtomicI32 = AtomicI32::new(0);
 static WANTS_NFA: AtomicBool = AtomicBool::new(false);
-static REG_CPO_LIT: SyncCell<i32> = SyncCell::new(0);
+static REG_CPO_LIT: AtomicI32 = AtomicI32::new(0);
 static RC_DID_EMSG: SyncCell<bool> = SyncCell::new(false);
 static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static REGFLAGS: SyncCell<u32> = SyncCell::new(0);
-static REGSIZE: SyncCell<i64> = SyncCell::new(0);
+static REGFLAGS: AtomicU32 = AtomicU32::new(0);
+static REGSIZE: AtomicI64 = AtomicI64::new(0);
 static REGCODE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static POST_START: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static POST_END: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
@@ -5095,8 +5237,6 @@ static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10
 static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static REG_STARTZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
 static REG_ENDZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
-static REG_TOFREE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static REG_TOFREELEN: SyncCell<u32> = SyncCell::new(0);
 static EVAL_RESULT: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
 static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
@@ -5112,8 +5252,6 @@ static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
 static REX_IN_USE: AtomicBool = AtomicBool::new(false);
 static REG_DO_EXTMATCH: SyncCell<i32> = SyncCell::new(0);
 static CAN_F_SUBMATCH: AtomicBool = AtomicBool::new(false);
-static REG_PREV_SUB: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static REG_PREV_SUBLEN: SyncCell<usize> = SyncCell::new(0);
 static PREVIOUS_SUBSTITUTION_REVISION: AtomicU64 = AtomicU64::new(0);
 static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
 static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
@@ -5930,5 +6068,33 @@ mod posix_char_class_tests {
             assert_eq!(super::sub_nesting_get(), base + 1);
         }
         assert_eq!(super::sub_nesting_get(), base);
+    }
+
+    #[test]
+    fn previous_sub_and_line_copy_buffer_safe_lifecycle() {
+        let rev0 = super::previous_substitution_revision();
+        super::set_previous_sub(b"hello_utf8_\xc3\xa9");
+        assert!(super::previous_substitution_revision() > rev0);
+        super::with_previous_sub(|prev| {
+            assert_eq!(prev, Some(&b"hello_utf8_\xc3\xa9"[..]));
+        });
+        super::set_previous_sub(b"");
+        super::with_previous_sub(|prev| assert_eq!(prev, None));
+        super::clear_previous_sub();
+
+        let mut lcb = super::LineCopyBuffer::new();
+        assert!(!lcb.is_current_ptr(core::ptr::null()));
+        let p = lcb.copy_nul_terminated(b"abc");
+        assert!(lcb.is_current_ptr(p));
+        assert_eq!(lcb.buf, b"abc\0");
+        lcb.trim_if_large();
+        assert!(lcb.is_current_ptr(p));
+        let big = vec![b'x'; 450];
+        let p2 = lcb.copy_nul_terminated(&big);
+        assert!(lcb.is_current_ptr(p2));
+        lcb.trim_if_large();
+        assert!(lcb.buf.is_empty());
+        lcb.clear();
+        assert!(lcb.buf.is_empty());
     }
 }

@@ -26,14 +26,15 @@ export!(reovim_regex_upper,(dest:*mut i32,character:i32)->(),r,{*dest=super::cas
 export!(reovim_regex_free_scratch,()->(),r,{
     super::cache::drain_unreferenced();
     reovim_base::garray::clear(super::regstack());reovim_base::garray::clear(super::backpos());
-    super::free((*super::reg_tofree()).cast());super::free((*super::previous_sub()).cast());
+    super::clear_line_copy_buf();
+    super::clear_previous_sub();
 });
 export!(reovim_regex_cpo_flags,()->(),r,{
     let cpo: *mut u8 = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(7).cast::<*mut u8>();
-    *super::reg_cpo_lit() = i32::from(
+    super::reg_cpo_lit_set(i32::from(
         !cpo.is_null()
             && super::cpo_has_literal_backslash(core::ffi::CStr::from_ptr(cpo.cast()).to_bytes()),
-    );
+    ));
 });
 export!(reovim_regex_multiline,(prog:*const Prog)->i32,_r,{((*prog).flags&4)as i32});
 export!(reovim_regex_breakcheck,()->(),r,{super::reg_breakcheck()});

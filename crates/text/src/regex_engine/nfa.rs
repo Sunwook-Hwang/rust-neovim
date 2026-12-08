@@ -175,7 +175,7 @@ unsafe fn register_state_thread(
         {
             return (subs, false);
         }
-        if (*state).last[*nfa_ll_index() as usize] == (*l).id && c != NFA_SKIP {
+        if (*state).last[nfa_ll_index_get() as usize] == (*l).id && c != NFA_SKIP {
             if (*rex()).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
                 let found = here
                     && (0..(*l).n.min(index))
@@ -194,7 +194,7 @@ unsafe fn register_state_thread(
                 return (ptr::null_mut(), false);
             }
         }
-        (*state).last[*nfa_ll_index() as usize] = (*l).id;
+        (*state).last[nfa_ll_index_get() as usize] = (*l).id;
         let thread = (*l).threads.add((*l).n as usize);
         (*l).n += 1;
         (*thread).state = state;
@@ -283,7 +283,7 @@ unsafe fn addstate(
             {
                 return subs;
             }
-            if (*state).last[*nfa_ll_index() as usize] == (*l).id && c != NFA_SKIP {
+            if (*state).last[nfa_ll_index_get() as usize] == (*l).id && c != NFA_SKIP {
                 if (*rex()).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
                     let found = here
                         && (0..(*l).n.min(index))
@@ -302,7 +302,7 @@ unsafe fn addstate(
                     return ptr::null_mut();
                 }
             }
-            (*state).last[*nfa_ll_index() as usize] = (*l).id;
+            (*state).last[nfa_ll_index_get() as usize] = (*l).id;
             let thread = (*l).threads.add((*l).n as usize);
             (*l).n += 1;
             (*thread).state = state;
@@ -802,7 +802,7 @@ unsafe fn recursive_regmatch(
                 }
             }
         }
-        let restore = *nfa_ll_index() == 1;
+        let restore = nfa_ll_index_get() == 1;
         if restore {
             if (*ids).is_null() || *ids_len < (*prog).states {
                 free((*ids).cast());
@@ -811,7 +811,7 @@ unsafe fn recursive_regmatch(
             }
             nfa_save_listids(prog, *ids);
         } else {
-            *nfa_ll_index() += 1;
+            nfa_ll_index_inc();
             (*rex()).listid = (*rex()).listid.max((*rex()).alt_listid);
         }
         *end_position() = endp;
@@ -819,7 +819,7 @@ unsafe fn recursive_regmatch(
         if restore {
             nfa_restore_listids(prog, *ids);
         } else {
-            *nfa_ll_index() -= 1;
+            nfa_ll_index_dec();
             (*rex()).alt_listid = (*rex()).listid;
         }
         (*rex()).line_number = line;
@@ -985,20 +985,20 @@ unsafe fn nfa_regconcat() -> i32 {
             match c {
                 0 | -132 | -218 | -215 => return 1,
                 -166 | -157 | -189 => {
-                    *regflags() |= match c {
+                    regflags_or(match c {
                         -166 => 8,
                         -157 => 1,
                         _ => 2,
-                    };
+                    });
                     skipchr_keepstart();
                 }
                 -138 | -147 | -179 | -170 => {
-                    *reg_magic() = match c {
+                    reg_magic_set(match c {
                         -138 => 4,
                         -147 => 3,
                         -179 => 2,
                         _ => 1,
-                    };
+                    });
                     skipchr_keepstart();
                     *curchr() = -1;
                 }
@@ -1056,7 +1056,9 @@ unsafe fn bracket_error(message: *const u8) -> i32 {
         crate::spell_affix::semsg_fmt(
             message,
             &[crate::spell_affix::FormatArg::Str(
-                if *reg_magic() == 4 { c"" } else { c"\\" }.as_ptr().cast(),
+                if reg_magic_get() == 4 { c"" } else { c"\\" }
+                    .as_ptr()
+                    .cast(),
             )],
         );
         *rc_did_emsg() = true;
@@ -1067,17 +1069,15 @@ unsafe fn nfa_reg(paren: i32) -> i32 {
     unsafe {
         let mut number = 0;
         if paren == 1 {
-            if *regnpar() >= 10 {
+            if regnpar_get() >= 10 {
                 return compile_error(c"E872: (NFA regexp) Too many '('".as_ptr().cast());
             }
-            number = *regnpar();
-            *regnpar() += 1;
+            number = regnpar_fetch_inc();
         } else if paren == 2 {
-            if *regnzpar() >= 10 {
+            if regnzpar_get() >= 10 {
                 return compile_error(c"E879: (NFA regexp) Too many \\z(".as_ptr().cast());
             }
-            number = *regnzpar();
-            *regnzpar() += 1;
+            number = regnzpar_fetch_inc();
         }
         if nfa_regbranch() == 0 {
             return 0;
@@ -1439,7 +1439,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
                 break 'compile;
             }
             post2nfa(postfix, *post_ptr(), 1);
-            let size = offset_of!(NfaProg, state) + size_of::<State>() * *nstate() as usize;
+            let size = offset_of!(NfaProg, state) + size_of::<State>() * nstate_get() as usize;
             prog = alloc(size).cast();
             *state_ptr() = prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast();
             (*prog).in_use = false;
@@ -1449,12 +1449,12 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
                 prog = ptr::null_mut();
                 break 'compile;
             }
-            (*prog).flags = *regflags();
+            (*prog).flags = regflags_get();
             (*prog).engine = nfa_engine().cast_mut();
-            (*prog).states = *nstate();
+            (*prog).states = nstate_get();
             (*prog).zend = (*rex()).zend;
             (*prog).backref = (*rex()).backref;
-            (*prog).groups = *regnpar();
+            (*prog).groups = regnpar_get();
             nfa_postprocess(prog);
             (*prog).anchored = nfa_get_reganch((*prog).start, 0);
             (*prog).first = nfa_get_regstart((*prog).start, 0);
@@ -1469,7 +1469,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
                 super::FirstByteSet::default()
             };
             (*prog).text = nfa_get_match_text((*prog).start);
-            (*prog).zgroups = *re_has_z();
+            (*prog).zgroups = re_has_z_get();
             let len = garray::string_len(expr);
             (*prog).pattern = alloc(len + 1).cast();
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
@@ -1592,10 +1592,10 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
         if calculate != 0 {
             let len = end.offset_from(postfix).max(0) as usize;
             let slice = core::slice::from_raw_parts(postfix, len);
-            *nstate() += count_nfa_states(slice);
+            nstate_add(count_nfa_states(slice));
             return ptr::null_mut();
         }
-        let stack_need = *nstate() as usize + 1;
+        let stack_need = nstate_get() as usize + 1;
         let (stack, _stack_cap) = super::take_frag_stack(stack_need);
         let mut stackp = stack;
         let stack_end = stack.add(stack_need);
@@ -1800,7 +1800,7 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
                 compile_error(c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack".as_ptr().cast());
                 break 'build ptr::null_mut();
             }
-            if *istate() >= *nstate() {
+            if istate_get() >= nstate_get() {
                 compile_error(
                     c"E876: (NFA regexp) Not enough space to store the whole NFA "
                         .as_ptr()
@@ -1808,8 +1808,7 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
                 );
                 break 'build ptr::null_mut();
             }
-            let matched = (*state_ptr()).add(*istate() as usize);
-            *istate() += 1;
+            let matched = (*state_ptr()).add(istate_fetch_inc() as usize);
             (*matched).c = NFA_MATCH;
             (*matched).out = ptr::null_mut();
             (*matched).out1 = ptr::null_mut();
@@ -1909,7 +1908,7 @@ unsafe fn nfa_regatom() -> i32 {
             if underscore {
                 emit(NFA_NEWL);
                 emit(NFA_OR);
-                *regflags() |= 4;
+                regflags_or(4);
             }
             return 1;
         }
@@ -1929,11 +1928,11 @@ unsafe fn nfa_regatom() -> i32 {
             -196 => emit(NFA_BOW),
             -194 => emit(NFA_EOW),
             -146 => {
-                if *reg_string() != 0 {
+                if reg_string_get() != 0 {
                     emit(10);
                 } else {
                     emit(NFA_NEWL);
-                    *regflags() |= 4;
+                    regflags_or(4);
                 }
             }
             -216 => {
@@ -1946,22 +1945,28 @@ unsafe fn nfa_regatom() -> i32 {
             }
             -130 => {
                 uses_prev_sub_set(true);
-                let mut p = *previous_sub();
-                if p.is_null() {
+                let ok = with_previous_sub(|prev| {
+                    let Some(bytes) = prev else {
+                        return false;
+                    };
+                    let mut pos = 0usize;
+                    while pos < bytes.len() {
+                        let (char_len, ch) = utf8::decode_with_length_slice(&bytes[pos..]);
+                        emit(ch);
+                        if pos != 0 {
+                            emit(NFA_CONCAT);
+                        }
+                        pos += char_len.max(1);
+                    }
+                    true
+                });
+                if !ok {
                     message(
                         c"E33: No previous substitute regular expression"
                             .as_ptr()
                             .cast(),
                     );
                     return 0;
-                }
-                let first = p;
-                while *p != 0 {
-                    emit(utf8::reovim_utf_ptr2char(p));
-                    if p != first {
-                        emit(NFA_CONCAT);
-                    }
-                    p = p.add(utf8::reovim_utf_ptr2len(p) as usize);
                 }
                 emit(NFA_NOPEN);
             }
@@ -1993,7 +1998,7 @@ unsafe fn nfa_regatom() -> i32 {
                             );
                         }
                         emit(NFA_ZREF1 + c - 49);
-                        *re_has_z() = 2;
+                        re_has_z_set(2);
                     }
                     40 => {
                         if *extmatch_flags() != 1 {
@@ -2002,7 +2007,7 @@ unsafe fn nfa_regatom() -> i32 {
                         if nfa_reg(2) == 0 {
                             return 0;
                         }
-                        *re_has_z() = 1;
+                        re_has_z_set(1);
                     }
                     _ => return atom_diagnostic(15, no_Magic(c), false),
                 }
@@ -2170,7 +2175,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
     unsafe {
         let end = skip_anyof(*regparse());
         if *end != 93 {
-            if *reg_strict() != 0 {
+            if reg_strict_get() != 0 {
                 return compile_error(c"E769: Missing ] after %s[".as_ptr().cast());
             }
             return literal_atom(c, old);
@@ -2270,12 +2275,12 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
             if *p == 92
                 && p.add(1) <= end
                 && (b"]^-n\\".contains(&*p.add(1))
-                    || (*reg_cpo_lit() == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
+                    || (reg_cpo_lit_get() == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
             {
                 *regparse() = p.add(cluster(p));
                 match **regparse() {
                     110 => {
-                        start = if *reg_string() != 0 || range || *(*regparse()).add(1) == 45 {
+                        start = if reg_string_get() != 0 || range || *(*regparse()).add(1) == 45 {
                             10
                         } else {
                             NFA_NEWL
@@ -2371,7 +2376,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
             NFA_END_COLL
         });
         if extra == 31 {
-            emit(if *reg_string() != 0 { 10 } else { NFA_NEWL });
+            emit(if reg_string_get() != 0 { 10 } else { NFA_NEWL });
             emit(NFA_OR);
         }
         1
