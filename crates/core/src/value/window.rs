@@ -149,6 +149,39 @@ macro_rules! export {
             $kernel(stdin, unsafe { reovim_base::typed_refs::LiveExarg::from_raw(args) }, flags)
         }
     };
+    (cstr_pair $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `full` and `short` are null or valid NUL-terminated C strings on the editor main thread.
+        pub unsafe extern "C" fn $symbol(full: *mut u8, short: *mut u8, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `full` and `short` are null or valid NUL-terminated C strings.
+            let (full_cstr, short_cstr) = unsafe {
+                (
+                    (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
+                    (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
+                )
+            };
+            $kernel(full_cstr, short_cstr, $($arg),*)
+        }
+    };
+    (live_win_buf_cap $symbol:ident, $kernel:ident, $cap:ty) => {
+        /// # Safety
+        /// `window` is null or a live `win_T*`, and `buffer` has at least `capacity` writable bytes.
+        pub unsafe extern "C" fn $symbol(window: *mut c_void, buffer: *mut u8, capacity: $cap) -> i32 {
+            let cap = usize::try_from(capacity).unwrap_or(0);
+            // SAFETY: Caller guarantees `window` is null or live and `buffer[..cap]` is writable.
+            let (live_win, out) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(window),
+                    if cap == 0 || buffer.is_null() {
+                        &mut []
+                    } else {
+                        core::slice::from_raw_parts_mut(buffer, cap)
+                    },
+                )
+            };
+            $kernel(live_win, out)
+        }
+    };
     (i32_live_win_mut $symbol:ident, $kernel:ident) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.

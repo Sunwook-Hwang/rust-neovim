@@ -169,15 +169,7 @@ pub mod host_fns {
     pub(crate) use super::frame::reovim_do_autochdir as autochdir;
     #[inline]
     pub(crate) fn new_buffer() -> *mut c_void {
-        // SAFETY: Called on the main thread to allocate a listed empty buffer.
-        unsafe {
-            super::frame::reovim_buflist_new(
-                ptr::null_mut(),
-                ptr::null_mut(),
-                1,
-                super::LISTED_BUFFER_CREATION_FLAG,
-            )
-        }
+        super::frame::buflist_new(None, None, 1, super::LISTED_BUFFER_CREATION_FLAG)
     }
     #[inline]
     pub(crate) fn goto_buffer(number: i32) {

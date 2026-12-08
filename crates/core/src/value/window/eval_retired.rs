@@ -495,9 +495,9 @@ pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
         result
     }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_terminal_close(terminal: *mut *mut c_void) {
-    // SAFETY: Caller passes a valid pointer to a `Terminal*` slot.
-    unsafe { terminal_close(terminal, -1) }
+pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
+    // SAFETY: `live_buf` has a live `b_terminal` slot on the editor main thread.
+    unsafe { terminal_close(live_buf.field_ptr(buf::TERMINAL).cast(), -1) }
 }
 pub(crate) fn reovim_buffer_chdir_file(name: &core::ffi::CStr) -> i32 {
     // SAFETY: `name` is a valid NUL-terminated file path C string on the editor main thread.
@@ -538,35 +538,36 @@ pub(crate) unsafe extern "C" fn reovim_buffer_builder_extend(
         (*items).add(old)
     }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_read_file(
-    full: *mut u8,
-    name: *mut u8,
+pub(crate) fn reovim_buffer_read_file(
+    full: Option<&core::ffi::CStr>,
+    name: Option<&core::ffi::CStr>,
     lines: i32,
-    args: *mut c_void,
+    args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     flags: i32,
     silent: bool,
 ) -> i32 {
-    // SAFETY: Caller passes valid path C strings (or NULL) and `exarg_T*` pointer.
+    let full_ptr = full.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let args_ptr = args.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveExarg::as_ptr);
+    // SAFETY: `full_ptr`/`name_ptr` are null or valid NUL-terminated C strings and `args_ptr` is null or live.
     unsafe {
         readfile(
-            full,
-            name,
+            full_ptr,
+            name_ptr,
             lines,
             0,
             MAXLNUM,
-            args.cast(),
+            args_ptr.cast(),
             flags | READ_BUFFER,
             silent,
         )
     }
 }
 pub(crate) use time_differs as reovim_buffer_time_differs;
-pub(crate) unsafe extern "C" fn reovim_buffer_file_pattern(
-    pattern: *const u8,
-    end: *const u8,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid `pattern..end` byte range pointers.
-    unsafe { file_pat_to_reg_pat(pattern, end, ptr::null_mut(), 0) }
+pub(crate) fn reovim_buffer_file_pattern(pattern: &[u8]) -> *mut u8 {
+    let range = pattern.as_ptr_range();
+    // SAFETY: `range.start..range.end` is a valid byte slice range.
+    unsafe { file_pat_to_reg_pat(range.start, range.end, ptr::null_mut(), 0) }
 }
 pub unsafe extern "C" fn reovim_buffer_apply_event(
     event: i32,
