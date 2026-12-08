@@ -1129,11 +1129,7 @@ impl RegParseBuf {
     #[inline]
     fn byte_at(&self, off: usize) -> u8 {
         let idx = self.pos + off;
-        if idx < self.len() {
-            self.bytes[idx]
-        } else {
-            0
-        }
+        if idx < self.len() { self.bytes[idx] } else { 0 }
     }
 
     #[inline]
@@ -2407,8 +2403,7 @@ fn parse_equi_class(bytes: &[u8], arabic: bool) -> Option<(i32, usize)> {
     None
 }
 fn parse_coll_element(bytes: &[u8], arabic: bool) -> Option<(i32, usize)> {
-    if !bytes.is_empty() && bytes.get(1) == Some(&b'.') && bytes.get(2).copied().unwrap_or(0) != 0
-    {
+    if !bytes.is_empty() && bytes.get(1) == Some(&b'.') && bytes.get(2).copied().unwrap_or(0) != 0 {
         let n = cluster_slice(&bytes[2..], arabic);
         if bytes.get(n + 2) == Some(&b'.') && bytes.get(n + 3) == Some(&b']') {
             let ch = utf8::decode_with_length_slice(&bytes[2..]).1;
@@ -2656,11 +2651,9 @@ fn read_limits(min: &mut i32, max: &mut i32) -> i32 {
     if regparse_peek() != b'}' {
         crate::spell_affix::semsg_fmt(
             b"E554: Syntax error in %s{...}",
-            &[crate::spell_affix::FormatArg::Bytes(if reg_magic_get() == 4 {
-                b""
-            } else {
-                b"\\"
-            })],
+            &[crate::spell_affix::FormatArg::Bytes(
+                if reg_magic_get() == 4 { b"" } else { b"\\" },
+            )],
         );
         rc_did_emsg_set(true);
         return 0;

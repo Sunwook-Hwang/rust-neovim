@@ -72,23 +72,22 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void) {
         let text = (*exarg).arg;
         let mut owned = ptr::null_mut();
         let mut using_directory = false;
-        let filename =
-            if command == WriteCommand::View
-                && (*text == 0 || (*text).is_ascii_digit() && *text.add(1) == 0)
-            {
-                (*exarg).forceit = 1;
-                let name = reovim_get_view_file(*text);
-                if name.is_null() {
-                    return;
-                }
-                owned = name;
-                using_directory = true;
-                name.cast_const()
-            } else if *text != 0 {
-                text
-            } else {
-                command.default_filename().as_ptr().cast()
-            };
+        let filename = if command == WriteCommand::View
+            && (*text == 0 || (*text).is_ascii_digit() && *text.add(1) == 0)
+        {
+            (*exarg).forceit = 1;
+            let name = reovim_get_view_file(*text);
+            if name.is_null() {
+                return;
+            }
+            owned = name;
+            using_directory = true;
+            name.cast_const()
+        } else if *text != 0 {
+            text
+        } else {
+            command.default_filename().as_ptr().cast()
+        };
         if using_directory && !super::retired::os_isdir(*view_dir) {
             super::retired::vim_mkdir_emsg(*view_dir, 0o755);
         }

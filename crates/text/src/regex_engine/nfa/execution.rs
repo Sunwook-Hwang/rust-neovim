@@ -296,9 +296,15 @@ pub(super) fn nfa_regmatch(
                                 continue;
                             }
                             matched_set(1);
-                            copy_sub(&mut (*submatch).normal, &this.threads[idx as usize].subs.normal);
+                            copy_sub(
+                                &mut (*submatch).normal,
+                                &this.threads[idx as usize].subs.normal,
+                            );
                             if (*rex()).zgroups != 0 {
-                                copy_sub(&mut (*submatch).syntax, &this.threads[idx as usize].subs.syntax);
+                                copy_sub(
+                                    &mut (*submatch).syntax,
+                                    &this.threads[idx as usize].subs.syntax,
+                                );
                             }
                             if next.threads.is_empty() {
                                 clen = 0;
@@ -323,7 +329,10 @@ pub(super) fn nfa_regmatch(
                             if c != NFA_END_INVISIBLE_NEG {
                                 copy_sub(&mut (*m).normal, &this.threads[idx as usize].subs.normal);
                                 if (*rex()).zgroups != 0 {
-                                    copy_sub(&mut (*m).syntax, &this.threads[idx as usize].subs.syntax);
+                                    copy_sub(
+                                        &mut (*m).syntax,
+                                        &this.threads[idx as usize].subs.syntax,
+                                    );
                                 }
                             }
                             matched_set(1);
@@ -810,7 +819,8 @@ pub(super) fn nfa_regmatch(
                             } else {
                                 i32::from(this.threads[idx as usize].pim.result == 2)
                             };
-                            if result != i32::from(negative(&*this.threads[idx as usize].pim.state)) {
+                            if result != i32::from(negative(&*this.threads[idx as usize].pim.state))
+                            {
                                 let mut pim_subs = Subs::default();
                                 copy_sub(
                                     &mut pim_subs.normal,
@@ -850,13 +860,8 @@ pub(super) fn nfa_regmatch(
                             }
                             addstate_here(this, add, &mut local_subs, pim, &mut idx)
                         } else {
-                            let ok = addstate(
-                                next,
-                                add,
-                                &mut this.threads[idx as usize].subs,
-                                pim,
-                                off,
-                            );
+                            let ok =
+                                addstate(next, add, &mut this.threads[idx as usize].subs, pim, off);
                             if ok
                                 && count > 0
                                 && let Some(last) = next.threads.last_mut()

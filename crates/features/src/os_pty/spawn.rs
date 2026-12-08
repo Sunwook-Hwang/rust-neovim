@@ -487,9 +487,9 @@ pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
 
 #[cfg(target_os = "macos")]
 mod macos_fast_spawn {
-    use super::LivePtyProc;
     use super::super::close;
     use super::super::retired::reovim_unix_pty_spawn;
+    use super::LivePtyProc;
     use crate::event::libuv_proc_host;
     use crate::ffi::libc_ext::{
         openpty, posix_spawn, posix_spawn_file_actions_addchdir_np,
@@ -607,7 +607,11 @@ mod macos_fast_spawn {
         // SAFETY: `proc` holds valid C string pointers (`argv_ptr`, `exepath`, `cwd`) and
         // `PROC_ENV`, `winsize` is a valid `struct winsize`, and `helper` is `'static`.
         unsafe {
-            let program_ptr = if exepath.is_null() { *argv_ptr } else { exepath };
+            let program_ptr = if exepath.is_null() {
+                *argv_ptr
+            } else {
+                exepath
+            };
             if program_ptr.is_null() {
                 return None;
             }
@@ -728,8 +732,8 @@ mod macos_fast_spawn {
                     .is_none()
             );
 
-            let ptrs = build_helper_argv(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &argv)
-                .unwrap();
+            let ptrs =
+                build_helper_argv(c"/opt/rvim/bin/rvim-pty-helper", c"/bin/zsh", &argv).unwrap();
             assert_eq!(ptrs.len(), 6);
             assert_eq!(ptrs.last().copied(), Some(ptr::null_mut()));
         }

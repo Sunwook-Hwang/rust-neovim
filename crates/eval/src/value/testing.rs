@@ -517,7 +517,9 @@ pub(super) unsafe fn reovim_testing_fill(
             crate::allocation::xfree(text.cast());
             if omitted != 0 {
                 let suffix = if omitted == 1 { "" } else { "s" };
-                out.extend_from_slice(format!(" - {omitted} equal item{suffix} omitted").as_bytes());
+                out.extend_from_slice(
+                    format!(" - {omitted} equal item{suffix} omitted").as_bytes(),
+                );
             }
         }
         if copied {
@@ -923,20 +925,56 @@ mod tests {
             },
         };
 
-        assert!(!matches_expected_bool(ValueRef::from_value(&num_zero), true));
-        assert!(matches_expected_bool(ValueRef::from_value(&num_zero), false));
-        assert!(matches_expected_bool(ValueRef::from_value(&num_nonzero), true));
-        assert!(!matches_expected_bool(ValueRef::from_value(&num_nonzero), false));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&num_zero),
+            true
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&num_zero),
+            false
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&num_nonzero),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&num_nonzero),
+            false
+        ));
 
-        assert!(!matches_expected_bool(ValueRef::from_value(&bool_false), true));
-        assert!(matches_expected_bool(ValueRef::from_value(&bool_false), false));
-        assert!(matches_expected_bool(ValueRef::from_value(&bool_true), true));
-        assert!(!matches_expected_bool(ValueRef::from_value(&bool_true), false));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&bool_false),
+            true
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&bool_false),
+            false
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&bool_true),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&bool_true),
+            false
+        ));
 
-        assert!(!matches_expected_bool(ValueRef::from_value(&null_dict), true));
-        assert!(!matches_expected_bool(ValueRef::from_value(&null_dict), false));
-        assert!(!matches_expected_bool(ValueRef::from_value(&empty_str), true));
-        assert!(!matches_expected_bool(ValueRef::from_value(&empty_str), false));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&null_dict),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&null_dict),
+            false
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&empty_str),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&empty_str),
+            false
+        ));
     }
 
     #[test]
@@ -996,7 +1034,10 @@ mod tests {
 
         let missing = compare_files_for_assert(b"/nonexistent/reovim-a", b"/nonexistent/reovim-b")
             .expect("missing file");
-        assert_eq!(missing.summary, b"E485: Can't read file /nonexistent/reovim-a");
+        assert_eq!(
+            missing.summary,
+            b"E485: Can't read file /nonexistent/reovim-a"
+        );
         assert!(missing.line1.is_empty());
     }
 

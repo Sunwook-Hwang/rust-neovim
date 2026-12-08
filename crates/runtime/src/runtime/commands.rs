@@ -219,7 +219,13 @@ pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
             arg
         };
         let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
-        reovim_convert_setup_ext(&raw mut cookie.conversion, name, true, retired::enc_ptr(), true);
+        reovim_convert_setup_ext(
+            &raw mut cookie.conversion,
+            name,
+            true,
+            retired::enc_ptr(),
+            true,
+        );
         if arg != name {
             xfree(name.cast());
         }

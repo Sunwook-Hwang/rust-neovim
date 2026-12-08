@@ -220,10 +220,7 @@ fn trimmed_match_range(raw: &[u8], sep_count: usize, keep_ext: bool) -> (usize, 
     (start, len)
 }
 
-fn trim_matches_and_dedup(
-    output: &mut GArray,
-    mut range_for: impl FnMut(&[u8]) -> (usize, usize),
-) {
+fn trim_matches_and_dedup(output: &mut GArray, mut range_for: impl FnMut(&[u8]) -> (usize, usize)) {
     if output.len <= 0 || output.data.is_null() {
         return;
     }
@@ -372,12 +369,11 @@ fn expand_packadd_dir(pat: &CStr, count: &mut i32, files: &mut *mut *mut u8) -> 
         });
     }
     trim_matches_and_dedup(&mut output, |raw| {
-        let tail_len = reovim_base::paths::tail_bytes(
-            raw,
-            reovim_base::paths::HOST_PATH_FLAGS,
-            |b| b.is_ascii_alphabetic(),
-        )
-        .len();
+        let tail_len =
+            reovim_base::paths::tail_bytes(raw, reovim_base::paths::HOST_PATH_FLAGS, |b| {
+                b.is_ascii_alphabetic()
+            })
+            .len();
         (raw.len() - tail_len, raw.len())
     });
     finish(output, count, files)

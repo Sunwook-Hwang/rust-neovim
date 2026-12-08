@@ -327,51 +327,49 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             }
             return ptr::null_mut();
         }
-        let (code_len, start, anchored, longest_off, longest_len) =
-            super::bt_code_with(|code| {
-                let mut start = 0i32;
-                let mut anchored = 0u8;
-                let mut longest_off = None;
-                let mut longest_len = 0usize;
-                let mut scan = 1usize;
-                if let Some(end_pos) = super::bt_code_next(code, scan)
-                    && i32::from(code[end_pos]) == END
-                {
-                    scan += 3;
-                    if matches!(code[scan], 1 | 201) {
-                        anchored += 1;
-                        if let Some(n) = super::bt_code_next(code, scan) {
-                            scan = n;
-                        }
-                    }
-                    if code[scan] == 5 {
-                        start = utf8::decode_with_length_slice(&code[scan + 3..]).1;
-                    } else if matches!(code[scan], 15 | 16 | 6 | 80 | 150 | 90 | 151)
-                        && let Some(next) = super::bt_code_next(code, scan)
-                        && code[next] == 5
-                    {
-                        start = utf8::decode_with_length_slice(&code[next + 3..]).1;
-                    }
-                    if (compiled & SPSTART != 0 || matches!(code[scan], 15 | 16))
-                        && compiled & HASNL == 0
-                    {
-                        let mut cur = Some(scan);
-                        while let Some(s) = cur {
-                            if code[s] == 5 {
-                                let tail = &code[s + 3..];
-                                let scanlen =
-                                    tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-                                if scanlen >= longest_len {
-                                    longest_off = Some(s + 3);
-                                    longest_len = scanlen;
-                                }
-                            }
-                            cur = super::bt_code_next(code, s);
-                        }
+        let (code_len, start, anchored, longest_off, longest_len) = super::bt_code_with(|code| {
+            let mut start = 0i32;
+            let mut anchored = 0u8;
+            let mut longest_off = None;
+            let mut longest_len = 0usize;
+            let mut scan = 1usize;
+            if let Some(end_pos) = super::bt_code_next(code, scan)
+                && i32::from(code[end_pos]) == END
+            {
+                scan += 3;
+                if matches!(code[scan], 1 | 201) {
+                    anchored += 1;
+                    if let Some(n) = super::bt_code_next(code, scan) {
+                        scan = n;
                     }
                 }
-                (code.len(), start, anchored, longest_off, longest_len)
-            });
+                if code[scan] == 5 {
+                    start = utf8::decode_with_length_slice(&code[scan + 3..]).1;
+                } else if matches!(code[scan], 15 | 16 | 6 | 80 | 150 | 90 | 151)
+                    && let Some(next) = super::bt_code_next(code, scan)
+                    && code[next] == 5
+                {
+                    start = utf8::decode_with_length_slice(&code[next + 3..]).1;
+                }
+                if (compiled & SPSTART != 0 || matches!(code[scan], 15 | 16))
+                    && compiled & HASNL == 0
+                {
+                    let mut cur = Some(scan);
+                    while let Some(s) = cur {
+                        if code[s] == 5 {
+                            let tail = &code[s + 3..];
+                            let scanlen = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+                            if scanlen >= longest_len {
+                                longest_off = Some(s + 3);
+                                longest_len = scanlen;
+                            }
+                        }
+                        cur = super::bt_code_next(code, s);
+                    }
+                }
+            }
+            (code.len(), start, anchored, longest_off, longest_len)
+        });
         let prog = super::alloc(super::bt_program_offset() + code_len).cast::<BtProg>();
         (*prog).in_use = false;
         let prog_code = prog.cast::<u8>().add(super::bt_program_offset());
@@ -917,8 +915,7 @@ fn literal_atom(flags: &mut i32, mut c: i32, force_multibyte: bool) -> Option<us
     let ret = regnode(5)?;
     let mut len = 0;
     while c != 0
-        && (len == 0
-            || (re_multi_type(peekchr()) == 0 && super::one_exactly_get() == 0 && c >= 0))
+        && (len == 0 || (re_multi_type(peekchr()) == 0 && super::one_exactly_get() == 0 && c >= 0))
     {
         c = no_Magic(c);
         regmbc(c);
@@ -941,8 +938,11 @@ fn literal_atom(flags: &mut i32, mut c: i32, force_multibyte: bool) -> Option<us
 fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> Option<usize> {
     let arabic = arabic_enabled();
     let cpo_lit = super::reg_cpo_lit_get() != 0;
-    let close_byte =
-        regparse_with_tail(|tail| tail.get(skip_anyof_slice(tail, cpo_lit, arabic)).copied().unwrap_or(0));
+    let close_byte = regparse_with_tail(|tail| {
+        tail.get(skip_anyof_slice(tail, cpo_lit, arabic))
+            .copied()
+            .unwrap_or(0)
+    });
     if close_byte != 93 {
         if super::reg_strict_get() != 0 {
             return atom_error(c"E769: Missing ] after %s[", super::reg_magic_get() > 2);
@@ -1168,8 +1168,8 @@ fn regatom(flagp: &mut i32) -> Option<usize> {
             return literal_atom(flagp, chr, true);
         }
         let op = [
-            20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
-            43, 44, 45, 46, 47, 48,
+            20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+            44, 45, 46, 47, 48,
         ][index];
         *flagp |= HASWIDTH | SIMPLE;
         return regnode(op + extra);
@@ -1334,10 +1334,7 @@ fn percent_atom(flagp: &mut i32, saved_start: i32) -> Option<usize> {
                     break;
                 }
                 if c == 0 {
-                    return atom_error(
-                        c"E69: Missing ] after %s%%[",
-                        super::reg_magic_get() == 4,
-                    );
+                    return atom_error(c"E69: Missing ] after %s%%[", super::reg_magic_get() == 4);
                 }
                 let branch = regnode(BRANCH)?;
                 if ret.is_none() {

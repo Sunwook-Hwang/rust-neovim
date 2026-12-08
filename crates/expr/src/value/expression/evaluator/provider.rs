@@ -1,8 +1,8 @@
 //! Provider dispatch preserves caller scope across reentrant Vimscript calls.
 use super::*;
-use crate::value::{ListMut, ScalarSnapshot};
 pub use crate::value::expr_types::StackEntry;
 use crate::value::expression::safe_tv;
+use crate::value::{ListMut, ScalarSnapshot};
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 

@@ -98,7 +98,10 @@ pub(crate) fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
-    let Some(chan_id) = args.first().and_then(|v| TypvalRef::from_ref(v).as_number()) else {
+    let Some(chan_id) = args
+        .first()
+        .and_then(|v| TypvalRef::from_ref(v).as_number())
+    else {
         invalid();
         return;
     };
@@ -185,7 +188,10 @@ pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
-    let Some(id) = args.first().and_then(|v| TypvalRef::from_ref(v).as_number()) else {
+    let Some(id) = args
+        .first()
+        .and_then(|v| TypvalRef::from_ref(v).as_number())
+    else {
         invalid();
         return;
     };
@@ -241,7 +247,10 @@ pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
     if !init_num_ret(ret, safe_tv::is_secure()) {
         return;
     }
-    let Some(id) = args.first().and_then(|v| TypvalRef::from_ref(v).as_number()) else {
+    let Some(id) = args
+        .first()
+        .and_then(|v| TypvalRef::from_ref(v).as_number())
+    else {
         invalid();
         return;
     };

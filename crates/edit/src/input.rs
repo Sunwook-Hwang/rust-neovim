@@ -484,12 +484,10 @@ fn migrate_history_entries(
     let plan = compute_history_resize_plan(old_slice.len(), new_len, newest);
     if newest >= 0 {
         if let Some(dst) = new_slice {
-            dst[..plan.older].copy_from_slice(
-                &old_slice[plan.start_older..plan.start_older + plan.older],
-            );
-            dst[plan.older..plan.older + plan.recent].copy_from_slice(
-                &old_slice[plan.start_recent..plan.start_recent + plan.recent],
-            );
+            dst[..plan.older]
+                .copy_from_slice(&old_slice[plan.start_older..plan.start_older + plan.older]);
+            dst[plan.older..plan.older + plan.recent]
+                .copy_from_slice(&old_slice[plan.start_recent..plan.start_recent + plan.recent]);
         }
         for entry in &mut old_slice[..plan.start_recent] {
             free_entry(entry);
@@ -622,9 +620,7 @@ fn contains_in_ring(
         let Some((text, sep)) = entry_cstr_and_sep(&table_slice[index], kind.is_search()) else {
             return false;
         };
-        if text.to_bytes() == target
-            && (!kind.is_search() || separator == i32::from(sep as i8))
-        {
+        if text.to_bytes() == target && (!kind.is_search() || separator == i32::from(sep as i8)) {
             if !move_to_front {
                 return true;
             }
@@ -900,8 +896,7 @@ fn del_history_entry(kind: HistoryKind, pattern: &CStr) -> i32 {
                 return false;
             };
             compact_matching_history_entries(table_slice, newest, |entry| {
-                entry_cstr_and_sep(entry, false)
-                    .is_some_and(|(text, _)| execute(matched, text, 0))
+                entry_cstr_and_sep(entry, false).is_some_and(|(text, _)| execute(matched, text, 0))
             })
         })
     })

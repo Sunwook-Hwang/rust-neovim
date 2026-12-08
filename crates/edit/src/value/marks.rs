@@ -1334,7 +1334,12 @@ fn mark_check_opt(mark: Option<(i32, i32)>) -> Result<(), Option<MarkCheckError>
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
 pub unsafe fn reovim_mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
     // SAFETY: Caller passes null or readable `*const Mark` `m` and null or writable `error`.
-    let (mark, error_out) = unsafe { (m.as_ref().map(|r| (r.position.line, r.number)), error.as_mut()) };
+    let (mark, error_out) = unsafe {
+        (
+            m.as_ref().map(|r| (r.position.line, r.number)),
+            error.as_mut(),
+        )
+    };
     match mark_check_opt(mark) {
         Ok(()) => true,
         Err(Some(code)) => {

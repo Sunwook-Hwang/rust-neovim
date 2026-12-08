@@ -1,6 +1,8 @@
 //! Session global-variable output on the existing Native dictionary and FILE.
 use crate::ffi::libc_ext::fprintf;
-use crate::value::{DictItem, FLOAT, NUMBER, STRING, ScalarSnapshot, ValueRef, reovim_tv_get_string_buf_chk};
+use crate::value::{
+    DictItem, FLOAT, NUMBER, STRING, ScalarSnapshot, ValueRef, reovim_tv_get_string_buf_chk,
+};
 use core::{ffi::c_void, mem::offset_of, ptr};
 
 fn normalize_escaped_string_newlines(bytes: &mut [u8]) {

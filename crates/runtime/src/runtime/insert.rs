@@ -11,11 +11,10 @@ use crate::{
 use core::ffi::CStr;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 fn pack_root_prefix_len(path: &[u8]) -> usize {
-    let head = reovim_base::paths::past_head_offset(
-        path,
-        reovim_base::paths::HOST_PATH_FLAGS,
-        |b| b.is_ascii_alphabetic(),
-    );
+    let head =
+        reovim_base::paths::past_head_offset(path, reovim_base::paths::HOST_PATH_FLAGS, |b| {
+            b.is_ascii_alphabetic()
+        });
     let mut separators = [head; 4];
     for (idx, &byte) in path.iter().enumerate().skip(head) {
         if crate::paths::native::is_separator_no_colon(byte) {

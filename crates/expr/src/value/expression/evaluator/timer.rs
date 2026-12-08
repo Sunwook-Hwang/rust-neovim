@@ -180,10 +180,7 @@ fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
             crate::allocation::xfree(item.cast());
             return;
         }
-        crate::value::expression::reovim_callback_put(
-            &mut cb,
-            ptr::addr_of_mut!((*item).value),
-        );
+        crate::value::expression::reovim_callback_put(&mut cb, ptr::addr_of_mut!((*item).value));
     }
 }
 

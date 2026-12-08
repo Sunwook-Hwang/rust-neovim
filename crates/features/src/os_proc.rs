@@ -120,8 +120,7 @@ fn children(pid: i32) -> Result<Vec<i32>, i32> {
     };
     fn sysctl_read(mib: &[i32], out: Option<&mut [u8]>) -> Option<usize> {
         let mut len = out.as_deref().map_or(0, <[u8]>::len);
-        let out_ptr = out
-            .map_or(ptr::null_mut(), |buf| buf.as_mut_ptr().cast::<c_void>());
+        let out_ptr = out.map_or(ptr::null_mut(), |buf| buf.as_mut_ptr().cast::<c_void>());
         // SAFETY: `mib` has `mib.len()` valid elements (`<= u32::MAX`) and `out_ptr` is
         // either null (size query) or points to `len` writable bytes in `out`.
         let rc = unsafe {

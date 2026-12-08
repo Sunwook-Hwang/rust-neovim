@@ -1,7 +1,5 @@
 //! Input builtins use the existing Rust prompt and typeahead implementations directly.
-use self::input_builtins_funcs_retired::{
-    cmdline_row, inputsecret_get, inputsecret_set,
-};
+use self::input_builtins_funcs_retired::{cmdline_row, inputsecret_get, inputsecret_set};
 use super::*;
 use crate::value::abi_types::{InputBlock, InputBuffer, SavedTypeahead, TypeBuffer};
 use crate::value::expression::safe_tv;

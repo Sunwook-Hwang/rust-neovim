@@ -73,7 +73,12 @@ fn reovim_get_runtime_cmd_flags(arg: &mut &[u8], len: usize) -> i32 {
 
 pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
-    let (arg_bytes, forceit) = unsafe { (CStr::from_ptr((*e).arg.cast()).to_bytes_with_nul(), (*e).forceit != 0) };
+    let (arg_bytes, forceit) = unsafe {
+        (
+            CStr::from_ptr((*e).arg.cast()).to_bytes_with_nul(),
+            (*e).forceit != 0,
+        )
+    };
     let mut arg = arg_bytes;
     let len = skip_to_white_len(&arg[..arg.len() - 1]);
     let flags = reovim_get_runtime_cmd_flags(&mut arg, len) | i32::from(forceit);
@@ -185,41 +190,41 @@ pub(super) fn reovim_do_in_path_and_pp(
 ) -> i32 {
     let raw_name = |s: Option<&CStr>| s.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
     let mut done = 0;
-        if flags & NO_RTP == 0 {
-            done = super::search::reovim_do_in_path(
-                path.as_ptr().cast(),
-                c"".as_ptr().cast(),
-                raw_name(non_empty_cstr(name)),
-                flags,
-                callback,
-                cookie,
-            );
-        }
-        let (start, short_start) = if flags & AFTER != 0 {
-            (c"pack/*/start/*/after/", c"start/*/after/")
-        } else {
-            (c"pack/*/start/*/", c"start/*/")
-        };
-        for (bit, prefix, short, search_flags) in [
-            (START, start, short_start, flags & !AFTER),
-            (OPT, c"pack/*/opt/*/", c"opt/*/", flags),
-        ] {
-            if flags & bit != 0 {
-                for part in [prefix, short] {
-                    if done != 0 && flags & ALL == 0 {
-                        break;
-                    }
-                    done |= super::search::reovim_do_in_path(
-                        super::retired::pp_ptr(),
-                        part.as_ptr().cast(),
-                        raw_name(name),
-                        search_flags,
-                        callback,
-                        cookie,
-                    );
+    if flags & NO_RTP == 0 {
+        done = super::search::reovim_do_in_path(
+            path.as_ptr().cast(),
+            c"".as_ptr().cast(),
+            raw_name(non_empty_cstr(name)),
+            flags,
+            callback,
+            cookie,
+        );
+    }
+    let (start, short_start) = if flags & AFTER != 0 {
+        (c"pack/*/start/*/after/", c"start/*/after/")
+    } else {
+        (c"pack/*/start/*/", c"start/*/")
+    };
+    for (bit, prefix, short, search_flags) in [
+        (START, start, short_start, flags & !AFTER),
+        (OPT, c"pack/*/opt/*/", c"opt/*/", flags),
+    ] {
+        if flags & bit != 0 {
+            for part in [prefix, short] {
+                if done != 0 && flags & ALL == 0 {
+                    break;
                 }
+                done |= super::search::reovim_do_in_path(
+                    super::retired::pp_ptr(),
+                    part.as_ptr().cast(),
+                    raw_name(name),
+                    search_flags,
+                    callback,
+                    cookie,
+                );
             }
         }
+    }
     done
 }
 

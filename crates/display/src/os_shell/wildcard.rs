@@ -207,13 +207,7 @@ fn is_fish_shell_with(shell: &[u8], arabic: bool) -> bool {
     shell[last..].starts_with(b"fish")
 }
 
-fn command(
-    pats: &[&[u8]],
-    style: Style,
-    name: &[u8],
-    flags: i32,
-    shell: &[u8],
-) -> (Vec<u8>, bool) {
+fn command(pats: &[&[u8]], style: Style, name: &[u8], flags: i32, shell: &[u8]) -> (Vec<u8>, bool) {
     let fish = if style == Style::Backtick {
         #[cfg(unix)]
         {
@@ -415,11 +409,7 @@ fn select_files(
         // sized for `raw.len() + usize::from(add_sep) + 1` bytes.
         let copy = unsafe {
             if needs_executable_check(dir, flags)
-                && !reovim_os_can_exe(
-                    name.as_ptr().cast(),
-                    ptr::null_mut(),
-                    flags & SHELLCMD == 0,
-                )
+                && !reovim_os_can_exe(name.as_ptr().cast(), ptr::null_mut(), flags & SHELLCMD == 0)
             {
                 continue;
             }

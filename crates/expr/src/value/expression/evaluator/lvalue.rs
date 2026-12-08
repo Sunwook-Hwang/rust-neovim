@@ -255,10 +255,7 @@ fn get_lval_blob(
     };
     if !crate::value::validate_blob_index(len, i64::from(lp.first)) {
         if !quiet {
-            safe_tv::emit_number_error(
-                c"E979: Blob index out of range: %lld",
-                i64::from(lp.first),
-            );
+            safe_tv::emit_number_error(c"E979: Blob index out of range: %lld", i64::from(lp.first));
         }
         return false;
     }
@@ -452,27 +449,13 @@ unsafe fn get_lval_subscript(
                 }
             } else if (*(*lp).tv).kind == BLOB {
                 let blob = (*(*lp).tv).data.blob.as_ref();
-                if !get_lval_blob(
-                    &mut *lp,
-                    blob,
-                    first.as_ref(),
-                    last.as_ref(),
-                    empty,
-                    quiet,
-                ) {
+                if !get_lval_blob(&mut *lp, blob, first.as_ref(), last.as_ref(), empty, quiet) {
                     return ptr::null_mut();
                 }
                 break;
             } else {
                 let list = (*(*lp).tv).data.list.as_mut();
-                if !get_lval_list(
-                    &mut *lp,
-                    list,
-                    first.as_ref(),
-                    last.as_ref(),
-                    empty,
-                    quiet,
-                ) {
+                if !get_lval_list(&mut *lp, list, first.as_ref(), last.as_ref(), empty, quiet) {
                     return ptr::null_mut();
                 }
             }
@@ -879,7 +862,10 @@ mod lvalue_safe_tests {
         let mut owned = OwnedValue::empty();
         assert_eq!(owned.as_ref().kind, UNKNOWN);
         *owned.as_mut() = unlocked;
-        assert_eq!(owned.as_ref().scalar_snapshot(), Some(ScalarSnapshot::Number(7)));
+        assert_eq!(
+            owned.as_ref().scalar_snapshot(),
+            Some(ScalarSnapshot::Number(7))
+        );
         owned.reset();
         assert_eq!(owned.as_ref().kind, UNKNOWN);
     }

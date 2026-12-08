@@ -8,8 +8,8 @@ use super::{
     },
 };
 use crate::{
-    allocation::xfree,
-    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd, value::abi_types::Exarg,
+    allocation::xfree, upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
+    value::abi_types::Exarg,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -113,9 +113,8 @@ fn reovim_add_pack_plugins(opt: bool, files: &[&CStr], all: bool, mode: PackMode
                     let skip = skip_to_option_part_offset(&rtp[consumed..]);
                     rtp = &rtp[consumed + skip..];
                     // SAFETY: `buf` holds a NUL-terminated option part and `file` is a valid `CStr`.
-                    if unsafe {
-                        crate::paths::native::fnamecmp(buf.as_ptr(), file.as_ptr().cast())
-                    } == 0
+                    if unsafe { crate::paths::native::fnamecmp(buf.as_ptr(), file.as_ptr().cast()) }
+                        == 0
                     {
                         present = true;
                         break;
@@ -269,7 +268,12 @@ pub(crate) fn reovim_load_plugins() {
 }
 pub(crate) fn reovim_ex_packadd(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
-    let (forceit, arg) = unsafe { ((*e).forceit != 0, CStr::from_ptr((*e).arg.cast()).to_bytes()) };
+    let (forceit, arg) = unsafe {
+        (
+            (*e).forceit != 0,
+            CStr::from_ptr((*e).arg.cast()).to_bytes(),
+        )
+    };
     let (start_spec, opt_spec) = if forceit {
         (&START_ADD_ONLY, &OPT_ADD_ONLY)
     } else {
