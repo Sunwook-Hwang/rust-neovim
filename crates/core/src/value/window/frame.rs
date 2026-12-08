@@ -20,75 +20,64 @@ fn rows_available() -> i64 {
     )
 }
 unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
+    use reovim_base::typed_refs::{LiveFrameMut, frame, win};
     let height = HEIGHT;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    let size_field = if height { frame::HEIGHT } else { frame::WIDTH };
+    let fix_field = if height {
+        win::FIXHEIGHT
+    } else {
+        win::FIXWIDTH
+    };
+    // SAFETY: Caller passes a live writable `frame_T*` on the editor main thread.
     unsafe {
-        let off = if height {
-            crate::value::window::FRAME_HEIGHT
-        } else {
-            crate::value::window::FRAME_WIDTH
+        let Some(live_fr) = LiveFrame::from_raw(fr) else {
+            return;
         };
-        if load::<i32>(fr, off) == size {
+        if live_fr.read(size_field) == size {
             return;
         }
-        let parent = load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT);
-        if parent.is_null() {
+        let Some(parent) = live_fr.parent() else {
             if height && size > 0 {
-                frame_new_height(fr, size, false, false, true)
+                frame_new_height(fr, size, false, false, true);
             }
             return;
-        }
-        if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 } {
-            size = size.max(
-                LiveFrame::from_raw(parent).map_or(0, |f| frame_minimum_live::<HEIGHT>(f, None)),
-            );
-            frame_set_size::<HEIGHT>(parent, size);
+        };
+        if parent.read(frame::LAYOUT) == if height { 1 } else { 2 } {
+            size = size.max(frame_minimum_live::<HEIGHT>(parent, None));
+            frame_set_size::<HEIGHT>(parent.as_ptr(), size);
             return;
         }
         let (mut room, mut reserved, mut command_room) = (0, 0, 0);
         for run in 1..=2 {
             room = 0;
             reserved = 0;
-            let mut child = load::<*mut c_void>(parent, crate::value::window::FRAME_CHILD);
-            while !child.is_null() {
-                let wp = load::<*mut c_void>(child, crate::value::window::FRAME_WIN);
-                let actual = load::<i32>(child, off);
-                if child != fr
-                    && !wp.is_null()
-                    && load::<i32>(
-                        wp,
-                        if height {
-                            crate::value::window::WIN_FIXHEIGHT
-                        } else {
-                            super::WIN_FIXWIDTH
-                        },
-                    ) != 0
-                {
-                    reserved += actual
+            let mut child = parent.child();
+            while let Some(c) = child {
+                let actual = c.read(size_field);
+                if c.as_ptr() != fr && c.win().is_some_and(|w| w.read(fix_field) != 0) {
+                    reserved += actual;
                 }
                 room += actual;
-                if child != fr {
-                    room -= LiveFrame::from_raw(child)
-                        .map_or(0, |f| frame_minimum_live::<HEIGHT>(f, None))
+                if c.as_ptr() != fr {
+                    room -= frame_minimum_live::<HEIGHT>(c, None);
                 }
-                child = load(child, crate::value::window::FRAME_NEXT);
+                child = c.next();
             }
             if height {
-                command_room = if load::<i32>(fr, crate::value::window::FRAME_WIDTH)
-                    != *super::host::columns()
-                {
+                command_room = if live_fr.read(frame::WIDTH) != *super::host::columns() {
                     0
                 } else {
-                    let wp = lastwin_nofloating(ptr::null_mut());
+                    let bottom =
+                        LiveWindow::from_raw(lastwin_nofloating(ptr::null_mut())).map_or(0, |w| {
+                            w.read(win::ROW)
+                                + w.read(win::HEIGHT)
+                                + w.read(win::HSEP)
+                                + w.read(win::STATUS_HEIGHT)
+                        });
                     (i64::from(*super::host::rows())
                         - *super::host::command_height()
                         - i64::from(global_stl_height())
-                        - i64::from(
-                            load::<i32>(wp, crate::value::window::WIN_ROW)
-                                + load::<i32>(wp, crate::value::window::WIN_HEIGHT)
-                                + load::<i32>(wp, crate::value::window::WIN_HSEP)
-                                + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT),
-                        ))
+                        - i64::from(bottom))
                     .max(0) as i32
                 };
             }
@@ -96,12 +85,8 @@ unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
                 break;
             }
             if run == 2
-                || (height
-                    && load::<i32>(fr, crate::value::window::FRAME_WIDTH)
-                        == *super::host::columns())
-                || (!height
-                    && i64::from(load::<i32>(fr, crate::value::window::FRAME_HEIGHT))
-                        >= rows_available())
+                || (height && live_fr.read(frame::WIDTH) == *super::host::columns())
+                || (!height && i64::from(live_fr.read(frame::HEIGHT)) >= rows_available())
             {
                 size = room + command_room;
                 break;
@@ -112,66 +97,55 @@ unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
                 *super::MIN_WIDTH
             };
             frame_set_size::<HEIGHT>(
-                parent,
-                size + LiveFrame::from_raw(parent).map_or(0, |f| {
-                    frame_minimum_live::<HEIGHT>(f, WindowRef::from_raw(usize::MAX as *mut c_void))
-                }) - minimum as i32
+                parent.as_ptr(),
+                size + frame_minimum_live::<HEIGHT>(
+                    parent,
+                    WindowRef::from_raw(usize::MAX as *mut c_void),
+                ) - minimum as i32
                     - 1,
             );
         }
-        let mut take = size - load::<i32>(fr, off);
+        let mut take = size - live_fr.read(size_field);
         if size > room + command_room - reserved {
-            reserved = room + command_room - size
+            reserved = room + command_room - size;
         }
         if take < 0
             && if height {
-                room - load::<i32>(fr, off) <= reserved
+                room - live_fr.read(size_field) <= reserved
             } else {
-                room - load::<i32>(fr, off) < reserved
+                room - live_fr.read(size_field) < reserved
             }
         {
-            reserved = 0
+            reserved = 0;
         }
         if height && take > 0 && command_room > 0 {
             command_room = command_room.min(take);
             take -= command_room;
-            *field::<i32>(*super::host::topframe(), crate::value::window::FRAME_HEIGHT) +=
-                command_room;
+            if let Some(mut top) = LiveFrameMut::from_raw(*super::host::topframe()) {
+                let h = top.read(frame::HEIGHT);
+                top.write(frame::HEIGHT, h + command_room);
+            }
         }
         if height {
-            frame_new_height(fr, size, false, false, true)
+            frame_new_height(fr, size, false, false, true);
         } else {
-            frame_new_width(fr, size, false, false)
+            frame_new_width(fr, size, false, false);
         }
         for run in 0..2 {
-            let link = if run == 0 {
-                crate::value::window::FRAME_NEXT
-            } else {
-                super::FRAME_PREV
-            };
-            let mut child = load::<*mut c_void>(fr, link);
-            while !child.is_null() && take != 0 {
-                let minimum =
-                    LiveFrame::from_raw(child).map_or(0, |f| frame_minimum_live::<HEIGHT>(f, None));
-                let actual = load::<i32>(child, off);
-                let wp = load::<*mut c_void>(child, crate::value::window::FRAME_WIN);
-                let resized = if reserved > 0
-                    && !wp.is_null()
-                    && load::<i32>(
-                        wp,
-                        if height {
-                            crate::value::window::WIN_FIXHEIGHT
-                        } else {
-                            super::WIN_FIXWIDTH
-                        },
-                    ) != 0
-                {
+            let link = if run == 0 { frame::NEXT } else { frame::PREV };
+            let mut child = live_fr.read_linked::<FrameTag>(link);
+            while let Some(c) = child
+                && take != 0
+            {
+                let minimum = frame_minimum_live::<HEIGHT>(c, None);
+                let actual = c.read(size_field);
+                let resized = if reserved > 0 && c.win().is_some_and(|w| w.read(fix_field) != 0) {
                     if reserved >= actual {
                         reserved -= actual;
                         None
                     } else {
                         if actual - reserved > take {
-                            reserved = actual - take
+                            reserved = actual - take;
                         }
                         take -= actual - reserved;
                         let target = reserved;
@@ -188,12 +162,12 @@ unsafe fn frame_set_size<const HEIGHT: bool>(fr: *mut c_void, mut size: i32) {
                 };
                 if let Some(target) = resized {
                     if height {
-                        frame_new_height(child, target, false, false, true)
+                        frame_new_height(c.as_ptr(), target, false, false, true);
                     } else {
-                        frame_new_width(child, target, false, false)
+                        frame_new_width(c.as_ptr(), target, false, false);
                     }
                 }
-                child = load(child, link);
+                child = c.read_linked::<FrameTag>(link);
             }
         }
     }
@@ -283,104 +257,96 @@ unsafe fn win_setwidth_win(width: i32, win: *mut c_void) {
 }
 export!(reovim_win_setwidth_win,win_setwidth_win,(width:i32,win:*mut c_void)->());
 pub(super) unsafe fn win_drag_status_line(dragwin: *mut c_void, mut offset: i32) {
+    use reovim_base::typed_refs::frame;
     // SAFETY: Caller passes a live `win_T` with initialized frame hierarchy on the main thread.
     unsafe {
-        let mut fr = load::<*mut c_void>(dragwin, crate::value::window::WIN_FRAME);
+        let Some(drag) = LiveWindow::from_raw(dragwin) else {
+            return;
+        };
+        let Some(mut fr) = drag.frame() else {
+            return;
+        };
+        let topframe = *super::host::topframe();
         let mut current = fr;
-        if fr != *super::host::topframe() {
-            fr = load(fr, crate::value::window::FRAME_PARENT);
-            if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) != 2 {
+        if fr.as_ptr() != topframe {
+            fr = fr.parent().expect("parent frame");
+            if fr.read(frame::LAYOUT) != 2 {
                 current = fr;
-                if fr != *super::host::topframe() {
-                    fr = load(fr, crate::value::window::FRAME_PARENT)
+                if fr.as_ptr() != topframe {
+                    fr = fr.parent().expect("parent frame");
                 }
             }
         }
-        while current != *super::host::topframe()
-            && load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null()
-        {
-            if fr != *super::host::topframe() {
-                fr = load(fr, crate::value::window::FRAME_PARENT)
+        while current.as_ptr() != topframe && current.next().is_none() {
+            if fr.as_ptr() != topframe {
+                fr = fr.parent().expect("parent frame");
             }
             current = fr;
-            if fr != *super::host::topframe() {
-                fr = load(fr, crate::value::window::FRAME_PARENT)
+            if fr.as_ptr() != topframe {
+                fr = fr.parent().expect("parent frame");
             }
         }
         let up = offset < 0;
         let mut room;
-        if up {
+        let grow_target = if up {
             offset = -offset;
             if fr == current {
-                room = load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
-                    - LiveFrame::from_raw(fr).map_or(0, |f| frame_minimum_live::<true>(f, None))
+                room = fr.read(frame::HEIGHT) - frame_minimum_live::<true>(fr, None);
             } else {
                 room = 0;
-                fr = load(fr, crate::value::window::FRAME_CHILD);
-                loop {
-                    room += load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
-                        - LiveFrame::from_raw(fr)
-                            .map_or(0, |f| frame_minimum_live::<true>(f, None));
-                    if fr == current {
+                let mut cur = fr.child();
+                while let Some(c) = cur {
+                    room += c.read(frame::HEIGHT) - frame_minimum_live::<true>(c, None);
+                    if c == current {
                         break;
                     }
-                    fr = load(fr, crate::value::window::FRAME_NEXT)
+                    cur = c.next();
                 }
             }
-            fr = load(current, crate::value::window::FRAME_NEXT);
+            current.next()
         } else {
             room = compute_status_drag_down_base_room(
                 *super::host::rows(),
                 *super::host::cmdline_row(),
-                !load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null(),
+                current.next().is_some(),
                 *super::host::command_height() as i32,
                 global_stl_height(),
                 *retired::reovim_window_min_ch(),
             );
-            fr = load(current, crate::value::window::FRAME_NEXT);
-            while !fr.is_null() {
-                room += load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
-                    - LiveFrame::from_raw(fr).map_or(0, |f| frame_minimum_live::<true>(f, None));
-                fr = load(fr, crate::value::window::FRAME_NEXT)
+            let mut cur = current.next();
+            while let Some(c) = cur {
+                room += c.read(frame::HEIGHT) - frame_minimum_live::<true>(c, None);
+                cur = c.next();
             }
-            fr = current;
-        }
+            Some(current)
+        };
         offset = offset.min(room);
         if offset <= 0 {
             return;
         }
-        if !fr.is_null() {
+        if let Some(target) = grow_target {
             frame_new_height(
-                fr,
-                load::<i32>(fr, crate::value::window::FRAME_HEIGHT) + offset,
+                target.as_ptr(),
+                target.read(frame::HEIGHT) + offset,
                 up,
                 false,
                 true,
-            )
+            );
         }
-        fr = if up {
-            current
-        } else {
-            load(current, crate::value::window::FRAME_NEXT)
-        };
-        while !fr.is_null() && offset > 0 {
-            let min = LiveFrame::from_raw(fr).map_or(0, |f| frame_minimum_live::<true>(f, None));
-            let actual = load::<i32>(fr, crate::value::window::FRAME_HEIGHT);
+        let mut shrink_cur = if up { Some(current) } else { current.next() };
+        while let Some(c) = shrink_cur
+            && offset > 0
+        {
+            let min = frame_minimum_live::<true>(c, None);
+            let actual = c.read(frame::HEIGHT);
             if actual - offset <= min {
                 offset -= actual - min;
-                frame_new_height(fr, min, !up, false, true)
+                frame_new_height(c.as_ptr(), min, !up, false, true);
             } else {
-                frame_new_height(fr, actual - offset, !up, false, true);
+                frame_new_height(c.as_ptr(), actual - offset, !up, false, true);
                 break;
             }
-            fr = load(
-                fr,
-                if up {
-                    super::FRAME_PREV
-                } else {
-                    crate::value::window::FRAME_NEXT
-                },
-            )
+            shrink_cur = if up { c.prev() } else { c.next() };
         }
         win_comp_pos();
         crate::value::window::frame::reovim_win_fix_scroll(true);
@@ -393,88 +359,87 @@ pub(super) unsafe fn win_drag_status_line(dragwin: *mut c_void, mut offset: i32)
 }
 export!(reovim_win_drag_status_line,win_drag_status_line,(dragwin:*mut c_void,offset:i32)->());
 pub(super) unsafe fn win_drag_vsep_line(dragwin: *mut c_void, mut offset: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::frame;
+    // SAFETY: Caller passes a live `win_T` with initialized frame hierarchy on the main thread.
     unsafe {
-        let mut fr = load::<*mut c_void>(dragwin, crate::value::window::WIN_FRAME);
-        if fr == *super::host::topframe() {
+        let Some(drag) = LiveWindow::from_raw(dragwin) else {
+            return;
+        };
+        let Some(mut fr) = drag.frame() else {
+            return;
+        };
+        let topframe = *super::host::topframe();
+        if fr.as_ptr() == topframe {
             return;
         }
         let mut current = fr;
-        fr = load(fr, crate::value::window::FRAME_PARENT);
-        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) != 1 {
-            if fr == *super::host::topframe() {
+        fr = fr.parent().expect("parent frame");
+        if fr.read(frame::LAYOUT) != 1 {
+            if fr.as_ptr() == topframe {
                 return;
             }
             current = fr;
-            fr = load(fr, crate::value::window::FRAME_PARENT)
+            fr = fr.parent().expect("parent frame");
         }
-        while load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null() {
-            if fr == *super::host::topframe() {
+        while current.next().is_none() {
+            if fr.as_ptr() == topframe {
                 break;
             }
             current = fr;
-            fr = load(fr, crate::value::window::FRAME_PARENT);
-            if fr != *super::host::topframe() {
+            fr = fr.parent().expect("parent frame");
+            if fr.as_ptr() != topframe {
                 current = fr;
-                fr = load(fr, crate::value::window::FRAME_PARENT)
+                fr = fr.parent().expect("parent frame");
             }
         }
         let left = offset < 0;
         let mut room = 0;
-        if left {
+        let grow_target = if left {
             offset = -offset;
-            fr = load(fr, crate::value::window::FRAME_CHILD);
-            loop {
-                room += load::<i32>(fr, crate::value::window::FRAME_WIDTH)
-                    - LiveFrame::from_raw(fr).map_or(0, |f| frame_minimum_live::<false>(f, None));
-                if fr == current {
+            let mut cur = fr.child();
+            while let Some(c) = cur {
+                room += c.read(frame::WIDTH) - frame_minimum_live::<false>(c, None);
+                if c == current {
                     break;
                 }
-                fr = load(fr, crate::value::window::FRAME_NEXT)
+                cur = c.next();
             }
-            fr = load(current, crate::value::window::FRAME_NEXT)
+            current.next()
         } else {
-            fr = load(current, crate::value::window::FRAME_NEXT);
-            while !fr.is_null() {
-                room += load::<i32>(fr, crate::value::window::FRAME_WIDTH)
-                    - LiveFrame::from_raw(fr).map_or(0, |f| frame_minimum_live::<false>(f, None));
-                fr = load(fr, crate::value::window::FRAME_NEXT)
+            let mut cur = current.next();
+            while let Some(c) = cur {
+                room += c.read(frame::WIDTH) - frame_minimum_live::<false>(c, None);
+                cur = c.next();
             }
-            fr = current;
-        }
+            Some(current)
+        };
         offset = offset.min(room);
-        if offset <= 0 || fr.is_null() {
+        let Some(target) = grow_target else {
+            return;
+        };
+        if offset <= 0 {
             return;
         }
         frame_new_width(
-            fr,
-            load::<i32>(fr, crate::value::window::FRAME_WIDTH) + offset,
+            target.as_ptr(),
+            target.read(frame::WIDTH) + offset,
             left,
             false,
         );
-        fr = if left {
-            current
-        } else {
-            load(current, crate::value::window::FRAME_NEXT)
-        };
-        while !fr.is_null() && offset > 0 {
-            let min = LiveFrame::from_raw(fr).map_or(0, |f| frame_minimum_live::<false>(f, None));
-            let actual = load::<i32>(fr, crate::value::window::FRAME_WIDTH);
+        let mut shrink_cur = if left { Some(current) } else { current.next() };
+        while let Some(c) = shrink_cur
+            && offset > 0
+        {
+            let min = frame_minimum_live::<false>(c, None);
+            let actual = c.read(frame::WIDTH);
             if actual - offset <= min {
                 offset -= actual - min;
-                frame_new_width(fr, min, !left, false)
+                frame_new_width(c.as_ptr(), min, !left, false);
             } else {
-                frame_new_width(fr, actual - offset, !left, false);
+                frame_new_width(c.as_ptr(), actual - offset, !left, false);
                 break;
             }
-            fr = load(
-                fr,
-                if left {
-                    super::FRAME_PREV
-                } else {
-                    crate::value::window::FRAME_NEXT
-                },
-            )
+            shrink_cur = if left { c.prev() } else { c.next() };
         }
         win_comp_pos();
         crate::value::window::eval_retired::reovim_window_redraw_level(
@@ -1169,55 +1134,52 @@ unsafe fn winframe_find_altwin(
     tab: *mut c_void,
     alternate: *mut *mut c_void,
 ) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveTabpage, frame, win as wf};
+    // SAFETY: Caller passes a live `win_T*` and writable `direction`/`alternate` on the main thread.
     unsafe {
         if one_window(win, tab) {
             return ptr::null_mut();
         }
-        let closed = load::<*mut c_void>(win, crate::value::window::WIN_FRAME);
-        let parent = load::<*mut c_void>(closed, crate::value::window::FRAME_PARENT);
-        let height = load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 2;
-        let fixed = if height {
-            crate::value::window::WIN_FIXHEIGHT
-        } else {
-            super::WIN_FIXWIDTH
+        let Some(live_win) = LiveWindow::from_raw(win) else {
+            return ptr::null_mut();
         };
-        let mut target = LiveWindow::from_raw(win)
-            .and_then(|w| {
-                win_altframe_from_live(w, reovim_base::typed_refs::LiveTabpage::from_raw(tab))
-            })
-            .map_or(ptr::null_mut(), LiveFrame::as_ptr);
-        let mut window = LiveFrame::from_raw(target)
-            .and_then(frame2win_live)
-            .map_or(ptr::null_mut(), |w| w.as_ptr());
-        let target_window = load::<*mut c_void>(target, crate::value::window::FRAME_WIN);
-        if !target_window.is_null() && load::<i32>(target_window, fixed) != 0 {
-            let mut previous = load::<*mut c_void>(closed, super::FRAME_PREV);
-            let mut next = load::<*mut c_void>(closed, crate::value::window::FRAME_NEXT);
-            while !previous.is_null() || !next.is_null() {
-                if !previous.is_null() {
+        let Some(closed) = live_win.frame() else {
+            return ptr::null_mut();
+        };
+        let parent = closed.parent().expect("frame parent");
+        let height = parent.read(frame::LAYOUT) == 2;
+        let fixed = if height { wf::FIXHEIGHT } else { wf::FIXWIDTH };
+        let mut target = win_altframe_from_live(live_win, LiveTabpage::from_raw(tab));
+        let mut window = target.and_then(frame2win_live);
+        if target
+            .and_then(LiveFrame::win)
+            .is_some_and(|w| w.read(fixed) != 0)
+        {
+            let mut previous = closed.prev();
+            let mut next = closed.next();
+            while previous.is_some() || next.is_some() {
+                if let Some(prev_fr) = previous {
                     let reserved = if height {
-                        LiveFrame::from_raw(previous).is_some_and(fixed_frame_live::<true>)
+                        fixed_frame_live::<true>(prev_fr)
                     } else {
-                        LiveFrame::from_raw(previous).is_some_and(fixed_frame_live::<false>)
+                        fixed_frame_live::<false>(prev_fr)
                     };
                     if !reserved {
-                        target = previous;
-                        window = LiveFrame::from_raw(target)
-                            .and_then(frame2win_live)
-                            .map_or(ptr::null_mut(), |w| w.as_ptr());
+                        target = Some(prev_fr);
+                        window = frame2win_live(prev_fr);
                         break;
                     }
-                    previous = load(previous, super::FRAME_PREV);
+                    previous = prev_fr.prev();
                 }
-                if !next.is_null() {
-                    let candidate = load::<*mut c_void>(next, crate::value::window::FRAME_WIN);
-                    if !candidate.is_null() && load::<i32>(candidate, fixed) == 0 {
-                        target = next;
-                        window = candidate;
+                if let Some(next_fr) = next {
+                    if let Some(candidate) = next_fr.win()
+                        && candidate.read(fixed) == 0
+                    {
+                        target = Some(next_fr);
+                        window = Some(candidate);
                         break;
                     }
-                    next = load(next, crate::value::window::FRAME_NEXT);
+                    next = next_fr.next();
                 }
             }
         }
@@ -1227,9 +1189,9 @@ unsafe fn winframe_find_altwin(
             i32::from(b'h')
         };
         if !alternate.is_null() {
-            *alternate = target;
+            *alternate = target.map_or(ptr::null_mut(), LiveFrame::as_ptr);
         }
-        window
+        window.map_or(ptr::null_mut(), LiveWindow::as_ptr)
     }
 }
 export!(reovim_winframe_find_altwin,winframe_find_altwin,(win:*mut c_void,direction:*mut i32,tab:*mut c_void,alternate:*mut *mut c_void)->*mut c_void);
@@ -1240,36 +1202,36 @@ unsafe fn winframe_remove(
     tab: *mut c_void,
     unflattened: *mut *mut c_void,
 ) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveFrameMut, frame, win as wf};
+    // SAFETY: Caller passes a live `win_T*` and writable out pointers on the editor main thread.
     unsafe {
         let mut alternate = ptr::null_mut();
         let window = winframe_find_altwin(win, direction, tab, &mut alternate);
         if window.is_null() {
             return window;
         }
-        let closed = load::<*mut c_void>(win, crate::value::window::WIN_FRAME);
-        let parent = load::<*mut c_void>(closed, crate::value::window::FRAME_PARENT);
+        let live_win = LiveWindow::from_raw(win).expect("live win");
+        let closed = live_win.frame().expect("win frame");
+        let parent = closed.parent().expect("frame parent");
         let lock = retired::reovim_window_frame_lock();
         *lock += 1;
-        let top_left = LiveFrame::from_raw(parent)
-            .and_then(frame2win_live)
-            .map_or(ptr::null_mut(), |w| w.as_ptr());
-        let mut row = load::<i32>(top_left, crate::value::window::WIN_ROW);
-        let mut col = load::<i32>(top_left, crate::value::window::WIN_COL);
-        let previous = load::<*mut c_void>(closed, super::FRAME_PREV);
-        if load::<i32>(win, crate::value::window::WIN_VSEP) == 0
-            && load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 1
-            && !previous.is_null()
+        let top_left = frame2win_live(parent).expect("parent top_left");
+        let mut row = top_left.read(wf::ROW);
+        let mut col = top_left.read(wf::COL);
+        let previous = closed.prev();
+        if live_win.read(wf::VSEP) == 0
+            && parent.read(frame::LAYOUT) == 1
+            && let Some(prev_fr) = previous
         {
-            frame_set_vsep(previous, false);
+            frame_set_vsep(prev_fr.as_ptr(), false);
         }
-        frame_remove(closed);
-        let next = load::<*mut c_void>(closed, crate::value::window::FRAME_NEXT);
+        frame_remove(closed.as_ptr());
+        let next = closed.next().map_or(ptr::null_mut(), LiveFrame::as_ptr);
+        let alt_fr = LiveFrame::from_raw(alternate).expect("alternate frame");
         if *direction == i32::from(b'v') {
             frame_new_height(
                 alternate,
-                load::<i32>(alternate, crate::value::window::FRAME_HEIGHT)
-                    + load::<i32>(closed, crate::value::window::FRAME_HEIGHT),
+                alt_fr.read(frame::HEIGHT) + closed.read(frame::HEIGHT),
                 alternate == next,
                 false,
                 false,
@@ -1277,14 +1239,13 @@ unsafe fn winframe_remove(
         } else {
             frame_new_width(
                 alternate,
-                load::<i32>(alternate, crate::value::window::FRAME_WIDTH)
-                    + load::<i32>(closed, crate::value::window::FRAME_WIDTH),
+                alt_fr.read(frame::WIDTH) + closed.read(frame::WIDTH),
                 alternate == next,
                 false,
             );
         }
-        if alternate != previous
-            && let Some(mut live_parent) = reovim_base::typed_refs::LiveFrameMut::from_raw(parent)
+        if previous.is_none_or(|p| alternate != p.as_ptr())
+            && let Some(mut live_parent) = LiveFrameMut::from_raw(parent.as_ptr())
         {
             frame_comp_pos_live(&mut live_parent, &mut row, &mut col);
         }
@@ -1300,65 +1261,69 @@ unsafe fn winframe_remove(
 export!(reovim_winframe_remove,winframe_remove,(win:*mut c_void,direction:*mut i32,tab:*mut c_void,unflattened:*mut *mut c_void)->*mut c_void);
 
 unsafe fn winframe_restore(win: *mut c_void, direction: i32, alternate: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveFrameMut, frame, win as wf};
+    // SAFETY: Caller passes a live `win_T*` and `alternate` `frame_T*` on the editor main thread.
     unsafe {
-        let frame = load::<*mut c_void>(win, crate::value::window::WIN_FRAME);
-        let previous = load::<*mut c_void>(frame, super::FRAME_PREV);
-        let next = load::<*mut c_void>(frame, crate::value::window::FRAME_NEXT);
-        let parent = load::<*mut c_void>(frame, crate::value::window::FRAME_PARENT);
-        if !previous.is_null() {
-            frame_append(previous, frame);
-        } else {
-            frame_insert(next, frame);
+        let Some(live_win) = LiveWindow::from_raw(win) else {
+            return;
+        };
+        let Some(fr) = live_win.frame() else {
+            return;
+        };
+        let previous = fr.prev();
+        let next = fr.next();
+        let parent = fr.parent().expect("frame parent");
+        if let Some(prev_fr) = previous {
+            frame_append(prev_fr.as_ptr(), fr.as_ptr());
+        } else if let Some(next_fr) = next {
+            frame_insert(next_fr.as_ptr(), fr.as_ptr());
         }
-        let layout = load::<u8>(parent, crate::value::window::FRAME_LAYOUT);
-        if load::<i32>(win, crate::value::window::WIN_VSEP) == 0
+        let layout = parent.read(frame::LAYOUT);
+        if live_win.read(wf::VSEP) == 0
             && layout == 1
-            && !previous.is_null()
+            && let Some(prev_fr) = previous
         {
-            frame_set_vsep(previous, true);
+            frame_set_vsep(prev_fr.as_ptr(), true);
         }
-        if layout == 2 && !previous.is_null() {
+        if layout == 2
+            && let Some(prev_fr) = previous
+        {
             let global = global_stl_height();
-            if global == 0 && load::<i32>(win, crate::value::window::WIN_STATUS_HEIGHT) == 0 {
-                if let Some(mut live_prev) =
-                    reovim_base::typed_refs::LiveFrameMut::from_raw(previous)
-                {
+            if global == 0 && live_win.read(wf::STATUS_HEIGHT) == 0 {
+                if let Some(mut live_prev) = LiveFrameMut::from_raw(prev_fr.as_ptr()) {
                     frame_add_edge_live(&mut live_prev, true);
                 }
             } else if global > 0
-                && load::<i32>(win, crate::value::window::WIN_HSEP) == 0
-                && let Some(mut live_prev) =
-                    reovim_base::typed_refs::LiveFrameMut::from_raw(previous)
+                && live_win.read(wf::HSEP) == 0
+                && let Some(mut live_prev) = LiveFrameMut::from_raw(prev_fr.as_ptr())
             {
                 frame_add_edge_live(&mut live_prev, false);
             }
         }
-        if direction == i32::from(b'v') {
-            frame_new_height(
-                alternate,
-                load::<i32>(alternate, crate::value::window::FRAME_HEIGHT)
-                    - load::<i32>(frame, crate::value::window::FRAME_HEIGHT),
-                alternate == next,
-                false,
-                false,
-            );
-        } else if direction == i32::from(b'h') {
-            frame_new_width(
-                alternate,
-                load::<i32>(alternate, crate::value::window::FRAME_WIDTH)
-                    - load::<i32>(frame, crate::value::window::FRAME_WIDTH),
-                alternate == next,
-                false,
-            );
+        let next_ptr = next.map_or(ptr::null_mut(), LiveFrame::as_ptr);
+        if let Some(alt_fr) = LiveFrame::from_raw(alternate) {
+            if direction == i32::from(b'v') {
+                frame_new_height(
+                    alternate,
+                    alt_fr.read(frame::HEIGHT) - fr.read(frame::HEIGHT),
+                    alternate == next_ptr,
+                    false,
+                    false,
+                );
+            } else if direction == i32::from(b'h') {
+                frame_new_width(
+                    alternate,
+                    alt_fr.read(frame::WIDTH) - fr.read(frame::WIDTH),
+                    alternate == next_ptr,
+                    false,
+                );
+            }
         }
-        if alternate != previous {
-            let top_left = LiveFrame::from_raw(parent)
-                .and_then(frame2win_live)
-                .map_or(ptr::null_mut(), |w| w.as_ptr());
-            let mut row = load::<i32>(top_left, crate::value::window::WIN_ROW);
-            let mut col = load::<i32>(top_left, crate::value::window::WIN_COL);
-            if let Some(mut live_parent) = reovim_base::typed_refs::LiveFrameMut::from_raw(parent) {
+        if previous.is_none_or(|p| alternate != p.as_ptr()) {
+            let top_left = frame2win_live(parent).expect("parent top_left");
+            let mut row = top_left.read(wf::ROW);
+            let mut col = top_left.read(wf::COL);
+            if let Some(mut live_parent) = LiveFrameMut::from_raw(parent.as_ptr()) {
                 frame_comp_pos_live(&mut live_parent, &mut row, &mut col);
             }
         }
@@ -1695,70 +1660,62 @@ unsafe fn check_window_scroll_resize(
     windows: *mut List,
     event: *mut Dict,
 ) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveWindowMut, win};
+    // SAFETY: Iterates live windows on the editor main thread with valid optional output pointers.
     unsafe {
         let fields = [
-            (crate::value::window::WIN_WIDTH, super::WIN_LAST_WIDTH),
-            (crate::value::window::WIN_HEIGHT, super::WIN_LAST_HEIGHT),
-            (crate::value::window::WIN_TOPLINE, super::WIN_LAST_TOPLINE),
-            (crate::value::window::WIN_TOPFILL, super::WIN_LAST_TOPFILL),
-            (crate::value::window::WIN_LEFTCOL, super::WIN_LAST_LEFTCOL),
-            (crate::value::window::WIN_SKIPCOL, super::WIN_LAST_SKIPCOL),
+            (win::WIDTH, win::LAST_WIDTH),
+            (win::HEIGHT, win::LAST_HEIGHT),
+            (win::TOPLINE, win::LAST_TOPLINE),
+            (win::TOPFILL, win::LAST_TOPFILL),
+            (win::LEFTCOL, win::LAST_LEFTCOL),
+            (win::SKIPCOL, win::LAST_SKIPCOL),
         ];
         let mut totals = [0i32; 6];
-        let mut window = *super::host::first_win();
-        while !window.is_null() {
-            if load::<bool>(window, crate::value::window::WIN_FLOATING)
-                && load::<i32>(window, super::WIN_LAST_TOPLINE) == 0
-            {
+        let mut window = LiveWindowMut::from_raw(*super::host::first_win());
+        while let Some(mut live_win) = window {
+            let win_ptr = live_win.as_ptr();
+            if live_win.as_ref().is_floating() && live_win.read(win::LAST_TOPLINE) == 0 {
                 for (source, destination) in fields {
-                    *field::<i32>(window, destination) = load(window, source);
+                    let val = live_win.read(source);
+                    live_win.write(destination, val);
                 }
-                window = load(window, crate::value::window::WIN_NEXT);
+                window = live_win.into_linked_mut(win::NEXT);
                 continue;
             }
-            let ignored_scroll = eval_retired::reovim_window_event_ignored(window, false);
-            let size_changed = !eval_retired::reovim_window_event_ignored(window, true)
-                && (load::<i32>(window, super::WIN_LAST_WIDTH)
-                    != load::<i32>(window, crate::value::window::WIN_WIDTH)
-                    || load::<i32>(window, super::WIN_LAST_HEIGHT)
-                        != load::<i32>(window, crate::value::window::WIN_HEIGHT));
+            let ignored_scroll = eval_retired::reovim_window_event_ignored(win_ptr, false);
+            let size_changed = !eval_retired::reovim_window_event_ignored(win_ptr, true)
+                && (live_win.read(win::LAST_WIDTH) != live_win.read(win::WIDTH)
+                    || live_win.read(win::LAST_HEIGHT) != live_win.read(win::HEIGHT));
             if size_changed {
                 if !windows.is_null() {
-                    reovim_tv_list_append_number(
-                        windows,
-                        i64::from(load::<i32>(window, crate::value::window::WIN_HANDLE)),
-                    );
+                    reovim_tv_list_append_number(windows, i64::from(live_win.read(win::HANDLE)));
                 } else if !size_count.is_null() {
                     *size_count += 1;
                     if (*first_size).is_null() {
-                        *first_size = window;
+                        *first_size = win_ptr;
                     }
                     if (*first_scroll).is_null() && !ignored_scroll {
-                        *first_scroll = window;
+                        *first_scroll = win_ptr;
                     }
                 }
             }
             let scroll_changed = !ignored_scroll
-                && fields[2..].iter().any(|&(source, previous)| {
-                    load::<i32>(window, source) != load::<i32>(window, previous)
-                });
+                && fields[2..]
+                    .iter()
+                    .any(|&(source, previous)| live_win.read(source) != live_win.read(previous));
             if scroll_changed && !first_scroll.is_null() && (*first_scroll).is_null() {
-                *first_scroll = window;
+                *first_scroll = win_ptr;
             }
             if (size_changed || scroll_changed) && !event.is_null() {
-                let delta = fields.map(|(source, previous)| {
-                    load::<i32>(window, source) - load::<i32>(window, previous)
-                });
+                let delta = fields
+                    .map(|(source, previous)| live_win.read(source) - live_win.read(previous));
                 let dictionary =
                     make_win_info_dict(delta[0], delta[1], delta[2], delta[3], delta[4], delta[5]);
                 if dictionary.is_null() {
                     break;
                 }
-                let key = WindowDecimal::new(i64::from(load::<i32>(
-                    window,
-                    crate::value::window::WIN_HANDLE,
-                )));
+                let key = WindowDecimal::new(i64::from(live_win.read(win::HANDLE)));
                 if reovim_tv_dict_add_dict(event, key.as_ptr(), key.digits().len(), dictionary) == 0
                 {
                     reovim_tv_dict_unref(dictionary);
@@ -1769,7 +1726,7 @@ unsafe fn check_window_scroll_resize(
                     *total += change.abs();
                 }
             }
-            window = load(window, crate::value::window::WIN_NEXT);
+            window = live_win.into_linked_mut(win::NEXT);
         }
         if !event.is_null() {
             let all = make_win_info_dict(
@@ -1913,21 +1870,22 @@ fn compute_overflow_skipcol(
 }
 
 unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveWindowMut, win};
+    // SAFETY: Caller passes a live writable `win_T*` on the editor main thread.
     unsafe {
-        let height = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT);
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        let height = live_win.read(win::VIEW_HEIGHT);
+        let buf_lines = live_win.as_ref().buffer().map_or(0, |b| b.line_count());
         if height > 0
-            && (load::<i32>(window, crate::value::window::WIN_SCROLLBIND) == 0
-                || window == *super::host::current_win())
-            && (height < load::<i32>(buffer, crate::value::window::BUF_LINES)
-                || load::<i32>(window, crate::value::window::WIN_TOPLINE) > 1)
+            && (live_win.read(win::SCROLLBIND) == 0 || window == *super::host::current_win())
+            && (height < buf_lines || live_win.read(win::TOPLINE) > 1)
         {
-            let cursor = load::<crate::value::mbyte::Position>(window, super::host::win_cursor());
+            let cursor = live_win.read(win::CURSOR);
             let mut line = cursor.line.max(1);
-            let mut row =
-                (load::<i32>(window, super::WIN_FRACTION) * height - 1) / super::FRACTION_MULT;
-            *field::<i32>(window, crate::value::window::WIN_WROW) = row;
+            let mut row = (live_win.read(win::FRACTION) * height - 1) / super::FRACTION_MULT;
+            live_win.write(win::WROW, row);
             let mut line_size = crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_col(
                 window,
                 line,
@@ -1937,16 +1895,17 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
             if screen_line >= 0 {
                 let rows =
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win(window, line, false);
-                if screen_line > load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) - rows {
-                    screen_line = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) - rows;
+                let view_height = live_win.read(win::VIEW_HEIGHT);
+                if screen_line > view_height - rows {
+                    screen_line = view_height - rows;
                     row -= rows - line_size;
-                    *field::<i32>(window, crate::value::window::WIN_WROW) = row;
+                    live_win.write(win::WROW, row);
                 }
             }
             if screen_line < 0 {
                 row = line_size;
-                let view_height = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT);
-                let view_width = load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH);
+                let view_height = live_win.read(win::VIEW_HEIGHT);
+                let view_width = live_win.read(win::VIEW_WIDTH);
                 let col_off = crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(window);
                 let first_width = view_width - col_off;
                 let cont_width = if row > view_height && first_width > 0 {
@@ -1957,9 +1916,10 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
                 let (new_row, added_skipcol) =
                     compute_overflow_skipcol(row, view_height, first_width, cont_width);
                 row = new_row;
-                *field::<i32>(window, crate::value::window::WIN_WROW) = row;
+                live_win.write(win::WROW, row);
                 if added_skipcol != 0 {
-                    *field::<i32>(window, crate::value::window::WIN_SKIPCOL) += added_skipcol;
+                    let skip = live_win.read(win::SKIPCOL);
+                    live_win.write(win::SKIPCOL, skip + added_skipcol);
                 }
             } else if screen_line > 0 {
                 while screen_line > 0 && line > 1 {
@@ -1975,10 +1935,10 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
                         break;
                     }
                     line -= 1;
-                    line_size = if line == load::<i32>(window, crate::value::window::WIN_TOPLINE) {
+                    line_size = if line == live_win.read(win::TOPLINE) {
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_nofill(
                             window, line, true,
-                        ) + load::<i32>(window, crate::value::window::WIN_TOPFILL)
+                        ) + live_win.read(win::TOPFILL)
                     } else {
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win(window, line, true)
                     };
@@ -1992,11 +1952,12 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
                         &mut line,
                     );
                     line += 1;
-                    *field::<i32>(window, crate::value::window::WIN_WROW) -=
-                        line_size + screen_line;
+                    let wrow = live_win.read(win::WROW);
+                    live_win.write(win::WROW, wrow - (line_size + screen_line));
                 } else if screen_line > 0 {
                     line = 1;
-                    *field::<i32>(window, crate::value::window::WIN_WROW) -= screen_line;
+                    let wrow = live_win.read(win::WROW);
+                    live_win.write(win::WROW, wrow - screen_line);
                 }
             }
             crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(window, line);
@@ -2005,8 +1966,8 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_curs_columns(window, i32::from(false));
         }
         if previous_height > 0 {
-            *field::<i32>(window, super::WIN_PREV_FRACTION_ROW) =
-                load(window, crate::value::window::WIN_WROW);
+            let wrow = live_win.read(win::WROW);
+            live_win.write(win::PREV_FRACTION_ROW, wrow);
         }
         crate::value::window::eval_retired::reovim_window_redraw_level(window, super::UPDATE_SOME);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(window);
@@ -2014,46 +1975,44 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
 }
 export!(reovim_scroll_to_fraction,scroll_to_fraction,(window:*mut c_void,previous_height:i32)->());
 unsafe fn win_set_inner_size(window: *mut c_void, valid_cursor: bool) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveWindowMut, buf, win};
+    // SAFETY: Caller passes a live writable `win_T*` on the editor main thread.
     unsafe {
-        let mut width = load::<i32>(window, super::WIN_WIDTH_REQUEST);
+        let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        let mut width = live_win.read(win::WIDTH_REQUEST);
         if width == 0 {
-            width = load(window, crate::value::window::WIN_WIDTH);
+            width = live_win.read(win::WIDTH);
         }
-        let previous_height = load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT);
-        let mut height = load::<i32>(window, super::WIN_HEIGHT_REQUEST);
+        let previous_height = live_win.read(win::VIEW_HEIGHT);
+        let mut height = live_win.read(win::HEIGHT_REQUEST);
         if height == 0 {
-            height = (load::<i32>(window, crate::value::window::WIN_HEIGHT)
-                - load::<i32>(window, crate::value::window::WIN_BAR_HEIGHT))
-            .max(0);
+            height = (live_win.read(win::HEIGHT) - live_win.read(win::BAR_HEIGHT)).max(0);
         }
         if height != previous_height {
             if height > 0 && valid_cursor {
                 if window == *super::host::current_win()
-                    && (**super::SPLIT_KEEP == b'c'
-                        || load::<bool>(window, crate::value::window::WIN_FLOATING))
+                    && (**super::SPLIT_KEEP == b'c' || live_win.as_ref().is_floating())
                 {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
                         *super::host::current_win(),
                     );
                 }
-                if load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) != previous_height {
+                if live_win.read(win::VIEW_HEIGHT) != previous_height {
                     return;
                 }
-                if load::<i32>(window, crate::value::window::WIN_WROW)
-                    != load::<i32>(window, super::WIN_PREV_FRACTION_ROW)
-                {
+                if live_win.read(win::WROW) != live_win.read(win::PREV_FRACTION_ROW) {
                     set_fraction(window);
                 }
             }
-            *field::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT) = height;
+            live_win.write(win::VIEW_HEIGHT, height);
             win_comp_scroll(window);
             if valid_cursor
                 && !*super::EXITING
-                && (**super::SPLIT_KEEP == b'c'
-                    || load::<bool>(window, crate::value::window::WIN_FLOATING))
+                && (**super::SPLIT_KEEP == b'c' || live_win.as_ref().is_floating())
             {
-                *field::<i32>(window, crate::value::window::WIN_SKIPCOL) = 0;
+                live_win.write(win::SKIPCOL, 0);
                 scroll_to_fraction(window, previous_height);
             }
             crate::value::window::eval_retired::reovim_window_redraw_level(
@@ -2061,15 +2020,14 @@ unsafe fn win_set_inner_size(window: *mut c_void, valid_cursor: bool) {
                 super::UPDATE_SOME,
             );
         }
-        if width != load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) {
-            *field::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) = width;
-            *field::<i32>(window, crate::value::window::WIN_LINES_VALID) = 0;
+        if width != live_win.read(win::VIEW_WIDTH) {
+            live_win.write(win::VIEW_WIDTH, width);
+            live_win.write(win::LINES_VALID, 0);
             if valid_cursor {
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(window);
                 if window == *super::host::current_win()
-                    && (**super::SPLIT_KEEP == b'c'
-                        || load::<bool>(window, crate::value::window::WIN_FLOATING))
+                    && (**super::SPLIT_KEEP == b'c' || live_win.as_ref().is_floating())
                 {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_curs_columns(
                         window,
@@ -2082,31 +2040,28 @@ unsafe fn win_set_inner_size(window: *mut c_void, valid_cursor: bool) {
                 crate::value::window::UPDATE_INVALID,
             );
         }
-        let terminal = load::<*mut c_void>(
-            load(window, crate::value::window::WIN_BUFFER),
-            crate::value::window::BUF_TERMINAL,
-        );
+        let terminal = live_win
+            .as_ref()
+            .buffer()
+            .map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
         if !terminal.is_null() {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
-        let border = load::<[i32; 4]>(window, crate::value::window::WIN_BORDER_ADJ);
-        let status = i32::from(
-            load::<bool>(window, crate::value::window::WIN_FLOATING)
-                && load::<i32>(window, crate::value::window::WIN_STATUS_HEIGHT) != 0,
+        let border = live_win.read(win::BORDER_ADJ);
+        let status =
+            i32::from(live_win.as_ref().is_floating() && live_win.read(win::STATUS_HEIGHT) != 0);
+        let view_height = live_win.read(win::VIEW_HEIGHT);
+        let view_width = live_win.read(win::VIEW_WIDTH);
+        let bar_height = live_win.read(win::BAR_HEIGHT);
+        live_win.write(
+            win::OUTER_HEIGHT,
+            view_height + border[0] + border[2] + bar_height + status,
         );
-        *field::<i32>(window, super::WIN_OUTER_HEIGHT) =
-            load::<i32>(window, crate::value::window::WIN_VIEW_HEIGHT)
-                + border[0]
-                + border[2]
-                + load::<i32>(window, crate::value::window::WIN_BAR_HEIGHT)
-                + status;
-        *field::<i32>(window, super::WIN_OUTER_WIDTH) =
-            load::<i32>(window, crate::value::window::WIN_VIEW_WIDTH) + border[1] + border[3];
-        *field::<i32>(window, crate::value::window::WIN_ROW_OFFSET) =
-            border[0] + load::<i32>(window, crate::value::window::WIN_BAR_HEIGHT);
-        *field::<i32>(window, crate::value::window::WIN_COL_OFFSET) = border[3];
+        live_win.write(win::OUTER_WIDTH, view_width + border[1] + border[3]);
+        live_win.write(win::ROW_OFFSET, border[0] + bar_height);
+        live_win.write(win::COL_OFFSET, border[3]);
         eval_retired::reovim_window_viewport_margins(window);
-        *field::<bool>(window, crate::value::window::WIN_REDR_STATUS) = true;
+        live_win.write(win::REDR_STATUS, true);
     }
 }
 export!(reovim_win_set_inner_size,win_set_inner_size,(window:*mut c_void,valid_cursor:bool)->());
