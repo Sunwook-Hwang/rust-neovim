@@ -64,45 +64,26 @@ pub struct Descriptor {
 }
 
 #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-use reovim_base::libc_ext::__errno;
+use reovim_base::libc_ext::__errno as platform_errno_ptr;
 #[cfg(target_os = "linux")]
-use reovim_base::libc_ext::__errno_location;
+use reovim_base::libc_ext::__errno_location as platform_errno_ptr;
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",
     target_os = "freebsd",
     target_os = "dragonfly",
 ))]
-use reovim_base::libc_ext::__error;
+use reovim_base::libc_ext::__error as platform_errno_ptr;
 #[cfg(windows)]
-use reovim_base::libc_ext::_errno;
+use reovim_base::libc_ext::_errno as platform_errno_ptr;
 
+/// Returns a pointer to the current thread's `errno` location.
+///
+/// # Safety
+/// Caller treats the returned pointer as thread-local C `errno` storage.
 pub unsafe extern "C" fn errno_ptr() -> *mut i32 {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-    ))]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __error()
-    }
-    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __errno()
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: Platform libc returns thread-local `errno` pointer.
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    // SAFETY: Platform CRT returns thread-local `errno` pointer.
-    unsafe {
-        _errno()
-    }
+    // SAFETY: Platform libc/CRT returns a valid pointer to thread-local `errno`.
+    unsafe { platform_errno_ptr() }
 }
 
 /// Returns the current thread's `errno` value safely.
@@ -166,6 +147,167 @@ fn plan_buffered_write(used: usize, block_size: usize, incoming: usize) -> Write
     }
 }
 
+/// Safe OS I/O backend abstraction enabling pure-Safe unit tests without L2 upcalls.
+trait BufferedIo {
+    fn write(&mut self, fd: i32, data: &[u8], nonblocking: bool, errno: &mut i32) -> isize;
+    fn read(
+        &mut self,
+        fd: i32,
+        eof: &mut bool,
+        buf: &mut [u8],
+        nonblocking: bool,
+        errno: &mut i32,
+    ) -> isize;
+    #[cfg(unix)]
+    fn readv(
+        &mut self,
+        fd: i32,
+        eof: &mut bool,
+        out: &mut [u8],
+        tail: &mut [u8],
+        nonblocking: bool,
+        errno: &mut i32,
+    ) -> isize;
+}
+
+struct OsIo;
+
+impl BufferedIo for OsIo {
+    fn write(&mut self, fd: i32, data: &[u8], nonblocking: bool, errno: &mut i32) -> isize {
+        reovim_os_write(fd, data, nonblocking, errno)
+    }
+
+    fn read(
+        &mut self,
+        fd: i32,
+        eof: &mut bool,
+        buf: &mut [u8],
+        nonblocking: bool,
+        errno: &mut i32,
+    ) -> isize {
+        reovim_os_read(fd, eof, buf, nonblocking, errno)
+    }
+
+    #[cfg(unix)]
+    fn readv(
+        &mut self,
+        fd: i32,
+        eof: &mut bool,
+        out: &mut [u8],
+        tail: &mut [u8],
+        nonblocking: bool,
+        errno: &mut i32,
+    ) -> isize {
+        let mut iov = [
+            Iovec {
+                base: out.as_mut_ptr(),
+                len: out.len(),
+            },
+            Iovec {
+                base: tail.as_mut_ptr(),
+                len: tail.len(),
+            },
+        ];
+        reovim_os_readv(fd, eof, &mut iov, nonblocking, errno)
+    }
+}
+
+/// Safe backing storage for an active buffered descriptor operation.
+enum BufferStorage<'a> {
+    Arena(&'a mut [u8]),
+    Borrowed(&'a [u8]),
+}
+
+/// Safe cursor window tracking unread `[read..write]` bytes and writable `[write..]` tail.
+struct BufferWindow<'a> {
+    storage: BufferStorage<'a>,
+    read: usize,
+    write: usize,
+    was_reset: bool,
+}
+
+impl<'a> BufferWindow<'a> {
+    fn from_arena(buf: &'a mut [u8], read: usize, write: usize) -> Self {
+        Self {
+            storage: BufferStorage::Arena(buf),
+            read,
+            write,
+            was_reset: false,
+        }
+    }
+
+    fn from_borrowed(buf: &'a [u8]) -> Self {
+        Self {
+            storage: BufferStorage::Borrowed(buf),
+            read: 0,
+            write: buf.len(),
+            was_reset: false,
+        }
+    }
+
+    fn available(&self) -> usize {
+        self.write.saturating_sub(self.read)
+    }
+
+    fn unread(&self) -> &[u8] {
+        match &self.storage {
+            BufferStorage::Arena(buf) => &buf[self.read..self.write],
+            BufferStorage::Borrowed(buf) => &buf[self.read..self.write],
+        }
+    }
+
+    fn writable_tail(&mut self) -> &mut [u8] {
+        match &mut self.storage {
+            BufferStorage::Arena(buf) => &mut buf[self.write..],
+            BufferStorage::Borrowed(_) => &mut [],
+        }
+    }
+
+    fn as_full_mut(&mut self) -> &mut [u8] {
+        match &mut self.storage {
+            BufferStorage::Arena(buf) => buf,
+            BufferStorage::Borrowed(_) => &mut [],
+        }
+    }
+
+    fn write_offset(&self) -> usize {
+        self.write
+    }
+
+    fn advance_read(&mut self, n: usize) {
+        self.read += n;
+    }
+
+    fn advance_write(&mut self, n: usize) {
+        self.write += n;
+    }
+
+    fn set_window(&mut self, read: usize, write: usize) {
+        self.read = read;
+        self.write = write;
+        self.was_reset = false;
+    }
+
+    fn reset(&mut self) {
+        self.read = 0;
+        self.write = 0;
+        self.was_reset = true;
+    }
+}
+
+/// RAII borrow pairing a `Descriptor` with a safe `BufferWindow`, synchronizing
+/// the descriptor's `read`/`write` pointers on drop.
+struct ActiveDescriptor<'a> {
+    desc: &'a mut Descriptor,
+    window: BufferWindow<'a>,
+}
+
+impl Drop for ActiveDescriptor<'_> {
+    fn drop(&mut self) {
+        self.desc.sync_window(&self.window);
+    }
+}
+
 impl Descriptor {
     fn available(&self) -> usize {
         self.write.addr().saturating_sub(self.read.addr())
@@ -181,11 +323,33 @@ impl Descriptor {
         self.bytes_read += n as u64;
     }
 
+    fn from_borrowed(data: *mut u8, size: usize) -> Self {
+        Self {
+            fd: -1,
+            buffer: ptr::null_mut(),
+            read: data,
+            write: data.wrapping_add(size),
+            writing: false,
+            eof: true,
+            nonblocking: false,
+            bytes_read: 0,
+        }
+    }
+
+    fn try_read_buffered(&mut self, size: usize) -> Option<*mut u8> {
+        if size > self.available() {
+            return None;
+        }
+        let data = self.read;
+        self.advance(size);
+        Some(data)
+    }
+
     fn new_fd(fd: i32, flags: i32) -> Self {
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        // SAFETY: `reovim_alloc_block` returns a `ARENA_BLOCK_SIZE`-byte arena block.
+        // SAFETY: `reovim_alloc_block` returns an `ARENA_BLOCK_SIZE`-byte arena block.
         let buffer = unsafe { reovim_alloc_block().cast() };
         Self {
             fd,
@@ -199,8 +363,8 @@ impl Descriptor {
         }
     }
 
-    fn full_write(&self, data: &[u8], errno: &mut i32) -> isize {
-        let written = reovim_os_write(self.fd, data, self.nonblocking, errno);
+    fn full_write(&self, io: &mut impl BufferedIo, data: &[u8], errno: &mut i32) -> isize {
+        let written = io.write(self.fd, data, self.nonblocking, errno);
         if written >= 0 && written as usize != data.len() {
             UV_EIO as isize
         } else {
@@ -208,97 +372,218 @@ impl Descriptor {
         }
     }
 
-    fn flush(&mut self, errno: &mut i32) -> i32 {
-        if !self.writing {
+    fn sync_window(&mut self, window: &BufferWindow<'_>) {
+        if !self.buffer.is_null() {
+            self.read = self.buffer.wrapping_add(window.read);
+            self.write = self.buffer.wrapping_add(window.write);
+        } else if window.was_reset {
+            self.reset();
+        } else {
+            self.read = self.read.wrapping_add(window.read);
+        }
+    }
+
+    /// # Safety
+    /// Caller guarantees `self` has either a live `ARENA_BLOCK_SIZE` `buffer`
+    /// with `buffer <= read <= write <= buffer + ARENA_BLOCK_SIZE`, or `buffer.is_null()`
+    /// with a readable borrowed slice `read[..available()]`.
+    unsafe fn activate(&mut self) -> ActiveDescriptor<'_> {
+        // SAFETY: upheld by `activate`'s contract on `self.buffer` and `self.read`.
+        let window = unsafe {
+            if !self.buffer.is_null() {
+                let read = self.read.addr().saturating_sub(self.buffer.addr());
+                let write = self.write.addr().saturating_sub(self.buffer.addr());
+                let buf = core::slice::from_raw_parts_mut(self.buffer, ARENA_BLOCK_SIZE);
+                BufferWindow::from_arena(buf, read, write)
+            } else {
+                let avail = self.available();
+                let buf = if avail == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(self.read, avail)
+                };
+                BufferWindow::from_borrowed(buf)
+            }
+        };
+        ActiveDescriptor { desc: self, window }
+    }
+}
+
+impl ActiveDescriptor<'_> {
+    fn flush(&mut self, io: &mut impl BufferedIo, errno: &mut i32) -> i32 {
+        if !self.desc.writing {
             return 0;
         }
-        let count = self.available();
-        if count == 0 {
+        let data = self.window.unread();
+        if data.is_empty() {
             return 0;
         }
-        // SAFETY: `self.read..self.write` is valid buffered output within `self.buffer`.
-        let data = unsafe { core::slice::from_raw_parts(self.read, count) };
-        let written = self.full_write(data, errno);
-        self.reset();
+        let written = self.desc.full_write(io, data, errno);
+        self.window.reset();
         written.min(0) as i32
     }
 
-    fn fsync(&mut self, errno: &mut i32) -> i32 {
-        if !self.writing {
+    fn fsync(&mut self, io: &mut impl BufferedIo, errno: &mut i32) -> i32 {
+        if !self.desc.writing {
             return 0;
         }
-        let flush = self.flush(errno);
+        let flush = self.flush(io, errno);
         if flush != 0 {
             return flush;
         }
         // SAFETY: `reovim_os_fsync_fd` safely returns a negative libuv status on invalid `fd`.
-        let status = unsafe { reovim_os_fsync_fd(self.fd) };
+        let status = unsafe { reovim_os_fsync_fd(self.desc.fd) };
         if is_ignorable_fsync_error(status) {
             0
         } else {
             status
         }
     }
+
+    fn read_into(&mut self, io: &mut impl BufferedIo, out: &mut [u8], errno: &mut i32) -> isize {
+        debug_assert!(!self.desc.writing);
+        let size = out.len();
+        let buffered = self.window.available().min(size);
+        if buffered > 0 {
+            out[..buffered].copy_from_slice(&self.window.unread()[..buffered]);
+        }
+        let rest = &mut out[buffered..];
+        if rest.is_empty() {
+            self.window.advance_read(buffered);
+            self.desc.bytes_read += buffered as u64;
+            return buffered as isize;
+        }
+        self.window.reset();
+        #[cfg(unix)]
+        let remaining = vectored_read(io, self.desc, &mut self.window, rest, errno);
+        #[cfg(not(unix))]
+        let remaining = scalar_read(io, self.desc, &mut self.window, rest, errno);
+        match remaining {
+            Ok(left) => {
+                let consumed = size - left;
+                self.desc.bytes_read += consumed as u64;
+                consumed as isize
+            }
+            Err(error) => error,
+        }
+    }
+
+    fn write_from(&mut self, io: &mut impl BufferedIo, data: &[u8], errno: &mut i32) -> isize {
+        debug_assert!(self.desc.writing);
+        let used = self.window.write_offset();
+        match plan_buffered_write(used, ARENA_BLOCK_SIZE, data.len()) {
+            WriteStrategy::Buffer => {}
+            WriteStrategy::FlushThenDirect => {
+                let status = self.flush(io, errno);
+                if status < 0 {
+                    return status as isize;
+                }
+                return self.desc.full_write(io, data, errno);
+            }
+            WriteStrategy::FlushThenBuffer => {
+                let status = self.flush(io, errno);
+                if status < 0 {
+                    return status as isize;
+                }
+            }
+        }
+        if !data.is_empty() {
+            let tail = self.window.writable_tail();
+            tail[..data.len()].copy_from_slice(data);
+            self.window.advance_write(data.len());
+        }
+        data.len() as isize
+    }
+
+    fn skip_bytes(&mut self, io: &mut impl BufferedIo, size: usize, errno: &mut i32) -> isize {
+        debug_assert!(!self.desc.writing);
+        let from_buffer = self.window.available().min(size);
+        let mut remaining = size - from_buffer;
+        if remaining == 0 {
+            self.window.advance_read(from_buffer);
+            self.desc.bytes_read += from_buffer as u64;
+            return from_buffer as isize;
+        }
+        self.window.reset();
+        while remaining > 0 && !self.desc.eof {
+            let n = io.read(
+                self.desc.fd,
+                &mut self.desc.eof,
+                self.window.as_full_mut(),
+                self.desc.nonblocking,
+                errno,
+            );
+            if n < 0 {
+                return n;
+            }
+            let n = n as usize;
+            if n > remaining {
+                self.window.set_window(remaining, n);
+                remaining = 0;
+            } else {
+                remaining -= n;
+            }
+            if self.desc.nonblocking {
+                break;
+            }
+        }
+        let consumed = size - remaining;
+        self.desc.bytes_read += consumed as u64;
+        consumed as isize
+    }
 }
 
 #[cfg(unix)]
 fn vectored_read(
+    io: &mut impl BufferedIo,
     file: &mut Descriptor,
+    window: &mut BufferWindow<'_>,
     mut out: &mut [u8],
     errno: &mut i32,
 ) -> Result<usize, isize> {
-    // SAFETY: `out` is a valid mutable slice and `file.write[..ARENA_BLOCK_SIZE]` is writable.
-    unsafe {
-        while !out.is_empty() && !file.eof {
-            let mut iov = [
-                Iovec {
-                    base: out.as_mut_ptr(),
-                    len: out.len(),
-                },
-                Iovec {
-                    base: file.write,
-                    len: ARENA_BLOCK_SIZE,
-                },
-            ];
-            let n = reovim_os_readv(
-                file.fd,
-                &mut file.eof,
-                &mut iov,
-                file.nonblocking,
-                &mut *errno,
-            );
-            if n < 0 {
-                return Err(n);
-            }
-            let n = n as usize;
-            if n > out.len() {
-                file.write = file.write.add(n - out.len());
-                out = &mut [];
-            } else {
-                out = &mut out[n..];
-            }
-            if file.nonblocking {
-                break;
-            }
+    while !out.is_empty() && !file.eof {
+        let tail = window.writable_tail();
+        let n = io.readv(file.fd, &mut file.eof, out, tail, file.nonblocking, errno);
+        if n < 0 {
+            return Err(n);
         }
-        Ok(out.len())
+        let n = n as usize;
+        if n > out.len() {
+            window.advance_write(n - out.len());
+            out = &mut [];
+        } else {
+            out = &mut out[n..];
+        }
+        if file.nonblocking {
+            break;
+        }
     }
+    Ok(out.len())
 }
 
-#[cfg(not(unix))]
-fn scalar_read(file: &mut Descriptor, out: &mut [u8], errno: &mut i32) -> Result<usize, isize> {
+#[cfg(any(not(unix), test))]
+fn scalar_read(
+    io: &mut impl BufferedIo,
+    file: &mut Descriptor,
+    window: &mut BufferWindow<'_>,
+    out: &mut [u8],
+    errno: &mut i32,
+) -> Result<usize, isize> {
     if file.eof {
         return Ok(out.len());
     }
-    let block = ARENA_BLOCK_SIZE;
-    let direct = out.len() >= block;
+    let direct = out.len() >= ARENA_BLOCK_SIZE;
     let remaining = out.len();
     let n = if direct {
-        reovim_os_read(file.fd, &mut file.eof, out, file.nonblocking, errno)
+        io.read(file.fd, &mut file.eof, out, file.nonblocking, errno)
     } else {
-        // SAFETY: `file.write[..block]` is writable within the arena block.
-        let buf = unsafe { core::slice::from_raw_parts_mut(file.write, block) };
-        reovim_os_read(file.fd, &mut file.eof, buf, file.nonblocking, errno)
+        io.read(
+            file.fd,
+            &mut file.eof,
+            window.writable_tail(),
+            file.nonblocking,
+            errno,
+        )
     };
     if n < 0 {
         return Err(n);
@@ -306,12 +591,9 @@ fn scalar_read(file: &mut Descriptor, out: &mut [u8], errno: &mut i32) -> Result
     let n = n as usize;
     let copied = n.min(remaining);
     if !direct {
-        // SAFETY: `file.read[..copied]` is freshly read into the arena block.
-        unsafe {
-            file.write = file.write.add(n);
-            ptr::copy_nonoverlapping(file.read, out.as_mut_ptr(), copied);
-            file.read = file.read.add(copied);
-        }
+        window.advance_write(n);
+        out[..copied].copy_from_slice(&window.unread()[..copied]);
+        window.advance_read(copied);
     }
     Ok(remaining - copied)
 }
@@ -333,16 +615,8 @@ pub unsafe fn file_open(
 pub unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size: usize) {
     // SAFETY: caller provides a writable `Descriptor` and valid `data[..size]` slice.
     unsafe {
-        file.cast::<Descriptor>().write(Descriptor {
-            fd: -1,
-            buffer: ptr::null_mut(),
-            read: data,
-            write: data.wrapping_add(size),
-            writing: false,
-            eof: true,
-            nonblocking: false,
-            bytes_read: 0,
-        });
+        file.cast::<Descriptor>()
+            .write(Descriptor::from_borrowed(data, size));
     }
 }
 
@@ -350,15 +624,8 @@ pub unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size
 /// Attempts a zero-copy read of `size` buffered bytes from `file`.
 pub unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: usize) -> *mut u8 {
     // SAFETY: caller guarantees `file` points to a valid `Descriptor`.
-    unsafe {
-        let desc = &mut *file.cast::<Descriptor>();
-        if size > desc.available() {
-            return ptr::null_mut();
-        }
-        let data = desc.read;
-        desc.advance(size);
-        data
-    }
+    let desc = unsafe { &mut *file.cast::<Descriptor>() };
+    desc.try_read_buffered(size).unwrap_or(ptr::null_mut())
 }
 
 /// # Safety
@@ -418,10 +685,13 @@ pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -
             return 0;
         }
         let errno = &mut *errno_ptr();
-        let flushed = if do_fsync {
-            file.fsync(errno)
-        } else {
-            file.flush(errno)
+        let flushed = {
+            let mut active = file.activate();
+            if do_fsync {
+                active.fsync(&mut OsIo, errno)
+            } else {
+                active.flush(&mut OsIo, errno)
+            }
         };
         let closed = reovim_os_close(file.fd);
         reovim_free_block(file.buffer.cast());
@@ -433,7 +703,8 @@ pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -
 /// Retains Neovim's `file_flush` C entry point contract.
 pub unsafe extern "C" fn entry_file_flush(fp: *mut Descriptor) -> i32 {
     // SAFETY: caller provides a valid `Descriptor`.
-    unsafe { (&mut *fp).flush(&mut *errno_ptr()) }
+    let (mut active, errno) = unsafe { ((*fp).activate(), &mut *errno_ptr()) };
+    active.flush(&mut OsIo, errno)
 }
 
 /// # Safety
@@ -443,35 +714,16 @@ pub unsafe extern "C" fn entry_file_read(
     ret_buf: *mut u8,
     size: usize,
 ) -> isize {
-    // SAFETY: caller provides a valid `Descriptor` and writable `ret_buf[..size]`.
-    unsafe {
-        let file = &mut *fp;
-        debug_assert!(!file.writing);
-        let buffered = file.available().min(size);
-        if buffered > 0 {
-            ptr::copy_nonoverlapping(file.read, ret_buf, buffered);
-        }
-        let remaining = size - buffered;
-        if remaining == 0 {
-            file.advance(buffered);
-            return buffered as isize;
-        }
-        file.reset();
-        let out = core::slice::from_raw_parts_mut(ret_buf.add(buffered), remaining);
-        let errno = &mut *errno_ptr();
-        #[cfg(unix)]
-        let remaining = vectored_read(file, out, errno);
-        #[cfg(not(unix))]
-        let remaining = scalar_read(file, out, errno);
-        match remaining {
-            Ok(left) => {
-                let consumed = size - left;
-                file.bytes_read += consumed as u64;
-                consumed as isize
-            }
-            Err(error) => error,
-        }
-    }
+    // SAFETY: caller provides a valid readable `Descriptor` and writable `ret_buf[..size]`.
+    let (mut active, out, errno) = unsafe {
+        let out = if size == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(ret_buf, size)
+        };
+        ((*fp).activate(), out, &mut *errno_ptr())
+    };
+    active.read_into(&mut OsIo, out, errno)
 }
 
 /// # Safety
@@ -482,77 +734,23 @@ pub unsafe extern "C" fn entry_file_write(
     size: usize,
 ) -> isize {
     // SAFETY: caller provides a valid writable `Descriptor` and readable `buf[..size]`.
-    unsafe {
-        let file = &mut *fp;
-        debug_assert!(file.writing);
-        let errno = &mut *errno_ptr();
-        let used = file.write.offset_from(file.buffer) as usize;
-        match plan_buffered_write(used, ARENA_BLOCK_SIZE, size) {
-            WriteStrategy::Buffer => {}
-            WriteStrategy::FlushThenDirect => {
-                let status = file.flush(errno);
-                if status < 0 {
-                    return status as isize;
-                }
-                let data = if size == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(buf, size)
-                };
-                return file.full_write(data, errno);
-            }
-            WriteStrategy::FlushThenBuffer => {
-                let status = file.flush(errno);
-                if status < 0 {
-                    return status as isize;
-                }
-            }
-        }
-        if size > 0 {
-            ptr::copy_nonoverlapping(buf, file.write, size);
-            file.write = file.write.add(size);
-        }
-        size as isize
-    }
+    let (mut active, data, errno) = unsafe {
+        let data = if size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(buf, size)
+        };
+        ((*fp).activate(), data, &mut *errno_ptr())
+    };
+    active.write_from(&mut OsIo, data, errno)
 }
 
 /// # Safety
 /// Retains Neovim's `file_skip` C entry point contract.
 pub unsafe extern "C" fn entry_file_skip(fp: *mut Descriptor, size: usize) -> isize {
     // SAFETY: caller provides a valid readable `Descriptor`.
-    unsafe {
-        let file = &mut *fp;
-        debug_assert!(!file.writing);
-        let from_buffer = file.available().min(size);
-        let mut remaining = size - from_buffer;
-        if remaining == 0 {
-            file.advance(from_buffer);
-            return from_buffer as isize;
-        }
-        file.reset();
-        let errno = &mut *errno_ptr();
-        while remaining > 0 && !file.eof {
-            let buf = core::slice::from_raw_parts_mut(file.buffer, ARENA_BLOCK_SIZE);
-            let n = reovim_os_read(file.fd, &mut file.eof, buf, file.nonblocking, errno);
-            if n < 0 {
-                return n;
-            }
-            let n = n as usize;
-            if n > remaining {
-                file.read = file.buffer.add(remaining);
-                file.write = file.buffer.add(n);
-                remaining = 0;
-            } else {
-                remaining -= n;
-            }
-            if file.nonblocking {
-                break;
-            }
-        }
-        let consumed = size - remaining;
-        file.bytes_read += consumed as u64;
-        consumed as isize
-    }
+    let (mut active, errno) = unsafe { ((*fp).activate(), &mut *errno_ptr()) };
+    active.skip_bytes(&mut OsIo, size, errno)
 }
 
 #[cfg(test)]
@@ -616,5 +814,250 @@ mod tests {
             io.create | io.write_only
         );
         assert_eq!(translate_open_flags(MKDIR, 0x800, 0), 0);
+    }
+
+    #[test]
+    fn buffer_window_arena_tracks_cursors_and_reset() {
+        let mut backing = [0u8; 16];
+        let mut win = BufferWindow::from_arena(&mut backing, 0, 0);
+        assert_eq!(win.available(), 0);
+        assert_eq!(win.write_offset(), 0);
+        assert_eq!(win.writable_tail().len(), 16);
+
+        win.writable_tail()[..5].copy_from_slice(b"abcde");
+        win.advance_write(5);
+        assert_eq!(win.available(), 5);
+        assert_eq!(win.unread(), b"abcde");
+        assert_eq!(win.writable_tail().len(), 11);
+
+        win.advance_read(2);
+        assert_eq!(win.available(), 3);
+        assert_eq!(win.unread(), b"cde");
+
+        win.set_window(1, 4);
+        assert_eq!(win.unread(), b"bcd");
+        assert!(!win.was_reset);
+
+        win.reset();
+        assert_eq!(win.available(), 0);
+        assert_eq!(win.write_offset(), 0);
+        assert!(win.was_reset);
+    }
+
+    #[test]
+    fn descriptor_from_borrowed_supports_try_read_buffered() {
+        let mut payload = *b"hello world";
+        let mut desc = Descriptor::from_borrowed(payload.as_mut_ptr(), payload.len());
+        assert_eq!(desc.available(), 11);
+        assert!(!desc.writing);
+        assert!(desc.eof);
+
+        let first = desc.try_read_buffered(5);
+        assert_eq!(first, Some(payload.as_mut_ptr()));
+        assert_eq!(desc.available(), 6);
+        assert_eq!(desc.bytes_read, 5);
+
+        assert_eq!(desc.try_read_buffered(7), None);
+        assert_eq!(desc.available(), 6);
+
+        let rest = desc.try_read_buffered(6);
+        assert_eq!(rest, Some(payload.as_mut_ptr().wrapping_add(5)));
+        assert_eq!(desc.available(), 0);
+        assert_eq!(desc.bytes_read, 11);
+        assert_eq!(desc.try_read_buffered(1), None);
+    }
+
+    struct MockIo {
+        written: Vec<u8>,
+        input: Vec<u8>,
+        cursor: usize,
+        short_write_limit: Option<usize>,
+    }
+
+    impl MockIo {
+        fn new(input: Vec<u8>) -> Self {
+            Self {
+                written: Vec::new(),
+                input,
+                cursor: 0,
+                short_write_limit: None,
+            }
+        }
+    }
+
+    impl BufferedIo for MockIo {
+        fn write(&mut self, _fd: i32, data: &[u8], _nonblocking: bool, _errno: &mut i32) -> isize {
+            let count = self
+                .short_write_limit
+                .map_or(data.len(), |limit| data.len().min(limit));
+            self.written.extend_from_slice(&data[..count]);
+            count as isize
+        }
+
+        fn read(
+            &mut self,
+            _fd: i32,
+            eof: &mut bool,
+            buf: &mut [u8],
+            _nonblocking: bool,
+            _errno: &mut i32,
+        ) -> isize {
+            let avail = self.input.len().saturating_sub(self.cursor);
+            let n = avail.min(buf.len());
+            buf[..n].copy_from_slice(&self.input[self.cursor..self.cursor + n]);
+            self.cursor += n;
+            *eof = self.cursor >= self.input.len();
+            n as isize
+        }
+
+        #[cfg(unix)]
+        fn readv(
+            &mut self,
+            _fd: i32,
+            eof: &mut bool,
+            out: &mut [u8],
+            tail: &mut [u8],
+            _nonblocking: bool,
+            _errno: &mut i32,
+        ) -> isize {
+            let mut total = 0;
+            for dst in [out, tail] {
+                let avail = self.input.len().saturating_sub(self.cursor);
+                let n = avail.min(dst.len());
+                dst[..n].copy_from_slice(&self.input[self.cursor..self.cursor + n]);
+                self.cursor += n;
+                total += n;
+            }
+            *eof = self.cursor >= self.input.len();
+            total as isize
+        }
+    }
+
+    #[test]
+    fn active_descriptor_reads_and_skips_borrowed_slice() {
+        let payload = *b"0123456789";
+        let mut desc = Descriptor::from_borrowed(ptr::null_mut(), 0);
+        let mut io = MockIo::new(Vec::new());
+        {
+            let mut active = ActiveDescriptor {
+                desc: &mut desc,
+                window: BufferWindow::from_borrowed(&payload),
+            };
+            let mut out = [0u8; 4];
+            let mut errno = 0;
+            assert_eq!(active.read_into(&mut io, &mut out, &mut errno), 4);
+            assert_eq!(&out, b"0123");
+
+            assert_eq!(active.skip_bytes(&mut io, 2, &mut errno), 2);
+
+            let mut tail = [0u8; 8];
+            assert_eq!(active.read_into(&mut io, &mut tail, &mut errno), 4);
+            assert_eq!(&tail[..4], b"6789");
+        }
+        assert_eq!(desc.bytes_read, 10);
+        assert_eq!(desc.available(), 0);
+    }
+
+    #[test]
+    fn active_descriptor_writes_flushes_reads_and_skips_arena() {
+        let mut io = MockIo::new(Vec::new());
+        let mut arena = [0u8; ARENA_BLOCK_SIZE];
+        let mut writer = Descriptor {
+            fd: 1,
+            buffer: arena.as_mut_ptr(),
+            read: arena.as_mut_ptr(),
+            write: arena.as_mut_ptr(),
+            writing: true,
+            eof: false,
+            nonblocking: false,
+            bytes_read: 0,
+        };
+        let mut errno = 0;
+        let large = vec![b'X'; ARENA_BLOCK_SIZE + 17];
+        {
+            let mut active = ActiveDescriptor {
+                desc: &mut writer,
+                window: BufferWindow::from_arena(&mut arena, 0, 0),
+            };
+            assert_eq!(active.write_from(&mut io, b"header:", &mut errno), 7);
+            assert_eq!(
+                active.write_from(&mut io, &large, &mut errno),
+                large.len() as isize
+            );
+            assert_eq!(active.write_from(&mut io, b":tail", &mut errno), 5);
+            assert_eq!(active.flush(&mut io, &mut errno), 0);
+        }
+        assert_eq!(writer.available(), 0);
+
+        let mut expected = b"header:".to_vec();
+        expected.extend_from_slice(&large);
+        expected.extend_from_slice(b":tail");
+        assert_eq!(io.written, expected);
+
+        io.input = expected;
+        let mut reader = Descriptor {
+            fd: 1,
+            buffer: arena.as_mut_ptr(),
+            read: arena.as_mut_ptr(),
+            write: arena.as_mut_ptr(),
+            writing: false,
+            eof: false,
+            nonblocking: false,
+            bytes_read: 0,
+        };
+        {
+            let mut active = ActiveDescriptor {
+                desc: &mut reader,
+                window: BufferWindow::from_arena(&mut arena, 0, 0),
+            };
+            let mut head = [0u8; 7];
+            assert_eq!(active.read_into(&mut io, &mut head, &mut errno), 7);
+            assert_eq!(&head, b"header:");
+
+            assert_eq!(
+                active.skip_bytes(&mut io, large.len(), &mut errno),
+                large.len() as isize
+            );
+
+            let mut tail = [0u8; 16];
+            assert_eq!(active.read_into(&mut io, &mut tail, &mut errno), 5);
+            assert_eq!(&tail[..5], b":tail");
+            assert!(active.desc.eof);
+        }
+        assert_eq!(reader.bytes_read, (7 + large.len() + 5) as u64);
+
+        io.cursor = 0;
+        reader.eof = false;
+        reader.read = reader.buffer;
+        reader.write = reader.buffer;
+        {
+            let mut win = BufferWindow::from_arena(&mut arena, 0, 0);
+            let mut small = [0u8; 7];
+            let left = scalar_read(&mut io, &mut reader, &mut win, &mut small, &mut errno).unwrap();
+            assert_eq!(left, 0);
+            assert_eq!(&small, b"header:");
+            assert!(win.available() > 0);
+        }
+    }
+
+    #[test]
+    fn full_write_returns_uv_eio_on_short_write() {
+        let mut io = MockIo::new(Vec::new());
+        io.short_write_limit = Some(3);
+        let desc = Descriptor {
+            fd: 1,
+            buffer: ptr::null_mut(),
+            read: ptr::null_mut(),
+            write: ptr::null_mut(),
+            writing: true,
+            eof: false,
+            nonblocking: false,
+            bytes_read: 0,
+        };
+        let mut errno = 0;
+        assert_eq!(
+            desc.full_write(&mut io, b"abcdef", &mut errno),
+            UV_EIO as isize
+        );
     }
 }
