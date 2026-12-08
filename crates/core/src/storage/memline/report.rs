@@ -165,7 +165,7 @@ pub unsafe fn swap_info(name: *mut u8, out: &mut Vec<u8>) -> i64 {
     let mut time = 0i64;
     // SAFETY: Caller passes a valid NUL-terminated swapfile path on the main thread.
     unsafe {
-        if let Some((stamp, uid)) = native::report_stat_pair(name) {
+        if let Some((stamp, uid)) = native::report_stat_pair(CStr::from_ptr(name.cast())) {
             let mut user = [0u8; 40];
             let owner = if cfg!(unix) && native::report_username(uid, &mut user) == 1 {
                 Some(nul_terminated_prefix(&user))
@@ -257,7 +257,9 @@ pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, ou
         }
         let swap_time = swap_info(name, out);
         let mut date = [0u8; 50];
-        let file_date = if let Some((time, _uid)) = native::report_stat_pair(fname) {
+        let file_date = if !fname.is_null()
+            && let Some((time, _uid)) = native::report_stat_pair(CStr::from_ptr(fname.cast()))
+        {
             let date_ptr =
                 native::os_ctime_r((&time as *const i64).cast(), date.as_mut_ptr(), 50, true);
             let date_bytes = if date_ptr.is_null() {

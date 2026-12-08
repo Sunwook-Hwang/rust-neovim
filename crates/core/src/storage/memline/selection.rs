@@ -151,8 +151,13 @@ pub unsafe fn select_swap(
                     if choice == SwapExistsChoice::None
                         && reovim_base::editor_globals::swap_exists_action() != ACTIONS[0]
                         && native::has_swap_event(buffer_name, buffer)
+                        && let Some(live_buf) =
+                            reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
                     {
-                        choice = discovery::reovim_storage_swap_exists(buffer, name);
+                        choice = discovery::reovim_storage_swap_exists(
+                            live_buf,
+                            core::ffi::CStr::from_ptr(name.cast()),
+                        );
                     }
                     if choice == SwapExistsChoice::None
                         && reovim_base::editor_globals::swap_exists_action() == ACTIONS[1]

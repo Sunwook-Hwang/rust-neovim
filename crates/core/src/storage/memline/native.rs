@@ -323,16 +323,19 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
 }
 
 pub(crate) use selection::select_swap as find_swap_name;
-unsafe fn stat_file_info(name: *const u8) -> Option<FileInfo> {
+fn stat_file_info(name: &core::ffi::CStr) -> Option<FileInfo> {
     let mut info = FileInfo::default();
-    // SAFETY: Caller passes a valid NUL-terminated path C string on the main thread.
-    unsafe { os_fileinfo(name, (&raw mut info).cast()).then_some(info) }
+    // SAFETY: `name` is a valid NUL-terminated CStr on the main thread.
+    unsafe { os_fileinfo(name.as_ptr().cast(), (&raw mut info).cast()).then_some(info) }
 }
 
 pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
+    if name.is_null() {
+        return false;
+    }
     // SAFETY: Caller passes a valid NUL-terminated path and writable `FileStat` pointer.
     unsafe {
-        let Some(info) = stat_file_info(name) else {
+        let Some(info) = stat_file_info(core::ffi::CStr::from_ptr(name.cast())) else {
             return false;
         };
         let info_ptr = core::ptr::from_ref(&info);
@@ -468,9 +471,8 @@ pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: u
     }
 }
 
-pub(super) unsafe fn report_stat_pair(name: *const u8) -> Option<(i64, u64)> {
-    // SAFETY: Caller passes a valid NUL-terminated path on the main thread.
-    let info = unsafe { stat_file_info(name) }?;
+pub(super) fn report_stat_pair(name: &core::ffi::CStr) -> Option<(i64, u64)> {
+    let info = stat_file_info(name)?;
     Some((info.mtime_seconds, info.uid))
 }
 pub(super) fn report_username(uid: u64, out: &mut [u8]) -> i32 {

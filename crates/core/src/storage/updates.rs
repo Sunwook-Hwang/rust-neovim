@@ -59,29 +59,28 @@ fn channels_ptr(b: LiveBuffer<'_>) -> *mut Vector<u64> {
 fn callbacks_ptr(b: LiveBuffer<'_>) -> *mut Vector<Callbacks> {
     b.field_ptr(buf::UPDATE_CALLBACKS_SIZE).cast()
 }
-unsafe fn push<T: Copy>(v: *mut Vector<T>, value: T) {
-    // SAFETY: Caller passes a live exclusively accessible `Vector<T>` on the main thread.
+fn push<T: Copy>(v: &mut Vector<T>, value: T) {
+    // SAFETY: `v` is an exclusively borrowed `Vector<T>` on the editor main thread.
     unsafe {
-        if (*v).size == (*v).capacity {
-            (*v).capacity = next_vector_capacity((*v).capacity);
-            (*v).items =
-                allocation::reovim_xrealloc((*v).items.cast(), mem::size_of::<T>() * (*v).capacity)
-                    .cast();
+        if v.size == v.capacity {
+            v.capacity = next_vector_capacity(v.capacity);
+            v.items = allocation::reovim_xrealloc(v.items.cast(), mem::size_of::<T>() * v.capacity)
+                .cast();
         }
-        (*v).items.add((*v).size).write(value);
-        (*v).size += 1;
+        v.items.add(v.size).write(value);
+        v.size += 1;
     }
 }
-unsafe fn destroy<T>(v: *mut Vector<T>) {
-    // SAFETY: Caller transfers ownership of `v`'s heap buffer on the main thread.
+fn destroy<T>(v: &mut Vector<T>) {
+    // SAFETY: `v` is an exclusively borrowed `Vector<T>` whose heap buffer is freed on the main thread.
     unsafe {
-        allocation::reovim_xfree((*v).items.cast());
-        v.write(Vector {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        });
+        allocation::reovim_xfree(v.items.cast());
     }
+    *v = Vector {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
 }
 fn number(kind: i32, n: i64) -> ApiObject {
     ApiObject {
@@ -148,7 +147,7 @@ fn build_notify_event<const MODE: u8>(
 /// Call one listener ref under textlock, restoring the cursor afterwards. `native`
 /// builds the typed event for native listeners. Returns whether the listener asked to
 /// detach (a truthy result, or a native panic).
-unsafe fn listener_call(
+fn listener_call(
     cb: &Callbacks,
     reference: i32,
     name: &core::ffi::CStr,
@@ -186,8 +185,8 @@ unsafe fn listener_call(
     }
     detach
 }
-unsafe fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: *mut Arena) -> ApiArray {
-    // SAFETY: `b` is a live `buf_T` and `arena` is a valid initialized `Arena`.
+fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: &mut Arena) -> ApiArray {
+    // SAFETY: `b` is a live `buf_T` and `arena` is an exclusively borrowed initialized `Arena`.
     unsafe {
         let mut data = ApiArray {
             size: 0,
@@ -212,7 +211,7 @@ unsafe fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: *mut Arena) -> 
         data
     }
 }
-unsafe fn free_arena(arena: *mut Arena) {
+fn free_arena(arena: &mut Arena) {
     // SAFETY: `arena` was initialized for this update call and owns its allocated blocks.
     unsafe {
         let memory = allocation::reovim_arena_finish(arena);
@@ -279,7 +278,7 @@ pub unsafe extern "C-unwind" fn reovim_update_unregister(b: *mut c_void, channel
             (*v).size -= found;
             reovim_update_end(b, channel);
             if found == size {
-                destroy(v);
+                destroy(&mut *v);
             }
         }
     }
@@ -292,14 +291,14 @@ pub unsafe extern "C-unwind" fn reovim_update_free(b: *mut c_void) {
         let Some(buf) = LiveBuffer::from_raw(b) else {
             return;
         };
-        destroy(channels_ptr(buf));
+        destroy(&mut *channels_ptr(buf));
         let v = callbacks_ptr(buf);
         let mut i = 0;
         while i < (*v).size {
             reovim_update_free_callback(*(*v).items.add(i));
             i += 1;
         }
-        destroy(v);
+        destroy(&mut *v);
     }
 }
 /// # Safety
@@ -335,7 +334,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
             return false;
         }
         if channel == (1u64 << 63) + 1 {
-            push(callbacks_ptr(buf.as_ref()), cb);
+            push(&mut *callbacks_ptr(buf.as_ref()), cb);
             if cb.utf_sizes {
                 buf.write(buf::UPDATE_NEED_CODEPOINTS, true);
             }
@@ -346,7 +345,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
         if size > 0 && slice::from_raw_parts((*v).items, size).contains(&channel) {
             return true;
         }
-        push(v, channel);
+        push(&mut *v, channel);
         if send {
             let mut items = [
                 api_handle(buf.as_ref()),
@@ -396,7 +395,7 @@ pub unsafe extern "C-unwind" fn reovim_update_unload(b: *mut c_void, reload: boo
             for i in 0..size {
                 reovim_update_end(b, *(*v).items.add(i));
             }
-            destroy(v);
+            destroy(&mut *v);
         }
         let v = callbacks_ptr(buf);
         let mut j = 0;
@@ -440,12 +439,12 @@ pub unsafe extern "C-unwind" fn reovim_update_unload(b: *mut c_void, reload: boo
         }
         (*v).size = j;
         if j == 0 {
-            destroy(v);
+            destroy(&mut *v);
         }
     }
 }
 // Const modes specialize payload assembly while sharing the reentrant compaction contract.
-unsafe fn notify<const MODE: u8>(b: LiveBuffer<'_>, values: &[i64], send_tick: bool) {
+fn notify<const MODE: u8>(b: LiveBuffer<'_>, values: &[i64], send_tick: bool) {
     // SAFETY: Caller guarantees `b` is a live `buf_T` surviving Lua/native callbacks.
     unsafe {
         let v = callbacks_ptr(b);

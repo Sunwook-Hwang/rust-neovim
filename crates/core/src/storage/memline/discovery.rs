@@ -171,20 +171,19 @@ pub unsafe extern "C" fn reovim_storage_recovery_names(
 }
 /// # Safety
 /// Buffer stays live through the SwapExists event; variable services retain Native ownership.
-pub(super) unsafe fn reovim_storage_swap_exists(
-    buffer: *mut c_void,
-    name: *mut u8,
+pub(super) fn reovim_storage_swap_exists(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    name: &core::ffi::CStr,
 ) -> SwapExistsChoice {
-    // SAFETY: Caller passes a live `buf_T` and NUL-terminated swapfile path on the main thread.
+    // SAFETY: `buffer` is a live `buf_T` and `name` is a valid NUL-terminated CStr on the main thread.
     unsafe {
-        native::set_vim_var_string(47i32, name, -1);
+        native::set_vim_var_string(47i32, name.as_ptr().cast(), -1);
         native::set_vim_var_string(48i32, ptr::null(), -1);
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() + 1,
         );
         native::swap_event(
-            reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
-                .expect("live buffer")
+            buffer
                 .read(reovim_base::typed_refs::buf::FNAME)
                 .cast_const(),
         );
@@ -195,7 +194,8 @@ pub(super) unsafe fn reovim_storage_swap_exists(
         SwapExistsChoice::from_v_swapchoice(*native::get_vim_var_str(48i32))
     }
 }
-unsafe fn string(d: *mut Dict, key: &[u8], text: *const u8, length: i32) {
+fn string(d: &mut Dict, key: &[u8], text: *const u8, length: i32) {
+    // SAFETY: `d` is a valid mutable `Dict` and `text` is a valid C string or length-bounded byte pointer.
     unsafe {
         value::reovim_tv_dict_add_str_len(d, key.as_ptr(), key.len(), text, length);
     }
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
                             (b"host".as_slice(), block.hostname.as_ptr(), 40),
                             (b"fname".as_slice(), block.filename.as_ptr(), 900),
                         ] {
-                            string(d, key, text, len);
+                            string(&mut *d, key, text, len);
                         }
                         for (key, n) in [
                             (
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
             error
         };
         if let Some(error) = error {
-            string(d, b"error", error.as_ptr().cast(), -1);
+            string(&mut *d, b"error", error.as_ptr().cast(), -1);
         }
     }
 }

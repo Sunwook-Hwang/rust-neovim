@@ -94,7 +94,13 @@ upcall_export!(reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::mem
 upcall_export!(reovim_upcall_l2s_storage_set_name, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_name(b));
 upcall_export!(reovim_upcall_l2s_storage_close, (b: *mut c_void, delete: i32), super::memline::lifecycle::reovim_storage_close(b, delete));
 upcall_export!(reovim_upcall_l2s_storage_update_header, (b: *mut c_void, what: i32), super::memline::lifecycle::reovim_storage_update_header(b, what));
-upcall_export!(reovim_upcall_l2s_storage_preserve, (b: *mut c_void, fsync: bool), super::memline::lifecycle::preserve_before_write(b, fsync));
+upcall_export!(
+    reovim_upcall_l2s_storage_preserve,
+    (b: *mut c_void, fsync: bool),
+    if let Some(live) = reovim_base::typed_refs::LiveBuffer::from_raw(b) {
+        super::memline::lifecycle::preserve_before_write(live, fsync);
+    }
+);
 upcall_export!(reovim_upcall_l2s_storage_percent_name, (directory: *mut u8, end: *mut u8, name: *const u8) -> *mut u8, super::memline::lifecycle::reovim_storage_percent_name(directory, end, name));
 upcall_export!(reovim_upcall_l2s_storage_file_in_directory, (name: *mut u8, directory: *mut u8) -> *mut u8, super::memline::lifecycle::reovim_storage_file_in_directory(name, directory));
 upcall_export!(reovim_upcall_l2s_ml_close_all, (del_file: bool), super::memline::lifecycle::close_all(del_file));

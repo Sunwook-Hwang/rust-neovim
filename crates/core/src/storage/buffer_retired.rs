@@ -33,16 +33,14 @@ fn bytes_as_api_string(bytes: &[u8]) -> ApiString {
 }
 
 /// `cstr_as_string()`
-unsafe fn cstr_as_string(text: *const u8) -> ApiString {
-    if text.is_null() {
-        return ApiString {
+fn cstr_as_string(text: Option<&core::ffi::CStr>) -> ApiString {
+    match text {
+        None => ApiString {
             data: ptr::null_mut(),
             size: 0,
-        };
+        },
+        Some(cstr) => bytes_as_api_string(cstr.to_bytes()),
     }
-    // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() };
-    bytes_as_api_string(bytes)
 }
 
 #[inline]
@@ -114,12 +112,18 @@ pub extern "C" fn reovim_buffer_last_title_value(icon: bool) -> *mut *mut u8 {
 /// `ui_call_set_icon(cstr_as_string(text))`
 pub(super) unsafe extern "C" fn storage_icon(text: *const u8) {
     // SAFETY: Caller passes a valid NUL-terminated C string (or NULL) on the main thread.
-    unsafe { ui_call_set_icon(cstr_as_string(text)) }
+    unsafe {
+        let cstr = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()));
+        ui_call_set_icon(cstr_as_string(cstr));
+    }
 }
 /// `ui_call_set_title(cstr_as_string(text))`
 pub(super) unsafe extern "C" fn storage_title(text: *const u8) {
     // SAFETY: Caller passes a valid NUL-terminated C string (or NULL) on the main thread.
-    unsafe { ui_call_set_title(cstr_as_string(text)) }
+    unsafe {
+        let cstr = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()));
+        ui_call_set_title(cstr_as_string(cstr));
+    }
 }
 /// `reovim_storage_no_write_error`: `emsg(_(e_...))` for the four `kind`s.
 pub(super) unsafe extern "C-unwind" fn storage_no_write_error(kind: i32) {

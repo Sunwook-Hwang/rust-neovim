@@ -135,13 +135,11 @@ fn format_undo_leaf_saved(saved: i32, buf: &mut [u8; 32]) -> usize {
 }
 
 #[cfg(unix)]
-unsafe fn stat_file_info(path: *const u8) -> Option<FileInfo> {
-    if path.is_null() {
-        return None;
-    }
+fn stat_file_info(path: Option<&core::ffi::CStr>) -> Option<FileInfo> {
+    let path = path?;
     let mut info = FileInfo::default();
-    // SAFETY: Caller passes a valid NUL-terminated path; `os_fileinfo` populates `info` when returning true.
-    unsafe { os_fileinfo(path, (&raw mut info).cast()).then_some(info) }
+    // SAFETY: `path` is a valid NUL-terminated CStr; `os_fileinfo` populates `info` when returning true.
+    unsafe { os_fileinfo(path.as_ptr().cast(), (&raw mut info).cast()).then_some(info) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,8 +385,10 @@ pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
     #[cfg(unix)]
     // SAFETY: Caller passes valid NUL-terminated paths (or NULL `original`) and an open `fd`.
     unsafe {
+        let orig_cstr = (!original.is_null()).then(|| core::ffi::CStr::from_ptr(original.cast()));
+        let file_cstr = (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast()));
         if let (Some(old_info), Some(new_info)) =
-            (stat_file_info(original), stat_file_info(filename))
+            (stat_file_info(orig_cstr), stat_file_info(file_cstr))
             && old_info.gid != new_info.gid
             && os_fchown(fd, u32::MAX, old_info.gid as u32) != 0
         {
@@ -415,7 +415,9 @@ pub(super) unsafe extern "C" fn reovim_undo_native_owner_matches(
     #[cfg(unix)]
     // SAFETY: Caller passes valid NUL-terminated paths.
     unsafe {
-        match (stat_file_info(original), stat_file_info(filename)) {
+        let orig_cstr = (!original.is_null()).then(|| core::ffi::CStr::from_ptr(original.cast()));
+        let file_cstr = (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast()));
+        match (stat_file_info(orig_cstr), stat_file_info(file_cstr)) {
             (Some(original_info), Some(undo_info)) => {
                 undo_owner_matches_uids(original_info.uid, undo_info.uid, u64::from(getuid()))
             }
@@ -635,9 +637,9 @@ entry!("bufIsChanged",entry_bufIsChanged,(b:*mut c_void)->bool,reovim_undo_buffe
 entry!("anyBufIsChanged",entry_anyBufIsChanged,()->bool,reovim_undo_any_changed());
 entry!("curbufIsChanged",entry_curbufIsChanged,()->bool,reovim_undo_current_changed());
 entry!("f_undofile",entry_f_undofile,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
-    metadata::file_result(args,result));
+    metadata::file_result(&*args,&mut *result));
 entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
-    metadata::tree_result(args,result));
+    metadata::tree_result(&*args,&mut *result));
 entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*mut Header,reovim_undo_force_header(b));
 
 mod l2_upcall_exports {

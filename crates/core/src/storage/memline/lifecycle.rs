@@ -546,15 +546,19 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     message: bool,
     fsync: bool,
 ) {
-    unsafe { preserve(b, message, fsync, false) }
+    // SAFETY: Caller passes a live `buf_T` (or null) on the editor main thread.
+    if let Some(live) = unsafe { LiveBuffer::from_raw(b) } {
+        preserve(live, message, fsync, false);
+    }
 }
 
-pub(crate) unsafe fn preserve_before_write(b: *mut c_void, fsync: bool) {
-    unsafe { preserve(b, false, fsync, true) }
+pub(crate) fn preserve_before_write(b: LiveBuffer<'_>, fsync: bool) {
+    preserve(b, false, fsync, true);
 }
 
-unsafe fn preserve(b: *mut c_void, message: bool, fsync: bool, before_write: bool) {
-    // SAFETY: Caller passes a live `buf_T` with an initialized memline on the main thread.
+fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bool) {
+    let b = live_b.as_ptr();
+    // SAFETY: `live_b` is a live `buf_T` with an initialized memline on the main thread.
     unsafe {
         let m = (*line_state(b)).file;
         let saved = *memfile::interrupt();
