@@ -69,43 +69,25 @@ fn reset() {
         curwin.write(win::CURSORBIND, 0);
     }
 }
-/// # Safety
-/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+/// Finds the first visible, focusable help window in the current tabpage.
 pub fn reovim_qf_open_find_help() -> *mut c_void {
-    // SAFETY: `firstwin` list is live on the editor main thread.
-    unsafe {
-        let mut p = *crate::value::window::host::first_win();
-        while !p.is_null() {
-            let w = WindowRef::from_raw_unchecked(p);
-            if LiveBuffer::from_raw(w.read(win::BUFFER).cast())
+    crate::value::window::host::windows_live_iter()
+        .find(|w| {
+            w.read_linked(win::BUFFER)
                 .is_some_and(|b| is_type(b, BufType::Help))
                 && !w.read(win::HIDE)
                 && w.read(win::FOCUSABLE)
-            {
-                return p;
-            }
-            p = w.read(win::NEXT).cast();
-        }
-        ptr::null_mut()
-    }
+        })
+        .map_or(ptr::null_mut(), |w| w.as_ptr())
 }
-/// # Safety
-/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+/// Finds the first normal-buffer window in the current tabpage.
 pub fn reovim_qf_open_find_normal() -> *mut c_void {
-    // SAFETY: `firstwin` list is live on the editor main thread.
-    unsafe {
-        let mut p = *crate::value::window::host::first_win();
-        while !p.is_null() {
-            let w = WindowRef::from_raw_unchecked(p);
-            if LiveBuffer::from_raw(w.read(win::BUFFER).cast())
+    crate::value::window::host::windows_live_iter()
+        .find(|w| {
+            w.read_linked(win::BUFFER)
                 .is_some_and(|b| is_type(b, BufType::Normal))
-            {
-                return p;
-            }
-            p = w.read(win::NEXT).cast();
-        }
-        ptr::null_mut()
-    }
+        })
+        .map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
     // SAFETY: `s` is a valid `Stack` and editor windows are live on the editor main thread.
