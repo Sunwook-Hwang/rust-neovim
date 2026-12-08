@@ -72,7 +72,14 @@ pub(super) static ui_count: SyncCell<usize> = SyncCell::new(0);
 
 // Static C callbacks of retired `ui.c`.
 pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
-    unsafe { ui_call_grid_cursor_goto(grid as i64, row as i64, column as i64) }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridCursorGoto {
+            grid: grid as i64,
+            row: row as i64,
+            col: column as i64,
+        },
+    );
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn reovim_ui_raw_line(
@@ -351,6 +358,244 @@ unsafe fn dispatch_ui_event(slot: UiEventSlot, name: &core::ffi::CStr, items: &m
     unsafe { ui_call_event(name.as_ptr().cast_mut().cast(), args) };
 }
 
+/// Delivery scope for a remote UI event broadcast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiBroadcastTarget {
+    /// Deliver to every attached UI.
+    All,
+    /// Forward to the compositor first (if applicable), then deliver to non-composed UIs.
+    Uncomposed,
+    /// Deliver only to composed UIs (post-compositor output).
+    Composed,
+}
+
+impl UiBroadcastTarget {
+    #[inline]
+    const fn matches_ui(self, composed: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Uncomposed => !composed,
+            Self::Composed => composed,
+        }
+    }
+}
+
+/// Strongly-typed Safe Rust representation of scalar-only remote UI broadcast events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RemoteUiScalarEvent {
+    UpdateMenu,
+    BusyStart,
+    BusyStop,
+    MouseOn,
+    MouseOff,
+    Bell,
+    VisualBell,
+    Flush,
+    Suspend,
+    Stop,
+    DefaultColorsSet {
+        rgb_fg: i64,
+        rgb_bg: i64,
+        rgb_sp: i64,
+        cterm_fg: i64,
+        cterm_bg: i64,
+    },
+    GridClear {
+        grid: i64,
+    },
+    GridResize {
+        grid: i64,
+        width: i64,
+        height: i64,
+    },
+    GridCursorGoto {
+        grid: i64,
+        row: i64,
+        col: i64,
+    },
+    GridScroll {
+        grid: i64,
+        top: i64,
+        bot: i64,
+        left: i64,
+        right: i64,
+        rows: i64,
+        cols: i64,
+    },
+    WinViewport {
+        grid: i64,
+        win: i32,
+        topline: i64,
+        botline: i64,
+        curline: i64,
+        curcol: i64,
+        line_count: i64,
+        scroll_delta: i64,
+    },
+    WinViewportMargins {
+        grid: i64,
+        win: i32,
+        top: i64,
+        bottom: i64,
+        left: i64,
+        right: i64,
+    },
+    ErrorExit {
+        status: i64,
+    },
+}
+
+impl RemoteUiScalarEvent {
+    #[inline]
+    const fn name(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::UpdateMenu => c"update_menu",
+            Self::BusyStart => c"busy_start",
+            Self::BusyStop => c"busy_stop",
+            Self::MouseOn => c"mouse_on",
+            Self::MouseOff => c"mouse_off",
+            Self::Bell => c"bell",
+            Self::VisualBell => c"visual_bell",
+            Self::Flush => c"flush",
+            Self::Suspend => c"suspend",
+            Self::Stop => c"stop",
+            Self::DefaultColorsSet { .. } => c"default_colors_set",
+            Self::GridClear { .. } => c"grid_clear",
+            Self::GridResize { .. } => c"grid_resize",
+            Self::GridCursorGoto { .. } => c"grid_cursor_goto",
+            Self::GridScroll { .. } => c"grid_scroll",
+            Self::WinViewport { .. } => c"win_viewport",
+            Self::WinViewportMargins { .. } => c"win_viewport_margins",
+            Self::ErrorExit { .. } => c"error_exit",
+        }
+    }
+
+    fn dispatch_compositor(self) {
+        // SAFETY: All payloads are pure scalars with no borrowed raw pointers; compositor
+        // entry points run on the main thread with valid global compositor state.
+        unsafe {
+            match self {
+                Self::GridResize {
+                    grid,
+                    width,
+                    height,
+                } => ui_comp_grid_resize(grid, width, height),
+                Self::GridCursorGoto { grid, row, col } => ui_comp_grid_cursor_goto(grid, row, col),
+                Self::GridScroll {
+                    grid,
+                    top,
+                    bot,
+                    left,
+                    right,
+                    rows,
+                    cols,
+                } => ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols),
+                _ => {}
+            }
+        }
+    }
+
+    /// # Safety
+    /// `ui` must be a valid, live attached `RemoteUi` pointer on the main thread.
+    unsafe fn dispatch_to_ui(self, ui: *mut RemoteUi) {
+        let ui = ui.cast();
+        // SAFETY: Caller guarantees `ui` is a live attached `RemoteUi` and all event
+        // fields are pure scalars.
+        unsafe {
+            match self {
+                Self::UpdateMenu => remote_ui_update_menu(ui),
+                Self::BusyStart => remote_ui_busy_start(ui),
+                Self::BusyStop => remote_ui_busy_stop(ui),
+                Self::MouseOn => remote_ui_mouse_on(ui),
+                Self::MouseOff => remote_ui_mouse_off(ui),
+                Self::Bell => remote_ui_bell(ui),
+                Self::VisualBell => remote_ui_visual_bell(ui),
+                Self::Flush => remote_ui_flush(ui),
+                Self::Suspend => remote_ui_suspend(ui),
+                Self::Stop => remote_ui_stop(ui),
+                Self::DefaultColorsSet {
+                    rgb_fg,
+                    rgb_bg,
+                    rgb_sp,
+                    cterm_fg,
+                    cterm_bg,
+                } => remote_ui_default_colors_set(ui, rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg),
+                Self::GridClear { grid } => remote_ui_grid_clear(ui, grid),
+                Self::GridResize {
+                    grid,
+                    width,
+                    height,
+                } => remote_ui_grid_resize(ui, grid, width, height),
+                Self::GridCursorGoto { grid, row, col } => {
+                    remote_ui_grid_cursor_goto(ui, grid, row, col)
+                }
+                Self::GridScroll {
+                    grid,
+                    top,
+                    bot,
+                    left,
+                    right,
+                    rows,
+                    cols,
+                } => remote_ui_grid_scroll(ui, grid, top, bot, left, right, rows, cols),
+                Self::WinViewport {
+                    grid,
+                    win,
+                    topline,
+                    botline,
+                    curline,
+                    curcol,
+                    line_count,
+                    scroll_delta,
+                } => remote_ui_win_viewport(
+                    ui,
+                    grid,
+                    win,
+                    topline,
+                    botline,
+                    curline,
+                    curcol,
+                    line_count,
+                    scroll_delta,
+                ),
+                Self::WinViewportMargins {
+                    grid,
+                    win,
+                    top,
+                    bottom,
+                    left,
+                    right,
+                } => remote_ui_win_viewport_margins(ui, grid, win, top, bottom, left, right),
+                Self::ErrorExit { status } => remote_ui_error_exit(ui, status),
+            }
+        }
+    }
+}
+
+/// Broadcasts a scalar-only UI event to all attached remote UIs matching `target`,
+/// forwarding through the compositor first when `target` is `UiBroadcastTarget::Uncomposed`.
+fn broadcast_remote_ui_scalar(target: UiBroadcastTarget, event: RemoteUiScalarEvent) {
+    if target == UiBroadcastTarget::Uncomposed {
+        event.dispatch_compositor();
+    }
+    let mut any_call = false;
+    let mut i = 0usize;
+    // SAFETY: Every pointer returned by `attached_ui_at` is a live attached `RemoteUi`
+    // on the main thread, and `event.name()` is a static NUL-terminated C string.
+    unsafe {
+        while let Some(ui) = super::attached_ui_at(i) {
+            if target.matches_ui((*ui).composed) {
+                event.dispatch_to_ui(ui);
+                any_call = true;
+            }
+            i += 1;
+        }
+        if any_call {
+            reovim_ui_log(event.name().as_ptr().cast());
+        }
+    }
+}
+
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
 pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
     unsafe {
@@ -370,88 +615,23 @@ pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: Api
 }
 
 pub unsafe extern "C" fn ui_call_update_menu() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_update_menu(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"update_menu".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::UpdateMenu);
 }
 
 pub unsafe extern "C" fn ui_call_busy_start() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_busy_start(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"busy_start".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::BusyStart);
 }
 
 pub unsafe extern "C" fn ui_call_busy_stop() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_busy_stop(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"busy_stop".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::BusyStop);
 }
 
 pub unsafe extern "C" fn ui_call_mouse_on() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_mouse_on(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"mouse_on".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::MouseOn);
 }
 
 pub unsafe extern "C" fn ui_call_mouse_off() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_mouse_off(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"mouse_off".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::MouseOff);
 }
 
 pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
@@ -472,54 +652,15 @@ pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
 }
 
 pub unsafe extern "C" fn ui_call_bell() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_bell(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"bell".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Bell);
 }
 
 pub unsafe extern "C" fn ui_call_visual_bell() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_visual_bell(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"visual_bell".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::VisualBell);
 }
 
 pub unsafe extern "C" fn ui_call_flush() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_flush(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"flush".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Flush);
 }
 
 pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
@@ -529,20 +670,7 @@ pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
 }
 
 pub unsafe extern "C" fn ui_call_suspend() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_suspend(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"suspend".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Suspend);
 }
 
 pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
@@ -631,20 +759,7 @@ pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
 }
 
 pub unsafe extern "C" fn ui_call_stop() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_stop(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"stop".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Stop);
 }
 
 pub unsafe extern "C" fn ui_call_default_colors_set(
@@ -654,20 +769,16 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
     cterm_fg: i64,
     cterm_bg: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_default_colors_set(ui.cast(), rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"default_colors_set".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::DefaultColorsSet {
+            rgb_fg,
+            rgb_bg,
+            rgb_sp,
+            cterm_fg,
+            cterm_bg,
+        },
+    );
 }
 
 /// Whether any attached UI asked for `ext_hlstate`, the only consumer of `hl_attr_define` info.
@@ -723,90 +834,46 @@ pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
 }
 
 pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64) {
-    unsafe {
-        ui_comp_grid_resize(grid, width, height);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if !(*ui).composed {
-                remote_ui_grid_resize(ui.cast(), grid, width, height);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_resize".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridResize {
+            grid,
+            width,
+            height,
+        },
+    );
 }
 
 pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, height: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if (*ui).composed {
-                remote_ui_grid_resize(ui.cast(), grid, width, height);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_resize".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Composed,
+        RemoteUiScalarEvent::GridResize {
+            grid,
+            width,
+            height,
+        },
+    );
 }
 
 pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_grid_clear(ui.cast(), grid);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_clear".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::GridClear { grid },
+    );
 }
 
 pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
-    unsafe {
-        ui_comp_grid_cursor_goto(grid, row, col);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if !(*ui).composed {
-                remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_cursor_goto".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridCursorGoto { grid, row, col },
+    );
 }
 
 pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if (*ui).composed {
-                remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_cursor_goto".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Composed,
+        RemoteUiScalarEvent::GridCursorGoto { grid, row, col },
+    );
 }
 
 pub unsafe extern "C" fn ui_call_grid_scroll(
@@ -818,21 +885,18 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
     rows: i64,
     cols: i64,
 ) {
-    unsafe {
-        ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if !(*ui).composed {
-                remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_scroll".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridScroll {
+            grid,
+            top,
+            bot,
+            left,
+            right,
+            rows,
+            cols,
+        },
+    );
 }
 
 pub unsafe extern "C" fn ui_composed_call_grid_scroll(
@@ -844,20 +908,18 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
     rows: i64,
     cols: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if (*ui).composed {
-                remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_scroll".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Composed,
+        RemoteUiScalarEvent::GridScroll {
+            grid,
+            top,
+            bot,
+            left,
+            right,
+            rows,
+            cols,
+        },
+    );
 }
 
 pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
@@ -1058,30 +1120,19 @@ pub unsafe extern "C" fn ui_call_win_viewport(
     line_count: i64,
     scroll_delta: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_win_viewport(
-                    ui.cast(),
-                    grid,
-                    win,
-                    topline,
-                    botline,
-                    curline,
-                    curcol,
-                    line_count,
-                    scroll_delta,
-                );
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"win_viewport".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::WinViewport {
+            grid,
+            win,
+            topline,
+            botline,
+            curline,
+            curcol,
+            line_count,
+            scroll_delta,
+        },
+    );
 }
 
 pub unsafe extern "C" fn ui_call_win_viewport_margins(
@@ -1092,20 +1143,17 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
     left: i64,
     right: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_win_viewport_margins(ui.cast(), grid, win, top, bottom, left, right);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"win_viewport_margins".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::WinViewportMargins {
+            grid,
+            win,
+            top,
+            bottom,
+            left,
+            right,
+        },
+    );
 }
 
 pub unsafe extern "C" fn ui_call_win_extmark(
@@ -1305,20 +1353,10 @@ pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: b
 }
 
 pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while let Some(ui) = super::attached_ui_at(i) {
-            if true {
-                remote_ui_error_exit(ui.cast(), status);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"error_exit".as_ptr().cast());
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::ErrorExit { status },
+    );
 }
 
 #[cfg(test)]
@@ -1386,5 +1424,47 @@ mod tests {
         assert_eq!(UiEventScalar::Bool(true).to_api_object().kind, 1);
         assert_eq!(UiEventScalar::Int(-7).to_api_object().kind, 2);
         assert_eq!(UiEventScalar::Window(1001).to_api_object().kind, 9);
+    }
+
+    #[test]
+    fn ui_broadcast_target_matches_composed_and_uncomposed_uis() {
+        assert!(UiBroadcastTarget::All.matches_ui(false));
+        assert!(UiBroadcastTarget::All.matches_ui(true));
+        assert!(UiBroadcastTarget::Uncomposed.matches_ui(false));
+        assert!(!UiBroadcastTarget::Uncomposed.matches_ui(true));
+        assert!(!UiBroadcastTarget::Composed.matches_ui(false));
+        assert!(UiBroadcastTarget::Composed.matches_ui(true));
+    }
+
+    #[test]
+    fn remote_ui_scalar_event_names_match_protocol() {
+        assert_eq!(RemoteUiScalarEvent::UpdateMenu.name(), c"update_menu");
+        assert_eq!(RemoteUiScalarEvent::Bell.name(), c"bell");
+        assert_eq!(RemoteUiScalarEvent::Flush.name(), c"flush");
+        assert_eq!(
+            RemoteUiScalarEvent::GridResize {
+                grid: 1,
+                width: 80,
+                height: 24,
+            }
+            .name(),
+            c"grid_resize"
+        );
+        assert_eq!(
+            RemoteUiScalarEvent::WinViewportMargins {
+                grid: 2,
+                win: 1000,
+                top: 1,
+                bottom: 0,
+                left: 0,
+                right: 0,
+            }
+            .name(),
+            c"win_viewport_margins"
+        );
+        assert_eq!(
+            RemoteUiScalarEvent::ErrorExit { status: 1 }.name(),
+            c"error_exit"
+        );
     }
 }
