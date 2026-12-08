@@ -552,14 +552,7 @@ pub(super) fn entry_stdio_channel() -> bool {
 }
 
 pub(super) fn entry_has_files() -> bool {
-    // SAFETY: `global_alist` is a valid global `GArray` on the main thread.
-    unsafe {
-        (*globals_retired::global_alist
-            .get()
-            .cast_const()
-            .cast::<crate::garray::GArray>())
-        .len > 0
-    }
+    !super::params::with_global_alist(|alist| alist.is_empty())
 }
 
 pub(super) fn entry_has_terminal() -> bool {

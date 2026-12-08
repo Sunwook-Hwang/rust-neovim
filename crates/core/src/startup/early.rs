@@ -3,7 +3,7 @@
 
 use super::{
     globals_retired, main_retired as host,
-    params::{StartupParams, global_alist, global_alist_mut},
+    params::{StartupParams, global_alist_mut, with_global_alist},
 };
 use crate::{
     allocation::xfree,
@@ -111,12 +111,11 @@ fn init_path(exename: &core::ffi::CStr) {
 pub(super) fn get_fname() -> *mut c_char {
     // SAFETY: `global_alist` is initialized on the main thread; `entries()` returns valid `ArgEntry` records.
     unsafe {
-        let first = global_alist()
-            .entries()
-            .first()
-            .map_or(core::ptr::null_mut(), |e| {
+        let first = with_global_alist(|alist| {
+            alist.entries().first().map_or(core::ptr::null_mut(), |e| {
                 core::ptr::from_ref(e).cast_mut().cast()
-            });
+            })
+        });
         alist_name(first).cast()
     }
 }
@@ -126,13 +125,16 @@ pub(super) fn set_argf_var() {
     unsafe {
         let namebuf = globals_retired::NameBuff.get().cast::<c_char>();
         let list = tv_list_alloc(-3);
-        for entry in global_alist().entries() {
-            let name = alist_name(core::ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>();
-            if !name.is_null() {
-                entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
-                tv_list_append_string(list, namebuf.cast(), -1);
+        with_global_alist(|alist| {
+            for entry in alist.entries() {
+                let name =
+                    alist_name(core::ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>();
+                if !name.is_null() {
+                    entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
+                    tv_list_append_string(list, namebuf.cast(), -1);
+                }
             }
-        }
+        });
         reovim_header_list_lock(list.cast(), 2, false);
         set_vim_var_list(host::VV_ARGF, list);
     }

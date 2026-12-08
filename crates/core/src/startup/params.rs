@@ -41,16 +41,19 @@ impl ArgList {
             }
         }
     }
+    /// Returns `true` when the argument list contains no entries.
+    #[inline]
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.len <= 0
+    }
 }
 
-/// Returns a shared reference to the editor's `global_alist`.
-///
-/// # Safety
-/// Must be called on the editor main thread with no concurrent mutable borrow of `global_alist`.
+/// Runs `f` with a shared reference to the editor's `global_alist`.
 #[inline]
-pub(super) unsafe fn global_alist() -> &'static ArgList {
-    // SAFETY: `global_alist` is a 32-byte 8-byte-aligned global storing an `alist_T`.
-    unsafe { &*super::globals_retired::global_alist.get().cast::<ArgList>() }
+pub(super) fn with_global_alist<R>(f: impl FnOnce(&ArgList) -> R) -> R {
+    // SAFETY: `global_alist` is a 32-byte 8-byte-aligned global storing an `alist_T` on the main thread.
+    let list = unsafe { &*super::globals_retired::global_alist.get().cast::<ArgList>() };
+    f(list)
 }
 
 /// Returns a mutable reference to the editor's `global_alist`.

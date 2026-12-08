@@ -3,7 +3,7 @@
 
 use super::{
     globals_retired, main_retired as host,
-    params::{StartupParams, global_alist},
+    params::{StartupParams, with_global_alist},
 };
 use crate::{
     upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover,
@@ -76,7 +76,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
     unsafe {
         match p.window_count {
             -1 => p.window_count = 1,
-            0 => p.window_count = global_alist().entries.len,
+            0 => p.window_count = with_global_alist(|alist| alist.entries.len),
             _ => {}
         }
         if p.window_count > 1 {
@@ -255,13 +255,14 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                     ptr::null_mut()
                 };
                 reovim_base::editor_globals::set_swap_exists_did_quit(false);
-                let entries = global_alist().entries();
-                let name = usize::try_from(arg)
-                    .ok()
-                    .and_then(|idx| entries.get(idx))
-                    .map_or(ptr::null_mut(), |entry| {
-                        alist_name(ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>()
-                    });
+                let name = with_global_alist(|alist| {
+                    usize::try_from(arg)
+                        .ok()
+                        .and_then(|idx| alist.entries().get(idx))
+                        .map_or(ptr::null_mut(), |entry| {
+                            alist_name(ptr::from_ref(entry).cast_mut().cast()).cast::<c_char>()
+                        })
+                });
                 do_ecmd(
                     0,
                     name.cast(),
@@ -278,7 +279,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
                     }
                     advance = false;
                 }
-                if arg == global_alist().entries.len - 1 {
+                if arg == with_global_alist(|alist| alist.entries.len) - 1 {
                     reovim_base::editor_globals::set_arg_had_last(true);
                 }
                 arg += 1;
