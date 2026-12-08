@@ -156,10 +156,10 @@ pub(crate) fn col_off2(win: WindowRef) -> i32 {
 }
 // Fixed fold columns have no fold-update callback. Keep the pair local;
 // automatic columns can reenter user code and must retain separate reads.
-pub(crate) unsafe fn col_offsets(w: *mut c_void) -> (i32, i32) {
-    // SAFETY: Caller passes a valid live `win_T` pointer and `p_cpo` is initialized.
+pub(crate) fn col_offsets(win: WindowRef) -> (i32, i32) {
+    let w = win.as_ptr();
+    // SAFETY: `win` is a live `WindowRef` and `p_cpo` is initialized.
     unsafe {
-        let win = WindowRef::from_raw_unchecked(w);
         let fold = *win.read(win::FOLDCOLUMN).cast_const();
         if fold == b'a' {
             return (col_off(win), col_off2(win));
@@ -289,11 +289,11 @@ pub(crate) fn validate_vcol(win: WindowRef) {
             return;
         }
         plines::vvcol(
-            win.as_ptr(),
-            position(win),
-            ptr::null_mut(),
-            win.field(win::VIRTUAL_COLUMN),
-            ptr::null_mut(),
+            win,
+            &mut *position(win),
+            None,
+            Some(&mut *win.field(win::VIRTUAL_COLUMN)),
+            None,
         );
         redraw_column(win);
         *flags(win) |= 4;

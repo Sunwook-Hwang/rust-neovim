@@ -27,7 +27,10 @@ pub static reovim_plines_native_callbacks: [Callback; 1] =
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `plines.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
+     // SAFETY: Caller upholds the C entry-point contract of the retired `plines.c`.
+     unsafe{$body}
+ }
 }}
 type Window = *mut c_void;
 entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32,reovim_win_chartabsize(w,p,col));

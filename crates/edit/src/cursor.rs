@@ -255,7 +255,7 @@ fn coladvance2(
             if wcol == MAXCOL {
                 if !more {
                     let (mut s, mut e) = (0, 0);
-                    plines::vcol(w_ptr, pos_ptr, &mut s, ptr::null_mut(), &mut e);
+                    plines::vcol(w, pos, Some(&mut s), None, Some(&mut e));
                     pos.extra = e - s;
                 }
             } else {
@@ -382,7 +382,7 @@ pub(crate) fn check_cursor_col(w: WindowRef) {
                 p.extra = oldadd - p.col;
                 if p.col + 1 < len {
                     let (mut s, mut e) = (0, 0);
-                    plines::vcol(w_ptr, &raw mut *p, &mut s, ptr::null_mut(), &mut e);
+                    plines::vcol(w, p, Some(&mut s), None, Some(&mut e));
                     p.extra = p.extra.min(e - s);
                 }
             } else {
@@ -430,7 +430,7 @@ pub fn reovim_set_leftcol(left: i32) -> bool {
             reovim_coladvance(w, (i64::from(w.read(win::LEFTCOL)) + siso) as i32);
         }
         let (mut start, mut end) = (0, 0);
-        plines::vvcol(w_ptr, cursor(w), &mut start, ptr::null_mut(), &mut end);
+        plines::vvcol(w, &mut *cursor(w), Some(&mut start), None, Some(&mut end));
         if end > last as i32 {
             moved = true;
             reovim_coladvance(w, start - 1);
@@ -558,13 +558,7 @@ pub fn reovim_getviscol() -> i32 {
     unsafe {
         let w = WindowRef::from_raw_unchecked(*current_win());
         let mut column = 0;
-        plines::vvcol(
-            w.as_ptr(),
-            cursor(w),
-            &mut column,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
+        plines::vvcol(w, &mut *cursor(w), Some(&mut column), None, None);
         column
     }
 }
@@ -578,13 +572,7 @@ pub fn reovim_getviscol2(column: i32, extra: i32) -> i32 {
             extra,
         };
         let mut result = 0;
-        plines::vvcol(
-            w.as_ptr(),
-            &mut position,
-            &mut result,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
+        plines::vvcol(w, &mut position, Some(&mut result), None, None);
         result
     }
 }
