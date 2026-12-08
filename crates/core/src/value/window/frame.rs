@@ -3694,72 +3694,61 @@ fn win_move_after(moved_live: Option<LiveWindowMut<'_>>, after_ref: Option<LiveW
     enter_window(Some(moved_live.as_ref()), false);
 }
 export!(live_win_mut_win reovim_win_move_after,win_move_after,()->());
-pub(super) fn win_splitmove(live_win: Option<LiveWindow<'_>>, size: i32, flags: i32) -> i32 {
+pub(super) fn win_splitmove(live_win: Option<LiveWindowMut<'_>>, size: i32, flags: i32) -> i32 {
     use reovim_base::typed_refs::win;
-    let Some(live_win) = live_win else {
+    let Some(mut live_win) = live_win else {
         return 0;
     };
-    let window = live_win.as_ptr();
-    let height = live_win.read(win::HEIGHT);
-    if super::one_window_live(live_win, None) {
+    let height = live_win.as_ref().read(win::HEIGHT);
+    if super::one_window_live(live_win.as_ref(), None) {
         return 1;
     }
-    if super::host::is_window_aucmd(live_win) || check_split_disallowed_live(Some(live_win)) == 0 {
+    if super::host::is_window_aucmd(live_win.as_ref())
+        || check_split_disallowed_live(Some(live_win.as_ref())) == 0
+    {
         return 0;
     }
-    // SAFETY: `live_win` is a live `win_T` on the editor main thread.
-    unsafe {
-        let mut direction = 0;
-        let mut alternate = ptr::null_mut();
-        if live_win.is_floating() {
-            win_remove(LiveWindowMut::from_raw(window).as_mut(), None);
-        } else {
-            winframe_remove(
-                Some(live_win),
-                Some(&mut direction),
-                None,
-                Some(&mut alternate),
-            );
-            win_remove(LiveWindowMut::from_raw(window).as_mut(), None);
-            last_status(false);
-            win_comp_pos();
-        }
-        if win_split_ins(
-            size,
-            flags,
-            Some(live_win),
-            direction,
-            LiveFrame::from_raw(alternate),
-        )
-        .is_null()
-        {
-            if !live_win.is_floating() {
-                winframe_restore(Some(live_win), direction, LiveFrame::from_raw(alternate));
-            }
-            win_append(
-                LiveWindowMut::from_raw(live_win.read(win::PREV)),
-                LiveWindowMut::from_raw(window),
-                None,
-            );
-            return 0;
-        }
-        if size == 0
-            && flags & crate::value::window::SPLIT_VERTICAL == 0
-            && super::host::curtab_live()
-                .is_some_and(|ct| super::tabpage_win_valid_live(ct, live_win.raw()))
-            && !live_win.is_floating()
-        {
-            win_setheight_win(height, LiveWindowMut::from_raw(window));
-            if *super::host::equal_always() != 0 {
-                let is_cur =
-                    super::host::curwin_live().is_some_and(|cw| cw.raw() == live_win.raw());
-                win_equal(super::host::curwin_live(), is_cur, i32::from(b'v'));
-            }
-        }
-        1
+    let mut direction = 0;
+    let mut alternate = ptr::null_mut();
+    if live_win.as_ref().is_floating() {
+        win_remove(Some(&mut live_win), None);
+    } else {
+        winframe_remove(
+            Some(live_win.as_ref()),
+            Some(&mut direction),
+            None,
+            Some(&mut alternate),
+        );
+        win_remove(Some(&mut live_win), None);
+        last_status(false);
+        win_comp_pos();
     }
+    let alt_frame = FrameRef::from_raw(alternate).and_then(|r| find_frame_in_tab(None, r));
+    if win_split_ins(size, flags, Some(live_win.as_ref()), direction, alt_frame).is_null() {
+        if !live_win.as_ref().is_floating() {
+            winframe_restore(Some(live_win.as_ref()), direction, alt_frame);
+        }
+        let mut cur_tab = super::host::curtab_live_mut();
+        let prev_win = WindowRef::from_raw(live_win.as_ref().read(win::PREV))
+            .and_then(|prev_ref| super::find_tabpage_win_live_mut(cur_tab.as_mut()?, prev_ref));
+        win_append(prev_win, Some(live_win), None);
+        return 0;
+    }
+    let win_raw = live_win.as_ref().raw();
+    if size == 0
+        && flags & crate::value::window::SPLIT_VERTICAL == 0
+        && super::host::curtab_live().is_some_and(|ct| super::tabpage_win_valid_live(ct, win_raw))
+        && !live_win.as_ref().is_floating()
+    {
+        win_setheight_win(height, Some(live_win));
+        if super::host::equal_always_val() {
+            let is_cur = super::host::curwin_live().is_some_and(|cw| cw.raw() == win_raw);
+            win_equal(super::host::curwin_live(), is_cur, i32::from(b'v'));
+        }
+    }
+    1
 }
-export!(live_win reovim_win_splitmove,win_splitmove,(size:i32,flags:i32)->i32);
+export!(live_win_mut reovim_win_splitmove,win_splitmove,(size:i32,flags:i32)->i32);
 fn win_split(size: i32, mut flags: i32) -> i32 {
     if check_split_disallowed_live(super::host::curwin_live()) == 0 {
         return 0;
@@ -7635,7 +7624,7 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
                     } else {
                         super::SPLIT_BOTTOM
                     };
-                    win_splitmove(super::host::curwin_live(), count, flags);
+                    win_splitmove(super::host::curwin_live_mut(), count, flags);
                 }
             }
             61 => {

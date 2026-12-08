@@ -2003,9 +2003,10 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         goto_window_live(target);
     }
     if host::curwin_live() == Some(target)
-        && host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw()))
+        && let Some(mut cur_tab) = host::curtab_live_mut()
+        && let Some(wp_mut) = find_tabpage_win_live_mut(&mut cur_tab, wp.raw())
     {
-        if crate::value::window::frame::win_splitmove(Some(wp), size, flags) == 1 {
+        if crate::value::window::frame::win_splitmove(Some(wp_mut), size, flags) == 1 {
             ret.set_number(0);
         }
     } else {
@@ -3727,6 +3728,11 @@ pub mod host {
     #[inline]
     pub fn set_message_row(val: i32) {
         write_global(message_row(), val);
+    }
+
+    #[inline]
+    pub fn equal_always_val() -> bool {
+        read_global(equal_always()) != 0
     }
 
     #[inline]
