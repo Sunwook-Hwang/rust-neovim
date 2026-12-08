@@ -190,9 +190,18 @@ pub mod host_fns {
     pub(crate) use crate::filesystem::reovim_os_fileid as file_id;
     pub(crate) use crate::paths::native::fnamecmp as compare_filename;
     #[inline]
-    pub(crate) fn full_name(name: &CStr) -> *mut u8 {
-        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread.
-        unsafe { crate::paths::full_name_save(name.as_ptr().cast_mut().cast(), cfg!(unix)) }
+    pub(crate) fn full_name(name: &CStr) -> Option<std::ffi::CString> {
+        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread;
+        // `full_name_save` returns null or an `xmalloc`-allocated NUL-terminated string.
+        unsafe {
+            let ptr = crate::paths::full_name_save(name.as_ptr().cast_mut().cast(), cfg!(unix));
+            if ptr.is_null() {
+                return None;
+            }
+            let owned = CStr::from_ptr(ptr.cast()).to_owned();
+            crate::allocation::xfree(ptr.cast());
+            Some(owned)
+        }
     }
     #[inline]
     pub(crate) fn slash_adjust(name: &mut [u8]) {

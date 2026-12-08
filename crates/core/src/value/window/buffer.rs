@@ -785,16 +785,10 @@ pub(super) fn buflist_findname_exp(filename: Option<&CStr>) -> *mut c_void {
     let Some(name) = filename else {
         return ptr::null_mut();
     };
-    let full = super::host::full_name(name);
-    if full.is_null() {
+    let Some(full) = super::host::full_name(name) else {
         return ptr::null_mut();
-    }
-    // SAFETY: `full` is a newly allocated NUL-terminated path returned by `full_name`.
-    unsafe {
-        let buffer = buflist_findname(Some(CStr::from_ptr(full.cast())));
-        crate::allocation::xfree(full.cast());
-        buffer
-    }
+    };
+    buflist_findname(Some(full.as_c_str()))
 }
 export!(cstr_opt reovim_buflist_findname_exp, buflist_findname_exp, () -> *mut c_void);
 
