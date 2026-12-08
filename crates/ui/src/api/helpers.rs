@@ -719,7 +719,6 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
 }
 /// # Safety
 /// Retains Neovim's `arena_array` C entry point contract (`arena` is null or a valid writable `Arena`).
-#[unsafe(export_name = "arena_array")]
 pub unsafe extern "C" fn arena_array(arena: *mut Arena, n: usize) -> Array {
     // SAFETY: Caller supplies null or a valid writable `Arena`.
     unsafe {
@@ -757,7 +756,6 @@ pub(crate) unsafe fn arena_array_from_slice(arena: *mut Arena, items: &[Object])
 }
 /// # Safety
 /// Retains Neovim's `arena_dict` C entry point contract (`arena` is null or a valid writable `Arena`).
-#[unsafe(export_name = "arena_dict")]
 pub unsafe extern "C" fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
     // SAFETY: Caller supplies null or a valid writable `Arena`.
     unsafe {
@@ -775,7 +773,6 @@ pub unsafe extern "C" fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
 }
 /// # Safety
 /// Retains Neovim's `arena_string` C entry point contract (`arena` is null or valid writable `Arena`, `s` is a valid `ApiString`).
-#[unsafe(export_name = "arena_string")]
 pub unsafe extern "C" fn arena_string(arena: *mut Arena, s: String) -> String {
     // SAFETY: Caller supplies null or valid writable `Arena` and valid `ApiString`.
     unsafe {
@@ -798,7 +795,6 @@ pub unsafe extern "C" fn arena_string(arena: *mut Arena, s: String) -> String {
 }
 /// # Safety
 /// Retains Neovim's `copy_string` C entry point contract (`s` is a valid `ApiString`, `arena` is null or valid writable `Arena`).
-#[unsafe(export_name = "copy_string")]
 pub unsafe extern "C" fn copy_string(s: String, arena: *mut Arena) -> String {
     // SAFETY: Caller supplies valid `ApiString` and null or valid writable `Arena`.
     unsafe {
@@ -820,7 +816,6 @@ fn cbuf_slice(bytes: &[u8]) -> String {
 }
 /// # Safety
 /// Retains Neovim's `cstr_to_string` C entry point contract (`p` is null or a valid NUL-terminated string pointer).
-#[unsafe(export_name = "cstr_to_string")]
 pub unsafe extern "C" fn cstr(p: *const u8) -> String {
     if p.is_null() {
         empty_string()
@@ -966,7 +961,6 @@ fn replace_nul_with_newline(bytes: &mut [u8]) {
 
 /// # Safety
 /// Retains Neovim's `string_to_array` C entry point contract (`s` is valid for `s.size` bytes, `arena` is null or valid writable `Arena`).
-#[unsafe(export_name = "string_to_array")]
 pub unsafe extern "C" fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
     // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`, and `arena` is valid or null.
     unsafe {
@@ -1034,7 +1028,6 @@ pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Er
 }
 /// # Safety
 /// Retains Neovim's `api_free_object` C entry point contract (`o` and its nested heap allocations are caller-owned).
-#[unsafe(export_name = "api_free_object")]
 pub unsafe extern "C" fn free_object(o: Object) {
     // SAFETY: Caller transfers ownership of `o` and its nested heap allocations.
     unsafe {
@@ -1058,7 +1051,6 @@ pub unsafe extern "C" fn free_object(o: Object) {
 }
 /// # Safety
 /// Retains Neovim's `api_free_array` C entry point contract (`a.items` owns `a.size` initialized `Object`s).
-#[unsafe(export_name = "api_free_array")]
 pub unsafe extern "C" fn free_array(a: Array) {
     // SAFETY: `a.items` owns `a.size` initialized `Object`s allocated on the canonical heap.
     unsafe {
@@ -1072,7 +1064,6 @@ pub unsafe extern "C" fn free_array(a: Array) {
 }
 /// # Safety
 /// Retains Neovim's `api_free_dict` C entry point contract (`d.items` owns `d.size` initialized `Pair`s).
-#[unsafe(export_name = "api_free_dict")]
 pub unsafe extern "C" fn free_dict(d: Dict) {
     // SAFETY: `d.items` owns `d.size` initialized `Pair`s allocated on the canonical heap.
     unsafe {
@@ -1095,14 +1086,12 @@ pub(crate) fn clear_error_ref(e: &mut Error) {
 }
 /// # Safety
 /// Retains Neovim's `api_clear_error` C entry point contract (`e` is a valid writable `Error` pointer).
-#[unsafe(export_name = "api_clear_error")]
 pub unsafe extern "C" fn clear_error(e: *mut Error) {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
     clear_error_ref(unsafe { &mut *e });
 }
 /// # Safety
 /// Retains Neovim's `copy_object` C entry point contract (`o` is a live `ApiObject` and `arena` is null or valid writable).
-#[unsafe(export_name = "copy_object")]
 pub unsafe extern "C" fn copy_object(o: Object, arena: *mut Arena) -> Object {
     // SAFETY: `o` is a live `ApiObject` and `arena` is valid or null (heap allocation).
     unsafe {
@@ -1141,7 +1130,6 @@ pub unsafe extern "C" fn copy_object(o: Object, arena: *mut Arena) -> Object {
 }
 /// # Safety
 /// Retains Neovim's `copy_array` C entry point contract (`a.items` has `a.size` initialized `Object`s and `arena` is null or valid writable).
-#[unsafe(export_name = "copy_array")]
 pub unsafe extern "C" fn copy_array(a: Array, arena: *mut Arena) -> Array {
     // SAFETY: `a.items` has `a.size` initialized `Object`s; `arena_array` zero-initializes `a.size` slots.
     unsafe {
@@ -1159,7 +1147,6 @@ pub unsafe extern "C" fn copy_array(a: Array, arena: *mut Arena) -> Array {
 }
 /// # Safety
 /// Retains Neovim's `copy_dict` C entry point contract (`d.items` has `d.size` initialized `Pair`s and `arena` is null or valid writable).
-#[unsafe(export_name = "copy_dict")]
 pub unsafe extern "C" fn copy_dict(d: Dict, arena: *mut Arena) -> Dict {
     // SAFETY: `d.items` has `d.size` initialized `Pair`s; `arena_dict` zero-initializes `d.size` slots.
     unsafe {
@@ -2089,7 +2076,6 @@ use crate::ffi::libc_ext::vsnprintf;
 /// # Safety
 /// Retains Neovim's `dict_set_var` C entry point contract.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(export_name = "dict_set_var")]
 pub unsafe extern "C" fn entry_dict_set_var(
     d: *mut VimDict,
     key: String,
@@ -2105,7 +2091,6 @@ pub unsafe extern "C" fn entry_dict_set_var(
 pub use cstr as entry_cstr_to_string;
 /// # Safety
 /// Retains Neovim's `cbuf_to_string` C entry point contract.
-#[unsafe(export_name = "cbuf_to_string")]
 pub unsafe extern "C" fn entry_cbuf_to_string(p: *const u8, n: usize) -> String {
     let slice = if n == 0 || p.is_null() {
         &[]
@@ -2121,7 +2106,6 @@ pub use arena_dict as entry_arena_dict;
 pub use arena_string as entry_arena_string;
 /// # Safety
 /// Retains Neovim's `arena_take_arraybuilder` C entry point contract.
-#[unsafe(export_name = "arena_take_arraybuilder")]
 pub unsafe extern "C" fn entry_arena_take_arraybuilder(
     arena: *mut Arena,
     b: *mut Builder,
@@ -2134,7 +2118,6 @@ pub use free_array as entry_api_free_array;
 pub use free_dict as entry_api_free_dict;
 pub use clear_error as entry_api_clear_error;
 /// Retains Neovim's `api_metadata` C entry point.
-#[unsafe(export_name = "api_metadata")]
 pub extern "C" fn entry_api_metadata() -> Object {
     metadata_cached()
 }
@@ -2144,7 +2127,6 @@ pub use copy_dict as entry_copy_dict;
 pub use copy_object as entry_copy_object;
 /// # Safety
 /// Retains Neovim's `api_dict_to_keydict` C entry point contract.
-#[unsafe(export_name = "api_dict_to_keydict")]
 pub unsafe extern "C" fn entry_api_dict_to_keydict(
     v: *mut c_void,
     hash: Hash,
@@ -2161,7 +2143,6 @@ pub use luarefs_dict as entry_api_luarefs_free_dict;
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers.
-#[unsafe(export_name = "find_buffer_by_handle")]
 pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
     handle(id, HandleKind::Buffer, unsafe { &mut *e })
@@ -2169,7 +2150,6 @@ pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> 
 /// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers (nvim-ufo, statuscol.nvim, snacks.nvim, nvim-bqf).
-#[unsafe(export_name = "find_window_by_handle")]
 pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
     handle(id, HandleKind::Window, unsafe { &mut *e })
