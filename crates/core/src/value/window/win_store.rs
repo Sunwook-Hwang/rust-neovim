@@ -320,7 +320,7 @@ pub struct Window {
     pub handle: i32,
     pub buffer: BufferId,
     pub frame: Option<FrameId>,
-    pub tabpage: TabpageId,
+    pub tabpage: Option<TabpageId>,
     pub cursor: Position,
     pub topline: i32,
     pub botline: i32,
@@ -336,12 +336,12 @@ pub struct Window {
 }
 
 impl Window {
-    /// Creates a tiled window bound to `buffer`, `frame`, and `tabpage`.
+    /// Creates a tiled window bound to `buffer`, optional `frame`, and optional `tabpage`.
     pub fn new(
         handle: i32,
         buffer: BufferId,
         frame: Option<FrameId>,
-        tabpage: TabpageId,
+        tabpage: Option<TabpageId>,
         width: i32,
         height: i32,
     ) -> Self {
@@ -458,7 +458,7 @@ impl WindowStore {
         &mut self,
         buffer: BufferId,
         frame: Option<FrameId>,
-        tabpage: TabpageId,
+        tabpage: Option<TabpageId>,
         width: i32,
         height: i32,
     ) -> WindowId {
@@ -476,7 +476,7 @@ impl WindowStore {
     pub fn open_float(
         &mut self,
         buffer: BufferId,
-        tabpage: TabpageId,
+        tabpage: Option<TabpageId>,
         config: FloatConfig,
     ) -> WindowId {
         let handle = self.alloc_handle();
@@ -534,7 +534,7 @@ impl WindowStore {
     pub fn windows_in_tab(&self, tabpage: TabpageId) -> Vec<WindowId> {
         self.arena
             .iter()
-            .filter_map(|(id, w)| (w.tabpage == tabpage).then_some(id))
+            .filter_map(|(id, w)| (w.tabpage == Some(tabpage)).then_some(id))
             .collect()
     }
 
@@ -624,7 +624,7 @@ mod tests {
     fn window_options_typed_get_set_and_type_mismatch() {
         let (b1, _, f1, t1, _) = make_context();
         let mut store = WindowStore::new();
-        let w = store.open_window(b1, Some(f1), t1, 80, 24);
+        let w = store.open_window(b1, Some(f1), Some(t1), 80, 24);
 
         assert_eq!(
             store.get_option(w, WinOptField::Wrap),
@@ -664,10 +664,10 @@ mod tests {
     fn open_float_and_handle_lookup_start_at_1000() {
         let (b1, _, f1, t1, _) = make_context();
         let mut store = WindowStore::new();
-        let tiled = store.open_window(b1, Some(f1), t1, 80, 24);
+        let tiled = store.open_window(b1, Some(f1), Some(t1), 80, 24);
         let float_w = store.open_float(
             b1,
-            t1,
+            Some(t1),
             FloatConfig {
                 width: 30,
                 height: 10,
@@ -687,8 +687,8 @@ mod tests {
     fn winclosed_reentrancy_invalidates_closed_window_id() {
         with_window_store_mut(|s| s.clear());
         let (b1, _, f1, t1, _) = make_context();
-        let w1 = with_window_store_mut(|s| s.open_window(b1, Some(f1), t1, 80, 24));
-        let w2 = with_window_store_mut(|s| s.open_window(b1, Some(f1), t1, 40, 24));
+        let w1 = with_window_store_mut(|s| s.open_window(b1, Some(f1), Some(t1), 80, 24));
+        let w2 = with_window_store_mut(|s| s.open_window(b1, Some(f1), Some(t1), 40, 24));
         assert!(with_window_store_mut(|s| s.set_curwin(w2)));
         assert_eq!(curwin_id(), Some(w2));
 
@@ -717,9 +717,9 @@ mod tests {
     fn windows_for_buffer_and_tab_filter_accurately() {
         let (b1, b2, f1, t1, t2) = make_context();
         let mut store = WindowStore::new();
-        let w1 = store.open_window(b1, Some(f1), t1, 80, 24);
-        let w2 = store.open_window(b2, Some(f1), t1, 80, 24);
-        let w3 = store.open_window(b1, Some(f1), t2, 80, 24);
+        let w1 = store.open_window(b1, Some(f1), Some(t1), 80, 24);
+        let w2 = store.open_window(b2, Some(f1), Some(t1), 80, 24);
+        let w3 = store.open_window(b1, Some(f1), Some(t2), 80, 24);
 
         assert_eq!(store.windows_in_tab(t1), vec![w1, w2]);
         assert_eq!(store.windows_in_tab(t2), vec![w3]);

@@ -2932,6 +2932,7 @@ pub unsafe extern "C" fn reovim_restore_snapshot(index: i32, close: i32) {
 pub mod buffer_store;
 mod consts;
 mod direct;
+pub mod editor_state;
 pub mod eval_retired;
 pub mod frame;
 pub mod frame_store;
