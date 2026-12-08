@@ -12,7 +12,6 @@ use super::{
 };
 use crate::{
     garray::string_len,
-    maps::{Map, MapHash, Set},
     message::{emsg, msg_putchar},
     script::api_object::{ApiObject, ApiString},
     value::abi_types::{Commands, Config},
@@ -139,21 +138,6 @@ const EMPTY_COMMANDS: Commands = Commands {
     capacity: 0,
     items: ptr::null_mut(),
 };
-const EMPTY_MAP: Map = Map {
-    set: Set {
-        hash: MapHash {
-            buckets: 0,
-            size: 0,
-            occupied: 0,
-            upper: 0,
-            keys: 0,
-            capacity: 0,
-            hash: ptr::null_mut(),
-        },
-        keys: ptr::null_mut(),
-    },
-    values: ptr::null_mut(),
-};
 
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
 unsafe impl Sync for EventName {}
@@ -164,26 +148,16 @@ pub(crate) static autocmds: SyncCell<[Commands; NUM_EVENTS]> =
     SyncCell::new([EMPTY_COMMANDS; NUM_EVENTS]);
 /// `static AutoPatCmd *active_apc_list = NULL;`
 pub(crate) static active_apc_list: SyncCell<*mut ActiveCommand> = SyncCell::new(ptr::null_mut());
-/// `static int next_augroup_id = 1;`
-pub(crate) static next_augroup_id: SyncCell<i32> = SyncCell::new(1);
-/// `static const char *deleted_augroup = NULL;`
-pub(crate) static deleted_augroup: SyncCell<*const u8> = SyncCell::new(ptr::null());
-/// `static int current_augroup = AUGROUP_DEFAULT;`
-pub(crate) static current_augroup: SyncCell<i32> = SyncCell::new(-1);
 /// `static bool au_need_clean = false;`
 pub(crate) static au_need_clean: SyncCell<bool> = SyncCell::new(false);
 /// `static int autocmd_blocked = 0;`
-pub(crate) static autocmd_blocked: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static autocmd_blocked: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(0);
 /// `static bool autocmd_nested = false;`
 pub(crate) static autocmd_nested: SyncCell<bool> = SyncCell::new(false);
-/// `static bool autocmd_include_groups = false;`
-pub(crate) static autocmd_include_groups: SyncCell<bool> = SyncCell::new(false);
 /// `static bool termresponse_changed = false;`
-pub(crate) static termresponse_changed: SyncCell<bool> = SyncCell::new(false);
-/// `static Map(String, int) map_augroup_name_to_id = MAP_INIT;`
-pub(crate) static map_augroup_name_to_id: SyncCell<Map> = SyncCell::new(EMPTY_MAP);
-/// `static Map(int, String) map_augroup_id_to_name = MAP_INIT;`
-pub(crate) static map_augroup_id_to_name: SyncCell<Map> = SyncCell::new(EMPTY_MAP);
+pub(crate) static termresponse_changed: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 /// `static int reovim_autocmd_nesting;`
 pub(crate) static reovim_autocmd_nesting: SyncCell<i32> = SyncCell::new(0);
 /// `static bool reovim_autocmd_shell_busy;`
@@ -602,6 +576,26 @@ entry_fn!(
     get_event_name_no_group(xp: *mut c_void, idx: i32, win: bool) -> *mut u8,
     groups::reovim_autocmd_event_no_group(xp, idx, win, NO_HOST)
 );
+entry_fn!(
+    augroup_name(group: i32) -> *mut u8,
+    groups::reovim_autocmd_group_name(group, NO_HOST)
+);
+entry_fn!(
+    expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8,
+    groups::reovim_autocmd_expand_group(xp, idx, NO_HOST)
+);
+entry_fn!(
+    expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8,
+    groups::reovim_autocmd_expand_event(xp, idx, NO_HOST)
+);
+entry_fn!(
+    block_autocmds() -> (),
+    dispatch::reovim_autocmd_block()
+);
+entry_fn!(
+    is_autocmd_blocked() -> bool,
+    dispatch::reovim_autocmd_is_blocked()
+);
 
 entries! {
     autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
@@ -614,7 +608,6 @@ entries! {
     augroup_del(name: *const u8, stupid_legacy_mode: bool) -> () =
         groups::reovim_autocmd_group_delete[NO_HOST];
     augroup_find(name: *const u8) -> i32 = groups::reovim_autocmd_group_find[NO_HOST];
-    augroup_name(group: i32) -> *mut u8 = groups::reovim_autocmd_group_name[NO_HOST];
     augroup_exists(name: *const u8) -> bool = groups::reovim_autocmd_group_exists[NO_HOST];
     do_augroup(arg: *mut u8, del_group: bool) -> () = commands::reovim_autocmd_group_command[NO_HOST];
     free_all_autocmds() -> () = registry::reovim_autocmd_free_all[NO_HOST];
@@ -649,15 +642,11 @@ entries! {
                           retval: *mut i32) -> bool = dispatch::reovim_autocmd_apply_retval[];
     has_event(event: i32) -> bool = dispatch::reovim_autocmd_has_event[];
     trigger_cursorhold() -> bool = dispatch::reovim_autocmd_trigger_cursorhold[];
-    block_autocmds() -> () = dispatch::reovim_autocmd_block[];
     unblock_autocmds() -> () = dispatch::reovim_autocmd_unblock[];
-    is_autocmd_blocked() -> bool = dispatch::reovim_autocmd_is_blocked[];
     has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool =
         execution::reovim_autocmd_has_match[NO_HOST];
-    expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8 = groups::reovim_autocmd_expand_group[NO_HOST];
     set_context_in_autocmd(xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8 =
         commands::reovim_autocmd_context[NO_HOST];
-    expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8 = groups::reovim_autocmd_expand_event[NO_HOST];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
     au_exists(arg: *const u8) -> bool = groups::reovim_autocmd_exists[NO_HOST];
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];

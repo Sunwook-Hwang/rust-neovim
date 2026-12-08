@@ -6,7 +6,6 @@ use super::{
 use crate::{
     event::multiqueue::{self, Queue},
     garray::string_len,
-    script::api_object::ApiString,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -250,40 +249,22 @@ unsafe fn group(arg: *mut u8, delete: bool) {
             if *arg == 0 {
                 super::retired::reovim_autocmd_command_message(10, ptr::null(), 0);
             } else {
-                groups::delete(arg, true);
+                groups::reovim_autocmd_group_delete(arg, true, ptr::null());
             }
         } else if core::ffi::CStr::from_ptr(arg.cast())
             .to_bytes()
             .eq_ignore_ascii_case(b"end")
         {
-            *crate::autocmd::groups::CURRENT = -1;
+            groups::set_current_group(-1);
         } else if *arg != 0 {
-            *crate::autocmd::groups::CURRENT = groups::add(arg);
+            let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+            groups::set_current_group(groups::add_bytes(bytes));
         } else {
             super::retired::reovim_autocmd_command_message(0, ptr::null(), 0);
             super::retired::reovim_autocmd_command_message(1, ptr::null(), 0);
-            let mut i = 0;
-            while i < (*crate::autocmd::registry::NAMES).set.hash.keys {
-                let name = *(*crate::autocmd::registry::NAMES)
-                    .set
-                    .keys
-                    .cast::<ApiString>()
-                    .add(i as usize);
-                let value = *(*crate::autocmd::registry::NAMES)
-                    .values
-                    .cast::<i32>()
-                    .add(i as usize);
-                super::retired::reovim_autocmd_command_message(
-                    2,
-                    if value > 0 {
-                        name.data
-                    } else {
-                        groups::name(value)
-                    },
-                    0,
-                );
+            for display_name in groups::list_display_names() {
+                super::retired::reovim_autocmd_command_message(2, display_name.as_ptr(), 0);
                 super::retired::reovim_autocmd_command_message(2, c"  ".as_ptr().cast(), 0);
-                i += 1;
             }
             super::retired::reovim_autocmd_command_message(3, ptr::null(), 0);
             super::retired::reovim_autocmd_command_message(4, ptr::null(), 0);
@@ -303,9 +284,9 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
             arg = c"".as_ptr().cast_mut().cast();
             group = -3;
         } else {
-            group = groups::argument_group(&mut arg);
+            group = groups::reovim_autocmd_argument_group(&mut arg, ptr::null());
         }
-        let mut pattern = groups::event_skip(arg, group != -3);
+        let mut pattern = groups::reovim_autocmd_event_skip(arg, group != -3, ptr::null());
         if pattern.is_null() {
             return;
         }
@@ -412,9 +393,9 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
 unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
     // SAFETY: Caller guarantees `xp` is a valid `expand_T` and `arg` is a mutable NUL-terminated C string.
     unsafe {
-        *crate::autocmd::groups::INCLUDE.cast_mut() = false;
+        groups::set_include_groups(false);
         let p = arg;
-        let mut group = groups::argument_group(&mut arg);
+        let mut group = groups::reovim_autocmd_argument_group(&mut arg, ptr::null());
         if *arg == 0 && group != -3 && !white(*arg.sub(1)) {
             arg = p;
             group = -3;
@@ -426,7 +407,7 @@ unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8
                 pattern_offset,
             } => {
                 if include_groups {
-                    *crate::autocmd::groups::INCLUDE.cast_mut() = true;
+                    groups::set_include_groups(true);
                 }
                 *field::<i32>(xp, CONTEXT) = CONTEXTS[0];
                 *field::<*mut u8>(xp, PATTERN) = arg.add(pattern_offset);

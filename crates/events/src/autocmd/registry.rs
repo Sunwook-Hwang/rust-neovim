@@ -1,8 +1,6 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
 use crate::{
     garray::string_len,
-    maps::{self, Map},
-    script::api_object::ApiString,
     value::abi_types::{Command, Commands},
 };
 use core::ptr;
@@ -192,16 +190,7 @@ export!(reovim_autocmd_free_all, () -> (),|| {
         *NEED_CLEAN=false;
     }
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
-    for i in 0..(*NAMES).set.hash.keys {
-        let name=(*NAMES).set.keys.cast::<ApiString>().add(i as usize);
-        reovim_base::array_host::free((*name).data.cast());
-    }
-    maps::reovim_map_destroy(NAMES);
-    for i in 0..(*IDS).set.hash.keys {
-        let name=(*IDS).values.cast::<ApiString>().add(i as usize);
-        reovim_base::array_host::free((*name).data.cast());
-    }
-    maps::reovim_map_destroy(IDS);
+    super::groups::clear_all();
     super::registration::free_interned_regexes();
 });
 
@@ -213,7 +202,3 @@ pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
 /// `&au_need_clean`
 pub(crate) const NEED_CLEAN: *mut bool = crate::autocmd::retired::au_need_clean.get();
-/// `&map_augroup_name_to_id`
-pub(crate) const NAMES: *mut Map = crate::autocmd::retired::map_augroup_name_to_id.get();
-/// `&map_augroup_id_to_name`
-pub(crate) const IDS: *mut Map = crate::autocmd::retired::map_augroup_id_to_name.get();

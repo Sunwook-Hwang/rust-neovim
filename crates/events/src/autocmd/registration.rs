@@ -281,7 +281,7 @@ unsafe fn register(
         if length > string_len(text) as i32 {
             return 0;
         }
-        let findgroup = resolve_group(group, *crate::autocmd::groups::CURRENT);
+        let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
         let local = local_pattern(text, length);
         let mut number = 0;
         let mut normalized = [0u8; 25];
@@ -367,7 +367,7 @@ unsafe fn register(
                 super::retired::unuse_tabpage(*TAB);
                 super::retired::use_tabpage(saved);
             }
-            (*pat).group = resolve_group(group, *crate::autocmd::groups::CURRENT);
+            (*pat).group = resolve_group(group, crate::autocmd::groups::current_group());
         }
         (*pat).refs += 1;
         if (*commands).size == (*commands).capacity {
@@ -429,7 +429,7 @@ unsafe fn event(
     unsafe {
         debug_assert!(*text != 0 || del);
         let adding = *command != 0;
-        let findgroup = resolve_group(group, *crate::autocmd::groups::CURRENT);
+        let findgroup = resolve_group(group, crate::autocmd::groups::current_group());
         if *text == 0 && del {
             registry::reovim_autocmd_delete_group_event(event, findgroup, ptr::null());
             return 1;

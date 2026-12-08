@@ -4,6 +4,7 @@ use crate::{garray::string_len, script::api_object::ApiString};
 use core::{
     ffi::{CStr, c_void},
     ptr,
+    sync::atomic::Ordering,
 };
 
 /// Selects `EVENT_CURSORHOLD` in `MODE_NORMAL_BUSY`, otherwise `EVENT_CURSORHOLDI`.
@@ -106,15 +107,23 @@ export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:boo
 export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
  if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting(){*retval=0;}did
 });
-export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
-
-pub(crate) unsafe fn is_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked() }
+pub fn reovim_autocmd_is_blocked() -> bool {
+    super::retired::autocmd_blocked.load(Ordering::Relaxed) != 0
 }
-export!(reovim_autocmd_block,()->(),h,{if *BLOCKED==0{*RESPONSE_CHANGED=false;}*BLOCKED+=1;});
+
+pub(crate) fn is_blocked() -> bool {
+    reovim_autocmd_is_blocked()
+}
+
+pub fn reovim_autocmd_block() {
+    if super::retired::autocmd_blocked.fetch_add(1, Ordering::Relaxed) == 0 {
+        super::retired::termresponse_changed.store(false, Ordering::Relaxed);
+    }
+}
+
 export!(reovim_autocmd_unblock,()->(),h,{
- *BLOCKED-=1;
- if *BLOCKED==0 && *RESPONSE_CHANGED && has_event(EVENTS[2]){
+ let prev = super::retired::autocmd_blocked.fetch_sub(1, Ordering::Relaxed);
+ if prev == 1 && super::retired::termresponse_changed.load(Ordering::Relaxed) && has_event(EVENTS[2]){
   let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
   // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
   let copy=if text.is_null(){ptr::null_mut()}else{duplicate(text,length)};
@@ -133,9 +142,9 @@ export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
 export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);reovim_base::array_host::free(old.cast());}});
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
- if !did.is_null(){*did=false;}let group=groups::argument_group(&mut arg);
+ if !did.is_null(){*did=false;}let group=groups::reovim_autocmd_argument_group(&mut arg,ptr::null());
  if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,ptr::null());return 0;}
- let mut fname=groups::event_skip(arg,group!=-3);if fname.is_null(){return 0;}
+ let mut fname=groups::reovim_autocmd_event_skip(arg,group!=-3,ptr::null());if fname.is_null(){return 0;}
  while white(*fname){fname=fname.add(1);}
  while !reovim_base::text::ends_excmd_byte(*arg as i8 as i32) && !white(*arg){
   let event=parse(arg,&mut arg);
@@ -146,8 +155,8 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  if crate::upcalls_features::reovim_upcall_feat_ex_aborting(){0}else{1}
 });
 
-pub unsafe fn is_autocmd_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked() }
+pub fn is_autocmd_blocked() -> bool {
+    reovim_autocmd_is_blocked()
 }
 
 pub mod direct {
@@ -160,10 +169,6 @@ pub mod direct {
 
 // Compile-time values that replaced `DispatchHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&autocmd_blocked`
-pub(crate) const BLOCKED: *mut i32 = crate::autocmd::retired::autocmd_blocked.get();
-/// `&termresponse_changed`
-pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `&did_cursorhold`
 pub(crate) const DID_HOLD: *const bool = crate::startup::globals_retired::did_cursorhold
     .get()

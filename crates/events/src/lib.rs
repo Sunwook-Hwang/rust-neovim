@@ -80,7 +80,10 @@ mod upcall_exports {
         ar::unblock_autocmds,
         ()
     );
-    ac_export!(reovim_upcall_ev_ac_is_autocmd_blocked, crate::autocmd::dispatch::is_blocked, () -> bool);
+    #[unsafe(export_name = "reovim_upcall_ev_ac_is_autocmd_blocked")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool {
+        crate::autocmd::dispatch::is_blocked()
+    }
     ac_export!(reovim_upcall_ev_ac_has_autocmd, ar::has_autocmd, (event: i32, sfname: *mut u8, buf: *mut c_void) -> bool);
     ac_export!(reovim_upcall_ev_ac_expand_get_augroup_name, ar::expand_get_augroup_name, (xp: *mut c_void, idx: i32) -> *mut u8);
     ac_export!(reovim_upcall_ev_ac_set_context_in_autocmd, ar::set_context_in_autocmd, (xp: *mut c_void, arg: *mut u8, doautocmd: bool) -> *mut u8);

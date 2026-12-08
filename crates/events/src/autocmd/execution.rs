@@ -576,7 +576,7 @@ export!(reovim_autocmd_has_match,(event:i32,short:*mut u8,buf:*mut c_void)->bool
 export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{
  let mut pair=ApiPair{key:ApiString{data:c"sequence".as_ptr().cast_mut().cast(),size:8},value:ApiObject{kind:4,data:ApiData{string:sequence}}};
  let mut data=ApiObject{kind:6,data:ApiData{dict:ApiDict{size:1,capacity:1,items:&mut pair}}};
- super::retired::apply_autocmds_group(RESPONSE_EVENT,ptr::null_mut(),ptr::null_mut(),true,-3,ptr::null_mut(),ptr::null_mut(),&mut data);*RESPONSE_CHANGED=true;
+ super::retired::apply_autocmds_group(RESPONSE_EVENT,ptr::null_mut(),ptr::null_mut(),true,-3,ptr::null_mut(),ptr::null_mut(),&mut data);super::retired::termresponse_changed.store(true, core::sync::atomic::Ordering::Relaxed);
 });
 
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
@@ -600,8 +600,6 @@ pub(crate) const MATCHED: *const *mut u8 = crate::startup::globals_retired::auto
     .get()
     .cast_const()
     .cast();
-/// `reovim_autocmd_dispatch_host.response_changed`
-pub(crate) const RESPONSE_CHANGED: *mut bool = crate::autocmd::retired::termresponse_changed.get();
 /// `EVENT_TERMRESPONSE`
 pub(crate) const RESPONSE_EVENT: i32 = 123;
 

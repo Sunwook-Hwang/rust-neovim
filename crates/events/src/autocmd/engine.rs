@@ -48,7 +48,7 @@ pub(super) unsafe fn apply(
         'run: {
             if event == super::COUNT
                 || (*crate::autocmd::registry::COMMANDS.add(event as usize)).size == 0
-                || *crate::autocmd::dispatch::BLOCKED != 0
+                || crate::autocmd::dispatch::is_blocked()
             {
                 break 'run;
             }
