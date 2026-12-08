@@ -42,7 +42,7 @@ pub(super) fn main_events() -> *const *mut c_void {
         .cast()
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_chanclose => super::reovim_f_chanclose,
     f_chansend => super::reovim_f_chansend,
     f_jobpid => super::reovim_f_jobpid,
@@ -50,7 +50,5 @@ funcs_retired::builtin_wrappers!(@nohost;
     f_jobstop => super::reovim_f_jobstop,
     f_sockconnect => super::reovim_f_sockconnect,
     f_stdioopen => super::reovim_f_stdioopen,
-);
-funcs_retired::builtin_wrappers!(@nohost;
     f_jobwait => super::reovim_jobwait,
 );

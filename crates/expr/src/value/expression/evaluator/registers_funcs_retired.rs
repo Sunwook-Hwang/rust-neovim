@@ -37,12 +37,14 @@ pub(super) fn select_yank(name: i32) {
     }
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_getreg => super::reovim_f_getreg,
     f_getreginfo => super::reovim_f_getreginfo,
     f_getregtype => super::reovim_f_getregtype,
+    f_setreg => super::reovim_f_setreg,
+);
+funcs_retired::builtin_wrappers!(@ret;
     f_reg_executing => super::reovim_f_reg_executing,
     f_reg_recorded => super::reovim_f_reg_recorded,
     f_reg_recording => super::reovim_f_reg_recording,
-    f_setreg => super::reovim_f_setreg,
 );

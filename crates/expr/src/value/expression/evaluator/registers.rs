@@ -14,12 +14,12 @@ const MBLOCK: i32 = 2;
 const MAUTO: i32 = -1;
 const RECORDED: *const i32 = reg_recorded.get().cast_const().cast();
 
-fn getreg_get_regname(args: &mut Value) -> i32 {
-    // SAFETY: `args` is a live `Value` and `VIM_REGISTER` slot is initialized on the main thread.
+fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
+    // SAFETY: `arg0` (if present) is a live `Value` and `VIM_REGISTER` slot is initialized on the main thread.
     unsafe {
         let mut buf = [0u8; 65];
-        let name = if args.kind != UNKNOWN {
-            let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
+        let name = if let Some(arg) = arg0 {
+            let p = crate::value::reovim_tv_get_string_buf_chk(arg, buf.as_mut_ptr());
             if p.is_null() {
                 return 0;
             }
@@ -46,20 +46,20 @@ fn getreg_get_regname(args: &mut Value) -> i32 {
     }
 }
 
-pub(crate) unsafe fn reovim_f_getreg(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_getreg(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut expression = 0;
         let mut as_list = false;
-        let name = getreg_get_regname(&mut *args);
+        let name = getreg_get_regname(args.first());
         if name == 0 {
             return;
         }
-        if (*args).kind != UNKNOWN && (*args.add(1)).kind != UNKNOWN {
+        if let Some(arg1) = args.get(1) {
             let mut error = false;
-            expression = crate::value::reovim_tv_get_number_chk(args.add(1), &mut error) as i32;
-            if !error && (*args.add(2)).kind != UNKNOWN {
-                as_list = crate::value::reovim_tv_get_number_chk(args.add(2), &mut error) != 0;
+            expression = crate::value::reovim_tv_get_number_chk(arg1, &mut error) as i32;
+            if !error && let Some(arg2) = args.get(2) {
+                as_list = crate::value::reovim_tv_get_number_chk(arg2, &mut error) != 0;
             }
             if error {
                 return;
@@ -67,35 +67,35 @@ pub(crate) unsafe fn reovim_f_getreg(args: *mut Value, ret: *mut Value) {
         }
         let flags = if expression != 0 { GREG_EXPR_SRC } else { 0 };
         if as_list {
-            (*ret).kind = LIST;
+            ret.kind = LIST;
             let mut list =
                 funcs_retired::native::get_reg_contents(name, flags | GREG_LIST).cast::<List>();
             if list.is_null() {
                 list = crate::value::reovim_tv_list_alloc(0);
             }
-            (*ret).data.list = list;
+            ret.data.list = list;
             (*list).refs += 1;
         } else {
-            (*ret).kind = STRING;
-            (*ret).data.string = funcs_retired::native::get_reg_contents(name, flags).cast();
+            ret.kind = STRING;
+            ret.data.string = funcs_retired::native::get_reg_contents(name, flags).cast();
         }
     }
 }
 
-pub(crate) unsafe fn reovim_f_getregtype(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_getregtype(args: &mut [Value], ret: &mut Value) {
+    ret.kind = STRING;
+    ret.data.string = ptr::null_mut();
+    let name = getreg_get_regname(args.first());
+    if name == 0 {
+        return;
+    }
+    // SAFETY: `buf` is a 67-byte writable stack buffer; `format_reg_type` NUL-terminates it.
     unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let name = getreg_get_regname(&mut *args);
-        if name == 0 {
-            return;
-        }
         let mut width = 0;
         let mut buf = [0u8; 67];
         let kind = funcs_retired::native::get_reg_type(name, &mut width);
         funcs_retired::native::format_reg_type(kind, width, buf.as_mut_ptr(), 67);
-        (*ret).data.string = duplicate(buf.as_ptr());
+        ret.data.string = duplicate(buf.as_ptr());
     }
 }
 
@@ -167,18 +167,18 @@ pub fn format_regtype_bytes(kind: i32, width: i32, out: &mut [u8; 67]) -> Option
     }
 }
 
-pub(crate) unsafe fn reovim_f_getreginfo(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid `args` and `ret` typval pointers on the editor main thread.
+pub(crate) fn reovim_f_getreginfo(args: &mut [Value], ret: &mut Value) {
+    let mut name = getreg_get_regname(args.first());
+    if name == 0 {
+        return;
+    }
+    if name == i32::from(b'@') {
+        name = i32::from(b'"');
+    }
+    // SAFETY: `ret` is a valid mutable `Value` on the editor main thread.
     unsafe {
-        let mut name = getreg_get_regname(&mut *args);
-        if name == 0 {
-            return;
-        }
-        if name == i32::from(b'@') {
-            name = i32::from(b'"');
-        }
         crate::value::reovim_tv_dict_alloc_ret(ret);
-        let mut dict = DictMut::from_mut_ptr((*ret).data.dict).expect("dict_alloc_ret non-null");
+        let mut dict = DictMut::from_mut_ptr(ret.data.dict).expect("dict_alloc_ret non-null");
         let list =
             funcs_retired::native::get_reg_contents(name, GREG_EXPR_SRC | GREG_LIST).cast::<List>();
         if list.is_null() {
@@ -213,33 +213,29 @@ fn return_register(name: i32, ret: &mut Value) {
     ret.data.string = unsafe { duplicate(buf.as_ptr()) };
 }
 
-pub(crate) unsafe fn reovim_f_reg_executing(_args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies a valid mutable `ret` Value.
-    let ret = unsafe { &mut *ret };
+pub(crate) fn reovim_f_reg_executing(ret: &mut Value) {
     return_register(reovim_base::editor_globals::reg_executing(), ret);
 }
 
-pub(crate) unsafe fn reovim_f_reg_recording(_args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies a valid mutable `ret` Value.
-    let ret = unsafe { &mut *ret };
+pub(crate) fn reovim_f_reg_recording(ret: &mut Value) {
     return_register(reovim_base::editor_globals::reg_recording(), ret);
 }
 
-pub(crate) unsafe fn reovim_f_reg_recorded(_args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies a valid mutable `ret` Value; `RECORDED` is a main-thread global.
-    let (recorded, ret) = unsafe { (*RECORDED, &mut *ret) };
+pub(crate) fn reovim_f_reg_recorded(ret: &mut Value) {
+    // SAFETY: `RECORDED` is a main-thread editor global.
+    let recorded = unsafe { *RECORDED };
     return_register(recorded, ret);
 }
 
-pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+pub(crate) fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut append = false;
         let mut width = -1;
         let mut kind = MAUTO;
-        (*ret).data.number = 1;
+        ret.data.number = 1;
         let mut namebuf = [0u8; 65];
-        let nameptr = crate::value::reovim_tv_get_string_buf_chk(args, namebuf.as_mut_ptr());
+        let nameptr = crate::value::reovim_tv_get_string_buf_chk(&args[0], namebuf.as_mut_ptr());
         if nameptr.is_null() {
             return;
         }
@@ -251,8 +247,8 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
         let mut point = 0i8;
         let mut regtype_buf = [0u8; 65];
         let mut pointbuf = [0u8; 65];
-        if (*args.add(1)).kind == DICT {
-            let d_ptr = (*args.add(1)).data.dict;
+        if args[1].kind == DICT {
+            let d_ptr = args[1].data.dict;
             if d_ptr.is_null() || (*d_ptr).table.used == 0 {
                 let mut lines = [ptr::null_mut(); 2];
                 funcs_retired::native::write_reg_contents_lst(
@@ -297,10 +293,10 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
                 point = name;
             }
         } else {
-            contents = args.add(1);
+            contents = &args[1];
         }
         let mut set_unnamed = false;
-        if (*args.add(2)).kind != UNKNOWN {
+        if let Some(arg2) = args.get(2) {
             if kind != MAUTO {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     c"E118: Too many arguments for function: %s".as_ptr().cast(),
@@ -309,8 +305,7 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
                 return;
             }
             let mut optionbuf = [0u8; 65];
-            let option =
-                crate::value::reovim_tv_get_string_buf_chk(args.add(2), optionbuf.as_mut_ptr());
+            let option = crate::value::reovim_tv_get_string_buf_chk(arg2, optionbuf.as_mut_ptr());
             if option.is_null() {
                 return;
             }
@@ -409,7 +404,7 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
         if point != 0 {
             registers_funcs_retired::select_yank(i32::from(point));
         }
-        (*ret).data.number = 0;
+        ret.data.number = 0;
         if set_unnamed {
             funcs_retired::native::op_reg_set_previous(name);
         }

@@ -36,10 +36,10 @@ pub(crate) unsafe fn reovim_f_inputsecret(args: *mut Value, ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_inputlist(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
+pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
-        if (*args).kind != LIST {
+        if args[0].kind != LIST {
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E686: Argument of %s must be a List".as_ptr().cast(),
                 c"inputlist()".as_ptr().cast(),
@@ -52,7 +52,7 @@ pub(crate) unsafe fn reovim_f_inputlist(args: *mut Value, ret: *mut Value) {
         reovim_base::editor_globals::set_lines_left(*ROWS);
         reovim_base::editor_globals::set_msg_scroll(1);
         funcs_retired::native::msg_clr_eos();
-        let list = (*args).data.list;
+        let list = args[0].data.list;
         let mut item = if list.is_null() {
             ptr::null_mut()
         } else {
@@ -75,7 +75,7 @@ pub(crate) unsafe fn reovim_f_inputlist(args: *mut Value, ret: *mut Value) {
             selected = if list.is_null() { 0 } else { (*list).len }
                 - (*COMMAND_ROW - reovim_base::editor_globals::mouse_row());
         }
-        (*ret).data.number = i64::from(selected);
+        ret.data.number = i64::from(selected);
     }
 }
 
@@ -91,7 +91,7 @@ pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_inputrestore(_args: *mut Value, ret: *mut Value) {
+pub(crate) fn reovim_f_inputrestore(ret: &mut Value) {
     // SAFETY: Restores typeahead buffer from ga_userinput_ptr() array via L5 input downcall.
     unsafe {
         if (*ga_userinput_ptr()).len != 0 {
@@ -109,22 +109,22 @@ pub(crate) unsafe fn reovim_f_inputrestore(_args: *mut Value, ret: *mut Value) {
                     .as_ptr()
                     .cast(),
             ));
-            (*ret).data.number = 1;
+            ret.data.number = 1;
         }
     }
 }
 
-pub(crate) unsafe fn reovim_f_feedkeys(args: *mut Value, _ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array on the main thread.
+pub(crate) fn reovim_f_feedkeys(args: &mut [Value], _ret: &mut Value) {
+    // SAFETY: `args` is a valid slice on the editor main thread.
     unsafe {
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         let mut keybuf = [0u8; 65];
         let mut flagbuf = [0u8; 65];
-        let keys = string(args, keybuf.as_mut_ptr());
-        let flags = if (*args.add(1)).kind != UNKNOWN {
-            string(args.add(1), flagbuf.as_mut_ptr())
+        let keys = string(&args[0], keybuf.as_mut_ptr());
+        let flags = if let Some(arg1) = args.get(1) {
+            string(arg1, flagbuf.as_mut_ptr())
         } else {
             ptr::null()
         };
@@ -132,13 +132,15 @@ pub(crate) unsafe fn reovim_f_feedkeys(args: *mut Value, _ret: *mut Value) {
     }
 }
 
-pub(crate) unsafe fn reovim_f_fnameescape(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
+pub(crate) fn reovim_f_fnameescape(args: &mut [Value], ret: &mut Value) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut buf = [0u8; 65];
-        (*ret).data.string =
-            crate::completion::reovim_vim_strsave_fnameescape(string(args, buf.as_mut_ptr()), 0);
-        (*ret).kind = STRING;
+        ret.data.string = crate::completion::reovim_vim_strsave_fnameescape(
+            string(&args[0], buf.as_mut_ptr()),
+            0,
+        );
+        ret.kind = STRING;
     }
 }
 
