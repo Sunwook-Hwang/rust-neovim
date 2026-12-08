@@ -3,7 +3,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 use crate::startup::globals_retired as globals;
-use reovim_base::SyncCell;
+use core::cell::UnsafeCell;
 
 use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_outtrans;
@@ -11,45 +11,40 @@ use crate::message::retired::msg::msg_outtrans;
 const IOSIZE: usize = 1025;
 pub(crate) const MAXPATHL: usize = 4096;
 
-static reovim_position_mark: SyncCell<Mark> = SyncCell::new(Mark {
-    position: Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    },
-    number: 0,
-    timestamp: 0,
-    view: View {
-        top_offset: 0x7fff_ffff,
-        skipcol: 0,
-    },
-    additional: ptr::null_mut(),
-});
-
-pub(crate) fn reovim_mark_error(n: i32) -> *const u8 {
-    const ERRORS: [*const u8; 3] = [
-        c"E78: Unknown mark".as_ptr().cast(),
-        c"E20: Mark not set".as_ptr().cast(),
-        c"E19: Mark has invalid line number".as_ptr().cast(),
-    ];
-    ERRORS[n as usize]
+std::thread_local! {
+    /// Thread-local scratch `Mark` returned by `pos_to_mark` when the caller passes a null target.
+    static POSITION_MARK: UnsafeCell<Mark> = const {
+        UnsafeCell::new(Mark {
+            position: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+            number: 0,
+            timestamp: 0,
+            view: View {
+                top_offset: 0x7fff_ffff,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        })
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MarkRowKind {
+pub(super) enum MarkRowKind {
     Mark,
     Jump,
     Change,
 }
 
-impl MarkRowKind {
-    const fn from_raw(kind: i32) -> Self {
-        match kind {
-            0 => Self::Mark,
-            1 => Self::Jump,
-            _ => Self::Change,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MarkUiError {
+    NoMarksSet,
+    NoMarksMatching(*const u8),
+    InvalidArgument,
+    ArgumentRequired,
+    InvalidArgumentDetail(*const u8),
 }
 
 /// Pure Safe Rust formatter for `:marks`, `:jumps`, and `:changes` rows.
@@ -104,47 +99,35 @@ fn format_mark_row_into(
     pos
 }
 
-pub(crate) unsafe extern "C" fn reovim_mark_row(
-    kind: i32,
-    indicator: i32,
-    distance: i32,
-    p: *mut Position,
-) {
-    // SAFETY: `IObuff` has `IOSIZE` writable bytes and `p` is a valid `Position` pointer.
+pub(super) fn emit_mark_row(kind: MarkRowKind, indicator: u8, distance: i32, pos: Position) {
+    let mut out = [0u8; IOSIZE];
+    let _ = format_mark_row_into(&mut out, kind, indicator, distance, pos.line, pos.col);
+    // SAFETY: `out` is NUL-terminated by `format_mark_row_into` and valid for the duration of `msg_outtrans`.
     unsafe {
-        let buf = globals::IObuff.get().cast::<u8>();
-        let out = core::slice::from_raw_parts_mut(buf, IOSIZE);
-        let _ = format_mark_row_into(
-            out,
-            MarkRowKind::from_raw(kind),
-            indicator as u8,
-            distance,
-            (*p).line,
-            (*p).col,
-        );
-        msg_outtrans(buf, 0, false);
+        msg_outtrans(out.as_mut_ptr(), 0, false);
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
+pub(super) unsafe fn emit_mark_ui_error(err: MarkUiError) {
+    // SAFETY: Caller ensures any pointer payload inside `MarkUiError` is a valid NUL-terminated C string.
     unsafe {
-        match n {
-            0 => {
+        match err {
+            MarkUiError::NoMarksSet => {
                 msg(c"No marks set".as_ptr().cast(), 0);
             }
-            1 => {
+            MarkUiError::NoMarksMatching(arg) => {
                 crate::message::semsg_fmt(
                     c"E283: No marks matching \"%s\"".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(arg)],
                 );
             }
-            2 => {
+            MarkUiError::InvalidArgument => {
                 crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
             }
-            3 => {
+            MarkUiError::ArgumentRequired => {
                 crate::message::emsg(c"E471: Argument required".as_ptr().cast());
             }
-            _ => {
+            MarkUiError::InvalidArgumentDetail(arg) => {
                 crate::message::semsg_fmt(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(arg)],
@@ -247,7 +230,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn scratch_mark() -> *mut Mark {
-        reovim_position_mark.get()
+        POSITION_MARK.with(UnsafeCell::get)
     }
     #[inline(always)]
     pub fn command_flags() -> *const i32 {
@@ -273,39 +256,24 @@ pub mod host_retired {
     pub fn columns() -> *const i32 {
         globals::Columns.get().cast_const().cast()
     }
-    #[inline(always)]
-    pub fn name_buffer() -> *mut u8 {
-        globals::NameBuff.get().cast()
-    }
 }
 
 #[cfg(test)]
 mod marks_retired_safe_tests {
-    use super::{MarkRowKind, format_mark_row_into, reovim_mark_error};
-
-    #[test]
-    fn mark_error_returns_non_null_distinct_messages() {
-        let e0 = reovim_mark_error(0);
-        let e1 = reovim_mark_error(1);
-        let e2 = reovim_mark_error(2);
-        assert!(!e0.is_null() && !e1.is_null() && !e2.is_null());
-        assert_ne!(e0, e1);
-        assert_ne!(e1, e2);
-        assert_ne!(e0, e2);
-    }
+    use super::{MarkRowKind, format_mark_row_into};
 
     #[test]
     fn format_mark_row_matches_c_field_widths() {
         let mut buf = [0xAAu8; 64];
-        let n = format_mark_row_into(&mut buf, MarkRowKind::from_raw(0), b'a', 0, 12, 3);
+        let n = format_mark_row_into(&mut buf, MarkRowKind::Mark, b'a', 0, 12, 3);
         assert_eq!(&buf[..n], b" a     12    3 ");
         assert_eq!(buf[n], 0);
 
-        let n = format_mark_row_into(&mut buf, MarkRowKind::from_raw(1), b'>', 2, 100, 7);
+        let n = format_mark_row_into(&mut buf, MarkRowKind::Jump, b'>', 2, 100, 7);
         assert_eq!(&buf[..n], b">  2   100    7 ");
         assert_eq!(buf[n], 0);
 
-        let n = format_mark_row_into(&mut buf, MarkRowKind::from_raw(2), b' ', 12, 99999, 1234);
+        let n = format_mark_row_into(&mut buf, MarkRowKind::Change, b' ', 12, 99999, 1234);
         assert_eq!(&buf[..n], b"   12 99999 1234 ");
         assert_eq!(buf[n], 0);
 
