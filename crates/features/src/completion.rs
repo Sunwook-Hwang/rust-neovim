@@ -2208,7 +2208,9 @@ pub(crate) fn split_user_defined_lines(raw: &[u8]) -> impl Iterator<Item = &[u8]
     } else {
         raw.strip_suffix(b"\n").unwrap_or(raw)
     };
-    trimmed.split(|&b| b == b'\n').filter(move |_| !raw.is_empty())
+    trimmed
+        .split(|&b| b == b'\n')
+        .filter(move |_| !raw.is_empty())
 }
 
 safe_export!(reovim_ExpandUserDefined, (pattern:*const u8,xp:*mut c_void,expression:*mut crate::regex::Match,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
@@ -6453,10 +6455,7 @@ mod context_parse_tests {
             find_wildmenu_parent_down_del_offset(b"e ../foo\0", 2, 8),
             Some(2)
         );
-        assert_eq!(
-            find_wildmenu_parent_down_del_offset(b"e foo\0", 2, 5),
-            None
-        );
+        assert_eq!(find_wildmenu_parent_down_del_offset(b"e foo\0", 2, 5), None);
 
         assert_eq!(
             wildmenu_up_action(b"e foo\0", 2, 5),

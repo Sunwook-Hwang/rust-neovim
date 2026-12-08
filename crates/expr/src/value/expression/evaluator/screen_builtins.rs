@@ -92,8 +92,9 @@ fn read_screen_cell<'a>(
 
 pub(crate) fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
-    let attr = screen_grid_at(row, col)
-        .map_or(-1, |(grid, r, c)| i64::from(read_screen_cell(grid, r, c, None).0));
+    let attr = screen_grid_at(row, col).map_or(-1, |(grid, r, c)| {
+        i64::from(read_screen_cell(grid, r, c, None).0)
+    });
     safe_tv::set_number(ret, attr);
 }
 
