@@ -509,7 +509,7 @@ fn format_digraph_codepoint_with(code: i32, single_cell: bool) -> [u8; 30] {
 
 fn format_digraph_codepoint(code: i32) -> [u8; 30] {
     // SAFETY: `cells` queries static character width tables for `code`.
-    let single_cell = unsafe { cells(code) } == 1;
+    let single_cell = cells(code) == 1;
     format_digraph_codepoint_with(code, single_cell)
 }
 
