@@ -342,6 +342,23 @@ impl CompleteRuntimeState {
     fn take_next_dict(&self) -> Option<Vec<u8>> {
         self.next_dict_buf.borrow_mut().take()
     }
+
+    fn set_active_target(&self, win: WindowRef, win_buf: Option<BufferRef>) {
+        self.curr_win.set(win.as_ptr());
+        self.curr_buf
+            .set(win_buf.map_or(ptr::null_mut(), BufferRef::as_ptr));
+    }
+
+    fn clear_active_target(&self) {
+        self.curr_win.set(ptr::null_mut());
+        self.curr_buf.set(ptr::null_mut());
+    }
+
+    fn is_active_in(&self, win: WindowRef, win_buf: Option<BufferRef>) -> bool {
+        self.started.get()
+            && win.as_ptr() == self.curr_win.get()
+            && win_buf.is_some_and(|b| b.as_ptr() == self.curr_buf.get())
+    }
 }
 
 std::thread_local! {
@@ -1464,7 +1481,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn has_changed_event() -> bool {
-        // SAFETY: `completion_events()[0]` is a valid event ID in the single-threaded editor runtime.
+        // SAFETY: Single-threaded editor runtime; autocmd registry is initialized.
         unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0]) }
     }
 
@@ -1937,7 +1954,7 @@ pub(crate) mod host {
     pub(crate) fn completion_event(changed: bool) {
         if changed {
             let buf = curbuf().as_ptr();
-            // SAFETY: `buf` is the live current buffer pointer on the editor thread.
+            // SAFETY: Single-threaded editor runtime; `buf` is the live current buffer.
             unsafe {
                 crate::input::edit::controller::autocommands(
                     completion_events()[0],
@@ -2097,7 +2114,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn allow_backspace(kind: i32) -> bool {
-        // SAFETY: Single-threaded editor runtime; option state is initialized.
+        // SAFETY: Single-threaded editor runtime; `'backspace'` option state is initialized.
         unsafe { crate::options::reovim_can_bs(kind) }
     }
 
@@ -2243,6 +2260,13 @@ pub(crate) mod host {
         };
         // SAFETY: `ptr` is NUL-terminated and `dst` is a writable `Callback` slot.
         unsafe { crate::options::reovim_option_set_callback_func(ptr, dst) }
+    }
+
+    #[inline]
+    pub(super) fn set_callback_func_bytes(name: &[u8], dst: *mut Callback) -> i32 {
+        with_nul_terminated(name, |cstr| {
+            set_callback_func(cstr.to_bytes_with_nul(), dst)
+        })
     }
 
     #[inline]
@@ -3826,13 +3850,10 @@ fn set_option_callback(args: *mut crate::options::OptionSet, index: usize) -> *c
     let Some(buffer) = view.buffer else {
         return host::invalid_argument();
     };
-    let mut name_nul = Vec::with_capacity(view.new_string.len() + 1);
-    name_nul.extend_from_slice(view.new_string);
-    name_nul.push(0);
     let result = if view.flags & 2 != 0 {
-        host::set_callback_func(&name_nul, local_callback(buffer, index))
+        host::set_callback_func_bytes(view.new_string, local_callback(buffer, index))
     } else {
-        let res = host::set_callback_func(&name_nul, host::global_callbacks()[index]);
+        let res = host::set_callback_func_bytes(view.new_string, host::global_callbacks()[index]);
         if res == 1 && view.flags & 1 == 0 {
             copy_global_to_buflocal_cb(buffer, index);
         }
@@ -3869,16 +3890,10 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet)
     let flags = view.flags;
     let result = if flags & 2 != 0 {
         let local_bytes = local_function_bytes(buffer, 2);
-        let mut nul = Vec::with_capacity(local_bytes.len() + 1);
-        nul.extend_from_slice(local_bytes);
-        nul.push(0);
-        host::set_callback_func(&nul, local_callback(buffer, 2))
+        host::set_callback_func_bytes(local_bytes, local_callback(buffer, 2))
     } else {
         let global_bytes = host::ComplGlobals::read().global_thesaurus_bytes;
-        let mut nul = Vec::with_capacity(global_bytes.len() + 1);
-        nul.extend_from_slice(global_bytes);
-        nul.push(0);
-        let res = host::set_callback_func(&nul, host::global_callbacks()[2]);
+        let res = host::set_callback_func_bytes(global_bytes, host::global_callbacks()[2]);
         if res == 1 && flags & 1 == 0 {
             host::clear_callback(local_callback(buffer, 2));
         }
@@ -4929,8 +4944,7 @@ pub fn reovim_ins_compl_clear() {
         s.matches.set(0);
         s.selected.set(-1);
         s.insertion_end.set(0);
-        s.curr_win.set(ptr::null_mut());
-        s.curr_buf.set(ptr::null_mut());
+        s.clear_active_target();
         clear_cell_api_string(&s.pattern);
         s.enter_selects.set(false);
         s.nonkeyword.set(false);
@@ -7833,12 +7847,8 @@ fn set_ctrl_x_mode(character: i32) -> bool {
 
 pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: bool) -> bool {
     let win = curwin();
-    let win_buf = host::live_curwin().buffer();
-    let active = compl_state(|s| {
-        s.started.get()
-            && win.as_ptr() == s.curr_win.get()
-            && win_buf.is_some_and(|b| b.as_ptr() == s.curr_buf.get())
-    });
+    let win_buf = host::live_curwin().buffer().map(|b| b.raw());
+    let active = compl_state(|s| s.is_active_in(win, win_buf));
     if preinsert_effect() && active {
         ins_compl_delete(false);
     }
@@ -8246,13 +8256,11 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
     };
     let win = curwin();
     let lw = host::live_curwin();
-    let win_buf = lw.buffer();
+    let win_buf = lw.buffer().map(|b| b.raw());
     let row = lw.read(host::win_row_scan());
     let left = lw.read(host::win_col_scan());
     compl_state(|s| {
-        s.curr_win.set(win.as_ptr());
-        s.curr_buf
-            .set(win_buf.map_or(ptr::null_mut(), |b| b.as_ptr()));
+        s.set_active_target(win, win_buf);
         s.shown_direction.set(s.direction.get());
         s.best_count.set(0);
     });
@@ -8299,12 +8307,8 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
         loop {
             if super::buffer::reovim_char_avail() {
                 let w = curwin();
-                let wb = host::live_curwin().buffer();
-                let active = compl_state(|s| {
-                    s.started.get()
-                        && w.as_ptr() == s.curr_win.get()
-                        && wb.is_some_and(|b| b.as_ptr() == s.curr_buf.get())
-                });
+                let wb = host::live_curwin().buffer().map(|b| b.raw());
+                let active = compl_state(|s| s.is_active_in(w, wb));
                 if preinsert_effect() && active {
                     ins_compl_delete(false);
                     compl_state(|s| s.insertion_end.set(s.column.get()));
@@ -10604,5 +10608,31 @@ mod arena_tests {
         host::with_nul_terminated(&long, |cstr| {
             assert_eq!(cstr.to_bytes(), long.as_slice());
         });
+    }
+
+    #[test]
+    fn complete_runtime_state_active_target_tracks_window_and_buffer() {
+        let state = CompleteRuntimeState::new();
+        let mut win_a_slot = 0u8;
+        let mut win_b_slot = 0u8;
+        let mut buf_a_slot = 0u8;
+        let mut buf_b_slot = 0u8;
+        let win_a = WindowRef::from_raw((&raw mut win_a_slot).cast()).unwrap();
+        let win_b = WindowRef::from_raw((&raw mut win_b_slot).cast()).unwrap();
+        let buf_a = BufferRef::from_raw((&raw mut buf_a_slot).cast()).unwrap();
+        let buf_b = BufferRef::from_raw((&raw mut buf_b_slot).cast()).unwrap();
+
+        assert!(!state.is_active_in(win_a, Some(buf_a)));
+        state.set_active_target(win_a, Some(buf_a));
+        assert!(!state.is_active_in(win_a, Some(buf_a)));
+
+        state.started.set(true);
+        assert!(state.is_active_in(win_a, Some(buf_a)));
+        assert!(!state.is_active_in(win_b, Some(buf_a)));
+        assert!(!state.is_active_in(win_a, Some(buf_b)));
+        assert!(!state.is_active_in(win_a, None));
+
+        state.clear_active_target();
+        assert!(!state.is_active_in(win_a, Some(buf_a)));
     }
 }
