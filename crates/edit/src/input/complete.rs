@@ -6213,7 +6213,7 @@ fn collect_complete_info_items(
             {
                 let raw = d.as_ptr();
                 out.append_dict(d);
-                populate_match_dict(raw, node, Some(matches && items));
+                populate_match_dict(raw, node, (matches && items).then_some(m.in_array));
             }
             if curr_num == Some(m.number) {
                 selected = index;
