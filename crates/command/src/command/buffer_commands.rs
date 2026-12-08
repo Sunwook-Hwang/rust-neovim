@@ -9,6 +9,16 @@ pub struct BufferReference {
     pub free_count: i32,
 }
 
+impl Default for BufferReference {
+    fn default() -> Self {
+        Self {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        }
+    }
+}
+
 #[inline(always)]
 pub(crate) fn offsets() -> *const usize {
     (&raw const super::ex_cmds_retired::reovim_buffer_command_offsets).cast()

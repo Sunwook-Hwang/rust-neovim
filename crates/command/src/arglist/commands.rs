@@ -1,5 +1,5 @@
 //! Ex commands that select, display and edit argument-list entries.
-use super::edit::{ADD, DELETE, SET, reovim_arglist_edit};
+use super::edit::{ArglistAction, reovim_arglist_edit};
 use super::{Host, current_list, entry, list_of, retired};
 use crate::allocation::{reovim_xfree, reovim_xstrdup};
 use crate::command::{
@@ -190,7 +190,7 @@ pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg) {
             return;
         }
         let target = if *(*e).arg != 0 {
-            if reovim_arglist_edit((*e).arg, SET, 0, true, h) == 0 {
+            if reovim_arglist_edit((*e).arg, ArglistAction::Set, 0, true, h) == 0 {
                 return;
             }
             0
@@ -267,7 +267,7 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg) {
         let h = super::retired::state_host();
         let mut target = after(e, h);
         let reusable = reovim_curbuf_reusable();
-        if reovim_arglist_edit((*e).arg, ADD, target, true, h) == 0 {
+        if reovim_arglist_edit((*e).arg, ArglistAction::Add, target, true, h) == 0 {
             return;
         }
         reovim_maketitle();
@@ -290,7 +290,7 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg) {
 pub(super) unsafe fn reovim_arglist_argadd(e: *mut Exarg) {
     unsafe {
         let h = super::retired::state_host();
-        reovim_arglist_edit((*e).arg, ADD, after(e, h), false, h);
+        reovim_arglist_edit((*e).arg, ArglistAction::Add, after(e, h), false, h);
         reovim_maketitle();
     }
 }
@@ -324,7 +324,7 @@ pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg) {
                 *i = adjust_index_after_delete(*i, (*e).line1, (*e).line2, count(h));
             }
         } else {
-            reovim_arglist_edit((*e).arg, DELETE, 0, false, h);
+            reovim_arglist_edit((*e).arg, ArglistAction::Delete, 0, false, h);
         }
         reovim_maketitle();
     }

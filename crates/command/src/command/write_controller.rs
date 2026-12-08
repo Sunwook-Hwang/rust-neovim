@@ -7,8 +7,11 @@ use super::{
     ranges::{Exarg, lines, read},
     write_commands::{reovim_write_disabled, reovim_write_mkdir, reovim_write_writable},
 };
-use crate::allocation::{reovim_xfree, reovim_xmalloc};
-use core::{ffi::c_void, mem, ptr};
+use crate::allocation::reovim_xfree;
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 unsafe fn write_ctrl_error(kind: i32, text: *const u8, number: i64) {
     unsafe {
         match kind {
@@ -84,23 +87,11 @@ unsafe fn confirmed() -> bool {
     }
 }
 unsafe fn prompt(kind: i32, name: *mut u8) -> bool {
+    // SAFETY: `storage` holds 1000 writable bytes for `dialog_msg` and `confirm_dialog`.
     unsafe {
-        let mut storage = mem::MaybeUninit::<[u8; 1000]>::uninit();
-        let storage = storage.as_mut_ptr().cast::<u8>();
-        super::ex_cmds_retired::dialog_msg(storage, prompt_text(kind), name);
-        confirm_dialog(storage) == id(1)
-    }
-}
-unsafe fn contains(text: *const u8, c: u8) -> bool {
-    unsafe {
-        let mut p = text;
-        while *p != 0 {
-            if *p == c {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
+        let mut storage = [0u8; 1000];
+        super::ex_cmds_retired::dialog_msg(storage.as_mut_ptr(), prompt_text(kind), name);
+        confirm_dialog(storage.as_mut_ptr()) == id(1)
     }
 }
 /// # Safety
@@ -160,7 +151,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
         if (other
             || (!crate::value::window::bt_nofilename(buffer)
                 && (flags & id(2) != 0
-                    || (flags & id(3) != 0 && !contains(*native::cpoptions(), id(4) as u8))
+                    || (flags & id(3) != 0
+                        && !CStr::from_ptr((*native::cpoptions()).cast())
+                            .to_bytes()
+                            .contains(&(id(4) as u8)))
                     || flags & id(5) != 0)))
             && *native::write_any() == 0
             && crate::filesystem::os_path_exists(full)
@@ -181,17 +175,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
                 }
             }
             if other && *native::error_silent() == 0 {
-                let directory = if **native::directory() == 0 {
-                    let dir = reovim_xmalloc(5).cast::<u8>();
-                    *dir = b'.';
-                    *dir.add(1) = 0;
-                    dir
+                let mut dir_buf = if **native::directory() == 0 {
+                    vec![b'.', 0]
                 } else {
-                    let dir = reovim_xmalloc(native::PATH_SIZE).cast::<u8>();
+                    let mut dir = vec![0u8; native::PATH_SIZE];
                     let mut source = *native::directory();
                     crate::options::copy_option_part(
                         &mut source,
-                        dir,
+                        dir.as_mut_ptr(),
                         native::PATH_SIZE,
                         c",".as_ptr().cast_mut().cast(),
                     );
@@ -201,9 +192,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
                     name,
                     full,
                     *super::ranges::buffer(),
-                    directory,
+                    dir_buf.as_mut_ptr(),
                 );
-                reovim_xfree(directory.cast());
                 if crate::filesystem::os_path_exists(swap) {
                     if confirmed() {
                         if !prompt(1, swap) {
@@ -251,7 +241,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 crate::storage::buffer_retired::otherfile(full)
             };
             if other {
-                alternate = if contains(*native::cpoptions(), id(7) as u8) || (*e).cmdidx == id(6) {
+                alternate = if CStr::from_ptr((*native::cpoptions()).cast())
+                    .to_bytes()
+                    .contains(&(id(7) as u8))
+                    || (*e).cmdidx == id(6)
+                {
                     super::ex_cmds_retired::setaltfname(full, name, 1)
                 } else {
                     super::ex_cmds_retired::buflist_findname(full)
@@ -451,14 +445,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
             {
                 errors += 1;
             } else {
-                let mut reference = mem::MaybeUninit::<BufferReference>::uninit();
-                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr().cast(), buffer);
+                let mut reference = BufferReference::default();
+                super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                 if reovim_write_mkdir(e, *super::slot_at(buffer, native::offsets(), 2)) == 0
                     || reovim_cmd_write_all(buffer, (*e).forceit != 0) == 0
                 {
                     errors += 1;
                 }
-                if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr().cast()) {
+                if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast()) {
                     buffer = *super::ranges::first_buffer();
                 }
             }

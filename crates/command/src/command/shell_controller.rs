@@ -11,8 +11,7 @@ use super::{
 };
 use crate::command::ex_docmd_retired::normal_native;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
-    garray::string_len,
+    allocation::{reovim_xfree, reovim_xmemdupz},
     text::reovim_text_skipwhite,
     value::mbyte::Position,
 };
@@ -98,6 +97,58 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         );
     }
 }
+/// Expand `!` (previous bang command) and unescape `\!` in `:!` / filter arguments.
+/// Returns `None` when a previous command is required (`force` or unescaped `!`)
+/// and `previous` is `None`.
+pub(crate) fn expand_bang_command(
+    arg: &[u8],
+    previous: Option<&[u8]>,
+    force: bool,
+) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(arg.len() + 1);
+    let mut need_prev = force;
+    let mut tail = arg;
+    loop {
+        if need_prev {
+            out.extend_from_slice(previous?);
+        }
+        let start = out.len();
+        out.extend_from_slice(tail);
+        let mut i = start;
+        let mut removed = 0usize;
+        let mut found_bang = false;
+        while i < out.len() {
+            if out[i] == b'!' {
+                if i > 0 && out[i - 1] == b'\\' {
+                    out.remove(i - 1);
+                    removed += 1;
+                } else {
+                    let tail_bang = (i - start) + removed;
+                    tail = &tail[tail_bang + 1..];
+                    out.truncate(i);
+                    need_prev = true;
+                    found_bang = true;
+                    break;
+                }
+            }
+            i += 1;
+        }
+        if !found_bang {
+            return Some(out);
+        }
+    }
+}
+
+/// Wrap `cmd` with `quote` on both sides and append a trailing NUL byte.
+pub(crate) fn wrap_shell_quote_cstr(cmd: &[u8], quote: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(cmd.len() + 2 * quote.len() + 1);
+    out.extend_from_slice(quote);
+    out.extend_from_slice(cmd);
+    out.extend_from_slice(quote);
+    out.push(0);
+    out
+}
+
 /// # Safety
 /// Command expansion retains Native allocator ownership and scans escaped bang bytes in order; filter callbacks may recurse.
 pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
@@ -107,11 +158,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
     input: bool,
     output: bool,
 ) {
+    // SAFETY: `e` is a valid `Exarg` and shell/filter globals are initialized for the call.
     unsafe {
         let first = (*e).line1;
         let last = (*e).line2;
-        let mut command: *mut u8 = ptr::null_mut();
-        let mut free = false;
         let scroll = reovim_base::editor_globals::msg_scroll();
         if reovim_write_secure() {
             return;
@@ -121,112 +171,68 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
             reovim_cmd_autowrite_all();
             reovim_base::editor_globals::set_msg_scroll(scroll);
         }
-        let mut previous = force;
-        let mut tail = reovim_text_skipwhite((*e).arg);
-        loop {
-            let mut size = string_len(tail) + 1;
-            if !command.is_null() {
-                size += string_len(command);
-            }
-            if previous {
-                if reovim_filter_has_previous() == 0 {
-                    reovim_xfree(command.cast());
-                    return;
-                }
-                size += string_len(*sub::previous());
-            }
-            let next = reovim_xmalloc(size).cast::<u8>();
-            let mut used = 0;
-            if !command.is_null() {
-                let len = string_len(command);
-                ptr::copy_nonoverlapping(command, next, len);
-                used += len;
-            }
-            if previous {
-                let len = string_len(*sub::previous());
-                ptr::copy_nonoverlapping(*sub::previous(), next.add(used), len);
-                used += len;
-            }
-            let mut scan = next.add(used);
-            ptr::copy_nonoverlapping(tail, scan, string_len(tail) + 1);
-            reovim_xfree(command.cast());
-            command = next;
-            tail = ptr::null_mut();
-            while *scan != 0 {
-                if *scan == b'!' {
-                    if scan > command && *scan.sub(1) == b'\\' {
-                        ptr::copy(scan, scan.sub(1), string_len(scan) + 1);
-                    } else {
-                        tail = scan.add(1);
-                        *scan = 0;
-                        previous = true;
-                        break;
-                    }
-                }
-                scan = scan.add(1);
-            }
-            if tail.is_null() {
-                break;
-            }
-        }
-        if string_len(command) > 0 {
+        let arg_bytes = CStr::from_ptr(reovim_text_skipwhite((*e).arg).cast()).to_bytes();
+        let prev_bytes = (!(*sub::previous()).is_null())
+            .then(|| CStr::from_ptr((*sub::previous()).cast()).to_bytes());
+        let Some(expanded) = expand_bang_command(arg_bytes, prev_bytes, force) else {
+            let _ = reovim_filter_has_previous();
+            return;
+        };
+        if !expanded.is_empty() {
+            let owned = reovim_xmemdupz(expanded.as_ptr().cast(), expanded.len()).cast::<u8>();
             reovim_xfree((*sub::previous()).cast());
-            *sub::previous() = command;
-        } else {
-            free = true;
+            *sub::previous() = owned;
         }
-        'bang: {
-            if *native::bang_redo() {
-                if reovim_filter_has_previous() == 0 {
-                    break 'bang;
-                }
-                let escaped = super::ex_docmd_retired::vim_strsave_escaped(
-                    *sub::previous(),
-                    c"%#".as_ptr().cast(),
-                );
-                super::ex_cmds_retired::AppendToRedobuffLit(escaped, -1);
-                reovim_xfree(escaped.cast());
-                super::ex_cmds_retired::AppendToRedobuff(c"\n".as_ptr().cast());
-                *native::bang_redo() = false;
+        if *native::bang_redo() {
+            if reovim_filter_has_previous() == 0 {
+                return;
             }
-            if **sub::shell_quote() != 0 {
-                if free {
-                    reovim_xfree(command.cast());
-                }
-                let quote = *sub::shell_quote();
-                let len = string_len(*sub::previous());
-                let qlen = string_len(quote);
-                command = reovim_xmalloc(len + 2 * qlen + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(quote, command, qlen);
-                ptr::copy_nonoverlapping(*sub::previous(), command.add(qlen), len);
-                ptr::copy_nonoverlapping(quote, command.add(qlen + len), qlen + 1);
-                free = true;
-            }
-            if addresses == 0 {
-                crate::message::reovim_msg_start();
-                crate::message::reovim_msg_ext_set_kind(c"shell_cmd".as_ptr().cast());
-                crate::message::msg_putchar(58);
-                crate::message::msg_putchar(33);
-                crate::message::reovim_msg_outtrans(command, 0, false);
-                crate::message::reovim_msg_clr_eos();
-                super::ex_cmds_retired::ui_cursor_goto(
-                    *native::message_row(),
-                    reovim_base::editor_globals::msg_col(),
-                );
-                reovim_do_shell(command, 0);
+            let escaped = super::ex_docmd_retired::vim_strsave_escaped(
+                *sub::previous(),
+                c"%#".as_ptr().cast(),
+            );
+            super::ex_cmds_retired::AppendToRedobuffLit(escaped, -1);
+            reovim_xfree(escaped.cast());
+            super::ex_cmds_retired::AppendToRedobuff(c"\n".as_ptr().cast());
+            *native::bang_redo() = false;
+        }
+        let mut local_cmd = Vec::new();
+        let command = if **sub::shell_quote() != 0 {
+            let quote = CStr::from_ptr((*sub::shell_quote()).cast()).to_bytes();
+            let prev = if (*sub::previous()).is_null() {
+                b"".as_slice()
             } else {
-                reovim_do_filter(first, last, e, command, input, output);
-                crate::autocmd::apply_autocmds(
-                    id(1),
-                    ptr::null(),
-                    ptr::null(),
-                    false,
-                    *super::ranges::buffer(),
-                );
-            }
-        }
-        if free {
-            reovim_xfree(command.cast());
+                CStr::from_ptr((*sub::previous()).cast()).to_bytes()
+            };
+            local_cmd = wrap_shell_quote_cstr(prev, quote);
+            local_cmd.as_mut_ptr()
+        } else if !expanded.is_empty() {
+            *sub::previous()
+        } else {
+            local_cmd.push(0);
+            local_cmd.as_mut_ptr()
+        };
+        if addresses == 0 {
+            crate::message::reovim_msg_start();
+            crate::message::reovim_msg_ext_set_kind(c"shell_cmd".as_ptr().cast());
+            crate::message::msg_putchar(58);
+            crate::message::msg_putchar(33);
+            crate::message::reovim_msg_outtrans(command, 0, false);
+            crate::message::reovim_msg_clr_eos();
+            super::ex_cmds_retired::ui_cursor_goto(
+                *native::message_row(),
+                reovim_base::editor_globals::msg_col(),
+            );
+            reovim_do_shell(command, 0);
+        } else {
+            reovim_do_filter(first, last, e, command, input, output);
+            crate::autocmd::apply_autocmds(
+                id(1),
+                ptr::null(),
+                ptr::null(),
+                false,
+                *super::ranges::buffer(),
+            );
         }
     }
 }
@@ -602,7 +608,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
 
 #[cfg(test)]
 mod tests {
-    use super::bounded_write_slice;
+    use super::{bounded_write_slice, expand_bang_command, wrap_shell_quote_cstr};
 
     #[test]
     fn bounded_write_slice_concatenates_truncates_and_nul_terminates() {
@@ -618,5 +624,24 @@ mod tests {
 
         let mut empty = [];
         assert_eq!(bounded_write_slice(&mut empty, &[b"hi"]), 2);
+    }
+
+    #[test]
+    fn expand_bang_command_handles_previous_and_escaped_bangs() {
+        assert_eq!(
+            expand_bang_command(b"echo hi", None, false),
+            Some(b"echo hi".to_vec())
+        );
+        assert_eq!(expand_bang_command(b"!", None, false), None);
+        assert_eq!(expand_bang_command(b"foo", None, true), None);
+        assert_eq!(
+            expand_bang_command(b" && !", Some(b"ls"), true),
+            Some(b"ls && ls".to_vec())
+        );
+        assert_eq!(
+            expand_bang_command(b"echo \\!ok !", Some(b"done"), false),
+            Some(b"echo !ok done".to_vec())
+        );
+        assert_eq!(wrap_shell_quote_cstr(b"echo hi", b"\""), b"\"echo hi\"\0");
     }
 }
