@@ -25,10 +25,16 @@ const COM_END: u8 = b'e';
 const COM_FIRST: u8 = b'f';
 
 macro_rules! export {
+    (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        pub(super) fn $symbol($($arg:$ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    };
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         pub(super) unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller passes valid editor pointers per the textformat contract.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -44,7 +50,8 @@ fn space(c: i32) -> bool {
     (9..=13).contains(&c) || c == 32
 }
 /// A blank that is not followed by a composing character.
-unsafe fn whitechar(c: i32) -> bool {
+fn whitechar(c: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; cursor line pointer is live.
     unsafe {
         white(c)
             && !retired::utf_iscomposing_first(retired::utf_ptr2char(
@@ -55,7 +62,8 @@ unsafe fn whitechar(c: i32) -> bool {
 
 /// Return true if format option 'x' is in effect.
 /// Take care of no formatting when 'paste' is set.
-unsafe fn has_format_option(x: i32) -> bool {
+fn has_format_option(x: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `p_paste` and `curbuf` are live.
     unsafe {
         if (*retired::p_paste()) != 0 {
             return false;
@@ -63,22 +71,17 @@ unsafe fn has_format_option(x: i32) -> bool {
         !retired::vim_strchr(load(*retired::curbuf(), retired::B_P_FO), x).is_null()
     }
 }
-export!(reovim_has_format_option,has_format_option,(x:i32) -> bool);
-unsafe fn has(x: u8) -> bool {
-    unsafe { has_format_option(i32::from(x)) }
+export!(safe reovim_has_format_option,has_format_option,(x:i32) -> bool);
+fn has(x: u8) -> bool {
+    has_format_option(i32::from(x))
 }
 
 /// Format text at the current insert position.
 ///
 /// If the INSCHAR_COM_LIST flag is present, then the value of second_indent
 /// will be the comment leader length sent to open_line().
-unsafe fn internal_format(
-    textwidth: i32,
-    mut second_indent: i32,
-    flags: i32,
-    format_only: bool,
-    c: i32,
-) {
+fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_only: bool, c: i32) {
+    // SAFETY: Single-threaded editor runtime; current buffer/window and cursor are live.
     unsafe {
         let mut cc: i32;
         let mut save_char: i32 = 0;
@@ -511,7 +514,7 @@ unsafe fn internal_format(
         }
     }
 }
-export!(reovim_internal_format,internal_format,(textwidth:i32,second_indent:i32,flags:i32,format_only:bool,c:i32) -> ());
+export!(safe reovim_internal_format,internal_format,(textwidth:i32,second_indent:i32,flags:i32,format_only:bool,c:i32) -> ());
 
 /// Blank lines, and lines containing only the comment leader, are left
 /// untouched by the formatting.  The function returns true in this
@@ -623,7 +626,8 @@ unsafe fn fmt_check_par(
 }
 
 /// Whether line "lnum" ends in a white character.
-unsafe fn ends_in_white(lnum: i32) -> bool {
+fn ends_in_white(lnum: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line `lnum` is valid.
     unsafe {
         let s = retired::ml_get(lnum);
         if *s == 0 {
@@ -681,7 +685,8 @@ unsafe fn same_leader(
 
 /// Used for auto-formatting: true when a paragraph starts in line "lnum",
 /// false when the previous line is in the same paragraph.
-unsafe fn paragraph_start(lnum: i32) -> bool {
+fn paragraph_start(lnum: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line `lnum` is valid.
     unsafe {
         let mut leader_len = 0; // leader len of current line
         let mut leader_flags: *mut u8 = ptr::null_mut(); // flags for leader of current line
@@ -740,7 +745,8 @@ unsafe fn paragraph_start(lnum: i32) -> bool {
 /// Keep the cursor at the same position relative to the text.
 /// The caller must have saved the cursor line for undo, following ones will be
 /// saved here.
-unsafe fn auto_format(trailblank: bool, prev_line: bool) {
+fn auto_format(trailblank: bool, prev_line: bool) {
+    // SAFETY: Single-threaded editor runtime; current buffer/window and insert state are live.
     unsafe {
         if !has(b'a') {
             return;
@@ -851,7 +857,7 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
         retired::check_cursor(*retired::curwin());
     }
 }
-export!(reovim_auto_format,auto_format,(trailblank:bool,prev_line:bool) -> ());
+export!(safe reovim_auto_format,auto_format,(trailblank:bool,prev_line:bool) -> ());
 
 std::thread_local! {
     /// `auto_format()` added an extra space under the cursor.
@@ -861,7 +867,8 @@ std::thread_local! {
 /// When an extra space was added to continue a paragraph for auto-formatting,
 /// delete it now.  The space must be under the cursor, just after the insert
 /// position.
-unsafe fn check_auto_format(end_insert: bool) {
+fn check_auto_format(end_insert: bool) {
+    // SAFETY: Single-threaded editor runtime; current buffer/window and undo state are live.
     unsafe {
         if !DID_ADD_SPACE.with(core::cell::Cell::get) {
             return;
@@ -886,14 +893,15 @@ unsafe fn check_auto_format(end_insert: bool) {
         }
     }
 }
-export!(reovim_check_auto_format,check_auto_format,(end_insert:bool) -> ());
+export!(safe reovim_check_auto_format,check_auto_format,(end_insert:bool) -> ());
 
 /// Find out textwidth to be used for formatting:
 ///      if 'textwidth' option is set, use it
 ///      else if 'wrapmargin' option is set, use the window width minus 'wrapmargin'
 ///      if invalid value, use 0.
 ///      Set default to window width (maximum 79) for "gq" operator.
-unsafe fn comp_textwidth(ff: bool) -> i32 {
+fn comp_textwidth(ff: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `curwin` options are live.
     unsafe {
         let b = *retired::curbuf();
         let w = *retired::curwin();
@@ -936,7 +944,7 @@ unsafe fn comp_textwidth(ff: bool) -> i32 {
         textwidth
     }
 }
-export!(reovim_comp_textwidth,comp_textwidth,(ff:bool) -> i32);
+export!(safe reovim_comp_textwidth,comp_textwidth,(ff:bool) -> i32);
 
 /// Implementation of the format operator 'gq'.
 unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
@@ -1057,7 +1065,8 @@ export!(reovim_op_formatexpr,op_formatexpr,(oap:*mut c_void) -> ());
 
 /// Evaluate 'formatexpr' for "count" lines from "lnum"; "c" is the character
 /// to be inserted (can be NUL).
-unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
+fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `formatexpr` eval state are live.
     unsafe {
         let use_sandbox = retired::was_set_insecurely(
             *retired::curwin(),
@@ -1107,14 +1116,15 @@ unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         r
     }
 }
-export!(reovim_fex_format,fex_format,(lnum:i32,count:core::ffi::c_long,c:i32) -> i32);
+export!(safe reovim_fex_format,fex_format,(lnum:i32,count:core::ffi::c_long,c:i32) -> i32);
 
 /// Format "line_count" lines starting at the cursor position; when negative,
 /// format until the end of the paragraph.
 ///
 /// Lines after the cursor line are saved for undo, caller must have saved the
 /// first line.
-unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
+fn format_lines(line_count: i32, avoid_fex: bool) {
+    // SAFETY: Single-threaded editor runtime; current buffer/window and undo state are live.
     unsafe {
         let mut is_not_par: bool; // current line not part of parag.
         let mut next_is_not_par: bool; // next line not part of paragraph
@@ -1372,7 +1382,7 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
         }
     }
 }
-export!(reovim_format_lines,format_lines,(line_count:i32,avoid_fex:bool) -> ());
+export!(safe reovim_format_lines,format_lines,(line_count:i32,avoid_fex:bool) -> ());
 
 pub mod retired;
 

@@ -167,8 +167,7 @@ pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
 }
 pub(super) use get_showbreak_value as native_edit_showbreak;
 pub(super) extern "C" fn native_edit_format() -> bool {
-    // SAFETY: Single-threaded editor runtime; `'formatoptions'` is initialized.
-    unsafe { has_format_option(FO_Q_COMS) }
+    has_format_option(FO_Q_COMS)
 }
 pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
     unsafe { get_leader_len(s, ptr::null_mut(), false, true) }

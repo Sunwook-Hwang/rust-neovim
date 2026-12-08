@@ -1176,8 +1176,8 @@ pub(crate) fn reovim_ops_alpha_upper(c: i32) -> i32 {
 
 pub(crate) use op_delete as reovim_ops_op_delete;
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_auto_format() {
-    unsafe { auto_format(false, true) };
+pub(crate) extern "C-unwind" fn reovim_ops_auto_format() {
+    auto_format(false, true);
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(

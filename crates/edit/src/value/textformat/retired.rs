@@ -173,18 +173,29 @@ pub(super) const OA_END_ADJUSTED: usize = 18;
 
 // Static C callbacks of the retired file, ported. `reovim_textformat_native_callbacks`
 // lists them so the retirement test can compare the host fields against them.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `textformat.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
-entry!("has_format_option",entry_has_format_option,(x:i32)->bool,reovim_has_format_option(x));
-entry!("internal_format",entry_internal_format,(textwidth:i32,second_indent:i32,flags:i32,format_only:bool,c:i32)->(),
+macro_rules! entry {
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(@emit [] $c,$name,($($arg:$ty),*)->$ret,$body);
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        entry!(@emit [unsafe] $c,$name,($($arg:$ty),*)->$ret,{
+            // SAFETY: Caller upholds the C entry-point contract of the retired `textformat.c`.
+            unsafe{$body}
+        });
+    };
+    (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `textformat.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub $($uns)* extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
+    };
+}
+entry!(safe "has_format_option",entry_has_format_option,(x:i32)->bool,reovim_has_format_option(x));
+entry!(safe "internal_format",entry_internal_format,(textwidth:i32,second_indent:i32,flags:i32,format_only:bool,c:i32)->(),
     reovim_internal_format(textwidth,second_indent,flags,format_only,c));
-entry!("auto_format",entry_auto_format,(trailblank:bool,prev_line:bool)->(),reovim_auto_format(trailblank,prev_line));
-entry!("check_auto_format",entry_check_auto_format,(end_insert:bool)->(),reovim_check_auto_format(end_insert));
-entry!("comp_textwidth",entry_comp_textwidth,(ff:bool)->i32,reovim_comp_textwidth(ff));
+entry!(safe "auto_format",entry_auto_format,(trailblank:bool,prev_line:bool)->(),reovim_auto_format(trailblank,prev_line));
+entry!(safe "check_auto_format",entry_check_auto_format,(end_insert:bool)->(),reovim_check_auto_format(end_insert));
+entry!(safe "comp_textwidth",entry_comp_textwidth,(ff:bool)->i32,reovim_comp_textwidth(ff));
 entry!("op_format",entry_op_format,(oap:*mut c_void,keep_cursor:bool)->(),reovim_op_format(oap,keep_cursor));
 entry!("op_formatexpr",entry_op_formatexpr,(oap:*mut c_void)->(),reovim_op_formatexpr(oap));
-entry!("fex_format",entry_fex_format,(lnum:i32,count:c_long,c:i32)->i32,reovim_fex_format(lnum,count,c));
-entry!("format_lines",entry_format_lines,(line_count:i32,avoid_fex:bool)->(),reovim_format_lines(line_count,avoid_fex));
+entry!(safe "fex_format",entry_fex_format,(lnum:i32,count:c_long,c:i32)->i32,reovim_fex_format(lnum,count,c));
+entry!(safe "format_lines",entry_format_lines,(line_count:i32,avoid_fex:bool)->(),reovim_format_lines(line_count,avoid_fex));

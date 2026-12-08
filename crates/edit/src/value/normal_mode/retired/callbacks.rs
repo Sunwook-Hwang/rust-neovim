@@ -410,8 +410,7 @@ pub(in crate::value::normal_mode) fn find_match(
     unsafe { findmatch((&raw mut *oap).cast(), 0) }
 }
 pub(in crate::value::normal_mode) fn find_sent(dir: i32, count: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { findsent(dir, count) != 0 }
+    findsent(dir, count) != 0
 }
 pub(in crate::value::normal_mode) fn modifiable() -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -530,8 +529,7 @@ pub(in crate::value::normal_mode) fn col_advance(col: i32) {
     }
 }
 pub(in crate::value::normal_mode) fn back_word(count: i32, bigword: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { bck_word(count, bigword, false) != 0 }
+    bck_word(count, bigword, false) != 0
 }
 pub(in crate::value::normal_mode) fn ve_onemore() -> bool {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -658,12 +656,10 @@ pub(in crate::value::normal_mode) fn cpo_changew() -> bool {
     }
 }
 pub(in crate::value::normal_mode) fn word_end(count: i32, bigword: bool, stop: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { end_word(count, bigword, stop, false) != 0 }
+    end_word(count, bigword, stop, false) != 0
 }
 pub(in crate::value::normal_mode) fn word_forward(count: i32, bigword: bool, eol: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { fwd_word(count, bigword, eol) != 0 }
+    fwd_word(count, bigword, eol) != 0
 }
 pub(in crate::value::normal_mode) fn vcols(
     pos1: &mut Pos,

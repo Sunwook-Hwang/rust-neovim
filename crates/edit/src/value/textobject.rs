@@ -5,10 +5,16 @@ use core::ffi::c_void;
 use core::ptr;
 
 macro_rules! export {
+    (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        pub(crate) fn $symbol($($arg:$ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    };
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         pub(crate) unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller passes valid editor pointers per the textobject contract.
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -33,7 +39,8 @@ fn white(c: i32) -> bool {
 fn in_set(c: i32, set: &[u8]) -> bool {
     c > 0 && c < 0x80 && set.contains(&(c as u8))
 }
-unsafe fn line_empty(lnum: i32) -> bool {
+fn line_empty(lnum: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line `lnum` is valid.
     unsafe { *retired::ml_get(lnum) == 0 }
 }
 fn same(a: Position, b: Position) -> bool {
@@ -44,7 +51,8 @@ fn same(a: Position, b: Position) -> bool {
 /// A sentence ends at '.', '!' or '?' followed by the end of the line, a space
 /// or a tab (two spaces with 'J' in 'cpoptions'), after any closing ) ] " '.
 /// Paragraph and section boundaries are also sentence boundaries.
-unsafe fn findsent(dir: i32, mut count: i32) -> i32 {
+fn findsent(dir: i32, mut count: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let mut c: i32;
         let mut noskip = false; // do not skip blanks
@@ -197,7 +205,7 @@ unsafe fn findsent(dir: i32, mut count: i32) -> i32 {
         OK
     }
 }
-export!(reovim_findsent,findsent,(dir:i32,count:i32) -> i32);
+export!(safe reovim_findsent,findsent,(dir:i32,count:i32) -> i32);
 
 /// Find the start of the next paragraph or section in direction "dir".
 /// Paragraphs are currently supposed to be separated by empty lines.
@@ -306,7 +314,8 @@ pub(crate) fn inmacro_bytes(opt: &[u8], line: &[u8]) -> bool {
 /// Whether line "lnum" starts a section or paragraph.
 /// If "para" is '{' or '}' only check for sections.
 /// If "both" is true also stop at '}'.
-unsafe fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
+fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line and paragraph/section options are live.
     unsafe {
         let s = retired::ml_get(lnum);
         if i32::from(*s) == para || *s == 0x0c || (both && *s == b'}') {
@@ -326,7 +335,7 @@ unsafe fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
         }
     }
 }
-export!(reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
+export!(safe reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
 
 std::thread_local! {
     /// True for "W", "B" or "E" (bigword class mode in `cls()`).
@@ -336,7 +345,7 @@ std::thread_local! {
 /// Class of the character under the cursor: 0 for blank or NUL, 1 for
 /// punctuation, 2 or higher for keyword characters.  With a big word every
 /// non-blank is class 1.
-unsafe fn cls() -> i32 {
+fn cls() -> i32 {
     let mut c = gchar_cursor();
     if c == 32 || c == 9 || c == 0 {
         return 0;
@@ -351,7 +360,8 @@ unsafe fn cls() -> i32 {
 
 /// Go forward "count" words ("w" and "W").  With "eol" the last word stops
 /// at the end of the line (for operators).
-unsafe fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
+fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         (*cursor()).extra = 0;
         CLS_BIGWORD.with(|c| c.set(bigword));
@@ -411,11 +421,12 @@ unsafe fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         OK
     }
 }
-export!(reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
+export!(safe reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
 
 /// Go backward "count" words ("b" and "B").  With "stop" stop at the next
 /// change of class.
-unsafe fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
+fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         (*cursor()).extra = 0;
         CLS_BIGWORD.with(|c| c.set(bigword));
@@ -469,11 +480,12 @@ unsafe fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
         OK
     }
 }
-export!(reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32);
+export!(safe reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32);
 
 /// Go to the end of the word ("e" and "E").  With "stop" stop at the next
 /// change of class; with "empty" also stop on an empty line.
-unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
+fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         (*cursor()).extra = 0;
         CLS_BIGWORD.with(|c| c.set(bigword));
@@ -541,11 +553,12 @@ unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -
         OK
     }
 }
-export!(reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bool) -> i32);
+export!(safe reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bool) -> i32);
 
 /// Move back to the end of the word ("ge" and "gE").  With "eol" stop at
 /// the end of the line.
-unsafe fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
+fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         (*cursor()).extra = 0;
         CLS_BIGWORD.with(|c| c.set(bigword));
@@ -589,28 +602,27 @@ unsafe fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
         OK
     }
 }
-export!(reovim_bckend_word,bckend_word,(count:i32,bigword:bool,eol:bool) -> i32);
+export!(safe reovim_bckend_word,bckend_word,(count:i32,bigword:bool,eol:bool) -> i32);
 
 /// Skip a row of characters of the same class.
 /// Return true when end-of-file reached, false otherwise.
-unsafe fn skip_chars(cclass: i32, dir: i32) -> bool {
-    unsafe {
-        while cls() == cclass {
-            let moved = if dir == FORWARD {
-                inc_cursor()
-            } else {
-                dec_cursor()
-            };
-            if moved == -1 {
-                return true;
-            }
+fn skip_chars(cclass: i32, dir: i32) -> bool {
+    while cls() == cclass {
+        let moved = if dir == FORWARD {
+            inc_cursor()
+        } else {
+            dec_cursor()
+        };
+        if moved == -1 {
+            return true;
         }
-        false
     }
+    false
 }
 
 /// Go back to the start of the word or the start of white space.
-unsafe fn back_in_line() {
+fn back_in_line() {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor` is live.
     unsafe {
         let sclass = cls(); // starting class
         loop {
@@ -628,7 +640,8 @@ unsafe fn back_in_line() {
     }
 }
 
-unsafe fn find_first_blank(posp: *mut Position) {
+fn find_first_blank(posp: &mut Position) {
+    // SAFETY: Single-threaded editor runtime; `posp` is a valid position in `curbuf`.
     unsafe {
         while retired::decl(posp) != -1 {
             let c = retired::gchar_pos(posp);
@@ -641,7 +654,8 @@ unsafe fn find_first_blank(posp: *mut Position) {
 }
 
 /// Skip count/2 sentences and count/2 separating white spaces.
-unsafe fn findsent_forward(mut count: i32, mut at_start_sent: bool) {
+fn findsent_forward(mut count: i32, mut at_start_sent: bool) {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         loop {
             let remaining = count;
@@ -651,7 +665,7 @@ unsafe fn findsent_forward(mut count: i32, mut at_start_sent: bool) {
             }
             findsent(FORWARD, 1);
             if at_start_sent {
-                find_first_blank(cursor());
+                find_first_blank(&mut *cursor());
             }
             if count == 0 || at_start_sent {
                 retired::decl(cursor());
@@ -861,7 +875,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                             break;
                         }
                         if at_start_sent {
-                            find_first_blank(cursor());
+                            find_first_blank(&mut *cursor());
                         }
                         c = retired::gchar_cursor();
                         if !at_start_sent || (!include && !white(c)) {
@@ -921,7 +935,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
             let start_blank;
             if same(pos, *cursor()) {
                 start_blank = true;
-                find_first_blank(&raw mut start_pos); // go back to first blank
+                find_first_blank(&mut start_pos); // go back to first blank
             } else {
                 start_blank = false;
                 findsent(BACKWARD, 1);
@@ -945,7 +959,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                 // blanks at the end of the sentence, go back to the first blank.
                 // If there are no trailing blanks, try to include leading blanks.
                 if start_blank {
-                    find_first_blank(cursor());
+                    find_first_blank(&mut *cursor());
                     c = retired::gchar_pos(cursor());
                     if white(c) {
                         retired::decl(cursor());
@@ -953,7 +967,7 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
                 } else {
                     c = retired::gchar_cursor();
                     if !white(c) {
-                        find_first_blank(&raw mut start_pos);
+                        find_first_blank(&mut start_pos);
                     }
                 }
             }
@@ -1169,7 +1183,8 @@ export!(reovim_current_block,current_block,(oap:*mut c_void,count:i32,include:bo
 
 /// Whether the cursor is on a "<aaa>" tag (or "</aaa>" with "end_tag").
 /// Ignores "<aaa/>".
-unsafe fn in_html_tag(end_tag: bool) -> bool {
+fn in_html_tag(end_tag: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf` line and cursor are live.
     unsafe {
         let line = retired::get_cursor_line_ptr();
         let mut lc: i32 = 0;
