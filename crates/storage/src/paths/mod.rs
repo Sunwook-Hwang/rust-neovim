@@ -20,7 +20,6 @@ pub(crate) mod retired {
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
-    pub(super) use reovim_base::libc_ext::isalpha;
     pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
     use reovim_base::typed_refs::{BufferRef, buf};
 
@@ -84,7 +83,7 @@ pub(crate) mod retired {
                     core::ffi::CStr::from_ptr(b.cast()),
                 )
             };
-            compare::path_compare_inline(ca, cb, -1, PLATFORM, ic).cmp(&0)
+            compare::path_compare_inline(ca.to_bytes(), cb.to_bytes(), -1, PLATFORM, ic).cmp(&0)
         });
     }
 

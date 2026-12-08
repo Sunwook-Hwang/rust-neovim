@@ -155,7 +155,7 @@ fn create_direct(file: &mut OwnedCPath) -> Option<ShadaFile> {
         }
     }
 }
-fn create_temp(temp: &mut OwnedCPath, file: &CStr) -> Option<ShadaFile> {
+fn create_temp(temp: &mut [u8], file: &CStr) -> Option<ShadaFile> {
     // SAFETY: `file` is a valid NUL-terminated path buffer.
     let mode = unsafe { os_getperm(file.as_ptr().cast()) };
     let mode = if mode < 0 {
@@ -163,21 +163,21 @@ fn create_temp(temp: &mut OwnedCPath, file: &CStr) -> Option<ShadaFile> {
     } else {
         (mode & 0o777) | 0o600
     };
-    let len = temp.as_cstr().count_bytes();
+    let len = temp.len().saturating_sub(1);
     debug_assert!(len > 0);
     loop {
-        match ShadaFile::open(temp.as_cstr(), 16 | 8, mode) {
+        let temp_cstr = CStr::from_bytes_with_nul(temp).expect("temp path stays NUL-terminated");
+        match ShadaFile::open(temp_cstr, 16 | 8, mode) {
             Ok(fp) => return Some(fp),
             Err(err) => {
                 if err != retired::UV_EEXIST && err != retired::UV_ELOOP {
                     report_semsg(
                         message(Error::TempOpen),
-                        &[MsgArg::Str(temp.as_cstr()), MsgArg::Str(uv_err_cstr(err))],
+                        &[MsgArg::Str(temp_cstr), MsgArg::Str(uv_err_cstr(err))],
                     );
                     return None;
                 }
-                // SAFETY: `len > 0`, so `len - 1` is the final non-NUL suffix byte (`.tmp.a`..`.tmp.z`).
-                let suffix = unsafe { &mut *temp.as_mut_ptr().add(len - 1) };
+                let suffix = &mut temp[len - 1];
                 if *suffix == b'z' {
                     report_semsg(message(Error::Exhausted), &[MsgArg::Str(file)]);
                     return None;
@@ -192,15 +192,16 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
         return 0;
     };
     let mut reader: Option<ShadaFile> = None;
-    let mut temp: Option<OwnedCPath> = None;
+    let mut temp: Option<Vec<u8>> = None;
     if !force {
         match ShadaFile::open(file.as_cstr(), 1, 0) {
             Ok(fp) => {
                 reader = Some(fp);
                 // SAFETY: `file` is a valid NUL-terminated path on the main thread.
-                temp = OwnedCPath::new(unsafe {
+                let owned_temp = OwnedCPath::new(unsafe {
                     modname(file.as_ptr(), c".tmp.a".as_ptr().cast(), false)
                 });
+                temp = owned_temp.map(|p| p.as_cstr().to_bytes_with_nul().to_vec());
             }
             Err(err) if err != retired::io().missing => {
                 report_semsg(
@@ -211,7 +212,7 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
             Err(_) => {}
         }
     }
-    let writer = match temp.as_mut() {
+    let writer = match temp.as_deref_mut() {
         Some(temp_path) => create_temp(temp_path, file.as_cstr()),
         None => create_direct(&mut file),
     };
@@ -226,16 +227,15 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
     };
     let status = super::emit::reovim_shada_write(writer.as_mut(), reader_ref, part);
     drop(reader);
-    if let Some(ref temp_path) = temp
-        && !publish(writer.as_ref(), temp_path.as_cstr(), file.as_cstr(), status)
-    {
-        report_semsg(
-            message(Error::Retained),
-            &[
-                MsgArg::Str(temp_path.as_cstr()),
-                MsgArg::Str(file.as_cstr()),
-            ],
-        );
+    if let Some(ref temp_bytes) = temp {
+        let temp_cstr =
+            CStr::from_bytes_with_nul(temp_bytes).expect("temp path stays NUL-terminated");
+        if !publish(writer.as_ref(), temp_cstr, file.as_cstr(), status) {
+            report_semsg(
+                message(Error::Retained),
+                &[MsgArg::Str(temp_cstr), MsgArg::Str(file.as_cstr())],
+            );
+        }
     }
     1
 }

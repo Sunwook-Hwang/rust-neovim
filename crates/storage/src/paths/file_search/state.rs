@@ -1,5 +1,5 @@
 use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
-use crate::paths::{reovim_path_separator, reovim_path_with_url};
+use crate::paths::{reovim_path_separator, with_url_bytes};
 use core::{ffi::CStr, ptr};
 use reovim_base::grapheme::reovim_cluster_len;
 use reovim_base::utf8::reovim_utf_ptr2char;
@@ -85,9 +85,9 @@ pub fn visit_entry(
 ) -> bool {
     let name_ptr = name.as_ptr().cast::<u8>();
     let name_bytes = name.to_bytes();
+    let url = with_url_bytes(name_bytes) != 0;
     // SAFETY: `name_ptr` is a valid NUL-terminated CStr and `h` holds live `StateCfg` callbacks.
     unsafe {
-        let url = reovim_path_with_url(name_ptr) != 0;
         let mut id = FileId::default();
         let stored_name = if url {
             if name_bytes.len() >= h.maxpath {

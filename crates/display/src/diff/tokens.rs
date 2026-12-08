@@ -1,7 +1,7 @@
 //! Compute inline highlights by diffing newline-delimited grapheme or word tokens.
 use super::{
     Block, BlockList, Buffers, SLOTS, active_slots,
-    compare::{cluster, fold},
+    compare::{cluster_slice, fold},
     engine::reovim_diff_file_internal,
     hunk::{self, Hunk},
     retired::diff_tabs,
@@ -12,13 +12,16 @@ use crate::{
     linematch::File,
     options::load,
     storage::memline::reovim_ml_get_buf,
-    text::reovim_text_skipwhite,
     text_unicode::reovim_text_charlen,
-    unicode::{reovim_mb_class, reovim_utf_char2bytes},
-    utf8::reovim_utf_ptr2char,
+    unicode::char2bytes_slice,
+    utf8::decode_with_length_slice,
     value::mbyte::retired::reovim_input_unicode_property,
 };
-use core::{ffi::c_void, ptr, slice};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::unicode::mb_class_slice;
 
 const WORD: i32 = 0x10000;
 const IWHITE: i32 = 8;
@@ -34,91 +37,101 @@ struct Token {
 type Maps = [Vec<Token>; SLOTS];
 
 fn tokenize(
-    line: *const u8,
+    line: &[u8],
     offset: i32,
-    table: *const u64,
+    table: &[u64; 4],
     flags: i32,
+    arabic: bool,
     bytes: &mut Vec<u8>,
     map: &mut Vec<Token>,
 ) {
-    unsafe {
-        let mut p = line;
-        let mut in_word = false;
-        let mut trailing = None;
-        while *p != 0 {
-            let word =
-                flags & WORD != 0 && reovim_mb_class(p, table, reovim_input_unicode_property) == 2;
-            if in_word && !word {
-                bytes.push(b'\n');
-            }
-            let white = matches!(*p, b' ' | b'\t');
-            if white && flags & ALL_SPACE != 0 {
-                in_word = false;
-                p = reovim_text_skipwhite(p);
-                continue;
-            }
-            if flags & (IWHITE | END_SPACE) != 0 {
-                if white {
-                    trailing.get_or_insert((bytes.len(), map.len()));
-                } else {
-                    trailing = None;
-                }
-            }
-            let n = if *p == b'\n' {
-                bytes.push(0);
-                1
+    let mut pos = 0usize;
+    let mut in_word = false;
+    let mut trailing = None;
+    while pos < line.len() {
+        let rest = &line[pos..];
+        let word =
+            flags & WORD != 0 && mb_class_slice(rest, table, |c| reovim_input_unicode_property(c)) == 2;
+        if in_word && !word {
+            bytes.push(b'\n');
+        }
+        let white = matches!(rest[0], b' ' | b'\t');
+        let white_len = || rest.iter().take_while(|&&b| matches!(b, b' ' | b'\t')).count();
+        if white && flags & ALL_SPACE != 0 {
+            in_word = false;
+            pos += white_len();
+            continue;
+        }
+        if flags & (IWHITE | END_SPACE) != 0 {
+            if white {
+                trailing.get_or_insert((bytes.len(), map.len()));
             } else {
-                let n = if white && flags & IWHITE != 0 {
-                    reovim_text_skipwhite(p).offset_from(p) as usize
-                } else {
-                    cluster(p) as usize
-                };
-                let group = slice::from_raw_parts(p, n);
-                if flags & 4 != 0 {
-                    let code = reovim_utf_ptr2char(p);
-                    let mut encoded = [0; 8];
-                    let size = reovim_utf_char2bytes(fold(code), encoded.as_mut_ptr()) as usize;
-                    bytes.extend_from_slice(&encoded[..size]);
-                    if let Some(rest) = group.get(reovim_text_charlen(code) as usize..) {
-                        bytes.extend_from_slice(rest);
-                    }
-                } else {
-                    bytes.extend_from_slice(group);
-                }
-                n
+                trailing = None;
+            }
+        }
+        let n = if rest[0] == b'\n' {
+            bytes.push(0);
+            1
+        } else {
+            let n = if white && flags & IWHITE != 0 {
+                white_len()
+            } else {
+                cluster_slice(rest, arabic)
             };
-            if !word {
-                bytes.push(b'\n');
-            }
-            if !word || !in_word {
-                map.push(Token {
-                    byte: p.offset_from(line) as i32,
-                    len: n as i32,
-                    line: offset,
-                });
+            let group = &rest[..n];
+            if flags & 4 != 0 {
+                let code = decode_with_length_slice(rest).1;
+                let mut encoded = [0; 8];
+                let size = char2bytes_slice(fold(code), &mut encoded);
+                bytes.extend_from_slice(&encoded[..size]);
+                if let Some(tail) = group.get(reovim_text_charlen(code) as usize..) {
+                    bytes.extend_from_slice(tail);
+                }
             } else {
-                map.last_mut().expect("continuation of a mapped word").len += n as i32;
+                bytes.extend_from_slice(group);
             }
-            in_word = word;
-            p = p.add(n);
-        }
-        if in_word {
+            n
+        };
+        if !word {
             bytes.push(b'\n');
         }
-        if let Some((byte_len, map_len)) = trailing {
-            bytes.truncate(byte_len);
-            map.truncate(map_len);
-        }
-        if flags & ALL_SPACE == 0 {
-            bytes.push(b'\n');
-            // In the pinned source NL is a C character literal of type int.
+        if !word || !in_word {
             map.push(Token {
-                byte: p.offset_from(line) as i32,
-                len: size_of::<i32>() as i32,
+                byte: pos as i32,
+                len: n as i32,
                 line: offset,
             });
+        } else {
+            map.last_mut().expect("continuation of a mapped word").len += n as i32;
         }
+        in_word = word;
+        pos += n;
     }
+    if in_word {
+        bytes.push(b'\n');
+    }
+    if let Some((byte_len, map_len)) = trailing {
+        bytes.truncate(byte_len);
+        map.truncate(map_len);
+    }
+    if flags & ALL_SPACE == 0 {
+        bytes.push(b'\n');
+        // In the pinned source NL is a C character literal of type int.
+        map.push(Token {
+            byte: pos as i32,
+            len: size_of::<i32>() as i32,
+            line: offset,
+        });
+    }
+}
+
+fn is_only_separators(line: &[u8], pos: usize, gap: usize, table: &[u64; 4]) -> bool {
+    let Some(text) = line.get(pos..) else {
+        return false;
+    };
+    !text.is_empty()
+        && (0..gap.min(text.len()))
+            .all(|i| mb_class_slice(&text[i..], table, |c| reovim_input_unicode_property(c)) != 2)
 }
 
 fn join(blocks: &mut BlockList, idx: usize, slots: impl Iterator<Item = usize>) {
@@ -183,7 +196,7 @@ fn refine_words(
     buffers: &Buffers,
     slot: usize,
     start_line: i32,
-    table: *const u64,
+    table: &[u64; 4],
 ) {
     for _ in 0..4 {
         let mut idx = 0usize;
@@ -209,22 +222,12 @@ fn refine_words(
             {
                 let gap = b.byte - pos;
                 if (1..=5).contains(&gap) {
-                    // SAFETY: `buffers[slot]` is a live buffer and `table` is its chartab.
-                    let only_separators = unsafe {
-                        let line = reovim_ml_get_buf(buffers[slot], start_line + end_line);
-                        let text = line.add(pos as usize);
-                        *text != 0
-                            && (0..gap as usize)
-                                .take_while(|&i| *text.add(i) != 0)
-                                .all(|i| {
-                                    reovim_mb_class(
-                                        text.add(i),
-                                        table,
-                                        reovim_input_unicode_property,
-                                    ) != 2
-                                })
+                    // SAFETY: `buffers[slot]` is a live buffer with valid 1-based line `start_line + end_line`.
+                    let line_bytes = unsafe {
+                        CStr::from_ptr(reovim_ml_get_buf(buffers[slot], start_line + end_line).cast())
+                            .to_bytes()
                     };
-                    if only_separators
+                    if is_only_separators(line_bytes, pos as usize, gap as usize, table)
                         && changed_bytes(&blocks[idx], maps, buffers)
                             + changed_bytes(&blocks[idx + 1], maps, buffers)
                             >= i64::from(gap) * 2
@@ -273,6 +276,7 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
 }
 
 pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
+    let arabic = crate::value::mbyte::arabic_shaping();
     // SAFETY: `block` is a live `Block` in the current tabpage's diff list on the main thread.
     unsafe {
         let tabs = diff_tabs();
@@ -284,7 +288,7 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
         let mut original = Vec::new();
         let mut peer = Vec::new();
         let mut base = None;
-        let mut table = ptr::null();
+        let mut table = [0u64; 4];
         let mut blocks: BlockList = Vec::new();
         let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
         let mut ok = true;
@@ -300,14 +304,14 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
             let slot = *base.get_or_insert(i);
             if i == slot {
                 table = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                    .field(reovim_state::typed_refs::buf::CHARTAB)
-                    .cast::<u64>();
+                    .read(reovim_state::typed_refs::buf::CHARTAB);
             }
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
             for off in 0..block.count[i] {
-                let line = reovim_ml_get_buf(buf, block.line[i] + off);
-                tokenize(line, off, table, flags, bytes, map);
+                let line = CStr::from_ptr(reovim_ml_get_buf(buf, block.line[i] + off).cast())
+                    .to_bytes();
+                tokenize(line, off, &table, flags, arabic, bytes, map);
             }
             if i != slot {
                 ok = match (mmfile(&mut original), mmfile(&mut peer)) {
@@ -331,7 +335,7 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
         if ok {
             if let Some(slot) = base {
                 if flags & WORD != 0 {
-                    refine_words(&mut blocks, &maps, &buffers, slot, block.line[slot], table);
+                    refine_words(&mut blocks, &maps, &buffers, slot, block.line[slot], &table);
                 } else {
                     refine_chars(&mut blocks, &maps[slot], slot);
                 }
@@ -347,13 +351,21 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::value::mbyte::retired::pack_unicode_property;
-    use reovim_base::unicode::mb_class_slice;
 
     fn mock_property(c: i32) -> u32 {
         // Emoji-like boundclass (19 = Extended_Pictographic) for U+1F600, standard width 1 otherwise.
         let raw = if c == 0x1f600 { 2 | (19 << 8) } else { 1 };
         pack_unicode_property(raw)
+    }
+
+    fn ascii_chartab() -> [u64; 4] {
+        let mut chartab = [0u64; 4];
+        for c in b'a'..=b'z' {
+            chartab[(c as usize) >> 6] |= 1u64 << (c & 63);
+        }
+        chartab
     }
 
     #[test]
@@ -373,20 +385,51 @@ mod tests {
             .unwrap();
         assert!(
             !src.contains("fn reovim_unicode_property("),
-            "diff/tokens.rs must call crate::value::mbyte::retired::reovim_input_unicode_property directly"
+            "diff/tokens.rs must call crate::value::mbyte::retired::|c| reovim_input_unicode_property(c) directly"
         );
     }
 
     #[test]
     fn mb_class_respects_direct_unicode_property_encoding() {
-        // Keyword table marking ASCII 'a'..'z' as word characters (class 2).
-        let mut chartab = [0u64; 4];
-        for c in b'a'..=b'z' {
-            chartab[(c as usize) >> 6] |= 1u64 << (c & 63);
-        }
+        let chartab = ascii_chartab();
         assert_eq!(mb_class_slice(b" ", &chartab, mock_property), 0);
         assert_eq!(mb_class_slice(b"!", &chartab, mock_property), 1);
         assert_eq!(mb_class_slice(b"a", &chartab, mock_property), 2);
         assert_eq!(mb_class_slice("😀".as_bytes(), &chartab, mock_property), 3);
+    }
+
+    #[test]
+    fn tokenize_groups_words_and_tracks_byte_spans() {
+        let chartab = ascii_chartab();
+        let mut bytes = Vec::new();
+        let mut map = Vec::new();
+        tokenize(b"foo bar", 0, &chartab, WORD, false, &mut bytes, &mut map);
+        assert_eq!(bytes, b"foo\n \nbar\n\n");
+        let spans: Vec<(i32, i32)> = map.iter().map(|t| (t.byte, t.len)).collect();
+        assert_eq!(spans, [(0, 3), (3, 1), (4, 3), (7, 4)]);
+    }
+
+    #[test]
+    fn tokenize_respects_all_space_and_trailing_space_flags() {
+        let chartab = ascii_chartab();
+        let mut bytes = Vec::new();
+        let mut map = Vec::new();
+        tokenize(b"a b ", 0, &chartab, ALL_SPACE, false, &mut bytes, &mut map);
+        assert_eq!(bytes, b"a\nb\n");
+        assert_eq!(map.len(), 2);
+
+        bytes.clear();
+        map.clear();
+        tokenize(b"a  \t", 0, &chartab, END_SPACE, false, &mut bytes, &mut map);
+        assert_eq!(bytes, b"a\n\n");
+        assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn is_only_separators_checks_slice_bounds_and_word_class() {
+        let chartab = ascii_chartab();
+        assert!(is_only_separators(b"foo + bar", 3, 3, &chartab));
+        assert!(!is_only_separators(b"foo + bar", 3, 4, &chartab));
+        assert!(!is_only_separators(b"foo", 3, 1, &chartab));
     }
 }

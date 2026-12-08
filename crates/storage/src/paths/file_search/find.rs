@@ -4,7 +4,7 @@ use super::{
     state::{reovim_file_search_cleanup, split_stopdir_in_place},
 };
 use crate::paths::{
-    Alpha, WINDOWS, reovim_path_abs_name, reovim_path_tail, reovim_path_with_url, separator,
+    Alpha, WINDOWS, is_abs_name_bytes, separator, tail_bytes, with_url_bytes,
 };
 use core::{
     ffi::CStr,
@@ -12,7 +12,9 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
-use reovim_base::text::{length, reovim_text_strlcpy};
+use reovim_base::text::{
+    copy_option_part_bytes, length, skip_to_option_part_offset, strlcpy_bytes,
+};
 use std::sync::Mutex;
 
 type Init = unsafe extern "C-unwind" fn(
@@ -72,18 +74,12 @@ impl Pending {
             return None;
         }
         let mut entry = vec![0u8; cap];
-        // SAFETY: `self.option` is NUL-terminated (`reset` copies `to_bytes_with_nul()`) and `self.offset < self.option.len()`.
-        unsafe {
-            let base = self.option.as_mut_ptr();
-            let mut cursor = base.add(self.offset);
-            reovim_base::text::copy_option_part_cstr(
-                &mut cursor,
-                entry.as_mut_ptr(),
-                cap,
-                c" ,".as_ptr().cast_mut().cast(),
-            );
-            self.offset = cursor.offset_from(base) as usize;
-        }
+        let input = CStr::from_bytes_until_nul(&self.option[self.offset..])
+            .expect("Pending option is always NUL-terminated")
+            .to_bytes();
+        let (_, consumed) = copy_option_part_bytes(input, b" ,", &mut entry);
+        let skip = skip_to_option_part_offset(&input[consumed..]);
+        self.offset += consumed + skip;
         Some(entry)
     }
 }
@@ -139,11 +135,14 @@ pub unsafe fn reovim_file_search_option(
     platform: u32,
     h: &FindCfg,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid pointers (`input[..size]`, `option`, `related`, `suffixes`, `file`, `ctx`) and live `FindCfg`.
     unsafe {
         let state = &*h.state;
         let cap = state.maxpath;
         let buf = h.namebuf;
-        if !related.is_null() && reovim_path_with_url(related) != 0 {
+        if !related.is_null()
+            && with_url_bytes(CStr::from_ptr(related.cast()).to_bytes()) != 0
+        {
             related = ptr::null_mut();
         }
         if first == 1 {
@@ -163,48 +162,54 @@ pub unsafe fn reovim_file_search_option(
             FILE_LEN.store(n, Relaxed);
         }
         let name = *file;
-        let name_bytes = slice::from_raw_parts(name, length(name));
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         let dotted = is_dotted_path(name_bytes, platform);
-        let direct = is_direct_path(name_bytes, reovim_path_abs_name(name, platform), platform);
+        let direct = is_direct_path(name_bytes, is_abs_name_bytes(name_bytes, platform), platform);
         let mut result = ptr::null_mut();
         if direct {
             if first == 1 {
-                let size = FILE_LEN.load(Relaxed).min(length(name));
-                if reovim_path_with_url(name) != 0 {
+                let size = FILE_LEN.load(Relaxed).min(name_bytes.len());
+                if with_url_bytes(name_bytes) != 0 {
                     return reovim_xmemdupz(name.cast(), size).cast();
                 }
+                let related_bytes = if related.is_null() {
+                    &[][..]
+                } else {
+                    CStr::from_ptr(related.cast()).to_bytes()
+                };
                 let use_related =
-                    dotted && flags & 16 != 0 && !related.is_null() && length(related) + size < cap;
+                    dotted && flags & 16 != 0 && !related.is_null() && related_bytes.len() + size < cap;
+                let buf_slice = slice::from_raw_parts_mut(buf, cap);
+                let suffix_bytes = CStr::from_ptr(suffixes.cast()).to_bytes();
                 for relative in [true, false] {
                     if relative && !use_related {
                         continue;
                     }
                     let prefix = if relative {
-                        reovim_path_tail(related, platform, h.alpha).offset_from(related) as usize
+                        related_bytes.len()
+                            - tail_bytes(related_bytes, platform, |b| b.is_ascii_alphabetic()).len()
                     } else {
                         0
                     };
                     if prefix > 0 {
-                        ptr::copy(related, buf, prefix);
+                        buf_slice[..prefix].copy_from_slice(&related_bytes[..prefix]);
                     }
-                    reovim_text_strlcpy(buf.add(prefix), name, cap - prefix);
+                    strlcpy_bytes(&mut buf_slice[prefix..], name_bytes);
                     let base = prefix + size;
                     let mut written = base;
-                    let mut suffix = suffixes;
+                    let mut suf_off = 0usize;
                     loop {
                         if (h.exists)(buf) && (what == 2 || ((what == 1) == (h.isdir)(buf))) {
                             return reovim_xmemdupz(buf.cast(), written).cast();
                         }
-                        if *suffix == 0 {
+                        if suf_off >= suffix_bytes.len() {
                             break;
                         }
-                        written = base
-                            + reovim_base::text::copy_option_part_cstr(
-                                &mut suffix,
-                                buf.add(base),
-                                cap - base,
-                                c",".as_ptr().cast_mut().cast(),
-                            );
+                        let (part_len, consumed) =
+                            copy_option_part_bytes(&suffix_bytes[suf_off..], b",", &mut buf_slice[base..]);
+                        let skip = skip_to_option_part_offset(&suffix_bytes[suf_off + consumed..]);
+                        suf_off += consumed + skip;
+                        written = base + part_len;
                     }
                 }
             }
@@ -263,6 +268,7 @@ pub unsafe fn reovim_file_search_find_file(
     platform: u32,
     h: &FindCfg,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid pointers (`p[..size]`, `related`, `file`, `ctx`) and live `FindCfg`.
     unsafe {
         let local = (h.local)();
         let option = if *local == 0 { *h.path } else { local };
@@ -293,6 +299,7 @@ pub unsafe fn reovim_file_search_find_dir(
     platform: u32,
     h: &FindCfg,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid pointers (`p[..size]`, `related`, `file`, `ctx`) and live `FindCfg`.
     unsafe {
         reovim_file_search_option(
             p,

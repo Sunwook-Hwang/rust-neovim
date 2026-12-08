@@ -155,6 +155,7 @@ pub(super) fn reovim_diffgetput(
     end: i32,
 ) {
     let (current, from, to) = (current as usize, from as usize, to as usize);
+    // SAFETY: Main-thread `:diffget`/`:diffput` transfer across live tabpage diff blocks.
     unsafe {
         let tabs = diff_tabs();
         let mut offset = 0;

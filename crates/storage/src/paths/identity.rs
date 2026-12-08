@@ -114,6 +114,7 @@ pub unsafe extern "C" fn reovim_path_fix_case(
     candidate: *mut u8,
     directory: *mut c_void,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `name`, writable `candidate[..=MAXPATHL]`, and an uninitialized `directory` handle buffer.
     unsafe {
         let Some(id) = identity(CStr::from_ptr(name.cast()), path_link_id) else {
             return;

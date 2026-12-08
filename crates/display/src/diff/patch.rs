@@ -25,6 +25,7 @@ use core::{
 struct TempFile(*mut u8);
 impl Drop for TempFile {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is null or a heap-allocated NUL-terminated path from `vim_tempname`.
         unsafe {
             if !self.0.is_null() {
                 os_remove(self.0);
@@ -43,10 +44,7 @@ fn bytes<'a>(name: *const u8) -> &'a [u8] {
     }
 }
 fn error(code: i32) {
-    // SAFETY: Calls the static diff file error reporter on the main thread.
-    unsafe {
-        ((*diff_update_host().files).error)(code);
-    }
+    (diff_update_host().files.error)(code);
 }
 
 #[cfg(unix)]
@@ -123,6 +121,7 @@ fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
 }
 
 pub unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
+    // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let old = *crate::value::window::host::current_win();
         let orig = TempFile(vim_tempname());

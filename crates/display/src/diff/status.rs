@@ -22,13 +22,19 @@ fn find_block_idx(blocks: &[Block], slot: usize, line: i32) -> Option<usize> {
 }
 
 pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
+    let tabs = diff_tabs();
+    if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
+        return;
+    }
+    let Some(cur_buf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let Some(slot) = tabs.current_slot(cur_buf.as_ptr()) else {
+        return;
+    };
+    // SAFETY: `tabs.current_head()` is null or points to a live `BlockList` owned by `curtab`.
     unsafe {
-        let tabs = diff_tabs();
-        if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
-            return;
-        }
-        if let Some(slot) = tabs.current_slot(*crate::value::window::host::current_buf())
-            && let Some(blocks) = tabs.current_head().cast_mut().as_mut()
+        if let Some(blocks) = tabs.current_head().cast_mut().as_mut()
             && let Some(idx) = find_block_idx(blocks, slot, line)
         {
             blocks[idx].has_changes = false;
@@ -53,6 +59,26 @@ pub struct DiffLine {
     pub offset: i32,
 }
 
+pub(super) fn parse_change_bounds(line: &DiffLine, change: &Change, simple: bool) -> (i32, i32, bool) {
+    let slot = line.slot as usize;
+    let start = if change.start_line[slot] < line.offset {
+        0
+    } else {
+        change.start[slot]
+    };
+    let end = if change.end_line[slot] > line.offset {
+        i32::MAX
+    } else {
+        change.end[slot]
+    };
+    let added = !simple
+        && (0..SLOTS).all(|i| {
+            i == slot
+                || (change.start[i] == change.end[i] && change.start_line[i] == change.end_line[i])
+        });
+    (start, end, added)
+}
+
 pub(super) fn reovim_diff_change_parse(
     line: &DiffLine,
     change: &Change,
@@ -60,24 +86,13 @@ pub(super) fn reovim_diff_change_parse(
     end: *mut i32,
     simple: bool,
 ) -> bool {
-    let slot = line.slot as usize;
+    let (s, e, added) = parse_change_bounds(line, change, simple);
+    // SAFETY: Caller passes writable `start` and `end` out-pointers.
     unsafe {
-        *start = if change.start_line[slot] < line.offset {
-            0
-        } else {
-            change.start[slot]
-        };
-        *end = if change.end_line[slot] > line.offset {
-            i32::MAX
-        } else {
-            change.end[slot]
-        };
+        *start = s;
+        *end = e;
     }
-    !simple
-        && (0..SLOTS).all(|i| {
-            i == slot
-                || (change.start[i] == change.end[i] && change.start_line[i] == change.end_line[i])
-        })
+    added
 }
 
 fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) -> i32 {
@@ -98,6 +113,7 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
     line: i32,
     result: *mut i32,
 ) -> i32 {
+    // SAFETY: Caller passes a live `win_T` pointer and optional writable `result` out-pointer.
     unsafe {
         let tabs = diff_tabs();
         let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -183,12 +199,11 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
 }
 
 pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
-    unsafe {
-        if super::retired::diff_flags() & 1 == 0 {
-            0
-        } else {
-            reovim_diff_check_with_linestatus(win, line, ptr::null_mut()).max(0)
-        }
+    if super::retired::diff_flags() & 1 == 0 {
+        0
+    } else {
+        // SAFETY: Caller passes a live `win_T` pointer on the main editor thread.
+        unsafe { reovim_diff_check_with_linestatus(win, line, ptr::null_mut()).max(0) }
     }
 }
 
@@ -216,6 +231,7 @@ pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: i32) {
 }
 
 pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
+    // SAFETY: Main-thread diff redraw across live windows of the current tabpage.
     unsafe {
         let tabs = diff_tabs();
         let mut other = ptr::null_mut();

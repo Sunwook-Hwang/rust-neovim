@@ -19,7 +19,6 @@ use core::{
     mem::MaybeUninit,
 };
 
-#[repr(C)]
 pub(super) struct SavedOptions {
     pub(super) saved: usize,
     pub(super) scroll: usize,
@@ -32,7 +31,6 @@ pub(super) struct SavedOptions {
     pub(super) lock: usize,
     pub(super) diff_option: i32,
     pub(super) split_command: i32,
-    pub(super) tab_modifier: *mut i32,
 }
 
 const FOLLOW_WRAP: i32 = 0x800;
@@ -137,9 +135,11 @@ fn restore_text(win: *mut c_void, current: usize, saved: usize, default: &CStr) 
 }
 
 pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool) {
+    // SAFETY: Caller passes a live `win_T` pointer on the main editor thread.
     unsafe {
         let tabs = diff_tabs();
         let h = diff_window_host();
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         let old = *crate::value::window::host::current_win();
         *crate::value::window::host::current_win() = win;
         fold::reovim_fold_new_level();
@@ -149,32 +149,19 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
             (crate::value::window::WIN_SCROLLBIND, h.scroll),
             (crate::value::window::WIN_CURSORBIND, h.cursor),
         ] {
-            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::DIFF)
-                == 0
-            {
+            if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
                 *field::<i32>(win, saved) = load(win, current);
             }
             *field::<i32>(win, current) = 1;
         }
         if super::retired::diff_flags() & FOLLOW_WRAP == 0 {
-            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::DIFF)
-                == 0
-            {
-                *field::<i32>(win, h.wrap) =
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                        .read(reovim_state::typed_refs::win::WRAP);
+            if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
+                *field::<i32>(win, h.wrap) = win_ref.read(reovim_state::typed_refs::win::WRAP);
             }
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .field(reovim_state::typed_refs::win::WRAP) = 0;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .field(reovim_state::typed_refs::win::SKIPCOL) = 0;
+            *win_ref.field(reovim_state::typed_refs::win::WRAP) = 0;
+            *win_ref.field(reovim_state::typed_refs::win::SKIPCOL) = 0;
         }
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::DIFF)
-            == 0
-        {
+        if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
             remember_text(win, crate::fold::host::method(), h.method);
         }
         let diff = OptionString {
@@ -193,24 +180,17 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
             win,
         );
 
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::DIFF)
-            == 0
-        {
+        if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
             *field::<i32>(win, h.enabled) = load(win, crate::fold::host::enabled());
-            *field::<i64>(win, h.level) =
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::FOLDLEVEL);
+            *field::<i64>(win, h.level) = win_ref.read(reovim_state::typed_refs::win::FOLDLEVEL);
             remember_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column);
         }
-        let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .field(reovim_state::typed_refs::win::FOLDCOLUMN);
+        let column = win_ref.field(reovim_state::typed_refs::win::FOLDCOLUMN);
         release(*column);
         let diff_foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
         *column = copy_text(format_diff_foldcolumn(diff_foldcolumn).as_ptr());
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
+        *win_ref.field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
         fold::reovim_fold_update_all(win);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
         horizontal_scroll(true);
@@ -218,13 +198,11 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         reovim_set_diff_option(win, true);
         if add_buffer
             && !reovim_diff_buf_add(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
+                win_ref.read(reovim_state::typed_refs::win::BUFFER).cast(),
                 tabs,
             )
         {
-            ((*diff_update_host().files).error)(4);
+            (diff_update_host().files.error)(4);
         }
         reovim_upcall_l6s_redraw_later(win, 40);
     }
@@ -316,7 +294,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
                     .field(reovim_state::typed_refs::win::TOPFILL) = 0;
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
                 if !reovim_diff_buf_adjust(win, tabs) {
-                    ((*diff_update_host().files).error)(4);
+                    (diff_update_host().files.error)(4);
                 }
             }
             any |= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -341,15 +319,14 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
 }
 
 fn split_window() -> bool {
-    // SAFETY: `diff_window_host` and `diff_tabs` are initialized editor globals.
-    unsafe {
-        *diff_window_host().tab_modifier = 0;
-        let flags = diff_split_flags(super::retired::diff_flags());
-        window::reovim_win_split(0, flags) != 0
-    }
+    crate::value::window::host::set_tab_modifier(0);
+    let flags = diff_split_flags(super::retired::diff_flags());
+    // SAFETY: Main-thread window split after resetting `cmdmod.cmod_tab`.
+    unsafe { window::reovim_win_split(0, flags) != 0 }
 }
 
 pub unsafe extern "C" fn reovim_ex_diffsplit(e: *mut Exarg) {
+    // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let tabs = diff_tabs();
         let old = *crate::value::window::host::current_win();

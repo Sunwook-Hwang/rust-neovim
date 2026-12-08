@@ -2,10 +2,12 @@
 #[cfg(any(target_os = "macos", windows))]
 use super::retired::entry_path_fix_case;
 use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath};
-use super::{BACKSLASH, UNIX, WINDOWS, absolute, reovim_path_append, with_url};
+use super::{
+    BACKSLASH, UNIX, WINDOWS, append_bytes, is_absolute_bytes, reovim_path_append, with_url_bytes,
+};
 use core::{ffi::CStr, ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
-use reovim_base::text::{length, reovim_text_strlcpy};
+use reovim_base::text::{reovim_text_strlcpy, strlcpy_bytes};
 
 // All buffers have cap writable bytes. OS callbacks and owned return values
 // use the same current directory, platform separator and allocator as the editor.
@@ -34,7 +36,7 @@ pub unsafe extern "C" fn reovim_path_full_directory(
         if !os_realpath(directory, buf, cap).is_null() {
             return 1;
         }
-        if absolute(directory, flags) {
+        if is_absolute_bytes(CStr::from_ptr(directory.cast()).to_bytes(), flags) {
             return 0;
         }
 
@@ -70,14 +72,13 @@ fn directory_prefix(name: &[u8], windows: bool) -> usize {
 
 fn path_to_absolute(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
     let bytes = name.to_bytes();
-    let name_ptr = name.as_ptr().cast::<u8>();
     let cap = buf.len();
     // SAFETY: `name` is a valid NUL-terminated CStr and `buf` is a writable slice of `cap` bytes.
     unsafe {
         let windows = flags & WINDOWS != 0;
         let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
-        let mut suffix = name_ptr;
-        if force || !absolute(name_ptr, flags) || implicit_drive {
+        let mut suffix_off = 0usize;
+        if force || !is_absolute_bytes(bytes, flags) || implicit_drive {
             let prefix = directory_prefix(bytes, windows);
             let ok = if prefix == 0 {
                 reovim_path_full_directory(c"".as_ptr().cast(), buf.as_mut_ptr(), cap, flags)
@@ -90,9 +91,48 @@ fn path_to_absolute(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32
             if ok == 0 {
                 return 0;
             }
-            suffix = name_ptr.add(prefix);
+            suffix_off = prefix;
         }
-        reovim_path_append(buf.as_mut_ptr(), suffix, cap, flags, PATHSEP_STR)
+        let used = CStr::from_bytes_until_nul(buf).map_or(0, |s| s.to_bytes().len());
+        let sep = if flags & BACKSLASH != 0 {
+            b"\\".as_slice()
+        } else {
+            b"/".as_slice()
+        };
+        append_bytes(buf, used, &bytes[suffix_off..], flags, sep)
+    }
+}
+
+/// Safe slice-based path resolution matching `reovim_path_full_name`.
+pub(super) fn full_name_into(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
+    let Some(first) = buf.first_mut() else {
+        return 0;
+    };
+    *first = 0;
+    let bytes = name.to_bytes();
+    let mut ok = 0;
+    if bytes.len() < buf.len() {
+        if with_url_bytes(bytes) != 0 {
+            strlcpy_bytes(buf, bytes);
+            return 1;
+        }
+        ok = path_to_absolute(name, buf, force, flags);
+    }
+    if ok == 0 {
+        strlcpy_bytes(buf, bytes);
+    }
+    ok
+}
+
+/// Resolves `name` to a NUL-terminated owned byte buffer (`Vec<u8>`), matching `reovim_path_save_full_name`.
+pub(super) fn save_full_name_bytes(name: &CStr, force: bool, flags: u32) -> Vec<u8> {
+    let mut buf = vec![0u8; MAXPATHL];
+    if full_name_into(name, &mut buf, force, flags) != 0 {
+        let len = CStr::from_bytes_until_nul(&buf).map_or(0, |s| s.to_bytes().len());
+        buf.truncate(len + 1);
+        buf
+    } else {
+        name.to_bytes_with_nul().to_vec()
     }
 }
 
@@ -113,18 +153,7 @@ pub unsafe extern "C" fn reovim_path_full_name(
             return 0;
         }
         let name_cstr = CStr::from_ptr(name.cast());
-        let mut ok = 0;
-        if name_cstr.to_bytes().len() < cap {
-            if with_url(name) != 0 {
-                reovim_text_strlcpy(buf, name, cap);
-                return 1;
-            }
-            ok = path_to_absolute(name_cstr, slice::from_raw_parts_mut(buf, cap), force, flags);
-        }
-        if ok == 0 {
-            reovim_text_strlcpy(buf, name, cap);
-        }
-        ok
+        full_name_into(name_cstr, slice::from_raw_parts_mut(buf, cap), force, flags)
     }
 }
 
@@ -150,7 +179,8 @@ pub unsafe extern "C" fn reovim_path_save_full_name(
 pub unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) -> *mut u8 {
     // SAFETY: Caller provides a valid NUL-terminated `name`.
     unsafe {
-        if absolute(name, flags) {
+        let bytes = CStr::from_ptr(name.cast()).to_bytes();
+        if is_absolute_bytes(bytes, flags) {
             reovim_xstrdup(name)
         } else {
             reovim_path_save_full_name(name, true, flags)
@@ -173,8 +203,13 @@ pub unsafe extern "C" fn reovim_path_fix_name(name: *const u8, flags: u32) -> *m
         if flags & UNIX != 0 {
             return reovim_path_save_full_name(name, true, flags);
         }
-        let bytes = slice::from_raw_parts(name, length(name));
-        if needs_full_name_fix(bytes, absolute(name, flags), with_url(name) != 0, flags) {
+        let bytes = CStr::from_ptr(name.cast()).to_bytes();
+        if needs_full_name_fix(
+            bytes,
+            is_absolute_bytes(bytes, flags),
+            with_url_bytes(bytes) != 0,
+            flags,
+        ) {
             return reovim_path_save_full_name(name, false, flags);
         }
         let owned = reovim_xstrdup(name);

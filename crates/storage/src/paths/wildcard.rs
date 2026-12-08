@@ -1,17 +1,16 @@
 //! Filter filesystem matches and collect the output of backtick expansion.
-use super::directory::reovim_path_add_separator;
 use super::retired::{
-    K_SHELL_OPT_SILENT, MAXPATHL, PATHSEP_STR, get_cmd_output, os_can_exe, os_isdir,
-    os_path_exists, path_link_exists,
+    K_SHELL_OPT_SILENT, PATHSEP_STR, get_cmd_output, os_can_exe, os_isdir, os_path_exists,
+    path_link_exists,
 };
-use super::with_url;
+use super::{separator, with_url_bytes};
 use core::{
     ffi::{CStr, c_char},
     ptr, slice,
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
 use reovim_base::garray::{GArray, grow};
-use reovim_base::text::{length, reovim_text_skipwhite};
+use reovim_base::text::length;
 
 const EW_DIR: i32 = 0x01;
 const EW_FILE: i32 = 0x02;
@@ -48,8 +47,8 @@ pub unsafe extern "C" fn reovim_path_adjust_slashes(
     // SAFETY: Caller passes a valid writable NUL-terminated path string.
     unsafe {
         let len = length(path);
-        let has_url = with_url(path) != 0;
         let bytes = slice::from_raw_parts_mut(path, len);
+        let has_url = with_url_bytes(bytes) != 0;
         adjust_slashes_bytes(bytes, normal as u8, opposite as u8, has_url);
     }
 }
@@ -67,7 +66,13 @@ pub(super) fn reovim_path_add_file_known(
         return;
     }
     let name_ptr = name.as_ptr().cast::<u8>();
-    let size = name.to_bytes().len();
+    let name_bytes = name.to_bytes();
+    let size = name_bytes.len();
+    let add_sep = dir
+        && expand & EW_ADDSLASH != 0
+        && name_bytes
+            .last()
+            .is_some_and(|&b| !separator(i32::from(b as c_char), platform, false));
     // SAFETY: `name_ptr` is a valid NUL-terminated CStr of `size` bytes and `gap` is a live `GArray` of `*mut u8`.
     unsafe {
         if !dir
@@ -76,11 +81,14 @@ pub(super) fn reovim_path_add_file_known(
         {
             return;
         }
-        let owned = reovim_xmalloc(size + 1 + usize::from(dir)).cast();
-        ptr::copy_nonoverlapping(name_ptr, owned, size + 1);
-        let normal = *PATHSEP_STR as c_char;
-        if dir && expand & EW_ADDSLASH != 0 {
-            reovim_path_add_separator(owned, MAXPATHL, platform, normal);
+        let owned = reovim_xmalloc(size + 1 + usize::from(add_sep)).cast::<u8>();
+        let out = slice::from_raw_parts_mut(owned, size + 1 + usize::from(add_sep));
+        out[..size].copy_from_slice(name_bytes);
+        if add_sep {
+            out[size] = *PATHSEP_STR;
+            out[size + 1] = 0;
+        } else {
+            out[size] = 0;
         }
         grow(gap, 1);
         *gap.data.cast::<*mut u8>().add(gap.len as usize) = owned;
@@ -161,22 +169,20 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
             return -1;
         }
         let mut count = 0;
-        let mut p = output;
-        while *p != 0 {
-            let start = reovim_text_skipwhite(p);
-            p = start;
-            while !matches!(*p, 0 | b'\r' | b'\n') {
-                p = p.add(1);
-            }
-            if p > start {
-                let saved = *p;
-                *p = 0;
-                reovim_path_add_file(gap, start, expand, platform);
-                *p = saved;
+        let out_bytes = CStr::from_ptr(output.cast()).to_bytes();
+        let mut line_buf = Vec::new();
+        for line in out_bytes.split(|&b| matches!(b, b'\r' | b'\n')) {
+            let ws = line
+                .iter()
+                .position(|&b| !matches!(b, b' ' | b'\t'))
+                .unwrap_or(line.len());
+            let trimmed = &line[ws..];
+            if !trimmed.is_empty() {
+                line_buf.clear();
+                line_buf.extend_from_slice(trimmed);
+                line_buf.push(0);
+                reovim_path_add_file(gap, line_buf.as_ptr(), expand, platform);
                 count += 1;
-            }
-            while matches!(*p, b'\r' | b'\n') {
-                p = p.add(1);
             }
         }
         reovim_xfree(output.cast());

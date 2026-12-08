@@ -20,12 +20,11 @@ use core::{
     ptr,
 };
 
-#[repr(C)]
 pub(super) struct Commands {
     pub(super) get: i32,
     pub(super) put: i32,
     pub(super) operator_beep: u32,
-    pub(super) error: unsafe extern "C" fn(i32, *const u8),
+    pub(super) error: fn(i32, &[u8]),
 }
 
 fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
@@ -49,13 +48,13 @@ fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
                     continue;
                 }
                 if result.is_some() {
-                    (commands.error)(101, e.arg);
+                    (commands.error)(101, b"");
                     return None;
                 }
                 result = Some(slot);
             }
             if result.is_none() {
-                (commands.error)(if readonly { 793 } else { 100 }, e.arg);
+                (commands.error)(if readonly { 793 } else { 100 }, b"");
             }
             return result;
         }
@@ -70,7 +69,13 @@ fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
                 n.saturating_mul(10).saturating_add(c_long::from(*b - b'0'))
             }) as i32
         } else {
-            let nr = window::reovim_buflist_findpat(e.arg, e.arg.add(len), false, true, false);
+            let nr = window::reovim_buflist_findpat(
+                pattern.as_ptr(),
+                pattern.as_ptr().add(pattern.len()),
+                false,
+                true,
+                false,
+            );
             if nr < 0 {
                 return None;
             }
@@ -78,7 +83,7 @@ fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
         };
         let buf = window::reovim_buflist_findnr(number);
         if buf.is_null() {
-            (commands.error)(102, e.arg);
+            (commands.error)(102, bytes);
             return None;
         }
         if buf == *crate::value::window::host::current_buf() {
@@ -86,7 +91,7 @@ fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
         }
         let other = tabs.current_slot(buf);
         if other.is_none() {
-            (commands.error)(103, e.arg);
+            (commands.error)(103, bytes);
         }
         other
     }
@@ -166,11 +171,12 @@ fn finish(tabs: &DiffTabs) {
 }
 
 pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
+    // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
         let tabs = diff_tabs();
         let commands = diff_command_host();
         let Some(current) = tabs.current_slot(*crate::value::window::host::current_buf()) else {
-            (commands.error)(99, ptr::null());
+            (commands.error)(99, b"");
             return;
         };
         let Some(other) = select_other(&*e, tabs) else {
@@ -199,7 +205,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
         {
             notify::reovim_change_warning(*crate::value::window::host::current_buf(), 0);
             if tabs.current_slot(*crate::value::window::host::current_buf()) != Some(to) {
-                (commands.error)(787, ptr::null());
+                (commands.error)(787, b"");
                 finish(tabs);
                 return;
             }
@@ -227,6 +233,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
 }
 
 pub unsafe extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
+    // SAFETY: Main-thread Normal-mode `do`/`dp` handler on `curbuf`/`curwin`.
     unsafe {
         let h = diff_command_host();
         if buffer::reovim_buffer_type(*crate::value::window::host::current_buf(), 4) {

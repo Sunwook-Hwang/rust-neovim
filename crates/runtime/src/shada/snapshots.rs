@@ -5,12 +5,12 @@ use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_setpcmark as setpcmark,
 };
 use crate::{
-    os_time::reovim_os_time as os_time,
-    storage::buffer::{bt_quickfix, bt_terminal},
+    storage::buffer::{BufferTypeKind, buffer_type_live},
     upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
     value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 use reovim_edit::value::marks::direct::mark_jumplist_iter;
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
@@ -113,21 +113,17 @@ pub(super) fn reovim_shada_find_buffer(
     if let Some(&buf) = cache.get(key) {
         return buf;
     }
-    // SAFETY: Main-thread traversal of the global `firstbuf` list comparing against NUL-terminated `filename`.
-    let buf = unsafe {
-        let mut buf =
-            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-        while !buf.is_null() {
-            let path = read::<*mut u8>(buf, retired::io().fullname);
-            if !path.is_null() && path_fnamecmp(filename.as_ptr().cast(), path) == 0 {
-                break;
-            }
-            buf = read(buf, retired::snapshots().next);
+    let mut found = ptr::null_mut();
+    for buf in crate::value::window::host::buffers_live_iter() {
+        let path = buf.read(buf::FULL_NAME);
+        // SAFETY: `filename` and non-null `buf::FULL_NAME` are valid NUL-terminated paths on the main thread.
+        if !path.is_null() && unsafe { path_fnamecmp(filename.as_ptr().cast(), path) } == 0 {
+            found = buf.as_ptr();
+            break;
         }
-        buf
-    };
-    cache.insert(key.into(), buf);
-    buf
+    }
+    cache.insert(key.into(), found);
+    found
 }
 pub(super) fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col
@@ -158,43 +154,41 @@ pub(super) fn marklist_insert_slot<T>(list: &mut [T], len: usize, idx: isize) ->
         Some(pos)
     }
 }
-pub(super) fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) -> bool {
-    // SAFETY: Caller passes null or a valid live `buf_T*` on the main thread.
-    unsafe {
-        let h = retired::snapshots();
-        buf.is_null()
-            || read::<Native>(buf, retired::io().fullname).is_null()
-            || read::<i32>(buf, h.listed) == 0 && read::<bool>(buf, h.initialized)
-            || bt_quickfix(buf)
-            || bt_terminal(buf)
-            || set.contains(&(buf as usize))
-    }
+pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet<usize>) -> bool {
+    let Some(buf) = buf else {
+        return true;
+    };
+    buf.read(buf::FULL_NAME).is_null()
+        || (buf.read(buf::LISTED) == 0 && buf.read(buf::OPTIONS_INITIALIZED))
+        || buffer_type_live(buf, BufferTypeKind::Quickfix)
+        || buffer_type_live(buf, BufferTypeKind::Terminal)
+        || set.contains(&(buf.as_ptr() as usize))
 }
 pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
-    // SAFETY: Main-thread traversal of the global `firstbuf` linked list.
-    unsafe {
-        let h = retired::snapshots();
-        let limit = reovim_get_shada_parameter(b'%' as i32);
-        let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
-        let stamp = os_time();
-        let mut items = Vec::new();
-        let mut buf =
-            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-        while !buf.is_null() {
-            if eligible(buf) {
-                if limit >= 0 && items.len() >= limit as usize {
-                    break;
-                }
-                items.push(Buffer {
-                    pos: read(buf, h.cursor),
-                    filename: read(buf, retired::io().fullname),
-                    extra: read(buf, h.additional),
-                });
+    let h = retired::snapshots();
+    let limit = reovim_get_shada_parameter(i32::from(b'%'));
+    let stamp = now_timestamp();
+    let mut items = Vec::new();
+    for buf in crate::value::window::host::buffers_live_iter() {
+        if !reovim_shada_ignore_buf(Some(buf), set) && buf.read(buf::LISTED) != 0 {
+            if limit >= 0 && items.len() >= limit as usize {
+                break;
             }
-            buf = read(buf, h.next);
+            // SAFETY: `LiveBuffer` guarantees `LAST_CURSOR` and `ADDITIONAL` fields are readable.
+            let (pos, extra) = unsafe {
+                (
+                    read(buf.as_ptr(), h.cursor),
+                    read(buf.as_ptr(), h.additional),
+                )
+            };
+            items.push(Buffer {
+                pos,
+                filename: buf.read(buf::FULL_NAME),
+                extra,
+            });
         }
-        (stamp, items)
     }
+    (stamp, items)
 }
 pub(super) fn reovim_shada_add_search_pattern(
     out: &mut Entry,
@@ -293,42 +287,39 @@ pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut ent
     marks[idx] = entry;
 }
 pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &mut [u8]) {
-    // SAFETY: Main-thread traversal over the global buffer list.
-    unsafe {
-        let mut buf =
-            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-        while !buf.is_null() {
-            let name = read::<*mut u8>(buf, retired::io().fullname);
-            if !name.is_null() && reovim_shada_removable(CStr::from_ptr(name.cast()), part) {
-                set.insert(buf as usize);
+    for buf in crate::value::window::host::buffers_live_iter() {
+        let name = buf.read(buf::FULL_NAME);
+        if !name.is_null() {
+            // SAFETY: `LiveBuffer` guarantees non-null `FULL_NAME` is NUL-terminated.
+            let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
+            if reovim_shada_removable(name_cstr, part) {
+                set.insert(buf.as_ptr() as usize);
             }
-            buf = read(buf, retired::snapshots().next);
         }
     }
 }
 pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usize>) -> usize {
+    let curwin = crate::value::window::host::curwin_live();
+    let curwin_ptr = curwin.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     // SAFETY: Main-thread traversal of current window's jumplist.
     unsafe {
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         setpcmark();
-        cleanup_jumplist(curwin, false);
+        cleanup_jumplist(curwin_ptr, false);
         let mut count = 0;
         let mut iter = ptr::null();
         loop {
             let mut fm = empty_extended_mark();
-            iter = mark_jumplist_iter(iter, curwin, &raw mut fm);
+            iter = mark_jumplist_iter(iter, curwin_ptr, &raw mut fm);
             let pos = fm.mark.position;
             if pos.line == 0 {
-                let h = retired::snapshots();
                 let mut buf = [0u8; 128];
                 let len = crate::message::format_into_stack_buf(
                     &mut buf,
                     format_args!(
                         "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
                         iter,
-                        curwin.cast::<u8>().add(h.jumplist),
-                        read::<i32>(curwin, h.jump_count),
+                        curwin.map_or(ptr::null_mut(), |w| w.field_ptr(win::JUMPLIST)),
+                        curwin.map_or(0, |w| w.read(win::JUMPLIST_LEN)),
                     ),
                 );
                 crate::message::siemsg_bytes(&buf[..len]);
@@ -336,11 +327,11 @@ pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usiz
                 let name = if fm.mark.number == 0 {
                     fm.name
                 } else {
-                    let buf = buflist_findnr(fm.mark.number);
-                    if reovim_shada_ignore_buf(buf, set) {
+                    let live_buf = LiveBuffer::from_raw(buflist_findnr(fm.mark.number));
+                    if reovim_shada_ignore_buf(live_buf, set) {
                         ptr::null_mut()
                     } else {
-                        read(buf, retired::io().fullname)
+                        live_buf.map_or(ptr::null_mut(), |b| b.read(buf::FULL_NAME))
                     }
                 };
                 if !name.is_null() {

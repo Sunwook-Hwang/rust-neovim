@@ -9,7 +9,6 @@ use super::{
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
     options::magic_isset,
-    os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
     upcalls_l4_eval::{
         reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
@@ -26,6 +25,7 @@ use crate::{
     },
 };
 use core::mem;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
 use std::collections::{HashMap, HashSet};
 #[repr(C)]
 pub(super) struct Layout {
@@ -163,21 +163,17 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
         let (EntryData::GlobalMark(m) | EntryData::Jump(m)) = &mut e.data else {
             return;
         };
-        let layout = retired::restore();
         let buf = reovim_shada_find_buffer(cache, CStr::from_ptr(m.filename.cast()));
         if !buf.is_null() {
             xfree(m.filename.cast());
             m.filename = ptr::null_mut();
         }
         let m = *m;
+        let buf_num = LiveBuffer::from_raw(buf).map_or(0, |b| b.read(buf::NUMBER));
         let fm = ExtendedMark {
             mark: EditorMark {
                 position: position(m.position),
-                number: if buf.is_null() {
-                    0
-                } else {
-                    read(buf, layout.number)
-                },
+                number: buf_num,
                 timestamp: e.timestamp,
                 view: empty_view(),
                 additional: e.extra,
@@ -190,13 +186,15 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
             }
             return;
         }
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        let list = curwin.byte_add(layout.jumps).cast::<ExtendedMark>();
-        let count = read::<i32>(curwin, layout.jump_count);
+        let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
+            return;
+        };
+        let list = curwin.field_ptr(win::JUMPLIST).cast::<ExtendedMark>();
+        let slice = core::slice::from_raw_parts_mut(list, 100);
+        let count = curwin.read(win::JUMPLIST_LEN);
         let mut i = count;
         while i > 0 {
-            let old = *list.add(i as usize - 1);
+            let old = slice[i as usize - 1];
             if old.mark.timestamp <= e.timestamp {
                 if reovim_shada_marks_equal(old.mark.position, fm.mark.position)
                     && if buf.is_null() {
@@ -213,19 +211,18 @@ fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, mut e: Entry, force: bool
             i -= 1;
         }
         if i > 0 && count == 100 {
-            free_xfmark(*list);
+            free_xfmark(slice[0]);
         }
-        let slice = core::slice::from_raw_parts_mut(list, 100);
         let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) else {
             return;
         };
         slice[pos] = fm;
         e.disarm();
         let count = (count + 1).min(100);
-        write(curwin, layout.jump_count, count);
-        let idx = read::<i32>(curwin, layout.jump_index);
+        curwin.write(win::JUMPLIST_LEN, count);
+        let idx = curwin.read(win::JUMPLIST_IDX);
         if idx >= i && idx < count {
-            write(curwin, layout.jump_index, idx + 1);
+            curwin.write(win::JUMPLIST_IDX, idx + 1);
         }
     }
 }
@@ -235,18 +232,17 @@ fn buffers(mut e: Entry) {
         let EntryData::Buffers(items) = &mut e.data else {
             return;
         };
-        let layout = retired::restore();
         for b in items.iter_mut() {
             let short = path_try_shorten_fname(b.filename);
             let buf = reovim_buflist_new(b.filename, short, 0, 2);
-            if !buf.is_null() {
-                let m = buf.byte_add(layout.last_cursor).cast::<EditorMark>();
+            if let Some(live_buf) = LiveBufferMut::from_raw(buf) {
+                let m = live_buf.field_ptr(buf::LAST_CURSOR).cast::<EditorMark>();
                 free_fmark(*m);
                 let pos = position(b.pos);
                 m.write(EditorMark {
                     position: pos,
                     number: 0,
-                    timestamp: os_time(),
+                    timestamp: now_timestamp(),
                     view: empty_view(),
                     additional: ptr::null_mut(),
                 });
@@ -279,7 +275,6 @@ impl Restore {
             let (EntryData::LocalMark(m_ref) | EntryData::Change(m_ref)) = &mut e.data else {
                 return;
             };
-            let layout = retired::restore();
             let name = m_ref.filename;
             let name_cstr = CStr::from_ptr(name.cast());
             let name_bytes = name_cstr.to_bytes();
@@ -296,13 +291,13 @@ impl Restore {
                 return;
             }
             let b = reovim_shada_find_buffer(&mut self.files, name_cstr);
-            if b.is_null() {
+            let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
                 return;
-            }
+            };
             let m = *m_ref;
             let fm = EditorMark {
                 position: position(m.position),
-                number: read(b, layout.number),
+                number: live_b.read(buf::NUMBER),
                 timestamp: e.timestamp,
                 view: empty_view(),
                 additional: e.extra,
@@ -313,11 +308,12 @@ impl Restore {
                 }
             } else {
                 self.changed.insert(b as usize);
-                let list = b.byte_add(layout.changes).cast::<EditorMark>();
-                let count = read::<i32>(b, layout.change_count);
+                let list = live_b.field_ptr(buf::CHANGE_MARKS).cast::<EditorMark>();
+                let slice = core::slice::from_raw_parts_mut(list, 100);
+                let count = live_b.read(buf::CHANGE_COUNT);
                 let mut i = count;
                 while i > 0 {
-                    let old = *list.add(i as usize - 1);
+                    let old = slice[i as usize - 1];
                     if old.timestamp <= e.timestamp {
                         if reovim_shada_marks_equal(old.position, fm.position) {
                             i = -1;
@@ -327,12 +323,11 @@ impl Restore {
                     i -= 1;
                 }
                 if i > 0 && count == 100 {
-                    free_fmark(*list);
+                    free_fmark(slice[0]);
                 }
-                let slice = core::slice::from_raw_parts_mut(list, 100);
                 if let Some(pos) = marklist_insert_slot(slice, count as usize, i as isize) {
                     slice[pos] = fm;
-                    write(b, layout.change_count, (count + 1).min(100));
+                    live_b.write(buf::CHANGE_COUNT, (count + 1).min(100));
                     e.extra = ptr::null_mut();
                 }
             }
@@ -375,7 +370,10 @@ impl Restore {
                     let a = hist_get_array_raw(idx as u8, &raw mut at, &raw mut count)
                         .cast::<crate::value::abi_types::HistoryEntry>();
                     if !a.is_null() {
-                        reovim_shada_hms_to_he_array(h, a, at, count);
+                        let slice = core::slice::from_raw_parts_mut(a, h.list.limit);
+                        let (new_idx, new_count) = reovim_shada_hms_to_he_array(h, slice);
+                        *at = new_idx;
+                        *count = new_count;
                     }
                 }
                 reovim_shada_hms_dealloc(h);
@@ -383,13 +381,10 @@ impl Restore {
         }
         if !self.changed.is_empty() {
             walk_windows(|w| {
-                let h = retired::restore();
-                // SAFETY: `walk_windows` yields live `win_T*` pointers on the main thread.
-                unsafe {
-                    let b = read::<Native>(w, h.win_buf);
-                    if self.changed.contains(&(b as usize)) {
-                        write(w, h.change_index, read::<i32>(b, h.change_count));
-                    }
+                if let Some(b) = w.as_ref().buffer()
+                    && self.changed.contains(&(b.as_ptr() as usize))
+                {
+                    w.write(win::CHANGELIST_INDEX, b.read(buf::CHANGE_COUNT));
                 }
             });
         }
@@ -412,18 +407,19 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
         state.get_old = flags & (8 | 4) != 0
             && (state.force || state.oldfiles.is_null() || (*state.oldfiles).len == 0);
         let mut wanted = 0;
+        let p_hi = p_hi_limit();
         if flags & 1 != 0 {
             wanted = (1 << 2) | (1 << 3) | (1 << 8) | (1 << 5) | (1 << 7);
-            if *crate::startup::globals_retired::p_hi.get().cast::<i64>() != 0 {
+            if p_hi != 0 {
                 wanted |= 1 << 4
             }
             if has_shada_parameter(b'!') {
                 wanted |= 1 << 6
             }
-            let curwin =
-                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-            if has_shada_parameter(b'%') && read::<i32>(read::<Native>(curwin, h.args), h.argc) == 0
-            {
+            let empty_alist = crate::value::window::host::curwin_live()
+                .and_then(LiveWindow::alist)
+                .is_some_and(|a| a.read(alist::COUNT) == 0);
+            if has_shada_parameter(b'%') && empty_alist {
                 wanted |= 1 << 9
             }
         }
@@ -440,7 +436,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
         if history {
             // Each merger borrows entries until all disk records have been read.
             init_history();
-            let p_hi = (*crate::startup::globals_retired::p_hi.get().cast::<i64>()) as usize;
+            let p_hi = p_hi as usize;
             for (idx, merger) in state.histories.iter_mut().enumerate() {
                 reovim_shada_hms_init(merger, idx as u8, p_hi, true, true);
             }

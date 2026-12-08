@@ -32,10 +32,11 @@ pub(super) struct Mark {
     pub filename: *mut u8,
 }
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Clone)]
 pub(super) struct History {
     pub kind: u8,
     pub text: *mut u8,
+    pub bytes: Vec<u8>,
     pub separator: u8,
 }
 #[repr(C)]
@@ -107,6 +108,7 @@ impl EntryData {
             4 => Self::History(History {
                 kind: 0,
                 text: ptr::null_mut(),
+                bytes: Vec::new(),
                 separator: 0,
             }),
             5 => Self::Register(Register {
@@ -229,8 +231,10 @@ impl Drop for Entry {
                 EntryData::Substitution(p) => xfree(p.cast()),
                 EntryData::History(h) => xfree(h.text.cast()),
                 EntryData::Register(r) => {
-                    for i in 0..r.count {
-                        api_free_string(*r.contents.add(i));
+                    if r.count > 0 && !r.contents.is_null() {
+                        for &item in core::slice::from_raw_parts(r.contents, r.count) {
+                            api_free_string(item);
+                        }
                     }
                     xfree(r.contents.cast());
                 }
@@ -450,6 +454,7 @@ fn reovim_shada_hist_iter(
         // hist_iter only initializes the string pointer at end of iteration.
         *out = Entry::empty();
         if !h.string.is_null() {
+            let bytes = core::slice::from_raw_parts(h.string, h.length).to_vec();
             *out = Entry {
                 owned: take,
                 timestamp: h.timestamp,
@@ -457,6 +462,7 @@ fn reovim_shada_hist_iter(
                 data: EntryData::History(History {
                     kind,
                     text: h.string,
+                    bytes,
                     separator: if kind == 1 {
                         *h.string.add(h.length + 1)
                     } else {
@@ -469,37 +475,34 @@ fn reovim_shada_hist_iter(
     }
 }
 pub(super) fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: bool) {
-    // SAFETY: Caller supplies a live `Merger` and a `History` entry with NUL-terminated text.
-    unsafe {
-        if iterate {
-            while !p.last.is_empty() && p.last.timestamp < entry.timestamp {
-                let last = mem::take(&mut p.last);
-                reovim_shada_hms_insert(p, last, false);
-                if p.iter.is_null() {
-                    break;
-                }
-                p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
+    if iterate {
+        while !p.last.is_empty() && p.last.timestamp < entry.timestamp {
+            let last = mem::take(&mut p.last);
+            reovim_shada_hms_insert(p, last, false);
+            if p.iter.is_null() {
+                break;
             }
+            p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
         }
-        let EntryData::History(h) = &entry.data else {
-            return;
-        };
-        let key_bytes = CStr::from_ptr(h.text.cast()).to_bytes();
-        let l = &mut p.list;
-        if let Some(idx) = l.get_by_text(key_bytes) {
-            let existing_ts = l.entry_at(idx).timestamp;
-            if entry.timestamp > existing_ts {
-                l.remove(idx);
-            } else {
-                if !iterate && entry.timestamp == existing_ts {
-                    l.replace_entry(idx, entry);
-                }
-                return;
-            }
-        }
-        let after = l.find_insert_after(entry.timestamp);
-        l.insert_after(after, key_bytes.to_vec(), entry);
     }
+    let EntryData::History(h) = &entry.data else {
+        return;
+    };
+    let key = h.bytes.clone();
+    let l = &mut p.list;
+    if let Some(idx) = l.get_by_text(&key) {
+        let existing_ts = l.entry_at(idx).timestamp;
+        if entry.timestamp > existing_ts {
+            l.remove(idx);
+        } else {
+            if !iterate && entry.timestamp == existing_ts {
+                l.replace_entry(idx, entry);
+            }
+            return;
+        }
+    }
+    let after = l.find_insert_after(entry.timestamp);
+    l.insert_after(after, key, entry);
 }
 pub(super) fn reovim_shada_hms_init(
     p: &mut Merger,
@@ -526,34 +529,29 @@ pub(super) fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
 }
 pub(super) fn reovim_shada_hms_to_he_array(
     p: &mut Merger,
-    out: *mut HistoryEntry,
-    idx: *mut i32,
-    count: *mut i32,
-) {
-    // SAFETY: Caller supplies an initialized `Merger` and writable `out`/`idx`/`count`.
-    unsafe {
-        let mut n = 0;
-        for slot_idx in p.list.ordered_indices() {
-            let e = p.list.entry_mut(slot_idx);
-            let EntryData::History(h) = e.data else {
-                continue;
-            };
-            let text = h.text;
-            let extra = e.extra;
-            let timestamp = e.timestamp;
-            e.disarm();
-            out.add(n).write(HistoryEntry {
-                timestamp,
-                number: n as i32 + 1,
-                string: text,
-                length: CStr::from_ptr(text.cast()).count_bytes(),
-                additional: extra,
-            });
-            n += 1;
-        }
-        *count = n as i32;
-        *idx = n as i32 - 1;
+    out: &mut [HistoryEntry],
+) -> (i32, i32) {
+    let mut n = 0;
+    for slot_idx in p.list.ordered_indices() {
+        let e = p.list.entry_mut(slot_idx);
+        let EntryData::History(ref h) = e.data else {
+            continue;
+        };
+        let text = h.text;
+        let length = h.bytes.len();
+        let extra = e.extra;
+        let timestamp = e.timestamp;
+        e.disarm();
+        out[n] = HistoryEntry {
+            timestamp,
+            number: n as i32 + 1,
+            string: text,
+            length,
+            additional: extra,
+        };
+        n += 1;
     }
+    (n as i32 - 1, n as i32)
 }
 pub(super) fn reovim_shada_hms_dealloc(p: &mut Merger) {
     p.list.clear();

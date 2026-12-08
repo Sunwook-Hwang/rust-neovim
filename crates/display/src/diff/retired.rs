@@ -20,7 +20,7 @@ use crate::{
     value::abi_types::Exarg,
 };
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     mem::size_of,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
@@ -130,116 +130,98 @@ unsafe impl Send for Files {}
 unsafe impl Sync for Files {}
 unsafe impl Send for Anchors {}
 unsafe impl Sync for Anchors {}
-unsafe impl Send for Update {}
-unsafe impl Sync for Update {}
-unsafe impl Send for SavedOptions {}
-unsafe impl Sync for SavedOptions {}
-unsafe impl Send for Commands {}
-unsafe impl Sync for Commands {}
 
-extern "C" fn diff_file_error(code: i32) {
-    // SAFETY: Static C-string error messages are NUL-terminated; single-threaded editor runtime.
-    unsafe {
-        match code {
-            0 => {
-                crate::message::emsg(c"E960: Problem creating the internal diff".as_ptr().cast());
-            }
-            1 => {
-                crate::message::emsg(c"E810: Cannot read or write temp files".as_ptr().cast());
-            }
-            2 => {
-                crate::message::emsg(c"E97: Cannot create diffs".as_ptr().cast());
-            }
-            3 => {
-                crate::message::emsg(c"E98: Cannot read diff output".as_ptr().cast());
-            }
-            4 => {
-                crate::message::semsg_fmt(
-                    c"E96: Cannot diff more than %d buffers".as_ptr().cast(),
-                    &[crate::message::FormatArg::Unsigned(DB_COUNT as u64)],
-                );
-            }
-            5 => {
-                crate::message::emsg(c"E186: No previous directory".as_ptr().cast());
-            }
-            6 => {
-                crate::message::emsg(c"E816: Cannot read patch output".as_ptr().cast());
-            }
-            _ => {}
+fn diff_file_error(code: i32) {
+    match code {
+        0 => {
+            crate::message::emsg_cstr(c"E960: Problem creating the internal diff");
         }
+        1 => {
+            crate::message::emsg_cstr(c"E810: Cannot read or write temp files");
+        }
+        2 => {
+            crate::message::emsg_cstr(c"E97: Cannot create diffs");
+        }
+        3 => {
+            crate::message::emsg_cstr(c"E98: Cannot read diff output");
+        }
+        4 => {
+            if let Ok(msg) =
+                std::ffi::CString::new(format!("E96: Cannot diff more than {DB_COUNT} buffers"))
+            {
+                crate::message::emsg_cstr(&msg);
+            }
+        }
+        5 => {
+            crate::message::emsg_cstr(c"E186: No previous directory");
+        }
+        6 => {
+            crate::message::emsg_cstr(c"E816: Cannot read patch output");
+        }
+        _ => {}
     }
 }
 
-extern "C" fn diff_anchor_error(code: i32) {
-    // SAFETY: Reports a static diff anchor error message on the main editor thread.
-    unsafe {
-        match code {
-            0 => {
-                crate::message::emsg(
-                    c"E1562: Diff anchors cannot be used with hidden diff windows"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            1 => {
-                crate::message::emsg(c"E16: Invalid range".as_ptr().cast());
-            }
-            2 => {
-                crate::message::semsg_fmt(
-                    c"E1549: Cannot have more than %d diff anchors"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Unsigned(MAX_DIFF_ANCHORS as u64)],
-                );
-            }
-            3 => {
-                crate::message::emsg(c"E1550: Failed to find all diff anchors".as_ptr().cast());
-            }
-            _ => {}
+fn diff_anchor_error(code: i32) {
+    match code {
+        0 => {
+            crate::message::emsg_cstr(
+                c"E1562: Diff anchors cannot be used with hidden diff windows",
+            );
         }
+        1 => {
+            crate::message::emsg_cstr(c"E16: Invalid range");
+        }
+        2 => {
+            if let Ok(msg) = std::ffi::CString::new(format!(
+                "E1549: Cannot have more than {MAX_DIFF_ANCHORS} diff anchors"
+            )) {
+                crate::message::emsg_cstr(&msg);
+            }
+        }
+        3 => {
+            crate::message::emsg_cstr(c"E1550: Failed to find all diff anchors");
+        }
+        _ => {}
     }
 }
 
-unsafe extern "C" fn diff_command_error(code: i32, arg: *const u8) {
-    unsafe {
-        match code {
-            99 => {
-                crate::message::emsg(c"E99: Current buffer is not in diff mode".as_ptr().cast());
-            }
-            100 => {
-                crate::message::emsg(c"E100: No other buffer in diff mode".as_ptr().cast());
-            }
-            101 => {
-                crate::message::emsg(
-                    c"E101: More than two buffers in diff mode, don't know which one to use"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            102 => {
-                crate::message::semsg_fmt(
-                    c"E102: Can't find buffer \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(arg)],
-                );
-            }
-            103 => {
-                crate::message::semsg_fmt(
-                    c"E103: Buffer \"%s\" is not in diff mode".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(arg)],
-                );
-            }
-            787 => {
-                crate::message::emsg(c"E787: Buffer changed unexpectedly".as_ptr().cast());
-            }
-            793 => {
-                crate::message::emsg(
-                    c"E793: No other buffer in diff mode is modifiable"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            _ => {}
+fn emsg_with_quoted_arg(prefix: &[u8], arg: &[u8]) {
+    const MAX_LEN: usize = 1024;
+    let nul = arg.iter().position(|&b| b == 0).unwrap_or(arg.len());
+    let max_arg = MAX_LEN.saturating_sub(prefix.len() + 1);
+    let slice = &arg[..nul.min(max_arg)];
+    let mut buf = [0u8; MAX_LEN + 1];
+    buf[..prefix.len()].copy_from_slice(prefix);
+    buf[prefix.len()..prefix.len() + slice.len()].copy_from_slice(slice);
+    buf[prefix.len() + slice.len()] = b'"';
+    if let Ok(cstr) = CStr::from_bytes_until_nul(&buf) {
+        crate::message::emsg_cstr(cstr);
+    }
+}
+
+fn diff_command_error(code: i32, arg: &[u8]) {
+    match code {
+        99 => {
+            crate::message::emsg_cstr(c"E99: Current buffer is not in diff mode");
         }
+        100 => {
+            crate::message::emsg_cstr(c"E100: No other buffer in diff mode");
+        }
+        101 => {
+            crate::message::emsg_cstr(
+                c"E101: More than two buffers in diff mode, don't know which one to use",
+            );
+        }
+        102 => emsg_with_quoted_arg(b"E102: Can't find buffer \"", arg),
+        103 => emsg_with_quoted_arg(b"E103: Buffer \"", arg),
+        787 => {
+            crate::message::emsg_cstr(c"E787: Buffer changed unexpectedly");
+        }
+        793 => {
+            crate::message::emsg_cstr(c"E793: No other buffer in diff mode is modifiable");
+        }
+        _ => {}
     }
 }
 
@@ -341,13 +323,6 @@ pub(super) fn diff_window_host() -> &'static SavedOptions {
             lock: crate::options::BUFFER_READ_LOCK,
             diff_option: K_OPT_DIFF,
             split_command: CMD_SPLIT,
-            // SAFETY: `cmdmod` is a 248-byte static, so offsetting its address by two `i32`s stays in bounds.
-            tab_modifier: unsafe {
-                crate::startup::globals_retired::cmdmod
-                    .get()
-                    .cast::<i32>()
-                    .add(2)
-            },
         }
     })
 }
@@ -373,6 +348,7 @@ pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
 }
 
 pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
+    // SAFETY: Caller passes null or a valid `Exarg` pointer on the main thread.
     unsafe {
         let force = !eap.is_null() && (*eap).forceit != 0;
         update::reovim_ex_diffupdate(force);
@@ -395,10 +371,12 @@ pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
 }
 
 pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
+    // SAFETY: Caller passes a valid `Exarg` pointer on the main thread.
     unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
 }
 
 pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
+    // SAFETY: Caller passes a live tabpage pointer `tp`.
     unsafe {
         let first = field::<*mut BlockList>(tp, diff_tabs().first);
         super::reovim_diff_clear(first);
@@ -444,6 +422,7 @@ pub extern "C" fn diffopt_filler() -> bool {
 }
 
 pub unsafe extern "C" fn diff_internal() -> i32 {
+    // SAFETY: Main-thread option lookup for `'diffexpr'`.
     unsafe {
         let dex = *option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
         i32::from(options::reovim_diff_internal(

@@ -2,7 +2,6 @@
 use crate::{
     fileio::vim_fgets,
     filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
-    garray::GArray,
 };
 use core::ffi::c_void;
 
@@ -198,11 +197,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
 }
 
 use super::{Block, BlockList, Buffers, DiffTabs, compact_blocks, diff_copy_entry, ensure_blocks};
-use crate::options::field;
 use core::ptr;
 
-pub(super) fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
-    // SAFETY: Caller passes null or NUL-terminated `filename` and valid `data` pointer.
+pub(super) fn reovim_clear_diffin(filename: *const u8, data: &mut *mut u8) {
+    // SAFETY: Caller passes null or NUL-terminated `filename` and valid `data` reference.
     unsafe {
         if filename.is_null() {
             crate::allocation::xfree((*data).cast());
@@ -348,14 +346,16 @@ pub(super) fn reovim_diff_read(
     hunks: &[Hunk],
     tabs: &DiffTabs,
 ) -> bool {
+    let Some(tab) = crate::value::window::host::curtab_live_mut() else {
+        return false;
+    };
+    let head = tab.field_ptr(tabs.first_field()).cast::<*mut BlockList>();
+    let buffers = tab.as_ref().read(tabs.buffers_field());
     // SAFETY: Main-thread read of current tab diff state and optional external diff file.
     unsafe {
-        let tab = *crate::value::window::host::current_tab();
-        let head = field::<*mut BlockList>(tab, tabs.first);
-        let buffers = &*field(tab, tabs.buffers);
         let blocks = ensure_blocks(head);
         if internal {
-            merge_internal(blocks, buffers, src as usize, dst as usize, hunks);
+            merge_internal(blocks, &buffers, src as usize, dst as usize, hunks);
         } else {
             let file = os_fopen(filename, c"r".as_ptr().cast());
             if file.is_null() {
@@ -365,7 +365,7 @@ pub(super) fn reovim_diff_read(
             let mut style = Style::Unknown;
             merge(
                 blocks,
-                buffers,
+                &buffers,
                 src as usize,
                 dst as usize,
                 core::iter::from_fn(|| reovim_extract_hunk(file, &mut style)),

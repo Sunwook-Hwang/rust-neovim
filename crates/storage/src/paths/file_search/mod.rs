@@ -55,6 +55,11 @@ impl CBytes {
     }
 
     #[inline]
+    pub fn as_bytes_with_nul(&self) -> &[u8] {
+        &self.buf
+    }
+
+    #[inline]
     pub fn as_mut_bytes(&mut self) -> &mut [u8] {
         let n = self.len();
         &mut self.buf[..n]
@@ -210,33 +215,13 @@ pub(super) fn state_host() -> &'static StateCfg {
 
 #[inline]
 pub(super) fn resolve_full_name_cbytes(name: &core::ffi::CStr, force: bool) -> Option<CBytes> {
-    // SAFETY: `name` is a valid NUL-terminated CStr; `reovim_path_save_full_name` returns a nullable xmalloc C string.
-    unsafe {
-        let p = super::resolve::reovim_path_save_full_name(
-            name.as_ptr().cast(),
-            force,
-            super::retired::PLATFORM,
-        );
-        if p.is_null() {
-            return None;
-        }
-        let len = reovim_base::text::length(p);
-        let bytes = CBytes::from_bytes(core::slice::from_raw_parts(p, len));
-        reovim_base::allocation::reovim_xfree(p.cast());
-        Some(bytes)
-    }
+    let bytes = super::resolve::save_full_name_bytes(name, force, super::retired::PLATFORM);
+    let len =
+        core::ffi::CStr::from_bytes_until_nul(&bytes).map_or(bytes.len(), |s| s.to_bytes().len());
+    Some(CBytes::from_bytes(&bytes[..len]))
 }
 
 #[inline]
 pub(super) fn fs_full_name(fname: &core::ffi::CStr, buf: &mut [u8], force: bool) -> i32 {
-    // SAFETY: `fname` is a valid NUL-terminated CStr and `buf` is a valid writable slice of `buf.len()` bytes.
-    unsafe {
-        super::resolve::reovim_path_full_name(
-            fname.as_ptr().cast(),
-            buf.as_mut_ptr(),
-            buf.len(),
-            force,
-            super::retired::PLATFORM,
-        )
-    }
+    super::resolve::full_name_into(fname, buf, force, super::retired::PLATFORM)
 }

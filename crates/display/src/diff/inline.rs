@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     allocation::xfree, options::field, storage::memline::reovim_ml_get_buf,
-    value::mbyte::reovim_utf_head_off,
+    value::mbyte::utf_head_off_slice,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -27,8 +27,7 @@ fn head(text: &[u8], offset: i32) -> i32 {
     if offset <= 0 || idx >= text.len() || text[idx] < 128 {
         return offset;
     }
-    // SAFETY: `0 < idx < text.len()` and `text` holds valid UTF-8 / C line bytes within bounds.
-    offset - unsafe { reovim_utf_head_off(text.as_ptr(), text.as_ptr().add(idx)) }
+    offset - utf_head_off_slice(text, idx) as i32
 }
 fn skip_white(text: &[u8], index: i32) -> i32 {
     index + tail(text, index).iter().take_while(|&&c| space(c)).count() as i32
@@ -131,6 +130,7 @@ pub(super) fn reovim_diff_find_change(
     out: *mut DiffLine,
     simple: *mut Change,
 ) -> bool {
+    // SAFETY: Caller passes a live diff window `win`, valid `out` pointer, and `simple` buffer.
     unsafe {
         let tabs = diff_tabs();
         let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);

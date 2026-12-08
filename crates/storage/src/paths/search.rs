@@ -1,63 +1,62 @@
 //! Expand search directories and find the shortest distinguishing path suffix.
-use super::compare::reovim_path_fnamecmp;
-use super::identity::reovim_path_simplify;
-use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname};
-use super::{Alpha, Compare, WINDOWS, absolute, reovim_path_shorten, separator, tail, with_url};
-use core::{ptr, slice};
-use reovim_base::allocation::reovim_xmemdupz;
-use reovim_base::garray::{GArray, grow};
-use reovim_base::grapheme::{Break, reovim_cluster_len};
-use reovim_base::text::length;
+use super::file_search::CBytes;
+use super::retired::MAXPATHL;
+use super::{
+    Alpha, Compare, WINDOWS, is_absolute_bytes, reovim_path_shorten, separator, tail_bytes,
+    with_url_bytes,
+};
+use core::ffi::CStr;
+use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use reovim_base::utf8proc::grapheme_break_stateful;
 
 pub use super::reovim_path_head_length;
 
-pub(super) fn reovim_path_previous_separator(
-    base: *mut u8,
-    position: &mut *mut u8,
+pub(super) fn previous_separator(
+    bytes: &[u8],
+    pos: &mut usize,
     flags: u32,
+    mut head_off: impl FnMut(usize) -> usize,
 ) -> bool {
-    // SAFETY: Caller provides valid NUL-terminated path `base` and `position` within `base`.
-    unsafe {
-        let mut p = *position;
-        let sep = |p: *mut u8| separator(i32::from(*p), flags, false);
-        if p > base && sep(p) {
-            p = p.sub(1);
-        }
-        while p > base && !sep(p) {
-            p = p.sub(1);
-            p = p.sub(crate::upcalls::reovim_upcall_l3_utf_head_off(base, p) as usize);
-        }
-        *position = p;
-        p > base
+    let mut p = *pos;
+    let is_sep = |idx: usize| separator(i32::from(bytes[idx]), flags, false);
+    if p > 0 && is_sep(p) {
+        p -= 1;
     }
+    while p > 0 && !is_sep(p) {
+        p -= 1;
+        if bytes[p] >= 0x80 {
+            p = p.saturating_sub(head_off(p));
+        }
+    }
+    *pos = p;
+    p > 0
 }
 
-pub(super) fn reovim_path_unique(
-    candidate: *const u8,
-    paths: &GArray,
-    index: i32,
+pub(super) fn is_unique_suffix(
+    candidate: &CStr,
+    paths: &[CBytes],
+    index: usize,
     flags: u32,
+    mut cmp_eq: impl FnMut(&CStr, &CStr) -> bool,
 ) -> bool {
-    // SAFETY: Caller provides valid NUL-terminated `candidate` and `GArray` of NUL-terminated path strings.
-    unsafe {
-        let size = length(candidate);
-        for i in 0..paths.len {
-            if i == index {
-                continue;
-            }
-            let other = *paths.data.cast::<*const u8>().add(i as usize);
-            let Some(start) = length(other).checked_sub(size) else {
-                continue;
-            };
-            let suffix = other.add(start);
-            if reovim_path_fnamecmp(candidate, suffix, flags) == 0
-                && (start == 0 || separator(i32::from(*suffix.sub(1)), flags, false))
-            {
-                return false;
-            }
+    let size = candidate.to_bytes().len();
+    for (i, other) in paths.iter().enumerate() {
+        if i == index {
+            continue;
         }
-        true
+        let other_bytes = other.as_c_str().to_bytes();
+        let Some(start) = other_bytes.len().checked_sub(size) else {
+            continue;
+        };
+        if (start == 0 || separator(i32::from(other_bytes[start - 1]), flags, false))
+            && let Ok(suffix) = CStr::from_bytes_with_nul(&other.as_bytes_with_nul()[start..])
+            && cmp_eq(candidate, suffix)
+        {
+            return false;
+        }
     }
+    true
 }
 
 /// Returns the length of the longest common prefix of `name` and `directory`,
@@ -70,32 +69,27 @@ fn common_prefix_len(name: &[u8], directory: &[u8], flags: u32) -> usize {
         .count()
 }
 
-pub(super) fn reovim_path_cutoff(
-    name: *mut u8,
-    dirs: &GArray,
+pub(super) fn cutoff_offset(
+    name: &[u8],
+    dirs: &[CBytes],
     flags: u32,
-    breaks: Break,
     arabic: bool,
-) -> *mut u8 {
-    // SAFETY: Caller provides valid NUL-terminated `name` and `GArray` of NUL-terminated directory strings.
-    unsafe {
-        let sep = |c: u8| separator(i32::from(c), flags, false);
-        let name_bytes = slice::from_raw_parts(name, length(name));
-        let mut longest = 0;
-        for i in 0..dirs.len {
-            let directory = *dirs.data.cast::<*const u8>().add(i as usize);
-            let dir_bytes = slice::from_raw_parts(directory, length(directory));
-            longest = longest.max(common_prefix_len(name_bytes, dir_bytes, flags));
-        }
-        if longest == 0 {
-            return ptr::null_mut();
-        }
-        let mut p = name.add(longest);
-        while sep(*p) {
-            p = p.add(reovim_cluster_len(p, 0, false, breaks, arabic) as usize);
-        }
-        p
+) -> Option<usize> {
+    let longest = dirs
+        .iter()
+        .map(|dir| common_prefix_len(name, dir.as_bytes(), flags))
+        .max()
+        .unwrap_or(0);
+    if longest == 0 {
+        return None;
     }
+    let mut p = longest;
+    while p < name.len() && separator(i32::from(name[p]), flags, false) {
+        p += cluster_len_slice::<false>(&name[p..], arabic, |c1, c2, st| {
+            grapheme_break_stateful(c1, c2, Some(st))
+        });
+    }
+    Some(p)
 }
 
 pub unsafe extern "C" fn reovim_path_try_shorten(
@@ -108,7 +102,7 @@ pub unsafe extern "C" fn reovim_path_try_shorten(
     unsafe {
         let mut dir = vec![0u8; MAXPATHL];
         let mut result = path;
-        if os_dirname(dir.as_mut_ptr(), MAXPATHL) != 0 {
+        if super::retired::os_dirname(dir.as_mut_ptr(), MAXPATHL) != 0 {
             let suffix = reovim_path_shorten(path, dir.as_mut_ptr(), flags, alpha, compare);
             if !suffix.is_null() && *suffix != 0 {
                 result = suffix;
@@ -213,59 +207,46 @@ fn apply_path_option_action(
     }
 }
 
-pub(super) fn reovim_path_expand_option(
-    cwd: *const u8,
-    mut option: *mut u8,
-    dirs: &mut GArray,
-    file: *const u8,
+pub(super) fn expand_option(
+    cwd: &[u8],
+    option: &[u8],
+    file: Option<&[u8]>,
     flags: u32,
-    alpha: Alpha,
-) {
-    // SAFETY: Caller provides valid NUL-terminated `cwd`, `option`, optional `file`, and live `GArray` `dirs`.
-    unsafe {
-        let cap = MAXPATHL;
-        let mut buf = vec![0u8; cap];
-        let cwd_slice = core::slice::from_raw_parts(cwd, length(cwd));
-        let file_prefix = if file.is_null() {
-            None
-        } else {
-            let prefix_len = tail(file, flags, alpha).offset_from(file) as usize;
-            Some(core::slice::from_raw_parts(file, prefix_len))
+    pathsep: u8,
+    mut is_alpha: impl FnMut(u8) -> bool,
+    mut simplify: impl FnMut(&mut [u8]) -> usize,
+) -> Vec<CBytes> {
+    let mut buf = vec![0u8; MAXPATHL];
+    let file_prefix = file.map(|f| {
+        let tail_len = tail_bytes(f, flags, &mut is_alpha).len();
+        &f[..f.len() - tail_len]
+    });
+    let mut dirs = Vec::new();
+    let mut pos = 0usize;
+    while pos < option.len() {
+        let (size, consumed) = copy_option_part_bytes(&option[pos..], b" ,", &mut buf);
+        let skip = skip_to_option_part_offset(&option[pos + consumed..]);
+        pos += consumed + skip;
+        let part = &buf[..size];
+        let action = classify_path_option_part(
+            part,
+            flags,
+            with_url_bytes(part) != 0,
+            is_absolute_bytes(part, flags),
+        );
+        let Some((next_size, needs_simplify)) =
+            apply_path_option_action(&mut buf, size, action, cwd, file_prefix, pathsep)
+        else {
+            continue;
         };
-        while *option != 0 {
-            let mut size = reovim_base::text::copy_option_part_cstr(
-                &mut option,
-                buf.as_mut_ptr(),
-                cap,
-                c" ,".as_ptr().cast_mut().cast(),
-            );
-            let action = classify_path_option_part(
-                &buf[..size],
-                flags,
-                with_url(buf.as_ptr()) != 0,
-                absolute(buf.as_ptr(), flags),
-            );
-            let Some((next_size, needs_simplify)) = apply_path_option_action(
-                &mut buf,
-                size,
-                action,
-                cwd_slice,
-                file_prefix,
-                *PATHSEP_STR,
-            ) else {
-                continue;
-            };
-            size = if needs_simplify {
-                reovim_path_simplify(buf.as_mut_ptr(), flags, ptr::null())
-            } else {
-                next_size
-            };
-            grow(dirs, 1);
-            let entry = reovim_xmemdupz(buf.as_ptr().cast(), size).cast::<u8>();
-            *dirs.data.cast::<*mut u8>().add(dirs.len as usize) = entry;
-            dirs.len += 1;
-        }
+        let final_size = if needs_simplify {
+            simplify(&mut buf)
+        } else {
+            next_size
+        };
+        dirs.push(CBytes::from_bytes(&buf[..final_size]));
     }
+    dirs
 }
 
 #[cfg(test)]
@@ -336,5 +317,74 @@ mod tests {
         .unwrap();
         assert!(simplify2);
         assert_eq!(&buf2[..len2], b"/work/src");
+    }
+
+    #[test]
+    fn safe_search_helpers_work_without_raw_pointers() {
+        use crate::paths::UNIX;
+
+        let path = b"a/bb/ccc";
+        let mut pos = path.len() - 1;
+        assert!(previous_separator(path, &mut pos, UNIX, |_| 0));
+        assert_eq!(pos, 4);
+        assert!(previous_separator(path, &mut pos, UNIX, |_| 0));
+        assert_eq!(pos, 1);
+        assert!(!previous_separator(path, &mut pos, UNIX, |_| 0));
+        assert_eq!(pos, 0);
+
+        let entries = [
+            CBytes::from_bytes(b"/proj/src/lib.rs"),
+            CBytes::from_bytes(b"/proj/tests/lib.rs"),
+            CBytes::from_bytes(b"/proj/src/main.rs"),
+        ];
+        assert!(!is_unique_suffix(
+            c"lib.rs",
+            &entries,
+            0,
+            UNIX,
+            |a, b| a == b
+        ));
+        assert!(is_unique_suffix(
+            c"src/lib.rs",
+            &entries,
+            0,
+            UNIX,
+            |a, b| a == b
+        ));
+        assert!(is_unique_suffix(
+            c"main.rs",
+            &entries,
+            2,
+            UNIX,
+            |a, b| a == b
+        ));
+
+        let dirs = [
+            CBytes::from_bytes(b"/proj"),
+            CBytes::from_bytes(b"/proj/src"),
+        ];
+        assert_eq!(cutoff_offset(b"/proj/src/lib.rs", &dirs, UNIX, false), Some(10));
+        assert_eq!(cutoff_offset(b"/other/lib.rs", &dirs, UNIX, false), None);
+
+        let expanded = expand_option(
+            b"/work",
+            b".,./sub,,/abs,rel",
+            Some(b"/proj/file.rs"),
+            UNIX,
+            b'/',
+            |b| b.is_ascii_alphabetic(),
+            |buf| CStr::from_bytes_until_nul(buf).map_or(0, |s| s.to_bytes().len()),
+        );
+        let strs: Vec<&[u8]> = expanded.iter().map(CBytes::as_bytes).collect();
+        assert_eq!(
+            strs,
+            vec![
+                b"/proj/".as_slice(),
+                b"/proj/sub",
+                b"/work",
+                b"/abs",
+                b"/work/rel",
+            ]
+        );
     }
 }

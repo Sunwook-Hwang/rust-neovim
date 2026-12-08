@@ -1,6 +1,5 @@
 //! Parse 'diffopt' before committing changes to the editor's global diff state.
 use super::{DiffTabs, diff_redraw};
-use crate::options::{field, load};
 use core::ffi::CStr;
 
 const FILLER: i32 = 0x001;
@@ -121,19 +120,17 @@ pub(super) fn reovim_diffopt_changed(
     let Some(values) = parse(unsafe { CStr::from_ptr(option.cast()) }.to_bytes()) else {
         return false;
     };
-    // SAFETY: Main-thread tabpage list traversal and valid `context`/`foldcolumn` out-pointers.
-    unsafe {
-        if super::retired::diff_flags() != values.flags
-            || super::retired::diff_algorithm() != values.algorithm
-        {
-            let mut tab = *crate::value::window::host::first_tab();
-            while !tab.is_null() {
-                *field::<i32>(tab, tabs.invalid) = 1;
-                tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .read(reovim_state::typed_refs::tab::NEXT)
-                    .cast();
-            }
+    if super::retired::diff_flags() != values.flags
+        || super::retired::diff_algorithm() != values.algorithm
+    {
+        let mut tab = crate::value::window::host::firsttab_live_mut();
+        while let Some(mut t) = tab {
+            t.write(tabs.invalid_field(), 1);
+            tab = t.into_next();
         }
+    }
+    // SAFETY: Main-thread global diff option update with valid `context`/`foldcolumn` out-pointers.
+    unsafe {
         super::retired::set_diff_flags(values.flags);
         *context = values.context;
         *foldcolumn = values.foldcolumn;

@@ -120,11 +120,17 @@ fn dup_api_string(bytes: &[u8]) -> ApiString {
     }
 }
 fn alloc_api_strings(lines: &[&[u8]]) -> *mut ApiString {
+    if lines.is_empty() {
+        return ptr::null_mut();
+    }
     // SAFETY: Allocates `lines.len()` `ApiString` slots via `xmalloc` (freed by `Entry::drop`).
     unsafe {
         let buf = xmalloc(lines.len() * size_of::<ApiString>()).cast::<ApiString>();
-        for (i, line) in lines.iter().enumerate() {
-            buf.add(i).write(dup_api_string(line));
+        for (slot, line) in core::slice::from_raw_parts_mut(buf, lines.len())
+            .iter_mut()
+            .zip(lines)
+        {
+            *slot = dup_api_string(line);
         }
         buf
     }
@@ -624,6 +630,7 @@ impl<'a> Reader<'a> {
                 *h = History {
                     kind,
                     text: dupz_with_sep(s, separator),
+                    bytes: s.to_vec(),
                     separator,
                 };
                 return Ok(n as usize - 2 - usize::from(search));

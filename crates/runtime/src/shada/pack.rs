@@ -4,7 +4,6 @@ use crate::{
     event::packer::{self, Buffer as Packer},
     filesystem::buffered::entry_file_flush,
     maps::{self, Set},
-    os_time::reovim_os_time as os_time,
     value::{Value, control::clear::tv_clear, tv_copy},
 };
 use core::mem;
@@ -348,8 +347,12 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
             }
             EntryData::Header(d) => {
                 out.write_map(d.size as u32);
-                for i in 0..d.size {
-                    let pair = &*d.items.add(i);
+                let pairs = if d.size > 0 && !d.items.is_null() {
+                    core::slice::from_raw_parts(d.items, d.size)
+                } else {
+                    &[]
+                };
+                for pair in pairs {
                     out.write_str(api_bytes(pair.key));
                     match pair.value.kind {
                         4 => out.write_bin(api_bytes(pair.value.data.string)),
@@ -367,13 +370,15 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                 out.write_raw(extra_bytes);
             }
             EntryData::History(h) => {
-                let text = CStr::from_ptr(h.text.cast()).to_bytes();
-                pack_history_payload(out, h.kind, text, h.separator, extra_count, extra_bytes);
+                pack_history_payload(out, h.kind, &h.bytes, h.separator, extra_count, extra_bytes);
             }
             EntryData::Register(r) => {
-                let lines: Vec<&[u8]> = (0..r.count)
-                    .map(|i| api_bytes(*r.contents.add(i)))
-                    .collect();
+                let contents = if r.count > 0 && !r.contents.is_null() {
+                    core::slice::from_raw_parts(r.contents, r.count)
+                } else {
+                    &[]
+                };
+                let lines: Vec<&[u8]> = contents.iter().map(|&s| api_bytes(s)).collect();
                 pack_register_payload(out, r, &lines, extra_count, extra_bytes);
             }
             EntryData::Variable(var) => {
@@ -397,9 +402,7 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                     );
                     return false;
                 }
-                if encoded.size > 0 && !encoded.data.is_null() {
-                    out.write_raw(core::slice::from_raw_parts(encoded.data, encoded.size));
-                }
+                out.write_raw(api_bytes(encoded));
                 xfree(encoded.data.cast());
                 if blob {
                     out.write_int(10);
@@ -452,21 +455,23 @@ pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: us
     }
 }
 
-pub(crate) fn reovim_shada_encode_regs() -> ApiString {
-    let mut regs: [Entry; 37] = core::array::from_fn(|_| Entry::empty());
-    reovim_shada_initialize_registers(&mut regs, -1);
-    // SAFETY: Every non-empty slot in `regs` was populated by `reovim_shada_initialize_registers`.
+fn encode_entries_to_api_string(entries: &mut [Entry]) -> ApiString {
+    // SAFETY: Non-empty `entries` were populated by snapshot helpers and `reovim_rpc_packer_*` owns the buffer.
     unsafe {
         let mut out = packer::reovim_rpc_packer_string_buffer();
-        for e in &mut regs {
-            if matches!(e.data, EntryData::Register(_))
-                && reovim_shada_pack_entry(&mut out, e, 0) == 2
-            {
+        for item in entries {
+            if !item.is_empty() && reovim_shada_pack_entry(&mut out, item, 0) == 2 {
                 std::process::abort();
             }
         }
         packer::reovim_rpc_packer_take_string(&mut out)
     }
+}
+
+pub(crate) fn reovim_shada_encode_regs() -> ApiString {
+    let mut regs: [Entry; 37] = core::array::from_fn(|_| Entry::empty());
+    reovim_shada_initialize_registers(&mut regs, -1);
+    encode_entries_to_api_string(&mut regs)
 }
 
 pub(crate) fn reovim_shada_encode_jumps() -> ApiString {
@@ -475,16 +480,7 @@ pub(crate) fn reovim_shada_encode_jumps() -> ApiString {
     reovim_shada_find_removable_bufs(&mut set, &mut part);
     let mut jumps: [Entry; 100] = core::array::from_fn(|_| Entry::empty());
     let count = reovim_shada_init_jumps(&mut jumps, &set);
-    // SAFETY: `jumps[..count]` was populated by `reovim_shada_init_jumps`.
-    unsafe {
-        let mut out = packer::reovim_rpc_packer_string_buffer();
-        for item in &mut jumps[..count] {
-            if reovim_shada_pack_entry(&mut out, item, 0) == 2 {
-                std::process::abort();
-            }
-        }
-        packer::reovim_rpc_packer_take_string(&mut out)
-    }
+    encode_entries_to_api_string(&mut jumps[..count])
 }
 
 pub(crate) fn reovim_shada_encode_buflist() -> ApiString {
@@ -498,14 +494,7 @@ pub(crate) fn reovim_shada_encode_buflist() -> ApiString {
         extra: ptr::null_mut(),
         data: EntryData::Buffers(items),
     };
-    // SAFETY: `entry` was populated by `reovim_shada_get_buflist`.
-    unsafe {
-        let mut out = packer::reovim_rpc_packer_string_buffer();
-        if reovim_shada_pack_entry(&mut out, &mut entry, 0) == 2 {
-            std::process::abort();
-        }
-        packer::reovim_rpc_packer_take_string(&mut out)
-    }
+    encode_entries_to_api_string(core::slice::from_mut(&mut entry))
 }
 
 pub(crate) fn reovim_shada_encode_gvars() -> ApiString {

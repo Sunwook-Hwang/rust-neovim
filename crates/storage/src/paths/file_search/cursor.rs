@@ -1,6 +1,6 @@
 //! Resolve filenames in line text, Visual selections and the include expression.
 use super::{Context, StateCfg, state::reovim_file_search_cleanup};
-use crate::paths::{reovim_path_drive, reovim_path_separator, reovim_path_url};
+use crate::paths::{drive_bytes, reovim_path_drive, reovim_path_separator, reovim_path_url};
 use core::{
     ffi::{c_long, c_void},
     ptr, slice,
@@ -66,20 +66,18 @@ pub unsafe fn reovim_file_search_name<S: Copy>(
     platform: u32,
     h: &CursorCfg<S>,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid `p[..size]`, nullable NUL-terminated `related`, and live `CursorCfg`.
     unsafe {
         if size == 0 {
             return ptr::null_mut();
         }
+        let p_slice = slice::from_raw_parts(p, size);
         if flags & HYP != 0
             && size > 6
-            && starts(p, b"file:/")
-            && !reovim_path_separator((*p.add(6)).into(), platform, false)
+            && p_slice.starts_with(b"file:/")
+            && !reovim_path_separator(p_slice[6].into(), platform, false)
         {
-            let n = if reovim_path_drive(p.add(6), size - 6) {
-                6
-            } else {
-                5
-            };
+            let n = if drive_bytes(&p_slice[6..]) { 6 } else { 5 };
             p = p.add(n);
             size -= n;
         }
@@ -138,6 +136,7 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
     platform: u32,
     h: &CursorCfg<S>,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated `line`, nullable `related`/`lnum`, and live `CursorCfg`.
     unsafe {
         let state = &*h.state;
         let _mb = &*state.mbyte;
@@ -243,6 +242,7 @@ pub unsafe fn reovim_file_search_at_cursor<S: Copy>(
     platform: u32,
     h: &CursorCfg<S>,
 ) -> *mut u8 {
+    // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
     unsafe {
         reovim_file_search_in_line(
             (h.line)(),
@@ -263,6 +263,7 @@ pub unsafe fn reovim_file_search_grab<S: Copy>(
     platform: u32,
     h: &CursorCfg<S>,
 ) -> *mut u8 {
+    // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
     unsafe {
         let flags = MESS | EXP | REL | UNESC;
         if !*h.visual {

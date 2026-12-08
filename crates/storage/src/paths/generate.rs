@@ -8,15 +8,18 @@ use super::retired::{
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
 use super::wildcard::{is_backtick_quoted, reovim_path_add_file, reovim_path_expand_backtick};
-use super::{UNIX, absolute, reovim_path_special_wild, reovim_path_wild, separator};
+use super::{
+    UNIX, is_absolute_bytes, separator, special_wild_bytes, wild_bytes,
+};
 use core::{
+    ffi::CStr,
     mem::size_of,
-    ptr, slice,
+    ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
 use reovim_base::garray::{GArray, reovim_ga_clear_strings};
-use reovim_base::text::{halve_with, length};
+use reovim_base::text::halve_with;
 
 const K_OPT_PATH: i32 = 3;
 const K_OPT_CDPATH: i32 = 4;
@@ -61,9 +64,9 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             local
         };
         #[cfg(unix)]
-        let special: *const u8 = c"`'{".as_ptr().cast();
+        let special: Option<&[u8]> = Some(b"`'{");
         #[cfg(not(unix))]
-        let special: *const u8 = ptr::null();
+        let special: Option<&[u8]> = None;
         let shell = |flags| {
             #[cfg(unix)]
             {
@@ -76,13 +79,13 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             }
         };
         if RECURSIVE.load(Relaxed) {
-            return if special.is_null() { 0 } else { shell(flags) };
+            return if special.is_none() { 0 } else { shell(flags) };
         }
-        if !special.is_null() {
+        if let Some(chars) = special {
             for i in 0..count {
                 let pat = *patterns.add(i as usize);
-                let bytes = slice::from_raw_parts(pat, length(pat));
-                if reovim_path_special_wild(pat, special, flags & NOTFOUND != 0)
+                let bytes = CStr::from_ptr(pat.cast()).to_bytes();
+                if special_wild_bytes(bytes, chars, flags & NOTFOUND != 0)
                     && !(is_backtick_quoted(bytes) && bytes[1] == b'=')
                 {
                     return shell(flags);
@@ -93,7 +96,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
         // Expansion may run an expression or an editor event that replaces the
         // option. Shortening uses the value selected on entry throughout this call.
         let mut search_path = if flags & (PATH | CDPATH) != 0 {
-            slice::from_raw_parts(option, length(option) + 1).to_vec()
+            CStr::from_ptr(option.cast()).to_bytes_with_nul().to_vec()
         } else {
             Vec::new()
         };
@@ -124,8 +127,9 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             }
             let slot = patterns.add(i as usize);
             let mut pat = *slot;
+            let mut pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
             let mut added = -1;
-            if is_backtick_quoted(slice::from_raw_parts(pat, length(pat))) {
+            if is_backtick_quoted(pat_bytes) {
                 added = reovim_path_expand_backtick(&mut ga, pat, flags, platform);
                 if added == -1 {
                     RECURSIVE.store(false, Relaxed);
@@ -135,12 +139,16 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                     return 0;
                 }
             } else {
-                if (*pat == b'~') || (reovim_path_wild(pat, platform, 2) && flags & NOTENV == 0) {
+                if (pat_bytes.first() == Some(&b'~'))
+                    || (wild_bytes(pat_bytes, platform, 2) && flags & NOTENV == 0)
+                {
                     let expanded = expand_env_save_opt(pat, true);
                     if !expanded.is_null() {
                         pat = expanded;
+                        pat_bytes = CStr::from_ptr(pat.cast()).to_bytes();
                         if platform & UNIX != 0
-                            && (reovim_path_wild(pat, platform, 2) || *pat == b'~')
+                            && (wild_bytes(pat_bytes, platform, 2)
+                                || pat_bytes.first() == Some(&b'~'))
                         {
                             reovim_xfree(pat.cast());
                             reovim_ga_clear_strings(&mut ga);
@@ -150,12 +158,14 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                         }
                     }
                 }
-                if reovim_path_wild(pat, platform, 1) || flags & ICASE != 0 {
-                    let pat_bytes = slice::from_raw_parts(pat, length(pat));
+                if wild_bytes(pat_bytes, platform, 1) || flags & ICASE != 0 {
                     let dotted = is_dot_relative(pat_bytes, platform);
                     // These paths poll editor events, which may request another expansion.
                     RECURSIVE.store(false, Relaxed);
-                    if flags & (PATH | CDPATH) != 0 && !absolute(pat, platform) && !dotted {
+                    if flags & (PATH | CDPATH) != 0
+                        && !is_absolute_bytes(pat_bytes, platform)
+                        && !dotted
+                    {
                         added = reovim_path_expand_in(
                             &mut ga,
                             pat,
@@ -175,7 +185,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
             }
 
             if added == -1 || (added == 0 && flags & NOTFOUND != 0) {
-                let literal = reovim_xmemdupz(pat.cast(), length(pat)).cast::<u8>();
+                let literal = reovim_xmemdupz(pat.cast(), pat_bytes.len()).cast::<u8>();
                 halve_with(literal, |p| {
                     crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
                 });

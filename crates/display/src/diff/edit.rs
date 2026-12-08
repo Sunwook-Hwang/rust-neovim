@@ -4,7 +4,7 @@ use super::{
     compare::reovim_diff_check_unchanged, ensure_blocks, options::reovim_diff_internal,
     retired::diff_tabs, retired::diff_update_host,
 };
-use crate::options::{field, load};
+use crate::options::field;
 use core::ffi::c_void;
 
 struct Edit {
@@ -94,7 +94,7 @@ fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTa
     // SAFETY: `tab` is a live `tabpage_T` with verified `h` offsets and valid `Block` linked list.
     unsafe {
         let update = diff_update_host();
-        if reovim_diff_internal(super::retired::diff_flags(), *(*update.files).expr) {
+        if reovim_diff_internal(super::retired::diff_flags(), *update.files.expr) {
             *field::<i32>(tab, h.invalid) = 1;
             *field::<i32>(tab, h.update) = 1;
         }
@@ -153,7 +153,7 @@ fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTa
                         false
                     };
                     if trim {
-                        reovim_diff_check_unchanged(tab, &mut blocks[idx], h);
+                        reovim_diff_check_unchanged(slots, &mut blocks[idx]);
                     }
                 }
             }

@@ -4,24 +4,22 @@ use super::compare::reovim_path_fnamencmp;
 use super::retired::{
     DirectoryStorage, os_closedir, os_file_is_readable, os_scandir, os_scandir_next,
 };
-use super::retired::{
-    MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
-    utf8proc_grapheme_break_stateful,
-};
+use super::retired::{MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort};
 use super::wildcard::reovim_path_add_file_known;
-use super::{UNIX, WINDOWS, reovim_path_wild, separator};
+use super::{UNIX, WINDOWS, separator, wild_bytes};
 #[cfg(not(unix))]
 use core::ffi::c_void;
 use core::{
     ffi::CStr,
-    ptr, slice,
+    ptr,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use reovim_base::allocation::reovim_xfree;
 use reovim_base::garray::GArray;
-use reovim_base::grapheme::reovim_cluster_len;
+use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::text::{halve_with, reovim_text_strlcat, reovim_text_strlcpy};
-use reovim_base::utf8::reovim_utf_ptr2char;
+use reovim_base::utf8::decode_with_length_slice;
+use reovim_base::utf8proc::grapheme_break_stateful;
 
 const ICASE: i32 = 0x100;
 const NOERROR: i32 = 0x200;
@@ -145,6 +143,63 @@ fn has_unicode_ic_fold(bytes: &[u8], ic: bool) -> bool {
         .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
 }
 
+#[derive(Clone, Copy)]
+struct ComponentOpts {
+    platform: u32,
+    flags: i32,
+    arabic: bool,
+    ic_global: bool,
+}
+
+fn expand_component(
+    path_with_nul: &[u8],
+    offset: usize,
+    buf: &mut [u8],
+    opts: ComponentOpts,
+    mut rem_backslash: impl FnMut(&[u8]) -> bool,
+    mut mb_isalpha: impl FnMut(i32) -> bool,
+) -> (usize, usize, usize) {
+    let mut index = 0;
+    let mut start = 0;
+    let mut wild = false;
+    while path_with_nul[index] != 0 {
+        let c = path_with_nul[index];
+        if index >= offset && rem_backslash(&path_with_nul[index..]) {
+            buf[index] = c;
+            index += 1;
+        } else if separator(c.into(), opts.platform, true) {
+            if wild {
+                break;
+            }
+            start = index + 1;
+        } else if index >= offset {
+            wild |= b"*?[".contains(&c)
+                || (opts.platform & WINDOWS == 0
+                    && (b"{~$".contains(&c)
+                        || (!opts.ic_global
+                            && opts.flags & ICASE != 0
+                            && mb_isalpha(decode_with_length_slice(&path_with_nul[index..]).1))));
+        }
+        let n = cluster_len_slice::<false>(&path_with_nul[index..], opts.arabic, |c1, c2, st| {
+            grapheme_break_stateful(c1, c2, Some(st))
+        });
+        buf[index..index + n].copy_from_slice(&path_with_nul[index..index + n]);
+        index += n;
+    }
+    buf[index] = 0;
+    let tail_offset = index;
+    let mut i = offset;
+    while i < start {
+        if rem_backslash(&buf[i..=index]) {
+            buf.copy_within(i + 1..=index, i);
+            index -= 1;
+            start -= 1;
+        }
+        i += 1;
+    }
+    (start, index, tail_offset)
+}
+
 struct Expansion<'a> {
     gap: &'a mut GArray,
     flags: i32,
@@ -158,67 +213,11 @@ impl Expansion<'_> {
         STAR_DEPTH.fetch_sub(1, Relaxed);
     }
 
-    // Copy through the first expandable component. The original pathname supplies
-    // the untouched remainder even when removing an escape shortens the prefix.
-    fn component(&self, path: &CStr, offset: usize, buf: &mut [u8]) -> (usize, usize, usize) {
-        debug_assert!(buf.len() > path.to_bytes().len());
-        let path_ptr = path.as_ptr().cast::<u8>();
-        let buf_ptr = buf.as_mut_ptr();
-        // SAFETY: `path_ptr` is a valid NUL-terminated CStr and `buf` has strictly greater capacity.
-        unsafe {
-            let mut index = 0;
-            let mut start = 0;
-            let mut wild = false;
-            while *path_ptr.add(index) != 0 {
-                let p = path_ptr.add(index);
-                let c = *p;
-                if index >= offset && crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p) {
-                    *buf_ptr.add(index) = c;
-                    index += 1;
-                } else if separator(c.into(), self.platform, true) {
-                    if wild {
-                        break;
-                    }
-                    start = index + 1;
-                } else if index >= offset {
-                    wild |= b"*?[".contains(&c)
-                        || (self.platform & WINDOWS == 0
-                            && (b"{~$".contains(&c)
-                                || (!super::compare::ignore_case()
-                                    && self.flags & ICASE != 0
-                                    && crate::upcalls::reovim_upcall_l2_path_mb_isalpha(
-                                        reovim_utf_ptr2char(p),
-                                    ))));
-                }
-                let p = path_ptr.add(index);
-                let n = reovim_cluster_len(
-                    p,
-                    0,
-                    false,
-                    utf8proc_grapheme_break_stateful,
-                    crate::upcalls::arabic_shaping(),
-                ) as usize;
-                ptr::copy_nonoverlapping(p, buf_ptr.add(index), n);
-                index += n;
-            }
-            *buf_ptr.add(index) = 0;
-            let tail_offset = index;
-            let mut i = offset;
-            while i < start {
-                if crate::upcalls::reovim_upcall_l4e_t_rem_backslash(buf_ptr.add(i)) {
-                    ptr::copy(buf_ptr.add(i + 1), buf_ptr.add(i), index - i);
-                    index -= 1;
-                    start -= 1;
-                }
-                i += 1;
-            }
-            (start, index, tail_offset)
-        }
-    }
-
     fn do_path_expand(&mut self, path: &CStr, offset: usize, did_star: bool) -> usize {
+        let path_bytes = path.to_bytes();
+        let path_with_nul = path.to_bytes_with_nul();
         let path_ptr = path.as_ptr().cast::<u8>();
-        let cap = path.to_bytes().len() + MAXPATHL;
+        let cap = path_bytes.len() + MAXPATHL;
         // SAFETY: `path_ptr` is a valid NUL-terminated CStr, `self.gap` is a live `GArray`, and `buf_vec` has `cap` bytes.
         unsafe {
             let before = self.gap.len;
@@ -233,21 +232,32 @@ impl Expansion<'_> {
             }
 
             let mut buf_vec = vec![0u8; cap];
-            let (start, end, tail_offset) = self.component(path, offset, &mut buf_vec);
+            let arabic = crate::upcalls::arabic_shaping();
+            let ic_global = super::compare::ignore_case();
+            let (start, end, tail_offset) = expand_component(
+                path_with_nul,
+                offset,
+                &mut buf_vec,
+                ComponentOpts {
+                    platform: self.platform,
+                    flags: self.flags,
+                    arabic,
+                    ic_global,
+                },
+                |s| crate::upcalls::reovim_upcall_l4e_t_rem_backslash(s.as_ptr()),
+                |c| crate::upcalls::reovim_upcall_l2_path_mb_isalpha(c),
+            );
             let buf = buf_vec.as_mut_ptr();
             let tail = path_ptr.add(tail_offset);
+            let tail_bytes = &path_bytes[tail_offset..];
             let component = buf.add(start);
             let size = end - start;
-            let starstar = slice::from_raw_parts(component, size)
-                .windows(2)
-                .any(|w| w == b"**");
-            let starts_dot = *component == b'.';
-            let ic = self.platform & UNIX == 0
-                || self.flags & ICASE != 0
-                || super::compare::ignore_case();
+            let starstar = buf_vec[start..end].windows(2).any(|w| w == b"**");
+            let starts_dot = buf_vec[start] == b'.';
+            let ic = self.platform & UNIX == 0 || self.flags & ICASE != 0 || ic_global;
             let mut simple_buf = [0u8; 256];
             let simple_glob = if !starstar && size <= simple_buf.len() {
-                simple_buf[..size].copy_from_slice(slice::from_raw_parts(component, size));
+                simple_buf[..size].copy_from_slice(&buf_vec[start..end]);
                 if has_unicode_ic_fold(&simple_buf[..size], ic) {
                     None
                 } else {
@@ -354,7 +364,7 @@ impl Expansion<'_> {
                     self.descend(CStr::from_ptr(buf.cast()), len + 1, true);
                 }
                 reovim_text_strlcpy(rest, tail, cap - len);
-                if reovim_path_wild(tail, self.platform, 1) {
+                if wild_bytes(tail_bytes, self.platform, 1) {
                     if STAR_DEPTH.load(Relaxed) < 100 {
                         self.descend(CStr::from_ptr(buf.cast()), len + 1, false);
                     }
@@ -541,5 +551,42 @@ mod tree_safe_tests {
         assert!(has_unicode_ic_fold(b"test", true));
         assert!(!has_unicode_ic_fold(b"make", false));
         assert!(!has_unicode_ic_fold(b"abcd", true));
+    }
+
+    #[test]
+    fn expand_component_splits_prefix_component_and_unescapes() {
+        use super::{ComponentOpts, UNIX, expand_component};
+
+        let opts = ComponentOpts {
+            platform: UNIX,
+            flags: 0,
+            arabic: false,
+            ic_global: false,
+        };
+        let mut buf = [0u8; 64];
+        let (start, end, tail_off) = expand_component(
+            b"dir/sub/*.rs/rest\0",
+            0,
+            &mut buf,
+            opts,
+            |_| false,
+            |_| false,
+        );
+        assert_eq!(&buf[..start], b"dir/sub/");
+        assert_eq!(&buf[start..end], b"*.rs");
+        assert_eq!(tail_off, 12);
+
+        let mut buf2 = [0u8; 64];
+        let (start2, end2, tail_off2) = expand_component(
+            b"a\\ b/*.txt\0",
+            0,
+            &mut buf2,
+            opts,
+            |s| s.starts_with(b"\\ "),
+            |_| false,
+        );
+        assert_eq!(&buf2[..start2], b"a b/");
+        assert_eq!(&buf2[start2..end2], b"*.txt");
+        assert_eq!(tail_off2, 11);
     }
 }

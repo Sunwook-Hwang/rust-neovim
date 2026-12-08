@@ -1,14 +1,19 @@
 //! Wildcard entry points, result ordering and executable-path discovery.
-use super::absolute;
 use super::compare::reovim_path_match_suffix;
-use super::resolve::reovim_path_save_full_name;
-use super::retired::{MAXPATHL, PATHSEP_STR, globpath, isalpha, os_can_exe, os_dirname};
-use super::search::reovim_path_expand_option;
+use super::identity::reovim_path_simplify;
+use super::is_absolute_bytes;
+use super::resolve::save_full_name_bytes;
+use super::retired::{MAXPATHL, PATHSEP_STR, globpath, os_can_exe, os_dirname};
+use super::search::expand_option;
 use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
-use core::{ffi::c_char, mem::size_of, ptr, slice};
+use core::{
+    ffi::{CStr, c_char},
+    mem::size_of,
+    ptr, slice,
+};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
-use reovim_base::garray::{GArray, reovim_ga_clear_strings, reovim_ga_concat_strings};
-use reovim_base::text::{length, reovim_text_strlcat, reovim_text_strlcpy};
+use reovim_base::garray::GArray;
+use reovim_base::text::{reovim_text_strlcat, reovim_text_strlcpy};
 use reovim_base::text_unicode::equals;
 
 const EW_KEEPALL: i32 = 0x10;
@@ -57,22 +62,33 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
         };
         let mut cwd = vec![0u8; MAXPATHL];
         os_dirname(cwd.as_mut_ptr(), MAXPATHL);
-        let mut dirs = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: size_of::<*mut u8>() as i32,
-            growsize: 1,
-            data: ptr::null_mut(),
-        };
-        reovim_path_expand_option(cwd.as_mut_ptr(), option, &mut dirs, file, platform, isalpha);
-        if dirs.len == 0 {
+        let cwd_bytes = CStr::from_bytes_until_nul(&cwd)
+            .map_or(&[][..], CStr::to_bytes);
+        let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
+        let file_opt = (!file.is_null()).then(|| CStr::from_ptr(file.cast()).to_bytes());
+        let dirs = expand_option(
+            cwd_bytes,
+            option_bytes,
+            file_opt,
+            platform,
+            *PATHSEP_STR,
+            |b| b.is_ascii_alphabetic(),
+            |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
+        );
+        if dirs.is_empty() {
             return 0;
         }
-        let paths = reovim_ga_concat_strings(&dirs, c",".as_ptr().cast());
-        reovim_ga_clear_strings(&mut dirs);
+        let total_len: usize = dirs.iter().map(|d| d.len()).sum::<usize>() + dirs.len() - 1;
+        let mut paths = Vec::with_capacity(total_len + 1);
+        for (i, d) in dirs.iter().enumerate() {
+            if i > 0 {
+                paths.push(b',');
+            }
+            paths.extend_from_slice(d.as_bytes());
+        }
+        paths.push(0);
         let glob_flags = glob_flags_from_expand(expand);
-        globpath(paths, pattern, gap, glob_flags, cd);
-        reovim_xfree(paths.cast());
+        globpath(paths.as_mut_ptr(), pattern, gap, glob_flags, cd);
         (*gap).len
     }
 }
@@ -104,11 +120,12 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
             let mut i = 0;
             while i < *num_files {
                 let slot = (*files).add(i as usize);
-                let full = reovim_path_save_full_name(*slot, false, platform);
+                let mut full =
+                    save_full_name_bytes(CStr::from_ptr((*slot).cast()), false, platform);
                 if crate::fileio_patterns::matches_list(
                     wig,
                     *slot,
-                    full,
+                    full.as_mut_ptr(),
                     scratch.as_mut_ptr(),
                     MAXPATHL,
                 ) {
@@ -118,7 +135,6 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
                 } else {
                     i += 1;
                 }
-                reovim_xfree(full.cast());
             }
         }
         if *num_files > 1
@@ -213,8 +229,8 @@ pub unsafe extern "C" fn reovim_path_guess_executable(
     // SAFETY: Caller provides NUL-terminated `name`, writable `buf[..cap]`, `scratch[..scratch_cap]`, and valid `getenv`.
     unsafe {
         let paths = getenv(c"PATH".as_ptr().cast());
-        if !paths.is_null() && !absolute(name, platform) && cap != 0 {
-            let bytes = slice::from_raw_parts(name, length(name));
+        let bytes = CStr::from_ptr(name.cast()).to_bytes();
+        if !paths.is_null() && !is_absolute_bytes(bytes, platform) && cap != 0 {
             if bytes.first() == Some(&b'.') || bytes.contains(&*PATHSEP_STR) {
                 let mut cwd = vec![0u8; MAXPATHL];
                 if os_dirname(cwd.as_mut_ptr(), MAXPATHL) == 0 {
@@ -226,7 +242,7 @@ pub unsafe extern "C" fn reovim_path_guess_executable(
                 reovim_xfree(paths.cast());
                 return;
             }
-            for dir in slice::from_raw_parts(paths, length(paths)).split(|&c| c == delim as u8) {
+            for dir in CStr::from_ptr(paths.cast()).to_bytes().split(|&c| c == delim as u8) {
                 if dir.is_empty() {
                     break;
                 }

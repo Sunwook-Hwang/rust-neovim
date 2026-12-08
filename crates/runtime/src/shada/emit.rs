@@ -9,12 +9,12 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     environment::identity::os_get_pid,
     event::packer::Buffer as Packer,
-    os_time::reovim_os_time as os_time,
     value::{
         Value, abi_types::Mark as EditorMark, control::clear::tv_clear, tv_copy,
         window::frame::direct::buflist_findnr,
     },
 };
+use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, buf, win};
 use reovim_edit::value::marks::direct::mark_buffer_iter;
 use reovim_expr::value::expression::evaluator::{
     direct::get_copy_id,
@@ -69,25 +69,21 @@ struct Options {
     reg_lines: i32,
     history: [bool; 5],
 }
-pub(super) fn walk_windows(mut f: impl FnMut(Native)) {
+pub(super) fn walk_windows(mut f: impl FnMut(&mut LiveWindowMut<'_>)) {
     use crate::value::window::host as win_host;
-    use reovim_base::typed_refs::{LiveTabpage, LiveWindow, tab, win};
-    // SAFETY: Main-thread traversal of global `first_tabpage`/`curtab`/`firstwin` lists.
-    unsafe {
-        let curtab = win_host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        let mut tab_ptr = win_host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        while let Some(tp) = LiveTabpage::from_raw(tab_ptr) {
-            let mut win_ptr = if tab_ptr == curtab {
-                win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
-            } else {
-                tp.read(tab::FIRST)
-            };
-            while let Some(wp) = LiveWindow::from_raw(win_ptr) {
-                f(win_ptr);
-                win_ptr = wp.read(win::NEXT);
-            }
-            tab_ptr = tp.read(tab::NEXT);
+    let curtab_ptr = win_host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+    let mut tab_opt = win_host::firsttab_live_mut();
+    while let Some(mut tp) = tab_opt {
+        let mut win_opt = if tp.as_ptr() == curtab_ptr {
+            win_host::firstwin_live_mut()
+        } else {
+            tp.first_win_mut()
+        };
+        while let Some(mut wp) = win_opt {
+            f(&mut wp);
+            win_opt = wp.into_next();
         }
+        tab_opt = tp.into_next();
     }
 }
 fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
@@ -140,7 +136,7 @@ fn resolve_history_limit(param: i32, p_hi: i64) -> Option<usize> {
     (n > 0).then_some(n as usize)
 }
 fn header(out: &mut Packer, limit: usize) -> bool {
-    // SAFETY: Main-thread read of `longVersion`, `p_enc`, `os_get_pid`, `os_time`, and packing into `out`.
+    // SAFETY: Main-thread read of `longVersion`, `p_enc`, `os_get_pid`, and packing into `out`.
     unsafe {
         let s = |data: &[u8]| ApiString {
             data: data.as_ptr().cast_mut(),
@@ -183,7 +179,7 @@ fn header(out: &mut Packer, limit: usize) -> bool {
         ];
         let mut entry = Entry {
             owned: false,
-            timestamp: os_time(),
+            timestamp: now_timestamp(),
             extra: ptr::null_mut(),
             data: EntryData::Header(ApiDict {
                 size: pairs.len(),
@@ -286,16 +282,18 @@ fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [
         }
     }
 }
-fn capture_file(w: &mut WriterState, buf: Native) {
-    // SAFETY: Caller supplies a valid live buffer pointer on the main thread.
+fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
+    let fname = buf.read(buf::FULL_NAME);
+    let f = file_marks(&mut w.files, buf.read_cstr_bytes(buf::FULL_NAME));
+    f.count = buf.read(buf::CHANGE_COUNT) as usize;
+    let changes_ptr = buf.field_ptr(buf::CHANGE_MARKS).cast::<EditorMark>();
+    // SAFETY: `buf` is a live buffer on the main thread with `f.count` initialized change marks.
     unsafe {
-        let fname = read::<*mut u8>(buf, retired::io().fullname);
-        let f = file_marks(&mut w.files, CStr::from_ptr(fname.cast()).to_bytes());
         let mut iter = ptr::null();
         loop {
             let mut m = empty_editor_mark();
             let mut name = 0;
-            iter = mark_buffer_iter(iter, buf, (&raw mut name).cast(), &raw mut m);
+            iter = mark_buffer_iter(iter, buf.as_ptr(), (&raw mut name).cast(), &raw mut m);
             if name == 0 {
                 break;
             }
@@ -305,12 +303,13 @@ fn capture_file(w: &mut WriterState, buf: Native) {
                 break;
             }
         }
-        let h = retired::write_layout();
-        f.count = read::<i32>(buf, h.change_count) as usize;
-        let changes = buf.cast::<u8>().add(h.changes).cast::<EditorMark>();
-        for i in 0..f.count {
-            let m = *changes.add(i);
-            f.changes[i] = mark_entry(11, 0, fname, m);
+        let changes = if f.count > 0 && !changes_ptr.is_null() {
+            core::slice::from_raw_parts(changes_ptr, f.count)
+        } else {
+            &[]
+        };
+        for (slot, &m) in f.changes[..f.count].iter_mut().zip(changes) {
+            *slot = mark_entry(11, 0, fname, m);
             f.timestamp = f.timestamp.max(m.timestamp);
         }
     }
@@ -337,7 +336,7 @@ fn write_records(
 ) -> i32 {
     // SAFETY: Main-thread ShaDa gather, merge, and serialization with initialized `WriterState` and `Packer`.
     unsafe {
-        walk_windows(|win| set_last_cursor(win));
+        walk_windows(|win| set_last_cursor(win.as_ptr()));
         reovim_shada_find_removable_bufs(removable, part);
         if !header(out, o.limit) {
             return 2;
@@ -384,13 +383,10 @@ fn write_records(
             reovim_shada_initialize_registers(&mut w.registers, o.reg_lines);
         }
         if o.files > 0 {
-            let mut b = crate::value::window::host::firstbuf_live()
-                .map_or(ptr::null_mut(), |buf| buf.as_ptr());
-            while let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(b) {
-                if !reovim_shada_ignore_buf(b, removable) {
-                    capture_file(w, b);
+            for live_b in crate::value::window::host::buffers_live_iter() {
+                if !reovim_shada_ignore_buf(Some(live_b), removable) {
+                    capture_file(w, live_b);
                 }
-                b = live_b.read(reovim_base::typed_refs::buf::NEXT);
             }
         }
         let mut result = 0;
@@ -398,18 +394,23 @@ fn write_records(
             let flags = compute_read_when_writing_flags(o);
             result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
         }
-        let curwin =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |win| win.as_ptr());
-        let pos = read::<[i32; 3]>(curwin, retired::write_layout().win_pos);
-        if o.global_marks && !reovim_shada_ignore_buf(*CURBUF, removable) && pos[0] != 0 {
+        let pos = crate::value::window::host::curwin_live().map_or([0; 3], |win| {
+            let p = win.read(win::CURSOR);
+            [p.line, p.col, p.extra]
+        });
+        if o.global_marks
+            && let Some(curbuf) = curbuf_live()
+            && !reovim_shada_ignore_buf(Some(curbuf), removable)
+            && pos[0] != 0
+        {
             let e = Entry {
                 owned: false,
-                timestamp: os_time(),
+                timestamp: now_timestamp(),
                 extra: ptr::null_mut(),
                 data: EntryData::GlobalMark(Mark {
                     name: b'0',
                     position: pos,
-                    filename: read(*CURBUF, retired::io().fullname),
+                    filename: curbuf.read(buf::FULL_NAME),
                 }),
             };
             replace_numbered_mark(&mut w.numbered, 0, e);

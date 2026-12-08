@@ -1,17 +1,14 @@
 //! Vimscript access to diff filler counts and highlight IDs.
 use super::{
     inline::reovim_diff_find_change,
-    retired::diff_tabs,
     status::{
-        Change, DiffLine, reovim_diff_change_parse, reovim_diff_check_fill,
+        Change, DiffLine, parse_change_bounds, reovim_diff_check_fill,
         reovim_diff_check_with_linestatus,
     },
 };
-use crate::{
-    options::{field, load},
-    value::{Value, control::reovim_value_number},
-};
-use core::{ffi::c_void, ptr};
+use crate::value::{Value, control::reovim_value_number};
+use core::{ptr, slice};
+use reovim_base::typed_refs::LiveBuffer;
 use std::sync::Mutex;
 
 #[repr(C)]
@@ -43,17 +40,6 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
     id: 0,
 });
 
-fn tick(buf: *mut c_void) -> i64 {
-    // SAFETY: `buf` is a live `buf_T` with verified `buf::TICK_VALUE` offset.
-    unsafe {
-        (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-            .field(reovim_state::typed_refs::buf::TICK_VALUE)
-            .cast::<Value>())
-        .data
-        .number
-    }
-}
-
 pub(super) fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
     // SAFETY: Caller passes valid eval `args` and writable `ret` on the main thread.
     unsafe {
@@ -72,21 +58,17 @@ pub(super) fn reovim_f_diff_hl_id(
 ) {
     // SAFETY: Caller passes valid eval `args`, writable `ret`, and optional `simple` out-pointer.
     unsafe {
-        let cached = super::retired::diff_flags() & (0x8000 | 0x10000) == 0;
+        let flags = super::retired::diff_flags();
+        let cached = flags & (0x8000 | 0x10000) == 0;
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let mut result: DiffLine = core::mem::zeroed();
         let mut c = *CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !cached
-            || line != c.line
-            || tick(*crate::value::window::host::current_buf()) != c.tick
-            || reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::buf::NUMBER)
-                != c.buffer
-            || super::retired::diff_flags() != c.flags
+        let cur_buf = crate::value::window::host::curbuf_live();
+        let cur_tick = cur_buf.map_or(0, LiveBuffer::changedtick);
+        let cur_num = cur_buf.map_or(0, LiveBuffer::number);
+        if !cached || line != c.line || cur_tick != c.tick || cur_num != c.buffer || flags != c.flags
         {
             let mut status = 0;
             reovim_diff_check_with_linestatus(
@@ -118,12 +100,9 @@ pub(super) fn reovim_f_diff_hl_id(
             };
             if cached {
                 c.line = line;
-                c.tick = tick(*crate::value::window::host::current_buf());
-                c.buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::buf::NUMBER);
-                c.flags = super::retired::diff_flags();
+                c.tick = cur_tick;
+                c.buffer = cur_num;
+                c.flags = flags;
             }
         }
         if c.id == hl.changed || c.id == hl.text {
@@ -136,15 +115,16 @@ pub(super) fn reovim_f_diff_hl_id(
                 };
             } else {
                 c.id = hl.changed;
-                for i in 0..result.count as usize {
-                    let change = &*result.changes.add(i);
-                    let added = reovim_diff_change_parse(
-                        &result,
-                        change,
-                        &raw mut c.start,
-                        &raw mut c.end,
-                        ptr::eq(change, simple),
-                    );
+                let changes = if result.count > 0 && !result.changes.is_null() {
+                    slice::from_raw_parts(result.changes, result.count as usize)
+                } else {
+                    &[]
+                };
+                for change in changes {
+                    let (start, end, added) =
+                        parse_change_bounds(&result, change, ptr::eq(change, simple));
+                    c.start = start;
+                    c.end = end;
                     if col >= c.start && col < c.end {
                         c.id = if added { hl.added_text } else { hl.text };
                         break;

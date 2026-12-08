@@ -3,7 +3,6 @@ use super::{Block, Buffers, DiffTabs, active_slots, reovim_diff_check_sanity};
 use crate::{
     allocation::xstrdup,
     grapheme::{cluster_len_slice, reovim_cluster_len, utf8proc_grapheme_break_stateful},
-    options::field,
     storage::memline::reovim_ml_get_buf,
     text_unicode::{
         reovim_text_utf_compare, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char,
@@ -169,16 +168,19 @@ pub(super) fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
 
 pub(super) fn reovim_diff_equal_entry(block: &Block, a: usize, b: usize, tabs: &DiffTabs) -> bool {
     let arabic = crate::value::mbyte::arabic_shaping();
+    let Some(tab) = crate::value::window::host::curtab_live() else {
+        return false;
+    };
+    let buffers = tab.read(tabs.buffers_field());
+    if block.count[a] != block.count[b]
+        || !reovim_diff_check_sanity(block, &buffers, crate::value::window::BUF_LINES)
+    {
+        return false;
+    }
+    let flags = super::retired::diff_flags();
     let mut scratch = Vec::new();
-    // SAFETY: Current tabpage, its diff buffers, and `tabs` offsets are live editor state.
+    // SAFETY: Active diff buffers in `buffers` are live `buf_T` pointers with in-bounds lines.
     unsafe {
-        let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
-        if block.count[a] != block.count[b]
-            || !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES)
-        {
-            return false;
-        }
-        let flags = super::retired::diff_flags();
         (0..block.count[a]).all(|off| {
             let line_a = CStr::from_ptr(reovim_ml_get_buf(buffers[a], block.line[a] + off).cast())
                 .to_bytes();
@@ -191,19 +193,18 @@ pub(super) fn reovim_diff_equal_entry(block: &Block, a: usize, b: usize, tabs: &
     }
 }
 
-pub(super) fn reovim_diff_check_unchanged(tab: *mut c_void, block: &mut Block, tabs: &DiffTabs) {
+pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut Block) {
     let arabic = crate::value::mbyte::arabic_shaping();
+    let Some(first) = active_slots(buffers).next() else {
+        return;
+    };
+    if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
+        return;
+    }
+    let flags = super::retired::diff_flags();
     let mut scratch = Vec::new();
-    // SAFETY: Caller passes a live tabpage `tab`, mutable `block`, and verified `tabs`.
+    // SAFETY: Active diff buffers in `buffers` are live `buf_T` pointers with in-bounds lines.
     unsafe {
-        let buffers = &*field::<Buffers>(tab, tabs.buffers);
-        let Some(first) = active_slots(buffers).next() else {
-            return;
-        };
-        if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
-            return;
-        }
-        let flags = super::retired::diff_flags();
         for at_end in [false, true] {
             while block.count[first] > 0 {
                 let off = |slot: usize| if at_end { block.count[slot] - 1 } else { 0 };
