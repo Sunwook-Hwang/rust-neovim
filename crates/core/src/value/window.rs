@@ -247,6 +247,123 @@ macro_rules! export {
             $kernel(live_buf, live_win, $($arg),*)
         }
     };
+    (live_tab_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `tp` must be null or a live writable `tabpage_T` on the editor main thread.
+        pub unsafe extern "C" fn $symbol(tp: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller passes null or a live writable `tabpage_T` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveTabpageMut::from_raw(tp) }, $($arg),*)
+        }
+    };
+    (live_frame_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `fr` must be null or a live writable `frame_T` on the editor main thread.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C" fn $symbol(fr: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller passes null or a live writable `frame_T` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveFrameMut::from_raw(fr) }, $($arg),*)
+        }
+    };
+    (live_win_append $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `after`, `wp`, and `tp` are null or live writable pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(after: *mut c_void, wp: *mut c_void, tp: *mut c_void) {
+            // SAFETY: Caller guarantees `after`, `wp`, and `tp` are null or live writable pointers.
+            let (live_after, live_wp, live_tp) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindowMut::from_raw(after),
+                    reovim_base::typed_refs::LiveWindowMut::from_raw(wp),
+                    reovim_base::typed_refs::LiveTabpageMut::from_raw(tp),
+                )
+            };
+            $kernel(live_after, live_wp, live_tp);
+        }
+    };
+    (live_win_i32_frame $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `win` and `alternate` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(win: *mut c_void, direction: i32, alternate: *mut c_void) {
+            // SAFETY: Caller guarantees `win` and `alternate` are null or live pointers.
+            let (live_win, live_alt) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(win),
+                    reovim_base::typed_refs::LiveFrame::from_raw(alternate),
+                )
+            };
+            $kernel(live_win, direction, live_alt);
+        }
+    };
+    (live_tab_buf $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `tab` and `buffer` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(tab: *mut c_void, buffer: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `tab` and `buffer` are null or live pointers.
+            let (live_tab, live_buf) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveTabpage::from_raw(tab),
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                )
+            };
+            $kernel(live_tab, live_buf, $($arg),*)
+        }
+    };
+    (live_wininfo_buf $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `info` and `buffer` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(info: *mut c_void, buffer: *mut c_void) {
+            // SAFETY: Caller guarantees `info` and `buffer` are null or live pointers.
+            let (live_info, live_buf) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWinInfoMut::from_raw(info),
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                )
+            };
+            $kernel(live_info, live_buf);
+        }
+    };
+    (cstr_const_live_win $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `setting` is null or a NUL-terminated C string and `window` is null or a live writable `win_T*`.
+        pub unsafe extern "C" fn $symbol(setting: *const u8, window: *mut c_void) -> *const u8 {
+            // SAFETY: Caller guarantees `setting` is null or NUL-terminated and `window` is null or live.
+            let (setting_cstr, live_win) = unsafe {
+                (
+                    (!setting.is_null()).then(|| core::ffi::CStr::from_ptr(setting.cast())),
+                    reovim_base::typed_refs::LiveWindowMut::from_raw(window),
+                )
+            };
+            $kernel(setting_cstr, live_win)
+        }
+    };
+    (live_win_mut_bufref $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `window` is null or a live writable `win_T*` and `reference` is null or a valid `BufferRef*`.
+        pub unsafe extern "C" fn $symbol(window: *mut c_void, reference: *mut BufferRef, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `window` is null or live and `reference` is null or valid.
+            let (live_win, buf_ref) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindowMut::from_raw(window),
+                    reference.as_ref(),
+                )
+            };
+            $kernel(live_win, buf_ref, $($arg),*)
+        }
+    };
+    (live_win_buf_api_err $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `window`, `buffer`, and `error` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(window: *mut c_void, buffer: *mut c_void, error: *mut ApiError) {
+            // SAFETY: Caller guarantees `window`/`buffer` are null or live and `error` is null or writable.
+            let (live_win, live_buf, err_ref) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(window),
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    error.as_mut(),
+                )
+            };
+            $kernel(live_win, live_buf, err_ref);
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -1836,14 +1953,12 @@ pub(super) fn unuse_tabpage_live(tab_mut: &mut LiveTabpageMut<'_>) {
     );
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_unuse_tabpage(tp: *mut c_void) {
-    // SAFETY: Caller passes a live writable `tabpage_T` on the main thread.
-    if let Some(mut tab_mut) = unsafe { LiveTabpageMut::from_raw(tp) } {
+fn unuse_tabpage_opt(tab_mut: Option<LiveTabpageMut<'_>>) {
+    if let Some(mut tab_mut) = tab_mut {
         unuse_tabpage_live(&mut tab_mut);
     }
 }
+export!(live_tab_mut reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
 
 pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
     // SAFETY: Main-thread editor globals are updated from `live_tp`'s frame and window list pointers.
@@ -1858,13 +1973,7 @@ pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_use_tabpage(tp: *mut c_void) {
-    // SAFETY: Caller passes a live `tabpage_T` (or null) on the main thread.
-    let live_tp = unsafe { LiveTabpage::from_raw(tp) };
-    use_tabpage_live(live_tp);
-}
+export!(live_tab reovim_use_tabpage, use_tabpage_live, () -> ());
 fn find_tabpage_live<'a>(n: i32) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
     if n == 0 {
         return host::curtab_live();
@@ -2001,14 +2110,12 @@ pub(super) fn set_fraction_live(wp: &mut reovim_base::typed_refs::LiveWindowMut<
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_set_fraction(wp: *mut c_void) {
-    // SAFETY: Caller guarantees `wp` is a live `win_T` on the editor main thread.
-    if let Some(mut live_win) = unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(wp) } {
+fn set_fraction_opt(live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>) {
+    if let Some(mut live_win) = live_win {
         set_fraction_live(&mut live_win);
     }
 }
+export!(live_win_mut reovim_set_fraction, set_fraction_opt, () -> ());
 
 /// Pure Safe Rust lookup of the last non-floating window in `tp` (or current tabpage when `None`).
 pub(super) fn lastwin_nofloating_live<'a>(tp: Option<LiveTabpage<'a>>) -> Option<LiveWindow<'a>> {
@@ -2025,13 +2132,10 @@ pub(super) fn lastwin_nofloating_live<'a>(tp: Option<LiveTabpage<'a>>) -> Option
     None
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_lastwin_nofloating(tp: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller guarantees non-null `tp` is a live `tabpage_T` on the main thread.
-    let live_tp = unsafe { LiveTabpage::from_raw(tp) };
+fn lastwin_nofloating_ptr(live_tp: Option<LiveTabpage<'_>>) -> *mut c_void {
     lastwin_nofloating_live(live_tp).map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
+export!(live_tab reovim_lastwin_nofloating, lastwin_nofloating_ptr, () -> *mut c_void);
 use reovim_lastwin_nofloating as lastwin_nofloating;
 /// Pure Safe Rust lookup of `(tabnr, winnr)` for window handle `id`.
 fn win_get_tabwin_live(id: i32) -> (i32, i32) {
@@ -2317,16 +2421,12 @@ pub(super) fn win_new_height_live(win: &mut LiveWindowMut<'_>, height: i32) {
     host::win_set_inner_size_live(win, true);
 }
 
-/// # Safety
-/// `wp` must be null or a live writable `win_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_win_new_height(wp: *mut c_void, height: i32) {
-    // SAFETY: Caller passes null or a live writable `win_T` on the editor main thread.
-    let Some(mut win) = (unsafe { LiveWindowMut::from_raw(wp) }) else {
-        return;
-    };
-    win_new_height_live(&mut win, height);
+fn win_new_height_opt(win: Option<LiveWindowMut<'_>>, height: i32) {
+    if let Some(mut win) = win {
+        win_new_height_live(&mut win, height);
+    }
 }
+export!(live_win_mut reovim_win_new_height, win_new_height_opt, (height: i32) -> ());
 
 /// Safe kernel updating a window's width and notifying its inner size layout.
 pub(super) fn win_new_width_live(win: &mut LiveWindowMut<'_>, width: i32) {
@@ -2335,16 +2435,12 @@ pub(super) fn win_new_width_live(win: &mut LiveWindowMut<'_>, width: i32) {
     host::win_set_inner_size_live(win, true);
 }
 
-/// # Safety
-/// `wp` must be null or a live writable `win_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_win_new_width(wp: *mut c_void, width: i32) {
-    // SAFETY: Caller passes null or a live writable `win_T` on the editor main thread.
-    let Some(mut win) = (unsafe { LiveWindowMut::from_raw(wp) }) else {
-        return;
-    };
-    win_new_width_live(&mut win, width);
+fn win_new_width_opt(win: Option<LiveWindowMut<'_>>, width: i32) {
+    if let Some(mut win) = win {
+        win_new_width_live(&mut win, width);
+    }
 }
+export!(live_win_mut reovim_win_new_width, win_new_width_opt, (width: i32) -> ());
 
 /// Pure Safe Rust recursive frame width distributor.
 pub(super) fn frame_new_width_live(
@@ -2469,21 +2565,12 @@ pub(super) fn frame_new_width_live(
     fr.set_width(width);
 }
 
-/// # Safety
-/// `fr` must be null or a live writable `frame_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_frame_new_width(
-    fr: *mut c_void,
-    width: i32,
-    leftfirst: bool,
-    fixed: bool,
-) {
-    // SAFETY: Caller passes null or a live writable `frame_T` on the editor main thread.
-    let Some(mut fr_mut) = (unsafe { LiveFrameMut::from_raw(fr) }) else {
-        return;
-    };
-    frame_new_width_live(&mut fr_mut, width, leftfirst, fixed);
+fn frame_new_width_opt(fr: Option<LiveFrameMut<'_>>, width: i32, leftfirst: bool, fixed: bool) {
+    if let Some(mut fr_mut) = fr {
+        frame_new_width_live(&mut fr_mut, width, leftfirst, fixed);
+    }
 }
+export!(live_frame_mut reovim_frame_new_width, frame_new_width_opt, (width: i32, leftfirst: bool, fixed: bool) -> ());
 /// Pure Safe Rust tree walk setting `w_status_height = 1` (`status == true`) or `w_hsep = 1`
 /// (`status == false`) on the bottom-most leaf windows of `fr`.
 pub(super) fn frame_add_edge_live(
@@ -2554,16 +2641,12 @@ pub(super) fn frame_set_vsep_live(fr: &mut LiveFrameMut<'_>, add: bool) {
     }
 }
 
-/// # Safety
-/// `fr` must be null or a live writable `frame_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_frame_set_vsep(fr: *mut c_void, add: bool) {
-    // SAFETY: Caller passes null or a live writable `frame_T` on the editor main thread.
-    let Some(mut fr_mut) = (unsafe { LiveFrameMut::from_raw(fr) }) else {
-        return;
-    };
-    frame_set_vsep_live(&mut fr_mut, add);
+fn frame_set_vsep_opt(fr: Option<LiveFrameMut<'_>>, add: bool) {
+    if let Some(mut fr_mut) = fr {
+        frame_set_vsep_live(&mut fr_mut, add);
+    }
 }
+export!(live_frame_mut reovim_frame_set_vsep, frame_set_vsep_opt, (add: bool) -> ());
 
 /// Safe kernel clearing a tabpage snapshot slot at `index` (if in range).
 pub(super) fn clear_snapshot_live(tab_mut: &mut LiveTabpageMut<'_>, index: i32) {
@@ -2575,16 +2658,12 @@ pub(super) fn clear_snapshot_live(tab_mut: &mut LiveTabpageMut<'_>, index: i32) 
     }
 }
 
-/// # Safety
-/// `tp` must be null or a live writable `tabpage_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_clear_snapshot(tp: *mut c_void, index: i32) {
-    // SAFETY: Caller passes null or a live writable `tabpage_T` on the editor main thread.
-    let Some(mut tab_mut) = (unsafe { LiveTabpageMut::from_raw(tp) }) else {
-        return;
-    };
-    clear_snapshot_live(&mut tab_mut, index);
+fn clear_snapshot_opt(tab: Option<LiveTabpageMut<'_>>, index: i32) {
+    if let Some(mut tab_mut) = tab {
+        clear_snapshot_live(&mut tab_mut, index);
+    }
 }
+export!(live_tab_mut reovim_clear_snapshot, clear_snapshot_opt, (index: i32) -> ());
 
 /// Safe kernel replacing `curtab`'s snapshot slot `index` with a copy of `topframe`.
 pub(super) fn make_snapshot_live(index: i32) {
@@ -2794,22 +2873,18 @@ pub(super) fn frame_new_height_live(
     fr.set_height(height);
 }
 
-/// # Safety
-/// `fr` must be null or a live writable `frame_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_frame_new_height(
-    fr: *mut c_void,
+fn frame_new_height_opt(
+    fr: Option<LiveFrameMut<'_>>,
     height: i32,
     topfirst: bool,
     fixed: bool,
     set_ch: bool,
 ) {
-    // SAFETY: Caller passes null or a live writable `frame_T` on the editor main thread.
-    let Some(mut fr_mut) = (unsafe { LiveFrameMut::from_raw(fr) }) else {
-        return;
-    };
-    frame_new_height_live(&mut fr_mut, height, topfirst, fixed, set_ch);
+    if let Some(mut fr_mut) = fr {
+        frame_new_height_live(&mut fr_mut, height, topfirst, fixed, set_ch);
+    }
 }
+export!(live_frame_mut reovim_frame_new_height, frame_new_height_opt, (height: i32, topfirst: bool, fixed: bool, set_ch: bool) -> ());
 
 /// Pure Safe Rust helper adjusting a frame's height by `n` and propagating up to ancestors.
 pub(super) fn frame_add_height_live(mut fr_mut: LiveFrameMut<'_>, n: i32) {
@@ -2823,16 +2898,12 @@ pub(super) fn frame_add_height_live(mut fr_mut: LiveFrameMut<'_>, n: i32) {
     }
 }
 
-/// # Safety
-/// `fr` must be null or a live writable `frame_T` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_frame_add_height(fr: *mut c_void, n: i32) {
-    // SAFETY: Caller passes null or a live writable `frame_T` on the editor main thread.
-    let Some(fr_mut) = (unsafe { LiveFrameMut::from_raw(fr) }) else {
-        return;
-    };
-    frame_add_height_live(fr_mut, n);
+fn frame_add_height_opt(fr: Option<LiveFrameMut<'_>>, n: i32) {
+    if let Some(fr_mut) = fr {
+        frame_add_height_live(fr_mut, n);
+    }
 }
+export!(live_frame_mut reovim_frame_add_height, frame_add_height_opt, (n: i32) -> ());
 fn frame_comp_pos_live(
     fr: &mut reovim_base::typed_refs::LiveFrameMut<'_>,
     row: &mut i32,

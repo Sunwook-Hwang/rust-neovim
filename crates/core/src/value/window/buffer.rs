@@ -392,7 +392,10 @@ fn clear_wininfo(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         // SAFETY: `items` points to `count` live `wininfo_T*` entries owned by `live_buf`.
         unsafe {
             for &info in core::slice::from_raw_parts(items, count) {
-                free_wininfo(info, live_buf.as_ptr());
+                free_wininfo(
+                    reovim_base::typed_refs::LiveWinInfoMut::from_raw(info),
+                    Some(live_buf.as_ref()),
+                );
             }
         }
     }
@@ -2591,7 +2594,7 @@ fn set_curbuf(
             if let Some(cur_buf) = super::host::curbuf_live()
                 && old_width != cur_buf.read(buf::TEXTWIDTH)
             {
-                check_colorcolumn(ptr::null(), *super::host::current_win());
+                check_colorcolumn(None, LiveWindowMut::from_raw(*super::host::current_win()));
             }
         }
         if bufref_valid(&previous_ref)
@@ -2636,7 +2639,7 @@ fn handle_swap_exists(old_buffer: Option<&BufferRef>) {
             if !buffer.is_null() {
                 enter_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(buffer));
                 if old_width != super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH)) {
-                    check_colorcolumn(ptr::null(), *super::host::current_win());
+                    check_colorcolumn(None, LiveWindowMut::from_raw(*super::host::current_win()));
                 }
             }
             super::host::cleanup_leave(cleanup);
@@ -2938,7 +2941,7 @@ fn open_buffer(
             eval_retired::reovim_buffer_allocation_error(false);
             enter_buffer(super::host::curbuf_live());
             if old_width != super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH)) {
-                check_colorcolumn(ptr::null_mut(), *super::host::current_win());
+                check_colorcolumn(None, LiveWindowMut::from_raw(*super::host::current_win()));
             }
             return 0;
         }

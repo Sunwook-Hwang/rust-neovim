@@ -643,7 +643,11 @@ fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
             };
             live_buf.write(buf::LISTED, 0);
             super::host::preview_buffer_wipe(live_buf.as_ref());
-            win_set_buf(live_win.as_ptr(), live_buf.as_ptr(), &mut error);
+            win_set_buf(
+                Some(live_win.as_ref()),
+                Some(live_buf.as_ref()),
+                Some(&mut error),
+            );
             if error.kind != super::ERROR_NONE {
                 return handle_error_and_cleanup(Some(live_win), &mut error);
             }
