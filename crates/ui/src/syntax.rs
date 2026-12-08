@@ -917,6 +917,17 @@ fn syn_stack_target_len(buf_lines: i32, screen_rows: i32) -> i32 {
 
 /// Pure Safe Rust slice shift removing `patterns[index]` and adjusting `HL_SYNC` indices.
 /// Returns the new slice length (`patterns.len() - 1`).
+/// Pure Safe Rust helper computing the next search column after a syntax `skip` match.
+fn advance_skip_column(column: i32, pos_col: i32, match_end_col: i32, line_len: i32) -> i32 {
+    if pos_col <= column {
+        column + 1
+    } else if pos_col <= match_end_col {
+        pos_col
+    } else {
+        match_end_col.max(pos_col.min(line_len))
+    }
+}
+
 fn remove_pattern_at_slice(patterns: &mut [SynPattern], index: usize) -> usize {
     debug_assert!(index < patterns.len());
     patterns[index..].rotate_left(1);
@@ -1599,8 +1610,8 @@ unsafe fn update_si_end(si: *mut StateItem, startcol: i32, force: bool) {
         {
             return;
         }
-        let mut highlight = mem::MaybeUninit::<Pos>::uninit();
-        let mut end_end = mem::MaybeUninit::<Pos>::uninit();
+        let mut highlight = Pos { line: 0, col: 0 };
+        let mut end_end = Pos { line: 0, col: 0 };
         let mut end_index = 0;
         let mut start = Pos {
             line: (*syn_hf::runtime_state()).current_lnum,
@@ -1611,9 +1622,9 @@ unsafe fn update_si_end(si: *mut StateItem, startcol: i32, force: bool) {
             (*si).idx,
             &mut start,
             &mut end,
-            highlight.as_mut_ptr(),
+            &mut highlight,
             ptr::addr_of_mut!((*si).flags),
-            end_end.as_mut_ptr(),
+            &mut end_end,
             &mut end_index,
             (*si).extmatch,
         );
@@ -1639,8 +1650,8 @@ unsafe fn update_si_end(si: *mut StateItem, startcol: i32, force: bool) {
             (*si).highlight_end = (*si).match_end;
         } else {
             (*si).match_end = end;
-            (*si).highlight_end = highlight.assume_init();
-            (*si).end_of_end = end_end.assume_init();
+            (*si).highlight_end = highlight;
+            (*si).end_of_end = end_end;
             (*si).ends = 1;
             (*si).end_idx = end_index;
         }
@@ -2856,9 +2867,9 @@ unsafe fn add_keyword(
 ) {
     // SAFETY: `add_keyword` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        let mut folded = mem::MaybeUninit::<[u8; 81]>::uninit();
+        let mut folded = [0u8; 81];
         let (text, text_len) = if (*window_block()).ic != 0 {
-            let p = syn_hf::foldcase(name, length as i32, folded.as_mut_ptr().cast(), 81);
+            let p = syn_hf::foldcase(name, length as i32, folded.as_mut_ptr(), 81);
             (p, std::ffi::CStr::from_ptr(p.cast()).count_bytes())
         } else {
             (name, length)
@@ -2866,12 +2877,10 @@ unsafe fn add_keyword(
         let entry = crate::allocation::xmalloc(mem::offset_of!(Keyword, name) + text_len + 1)
             .cast::<Keyword>();
         let key = ptr::addr_of_mut!((*entry).name).cast::<u8>();
-        // STRCPY uses the complete native string, including its terminator.
-        ptr::copy_nonoverlapping(
-            text,
-            key,
-            std::ffi::CStr::from_ptr(text.cast()).count_bytes() + 1,
-        );
+        let copy_len = std::ffi::CStr::from_ptr(text.cast()).count_bytes() + 1;
+        let src = core::slice::from_raw_parts(text, copy_len);
+        let dst = core::slice::from_raw_parts_mut(key, copy_len);
+        dst.copy_from_slice(src);
         (*entry).syn.id = id as i16;
         (*entry).syn.inc_tag = syn_hf::current_syn_inc_tag();
         (*entry).flags = flags;
@@ -3104,8 +3113,8 @@ unsafe fn check_keyword_id(
             entry = keyword_from_slot(slot, si);
         }
         if entry.is_null() && (*(*syn_hf::runtime_state()).syn_block).keywords_ic.used != 0 {
-            let mut storage = mem::MaybeUninit::<[u8; 81]>::uninit();
-            let key = storage.as_mut_ptr().cast::<u8>();
+            let mut storage = [0u8; 81];
+            let key = storage.as_mut_ptr();
             syn_hf::foldcase(text, len, key, 81);
             let table = ptr::addr_of_mut!((*(*syn_hf::runtime_state()).syn_block).keywords_ic);
             let slot = crate::hashtab::reovim_hash_find(
@@ -3450,10 +3459,9 @@ unsafe fn alloc_id_list(ids: &[i16], allow_empty: bool) -> *mut i16 {
     unsafe {
         let output =
             crate::allocation::xmalloc((ids.len() + 1) * mem::size_of::<i16>()).cast::<i16>();
-        if !ids.is_empty() {
-            ptr::copy_nonoverlapping(ids.as_ptr(), output, ids.len());
-        }
-        *output.add(ids.len()) = 0;
+        let dst = core::slice::from_raw_parts_mut(output, ids.len() + 1);
+        dst[..ids.len()].copy_from_slice(ids);
+        dst[ids.len()] = 0;
         output
     }
 }
@@ -4271,25 +4279,13 @@ unsafe fn find_endpos(
                     syn_regexec(m, (*start).line, leading, ptr::addr_of_mut!((*skip).time));
                 (*skip).prog = (*m).prog.cast();
                 if matched && (*m).start[0].col <= (*best).start[0].col {
-                    let mut pos = mem::MaybeUninit::<Pos>::uninit();
-                    let mut skip_pos = Pos { line: 0, col: 0 };
-                    syn_apply_match_offset(&mut skip_pos, &*m, &*skip, 1, 1, false);
-                    pos.write(skip_pos);
-                    let pos = pos.assume_init();
+                    let mut pos = Pos { line: 0, col: 0 };
+                    syn_apply_match_offset(&mut pos, &*m, &*skip, 1, 1, false);
                     if pos.line > (*start).line {
                         break;
                     }
                     let len = syn_hf::line_len((*syn_hf::runtime_state()).syn_buf, (*start).line);
-                    if pos.col <= column {
-                        column += 1;
-                    } else if pos.col <= (*m).end[0].col {
-                        column = pos.col;
-                    } else {
-                        column = (*m).end[0].col;
-                        while column < len && column < pos.col {
-                            column += 1;
-                        }
-                    }
+                    column = advance_skip_column(column, pos.col, (*m).end[0].col, len);
                     if column >= len {
                         break;
                     }
@@ -7879,5 +7875,12 @@ mod tests {
         assert_eq!(step_line_by_chars(10, 8, 5, |_| 2, |_| 1), 10);
         assert_eq!(step_line_by_chars(10, 6, -2, |_| 1, |_| 2), 2);
         assert_eq!(step_line_by_chars(10, 1, -5, |_| 1, |_| 2), 0);
+
+        // Skip-column advancement handles non-advancing, in-match, and clamped beyond-end positions.
+        assert_eq!(advance_skip_column(5, 3, 8, 20), 6);
+        assert_eq!(advance_skip_column(5, 7, 8, 20), 7);
+        assert_eq!(advance_skip_column(5, 12, 8, 20), 12);
+        assert_eq!(advance_skip_column(5, 25, 8, 20), 20);
+        assert_eq!(advance_skip_column(5, 25, 22, 20), 22);
     }
 }

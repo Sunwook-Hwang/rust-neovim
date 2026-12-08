@@ -530,10 +530,7 @@ export!(reovim_translate_mapping,(text:*const u8,compatibility:*const u8)->*mut 
             buf.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
         },
     );
-    let result=crate::input::allocate(out.len()+1).cast::<u8>();
-    if !out.is_empty() { ptr::copy_nonoverlapping(out.as_ptr(),result,out.len()); }
-    *result.add(out.len())=0;
-    result
+    crate::value::operators::XmallocLineBuf::from_vec(out).into_xmalloc_cstr()
 });
 
 fn hash(mode: i32, first: i32) -> usize {

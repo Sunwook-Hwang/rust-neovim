@@ -563,12 +563,13 @@ unsafe fn empty(register: *const YankRegister) -> bool {
     }
 }
 unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        let result = crate::input::allocate(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, result, length);
-        *result.add(length) = 0;
-        result
-    }
+    let slice = if length == 0 || text.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `text` is readable for `length` bytes.
+        unsafe { core::slice::from_raw_parts(text, length) }
+    };
+    XmallocLineBuf::from_slice(slice).into_xmalloc_cstr()
 }
 export!(reovim_get_unname_register,()->i32,h,{let prev=previous_reg_get();if prev.is_null() {-1} else {prev.offset_from(reg_hf::registers()) as i32}});
 export!(reovim_get_y_register,(index:i32)->*mut YankRegister,h,{reg_hf::registers().add(index as usize)});
