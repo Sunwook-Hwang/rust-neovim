@@ -10,6 +10,20 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+/// Pure Safe Rust prefix check for `"Vim E###: "` error messages: returns byte offset `4`
+/// to strip the leading `"Vim "` prefix, or `0` otherwise.
+pub(crate) fn strip_vim_error_prefix_offset(bytes: &[u8]) -> usize {
+    if bytes.len() >= 10
+        && bytes.starts_with(b"Vim E")
+        && bytes[5..8].iter().all(u8::is_ascii_digit)
+        && &bytes[8..10] == b": "
+    {
+        4
+    } else {
+        0
+    }
+}
+
 /// # Safety
 /// Native globals, mutable messages and ignore pointer obey cause_errthrow's contract.
 pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
@@ -68,22 +82,9 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
             *list = entry;
             if list == *exc::messages() || severe {
                 let text = (*entry).message;
-                let vim_prefix = *text == b'V'
-                    && *text.add(1) == b'i'
-                    && *text.add(2) == b'm'
-                    && *text.add(3) == b' '
-                    && *text.add(4) == b'E';
-                (***exc::messages()).throw_message = if vim_prefix
-                    && (*text.add(5)).is_ascii_digit()
-                    && (*text.add(6)).is_ascii_digit()
-                    && (*text.add(7)).is_ascii_digit()
-                    && *text.add(8) == b':'
-                    && *text.add(9) == b' '
-                {
-                    text.add(4)
-                } else {
-                    text
-                };
+                let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+                let off = strip_vim_error_prefix_offset(text_bytes);
+                (***exc::messages()).throw_message = text.add(off);
             }
             (*entry).source = (life::source_name())();
             (*entry).source_line = (life::source_line())();
@@ -105,6 +106,7 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
             1 => 9,
             _ => 10,
         });
+        let mut owned_message: Option<Vec<u8>> = None;
         let text = match pending {
             0 => return,
             16 => c":continue".as_ptr().cast(),
@@ -114,14 +116,12 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
             _ => {
                 if pending & 4 != 0 {
                     (pend::format())(life::io(), life::io_size(), message, (life::text())(11));
-                    let n = length(life::io());
-                    message = reovim_xmalloc(n + 5).cast();
-                    ptr::copy_nonoverlapping(life::io(), message.cast_mut(), n);
-                    ptr::copy_nonoverlapping(
-                        c": %s".as_ptr().cast::<u8>(),
-                        message.cast_mut().add(n),
-                        5,
-                    );
+                    let io_bytes = CStr::from_ptr(life::io().cast()).to_bytes();
+                    let mut buf = Vec::with_capacity(io_bytes.len() + 5);
+                    buf.extend_from_slice(io_bytes);
+                    buf.extend_from_slice(b": %s\0");
+                    message = buf.as_ptr();
+                    owned_message = Some(buf);
                     (*value.cast::<Exception>()).value.cast_const()
                 } else {
                     (life::text())(if pending & 3 == 3 {
@@ -149,9 +149,8 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
         }
         if pending == 24 {
             reovim_base::allocation::ops::free(text.cast_mut().cast());
-        } else if pending & 4 != 0 {
-            reovim_base::allocation::ops::free(message.cast_mut().cast());
         }
+        drop(owned_message);
     }
 }
 unsafe fn report_action(action: i32, pending: i32, value: *mut c_void) {
@@ -181,3 +180,19 @@ macro_rules! report_export {
 report_export!(reovim_report_make_pending, 0);
 report_export!(reovim_report_resume_pending, 1);
 report_export!(reovim_report_discard_pending, 2);
+
+#[cfg(test)]
+mod tests {
+    use super::strip_vim_error_prefix_offset;
+
+    #[test]
+    fn strip_vim_error_prefix_offset_validates_full_prefix_safely() {
+        assert_eq!(strip_vim_error_prefix_offset(b"Vim E123: boom"), 4);
+        assert_eq!(strip_vim_error_prefix_offset(b"Vim E000: "), 4);
+        assert_eq!(strip_vim_error_prefix_offset(b"Vim E12: short"), 0);
+        assert_eq!(strip_vim_error_prefix_offset(b"Vim E123:"), 0);
+        assert_eq!(strip_vim_error_prefix_offset(b"Vim E1"), 0);
+        assert_eq!(strip_vim_error_prefix_offset(b""), 0);
+        assert_eq!(strip_vim_error_prefix_offset(b"E123: already"), 0);
+    }
+}
