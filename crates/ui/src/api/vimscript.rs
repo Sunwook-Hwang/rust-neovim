@@ -52,6 +52,7 @@ fn dict(d: Dict) -> Object {
     }
 }
 unsafe fn cstr(p: *const u8) -> String {
+    // SAFETY: Caller passes a valid NUL-terminated C string.
     unsafe {
         String {
             data: p.cast_mut(),
@@ -59,13 +60,16 @@ unsafe fn cstr(p: *const u8) -> String {
         }
     }
 }
+
 fn borrowed(key: &CStr) -> String {
     String {
         data: key.as_ptr().cast_mut().cast(),
         size: key.to_bytes().len(),
     }
 }
+
 unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
+    // SAFETY: Caller allocated `d` with capacity exceeding `d.size`.
     unsafe {
         d.items.add(d.size).write(Pair {
             key: borrowed(key),
@@ -74,7 +78,9 @@ unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
         d.size += 1;
     }
 }
+
 unsafe fn add(a: &mut Array, value: Object) {
+    // SAFETY: Caller allocated `a` with capacity exceeding `a.size`.
     unsafe {
         a.items.add(a.size).write(value);
         a.size += 1;
@@ -125,10 +131,10 @@ impl Drop for VimscriptDepthGuard {
     }
 }
 
-unsafe fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
+fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
     let (guard, was_outermost) = VimscriptDepthGuard::enter(kind);
     if was_outermost {
-        // SAFETY: Caller invokes on the main editor thread where Vimscript error globals are live.
+        // SAFETY: Runs on the main editor thread where Vimscript error globals are live.
         unsafe {
             *crate::api::helpers::helpers_hf::force_abort() = false;
             *crate::startup::globals_retired::suppress_errthrow
@@ -140,9 +146,11 @@ unsafe fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard
     }
     guard
 }
-unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> String {
+
+pub(crate) unsafe fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> String {
+    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `src` on the main editor thread.
     unsafe {
-        let output = (*o).output;
+        let output = o.output;
         let (silent, redirect, capture, column) = (
             reovim_base::editor_globals::msg_silent(),
             *crate::startup::globals_retired::redir_off
@@ -214,6 +222,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             }
         }
         let context = helpers::reovim_api_api_set_sctx(id);
+        let err_ptr: *mut Error = e;
         let mut cleanup = ExecCleanup {
             output,
             capture,
@@ -222,7 +231,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             column,
             context,
             state: &state,
-            err: e,
+            err: err_ptr,
             local: &mut local,
             armed: true,
         };
@@ -239,8 +248,8 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             reovim_base::editor_globals::set_msg_col(column);
         }
         *crate::api::helpers::helpers_hf::script() = context;
-        end(&state, e);
-        if (*e).kind == -1 && output && local.len > 1 {
+        end(&state, err_ptr);
+        if (*err_ptr).kind == -1 && output && local.len > 1 {
             let slice = core::slice::from_raw_parts_mut(local.data, local.len as usize);
             let size = trim_leading_newline_cstr(slice);
             String {
@@ -258,7 +267,9 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
         }
     }
 }
-unsafe fn exec(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> Dict {
+
+unsafe fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
+    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `src` on the main editor thread.
     unsafe {
         let text = exec_impl(id, src, o, e);
         let mut d = Dict {
@@ -266,7 +277,7 @@ unsafe fn exec(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> Di
             capacity: 0,
             items: ptr::null_mut(),
         };
-        if (*e).kind == -1 && (*o).output {
+        if e.kind == -1 && o.output {
             d.items = allocation::reovim_xmalloc(mem::size_of::<Pair>()).cast();
             d.capacity = 1;
             // This result is heap-owned and api_free_dict frees its keys too.
@@ -281,7 +292,9 @@ unsafe fn exec(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> Di
         d
     }
 }
-unsafe fn command(cmd: String, e: *mut Error) {
+
+pub(crate) unsafe fn command(cmd: String, e: &mut Error) {
+    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `cmd` on the main editor thread.
     unsafe {
         let mut s = helpers::TryState::default();
         begin(&mut s);
@@ -309,7 +322,7 @@ const fn empty_value() -> Value {
     }
 }
 
-unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
+unsafe fn eval(expr: String, a: *mut Arena, e: &mut Error) -> Object {
     // SAFETY: Caller guarantees `expr`, `a`, and `e` satisfy the Neovim API eval contract.
     unsafe {
         let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
@@ -331,7 +344,7 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
             ptr::null_mut(),
         );
         end(&s, e);
-        let result = if (*e).kind != -1 {
+        let result = if e.kind != -1 {
             NIL
         } else if ok == 0 {
             let text = if expr.data.is_null() {
@@ -366,6 +379,7 @@ pub unsafe fn call_function_typvals(
     out: *mut Value,
     e: *mut Error,
 ) {
+    // SAFETY: Caller upholds the documented main-thread `Value`, `name`, `out`, and `e` contracts.
     unsafe {
         let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
         *out = empty_value();
@@ -393,8 +407,9 @@ unsafe fn call(
     args: Array,
     selfdict: *mut VimDict,
     a: *mut Arena,
-    e: *mut Error,
+    e: &mut Error,
 ) -> Object {
+    // SAFETY: Caller passes valid API `name`, `args`, optional `selfdict`, arena `a`, and live `e`.
     unsafe {
         if args.size > 20usize {
             helpers::set_error(e, 1, b"Function called with too many arguments");
@@ -416,7 +431,7 @@ unsafe fn call(
             &mut value,
             e,
         );
-        let result = if (*e).kind == -1 {
+        let result = if e.kind == -1 {
             converter::vim_to_object(&mut value, a, false)
         } else {
             NIL
@@ -428,16 +443,20 @@ unsafe fn call(
         result
     }
 }
-unsafe fn call_function(name: String, args: Array, a: *mut Arena, e: *mut Error) -> Object {
+
+unsafe fn call_function(name: String, args: Array, a: *mut Arena, e: &mut Error) -> Object {
+    // SAFETY: Caller satisfies `call`'s main-thread API contract.
     unsafe { call(name, args, ptr::null_mut(), a, e) }
 }
+
 unsafe fn call_dict(
     input: Object,
     mut name: String,
     args: Array,
     a: *mut Arena,
-    e: *mut Error,
+    e: &mut Error,
 ) -> Object {
+    // SAFETY: Caller passes valid API `input`, `name`, `args`, arena `a`, and live `e`.
     unsafe {
         let mut value = empty_value();
         let mustfree = input.kind == 4;
@@ -460,7 +479,7 @@ unsafe fn call_dict(
                     ptr::null_mut(),
                 );
                 end(&s, e);
-                if (*e).kind != -1 {
+                if e.kind != -1 {
                     return NIL;
                 }
                 assert!(ok != 0);
@@ -514,12 +533,15 @@ unsafe fn call_dict(
         result
     }
 }
+
 #[derive(Clone, Copy)]
 struct Convert {
     node: *mut *mut ast::Node,
     output: *mut Object,
 }
+
 unsafe fn copied(a: *mut Arena, p: *const u8, n: usize) -> Object {
+    // SAFETY: Caller passes valid arena `a` and `n`-byte slice starting at `p`.
     unsafe {
         string(helpers::arena_string(
             a,
@@ -530,41 +552,68 @@ unsafe fn copied(a: *mut Arena, p: *const u8, n: usize) -> Object {
         ))
     }
 }
+
+/// Pure Safe Rust parser for `nvim_parse_expression` flag string (`"m"`, `"E"`, `"l"`).
+fn parse_viml_flags(flags: &[u8]) -> Result<i32, Vec<u8>> {
+    let mut bits = 0;
+    for &flag in flags {
+        match flag {
+            b'm' => bits |= 1,
+            b'E' => bits |= 2,
+            b'l' => bits |= 4,
+            _ => {
+                let mut text = b"Invalid flag: '".to_vec();
+                if flag == 0 {
+                    text.extend_from_slice(b"\\0");
+                } else {
+                    text.push(flag);
+                }
+                text.extend_from_slice(b"' (");
+                text.extend_from_slice((flag as i8 as u32).to_string().as_bytes());
+                text.push(b')');
+                return Err(text);
+            }
+        }
+    }
+    Ok(bits)
+}
+
+/// Pure Safe Rust exact key count for an AST node dictionary produced by `nvim_parse_expression`.
+const fn ast_node_dict_capacity(kind: i32, has_children: bool) -> usize {
+    3 + (has_children as usize)
+        + (matches!(kind, 11 | 36) as usize)
+        + (matches!(kind, 11 | 12 | 36 | 37) as usize)
+        + ((kind == 4) as usize)
+        + 3 * ((kind == 21) as usize)
+        + (matches!(kind, 24 | 25 | 26 | 27 | 38) as usize)
+}
+
 unsafe fn parse(
     expr: String,
     flags: String,
     highlight: bool,
     a: *mut Arena,
-    e: *mut Error,
+    e: &mut Error,
 ) -> Dict {
+    // SAFETY: Caller passes valid API `expr`/`flags`, arena `a`, and live `Error` `e`.
     unsafe {
         let empty = Dict {
             size: 0,
             capacity: 0,
             items: ptr::null_mut(),
         };
-        let mut bits = 0;
-        for i in 0..flags.size {
-            let flag = *flags.data.add(i);
-            match flag {
-                b'm' => bits |= 1,
-                b'E' => bits |= 2,
-                b'l' => bits |= 4,
-                _ => {
-                    let mut text = b"Invalid flag: '".to_vec();
-                    if flag == 0 {
-                        text.extend_from_slice(b"\\0");
-                    } else {
-                        text.push(flag);
-                    }
-                    text.extend_from_slice(b"' (");
-                    text.extend_from_slice((flag as i8 as u32).to_string().as_bytes());
-                    text.push(b')');
-                    helpers::set_error(e, 1, &text);
-                    return empty;
-                }
+        let flag_bytes = if flags.data.is_null() || flags.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(flags.data, flags.size)
+        };
+        let bits = match parse_viml_flags(flag_bytes) {
+            Ok(b) => b,
+            Err(text) => {
+                helpers::set_error(e, 1, &text);
+                return empty;
             }
-        }
+        };
         let lines = [
             viml::Line {
                 data: expr.data,
@@ -615,8 +664,12 @@ unsafe fn parse(
         }
         if highlight {
             let mut output = helpers::arena_array(a, (*colors.as_ptr()).size);
-            for i in 0..(*colors.as_ptr()).size {
-                let v = *(*colors.as_ptr()).items.add(i);
+            let hl_items = if (*colors.as_ptr()).items.is_null() || (*colors.as_ptr()).size == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts((*colors.as_ptr()).items, (*colors.as_ptr()).size)
+            };
+            for &v in hl_items {
                 let mut row = helpers::arena_array(a, 4);
                 add(&mut row, integer(v.start.line as i64));
                 add(&mut row, integer(v.start.column as i64));
@@ -642,13 +695,7 @@ unsafe fn parse(
             }
             let kind = (*node).kind;
             if (*cur.output).kind == 0 {
-                let n = 3
-                    + usize::from(!(*node).children.is_null())
-                    + usize::from(matches!(kind, 11 | 36))
-                    + usize::from(matches!(kind, 11 | 12 | 36 | 37))
-                    + usize::from(kind == 4)
-                    + 3 * usize::from(kind == 21)
-                    + usize::from(matches!(kind, 24 | 25 | 26 | 27 | 38));
+                let n = ast_node_dict_capacity(kind, !(*node).children.is_null());
                 cur.output.write(dict(helpers::arena_dict(a, n)));
             }
             let d = &mut (*cur.output).data.dict;
@@ -786,27 +833,15 @@ unsafe fn parse(
         ret
     }
 }
-macro_rules! export {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-    /// # Safety
-    /// Native Host, input lifetimes, globals and output ownership obey the API contract.
-    pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
-};}
-export!(reovim_api_vimscript_exec,exec,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict);
-export!(reovim_api_vimscript_exec_impl,exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String);
-export!(reovim_api_vimscript_command,command,(cmd:String,e:*mut Error)->());
-export!(reovim_api_vimscript_eval,eval,(expr:String,a:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_vimscript_call,call,(name:String,args:Array,selfdict:*mut VimDict,a:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_vimscript_call_function,call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_vimscript_call_dict,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
 use crate::runtime::reovim_do_source_str as source_text;
 use crate::viml::expressions::retired::{
     ccs_tab, east_node_type_tab, eltkn_cmp_type_tab, expr_asgn_type_tab,
 };
-unsafe extern "C" fn cursor_line() -> i32 {
-    // curwin->w_cursor.lnum (pos_T starts with lnum).
+
+fn cursor_line() -> i32 {
+    // SAFETY: `curwin` is a live window and `w_cursor` starts with `lnum: i32` on the main thread.
     unsafe {
         (*crate::value::window::host::current_win())
             .byte_add(crate::value::window::host::win_cursor())
@@ -814,23 +849,30 @@ unsafe extern "C" fn cursor_line() -> i32 {
             .read()
     }
 }
-macro_rules! api_entry {($name:literal,$fn:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+
+macro_rules! api_entry {($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
     /// # Safety
     /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
-    pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
+    pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{
+        // SAFETY: C API caller satisfies Neovim's `api/vimscript.c` entry-point contract.
+        unsafe{$body}
+    }
 };}
-macro_rules! api_entry_export {($name:literal,$fn:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+macro_rules! api_entry_export {($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
     /// # Safety
     /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
-    #[unsafe(export_name = $name)]pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
+    #[unsafe(export_name = $name)]pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{
+        // SAFETY: C API caller satisfies Neovim's `api/vimscript.c` entry-point contract.
+        unsafe{$body}
+    }
 };}
-api_entry!("nvim_exec2",nvim_exec2,exec,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict);
-api_entry!("exec_impl",entry_exec_impl,exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String);
-api_entry_export!("nvim_command",nvim_command,command,(cmd:String,e:*mut Error)->());
-api_entry_export!("nvim_eval",nvim_eval,eval,(expr:String,a:*mut Arena,e:*mut Error)->Object);
-api_entry!("nvim_call_function",nvim_call_function,call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
-api_entry!("nvim_call_dict_function",nvim_call_dict_function,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
-api_entry_export!("nvim_parse_expression",nvim_parse_expression,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
+api_entry!("nvim_exec2",nvim_exec2,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict,exec(id,src,&*o,&mut *e));
+api_entry!("exec_impl",entry_exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String,exec_impl(id,src,&*o,&mut *e));
+api_entry_export!("nvim_command",nvim_command,(cmd:String,e:*mut Error)->(),command(cmd,&mut *e));
+api_entry_export!("nvim_eval",nvim_eval,(expr:String,a:*mut Arena,e:*mut Error)->Object,eval(expr,a,&mut *e));
+api_entry!("nvim_call_function",nvim_call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_function(name,args,a,&mut *e));
+api_entry!("nvim_call_dict_function",nvim_call_dict_function,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_dict(input,name,args,a,&mut *e));
+api_entry_export!("nvim_parse_expression",nvim_parse_expression,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict,parse(expr,flags,highlight,a,&mut *e));
 
 fn trim_leading_newline_cstr(buf: &mut [u8]) -> usize {
     if buf.first() == Some(&b'\n') {
@@ -908,5 +950,26 @@ mod tests {
         let v = super::empty_value();
         assert_eq!(v.kind, 0);
         assert_eq!(v.lock, 0);
+    }
+
+    #[test]
+    fn parse_viml_flags_and_ast_node_dict_capacity() {
+        assert_eq!(super::parse_viml_flags(b""), Ok(0));
+        assert_eq!(super::parse_viml_flags(b"mEl"), Ok(7));
+        assert_eq!(super::parse_viml_flags(b"mm"), Ok(1));
+        assert_eq!(
+            super::parse_viml_flags(b"x"),
+            Err(b"Invalid flag: 'x' (120)".to_vec())
+        );
+        assert_eq!(
+            super::parse_viml_flags(b"\0"),
+            Err(b"Invalid flag: '\\0' (0)".to_vec())
+        );
+
+        assert_eq!(super::ast_node_dict_capacity(0, false), 3);
+        assert_eq!(super::ast_node_dict_capacity(0, true), 4);
+        assert_eq!(super::ast_node_dict_capacity(11, false), 5);
+        assert_eq!(super::ast_node_dict_capacity(21, true), 7);
+        assert_eq!(super::ast_node_dict_capacity(24, false), 4);
     }
 }
