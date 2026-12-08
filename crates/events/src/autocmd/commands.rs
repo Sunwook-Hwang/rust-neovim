@@ -250,9 +250,7 @@ fn show(group: i32, event: i32, text: &[u8]) {
 }
 fn show_all(group: i32, text: &[u8]) {
     for e in 0..crate::autocmd::registry::COUNT {
-        // SAFETY: `e` is in `0..COUNT` and `COMMANDS` points to the static `[Commands; COUNT]` array.
-        let has_cmds = unsafe { (*crate::autocmd::registry::COMMANDS.add(e as usize)).size != 0 };
-        if has_cmds {
+        if crate::autocmd::registry::has_commands(e) {
             show(group, e, text);
         }
     }

@@ -97,6 +97,10 @@ fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -> R {
     unsafe { f(&mut *COMMANDS.add(event as usize)) }
 }
 
+pub(super) fn has_commands(event: i32) -> bool {
+    (0..COUNT).contains(&event) && with_commands(event, |commands| commands.size != 0)
+}
+
 pub(super) fn cleanup() {
     if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
         return;

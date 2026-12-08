@@ -182,8 +182,7 @@ fn dict(d: ApiDict) -> Object {
     }
 }
 fn reader(ch: Channel, offset: usize) -> *mut Reader {
-    // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `offset` is a verified reader field offset.
-    unsafe { ch.byte_add(offset).cast() }
+    ch.wrapping_byte_add(offset).cast()
 }
 fn set(r: &Reader) -> bool {
     r.callback.kind != 0 || !r.dict.is_null()
@@ -229,8 +228,7 @@ pub(crate) fn alloc_channel_id(kind: i32, next_id: u64) -> (u64, u64) {
     }
 }
 fn rpc_state(ch: Channel) -> *mut rpc::State {
-    // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `RPC_OFFSET` is in-bounds.
-    unsafe { ch.byte_add(RPC_OFFSET).cast() }
+    ch.wrapping_byte_add(RPC_OFFSET).cast()
 }
 pub(crate) fn find(id: u64) -> Channel {
     CHANNELS.with_borrow(|m| m.get(&id).copied().unwrap_or(ptr::null_mut()))

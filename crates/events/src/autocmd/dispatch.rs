@@ -48,11 +48,7 @@ pub(crate) fn build_disabled_eventignore(ignored: &[u8], what: &[u8]) -> Vec<u8>
 /// `context::ENGINE` now; the type stays because entry points and other hosts still pass
 /// `&reovim_autocmd_dispatch_host`.
 pub(super) fn has_event(event: i32) -> bool {
-    if !(0..super::COUNT).contains(&event) {
-        return false;
-    }
-    // SAFETY: `event` is within `0..COUNT` and `COMMANDS` points to the static `[Commands; COUNT]` array.
-    unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
+    crate::autocmd::registry::has_commands(event)
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply(

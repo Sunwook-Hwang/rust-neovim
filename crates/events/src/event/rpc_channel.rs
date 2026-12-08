@@ -168,19 +168,14 @@ pub(crate) fn should_exit_on_close(
     }
 }
 fn state(ch: Channel) -> *mut State {
-    // SAFETY: `ch` is a live `Channel` allocation; `CHANNEL_RPC` is the verified `rpc` field offset.
-    unsafe { ch.byte_add(retired::CHANNEL_RPC).cast() }
+    ch.wrapping_byte_add(retired::CHANNEL_RPC).cast()
 }
 fn id(ch: Channel) -> u64 {
     // SAFETY: `ch` is a live `Channel` allocation; `CHANNEL_ID` is the verified `id` field offset.
     unsafe { read(ch, retired::CHANNEL_ID) }
 }
 fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
-    if p.is_null() {
-        return &[];
-    }
-    // SAFETY: Non-null C string pointers from `ApiString`/`UvError` are NUL-terminated.
-    unsafe { CStr::from_ptr(p.cast()).to_bytes() }
+    crate::autocmd::opt_cstr(p).map_or(&[], CStr::to_bytes)
 }
 fn string(p: Option<&CStr>) -> String {
     match p {
