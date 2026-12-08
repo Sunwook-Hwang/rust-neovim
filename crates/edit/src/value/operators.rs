@@ -1487,20 +1487,14 @@ fn get_region_bytecount(
 }
 export!(reovim_get_region_bytecount,(buf:*mut c_void,start_lnum:i32,end_lnum:i32,start_col:i32,end_col:i32) -> i64 => get_region_bytecount(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf),start_lnum,end_lnum,start_col,end_col));
 
-/// Count the number of bytes, characters and "words" in a line.
-///
-/// "Words" are counted by looking for boundaries between non-space and
-/// space characters.  (it seems to produce results that match 'wc'.)
-///
-/// @return  the byte count; word count and char count are added to "wc" and "cc".
-fn line_count_info(
-    line: &core::ffi::CStr,
+fn line_count_info_bytes(
+    bytes: &[u8],
     wc: &mut i64,
     cc: &mut i64,
     limit: i64,
     eol_size: i32,
+    arabic: bool,
 ) -> i64 {
-    let bytes = line.to_bytes();
     let space = |c: u8| (9..=13).contains(&c) || c == b' ';
     let mut i = 0i64;
     let mut words = 0i64;
@@ -1519,8 +1513,10 @@ fn line_count_info(
             is_word = true;
         }
         chars += 1;
-        // SAFETY: `line` is NUL-terminated and `idx < bytes.len()`, so `line.as_ptr().add(idx)` is valid.
-        let step = unsafe { ops_hf::ptr2len(line.as_ptr().cast::<u8>().add(idx)) };
+        let step = crate::value::normal_mode::retired::callbacks::grapheme_cluster_len(
+            &bytes[idx..],
+            arabic,
+        );
         i += i64::from(step);
     }
 
@@ -1536,6 +1532,29 @@ fn line_count_info(
     }
     *cc += chars;
     i
+}
+
+/// Count the number of bytes, characters and "words" in a line.
+///
+/// "Words" are counted by looking for boundaries between non-space and
+/// space characters.  (it seems to produce results that match 'wc'.)
+///
+/// @return  the byte count; word count and char count are added to "wc" and "cc".
+fn line_count_info(
+    line: &core::ffi::CStr,
+    wc: &mut i64,
+    cc: &mut i64,
+    limit: i64,
+    eol_size: i32,
+) -> i64 {
+    line_count_info_bytes(
+        line.to_bytes(),
+        wc,
+        cc,
+        limit,
+        eol_size,
+        crate::value::mbyte::arabic_shaping(),
+    )
 }
 
 /// Get block text from "start" to "end"
@@ -5453,5 +5472,22 @@ mod tests {
             ],
             [0; 13]
         );
+    }
+
+    #[test]
+    fn line_count_info_bytes_counts_words_utf8_and_eol() {
+        let mut wc = 0;
+        let mut cc = 0;
+        let bytes = line_count_info_bytes("hello 세계".as_bytes(), &mut wc, &mut cc, 100, 1, false);
+        assert_eq!(bytes, 13); // 5 + 1 + 6 + 1 (eol)
+        assert_eq!(wc, 2);
+        assert_eq!(cc, 9); // 5 + 1 + 2 + 1 (eol)
+
+        let mut wc2 = 0;
+        let mut cc2 = 0;
+        let trunc = line_count_info_bytes(b"foo bar baz", &mut wc2, &mut cc2, 7, 1, false);
+        assert_eq!(trunc, 7);
+        assert_eq!(wc2, 2);
+        assert_eq!(cc2, 7);
     }
 }

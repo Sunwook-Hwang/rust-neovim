@@ -122,7 +122,7 @@ const fn langmap_should_adjust(
 }
 
 /// Pure Safe Rust grapheme cluster byte length for `utfc_ptr2len` over a non-NUL byte slice.
-fn grapheme_cluster_len(bytes: &[u8], arabic: bool) -> i32 {
+pub(crate) fn grapheme_cluster_len(bytes: &[u8], arabic: bool) -> i32 {
     if bytes.is_empty() {
         return 0;
     }
