@@ -1996,7 +1996,7 @@ fn arabic_enabled() -> bool {
     }
 }
 #[inline]
-unsafe fn compose(first: *const u8, second: *const u8, state: *mut i32) -> bool {
+fn compose(first: *const u8, second: *const u8, state: *mut i32) -> bool {
     // SAFETY: Caller supplies valid UTF-8 pointers and writable grapheme state.
     unsafe {
         grapheme::reovim_composinglike(
@@ -2811,9 +2811,8 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
     None
 }
 
-unsafe fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
-    // SAFETY: caller guarantees `s` points to a NUL-terminated string of at least `len` bytes
-    // and `h` is a valid process-lifetime `RegexHost`.
+fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
+    // SAFETY: Caller guarantees `s` points to a NUL-terminated string of at least `len` bytes.
     unsafe {
         let slice = core::slice::from_raw_parts(s, len);
         if !(*rex()).ic {
@@ -2994,7 +2993,7 @@ kernel!(regoptail,(p:*mut u8,value:*mut u8)->(), {
     }
 });
 #[inline]
-unsafe fn insert(op: i32, p: *mut u8, n: usize) -> bool {
+fn insert(op: i32, p: *mut u8, n: usize) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         let code = regcode_get();
@@ -3860,7 +3859,7 @@ fn tabstop_fromto_slice(start: i32, end: i32, ts: i32, vts: &[i32]) -> (i32, i32
     (tabs, left % last)
 }
 #[inline]
-unsafe fn vts_slice<'a>(vts: *const i32) -> &'a [i32] {
+fn vts_slice<'a>(vts: *const i32) -> &'a [i32] {
     if vts.is_null() {
         return &[];
     }
@@ -3877,16 +3876,12 @@ unsafe fn vts_slice<'a>(vts: *const i32) -> &'a [i32] {
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 pub unsafe extern "C" fn tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
-    // SAFETY: caller upholds `vts` tabstop array contract.
-    let slice = unsafe { vts_slice(vts) };
-    tabstop_at_slice(col, ts, slice, left)
+    tabstop_at_slice(col, ts, vts_slice(vts), left)
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 pub unsafe extern "C" fn tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
-    // SAFETY: caller upholds `vts` tabstop array contract.
-    let slice = unsafe { vts_slice(vts) };
-    tabstop_start_slice(col, ts, slice)
+    tabstop_start_slice(col, ts, vts_slice(vts))
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
@@ -3920,8 +3915,7 @@ pub unsafe extern "C" fn tabstop_eq(a: *const i32, b: *const i32) -> bool {
     if a == b {
         return true;
     }
-    // SAFETY: both `a` and `b` are non-null tabstop arrays with leading count.
-    unsafe { vts_slice(a) == vts_slice(b) }
+    vts_slice(a) == vts_slice(b)
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
@@ -4518,9 +4512,7 @@ pub use self::tabstop_start as reovim_tabstop_start;
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn reovim_tabstop_first(ts: *mut i32) -> i32 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    let vts = unsafe { vts_slice(ts) };
-    tabstop_first_slice(vts)
+    tabstop_first_slice(vts_slice(ts))
 }
 
 #[cfg(test)]
@@ -5188,7 +5180,7 @@ fn parse_regex_engine_directive(expr: &[u8]) -> RegexEngineDirective {
     }
 }
 
-unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
+fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
@@ -5280,7 +5272,7 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         prog
     }
 }
-unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> bool {
+fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         if (*(*m).prog).in_use {
@@ -5321,7 +5313,7 @@ unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool)
 }
 #[inline]
 #[allow(clippy::too_many_arguments)]
-unsafe fn execute_multi(
+fn execute_multi(
     m: *mut MultiMatch,
     win: *mut c_void,
     buf: *mut c_void,
@@ -5345,7 +5337,7 @@ unsafe fn execute_multi(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn vim_regexec_multi(
+fn vim_regexec_multi(
     m: *mut MultiMatch,
     win: *mut c_void,
     buf: *mut c_void,
@@ -5396,8 +5388,7 @@ unsafe fn vim_regexec_multi(
 /// # Safety
 /// Compiler expression and shared host state follow the pinned editor contract.
 pub unsafe extern "C" fn reovim_vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { vim_regcomp(expr, flags) }
+    vim_regcomp(expr, flags)
 }
 /// # Safety
 /// Match, terminated input and host state follow the pinned editor contract.
@@ -5407,8 +5398,7 @@ pub unsafe extern "C" fn reovim_vim_regexec_string(
     col: i32,
     nl: bool,
 ) -> bool {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { vim_regexec_string(m, line, col, nl) }
+    vim_regexec_string(m, line, col, nl)
 }
 /// # Safety
 /// Match, buffer, window and optional timeout state follow the pinned editor contract.
@@ -5422,8 +5412,7 @@ pub unsafe extern "C" fn reovim_vim_regexec_multi(
     time: *mut u64,
     timeout: *mut i32,
 ) -> i32 {
-    // SAFETY: Caller passes valid match, window, buffer, and host pointers.
-    unsafe { vim_regexec_multi(m, win, buf, line, col, time, timeout) }
+    vim_regexec_multi(m, win, buf, line, col, time, timeout)
 }
 fn submatch_line(n: i32) -> *mut u8 {
     let mut p = ptr::null_mut();
@@ -5623,7 +5612,7 @@ fn expand_regtilde_bytes(
     Ok(out)
 }
 
-unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
+fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         let source_len = garray::string_len(source);
@@ -5667,8 +5656,7 @@ unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
 /// # Safety
 /// Writable source and previous replacement ownership follow the pinned editor contract.
 pub unsafe extern "C" fn reovim_regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { regtilde(source, magic, preview) }
+    regtilde(source, magic, preview)
 }
 
 fn reg_equi_class(c: i32) {
@@ -6037,7 +6025,7 @@ const fn classify_ascii_regex_class(b0: u8, chartab_words: &[u64; 2]) -> i32 {
     if word { 2 } else { 1 }
 }
 
-pub(crate) unsafe fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
+pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
     // SAFETY: `buf` is a live buffer with chartab at offset 5592; `p` is NUL-terminated.
     unsafe {
         let chartab = buf.cast::<u8>().add(5592).cast::<u64>();
@@ -6069,7 +6057,7 @@ const fn is_byte_in_chartab(byte: u8, chartab_words: &[u64; 4]) -> bool {
     (chartab_words[(byte >> 6) as usize] & (1u64 << (byte & 63))) != 0
 }
 
-unsafe fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
+fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
     // SAFETY: `buf` is a live buffer with chartab at offset 5592.
     unsafe {
         if c < 0 {
@@ -6088,12 +6076,7 @@ unsafe fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
         word_text(bytes.as_ptr(), buf)
     }
 }
-pub(crate) unsafe fn reovim_regex_exec_string(
-    m: *mut Match,
-    s: *const u8,
-    col: i32,
-    nl: bool,
-) -> i32 {
+pub(crate) fn reovim_regex_exec_string(m: *mut Match, s: *const u8, col: i32, nl: bool) -> i32 {
     // SAFETY: caller guarantees `m` and `(*m).prog` are valid.
     unsafe {
         let engine = (*(*m).prog).engine.cast::<RegEngine>();
@@ -6101,7 +6084,7 @@ pub(crate) unsafe fn reovim_regex_exec_string(
     }
 }
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn reovim_regex_exec_multi(
+pub(crate) fn reovim_regex_exec_multi(
     m: *mut MultiMatch,
     w: *mut c_void,
     b: *mut c_void,
@@ -6177,8 +6160,7 @@ pub unsafe extern "C" fn entry_reg_submatch_list_raw(no: i32) -> *mut c_void {
 /// # Safety
 /// Retains Neovim's C `vim_regcomp` entry point contract.
 pub unsafe extern "C" fn entry_vim_regcomp(expr_arg: *const u8, re_flags: i32) -> *mut Prog {
-    // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { vim_regcomp(expr_arg, re_flags) }
+    vim_regcomp(expr_arg, re_flags)
 }
 /// # Safety
 /// Retains Neovim's C `vim_regfree` entry point contract.
