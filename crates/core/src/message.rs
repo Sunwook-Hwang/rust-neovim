@@ -2107,11 +2107,11 @@ fn scroll_flush() {
     }
 }
 fn reset_scroll() {
+    if host::ui_ext_messages() {
+        return;
+    }
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::ui_ext().add(4) {
-            return;
-        }
         let g = host::message_grid();
         (*g).throttled = false;
         set_position(*host::rows() - *host::command_height() as i32, false);
@@ -2430,11 +2430,11 @@ pub extern "C-unwind" fn reovim_msg_check() {
 }
 
 fn clear_eos() {
+    if host::ui_ext_messages() {
+        return;
+    }
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        if *host::ui_ext().add(4) {
-            return;
-        }
         let start = if reovim_base::editor_globals::cmdmsg_rl() {
             0
         } else {
@@ -5945,11 +5945,15 @@ pub unsafe fn format_to_buf_safelen(
     if capacity == 0 {
         return 0;
     }
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    let printed = unsafe { format_values(dst, capacity, format, args) };
+    // SAFETY: Caller guarantees `dst` is writable for `capacity` bytes and `format` is a valid C string.
+    let (printed, dst_slice) = unsafe {
+        (
+            format_values(dst, capacity, format, args),
+            core::slice::from_raw_parts_mut(dst, capacity),
+        )
+    };
     if printed < 0 {
-        // SAFETY: `capacity > 0` and caller guarantees `dst` is writable.
-        unsafe { *dst = 0 };
+        dst_slice[0] = 0;
         0
     } else {
         (printed as usize).min(capacity - 1)
@@ -6003,32 +6007,47 @@ pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     i32::from(message_cstr(cstr, highlight, true, false))
 }
 
+unsafe fn with_formatted_host_cstr<R>(
+    buf: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+    f: impl FnOnce(&core::ffi::CStr) -> R,
+) -> R {
+    // SAFETY: `buf` is a main-thread static scratch buffer of `capacity` bytes; `format_values` NUL-terminates it.
+    let cstr = unsafe {
+        format_values(buf, capacity, format, args);
+        core::ffi::CStr::from_ptr(buf.cast())
+    };
+    f(cstr)
+}
+
 pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    if error_not_now() {
+        return true;
+    }
+    // SAFETY: Caller passes valid `format` and `args`; `host::error_buffer()` has `host::io_capacity()` bytes.
     unsafe {
-        if error_not_now() {
-            return true;
-        }
-        format_values(host::error_buffer(), host::io_capacity(), format, args);
-        error_cstr(
-            core::ffi::CStr::from_ptr(host::error_buffer().cast()),
-            Some(c"emsg"),
-            host::error_highlight(),
-            false,
+        with_formatted_host_cstr(
+            host::error_buffer(),
+            host::io_capacity(),
+            format,
+            args,
+            |text| error_cstr(text, Some(c"emsg"), host::error_highlight(), false),
         )
     }
 }
 
 pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
+    // SAFETY: Caller passes valid `format` and `args`; `host::io_buffer()` has `host::io_capacity()` bytes.
     unsafe {
-        format_values(host::io_buffer(), host::io_capacity(), format, args);
-        i32::from(message_cstr(
-            core::ffi::CStr::from_ptr(host::io_buffer().cast()),
-            highlight,
-            false,
-            false,
-        ))
+        with_formatted_host_cstr(
+            host::io_buffer(),
+            host::io_capacity(),
+            format,
+            args,
+            |text| i32::from(message_cstr(text, highlight, false, false)),
+        )
     }
 }
 
