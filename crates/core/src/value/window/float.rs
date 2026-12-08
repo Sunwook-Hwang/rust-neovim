@@ -77,16 +77,10 @@ fn clamp_float_dimensions(
     (clamped_h, clamped_w)
 }
 
-/// Pure Safe Rust descending zindex comparator for `qsort`.
+/// Pure Safe Rust descending zindex comparator for floating windows.
 #[inline]
-fn compare_zindex_desc(za: i32, zb: i32) -> i32 {
-    if za == zb {
-        0
-    } else if za < zb {
-        1
-    } else {
-        -1
-    }
+fn compare_zindex_desc(za: i32, zb: i32) -> core::cmp::Ordering {
+    zb.cmp(&za)
 }
 
 /// Pure Safe Rust option append formatting: omits the leading separator byte when `existing` is empty.
@@ -351,38 +345,26 @@ pub unsafe fn reovim_win_config_float(window: *mut c_void, config: *mut c_void) 
     win_config_float_live(&mut w, cfg);
 }
 
-unsafe extern "C" fn float_zindex_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    use crate::value::abi_types::Config;
-    use reovim_base::typed_refs::{LiveWindow, win};
-    // SAFETY: `qsort` passes pointers to live floating `win_T*` entries whose `w_config` is initialized.
-    let (za, zb) = unsafe {
-        let wa = LiveWindow::from_raw(*a.cast::<*mut c_void>());
-        let wb = LiveWindow::from_raw(*b.cast::<*mut c_void>());
-        let za = wa.map_or(0, |w| (*w.field_ptr(win::CONFIG).cast::<Config>()).zindex);
-        let zb = wb.map_or(0, |w| (*w.field_ptr(win::CONFIG).cast::<Config>()).zindex);
-        (za, zb)
-    };
-    compare_zindex_desc(za, zb)
-}
-
 fn win_float_remove(bang: bool, mut count: i32) {
-    let mut windows = Vec::<WindowRef>::new();
+    use reovim_base::typed_refs::{WinConfigTag, win, win_config};
+    let mut windows = Vec::<(WindowRef, i32)>::new();
     let mut cur = super::host::lastwin_live();
     while let Some(win) = cur {
         if !win.is_floating() {
             break;
         }
-        windows.push(win.raw());
+        let zindex = win
+            .sub_ref::<WinConfigTag, _>(win::CONFIG)
+            .read(win_config::ZINDEX);
+        windows.push((win.raw(), zindex));
         cur = win.prev();
     }
-    // Keep libc qsort's tie order: WinClosed hooks can observe removal order.
     if !windows.is_empty() {
-        let mut raw_ptrs: Vec<*mut c_void> = windows.iter().map(|w| w.as_ptr()).collect();
-        sort_float_windows(&mut raw_ptrs);
-        for window in raw_ptrs {
-            if let Some(live_win) = WindowRef::from_raw(window).and_then(|wref| {
+        windows.sort_by(|a, b| compare_zindex_desc(a.1, b.1));
+        for (wref, _) in windows {
+            if let Some(live_win) =
                 super::host::curtab_live().and_then(|tab| find_tabpage_win_live(tab, wref))
-            }) && win_close(Some(live_win), false, false) == 0
+                && win_close(Some(live_win), false, false) == 0
             {
                 break;
             }
@@ -692,21 +674,6 @@ export!(
     }
 );
 
-use float_zindex_cmp as float_zindex_cmp_native;
-
-/// Sorts floating window pointers by descending zindex using libc `qsort` to preserve tie-breaking order.
-fn sort_float_windows(items: &mut [*mut c_void]) {
-    // SAFETY: `items` is a contiguous slice of live floating `win_T*` pointers; `float_zindex_cmp_native` only reads each window's `w_config.zindex`.
-    unsafe {
-        qsort(
-            items.as_mut_ptr().cast(),
-            items.len(),
-            core::mem::size_of::<*mut c_void>(),
-            float_zindex_cmp_native,
-        );
-    }
-}
-
 export!(
     entry_custom "win_new_float",
     entry_win_new_float,
@@ -814,8 +781,8 @@ mod float_tests {
 
     #[test]
     fn compare_zindex_desc_orders_highest_first() {
-        assert_eq!(compare_zindex_desc(50, 50), 0);
-        assert_eq!(compare_zindex_desc(40, 50), 1);
-        assert_eq!(compare_zindex_desc(60, 50), -1);
+        assert_eq!(compare_zindex_desc(50, 50), core::cmp::Ordering::Equal);
+        assert_eq!(compare_zindex_desc(40, 50), core::cmp::Ordering::Greater);
+        assert_eq!(compare_zindex_desc(60, 50), core::cmp::Ordering::Less);
     }
 }

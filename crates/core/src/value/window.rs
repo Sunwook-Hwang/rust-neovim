@@ -1002,7 +1002,6 @@ fn get_framelayout_live(
         }
     }
 }
-use crate::ffi::libc_ext::qsort;
 #[cfg(unix)]
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
 pub const BUFFER_FULL_NAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
