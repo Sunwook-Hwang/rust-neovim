@@ -1,22 +1,31 @@
 //! Locale conversion and date builtin control; native code supplies stack tm storage.
-#[allow(unused_imports)]
-use self::datetime_funcs_retired::*;
+use self::datetime_funcs_retired::{TM_ISDST, Tm};
 use super::*;
 use crate::value::mbyte::{self, Conversion};
+use core::ffi::CStr;
 const DST_OFFSET: usize = TM_ISDST;
 use crate::allocation::reovim_xstrdup as duplicate;
 use reovim_features::safe_facade::tv_string_or_empty;
 
-unsafe fn setup(c: &mut Conversion, from: *mut u8, to: *mut u8) {
-    // SAFETY: `c` is a valid `Conversion` storage and `from`/`to` are null or NUL-terminated encoding names.
+fn setup(c: &mut Conversion, from: Option<&CStr>, to: Option<&CStr>) {
+    let from_ptr = from.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let to_ptr = to.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    // SAFETY: `c` is valid `Conversion` storage and `from_ptr`/`to_ptr` are null or valid NUL-terminated encoding names.
     unsafe {
-        mbyte::reovim_convert_setup_ext(c, from, true, to, true);
+        mbyte::reovim_convert_setup_ext(c, from_ptr, true, to_ptr, true);
     }
 }
 
-unsafe fn convert(c: &Conversion, p: *mut u8) -> *mut u8 {
-    // SAFETY: `c` is an initialized `Conversion` and `p` is a NUL-terminated string.
-    unsafe { mbyte::reovim_string_convert_ext(c, p, ptr::null_mut(), ptr::null_mut()) }
+fn convert(c: &Conversion, p: &CStr) -> *mut u8 {
+    // SAFETY: `c` is an initialized `Conversion` and `p` is a valid NUL-terminated C string.
+    unsafe {
+        mbyte::reovim_string_convert_ext(
+            c,
+            p.as_ptr().cast_mut().cast(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    }
 }
 
 pub(crate) unsafe fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: &mut Tm) {
@@ -44,16 +53,15 @@ pub(crate) unsafe fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: &m
         let mut conv_buf = [0usize; CONV_WORDS];
         let conv = &mut *conv_buf.as_mut_ptr().cast::<Conversion>();
         let enc = mbyte::reovim_enc_locale();
-        setup(
-            conv,
-            *crate::startup::globals_retired::p_enc
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-            enc,
-        );
+        let p_enc_ptr = *crate::startup::globals_retired::p_enc
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
+        let p_enc_cstr = (!p_enc_ptr.is_null()).then(|| CStr::from_ptr(p_enc_ptr.cast()));
+        let enc_cstr = (!enc.is_null()).then(|| CStr::from_ptr(enc.cast()));
+        setup(conv, p_enc_cstr, enc_cstr);
         if conv.kind != 0 {
-            format = convert(conv, format);
+            format = convert(conv, CStr::from_ptr(format.cast()));
         }
         let mut output = [0u8; 256];
         if format.is_null()
@@ -69,20 +77,13 @@ pub(crate) unsafe fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: &m
         if conv.kind != 0 {
             crate::allocation::xfree(format.cast());
         }
-        setup(
-            conv,
-            enc,
-            *crate::startup::globals_retired::p_enc
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-        );
+        setup(conv, enc_cstr, p_enc_cstr);
         (*ret).data.string = if conv.kind != 0 {
-            convert(conv, output.as_mut_ptr())
+            convert(conv, CStr::from_ptr(output.as_ptr().cast()))
         } else {
             duplicate(output.as_ptr())
         };
-        setup(conv, ptr::null_mut(), ptr::null_mut());
+        setup(conv, None, None);
         crate::allocation::xfree(enc.cast());
     }
 }
@@ -104,16 +105,15 @@ pub(crate) unsafe fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm: &m
         let mut conv_buf = [0usize; CONV_WORDS];
         let conv = &mut *conv_buf.as_mut_ptr().cast::<Conversion>();
         let enc = mbyte::reovim_enc_locale();
-        setup(
-            conv,
-            *crate::startup::globals_retired::p_enc
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-            enc,
-        );
+        let p_enc_ptr = *crate::startup::globals_retired::p_enc
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
+        let p_enc_cstr = (!p_enc_ptr.is_null()).then(|| CStr::from_ptr(p_enc_ptr.cast()));
+        let enc_cstr = (!enc.is_null()).then(|| CStr::from_ptr(enc.cast()));
+        setup(conv, p_enc_cstr, enc_cstr);
         if conv.kind != 0 {
-            fmt = convert(conv, fmt);
+            fmt = convert(conv, CStr::from_ptr(fmt.cast()));
         }
         if fmt.is_null()
             || datetime_funcs_retired::reovim_datetime_parse(text, fmt, tm_ptr).is_null()
@@ -126,7 +126,7 @@ pub(crate) unsafe fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm: &m
         if conv.kind != 0 {
             crate::allocation::xfree(fmt.cast());
         }
-        setup(conv, ptr::null_mut(), ptr::null_mut());
+        setup(conv, None, None);
         crate::allocation::xfree(enc.cast());
     }
 }

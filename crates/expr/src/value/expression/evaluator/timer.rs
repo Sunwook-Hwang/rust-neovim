@@ -12,7 +12,7 @@ const WATCHER_OFF_BLOCKABLE: usize = 184;
 /// `#[repr(C)]` layout matching Neovim's `timer_T` (240 bytes).
 /// Compile-time assertions below verify every field offset against the pinned ABI.
 #[repr(C)]
-struct TimerRecord {
+pub(crate) struct TimerRecord {
     watcher: [u8; 192],
     id: i32,
     repeat: i32,
@@ -104,12 +104,11 @@ pub fn reovim_timer_find(number: i64) -> *mut u8 {
     }
 }
 
-pub(crate) unsafe fn reovim_timer_info(ret: *mut Value, t: *mut u8) {
-    // SAFETY: `ret` holds an initialized `LIST` and `t` is a live `TimerRecord*`.
+pub(crate) fn reovim_timer_info(ret: &mut Value, timer: &mut TimerRecord) {
+    // SAFETY: `ret` holds an initialized `LIST` and `timer` is a live `TimerRecord` on the editor thread.
     unsafe {
-        let timer = &mut *t.cast::<TimerRecord>();
         let d = crate::value::reovim_tv_dict_alloc();
-        crate::value::reovim_tv_list_append_dict((*ret).data.list, d);
+        crate::value::reovim_tv_list_append_dict(ret.data.list, d);
         for (key, number) in [
             (c"id", i64::from(timer.id)),
             (c"time", timer.timeout),
@@ -135,7 +134,7 @@ pub(crate) unsafe fn reovim_timer_info(ret: *mut Value, t: *mut u8) {
     }
 }
 
-pub(crate) unsafe fn reovim_timer_info_all(ret: *mut Value) {
+pub(crate) fn reovim_timer_info_all(ret: &mut Value) {
     // SAFETY: Global `timers` map is live and `ret` is writable on the editor main thread.
     unsafe {
         let map = timer_map();
@@ -147,22 +146,24 @@ pub(crate) unsafe fn reovim_timer_info_all(ret: *mut Value) {
             core::slice::from_raw_parts((*map).values.cast::<*mut TimerRecord>(), count)
         };
         for &raw in values {
-            if !raw.is_null() && (*raw).is_visible() {
-                reovim_timer_info(ret, raw.cast());
+            if !raw.is_null() {
+                let timer = &mut *raw;
+                if timer.is_visible() {
+                    reovim_timer_info(ret, timer);
+                }
             }
         }
     }
 }
 
-pub(crate) unsafe fn reovim_timer_stop(t: *mut u8) {
-    // SAFETY: `t` is a live `TimerRecord*` on the editor main thread.
+pub(crate) fn reovim_timer_stop(timer: &mut TimerRecord) {
+    if timer.stopped {
+        return;
+    }
+    timer.stopped = true;
+    let w = timer.watcher_ptr().cast::<c_void>();
+    // SAFETY: `timer.watcher` is a live `TimeWatcher` on the editor main thread.
     unsafe {
-        let timer = &mut *t.cast::<TimerRecord>();
-        if timer.stopped {
-            return;
-        }
-        timer.stopped = true;
-        let w = timer.watcher_ptr().cast::<c_void>();
         crate::event::watchers::entry_time_watcher_stop(w);
         crate::event::watchers::entry_time_watcher_close(w, Some(super::retired::timer_close_cb));
     }
@@ -192,12 +193,8 @@ pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
     }
 }
 
-pub(crate) unsafe fn reovim_timer_start(
-    timeout: i64,
-    repeat: i32,
-    callback: *const Callback,
-) -> u64 {
-    // SAFETY: `callback` points to a valid initialized `Callback` on the editor main thread.
+pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: &Callback) -> u64 {
+    // SAFETY: Global `timers` map and watcher subsystem are live on the editor main thread.
     unsafe {
         let t =
             crate::allocation::xmalloc(core::mem::size_of::<TimerRecord>()).cast::<TimerRecord>();
@@ -249,7 +246,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         }
         (*t).refs += 1;
         if tick_repeat_should_stop(&mut (*t).repeat) {
-            reovim_timer_stop(t.cast());
+            reovim_timer_stop(&mut *t);
         }
         let mut argv = [Value {
             kind: UNKNOWN,
@@ -277,7 +274,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         *hosts::did_emsg_ptr() = saved;
         hosts::set_pressedreturn(pressed);
         if (*t).errors >= 3 {
-            reovim_timer_stop(t.cast());
+            reovim_timer_stop(&mut *t);
         }
         crate::value::typval_retired::entry_tv_clear(&mut ret);
         if !(*t).stopped && (*t).timeout == 0 {
@@ -300,10 +297,12 @@ pub fn reovim_timer_stop_all() {
         let values = if count == 0 {
             &[]
         } else {
-            core::slice::from_raw_parts((*map).values.cast::<*mut u8>(), count)
+            core::slice::from_raw_parts((*map).values.cast::<*mut TimerRecord>(), count)
         };
         for &raw in values {
-            reovim_timer_stop(raw);
+            if !raw.is_null() {
+                reovim_timer_stop(&mut *raw);
+            }
         }
     }
 }
@@ -316,7 +315,7 @@ pub(crate) unsafe fn reovim_f_timer_info(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
     unsafe {
         if (*args).kind == UNKNOWN {
-            reovim_timer_info_all(ret);
+            reovim_timer_info_all(&mut *ret);
             return;
         }
         crate::value::reovim_tv_list_alloc_ret(ret, -1);
@@ -325,8 +324,11 @@ pub(crate) unsafe fn reovim_f_timer_info(args: *mut Value, ret: *mut Value) {
         }
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
         let raw = reovim_timer_find(id).cast::<TimerRecord>();
-        if !raw.is_null() && (*raw).is_visible() {
-            reovim_timer_info(ret, raw.cast());
+        if !raw.is_null() {
+            let timer = &mut *raw;
+            if timer.is_visible() {
+                reovim_timer_info(&mut *ret, timer);
+            }
         }
     }
 }
@@ -396,9 +398,9 @@ pub(crate) unsafe fn reovim_f_timer_stop(args: *mut Value, _ret: *mut Value) {
             return;
         }
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        let t = reovim_timer_find(id);
+        let t = reovim_timer_find(id).cast::<TimerRecord>();
         if !t.is_null() {
-            reovim_timer_stop(t);
+            reovim_timer_stop(&mut *t);
         }
     }
 }

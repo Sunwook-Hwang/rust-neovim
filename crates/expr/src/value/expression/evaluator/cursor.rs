@@ -56,12 +56,6 @@ pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as update_wanted;
 
 #[inline]
-pub(crate) unsafe fn chartab_size(a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
-    // SAFETY: Caller obeys L5 plines win_chartabsize ABI contract.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(a0.cast(), a1, a2) }
-}
-
-#[inline]
 pub(crate) fn find_tab(a0: i32) -> *mut u8 {
     crate::value::window::reovim_find_tabpage(a0).cast()
 }
@@ -126,16 +120,16 @@ pub(crate) const fn is_valid_line_for_byte(line: i32, line_count: i32) -> bool {
     line >= 1 && line <= line_count + 1
 }
 
-unsafe fn getpos_both(args: *mut Value, ret: &mut Value, current_only: bool, charcol: bool) {
-    // SAFETY: Caller supplies valid builtin `args`; `current()` window is live on the main thread.
+fn getpos_both(arg0: &mut Value, ret: &mut Value, current_only: bool, charcol: bool) {
+    // SAFETY: `arg0` and `ret` are valid Values; `current()` window is live on the main thread.
     unsafe {
         let mut fp = ptr::null_mut();
         let mut pos;
         let mut window = *current();
         let mut number = -1;
         if current_only {
-            if (*args).kind != UNKNOWN {
-                window = funcs_retired::native::find_win_by_nr_or_id(args);
+            if arg0.kind != UNKNOWN {
+                window = funcs_retired::native::find_win_by_nr_or_id(arg0);
                 if !window.is_null() {
                     fp = win_field::<Position>(window, WIN_CURSOR_OFFSET);
                 }
@@ -150,7 +144,7 @@ unsafe fn getpos_both(args: *mut Value, ret: &mut Value, current_only: bool, cha
                 fp = &mut pos;
             }
         } else {
-            fp = position::reovim_var2fpos(args, true, &mut number, charcol, *current());
+            fp = position::reovim_var2fpos(arg0, true, &mut number, charcol, *current());
         }
         let list = crate::value::reovim_tv_list_alloc_ret(ret, 4 + isize::from(current_only));
         crate::value::reovim_tv_list_append_number(
@@ -208,19 +202,19 @@ unsafe fn getpos_both(args: *mut Value, ret: &mut Value, current_only: bool, cha
     }
 }
 
-unsafe fn set_position(args: *mut Value, ret: &mut Value, charpos: bool) {
-    // SAFETY: Caller supplies valid builtin `args`; `current()` window is live on the main thread.
+fn set_position(args: &mut [Value; 2], ret: &mut Value, charpos: bool) {
+    // SAFETY: `args` and `ret` are valid Values; `current()` window is live on the main thread.
     unsafe {
         let mut wanted = -1;
         ret.data.number = -1;
         let mut buf = [0u8; 65];
-        let name = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
+        let name = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
         if name.is_null() {
             return;
         }
         let mut pos = Position::default();
         let mut number = 0;
-        if reovim_list2fpos(args.add(1), &mut pos, &mut number, &mut wanted, charpos) != 1 {
+        if reovim_list2fpos(&mut args[1], &mut pos, &mut number, &mut wanted, charpos) != 1 {
             return;
         }
         pos.column = clamp_one_based_col(pos.column);
@@ -252,46 +246,53 @@ unsafe fn set_position(args: *mut Value, ret: &mut Value, charpos: bool) {
 
 pub(crate) unsafe fn reovim_f_getcharpos(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { getpos_both(args, &mut *ret, false, true) }
+    unsafe { getpos_both(&mut *args, &mut *ret, false, true) }
 }
 
 pub(crate) unsafe fn reovim_f_getcurpos(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { getpos_both(args, &mut *ret, true, false) }
+    unsafe { getpos_both(&mut *args, &mut *ret, true, false) }
 }
 
 pub(crate) unsafe fn reovim_f_getcursorcharpos(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { getpos_both(args, &mut *ret, true, true) }
+    unsafe { getpos_both(&mut *args, &mut *ret, true, true) }
 }
 
 pub(crate) unsafe fn reovim_f_getpos(args: *mut Value, ret: *mut Value) {
     // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { getpos_both(args, &mut *ret, false, false) }
+    unsafe { getpos_both(&mut *args, &mut *ret, false, false) }
 }
 
 pub(crate) unsafe fn reovim_f_setcharpos(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { set_position(args, &mut *ret, true) }
+    // SAFETY: Builtin caller supplies valid 2-slot `args` array and mutable `ret` Value.
+    unsafe { set_position(&mut *args.cast::<[Value; 2]>(), &mut *ret, true) }
 }
 
 pub(crate) unsafe fn reovim_f_setpos(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { set_position(args, &mut *ret, false) }
+    // SAFETY: Builtin caller supplies valid 2-slot `args` array and mutable `ret` Value.
+    unsafe { set_position(&mut *args.cast::<[Value; 2]>(), &mut *ret, false) }
 }
 
-unsafe fn set_cursorpos(args: *mut Value, ret: &mut Value, charcol: bool) {
-    // SAFETY: Caller supplies valid builtin `args`; `current()` window and buffer are live.
+fn set_cursorpos(args: &mut [Value; 3], ret: &mut Value, charcol: bool) {
+    // SAFETY: `args` and `ret` are valid Values; `current()` window and buffer are live.
     unsafe {
         let mut added = 0;
         let mut set_wanted = true;
         ret.data.number = -1;
         let mut line;
         let mut column;
-        if (*args).kind == LIST {
+        if args[0].kind == LIST {
             let mut pos = Position::default();
             let mut wanted = -1;
-            if reovim_list2fpos(args, &mut pos, ptr::null_mut(), &mut wanted, charcol) == 0 {
+            if reovim_list2fpos(
+                &mut args[0],
+                &mut pos,
+                ptr::null_mut(),
+                &mut wanted,
+                charcol,
+            ) == 0
+            {
                 (crate::value::typval_retired::reovim_value_message)(
                     c"E474: Invalid argument".as_ptr().cast(),
                 );
@@ -304,13 +305,12 @@ unsafe fn set_cursorpos(args: *mut Value, ret: &mut Value, charcol: bool) {
                 *win_field::<i32>(*current(), WIN_CURSWANT_OFFSET) = wanted - 1;
                 set_wanted = false;
             }
-        } else if matches!((*args).kind, NUMBER | STRING)
-            && matches!((*args.add(1)).kind, NUMBER | STRING)
+        } else if matches!(args[0].kind, NUMBER | STRING) && matches!(args[1].kind, NUMBER | STRING)
         {
-            line = crate::value::expression::reovim_tv_get_lnum(args);
+            line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
             if line < 0 {
                 let mut buf = [0u8; 65];
-                let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
+                let p = crate::value::reovim_tv_get_string_buf_chk(&args[0], buf.as_mut_ptr());
                 (crate::value::typval_retired::reovim_value_string_error)(
                     c"E475: Invalid argument: %s".as_ptr().cast(),
                     if p.is_null() {
@@ -322,12 +322,12 @@ unsafe fn set_cursorpos(args: *mut Value, ret: &mut Value, charcol: bool) {
             } else if line == 0 {
                 line = (*win_field::<Position>(*current(), WIN_CURSOR_OFFSET)).line;
             }
-            column = crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut()) as i32;
+            column = crate::value::reovim_tv_get_number_chk(&args[1], ptr::null_mut()) as i32;
             if charcol {
                 column = parser::reovim_buf_charidx_to_byteidx(*current_buffer(), line, column) + 1;
             }
-            if (*args.add(2)).kind != UNKNOWN {
-                added = crate::value::reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32;
+            if args[2].kind != UNKNOWN {
+                added = crate::value::reovim_tv_get_number_chk(&args[2], ptr::null_mut()) as i32;
             }
         } else {
             (crate::value::typval_retired::reovim_value_message)(
@@ -352,29 +352,31 @@ unsafe fn set_cursorpos(args: *mut Value, ret: &mut Value, charcol: bool) {
 }
 
 pub(crate) unsafe fn reovim_f_cursor(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { set_cursorpos(args, &mut *ret, false) }
+    // SAFETY: Builtin caller supplies valid 3-slot `args` array and mutable `ret` Value.
+    unsafe { set_cursorpos(&mut *args.cast::<[Value; 3]>(), &mut *ret, false) }
 }
 
 pub(crate) unsafe fn reovim_f_setcursorcharpos(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { set_cursorpos(args, &mut *ret, true) }
+    // SAFETY: Builtin caller supplies valid 3-slot `args` array and mutable `ret` Value.
+    unsafe { set_cursorpos(&mut *args.cast::<[Value; 3]>(), &mut *ret, true) }
 }
 
-unsafe fn get_col(args: *mut Value, ret: &mut Value, charcol: bool) {
-    // SAFETY: Caller supplies valid builtin `args`; `current()` window is live on the main thread.
+fn get_col(args: &mut [Value; 2], ret: &mut Value, charcol: bool) {
+    // SAFETY: `args` and `ret` are valid Values; `current()` window is live on the main thread.
     unsafe {
-        if crate::value::expression::reovim_tv_check_for_string_or_list_arg(args, 0) == 0
-            || ((*args.add(1)).kind != UNKNOWN
-                && crate::value::expression::reovim_tv_check_for_number_arg(args, 1) == 0)
+        if crate::value::expression::reovim_tv_check_for_string_or_list_arg(args.as_mut_ptr(), 0)
+            == 0
+            || (args[1].kind != UNKNOWN
+                && crate::value::expression::reovim_tv_check_for_number_arg(args.as_mut_ptr(), 1)
+                    == 0)
         {
             return;
         }
         let mut window = *current();
-        if (*args.add(1)).kind != UNKNOWN {
+        if args[1].kind != UNKNOWN {
             let mut tab = ptr::null_mut();
             window = funcs_retired::native::win_id2wp_tp(
-                crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut()) as i32,
+                crate::value::reovim_tv_get_number_chk(&args[1], ptr::null_mut()) as i32,
                 &mut tab,
             );
             if window.is_null() || tab.is_null() {
@@ -385,7 +387,7 @@ unsafe fn get_col(args: *mut Value, ret: &mut Value, charcol: bool) {
         let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
         let mut col = 0;
         let mut number = *buffer.add(BUF_NUMBER).cast::<i32>();
-        let fp = position::reovim_var2fpos(args, false, &mut number, charcol, window);
+        let fp = position::reovim_var2fpos(&args[0], false, &mut number, charcol, window);
         if !fp.is_null() && number == *buffer.add(BUF_NUMBER).cast::<i32>() {
             if (*fp).column == i32::MAX {
                 if (*fp).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>() {
@@ -403,7 +405,12 @@ unsafe fn get_col(args: *mut Value, ret: &mut Value, charcol: bool) {
                         crate::storage::memline::native::ml_get_buf(buffer.cast(), (*cursor).line)
                             .offset((*cursor).column as isize);
                     let virtcol = *win_field::<i32>(window, WIN_VIRTCOL_OFFSET);
-                    if (*cursor).added >= chartab_size(window, text, virtcol - (*cursor).added)
+                    if (*cursor).added
+                        >= crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(
+                            window.cast(),
+                            text,
+                            virtcol - (*cursor).added,
+                        )
                         && *text != 0
                     {
                         let length = funcs_retired::native::utfc_ptr2len(text);
@@ -510,13 +517,13 @@ pub(crate) unsafe fn reovim_f_byte2line(args: *mut Value, ret: *mut Value) {
 }
 
 pub(crate) unsafe fn reovim_f_charcol(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { get_col(args, &mut *ret, true) }
+    // SAFETY: Builtin caller supplies valid 2-slot `args` array and mutable `ret` Value.
+    unsafe { get_col(&mut *args.cast::<[Value; 2]>(), &mut *ret, true) }
 }
 
 pub(crate) unsafe fn reovim_f_col(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { get_col(args, &mut *ret, false) }
+    // SAFETY: Builtin caller supplies valid 2-slot `args` array and mutable `ret` Value.
+    unsafe { get_col(&mut *args.cast::<[Value; 2]>(), &mut *ret, false) }
 }
 
 fn blank_line(line: i32) -> bool {

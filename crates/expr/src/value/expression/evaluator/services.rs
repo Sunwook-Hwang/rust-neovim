@@ -66,27 +66,27 @@ pub(crate) unsafe fn reovim_f_confirm(args: *mut Value, ret: *mut Value) {
     }
 }
 
-unsafe fn libcall_common(args: *mut Value, ret: &mut Value, output_kind: i32) {
-    // SAFETY: Builtin caller supplies valid `args` array on the main thread.
+fn libcall_common(args: &[Value; 3], ret: &mut Value, output_kind: i32) {
+    ret.kind = output_kind;
+    if output_kind != NUMBER {
+        ret.data.string = ptr::null_mut();
+    }
+    // SAFETY: `args` and `ret` are valid Values on the editor main thread.
     unsafe {
-        ret.kind = output_kind;
-        if output_kind != NUMBER {
-            ret.data.string = ptr::null_mut();
-        }
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
-        if (*args).kind != STRING || (*args.add(1)).kind != STRING {
+        if args[0].kind != STRING || args[1].kind != STRING {
             return;
         }
-        let library = (*args).data.string;
-        let function = (*args.add(1)).data.string;
-        let string = if (*args.add(2)).kind == STRING {
-            (*args.add(2)).data.string
+        let library = args[0].data.string;
+        let function = args[1].data.string;
+        let string = if args[2].kind == STRING {
+            args[2].data.string
         } else {
             ptr::null_mut()
         };
-        let input = (*args.add(2)).data.number as i32;
+        let input = args[2].data.number as i32;
         let output = if output_kind == STRING {
             ptr::addr_of_mut!(ret.data.string)
         } else {
@@ -108,13 +108,13 @@ unsafe fn libcall_common(args: *mut Value, ret: &mut Value, output_kind: i32) {
 }
 
 pub(crate) unsafe fn reovim_f_libcall(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { libcall_common(args, &mut *ret, STRING) }
+    // SAFETY: Builtin caller supplies valid 3-slot `args` array and mutable `ret` Value.
+    unsafe { libcall_common(&*args.cast::<[Value; 3]>(), &mut *ret, STRING) }
 }
 
 pub(crate) unsafe fn reovim_f_libcallnr(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value.
-    unsafe { libcall_common(args, &mut *ret, NUMBER) }
+    // SAFETY: Builtin caller supplies valid 3-slot `args` array and mutable `ret` Value.
+    unsafe { libcall_common(&*args.cast::<[Value; 3]>(), &mut *ret, NUMBER) }
 }
 
 #[path = "services_funcs_retired.rs"]

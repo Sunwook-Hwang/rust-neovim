@@ -219,81 +219,83 @@ unsafe fn get_lval_dict_item(lp: *mut LValue, args: DictLookup<'_>) -> DictLooku
     }
 }
 
-unsafe fn get_lval_blob(
-    lp: *mut LValue,
-    first: *mut Value,
-    last: *mut Value,
+fn get_lval_blob(
+    lp: &mut LValue,
+    blob: Option<&Blob>,
+    first: &Value,
+    last: &Value,
     empty: bool,
     quiet: bool,
 ) -> bool {
-    // SAFETY: Caller guarantees `lp` points to a Blob `Value` and `first`/`last` are valid `Value` pointers.
+    let len = blob.map_or(0, |b| b.array.len);
+    // SAFETY: `first`, `last`, and `lp` are valid references on the editor main thread.
     unsafe {
-        let blob = (*(*lp).tv).data.blob;
-        let len = if blob.is_null() { 0 } else { (*blob).array.len };
-        (*lp).first = if empty {
+        lp.first = if empty {
             0
         } else {
             crate::value::reovim_tv_get_number_chk(first, ptr::null_mut()) as i32
         };
-        if crate::value::reovim_tv_blob_check_index(len, i64::from((*lp).first), quiet) == 0 {
+        if crate::value::reovim_tv_blob_check_index(len, i64::from(lp.first), quiet) == 0 {
             return false;
         }
-        if (*lp).range && !(*lp).empty_end {
-            (*lp).last = crate::value::reovim_tv_get_number_chk(last, ptr::null_mut()) as i32;
+        if lp.range && !lp.empty_end {
+            lp.last = crate::value::reovim_tv_get_number_chk(last, ptr::null_mut()) as i32;
             if crate::value::reovim_tv_blob_check_range(
                 len,
-                i64::from((*lp).first),
-                i64::from((*lp).last),
+                i64::from(lp.first),
+                i64::from(lp.last),
                 quiet,
             ) == 0
             {
                 return false;
             }
         }
-        (*lp).blob = (*(*lp).tv).data.blob;
-        (*lp).tv = ptr::null_mut();
-        true
     }
+    lp.blob = blob.map_or(ptr::null_mut(), |b| ptr::from_ref(b).cast_mut());
+    lp.tv = ptr::null_mut();
+    true
 }
 
-unsafe fn get_lval_list(
-    lp: *mut LValue,
-    first: *mut Value,
-    last: *mut Value,
+fn get_lval_list(
+    lp: &mut LValue,
+    list: Option<&mut List>,
+    first: &Value,
+    last: &Value,
     empty: bool,
     quiet: bool,
 ) -> bool {
-    // SAFETY: Caller guarantees `lp` points to a List `Value` and `first`/`last` are valid `Value` pointers.
+    let list_ptr = list.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `first`, `last`, `list_ptr`, and `lp` are valid on the editor main thread.
     unsafe {
-        (*lp).first = if empty {
+        lp.first = if empty {
             0
         } else {
             crate::value::reovim_tv_get_number_chk(first, ptr::null_mut()) as i32
         };
-        (*lp).dict = ptr::null_mut();
-        (*lp).list = (*(*lp).tv).data.list;
-        (*lp).item = crate::value::reovim_tv_list_check_range_index_one(
-            (*lp).list,
-            ptr::addr_of_mut!((*lp).first),
+        lp.dict = ptr::null_mut();
+        lp.list = list_ptr;
+        lp.item = crate::value::reovim_tv_list_check_range_index_one(
+            lp.list,
+            ptr::addr_of_mut!(lp.first),
             quiet,
         );
-        if (*lp).item.is_null() {
+        if lp.item.is_null() {
             return false;
         }
-        if (*lp).range && !(*lp).empty_end {
-            (*lp).last = crate::value::reovim_tv_get_number_chk(last, ptr::null_mut()) as i32;
+        if lp.range && !lp.empty_end {
+            lp.last = crate::value::reovim_tv_get_number_chk(last, ptr::null_mut()) as i32;
             if crate::value::reovim_tv_list_check_range_index_two(
-                (*lp).list,
-                ptr::addr_of_mut!((*lp).first),
-                (*lp).item,
-                ptr::addr_of_mut!((*lp).last),
+                lp.list,
+                ptr::addr_of_mut!(lp.first),
+                lp.item,
+                ptr::addr_of_mut!(lp.last),
                 quiet,
             ) == 0
             {
                 return false;
             }
         }
-        (*lp).tv = ptr::addr_of_mut!((*(*lp).item).value);
+        lp.tv = ptr::addr_of_mut!((*lp.item).value);
         true
     }
 }
@@ -425,12 +427,30 @@ unsafe fn get_lval_subscript(
                     DictLookupStatus::Resolved => {}
                 }
             } else if (*(*lp).tv).kind == BLOB {
-                if !get_lval_blob(lp, first.as_mut_ptr(), last.as_mut_ptr(), empty, quiet) {
+                let blob = (*(*lp).tv).data.blob.as_ref();
+                if !get_lval_blob(
+                    &mut *lp,
+                    blob,
+                    &*first.as_mut_ptr(),
+                    &*last.as_mut_ptr(),
+                    empty,
+                    quiet,
+                ) {
                     return ptr::null_mut();
                 }
                 break;
-            } else if !get_lval_list(lp, first.as_mut_ptr(), last.as_mut_ptr(), empty, quiet) {
-                return ptr::null_mut();
+            } else {
+                let list = (*(*lp).tv).data.list.as_mut();
+                if !get_lval_list(
+                    &mut *lp,
+                    list,
+                    &*first.as_mut_ptr(),
+                    &*last.as_mut_ptr(),
+                    empty,
+                    quiet,
+                ) {
+                    return ptr::null_mut();
+                }
             }
             first.reset();
             last.reset();
