@@ -53,7 +53,7 @@ pub(crate) fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
 
 /// # Safety
 /// `message` is a valid NUL-terminated C string and `start` is null or readable.
-pub unsafe extern "C" fn reovim_startup_message(message: *const u8, start: *const u64) {
+pub(crate) fn startup_message_internal(message: *const u8, start: *const u64) {
     // SAFETY: `message` is a valid NUL-terminated C string and `start` is null or readable.
     unsafe {
         let fd = *time_fd_slot();
@@ -67,6 +67,12 @@ pub unsafe extern "C" fn reovim_startup_message(message: *const u8, start: *cons
         set_g_prev_time(now);
         fprintf(fd, c"%s".as_ptr().cast(), line.as_ptr());
     }
+}
+
+/// # Safety
+/// `message` must be a valid NUL-terminated C string and `start` null or readable.
+pub unsafe fn reovim_startup_message(message: *const u8, start: *const u64) {
+    startup_message_internal(message, start)
 }
 
 pub(crate) fn reovim_startup_start(message: *const u8) {

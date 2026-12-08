@@ -667,20 +667,18 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
     unsafe { b().wrapping_add((a as u64).wrapping_mul(1_000_000)) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_msg")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_msg(
+pub extern "C-unwind" fn reovim_upcall_feat_prof_time_msg(
     mesg: *const u8,
     start: *const core::ffi::c_void,
 ) {
-    // SAFETY: Caller passes a NUL-terminated message and optional start timer.
-    unsafe { crate::profile_retired::time_msg(mesg, start.cast()) }
+    crate::profile_retired::time_msg(mesg, start.cast())
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_startup_message")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
+pub extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
     mesg: *const u8,
     start: *const core::ffi::c_void,
 ) {
-    // SAFETY: Caller passes a NUL-terminated message and optional start timer.
-    unsafe { crate::profile::reovim_startup_message(mesg, start.cast()) }
+    crate::profile::startup_message_internal(mesg, start.cast())
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_reset")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_reset() {
@@ -773,8 +771,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resize(
     width: u16,
     height: u16,
 ) {
-    // SAFETY: Caller passes a live `PtyProc*` with a valid PTY master fd.
-    unsafe { pty_impl::pty_proc_resize(ptyproc, width, height) }
+    pty_impl::pty_proc_resize_internal(ptyproc, width, height)
 }
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_resume")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_resume(
@@ -838,8 +835,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_libcall(
     str_out: *mut *mut u8,
     int_out: *mut i32,
 ) -> bool {
-    // SAFETY: Caller obeys Neovim's `os_libcall` C ABI contract.
-    unsafe { crate::os_libcall::entry_os_libcall(libname, funcname, argv, argi, str_out, int_out) }
+    crate::os_libcall::entry_os_libcall(libname, funcname, argv, argi, str_out, int_out)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_get_total_mem_kib")]
 pub extern "C-unwind" fn reovim_upcall_feat_os_get_total_mem_kib() -> u64 {
@@ -867,7 +863,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_info(
     pid: i32,
     arena: *mut reovim_state::allocation::Arena,
 ) -> reovim_state::script::api_object::ApiDict {
-    unsafe { crate::os_proc::os_proc_info(pid, arena) }
+    crate::os_proc::os_proc_info(pid, arena)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_signal_init")]
 pub extern "C-unwind" fn reovim_upcall_feat_os_signal_init() {

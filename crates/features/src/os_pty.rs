@@ -48,7 +48,7 @@ pub(crate) fn reovim_pty_proc_tty_name(p: *mut c_void) -> *const u8 {
 }
 /// # Safety
 /// `p` must be a live `PtyProc*` with a valid PTY master fd.
-pub unsafe extern "C" fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: u16) {
+pub(crate) fn pty_proc_resize_internal(p: *mut c_void, width: u16, height: u16) {
     // SAFETY: `p` is a live `PtyProc*` with a valid PTY master fd.
     unsafe {
         let c = &reovim_unix_pty;
@@ -121,6 +121,12 @@ use reovim_base::os_pty_fallback as fallback;
 pub mod retired;
 #[cfg(unix)]
 pub use retired::pty_proc_resize;
+
+/// # Safety
+/// `p` must be a live `PtyProc*` with a valid PTY master fd.
+pub unsafe fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: u16) {
+    pty_proc_resize_internal(p, width, height)
+}
 #[cfg(unix)]
 pub(crate) use retired::{
     pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resume, pty_proc_spawn,

@@ -382,7 +382,7 @@ mod win {
         }
     }
     pub use reovim_os_proc_info as os_proc_info;
-    unsafe extern "C" fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
+    pub(crate) fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
         unsafe {
             let mut out = vim::empty_dict();
             let Some(snapshot) = Snapshot::new() else {

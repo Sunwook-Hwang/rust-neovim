@@ -332,7 +332,7 @@ pub unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
 pub(crate) fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
     c"?".as_ptr().cast()
 }
-pub unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
+pub(crate) fn pty_proc_resize_internal(p: Handle, w: u16, h: u16) {
     unsafe {
         reovim_os_conpty_set_size(read(p, reovim_win_pty.conpty), w, h);
     }

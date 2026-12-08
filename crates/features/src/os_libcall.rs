@@ -14,7 +14,7 @@ pub extern "C" fn entry_os_get_total_mem_kib() -> u64 {
 
 /// # Safety
 /// Retains Neovim's `os_libcall` C entry point contract.
-pub unsafe extern "C" fn entry_os_libcall(
+pub(crate) fn entry_os_libcall(
     libname: *const u8,
     funcname: *const u8,
     argv: *const u8,

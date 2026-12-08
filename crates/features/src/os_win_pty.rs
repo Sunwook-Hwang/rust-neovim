@@ -10,4 +10,4 @@ pub(crate) use retired::{
     pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
 };
 
-pub(crate) use process::handle_win_pty_connect_complete;
+pub(crate) use process::{handle_win_pty_connect_complete, pty_proc_resize_internal};

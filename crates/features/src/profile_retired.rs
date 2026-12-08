@@ -350,8 +350,8 @@ entry_safe!("time_push", time_push, (rel: *mut u64, start: *mut u64) -> (),
 entry_safe!("time_pop", time_pop, (tp: u64) -> (), sub_g_prev_time(tp));
 entry_safe!("time_start", time_start, (message: *const u8) -> (),
     startup::reovim_startup_start(message));
-entry!("time_msg", time_msg, (mesg: *const u8, start: *const u64) -> (),
-    startup::reovim_startup_message(mesg, start));
+entry_safe!("time_msg", time_msg, (mesg: *const u8, start: *const u64) -> (),
+    startup::startup_message_internal(mesg, start));
 entry_safe!("time_init", time_init, (fname: *const u8, proc_name: *const u8) -> (),
     startup::reovim_startup_init(fname, proc_name));
 entry_safe!("time_finish", time_finish, () -> (), startup::reovim_startup_finish());
