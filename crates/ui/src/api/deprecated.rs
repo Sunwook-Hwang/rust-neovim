@@ -11,10 +11,10 @@ use crate::{
     value::Dict as VimDict,
 };
 use core::{
+    cell::RefCell,
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_base::SyncCell;
 const NIL: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
@@ -590,67 +590,84 @@ unsafe fn atomic(id: u64, calls: Array, a: *mut Arena, e: *mut Error) -> Array {
     }
 }
 unsafe fn noop(_id: u64, _event: String) {}
-unsafe fn resize(v: *mut NativeVec<u8>, n: usize) {
-    unsafe {
-        (*v).capacity = n;
-        (*v).items = allocation::reovim_xrealloc((*v).items.cast(), n).cast();
-    }
+const LINE_BUFFER_STEADY_CAP: usize = 4096;
+
+/// Safe Rust line accumulator for `nvim_out_write` / `nvim_err_write` / `nvim_err_writeln`.
+/// Translates embedded NULs to `\n` and flushes NUL-terminated lines on `\n`, recycling
+/// steady-state capacity without holding a borrow across reentrant message callbacks.
+struct LineBuffer {
+    buf: Vec<u8>,
 }
-unsafe fn push(v: *mut NativeVec<u8>, c: u8) {
-    unsafe {
-        if (*v).size == (*v).capacity {
-            resize(
-                v,
-                if (*v).capacity == 0 {
-                    8
-                } else {
-                    (*v).capacity * 2
-                },
-            );
-        }
-        (*v).items.add((*v).size).write(c);
-        (*v).size += 1;
+
+impl LineBuffer {
+    const fn new() -> Self {
+        Self { buf: Vec::new() }
     }
-}
-unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
-    unsafe {
-        if (*v).capacity == 0 {
-            resize(v, 4096);
-        }
+
+    fn push_byte(&mut self, c: u8) -> Option<Vec<u8>> {
         if c == b'\n' {
-            push(v, 0);
-            if error {
-                crate::message::reovim_emsg((*v).items);
-            } else {
-                crate::message::reovim_msg((*v).items, 0);
-            }
-            if reovim_base::editor_globals::msg_silent() == 0 {
-                reovim_base::editor_globals::set_msg_didout(true);
-            }
-            (*v).size = 0;
-            // Reload after the message callback; reentrant writes may have grown the vector.
-            if (*v).capacity != 4096 {
-                resize(v, 4096);
-            }
+            self.buf.push(0);
+            Some(mem::take(&mut self.buf))
         } else {
-            push(v, if c == 0 { b'\n' } else { c });
+            if self.buf.capacity() == 0 {
+                self.buf.reserve(LINE_BUFFER_STEADY_CAP);
+            }
+            self.buf.push(if c == 0 { b'\n' } else { c });
+            None
+        }
+    }
+
+    fn recycle(&mut self, mut flushed: Vec<u8>) {
+        if self.buf.is_empty() && flushed.capacity() <= LINE_BUFFER_STEADY_CAP {
+            flushed.clear();
+            self.buf = flushed;
         }
     }
 }
+
+std::thread_local! {
+    static OUTPUT: RefCell<LineBuffer> = const { RefCell::new(LineBuffer::new()) };
+    static ERRORS: RefCell<LineBuffer> = const { RefCell::new(LineBuffer::new()) };
+}
+
+unsafe fn emit_byte(error: bool, c: u8) {
+    let slot = if error { &ERRORS } else { &OUTPUT };
+    let flushed = slot.with_borrow_mut(|lb| lb.push_byte(c));
+    if let Some(line) = flushed {
+        // SAFETY: `line` is NUL-terminated by `LineBuffer::push_byte`, and no borrow on
+        // `slot` is held while `reovim_emsg`/`reovim_msg` may reentrantly write.
+        unsafe {
+            if error {
+                crate::message::reovim_emsg(line.as_ptr());
+            } else {
+                crate::message::reovim_msg(line.as_ptr(), 0);
+            }
+        }
+        if reovim_base::editor_globals::msg_silent() == 0 {
+            reovim_base::editor_globals::set_msg_didout(true);
+        }
+        slot.with_borrow_mut(|lb| lb.recycle(line));
+    }
+}
+
 unsafe fn write(message: String, error: bool, writeln: bool) {
+    // SAFETY: Caller supplies a valid `message` slice (`message.data` readable for `message.size`)
+    // on the main editor thread.
     unsafe {
-        let v = if error { ERRORS.get() } else { OUTPUT.get() };
         *crate::api::vim::vim_hf::no_wait_return() += 1;
-        let mut i = 0u32;
-        while (i as usize) < message.size {
+        let bytes = if message.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(message.data, message.size)
+        };
+        for &byte in bytes {
             if *crate::message::host::interrupt() {
                 break;
             }
-            write_char(v, *message.data.add(i as usize), error);
-            i = i.wrapping_add(1);
+            emit_byte(error, byte);
         }
         if writeln {
-            write_char(v, b'\n', error);
+            emit_byte(error, b'\n');
         }
         *crate::api::vim::vim_hf::no_wait_return() -= 1;
         crate::message::reovim_msg_end();
@@ -693,17 +710,6 @@ unsafe fn notify(msg: String, level: i64, opts: Dict, a: *mut Arena, e: *mut Err
         )
     }
 }
-/// Retired `api/deprecated.c` `static StringBuilder reovim_deprecated_output,reovim_deprecated_errors`.
-static OUTPUT: SyncCell<NativeVec<u8>> = SyncCell::new(NativeVec {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
-static ERRORS: SyncCell<NativeVec<u8>> = SyncCell::new(NativeVec {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
 /// `MT_FLAG_DECOR_HL` (`marktree.h`: `((uint16_t)1) << 8`).
 const MT_FLAG_DECOR_HL: u16 = 1 << 8;
 // Retired `api/deprecated.c` entry points: exact C names and ABI, calling the Rust kernels
@@ -764,7 +770,7 @@ buffer_entry!(entry_buffer_del_line="buffer_del_line",reovim_api_buffer_legacy_d
 
 #[cfg(test)]
 mod deprecated_safe_tests {
-    use super::index;
+    use super::{LINE_BUFFER_STEADY_CAP, LineBuffer, index};
 
     #[test]
     fn negative_line_index_shifts_by_one_for_legacy_api() {
@@ -774,5 +780,24 @@ mod deprecated_safe_tests {
         assert_eq!(index(-1), -2);
         assert_eq!(index(-5), -6);
         assert_eq!(index(i64::MIN), i64::MAX);
+    }
+
+    #[test]
+    fn line_buffer_translates_nul_flushes_on_newline_and_recycles() {
+        let mut lb = LineBuffer::new();
+        assert_eq!(lb.push_byte(b'a'), None);
+        assert_eq!(lb.push_byte(0), None);
+        assert_eq!(lb.push_byte(b'b'), None);
+        let flushed = lb.push_byte(b'\n').expect("flush on newline");
+        assert_eq!(flushed, b"a\nb\0");
+        lb.recycle(flushed);
+        assert!(lb.buf.is_empty());
+        assert!(lb.buf.capacity() >= LINE_BUFFER_STEADY_CAP);
+
+        // Oversized flushed buffer is dropped rather than retained.
+        let oversized = Vec::with_capacity(LINE_BUFFER_STEADY_CAP * 2);
+        let mut lb2 = LineBuffer::new();
+        lb2.recycle(oversized);
+        assert_eq!(lb2.buf.capacity(), 0);
     }
 }
