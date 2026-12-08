@@ -96,9 +96,8 @@ fn error() -> ApiError {
         message: ptr::null_mut(),
     }
 }
-/// # Safety
-/// Native RPC/Lua callbacks own their returned arenas and may reenter. Only active Object union fields are read; argv ownership transfers to job_start.
-pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut err = error();
         if (*e).forceit == 0 {

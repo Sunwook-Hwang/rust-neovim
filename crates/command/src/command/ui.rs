@@ -81,9 +81,8 @@ fn empty_error() -> ApiError {
         message: ptr::null_mut(),
     }
 }
-/// # Safety
-/// Native UI/channel services own references; channel ID is reread after each detach callback as in C.
-pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if !e.is_null() && (*e).forceit != 0 {
             super::ex_docmd_retired::reovim_ui_command_error(
@@ -139,9 +138,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
         ));
     }
 }
-/// # Safety
-/// Connect borrows the command address; error cleanup and optional process exit follow Native UI count semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let stop = (*e).forceit != 0 && super::ex_docmd_retired::ui_active() == 1;
         let mut error = empty_error();
@@ -162,9 +160,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Command argument and temporary modifier buffer are borrowed only during synchronous Lua execution.
-pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
     // SAFETY: `e` is a valid Exarg; `native::runtimepath()` and `runtime` (when non-null) are NUL-terminated.
     unsafe {
         let mut error = empty_error();
@@ -202,9 +198,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg) {
         api_clear_error((&mut error as *mut ApiError).cast());
     }
 }
-/// # Safety
-/// Lua error objects remain owned until message emission and exactly one clear.
-pub unsafe extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_ui_command_lua(1, ptr::null(), 0, (*e).arg, &mut error);
@@ -214,16 +209,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg) {
         api_clear_error((&mut error as *mut ApiError).cast());
     }
 }
-/// # Safety
-/// Native error text is static; Exarg retains its borrowed pointer until command error processing.
-pub unsafe extern "C" fn reovim_ex_nogui(e: *mut Exarg) {
+pub(crate) extern "C" fn reovim_ex_nogui(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         (*e).errmsg = super::filename::filename_error_text(16).cast_mut();
     }
 }
-/// # Safety
-/// Host exit callback is the nonreturning Native getout service.
-pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg) -> ! {
+pub(crate) extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg) -> ! {
     // SAFETY: `e` is a valid Exarg; `ui_call_error_exit` and `getout` are live host callbacks.
     unsafe {
         let status = cquit_exit_status((*e).addr_count, (*e).line2, id(1));

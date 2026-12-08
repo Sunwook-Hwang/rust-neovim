@@ -166,9 +166,8 @@ pub(super) fn cursor() -> *mut Position {
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_operation_ids[i]
 }
-/// # Safety
-/// Exarg, globals and callbacks follow Native controller lifetime/reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg != 0 && *(*e).arg != b'|' {
             super::ex_docmd_retired::ex_lua(e.cast());
@@ -179,9 +178,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg and current cursor remain live across Native print callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).flags != 0 {
             super::ex_docmd_retired::print_line(
@@ -194,9 +192,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg and current buffer/window obey Native operator reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut storage = Operator::default();
         let oa = &raw mut storage;
@@ -233,9 +230,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
         reovim_ex_may_print(e);
     }
 }
-/// # Safety
-/// Exarg, buffer line storage and interrupt state remain live across print callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if state::<i32>(*super::ranges::buffer(), 2) & id(17) != 0 {
             operation_error(0, ptr::null());
@@ -276,25 +272,20 @@ fn put(e: &mut Exarg, indent: bool) {
         );
     }
 }
-/// # Safety
-/// Exarg and current cursor obey Native put contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_put(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_put(e: *mut Exarg) {
     // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
     unsafe {
         put(&mut *e, false);
     }
 }
-/// # Safety
-/// Exarg and current cursor obey Native put contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg) {
     // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
     unsafe {
         put(&mut *e, true);
     }
 }
-/// # Safety
-/// Exarg and live buffer/cursor follow Native join contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_join(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_join(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         (*cursor()).line = (*e).line1;
         if (*e).line1 == (*e).line2 {
@@ -318,9 +309,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_join(e: *mut Exarg) {
         reovim_ex_may_print(e);
     }
 }
-/// # Safety
-/// Address parsing and change callbacks retain original ownership and reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut error = ptr::null();
         let n = super::ex_docmd_retired::get_address(
@@ -357,9 +347,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg) {
         reovim_ex_may_print(e);
     }
 }
-/// # Safety
-/// Magic override remains live and is restored after the original substitute callback.
-pub unsafe extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_submagic(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let saved = reovim_base::editor_globals::magic_overruled();
         reovim_base::editor_globals::set_magic_overruled(if (*e).cmdidx == id(7) {
@@ -390,9 +379,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_submagic_preview(
         result
     }
 }
-/// # Safety
-/// Exarg and current cursor remain valid across beginline/setmark callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg == 0 {
             operation_error(2, ptr::null());
@@ -411,9 +399,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg) {
         *cursor() = saved;
     }
 }
-/// # Safety
-/// Undo chain remains live; branch traversal and Native undo callbacks keep original ordering.
-pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).addr_count != 1 {
             if (*e).forceit != 0 {
@@ -451,9 +438,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Argument is terminated and numeric overflow follows Native parser contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_later(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_later(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut count = 0;
         let mut sec = false;
@@ -503,9 +489,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_later(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Undo hash/output callbacks retain borrowed-buffer and hash lifetimes.
-pub unsafe extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut hash = [0u8; 32];
         super::ex_docmd_retired::u_compute_hash(*super::ranges::buffer(), hash.as_mut_ptr());
@@ -517,9 +502,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_wundo(e: *mut Exarg) {
         );
     }
 }
-/// # Safety
-/// Undo hash/input callbacks retain borrowed-buffer and hash lifetimes.
-pub unsafe extern "C-unwind" fn reovim_ex_rundo(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_rundo(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut hash = [0u8; 32];
         super::ex_docmd_retired::u_compute_hash(*super::ranges::buffer(), hash.as_mut_ptr());

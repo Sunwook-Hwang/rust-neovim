@@ -132,23 +132,20 @@ pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) ->
         self::error_buffer()
     }
 }
-/// # Safety
-/// Exarg follows Native byte-navigation contracts.
-pub unsafe extern "C" fn reovim_ex_goto(e: *mut Exarg) {
+pub(crate) extern "C" fn reovim_ex_goto(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::goto_byte((*e).line2);
     }
 }
-/// # Safety
-/// Native redo service owns undo state.
-pub unsafe extern "C-unwind" fn reovim_ex_redo(_e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_redo(_e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::u_redo(1);
     }
 }
-/// # Safety
-/// Exarg remains borrowed across the Native bang service.
-pub unsafe extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         crate::command::ex_docmd_retired::do_bang(
             (*e).addr_count,
@@ -159,23 +156,20 @@ pub unsafe extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg) {
         );
     }
 }
-/// # Safety
-/// Exarg follows Native floating-window removal contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_fclose(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_fclose(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::win_float_remove((*e).forceit != 0, (*e).line1);
     }
 }
-/// # Safety
-/// Popup pathname remains borrowed through the Native service.
-pub unsafe extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::pum_make_popup((*e).arg, (*e).forceit);
     }
 }
-/// # Safety
-/// Current buffer and preserve service remain valid.
-pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::ml_preserve(*super::ranges::buffer(), true, true);
     }

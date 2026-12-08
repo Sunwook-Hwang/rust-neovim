@@ -98,9 +98,7 @@ pub extern "C" fn reovim_cmd_free_directories() {
         *native::global() = ptr::null_mut();
     }
 }
-/// # Safety
-/// Name buffer has Native MAXPATHL capacity; directory state is reread after OS calls.
-pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
     // SAFETY: `native::name()` has `native::CAPACITY` bytes and scope slots remain valid during formatting.
     unsafe {
         if super::ex_docmd_retired::os_dirname(native::name(), native::CAPACITY) == 1 {
@@ -233,9 +231,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
         true
     }
 }
-/// # Safety
-/// Exarg and directory globals remain live across directory/autocommand callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg) {
     // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; directory globals remain live.
     unsafe {
         let new_dir = (*e).arg;

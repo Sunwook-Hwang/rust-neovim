@@ -54,9 +54,8 @@ fn name(e: &Exarg) -> *mut u8 {
     // SAFETY: `e.cmdidx` indexes the static Ex command table.
     unsafe { (*super::lookup::commands().add(e.cmdidx as usize)).name }
 }
-/// # Safety
-/// Exarg and secure/autocmd state preserve Native dispatch/reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *native::secure() != 0 {
             *native::secure() = 2;
@@ -71,9 +70,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Autocmd result and modeline services retain Native ordering.
-pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut arg = (*e).arg;
         let modeline = super::ex_docmd_retired::check_nomodeline(&raw mut arg);
@@ -84,9 +82,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Current window is reacquired after the manual-fold permission callback.
-pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if super::ex_docmd_retired::foldManualAllowed(true) != 0 {
             let first = Position {
@@ -103,9 +100,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg ranges and fold services preserve Native argument types.
-pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let first = Position {
             line: (*e).line1,
@@ -126,9 +122,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
         );
     }
 }
-/// # Safety
-/// Current window/exarg values are reread after fold/mark callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut line = (*e).line1;
         while line <= (*e).line2 {
@@ -147,9 +142,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
         super::ex_docmd_retired::ml_clearmarked();
     }
 }
-/// # Safety
-/// Digraph input strings remain borrowed through Native services.
-pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg != 0 {
             super::ex_docmd_retired::putdigraph((*e).arg);
@@ -173,16 +167,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag_command(e: *mut Exarg, name: *cons
         );
     }
 }
-/// # Safety
-/// Exarg command index addresses the Native table and tag services remain live.
-pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_ex_tag_command(e, name(&*e));
     }
 }
-/// # Safety
-/// Split flags and tab state are restored after the Native tag callback.
-pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_postponed_split(-1);
         *native::postponed_flags() = *super::navigation::split();
@@ -192,9 +184,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
         reovim_base::editor_globals::set_postponed_split_tab(0);
     }
 }
-/// # Safety
-/// Preview height and tag command services retain Native state ordering.
-pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_g_do_tagpreview(
             *super::navigation::preview_height() as i32
@@ -202,9 +193,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
         reovim_ex_tag_command(e, name(&*e).add(1));
     }
 }
-/// # Safety
-/// Writable pattern/exarg storage and regexp/path callbacks follow Native contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
     // SAFETY: `e` is a valid writable `Exarg` on the editor main thread.
     unsafe {
         let mut whole = true;
@@ -254,9 +243,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Preview state is cleared after Native pattern search services.
-pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_g_do_tagpreview(
             *super::navigation::preview_height() as i32
@@ -265,9 +253,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
         reovim_base::editor_globals::set_g_do_tagpreview(0);
     }
 }
-/// # Safety
-/// Exarg flags and Native include-path search callbacks retain original contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         native::find(
             ptr::null_mut(),

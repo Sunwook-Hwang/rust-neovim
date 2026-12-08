@@ -33,9 +33,8 @@ fn editing_error_text(kind: i32) -> *const u8 {
 fn id(i: usize) -> i32 {
     editing_native::id(i)
 }
-/// # Safety
-/// Exit callbacks preserve Native nonreturning behavior and autocommands may change current state.
-pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(id(0));
@@ -73,9 +72,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// The selected window follows Native lifetime rules across QuitPre; no borrowed Rust references cross the callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(id(0));
@@ -137,9 +135,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Host state follows the quit-all controller's save/restore contract.
-pub unsafe extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_cmd_before_quit_all(e) == 0 {
             return;
@@ -285,9 +282,8 @@ pub fn reovim_do_exmode() {
         reovim_base::editor_globals::set_msg_scroll(saved);
     }
 }
-/// # Safety
-/// Finder allocations and the transient argument retain Native ownership through the edit callback.
-pub unsafe extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if !editing_native::can_set_buffer((*e).forceit) {
             return;
@@ -341,9 +337,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
         reovim_xfree(name.cast());
     }
 }
-/// # Safety
-/// Native preview helpers and editor preserve the saved window identity.
-pub unsafe extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let win = *super::ranges::window();
         reovim_ex_prepare_preview();
@@ -494,9 +489,8 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
 fn matches_command(command: i32, indices: &[usize]) -> bool {
     indices.iter().any(|i| command == id(*i))
 }
-/// # Safety
-/// Tab/window creation may trigger autocommands; alternate-buffer updates use live current state and validate the saved window.
-pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let old = *super::ranges::window();
         let mut name = ptr::null_mut();

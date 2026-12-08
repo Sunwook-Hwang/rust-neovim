@@ -191,9 +191,8 @@ fn current_tab() -> i32 {
     // SAFETY: Main-thread `curtab` global is initialized.
     unsafe { reovim_cmd_current_tab(*super::ranges::tab()) }
 }
-/// # Safety
-/// Exarg and buffer navigation callbacks preserve Native mutation/ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg != 0 {
             (*e).errmsg = nav_error(3, (*e).arg);
@@ -218,44 +217,37 @@ unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32) {
         }
     }
 }
-/// # Safety
-/// Exarg remains live across buffer navigation callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_blast(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_blast(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         buffer(e, 2, -1, 0);
     }
 }
-/// # Safety
-/// Exarg remains live across buffer navigation callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_bmodified(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_bmodified(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         buffer(e, 3, 1, (*e).line2);
     }
 }
-/// # Safety
-/// Exarg remains live across buffer navigation callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_bnext(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_bnext(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         buffer(e, 0, 1, (*e).line2);
     }
 }
-/// # Safety
-/// Exarg remains live across buffer navigation callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_bprevious(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_bprevious(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         buffer(e, 0, -1, (*e).line2);
     }
 }
-/// # Safety
-/// Exarg remains live across buffer navigation callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         buffer(e, 1, 1, 0);
     }
 }
-/// # Safety
-/// Exarg and delete callback retain Native buffer-number/action contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg) {
     // SAFETY: `e` is a valid Exarg; `do_bufdel` handles live buffer deletion and returns a static or null errmsg.
     unsafe {
         (*e).errmsg = super::ex_docmd_retired::do_bufdel(
@@ -292,9 +284,8 @@ pub fn reovim_ex_prepare_preview() {
         super::ex_docmd_retired::prepare_tagpreview(true);
     }
 }
-/// # Safety
-/// Exarg remains live across preview/buffer/autocommand services.
-pub unsafe extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let saved = *super::ranges::window();
         reovim_ex_prepare_preview();
@@ -302,9 +293,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_pbuffer(e: *mut Exarg) {
         reovim_ex_back_window(saved);
     }
 }
-/// # Safety
-/// Window list is borrowed only until the close callback; traversal stops after closing.
-pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut p = *super::ranges::first_window();
         while !p.is_null() {
@@ -316,9 +306,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg, command-window state and Native lock/close services remain valid.
-pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(3);
@@ -330,9 +319,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Window selection is reacquired after navigation callbacks; locks retain Native order.
-pub unsafe extern "C-unwind" fn reovim_ex_only(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_only(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if super::ex_docmd_retired::window_layout_locked(id(3)) {
             return;
@@ -346,9 +334,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_only(e: *mut Exarg) {
         super::ex_docmd_retired::close_others(1, (*e).forceit);
     }
 }
-/// # Safety
-/// Exarg and selected window storage satisfy Native resize contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
     // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; target window pointer is valid.
     unsafe {
         let p = if (*e).addr_count > 0 {
@@ -374,9 +360,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg and screen resize callbacks retain Native numeric/error contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut arg = (*e).arg;
         if !(*arg).is_ascii_digit() {
@@ -394,9 +379,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg and selected window/lock services follow Native hide contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).skip != 0 {
             return;
@@ -486,9 +470,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(e: *mut Exarg) -> i32 {
         number
     }
 }
-/// # Safety
-/// Exarg and tab move service remain live across callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let n = reovim_ex_tab_argument(e);
         if (*e).errmsg.is_null() {
@@ -496,9 +479,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg and current tabs retain Native numeric/reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).cmdidx == id(7) || (*e).cmdidx == id(8) {
             crate::value::window::frame::direct::goto_tabpage(1);
@@ -587,9 +569,8 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
         }
     }
 }
-/// # Safety
-/// Exarg, tab validity and close callbacks retain Native lifecycle contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(id(16));
@@ -620,9 +601,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Tab closure can invalidate list entries; restart from fresh globals after each callback.
-pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(id(16));
@@ -660,16 +640,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Fresh exarg and split-view callback retain Native tab-new initialization.
 pub extern "C-unwind" fn reovim_ex_new_tab() {
-    unsafe {
-        let mut e = super::ex_docmd_retired::empty_exarg();
-        e.cmdidx = id(18);
-        e.cmd = c"tabn".as_ptr().cast_mut().cast();
-        e.arg = c"".as_ptr().cast_mut().cast();
-        self::split_view(&raw mut e);
-    }
+    let mut e = super::ex_docmd_retired::empty_exarg();
+    e.cmdidx = id(18);
+    e.cmd = c"tabn".as_ptr().cast_mut().cast();
+    e.arg = c"".as_ptr().cast_mut().cast();
+    self::split_view(&raw mut e);
 }
 
 #[cfg(test)]

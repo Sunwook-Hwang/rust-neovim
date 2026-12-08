@@ -70,9 +70,8 @@ use super::ranges::cur_window as window;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_display_ids[i]
 }
-/// # Safety
-/// Current window and insertion globals are reread after Native callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).forceit != 0 {
             let p = super::slot_at::<Position>(window(), self::offsets(), 0);
@@ -102,18 +101,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Native insertion globals and mode-clearing callback remain live.
-pub unsafe extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
+pub(crate) extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_restart_edit(0);
         reovim_base::editor_globals::set_stop_insert_mode(true);
         super::ex_docmd_retired::clearmode();
     }
 }
-/// # Safety
-/// Redraw globals are restored after screen/title services using original snapshot semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *self::preview() {
             return;
@@ -142,9 +139,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
-/// # Safety
-/// Native display state is borrowed and restored across redraw callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *self::preview() {
             return;
@@ -171,9 +167,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
-/// # Safety
-/// Native disabled/lazy globals are restored after tabline drawing.
-pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let disabled = *self::disabled();
         let lazy = *self::lazy();
@@ -185,9 +180,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
-/// # Safety
-/// Exarg and display callbacks follow Native :mode behavior.
-pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg == 0 {
             reovim_base::editor_globals::set_must_redraw(id(2));

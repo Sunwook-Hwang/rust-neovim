@@ -255,9 +255,8 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         *ex_exc::current() = (*saved).current;
     }
 }
-/// # Safety
-/// Register/typeahead callbacks may execute nested commands; globals are refreshed on every loop iteration.
-pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let old_len = (*native::type_buffer()).length;
         (*cursor()).line = (*e).line2;
@@ -322,9 +321,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
         reovim_execute_normal(false, false);
     }
 }
-/// # Safety
-/// Range and character callbacks retain Native cursor, trailing special-byte and recursive Normal semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if !(*super::slot_at::<*mut c_void>(*super::ranges::buffer(), native::offsets(), 0))
             .is_null()
@@ -378,9 +376,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
         super::ex_docmd_retired::ui_cursor_shape();
     }
 }
-/// # Safety
-/// Parser has ensured a command character; postponed modifiers remain shared globals across window dispatch.
-pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut extra = 0;
         let p = if matches!(*(*e).arg, b'g' | 7) {

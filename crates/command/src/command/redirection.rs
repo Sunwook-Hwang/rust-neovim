@@ -131,9 +131,7 @@ pub fn reovim_cmd_close_redirection() {
         }
     }
 }
-/// # Safety
-/// Ex argument remains borrowed; globals are reread after resource and variable callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
     // SAFETY: `e` and `(*e).arg` are valid NUL-terminated Exarg pointers; redirection globals are reread after callbacks.
     unsafe {
         let arg = (*e).arg;

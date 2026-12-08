@@ -50,9 +50,8 @@ use crate::storage::memline::native::ml_recover as recover;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_file_ids[i]
 }
-/// # Safety
-/// Shada option is restored after Native read/write callbacks using original snapshot semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let saved = *shada();
         if **shada() == 0 {
@@ -70,9 +69,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
         *shada() = saved;
     }
 }
-/// # Safety
-/// Recovery/current buffer globals are reread across change/name/recovery callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         *recovery() = true;
         let flags =
@@ -91,9 +89,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
         *recovery() = false;
     }
 }
-/// # Safety
-/// File/undo/line services retain Native reentry and returned buffer lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let empty = super::read_at::<i32>(buffer(), offsets(), 0) & id(6) != 0;
         if (*e).usefilter != 0 {
@@ -178,9 +175,8 @@ pub unsafe extern "C" fn reovim_ex_other_file(number: i32, name: *mut u8) -> boo
         super::ex_docmd_retired::otherfile(name)
     }
 }
-/// # Safety
-/// Exarg and current buffer are reacquired after lock/prompt checks before editing.
-pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let filename = if (*e).cmdidx == id(2) {
             ptr::null_mut()
@@ -201,9 +197,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg) {
         super::ex_docmd_retired::do_exedit(e, ptr::null_mut());
     }
 }
-/// # Safety
-/// Swap storage is borrowed only for the message callback.
-pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let m = read::<*mut c_void>(buffer(), 2);
         if m.is_null() || super::read_at::<*mut u8>(m, offsets(), 3).is_null() {

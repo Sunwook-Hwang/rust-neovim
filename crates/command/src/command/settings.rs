@@ -96,9 +96,7 @@ fn source(i: usize) {
         super::ex_docmd_retired::source_runtime_vim_lua(*sn::files().add(i), sn::RUNTIME_FLAGS);
     }
 }
-/// # Safety
-/// Exarg and filetype globals remain live across runtime/autocommand callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg) {
     // SAFETY: `e` is a valid `Exarg` with NUL-terminated `(*e).arg` on the editor thread.
     unsafe {
         let arg_ptr = (*e).arg;
@@ -202,9 +200,8 @@ pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
         }
     }
 }
-/// # Safety
-/// Evaluation returns Native-owned strings; error suppression and message services remain live.
-pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg == 0 {
             let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast());
@@ -227,9 +224,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg strings and Native highlight/message services follow original contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if *(*e).arg == 0 && *(*e).cmd.add(2) == b'!' {
             super::ex_docmd_retired::msg(c"Greetings, Vim user!".as_ptr().cast(), 0);
@@ -237,9 +233,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg) {
         super::ex_docmd_retired::do_highlight((*e).arg, (*e).forceit != 0, false);
     }
 }
-/// # Safety
-/// Current buffer is reacquired after option callbacks; filetype flag is not retained across reentry.
-pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg) {
     // SAFETY: `e` is a valid `Exarg` with NUL-terminated `(*e).arg` on the editor thread.
     unsafe {
         if *did_filetype() {
@@ -265,17 +259,15 @@ pub extern "C" fn reovim_set_no_hlsearch(flag: bool) {
         );
     }
 }
-/// # Safety
-/// Native highlighting and redraw services follow original contracts.
-pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg) {
+pub(crate) extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         reovim_set_no_hlsearch(true);
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(*sn::ids().add(1));
     }
 }
-/// # Safety
-/// Exarg stores a borrowed translated error string when execution is not skipped.
-pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg) {
+pub(crate) extern "C" fn reovim_ex_ni(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).skip == 0 {
             (*e).errmsg = c"E319: The command is not available in this version"
@@ -285,9 +277,8 @@ pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Script getter returns Native-owned storage; skipped-script cleanup preserves ownership.
-pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).skip == 0 {
             reovim_ex_ni(e);
@@ -297,9 +288,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exarg stores the Native borrowed translated invalid-command string.
-pub unsafe extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg) {
+pub(crate) extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         (*e).errmsg = c"E476: Invalid command".as_ptr().cast_mut().cast();
     }

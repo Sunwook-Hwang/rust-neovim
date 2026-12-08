@@ -109,9 +109,18 @@ fn s(text: &CStr) -> *const u8 {
 }
 
 #[inline(always)]
+fn borrowed_cstr(text: &CStr) -> ApiString {
+    ApiString {
+        data: text.as_ptr().cast_mut().cast(),
+        size: text.to_bytes().len(),
+    }
+}
+
+#[inline(always)]
 unsafe fn borrowed(text: *const u8) -> ApiString {
     ApiString {
         data: text.cast_mut(),
+        // SAFETY: Caller passes a valid NUL-terminated byte string.
         size: unsafe { string_len(text) },
     }
 }
@@ -510,11 +519,12 @@ use crate::value::mbyte::retired::get_encoding_name;
 pub(super) use crate::value::mbyte::retired::mb_copy_char;
 pub(super) use crate::value::mbyte::retired::utf_head_off;
 #[inline]
-pub(super) unsafe extern "C" fn expand_env_save(src: *mut u8) -> *mut u8 {
+pub(super) extern "C" fn expand_env_save(src: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated string on the editor main thread.
     unsafe { crate::environment::expand::expand_env_save_c(src.cast_const().cast()) }
 }
 #[inline]
-pub(super) unsafe extern "C" fn expand_env_esc(
+pub(super) extern "C" fn expand_env_esc(
     srcp: *const u8,
     dst: *mut u8,
     dstlen: i32,
@@ -522,6 +532,7 @@ pub(super) unsafe extern "C" fn expand_env_esc(
     one: bool,
     prefix: *mut u8,
 ) -> usize {
+    // SAFETY: Caller passes valid source/destination buffers on the editor main thread.
     unsafe {
         crate::environment::expand::reovim_expand_env_esc(
             srcp,
@@ -537,11 +548,13 @@ use crate::completion::retired::ExpandInit;
 pub(super) use crate::text_unicode::entry_del_trailing_spaces as del_trailing_spaces;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 #[inline]
-unsafe extern "C" fn save_typeahead(tp: *mut c_void) {
+extern "C" fn save_typeahead(tp: *mut c_void) {
+    // SAFETY: Caller passes valid `tasave_T` storage on the editor main thread.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(tp.cast()) }
 }
 #[inline]
-unsafe extern "C" fn restore_typeahead(tp: *mut c_void) {
+extern "C" fn restore_typeahead(tp: *mut c_void) {
+    // SAFETY: Caller passes previously saved `tasave_T` storage on the editor main thread.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(tp.cast()) }
 }
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
@@ -567,16 +580,15 @@ pub(super) extern "C" fn add_win_cmd_modifiers(
     }
 }
 #[inline]
-unsafe extern "C" fn home_replace(
-    buf: *mut c_void,
+extern "C" fn home_replace(
+    buf: *const c_void,
     src: *const u8,
     dst: *mut u8,
     dstlen: usize,
     one: bool,
 ) -> usize {
-    unsafe {
-        crate::environment::home::home_replace_c(buf.cast_const().cast(), src, dst, dstlen, one)
-    }
+    // SAFETY: Caller passes valid buffer/source/destination pointers on the editor main thread.
+    unsafe { crate::environment::home::home_replace_c(buf.cast(), src, dst, dstlen, one) }
 }
 pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
@@ -589,13 +601,14 @@ pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff as stuffReadbuff;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
-unsafe fn create_environment(
+fn create_environment(
     env: *mut c_void,
     clear_env: bool,
     is_terminal: bool,
     is_rpc: bool,
     pty_name: *const u8,
 ) -> *mut c_void {
+    // SAFETY: Main-thread job environment creation with optional dict/pty pointers.
     unsafe {
         (crate::value::expression::evaluator::job_environment::job_environment_funcs_retired::create_environment(env.cast_const().cast(), clear_env, is_terminal, is_rpc, pty_name)).cast()
     }
@@ -665,7 +678,8 @@ pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throw
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
 pub(super) use crate::value::typval_retired::entry_tv_dict_add_str as tv_dict_add_str;
 #[inline]
-unsafe fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32) {
+fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32) {
+    // SAFETY: `OptVal` matches `OptionValue` C layout on the editor main thread.
     unsafe {
         crate::options::option_retired::c_set_option_direct(
             opt_idx,
@@ -731,11 +745,12 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize as scre
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 pub(crate) use crate::value::window::retired::win_split;
 #[inline]
-pub(crate) unsafe extern "C-unwind" fn eval_to_string(
+pub(crate) extern "C-unwind" fn eval_to_string(
     arg: *mut u8,
     convert: bool,
     use_sandbox: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a NUL-terminated expression string on the editor main thread.
     unsafe {
         crate::value::expression::evaluator::retired::eval_to_string(
             arg.cast(),
@@ -747,7 +762,8 @@ pub(crate) unsafe extern "C-unwind" fn eval_to_string(
 }
 pub(crate) use crate::message::reovim_msg as msg;
 #[inline]
-unsafe fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32) {
+fn set_option_value_give_err(opt_idx: i32, value: OptVal, opt_flags: i32) {
+    // SAFETY: `OptVal` matches `OptionValue` C layout on the editor main thread.
     unsafe {
         crate::options::option_retired::c_set_option_value_give_err(
             opt_idx,
@@ -762,7 +778,7 @@ pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_list as listdigrap
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_put as putdigraph;
 #[inline]
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C-unwind" fn find_pattern_in_path(
+extern "C-unwind" fn find_pattern_in_path(
     ptr: *mut u8,
     dir: i32,
     len: usize,
@@ -776,6 +792,7 @@ unsafe extern "C-unwind" fn find_pattern_in_path(
     forceit: bool,
     all: bool,
 ) {
+    // SAFETY: Caller passes a valid pattern slice pointer on the editor main thread.
     unsafe {
         crate::search::patterns::retired::entry_find_pattern_in_path(
             ptr,
@@ -804,7 +821,7 @@ pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_red
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
+pub(super) extern "C-unwind" fn ExpandGeneric(
     pat: *const u8,
     xp: *mut c_void,
     regmatch: *mut c_void,
@@ -813,6 +830,7 @@ pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
     func: Option<CompleteGetter>,
     escaped: bool,
 ) {
+    // SAFETY: Caller passes valid expand context, pattern, and output pointers on editor thread.
     unsafe {
         crate::completion::retired::ExpandGeneric(
             pat,
@@ -828,7 +846,8 @@ pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
 use crate::message::reovim_emsg_multiline as emsg_multiline;
 use crate::value::expression::evaluator::retired::callback_call;
 #[inline]
-pub(crate) unsafe extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
+pub(crate) extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
+    // SAFETY: Caller passes a valid `oparg_T` pointer on the editor main thread.
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd(oap.cast(), toplevel) }
 }
 pub(crate) use crate::completion::user_context::usercmd_retired::do_ucmd;
@@ -845,7 +864,7 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
 #[inline]
 #[allow(clippy::too_many_arguments)]
-unsafe fn channel_job_start(
+fn channel_job_start(
     argv: *mut *mut u8,
     exepath: *const u8,
     on_stdout: CallbackReader,
@@ -862,6 +881,7 @@ unsafe fn channel_job_start(
     env: *mut c_void,
     status_out: *mut i64,
 ) -> *mut c_void {
+    // SAFETY: Caller passes valid job arguments and callback structs matching C layout.
     unsafe {
         crate::event::channel::retired::channel_job_start(
             argv,
@@ -936,17 +956,17 @@ pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8) {
-    unsafe {
-        set_option_value_give_err(
-            OPT_FILETYPE,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: borrowed(arg),
-            },
-            OPT_LOCAL,
-        );
-    }
+pub(super) extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8) {
+    // SAFETY: `arg` is a valid NUL-terminated filetype string on the editor main thread.
+    let data = unsafe { borrowed(arg) };
+    set_option_value_give_err(
+        OPT_FILETYPE,
+        OptVal {
+            kind: OPT_VAL_STRING,
+            data,
+        },
+        OPT_LOCAL,
+    );
 }
 
 pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
@@ -998,12 +1018,13 @@ pub(super) fn reovim_filename_source_line() -> i32 {
     unsafe { *(sourcing_entry().cast::<i32>()) }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_filename_expand_one(
+pub(super) extern "C-unwind" fn reovim_filename_expand_one(
     arg: *mut u8,
     context: i32,
     flags: i32,
     mode: i32,
 ) -> *mut u8 {
+    // SAFETY: Stack `xp` matches `sizeof(expand_T) == 392` and alignment 8 on the editor thread.
     unsafe {
         let mut xp = [0u64; 49]; // sizeof(expand_T) == 392, align 8
         let p = xp.as_mut_ptr().cast::<c_void>();
@@ -1015,10 +1036,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_filename_expand_one(
 
 pub(super) fn reovim_normal_command_stack_check(_expected: i32) {}
 
-pub(super) unsafe extern "C-unwind" fn reovim_normal_command_multiline(
-    text: *const u8,
-    multiline: bool,
-) {
+pub(super) extern "C-unwind" fn reovim_normal_command_multiline(text: *const u8, multiline: bool) {
+    // SAFETY: Caller passes a valid NUL-terminated error string on the editor main thread.
     unsafe {
         emsg_multiline(text, s(c"emsg"), HLF_E, multiline);
     }
@@ -1046,13 +1065,14 @@ pub(super) fn reovim_ui_command_log(channel: u64) {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
+pub(super) extern "C-unwind" fn reovim_ui_command_lua(
     kind: i32,
     mods: *const u8,
     modslen: usize,
     arg: *const u8,
     err: *mut ApiError,
 ) {
+    // SAFETY: Caller passes valid `mods`, `arg`, and `err` pointers on the editor main thread.
     unsafe {
         if kind == 0 {
             let mut items = [
@@ -1078,7 +1098,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
                 items: items.as_mut_ptr(),
             };
             nlua_exec(
-                borrowed(s(c"vim.health._check(...)")),
+                borrowed_cstr(c"vim.health._check(...)"),
                 ptr::null(),
                 args,
                 K_RET_NIL_BOOL,
@@ -1098,7 +1118,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
                 items: items.as_mut_ptr(),
             };
             nlua_exec(
-                borrowed(s(c"require'vim._core.ex_cmd'.ex_lsp(...)")),
+                borrowed_cstr(c"require'vim._core.ex_cmd'.ex_lsp(...)"),
                 ptr::null(),
                 args,
                 K_RET_NIL_BOOL,
@@ -1109,7 +1129,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *const u8) {
+pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated or null `message` on the editor main thread.
     unsafe {
         match kind {
             0 => {
@@ -1152,21 +1173,22 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_error(kind: i32, messag
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
-    unsafe {
-        set_option_direct(
-            OPT_EVENTIGNORE,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: borrowed(value),
-            },
-            0,
-            SID_NONE,
-        );
-    }
+pub(crate) extern "C" fn reovim_dispatch_eventignore(value: *const u8) {
+    // SAFETY: `value` is a valid NUL-terminated `'eventignore'` value on the editor main thread.
+    let data = unsafe { borrowed(value) };
+    set_option_direct(
+        OPT_EVENTIGNORE,
+        OptVal {
+            kind: OPT_VAL_STRING,
+            data,
+        },
+        0,
+        SID_NONE,
+    );
 }
 
-pub(crate) unsafe extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bool {
+pub(crate) extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bool {
+    // SAFETY: Caller passes a valid `buf_T*` whose `b_p_ma` sits at byte offset 10584.
     unsafe { *(buffer.cast::<u8>().add(10584)) != 0 }
 }
 
@@ -1175,7 +1197,7 @@ pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
     unsafe { reovim_text_gettext(get_text_locked_msg()) }
 }
 
-pub(super) unsafe extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
+pub(super) extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
     // SAFETY: Caller passes a valid `buf_T*`.
     unsafe { *(buf.cast::<u8>().add(224).cast::<i64>()) }
 }
@@ -1205,13 +1227,11 @@ pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_command_restart_session(
-    args: ApiArray,
-    err: *mut ApiError,
-) {
+pub(super) extern "C-unwind" fn reovim_command_restart_session(args: ApiArray, err: *mut ApiError) {
+    // SAFETY: Static Lua chunk string and live `ApiError` pointer on the editor main thread.
     unsafe {
         nlua_exec(
-            borrowed(s(c"require'vim._core.server'.ex_session_restart(...)")),
+            borrowed_cstr(c"require'vim._core.server'.ex_session_restart(...)"),
             ptr::null(),
             args,
             K_RET_NIL_BOOL,
@@ -1221,19 +1241,16 @@ pub(super) unsafe extern "C-unwind" fn reovim_command_restart_session(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_command_restart_canonical(
-    err: *mut ApiError,
-) -> ApiObject {
+pub(super) extern "C-unwind" fn reovim_command_restart_canonical(err: *mut ApiError) -> ApiObject {
+    let empty = ApiArray {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    // SAFETY: Static Lua chunk string and live `ApiError` pointer on the editor main thread.
     unsafe {
-        let empty = ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
         nlua_exec(
-            borrowed(s(
-                c"return require('vim._core.server').restart_canonical_addr",
-            )),
+            borrowed_cstr(c"return require('vim._core.server').restart_canonical_addr"),
             ptr::null(),
             empty,
             K_RET_OBJECT,
@@ -1253,43 +1270,40 @@ pub(super) fn reovim_command_restart_argv() -> *const List {
 }
 
 pub(super) fn reovim_command_restart_environment() -> *mut c_void {
-    // SAFETY: Main-thread environment creation with null optional args.
-    unsafe { create_environment(ptr::null_mut(), false, false, false, ptr::null()) }
+    create_environment(ptr::null_mut(), false, false, false, ptr::null())
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_command_restart_job(
+pub(super) extern "C-unwind" fn reovim_command_restart_job(
     argv: *mut *mut u8,
     path: *const u8,
     env: *mut c_void,
     forward: bool,
     status: *mut i64,
 ) -> *mut c_void {
-    unsafe {
-        let on_out = CallbackReader([0u8; 64]);
-        let mut on_err = CallbackReader([0u8; 64]);
-        on_err.0[50] = u8::from(forward); // offsetof(CallbackReader, fwd_err) == 50
-        let on_exit = Callback {
-            data: ptr::null_mut(),
-            kind: 0,
-        };
-        channel_job_start(
-            argv,
-            path,
-            on_out,
-            on_err,
-            on_exit,
-            false,
-            true,
-            true,
-            true,
-            0, // kChannelStdinPipe
-            ptr::null(),
-            0,
-            0,
-            env,
-            status,
-        )
-    }
+    let on_out = CallbackReader([0u8; 64]);
+    let mut on_err = CallbackReader([0u8; 64]);
+    on_err.0[50] = u8::from(forward); // offsetof(CallbackReader, fwd_err) == 50
+    let on_exit = Callback {
+        data: ptr::null_mut(),
+        kind: 0,
+    };
+    channel_job_start(
+        argv,
+        path,
+        on_out,
+        on_err,
+        on_exit,
+        false,
+        true,
+        true,
+        true,
+        0, // kChannelStdinPipe
+        ptr::null(),
+        0,
+        0,
+        env,
+        status,
+    )
 }
 
 pub(super) fn reovim_command_execution_ask() -> i32 {
@@ -1311,7 +1325,8 @@ pub(super) fn reovim_commandline_has_ui() -> bool {
     unsafe { ui_has(0) } // kUICmdline == 0
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_commandline_debug(text: *const u8) {
+pub(super) extern "C-unwind" fn reovim_commandline_debug(text: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated debug command string on the editor thread.
     unsafe {
         do_debug(text.cast_mut());
     }
@@ -1467,7 +1482,8 @@ pub(crate) mod setting_native {
     /// Former `SettingHost.evaluate`.
     pub(crate) use super::eval_to_string as evaluate;
     /// Former `SettingHost.kind`.
-    pub(crate) unsafe fn kind(kind: *const u8) {
+    pub(crate) fn kind(kind: *const u8) {
+        // SAFETY: `msg_ext_set_kind` accepts a NUL-terminated kind string on the editor thread.
         unsafe {
             let f: unsafe extern "C" fn(*const u8) =
                 core::mem::transmute(msg_ext_set_kind as *const ());
@@ -1532,7 +1548,7 @@ pub(crate) mod feature_native {
             .cast::<i32>()
     }
     #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn find(
+    pub(crate) fn find(
         ptr: *mut u8,
         dir: i32,
         len: usize,
@@ -1546,22 +1562,20 @@ pub(crate) mod feature_native {
         forceit: bool,
         all: bool,
     ) {
-        unsafe {
-            super::find_pattern_in_path(
-                ptr,
-                dir,
-                len,
-                whole,
-                skip_comments,
-                type_,
-                count,
-                action,
-                start_lnum,
-                end_lnum,
-                forceit,
-                all,
-            )
-        }
+        super::find_pattern_in_path(
+            ptr,
+            dir,
+            len,
+            whole,
+            skip_comments,
+            type_,
+            count,
+            action,
+            start_lnum,
+            end_lnum,
+            forceit,
+            all,
+        )
     }
 }
 
@@ -1620,7 +1634,8 @@ pub(crate) mod directory_native {
             .cast::<*mut u8>()
     }
     pub(crate) const NO_SYMLINKS: u8 = 126; // CPO_NOSYMLINKS
-    pub(crate) unsafe fn chdir(dir: *mut u8) -> i32 {
+    pub(crate) fn chdir(dir: *mut u8) -> i32 {
+        // SAFETY: `vim_chdir` accepts a NUL-terminated path string on the editor main thread.
         unsafe {
             let f: unsafe extern "C" fn(*mut u8) -> i32 =
                 core::mem::transmute(vim_chdir as *const ());
@@ -1745,7 +1760,8 @@ pub mod filename_native {
             f(text)
         }
     }
-    pub(crate) unsafe fn cursor_filename(options: i32, count: i32, lnum: *mut i32) -> *mut u8 {
+    pub(crate) fn cursor_filename(options: i32, count: i32, lnum: *mut i32) -> *mut u8 {
+        // SAFETY: `file_name_at_cursor` runs on the editor main thread with valid `lnum` out-ptr.
         unsafe {
             let f: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8 =
                 core::mem::transmute(file_name_at_cursor as *const ());
@@ -1753,7 +1769,7 @@ pub mod filename_native {
         }
     }
     pub(crate) use super::reovim_filename_source_name as sourcing_name;
-    pub(crate) unsafe fn modify(
+    pub(crate) fn modify(
         src: *mut u8,
         tilde: bool,
         used: *mut usize,
@@ -1761,6 +1777,7 @@ pub mod filename_native {
         owned: *mut *mut u8,
         length: *mut usize,
     ) -> i32 {
+        // SAFETY: `modify_fname` runs on the editor main thread with valid output pointers.
         unsafe {
             let f: unsafe extern "C" fn(
                 *mut u8,
@@ -1773,12 +1790,13 @@ pub mod filename_native {
             f(src, tilde, used, result, owned, length)
         }
     }
-    pub(crate) unsafe fn callback_call(
+    pub(crate) fn callback_call(
         callback: *mut ValueCallback,
         argc: i32,
         argv: *mut Value,
         result: *mut Value,
     ) -> bool {
+        // SAFETY: `callback_call` invokes a live callback on the editor main thread.
         unsafe {
             let f: unsafe extern "C-unwind" fn(
                 *mut ValueCallback,
@@ -1789,26 +1807,29 @@ pub mod filename_native {
             f(callback, argc, argv, result)
         }
     }
-    pub(crate) unsafe fn set_callback(option: *mut u8, callback: *mut ValueCallback) -> i32 {
+    pub(crate) fn set_callback(option: *mut u8, callback: *mut ValueCallback) -> i32 {
+        // SAFETY: `option_set_callback_func` updates an option callback on the editor thread.
         unsafe {
             let f: unsafe extern "C" fn(*mut u8, *mut ValueCallback) -> i32 =
                 core::mem::transmute(option_set_callback_func as *const ());
             f(option, callback)
         }
     }
-    pub(crate) unsafe fn free_callback(callback: *mut ValueCallback) {
+    pub(crate) fn free_callback(callback: *mut ValueCallback) {
+        // SAFETY: `callback_free` releases a live callback on the editor main thread.
         unsafe {
             let f: unsafe extern "C" fn(*mut ValueCallback) =
                 core::mem::transmute(callback_free as *const ());
             f(callback)
         }
     }
-    pub(crate) unsafe fn reference(
+    pub(crate) fn reference(
         callback: *mut ValueCallback,
         copy: i32,
         ht_stack: *mut c_void,
         list_stack: *mut c_void,
     ) -> bool {
+        // SAFETY: `set_ref_in_callback` marks GC references on the editor main thread.
         unsafe {
             let f: unsafe extern "C" fn(*mut ValueCallback, i32, *mut c_void, *mut c_void) -> bool =
                 core::mem::transmute(set_ref_in_callback as *const ());
@@ -1895,12 +1916,12 @@ pub mod normal_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) unsafe fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
-        unsafe { super::save_typeahead(saved.cast()) }
+    pub(crate) fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
+        super::save_typeahead(saved.cast())
     }
     #[inline]
-    pub(crate) unsafe fn restore_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
-        unsafe { super::restore_typeahead(saved.cast()) }
+    pub(crate) fn restore_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
+        super::restore_typeahead(saved.cast())
     }
     #[inline]
     pub(crate) fn ex_getter() -> Option<Getter> {
@@ -1983,32 +2004,30 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<bool>()
     }
-    pub(crate) unsafe fn detach(channel: u64, force: bool, error: *mut ApiError) {
+    pub(crate) fn detach(channel: u64, force: bool, error: *mut ApiError) {
+        // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.
         unsafe {
             let f: unsafe extern "C" fn(u64, bool, *mut ApiError) =
                 core::mem::transmute(reovim_api_direct_nvim__chan_set_detach as *const ());
             f(channel, force, error)
         }
     }
-    pub(crate) unsafe fn kind(kind: *const u8) {
+    pub(crate) fn kind(kind: *const u8) {
+        // SAFETY: `msg_ext_set_kind` accepts a NUL-terminated kind string on the editor thread.
         unsafe {
             let f: unsafe extern "C" fn(*const u8) =
                 core::mem::transmute(msg_ext_set_kind as *const ());
             f(kind)
         }
     }
-    pub(crate) unsafe fn home_replace(
+    pub(crate) fn home_replace(
         buffer: *const c_void,
         source: *const u8,
         destination: *mut u8,
         size: usize,
         one: bool,
     ) -> usize {
-        unsafe {
-            let f: unsafe extern "C" fn(*const c_void, *const u8, *mut u8, usize, bool) -> usize =
-                core::mem::transmute(super::home_replace as *const ());
-            f(buffer, source, destination, size, one)
-        }
+        super::home_replace(buffer, source, destination, size, one)
     }
 }
 
@@ -2197,7 +2216,8 @@ pub(crate) mod commandline_native {
             .cast::<*mut u8>()
     }
     #[inline]
-    pub(crate) unsafe fn find_breakpoint(file: bool, name: *const u8, line: i32) -> i32 {
+    pub(crate) fn find_breakpoint(file: bool, name: *const u8, line: i32) -> i32 {
+        // SAFETY: `dbg_find_breakpoint` accepts a NUL-terminated name on the editor main thread.
         unsafe {
             let f: unsafe extern "C" fn(bool, *const u8, i32) -> i32 =
                 core::mem::transmute(dbg_find_breakpoint as *const ());
@@ -2205,7 +2225,8 @@ pub(crate) mod commandline_native {
         }
     }
     #[inline]
-    pub(crate) unsafe fn breakpoint(name: *const u8, line: i32) {
+    pub(crate) fn breakpoint(name: *const u8, line: i32) {
+        // SAFETY: `dbg_breakpoint` accepts a NUL-terminated name on the editor main thread.
         unsafe {
             let f: unsafe extern "C" fn(*const u8, i32) =
                 core::mem::transmute(dbg_breakpoint as *const ());
@@ -2454,9 +2475,8 @@ pub extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
 macro_rules! ex_cmd {
     ($name:ident, $target:path) => {
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(eap: *mut Exarg) {
-            // SAFETY: Ex command table dispatch passes a live `Exarg*` on the editor main thread.
-            unsafe { $target(eap) }
+        pub extern "C-unwind" fn $name(eap: *mut Exarg) {
+            $target(eap)
         }
     };
 }

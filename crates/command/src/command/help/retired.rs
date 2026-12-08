@@ -37,7 +37,7 @@ pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find
 pub(crate) use crate::value::window::retired::win_split;
 
 #[inline]
-pub(super) unsafe fn do_in_path(
+pub(super) fn do_in_path(
     path: *mut u8,
     prefix: *const u8,
     name: *const u8,
@@ -48,6 +48,7 @@ pub(super) unsafe fn do_in_path(
     // SAFETY: Neovim's `do_in_path` C ABI callback accepts `extern "C-unwind"` function pointers.
     let callback: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool =
         unsafe { core::mem::transmute(callback) };
+    // SAFETY: Caller passes valid path/prefix/name pointers on the editor main thread.
     unsafe {
         crate::runtime::retired::c_do_in_path(
             path.cast_const(),
@@ -100,10 +101,10 @@ fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-unsafe fn borrowed(text: *const u8) -> ApiString {
+fn borrowed_cstr(text: &CStr) -> ApiString {
     ApiString {
-        data: text.cast_mut(),
-        size: unsafe { string_len(text) },
+        data: text.as_ptr().cast_mut().cast(),
+        size: text.to_bytes().len(),
     }
 }
 
@@ -112,16 +113,17 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
 
 /// `reovim_help_lua`: run `vim._core.help.resolve_tag()` (kind 0) or `.local_additions()`.
 /// `escape_subject` is native (`native.rs`).
-pub(super) unsafe fn help_lua(kind: i32, error: *mut ApiError) -> ApiObject {
+pub(super) fn help_lua(kind: i32, error: *mut ApiError) -> ApiObject {
+    let empty = ApiArray {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    // SAFETY: Static Lua chunk string and live `ApiError` pointer on the editor main thread.
     unsafe {
-        let empty = ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
         if kind == 0 {
             return nlua_exec(
-                borrowed(s(c"return require'vim._core.help'.resolve_tag()")),
+                borrowed_cstr(c"return require'vim._core.help'.resolve_tag()"),
                 ptr::null(),
                 empty,
                 RET_OBJECT,
@@ -130,7 +132,7 @@ pub(super) unsafe fn help_lua(kind: i32, error: *mut ApiError) -> ApiObject {
             );
         }
         nlua_exec(
-            borrowed(s(c"return require'vim._core.help'.local_additions()")),
+            borrowed_cstr(c"return require'vim._core.help'.local_additions()"),
             ptr::null(),
             empty,
             RET_NIL_BOOL,
@@ -141,7 +143,7 @@ pub(super) unsafe fn help_lua(kind: i32, error: *mut ApiError) -> ApiObject {
 }
 
 /// `reovim_help_set_option`: `set_option_direct(index, CSTR_AS_OPTVAL(value), flags, sid)`.
-pub(crate) unsafe extern "C-unwind" fn reovim_help_native_set_option(
+pub(crate) extern "C-unwind" fn reovim_help_native_set_option(
     index: i32,
     value: *const u8,
     flags: i32,
@@ -163,12 +165,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_help_native_set_option(
 }
 
 /// `reovim_help_expand_directory`: expand `arg` with a fresh `expand_T` of `context`.
-pub(super) unsafe fn help_expand_directory(
-    arg: *mut u8,
-    context: i32,
-    flags: i32,
-    mode: i32,
-) -> *mut u8 {
+pub(super) fn help_expand_directory(arg: *mut u8, context: i32, flags: i32, mode: i32) -> *mut u8 {
     let mut xp = Expand([0; EXPAND_SIZE]);
     // SAFETY: `xp` provides aligned `expand_T` scratch storage on the editor main thread.
     unsafe {

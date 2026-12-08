@@ -173,9 +173,8 @@ pub extern "C" fn reovim_cmd_expression_locked() -> bool {
             && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
     }
 }
-/// # Safety
-/// Suspend callbacks observe completed autowrite and original UI notification order.
-pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).forceit == 0 {
             reovim_cmd_autowrite_all();
@@ -229,9 +228,8 @@ pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
         }
     }
 }
-/// # Safety
-/// Ex sleep arguments obey Native milliseconds/seconds syntax and cursor lifetime.
-pub unsafe extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if super::ex_docmd_retired::cursor_valid(window()) != 0 {
             super::ex_docmd_retired::setcursor_mayforce(window(), true);

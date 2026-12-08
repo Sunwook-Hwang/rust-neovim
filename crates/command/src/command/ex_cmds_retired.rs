@@ -125,7 +125,8 @@ pub(super) use crate::storage::buffer_retired::buf_valid;
 pub(super) use crate::storage::buffer_retired::buflist_altfpos;
 pub(super) use crate::value::window::retired::win_valid_any_tab;
 #[inline]
-unsafe fn buflist_findfmark(buf: *mut c_void) -> *mut Position {
+fn buflist_findfmark(buf: *mut c_void) -> *mut Position {
+    // SAFETY: Caller passes a valid `buf_T*` on the editor main thread.
     unsafe { (crate::storage::buffer_retired::buflist_findfmark(buf)).cast() }
 }
 pub(super) use crate::command::help::retired::prepare_help_buffer;
@@ -142,7 +143,8 @@ pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as 
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::curwin_init;
 #[inline]
-pub(super) unsafe fn buf_spname(buf: *mut c_void) -> *const u8 {
+pub(super) fn buf_spname(buf: *mut c_void) -> *const u8 {
+    // SAFETY: Caller passes a valid `buf_T*` on the editor main thread.
     unsafe {
         (crate::storage::buffer_retired::buf_spname(buf))
             .cast_const()
@@ -374,8 +376,9 @@ pub(super) static reovim_buffer_command_ids: [i32; 23] = [
 
 pub(super) use super::write_commands::reovim_write_deleted as delbuf_msg;
 
-pub(super) unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
+pub(super) extern "C" fn reovim_file_edit_case(text: *mut u8) {
     #[cfg(any(target_os = "macos", windows))]
+    // SAFETY: Caller passes a valid writable NUL-terminated path buffer.
     unsafe {
         path_fix_case(text);
     }
@@ -383,15 +386,17 @@ pub(super) unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
     let _ = text;
 }
 
-pub(super) unsafe extern "C" fn reovim_file_edit_last_position(buffer: *mut c_void) -> Position {
+pub(super) extern "C" fn reovim_file_edit_last_position(buffer: *mut c_void) -> Position {
+    // SAFETY: `buflist_findfmark` returns a valid `pos_T*` for `buffer`.
     unsafe { *buflist_findfmark(buffer) }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
+pub(super) extern "C-unwind" fn reovim_file_edit_autocmd_retval(
     event: i32,
     buffer: *mut c_void,
     result: *mut i32,
 ) {
+    // SAFETY: Caller passes a valid `buf_T*` and writable `result` pointer on the editor thread.
     unsafe {
         apply_autocmds_retval(
             event,
@@ -455,7 +460,8 @@ pub(crate) mod substitution_native {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
+pub(super) extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated string on the editor main thread.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(0, s) }
 }
 

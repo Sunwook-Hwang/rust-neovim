@@ -1017,25 +1017,16 @@ pub(crate) extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
         ptr::null()
     }
 }
-/// # Safety
-/// Global callback storage is live and cleanup is delegated to Native callback ownership.
 pub extern "C" fn reovim_free_findfunc() {
-    unsafe {
-        native::free_callback(native::find_callback());
-    }
+    native::free_callback(native::find_callback());
 }
-/// # Safety
-/// Callback tracing follows Native GC's copy identifier and null auxiliary stack contracts.
 pub extern "C" fn reovim_ref_findfunc(copy: i32) -> bool {
-    // SAFETY: Global findfunc callback is live and `copy` is the active GC copy ID.
-    unsafe {
-        native::reference(
-            native::find_callback(),
-            copy,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    }
+    native::reference(
+        native::find_callback(),
+        copy,
+        ptr::null_mut(),
+        ptr::null_mut(),
+    )
 }
 
 #[cfg(test)]

@@ -534,9 +534,8 @@ pub(crate) fn bounded_write_slice(out: &mut [u8], parts: &[&[u8]]) -> usize {
     full
 }
 
-/// # Safety
-/// Command and argv are NUL terminated; fixed-size formatting preserves Native truncation before synchronous execution.
-pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
+pub(crate) extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
+    // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         let mut command = [0u8; 1024];
         let mods = &*native::modifiers();
