@@ -6,7 +6,7 @@ use core::{
     ptr,
 };
 use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef, buf, win,
+    FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
 /// Zero-initialized stack storage with the size and alignment (8) of a C local (`exarg_T`,
@@ -26,6 +26,14 @@ impl<const N: usize> Scratch<N> {
 
 /// `sizeof(save_state_T)`: the `save_state_T saved;` scratch.
 const SAVE_STATE_SIZE: usize = 224;
+
+/// Typed offset for `win_T.w_grid_view` (`GridView`).
+const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
+    FieldOffset::new(win::GRIDVIEW.offset());
+
+/// Typed offset for `win_T.w_config` (`WinConfig`).
+const WIN_CONFIG: FieldOffset<WindowTag, crate::value::abi_types::Config> =
+    FieldOffset::new(win::CONFIG.offset());
 
 /// Safe Rust thread-local popup menu runtime state, replacing the zeroed
 /// `SyncCell<PumState>` global in `popupmenu/retired.rs`.
@@ -135,23 +143,28 @@ use crate::cursor::viewport::reovim_validate_cheight as validate_height;
 use crate::cursor::viewport::reovim_validate_cursor_col as validate_column;
 const EXARG_SIZE: usize = 192;
 const FUZZY_FLAG: u32 = 128;
-const CASE_FOLD: i32 = 1 << 10;
 const COMMAND_MODE: i32 = 8;
 const REDRAW_NOT_VALID: i32 = 40;
 const LOCAL_OPTION: i32 = 2;
 const REDRAW_SOME_VALID: i32 = 35;
-fn string_width_with_options(text: &CStr, widths: &crate::unicode::WidthOptions) -> i32 {
-    // SAFETY: `text` is a valid NUL-terminated `&CStr`; `widths` and Unicode property tables are live.
-    unsafe {
-        crate::text::reovim_text_screen_size(
-            text.as_ptr().cast(),
-            i32::MAX,
-            widths,
-            crate::options::host::unicode_property(),
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        )
-    }
+
+/// Computes the screen display width of a byte slice using live display width tables.
+fn bytes_display_width(bytes: &[u8]) -> i32 {
+    crate::grid::controller::with_width_table(|table| {
+        let mut offset = 0usize;
+        let mut width = 0i32;
+        while offset < bytes.len() && bytes[offset] != 0 {
+            let slice = &bytes[offset..];
+            let cells = if slice[0] < 128 {
+                i32::from(table.chartab[slice[0] as usize] & 7)
+            } else {
+                crate::grid::controller::slice_ptr2cells(slice, table)
+            };
+            width = width.wrapping_add(cells);
+            offset += advance(slice).max(1);
+        }
+        width
+    })
 }
 static PUM_WIDTH_SCAN_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -201,34 +214,35 @@ fn fnv1a_opt_bytes(mut hash: u64, bytes: Option<&[u8]>) -> u64 {
     }
 }
 
-#[cfg(test)]
 type PumItemSlices<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, Option<&'a [u8]>);
 
-#[cfg(test)]
-fn pum_slices_fingerprint(items: &[PumItemSlices<'_>]) -> u64 {
+#[derive(Clone, Copy)]
+struct PumItemView<'a> {
+    text: Option<&'a CStr>,
+    kind: Option<&'a CStr>,
+    extra: Option<&'a CStr>,
+    info: Option<&'a CStr>,
+    abbreviation_highlight: i32,
+    kind_highlight: i32,
+}
+
+impl<'a> PumItemView<'a> {
+    #[inline]
+    fn field(self, field: PumItemField) -> Option<&'a CStr> {
+        match field {
+            PumItemField::Text => self.text,
+            PumItemField::Kind => self.kind,
+            PumItemField::Extra => self.extra,
+        }
+    }
+}
+
+fn pum_slices_fingerprint<'a>(items: impl ExactSizeIterator<Item = PumItemSlices<'a>>) -> u64 {
     let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &(items.len() as u64).to_le_bytes());
-    for &(text, kind, extra) in items {
+    for (text, kind, extra) in items {
         hash = fnv1a_opt_bytes(hash, text);
         hash = fnv1a_opt_bytes(hash, kind);
         hash = fnv1a_opt_bytes(hash, extra);
-    }
-    hash
-}
-
-unsafe fn pum_items_fingerprint(items: &[PopupItem]) -> u64 {
-    let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &(items.len() as u64).to_le_bytes());
-    // SAFETY: caller guarantees every non-null item string pointer is a valid NUL-terminated C string.
-    unsafe {
-        for item in items {
-            for ptr in [item.text, item.kind, item.extra] {
-                let bytes = if ptr.is_null() {
-                    None
-                } else {
-                    Some(core::ffi::CStr::from_ptr(ptr.cast()).to_bytes())
-                };
-                hash = fnv1a_opt_bytes(hash, bytes);
-            }
-        }
     }
     hash
 }
@@ -328,13 +342,8 @@ fn ascii_printable_width_bytes(bytes: &[u8]) -> Option<i32> {
 }
 
 #[inline]
-fn cached_item_width(
-    text: &CStr,
-    widths: &crate::unicode::WidthOptions,
-    cache: &mut PumSizeCache,
-) -> i32 {
-    let bytes = text.to_bytes();
-    if widths.count == 0
+fn cached_item_width(bytes: &[u8], has_cellwidths: bool, cache: &mut PumSizeCache) -> i32 {
+    if !has_cellwidths
         && let Some(w) = ascii_printable_width_bytes(bytes)
     {
         return w;
@@ -343,7 +352,7 @@ fn cached_item_width(
         return w;
     }
     PUM_WIDTH_SCAN_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let w = string_width_with_options(text, widths);
+    let w = bytes_display_width(bytes);
     if cache.non_ascii.len() >= PUM_WIDTH_CACHE_MAX_ENTRIES {
         cache.non_ascii.clear();
     }
@@ -352,63 +361,71 @@ fn cached_item_width(
 }
 
 fn compute_size_cached(changed: bool) {
-    // SAFETY: runs on the editor main thread with valid `pum_state()`, item C strings, and `grid_host()`.
-    unsafe {
-        pum_state(|state| {
-            state.base_width.set(0);
-            state.kind_width.set(0);
-            state.extra_width.set(0);
-            if state.size.get() <= 0 || state.array.get().is_null() {
-                return;
-            }
-            // Width/property/grapheme callbacks only inspect tables; no editor callbacks
-            // run in this scan, so options and item storage remain stable until it ends.
-            let widths = crate::value::mbyte::retired::reovim_width_options();
-            let arabic = crate::value::mbyte::arabic_shaping();
-            let uhex = (*crate::startup::globals_retired::dy_flags
+    pum_state(|state| {
+        state.base_width.set(0);
+        state.kind_width.set(0);
+        state.extra_width.set(0);
+        let size = state.size.get();
+        if size <= 0 || state.array.get().is_null() {
+            return;
+        }
+        // SAFETY: Width/property/grapheme callbacks only inspect tables; no editor callbacks
+        // run in this scan, so options and item storage remain stable until it ends.
+        let widths = unsafe { crate::value::mbyte::retired::reovim_width_options() };
+        let arabic = crate::value::mbyte::arabic_shaping();
+        // SAFETY: `dy_flags` is a live main-thread `u32` global.
+        let uhex = unsafe {
+            (*crate::startup::globals_retired::dy_flags
                 .get()
                 .cast_const()
                 .cast::<u32>()
                 & crate::unicode::DY_FLAG_UHEX)
-                != 0;
-            let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
-            let size = state.size.get();
-            let generation = if changed {
-                bump_pum_array_gen()
-            } else {
-                current_pum_array_gen()
-            };
-            let items = core::slice::from_raw_parts(state.array.get(), size as usize);
-            let fingerprint = pum_items_fingerprint(items);
+                != 0
+        };
+        let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
+        let has_cellwidths = widths.count != 0;
+        let generation = if changed {
+            bump_pum_array_gen()
+        } else {
+            current_pum_array_gen()
+        };
+        let fingerprint = with_pum_item_views(|iter| {
+            pum_slices_fingerprint(iter.map(|item| {
+                (
+                    item.text.map(CStr::to_bytes),
+                    item.kind.map(CStr::to_bytes),
+                    item.extra.map(CStr::to_bytes),
+                )
+            }))
+        });
 
-            let (base, kind, extra) = PUM_SIZE_CACHE.with_borrow_mut(|cache| {
-                if let Some(cached) = cache.lookup(changed, opts_key, generation, size, fingerprint)
-                {
-                    return cached;
-                }
+        let (base, kind, extra) = PUM_SIZE_CACHE.with_borrow_mut(|cache| {
+            if let Some(cached) = cache.lookup(changed, opts_key, generation, size, fingerprint) {
+                return cached;
+            }
+            let (base, kind, extra) = with_pum_item_views(|iter| {
                 let (mut base, mut kind, mut extra) = (0, 0, 0);
-                for item in items {
-                    if !item.text.is_null() {
-                        let text = CStr::from_ptr(item.text.cast());
-                        base = base.max(cached_item_width(text, &widths, cache));
+                for item in iter {
+                    if let Some(text) = item.text {
+                        base = base.max(cached_item_width(text.to_bytes(), has_cellwidths, cache));
                     }
-                    if !item.kind.is_null() {
-                        let text = CStr::from_ptr(item.kind.cast());
-                        kind = kind.max(cached_item_width(text, &widths, cache) + 1);
+                    if let Some(text) = item.kind {
+                        kind = kind.max(cached_item_width(text.to_bytes(), has_cellwidths, cache) + 1);
                     }
-                    if !item.extra.is_null() {
-                        let text = CStr::from_ptr(item.extra.cast());
-                        extra = extra.max(cached_item_width(text, &widths, cache) + 1);
+                    if let Some(text) = item.extra {
+                        extra =
+                            extra.max(cached_item_width(text.to_bytes(), has_cellwidths, cache) + 1);
                     }
                 }
-                cache.store(generation, size, fingerprint, base, kind, extra);
                 (base, kind, extra)
             });
-            state.base_width.set(base);
-            state.kind_width.set(kind);
-            state.extra_width.set(extra);
-        })
-    }
+            cache.store(generation, size, fingerprint, base, kind, extra);
+            (base, kind, extra)
+        });
+        state.base_width.set(base);
+        state.kind_width.set(kind);
+        state.extra_width.set(extra);
+    });
 }
 
 fn should_place_above(
@@ -768,24 +785,16 @@ fn border_width() -> i32 {
     // SAFETY: `popup_border` and `opt_winborder_values` hold valid NUL-terminated C strings.
     unsafe {
         let value = crate::options::bytes(*crate::options::host::popup_border());
-        let none_val = crate::options::bytes(
-            *(&raw const globals_retired::opt_winborder_values)
-                .cast::<*const u8>()
-                .add(7),
-        );
-        let shadow_val = crate::options::bytes(
-            *(&raw const globals_retired::opt_winborder_values)
-                .cast::<*const u8>()
-                .add(3),
-        );
+        let none_val = crate::options::bytes(globals_retired::opt_winborder_values[7].0);
+        let shadow_val = crate::options::bytes(globals_retired::opt_winborder_values[3].0);
         border_width_from_value(value, none_val, shadow_val)
     }
 }
 fn window_attribute(kind: i32) -> i32 {
-    // SAFETY: Main-thread current window and highlight attribute table are live.
+    let local = crate::value::window::host::curwin_live()
+        .map_or(ptr::null_mut(), |w| w.read(win::NS_HL_ATTR));
+    // SAFETY: Main-thread highlight attribute table and optional window-local table are live.
     unsafe {
-        let local = WindowRef::from_raw(*crate::value::window::host::current_win())
-            .map_or(ptr::null_mut(), |w| w.as_live().read(win::NS_HL_ATTR));
         let attrs = if !local.is_null() && *crate::highlight::core::ns_fast() < 0 {
             local
         } else {
@@ -804,19 +813,24 @@ thread_local! {
     /// Scratch buffer for grapheme-cluster-reversed RTL segments.
     static ROW_REVERSED: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
 }
-/// Returns a NUL-terminated copy of `bytes` in `ROW_TEXT` when every byte is printable
-/// ASCII (space to '~'), which displays as itself whatever 'isprint' says. Otherwise
-/// returns `None` and the caller translates with `transstr`.
-fn printable_ascii(bytes: &[u8]) -> Option<*mut u8> {
-    if !is_printable_ascii_bytes(bytes) {
-        return None;
+/// Translates `segment` into `row_text` with trailing NUL, returning the non-NUL byte length:
+/// printable ASCII copies directly; non-ASCII/control bytes invoke `translate_fallback`.
+fn translate_segment_with(
+    segment: &[u8],
+    row_text: &mut Vec<u8>,
+    translate_fallback: impl FnOnce(&mut Vec<u8>) -> usize,
+) -> usize {
+    if is_printable_ascii_bytes(segment) {
+        row_text.clear();
+        row_text.extend_from_slice(segment);
+        row_text.push(0);
+        return segment.len();
     }
-    Some(ROW_TEXT.with_borrow_mut(|row| {
-        row.clear();
-        row.extend_from_slice(bytes);
-        row.push(0);
-        row.as_mut_ptr()
-    }))
+    let len = translate_fallback(row_text).min(row_text.len().saturating_sub(1));
+    if !row_text.is_empty() {
+        row_text[len] = 0;
+    }
+    len
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PumItemField {
@@ -900,16 +914,138 @@ fn step_menu_selection(current: i32, is_non_empty: &[bool], delta: i32) -> i32 {
     idx
 }
 
+#[inline]
+fn fold_codepoint(ch: i32) -> i32 {
+    crate::text_unicode::fold_with(ch, |c| {
+        let mut out = 0i32;
+        (crate::utf8proc::casefold_into(c, core::slice::from_mut(&mut out)) == 1).then_some(out)
+    })
+}
+
+#[inline]
+fn read_utf_adv_slice(bytes: &mut &[u8]) -> i32 {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first == 0 {
+        return 0;
+    }
+    if first < 128 {
+        *bytes = &bytes[1..];
+        return i32::from(first);
+    }
+    let Some((k, c)) = crate::utf8::decode_bounded_slice(bytes) else {
+        return -1;
+    };
+    if k == 1 || c < 0 {
+        return -1;
+    }
+    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
+        *bytes = &bytes[k..];
+        c
+    } else {
+        -1
+    }
+}
+
+fn utf_compare_casefold_eq(mut a_slice: &[u8], mut b_slice: &[u8]) -> bool {
+    let (ca, cb) = loop {
+        let ca = read_utf_adv_slice(&mut a_slice);
+        let cb = read_utf_adv_slice(&mut b_slice);
+        if ca <= 0 || cb <= 0 {
+            break (ca, cb);
+        }
+        if ca != cb && fold_codepoint(ca) != fold_codepoint(cb) {
+            return false;
+        }
+    };
+    if ca == 0 || cb == 0 {
+        return ca == cb;
+    }
+    let mut buf = [0u8; 6];
+    if ca != -1 && cb == -1 {
+        let len = reovim_base::unicode::char2bytes_slice(fold_codepoint(ca), &mut buf);
+        &buf[..len] == b_slice
+    } else if cb != -1 && ca == -1 {
+        let len = reovim_base::unicode::char2bytes_slice(fold_codepoint(cb), &mut buf);
+        a_slice == &buf[..len]
+    } else {
+        a_slice == b_slice
+    }
+}
+
+fn fill_text_attrs(
+    text: &CStr,
+    leader: &CStr,
+    in_fuzzy: bool,
+    unmatched_attr: i32,
+    matched_attr: i32,
+) -> bool {
+    let text_bytes = text.to_bytes();
+    let leader_bytes = leader.to_bytes();
+    let width = bytes_display_width(text_bytes) as usize;
+    if in_fuzzy && !fuzzy_positions(text, leader) {
+        return false;
+    }
+    let leader_length = leader_bytes.len();
+    let mut matched_length = -1;
+    crate::grid::controller::with_width_table(|table| {
+        ROW_ATTRS.with_borrow_mut(|attrs_row| {
+            attrs_row.clear();
+            attrs_row.resize(width, 0);
+            ROW_POSITIONS.with_borrow(|positions| {
+                let mut offset = 0usize;
+                let mut cell_index = 0usize;
+                let mut character_position = 0u32;
+                while offset < text_bytes.len() {
+                    let tail = &text_bytes[offset..];
+                    let is_matched = if in_fuzzy {
+                        positions.contains(&character_position)
+                    } else {
+                        if matched_length < 0
+                            && utf_compare_casefold_eq(
+                                &tail[..leader_length.min(tail.len())],
+                                leader_bytes,
+                            )
+                        {
+                            matched_length = leader_length as i32;
+                        }
+                        if matched_length > 0 {
+                            matched_length -= 1;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    let attr = if is_matched {
+                        matched_attr
+                    } else {
+                        unmatched_attr
+                    };
+                    let cells = crate::grid::controller::slice_ptr2cells(tail, table).max(0) as usize;
+                    let end = (cell_index + cells).min(attrs_row.len());
+                    attrs_row[cell_index..end].fill(attr);
+                    cell_index += cells;
+                    offset += advance(tail).max(1);
+                    character_position = character_position.wrapping_add(1);
+                }
+            });
+        });
+    });
+    true
+}
+
 /// Fills `ROW_ATTRS` with the attribute of each cell of `text` and returns `true`;
 /// returns `false` when the row has no match highlight.
 fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
-    // SAFETY: `text` is a valid NUL-terminated `&CStr`; highlight/completion globals are live.
-    unsafe {
-        let [selected, normal, selected_match, normal_match] = TEXT_HIGHLIGHTS;
-        if text.to_bytes().is_empty()
-            || (kind != selected && kind != normal)
-            || (window_attribute(selected_match) == window_attribute(selected)
-                && window_attribute(normal_match) == window_attribute(normal))
+    let [selected, normal, selected_match, normal_match] = TEXT_HIGHLIGHTS;
+    if text.to_bytes().is_empty() || (kind != selected && kind != normal) {
+        return false;
+    }
+    // SAFETY: highlight/completion globals and leader C string are live on the main thread.
+    let (leader, in_fuzzy, unmatched_attr, matched_attr) = unsafe {
+        if window_attribute(selected_match) == window_attribute(selected)
+            && window_attribute(normal_match) == window_attribute(normal)
         {
             return false;
         }
@@ -923,19 +1059,11 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
             return false;
         }
         let leader = CStr::from_ptr(leader_ptr.cast());
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        let width = string_width_with_options(text, &widths) as usize;
-        let in_fuzzy =
-            if *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0 {
-                crate::completion::boundary::reovim_cmdline_compl_is_fuzzy()
-            } else {
-                crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0
-            };
-        let leader_length = leader.to_bytes().len();
-        let mut matched_length = -1;
-        if in_fuzzy && !fuzzy_positions(text, leader) {
-            return false;
-        }
+        let in_fuzzy = if command {
+            crate::completion::boundary::reovim_cmdline_compl_is_fuzzy()
+        } else {
+            crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0
+        };
         let is_selected = kind == selected;
         let palette = PumMatchAttrs {
             kind: window_attribute(kind),
@@ -943,58 +1071,11 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
             normal_match: window_attribute(normal_match),
             selected_match: window_attribute(selected_match),
         };
-        let text_bytes = text.to_bytes();
-        ROW_ATTRS.with_borrow_mut(|attrs_row| {
-            attrs_row.clear();
-            attrs_row.resize(width, 0);
-            ROW_POSITIONS.with_borrow(|positions| {
-                let mut offset = 0usize;
-                let mut cell_index = 0usize;
-                let mut character_position = 0u32;
-                while offset < text_bytes.len() {
-                    let position = text_bytes[offset..].as_ptr();
-                    let is_matched = if in_fuzzy {
-                        positions.contains(&character_position)
-                    } else {
-                        if matched_length < 0
-                            && crate::text_unicode::reovim_text_utf_compare(
-                                position,
-                                leader.as_ptr().cast(),
-                                leader_length,
-                                leader_length,
-                                CASE_FOLD,
-                                crate::text_unicode::reovim_utf8proc_decompose_casefold,
-                            ) == 0
-                        {
-                            matched_length = leader_length as i32;
-                        }
-                        if matched_length > 0 {
-                            matched_length -= 1;
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    let attr =
-                        compute_match_attr(is_matched, is_selected, palette, user, |a, b| {
-                            combine(a, b)
-                        });
-                    let cells = crate::unicode::reovim_unicode_ptr2cells(
-                        position,
-                        &widths,
-                        crate::options::host::unicode_property(),
-                    )
-                    .max(0) as usize;
-                    let end = (cell_index + cells).min(attrs_row.len());
-                    attrs_row[cell_index..end].fill(attr);
-                    cell_index += cells;
-                    offset += advance(&text_bytes[offset..]);
-                    character_position = character_position.wrapping_add(1);
-                }
-            });
-        });
-        true
-    }
+        let unmatched = compute_match_attr(false, is_selected, palette, user, |a, b| combine(a, b));
+        let matched = compute_match_attr(true, is_selected, palette, user, |a, b| combine(a, b));
+        (leader, in_fuzzy, unmatched, matched)
+    };
+    fill_text_attrs(text, leader, in_fuzzy, unmatched_attr, matched_attr)
 }
 /// Rows whose fuzzy match positions were computed for `leader`. Moving the selection
 /// redraws the same rows with the same leader, so each row is matched once per leader.
@@ -1053,9 +1134,8 @@ fn fuzzy_positions(text: &CStr, leader: &CStr) -> bool {
         true
     })
 }
-fn grid_puts_with_attrs(mut col: i32, cells: i32, text: &CStr, limit: i32, attrs: &[i32]) {
+fn grid_puts_with_attrs(mut col: i32, cells: i32, text_bytes: &[u8], limit: i32, attrs: &[i32]) {
     let start = col;
-    let text_bytes = text.to_bytes();
     let max_bytes = if limit < 0 {
         text_bytes.len()
     } else {
@@ -1087,43 +1167,53 @@ fn align_order() -> [i32; 3] {
     let flags = unsafe { *globals_retired::cia_flags.get().cast_const().cast::<u32>() };
     decode_align_order(flags)
 }
-fn with_pum_items<R>(f: impl FnOnce(&[PopupItem]) -> R) -> R {
+fn with_pum_item_views<R>(
+    f: impl FnOnce(&mut dyn ExactSizeIterator<Item = PumItemView<'_>>) -> R,
+) -> R {
     let (ptr, len) = pum_state(|s| (s.array.get(), s.size.get().max(0) as usize));
     if ptr.is_null() || len == 0 {
-        return f(&[]);
+        return f(&mut core::iter::empty());
     }
-    // SAFETY: `state.array` is valid for `state.size` items while popupmenu is active.
-    let items = unsafe { core::slice::from_raw_parts(ptr, len) };
-    f(items)
+    // SAFETY: `state.array` is valid for `state.size` items and each non-null string pointer is a valid NUL-terminated C string.
+    unsafe {
+        let items = core::slice::from_raw_parts(ptr, len);
+        let mut iter = items.iter().map(|item| PumItemView {
+            text: (!item.text.is_null()).then(|| CStr::from_ptr(item.text.cast())),
+            kind: (!item.kind.is_null()).then(|| CStr::from_ptr(item.kind.cast())),
+            extra: (!item.extra.is_null()).then(|| CStr::from_ptr(item.extra.cast())),
+            info: (!item.info.is_null()).then(|| CStr::from_ptr(item.info.cast())),
+            abbreviation_highlight: item.abbreviation_highlight,
+            kind_highlight: item.kind_highlight,
+        });
+        f(&mut iter)
+    }
 }
-fn get_item(index: i32, kind: i32) -> *mut u8 {
-    let Some(field) = PumItemField::from_raw(kind) else {
-        return ptr::null_mut();
-    };
+fn with_pum_item<R>(index: i32, f: impl FnOnce(Option<PumItemView<'_>>) -> R) -> R {
     let Ok(idx) = usize::try_from(index) else {
-        return ptr::null_mut();
+        return f(None);
     };
-    with_pum_items(|items| {
-        let Some(item) = items.get(idx) else {
-            return ptr::null_mut();
-        };
-        match field {
-            PumItemField::Text => item.text,
-            PumItemField::Kind => item.kind,
-            PumItemField::Extra => item.extra,
-        }
-    })
+    with_pum_item_views(|iter| f(iter.nth(idx)))
+}
+fn with_pum_item_field<R>(
+    index: i32,
+    kind: i32,
+    f: impl FnOnce(Option<&CStr>) -> R,
+) -> R {
+    let Some(field) = PumItemField::from_raw(kind) else {
+        return f(None);
+    };
+    with_pum_item(index, |item| f(item.and_then(|view| view.field(field))))
+}
+fn has_pum_item_field(index: i32, kind: i32) -> bool {
+    with_pum_item_field(index, kind, |field| field.is_some())
 }
 fn user_attribute(index: i32, kind: i32, attr: i32) -> i32 {
-    let Ok(idx) = usize::try_from(index) else {
-        return attr;
-    };
     if !(0..2).contains(&kind) {
         return attr;
     }
-    let user = with_pum_items(|items| {
-        items.get(idx).map_or(0, |item| {
-            [item.abbreviation_highlight, item.kind_highlight][kind as usize]
+    let user = with_pum_item(index, |item| {
+        item.map_or(0, |view| {
+            [view.abbreviation_highlight, view.kind_highlight][kind as usize]
         })
     });
     if user > 0 {
@@ -1287,8 +1377,9 @@ fn select_mouse() {
             match bounds.hit_test(row, col) {
                 None => s.selected.set(-1),
                 Some(index) => {
-                    let text_ptr = get_item(index, 0);
-                    if !text_ptr.is_null() && *text_ptr != 0 {
+                    if with_pum_item_field(index, 0, |f| {
+                        f.is_some_and(|c| !c.to_bytes().is_empty())
+                    }) {
                         s.selected.set(index);
                     }
                 }
@@ -1398,9 +1489,14 @@ fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {
         }
     }
 }
-unsafe fn show_external(entries: &[PopupItem], selected: i32, row: i32, col: i32) {
+fn show_external<'a>(
+    entries: impl ExactSizeIterator<Item = PumItemView<'a>>,
+    selected: i32,
+    row: i32,
+    col: i32,
+) {
     use crate::decoration::{ApiData, ApiObject, ApiString};
-    // SAFETY: Caller guarantees every non-null string field in `entries` is a valid NUL-terminated C string.
+    // SAFETY: Main-thread arena allocation and `PumItemView` string pointers remain live through `ui_call_popupmenu_show`.
     unsafe {
         let mut arena = crate::ui::Arena {
             current_block: ptr::null_mut(),
@@ -1411,7 +1507,7 @@ unsafe fn show_external(entries: &[PopupItem], selected: i32, row: i32, col: i32
         let mut items = crate::options::host::cmdline_arena_array(&mut arena, count);
         if count > 0 {
             let dst_items = core::slice::from_raw_parts_mut(items.items, count);
-            for (dst, entry) in dst_items.iter_mut().zip(entries.iter()) {
+            for (dst, entry) in dst_items.iter_mut().zip(entries) {
                 let mut fields = crate::options::host::cmdline_arena_array(&mut arena, 4);
                 let dst_fields = core::slice::from_raw_parts_mut(fields.items, 4);
                 for (slot, text) in
@@ -1419,18 +1515,14 @@ unsafe fn show_external(entries: &[PopupItem], selected: i32, row: i32, col: i32
                         .iter_mut()
                         .zip([entry.text, entry.kind, entry.extra, entry.info])
                 {
-                    let length = if text.is_null() {
-                        0
-                    } else {
-                        CStr::from_ptr(text.cast()).to_bytes().len()
+                    let (data, size) = match text {
+                        None => (ptr::null_mut(), 0),
+                        Some(cstr) => (cstr.as_ptr().cast_mut().cast(), cstr.to_bytes().len()),
                     };
                     *slot = ApiObject {
                         kind: 4,
                         data: ApiData {
-                            string: ApiString {
-                                data: text.cast(),
-                                size: length,
-                            },
+                            string: ApiString { data, size },
                         },
                     };
                 }
@@ -1477,8 +1569,8 @@ pub unsafe fn reovim_pum_display(
             }
             state.rightleft.set(
                 *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE == 0
-                    && WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                        .as_live()
+                    && crate::value::window::host::curwin_live()
+                        .expect("live curwin")
                         .read(win::RIGHTLEFT)
                         != 0,
             );
@@ -1488,9 +1580,7 @@ pub unsafe fn reovim_pum_display(
                 state.visible.set(true);
                 state.drawn.set(true);
                 validate_column(*crate::value::window::host::current_win());
-                let current =
-                    WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                        .as_live();
+                let current = crate::value::window::host::curwin_live().expect("live curwin");
                 let command =
                     *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
                 let mut above = 0;
@@ -1536,9 +1626,7 @@ pub unsafe fn reovim_pum_display(
                             .cast::<i32>()
                     };
                     col = (if let Some(cw) = command_window {
-                        (*cw.field_ptr(win::CONFIG)
-                            .cast::<crate::value::abi_types::Config>())
-                        .cmdline_offset
+                        cw.read(WIN_CONFIG).cmdline_offset
                     } else {
                         0
                     }) + start;
@@ -1557,13 +1645,11 @@ pub unsafe fn reovim_pum_display(
                     };
                 }
                 if let Some(target_live) = LiveWindow::from_raw(target) {
-                    let view = target_live
-                        .field_ptr(win::GRIDVIEW)
-                        .cast::<crate::grid::controller::View>();
-                    state.anchor_grid.set((*(*view).target).handle);
-                    row += (*view).row;
-                    col += (*view).col;
-                    if (*view).target != grids.default() {
+                    let view = target_live.read(WIN_GRIDVIEW);
+                    state.anchor_grid.set((*view.target).handle);
+                    row += view.row;
+                    col += view.col;
+                    if view.target != grids.default() {
                         row += target_live.read(win::ROW);
                         col += target_live.read(win::COL);
                         if !crate::ui::reovim_ui_has(6) {
@@ -1581,8 +1667,17 @@ pub unsafe fn reovim_pum_display(
                         } else {
                             core::slice::from_raw_parts(array, size as usize)
                         };
+                        let views = entries.iter().map(|item| PumItemView {
+                            text: (!item.text.is_null()).then(|| CStr::from_ptr(item.text.cast())),
+                            kind: (!item.kind.is_null()).then(|| CStr::from_ptr(item.kind.cast())),
+                            extra: (!item.extra.is_null())
+                                .then(|| CStr::from_ptr(item.extra.cast())),
+                            info: (!item.info.is_null()).then(|| CStr::from_ptr(item.info.cast())),
+                            abbreviation_highlight: item.abbreviation_highlight,
+                            kind_highlight: item.kind_highlight,
+                        });
                         show_external(
-                            entries,
+                            views,
                             selected,
                             row - state.window_row_offset.get(),
                             col - state.window_col_offset.get(),
@@ -1593,8 +1688,7 @@ pub unsafe fn reovim_pum_display(
                     }
                 }
                 // Read tab/window links after UI callbacks, which may reenter the editor.
-                let mut preview_win =
-                    LiveWindow::from_raw(*crate::value::window::host::first_win());
+                let mut preview_win = crate::value::window::host::firstwin_live();
                 while let Some(w) = preview_win {
                     if w.read(win::PREVIEW) != 0 {
                         break;
@@ -1602,9 +1696,7 @@ pub unsafe fn reovim_pum_display(
                     preview_win = w.next();
                 }
                 if let Some(preview_ref) = preview_win {
-                    let current =
-                        WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                            .as_live();
+                    let current = crate::value::window::host::curwin_live().expect("live curwin");
                     let preview_row = preview_ref.read(win::ROW);
                     let current_row = current.read(win::ROW);
                     if preview_row < current_row {
@@ -1732,7 +1824,7 @@ impl PreviewLinesBuf {
 }
 
 fn preview_text(
-    mut window: LiveWindowMut<'_>,
+    window: &mut LiveWindowMut<'_>,
     info: Option<&CStr>,
     line: &mut i32,
     max_width: &mut i32,
@@ -1820,10 +1912,10 @@ pub fn reovim_pum_set_info(selected: i32, info: Option<&CStr>) -> *mut c_void {
         let win_ref = live_win.raw();
         let mut line = 0;
         let mut width = 0;
-        preview_text(live_win, info, &mut line, &mut width);
+        preview_text(&mut live_win, info, &mut line, &mut width);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
         *crate::value::window::host::redrawing_disabled() -= 1;
-        crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID);
+        crate::screen::redraw_live_later(&mut live_win, REDRAW_NOT_VALID);
         if !adjust_info(win_ref, width) {
             window = ptr::null_mut();
         }
@@ -1908,8 +2000,8 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
             state.scrollbar.set(0);
             state.height.set(state.size.get());
             state.rightleft.set(
-                WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                    .as_live()
+                crate::value::window::host::curwin_live()
+                    .expect("live curwin")
                     .read(win::RIGHTLEFT)
                     != 0,
             );
@@ -1975,14 +2067,11 @@ pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
     // SAFETY: Main-thread popup menu positioning and lookup follow Neovim window invariants.
     unsafe {
         if mouse == 0 {
-            let win_ref =
-                WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live();
-            let view = win_ref
-                .field_ptr(win::GRIDVIEW)
-                .cast::<crate::grid::controller::View>();
-            reovim_base::editor_globals::set_mouse_row((*view).row + win_ref.read(win::WROW));
+            let win_ref = crate::value::window::host::curwin_live().expect("live curwin");
+            let view = win_ref.read(WIN_GRIDVIEW);
+            reovim_base::editor_globals::set_mouse_row(view.row + win_ref.read(win::WROW));
             reovim_base::editor_globals::set_mouse_col(
-                (*view).col
+                view.col
                     + if win_ref.read(win::RIGHTLEFT) != 0 {
                         win_ref.read(win::VIEW_WIDTH) - win_ref.read(win::WCOL) - 1
                     } else {
@@ -1990,8 +2079,8 @@ pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
                     },
             );
             if crate::ui::reovim_ui_has(6) {
-                reovim_base::editor_globals::set_mouse_grid((*(*view).target).handle);
-            } else if (*view).target != (*grid_host()).default() {
+                reovim_base::editor_globals::set_mouse_grid((*view.target).handle);
+            } else if view.target != (*grid_host()).default() {
                 reovim_base::editor_globals::set_mouse_grid(0);
                 reovim_base::editor_globals::set_mouse_row(
                     reovim_base::editor_globals::mouse_row() + win_ref.read(win::ROW),
@@ -2149,6 +2238,25 @@ fn compute_info_popup_placement(
     Some(placement)
 }
 
+fn build_scratch_option_value(text: Option<&CStr>) -> crate::options::OptionValue {
+    use crate::options::{OptionData, OptionString, OptionValue};
+    match text {
+        Some(text) => OptionValue {
+            kind: 2,
+            data: OptionData {
+                string: OptionString {
+                    data: text.as_ptr().cast_mut().cast(),
+                    size: text.to_bytes().len(),
+                },
+            },
+        },
+        None => OptionValue {
+            kind: 0,
+            data: OptionData { boolean: 0 },
+        },
+    }
+}
+
 fn set_selected(selected: i32, repeat: i32) -> bool {
     // SAFETY: Runs on the main editor thread with valid popupmenu runtime state and window/buffer globals.
     unsafe {
@@ -2158,17 +2266,15 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
             s.selected.set(selected);
             let flags = crate::input::complete::tail::reovim_get_cot_flags();
             let floating = flags & PREVIEW_FLAGS[1] != 0;
-            let selected_info_null = usize::try_from(selected).ok().is_none_or(|idx| {
-                with_pum_items(|items| items.get(idx).is_none_or(|it| it.info.is_null()))
+            let selected_info_null = with_pum_item(selected, |item| {
+                item.is_none_or(|it| it.info.is_none())
             });
             if floating && selected_info_null {
                 let window = crate::value::window::reovim_win_float_find_preview();
-                if let Some(live_win) = LiveWindowMut::from_raw(window) {
-                    let config = &mut *live_win
-                        .field_ptr(win::CONFIG)
-                        .cast::<crate::value::abi_types::Config>();
-                    config.hide = true;
-                    let mut copy = *config;
+                if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
+                    let mut copy = live_win.read(WIN_CONFIG);
+                    copy.hide = true;
+                    live_win.write(WIN_CONFIG, copy);
                     crate::value::window::reovim_win_config_float(window, (&raw mut copy).cast());
                 }
             }
@@ -2180,20 +2286,17 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                     s.height.get(),
                     s.size.get(),
                 ));
-                let info_ptr = with_pum_items(|items| {
-                    items
-                        .get(selected as usize)
-                        .map_or(ptr::null_mut(), |it| it.info)
-                });
-                if !info_ptr.is_null()
+                let has_info = with_pum_item(selected, |item| item.is_some_and(|it| it.info.is_some()));
+                if has_info
                     && *globals_retired::Rows.get().cast_const().cast::<i32>() > 10
                     && repeat <= 1
                     && flags & (PREVIEW_FLAGS[0] | PREVIEW_FLAGS[1]) != 0
                     && !(flags & PREVIEW_FLAGS[0] != 0
                         && reovim_base::editor_globals::cmdwin_type() != 0)
                 {
-                    let saved_window =
-                        WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+                    let saved_window = crate::value::window::host::curwin_live()
+                        .expect("live curwin")
+                        .raw();
                     let saved_tab = *crate::value::window::host::current_tab();
                     if floating {
                         crate::autocmd::retired::block_autocmds();
@@ -2228,13 +2331,11 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                     );
                     *crate::value::window::host::redrawing_disabled() -= 1;
                     reovim_base::editor_globals::set_g_do_tagpreview(0);
-                    let cur_win =
-                        WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                            .as_live();
+                    let cur_win = crate::value::window::host::curwin_live().expect("live curwin");
                     if cur_win.read(win::PREVIEW) != 0 || cur_win.read(win::FLOAT_INFO) {
                         let mut result = 1;
-                        let buffer = *crate::value::window::host::current_buf();
-                        let live_buf = BufferRef::from_raw_unchecked(buffer).as_live();
+                        let live_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+                        let buffer = live_buf.as_ptr();
                         if !resized
                             && live_buf.read(buf::WINDOWS) == 1
                             && live_buf.read(buf::FNAME).is_null()
@@ -2259,7 +2360,6 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                 reovim_base::editor_globals::no_u_sync() - 1,
                             );
                             if result == 1 {
-                                use crate::options::{OptionData, OptionString, OptionValue};
                                 for (index, text) in SCRATCH_OPTIONS.into_iter().zip([
                                     None,
                                     None,
@@ -2267,25 +2367,9 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                     Some(c"wipe"),
                                     None,
                                 ]) {
-                                    let value = if let Some(text) = text {
-                                        OptionValue {
-                                            kind: 2,
-                                            data: OptionData {
-                                                string: OptionString {
-                                                    data: text.as_ptr().cast_mut().cast(),
-                                                    size: text.to_bytes().len(),
-                                                },
-                                            },
-                                        }
-                                    } else {
-                                        OptionValue {
-                                            kind: 0,
-                                            data: OptionData { boolean: 0 },
-                                        }
-                                    };
                                     crate::options::reovim_set_option_value_give_err(
                                         index,
-                                        value,
+                                        build_scratch_option_value(text),
                                         LOCAL_OPTION,
                                     );
                                 }
@@ -2294,26 +2378,18 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                         if result == 1 {
                             let mut line = 0;
                             let mut width = 0;
-                            let info_ptr = with_pum_items(|items| {
-                                items
-                                    .get(s.selected.get() as usize)
-                                    .map_or(ptr::null_mut(), |it| it.info)
+                            let mut preview_win = crate::value::window::host::curwin_live_mut()
+                                .expect("live curwin");
+                            with_pum_item(s.selected.get(), |item| {
+                                let info_cstr = item.and_then(|it| it.info);
+                                preview_text(&mut preview_win, info_cstr, &mut line, &mut width);
                             });
-                            let info_cstr =
-                                (!info_ptr.is_null()).then(|| CStr::from_ptr(info_ptr.cast()));
-                            let preview_win = WindowRef::from_raw_unchecked(
-                                *crate::value::window::host::current_win(),
-                            )
-                            .as_live_mut();
-                            preview_text(preview_win, info_cstr, &mut line, &mut width);
                             if repeat == 0 && !floating {
                                 line = line
                                     .min(*globals_retired::p_pvh.get().cast_const().cast::<i64>()
                                         as i32);
-                                let cur = WindowRef::from_raw_unchecked(
-                                    *crate::value::window::host::current_win(),
-                                )
-                                .as_live();
+                                let cur = crate::value::window::host::curwin_live()
+                                    .expect("live curwin");
                                 if cur.read(win::HEIGHT) < line {
                                     crate::value::window::reovim_win_setheight_win(
                                         line,
@@ -2322,17 +2398,13 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                     resized = true;
                                 }
                             }
-                            let mut cur_buf = BufferRef::from_raw_unchecked(
-                                *crate::value::window::host::current_buf(),
-                            )
-                            .as_live_mut();
+                            let mut cur_buf = crate::value::window::host::curbuf_live_mut()
+                                .expect("live curbuf");
                             cur_buf.write(buf::CHANGED, 0);
                             cur_buf.write(buf::MODIFIABLE, 0);
                             let line_count = cur_buf.as_ref().line_count();
-                            let mut cur_win_mut = WindowRef::from_raw_unchecked(
-                                *crate::value::window::host::current_win(),
-                            )
-                            .as_live_mut();
+                            let mut cur_win_mut = crate::value::window::host::curwin_live_mut()
+                                .expect("live curwin");
                             if s.selected.get() != previous {
                                 cur_win_mut.write(win::TOPLINE, 1);
                             } else if cur_win_mut.read(win::TOPLINE) > line_count {
@@ -2364,19 +2436,16 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                 if crate::input::complete::tail::reovim_ins_compl_active()
                                     && !resized
                                 {
-                                    WindowRef::from_raw_unchecked(
-                                        *crate::value::window::host::current_win(),
-                                    )
-                                    .as_live_mut()
-                                    .set_redr_status(false);
+                                    crate::value::window::host::curwin_live_mut()
+                                        .expect("live curwin")
+                                        .set_redr_status(false);
                                 }
                                 crate::cursor::viewport::reovim_validate_cursor(
                                     *crate::value::window::host::current_win(),
                                 );
-                                crate::screen::reovim_redraw_later(
-                                    *crate::value::window::host::current_win(),
-                                    REDRAW_SOME_VALID,
-                                );
+                                if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+                                    crate::screen::redraw_live_later(&mut cw, REDRAW_SOME_VALID);
+                                }
                                 if resized && valid_window(saved_window) {
                                     reovim_base::editor_globals::set_no_u_sync(
                                         reovim_base::editor_globals::no_u_sync() + 1,
@@ -2386,9 +2455,9 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                                         reovim_base::editor_globals::no_u_sync() - 1,
                                     );
                                     (*screen_host()).update_topline(
-                                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                                            *crate::value::window::host::current_win(),
-                                        ),
+                                        crate::value::window::host::curwin_live()
+                                            .expect("live curwin")
+                                            .raw(),
                                     );
                                 }
                                 s.visible.set(false);
@@ -2429,8 +2498,7 @@ fn advance(bytes: &[u8]) -> usize {
         ),
     }
 }
-fn pointer_cells(text: &CStr, utf_only: bool) -> i32 {
-    let bytes = text.to_bytes();
+fn pointer_cells_slice(bytes: &[u8], utf_only: bool) -> i32 {
     let first = bytes.first().copied().unwrap_or(0);
     crate::grid::controller::with_width_table(|table| {
         if first < 128 {
@@ -2444,34 +2512,241 @@ fn pointer_cells(text: &CStr, utf_only: bool) -> i32 {
     })
 }
 
-fn utf_string_cells(text: &CStr) -> i32 {
+fn utf_string_cells_slice(bytes: &[u8]) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
     crate::grid::controller::with_width_table(|table| {
-        crate::grid::controller::string_cells_slice(text.to_bytes(), table, arabic)
+        crate::grid::controller::string_cells_slice(bytes, table, arabic)
     })
 }
+
+struct PumSegmentDraw {
+    width: i32,
+    col_off: i32,
+    limit: i32,
+    total: i32,
+    next_empty: bool,
+    attr: i32,
+    has_attrs: bool,
+}
+
+fn draw_rtl_segment(
+    col: &mut i32,
+    seg: PumSegmentDraw,
+    translated_bytes: &[u8],
+    needs_trunc: &mut bool,
+) {
+    ROW_REVERSED.with_borrow_mut(|reversed| {
+        reversed.resize(translated_bytes.len() + 1, 0);
+        crate::text_unicode::reverse_clusters_into(
+            translated_bytes,
+            reversed,
+            crate::value::mbyte::arabic_shaping(),
+            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+        );
+        let mut offset = 0usize;
+        let nul_pos = reversed.iter().position(|&b| b == 0).unwrap_or(reversed.len());
+        let mut cells = utf_string_cells_slice(&reversed[..nul_pos]);
+        let padding = if seg.next_empty { 0 } else { 2 };
+        if seg.limit - seg.total < cells + padding {
+            *needs_trunc = true;
+        }
+        if *col - cells < seg.col_off - seg.limit {
+            loop {
+                let rest = &reversed[offset..nul_pos];
+                if rest.is_empty() {
+                    break;
+                }
+                cells -= pointer_cells_slice(rest, true);
+                offset += advance(rest).max(1);
+                if *col - cells >= seg.col_off - seg.limit {
+                    break;
+                }
+            }
+            if *col - cells > seg.col_off - seg.limit && offset > 0 {
+                offset -= 1;
+                reversed[offset] = b'<';
+                cells += 1;
+            }
+        }
+        let draw_bytes = &reversed[offset..nul_pos];
+        if !seg.has_attrs {
+            crate::grid::controller::grid_line_puts_slice(
+                *col - cells + 1,
+                draw_bytes,
+                false,
+                seg.attr,
+            );
+        } else {
+            ROW_ATTRS.with_borrow(|attrs| {
+                grid_puts_with_attrs(*col - cells + 1, cells, draw_bytes, -1, attrs);
+            });
+        }
+    });
+    *col -= seg.width;
+}
+
+fn draw_ltr_segment(
+    col: &mut i32,
+    mut seg: PumSegmentDraw,
+    translated_bytes: &[u8],
+    needs_trunc: &mut bool,
+) {
+    let mut cells = utf_string_cells_slice(translated_bytes);
+    let padding = if seg.next_empty { 0 } else { 2 };
+    if seg.limit - seg.total < cells + padding {
+        *needs_trunc = true;
+    }
+    let mut put_len = -1i32;
+    if *needs_trunc {
+        let available = seg.limit - seg.total;
+        let mut offset = 0usize;
+        let mut displayed = 0;
+        while offset < translated_bytes.len() {
+            let rest = &translated_bytes[offset..];
+            let c = pointer_cells_slice(rest, true);
+            if displayed + c > available {
+                break;
+            }
+            displayed += c;
+            offset += advance(rest).max(1);
+        }
+        put_len = offset as i32;
+        cells = displayed;
+        seg.width = displayed;
+    }
+    if !seg.has_attrs {
+        let draw_bytes = if put_len >= 0 {
+            &translated_bytes[..translated_bytes.len().min(put_len as usize)]
+        } else {
+            translated_bytes
+        };
+        crate::grid::controller::grid_line_puts_slice(*col, draw_bytes, put_len >= 0, seg.attr);
+    } else {
+        ROW_ATTRS.with_borrow(|attrs| {
+            grid_puts_with_attrs(*col, cells, translated_bytes, put_len, attrs);
+        });
+    }
+    *col += seg.width;
+}
+
+struct PumTruncStyle {
+    rightleft: bool,
+    col_off: i32,
+    width: i32,
+    fill: u32,
+    trunc: u32,
+    trunc_attr: i32,
+    original_attr: i32,
+}
+
+fn draw_pum_truncation_marker(style: PumTruncStyle, col: i32, needs_trunc: bool) {
+    if style.rightleft {
+        let left = style.col_off - style.width + 1;
+        crate::grid::controller::grid_line_fill(left, col + 1, style.fill, style.original_attr);
+        if needs_trunc {
+            let marker = if style.trunc != 0 {
+                style.trunc
+            } else {
+                u32::from_ne_bytes([b'<', 0, 0, 0])
+            };
+            crate::grid::controller::with_linebuf_mut(|chars, attrs, _vcols| {
+                if let Ok(idx) = usize::try_from(left) {
+                    if let Some(slot) = chars.get_mut(idx) {
+                        *slot = marker;
+                    }
+                    if let Some(slot) = attrs.get_mut(idx) {
+                        *slot = style.trunc_attr;
+                    }
+                    if style.width > 1 && chars.get(idx + 1).copied() == Some(0) {
+                        chars[idx + 1] = style.fill;
+                    }
+                }
+            });
+        }
+    } else {
+        let right = style.col_off + style.width;
+        crate::grid::controller::grid_line_fill(col, right, style.fill, style.original_attr);
+        if needs_trunc {
+            let marker = if style.trunc != 0 {
+                style.trunc
+            } else {
+                u32::from_ne_bytes([b'>', 0, 0, 0])
+            };
+            crate::grid::controller::with_linebuf_mut(|chars, attrs, _vcols| {
+                if let Ok(idx) = usize::try_from(right - 1) {
+                    if style.width > 1
+                        && idx > 0
+                        && chars.get(idx).copied() == Some(0)
+                    {
+                        chars[idx - 1] = style.fill;
+                    }
+                    if let Some(slot) = chars.get_mut(idx) {
+                        *slot = marker;
+                    }
+                    if let Some(slot) = attrs.get_mut(idx) {
+                        *slot = style.trunc_attr;
+                    }
+                }
+            });
+        }
+    }
+}
+
+struct PumScrollbarStyle {
+    has_border: bool,
+    shadow: bool,
+    border_char: u32,
+    fill: u32,
+    attr_thumb: i32,
+    border_attr: i32,
+    attr_scroll: i32,
+}
+
+fn draw_pum_scrollbar_cell(
+    row_idx: i32,
+    thumb_pos: i32,
+    thumb_height: i32,
+    col_off: i32,
+    width: i32,
+    rightleft: bool,
+    style: &PumScrollbarStyle,
+) {
+    let thumb = row_idx >= thumb_pos && row_idx < thumb_pos + thumb_height;
+    let styled = style.has_border && !style.shadow;
+    crate::grid::controller::grid_line_put_schar(
+        col_off + if rightleft { -width } else { width },
+        if styled && !thumb {
+            style.border_char
+        } else {
+            style.fill
+        },
+        if thumb {
+            style.attr_thumb
+        } else if styled {
+            style.border_attr
+        } else {
+            style.attr_scroll
+        },
+    );
+}
+
 fn redraw() {
     use crate::grid::controller::abi as grid;
     // SAFETY: Runs on the main editor thread with live `pum_state()`, `pum_grid()`, and highlight/grid globals.
     unsafe {
         let mut config = crate::value::abi_types::Config::default();
         pum_state(|s| {
-            let g = &*grid_host();
             let highlights = RENDER_HIGHLIGHTS;
             let attr_scroll = window_attribute(highlights[0]);
             let attr_thumb = window_attribute(highlights[1]);
-            let trunc = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                .as_live()
-                .read(win::FILL_CHAR_STATE)
-                .characters[19 + usize::from(s.rightleft.get())];
+            let cur_win = crate::value::window::host::curwin_live().expect("live curwin");
+            let trunc = cur_win.read(win::FILL_CHAR_STATE).characters
+                [19 + usize::from(s.rightleft.get())];
             let mut row = 0;
             let mut thumb_pos = 0;
             let mut thumb_height = 1;
             let win_end = if s.rightleft.get() {
-                let win_ref =
-                    WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                        .as_live();
-                win_ref.read(win::COL) + win_ref.read(win::WIDTH)
+                cur_win.read(win::COL) + cur_win.read(win::WIDTH)
             } else {
                 0
             };
@@ -2502,11 +2777,7 @@ fn redraw() {
                     return;
                 }
                 if crate::options::bytes(*crate::options::host::popup_border())
-                    == crate::options::bytes(
-                        *(&raw const globals_retired::opt_winborder_values)
-                            .cast::<*const u8>()
-                            .add(3),
-                    )
+                    == crate::options::bytes(globals_retired::opt_winborder_values[3].0)
                 {
                     config.shadow = true;
                     let blend = crate::highlight_group::reovim_syn_check_group(
@@ -2624,6 +2895,15 @@ fn redraw() {
                 (thumb_pos, thumb_height) =
                     compute_pum_scrollbar_thumb(s.first.get(), s.height.get(), s.size.get());
             }
+            let scrollbar_style = PumScrollbarStyle {
+                has_border,
+                shadow,
+                border_char,
+                fill,
+                attr_thumb,
+                border_attr,
+                attr_scroll,
+            };
             for i in 0..s.height.get() {
                 let index = i + s.first.get();
                 let selected = index == s.selected.get();
@@ -2666,169 +2946,93 @@ fn redraw() {
                     if kind < 2 {
                         attr = user_attribute(index, kind, attr);
                     }
-                    let mut width = 0;
-                    let mut segment: *mut u8 = ptr::null_mut();
-                    let mut text = get_item(index, kind);
-                    let next_empty = j + 1 >= 3 || get_item(index, order[j + 1]).is_null();
-                    if !text.is_null() {
+                    let next_empty = j + 1 >= 3 || !has_pum_item_field(index, order[j + 1]);
+                    with_pum_item(index, |item_opt| {
+                        let Some(item_view) = item_opt else {
+                            return;
+                        };
+                        let Some(field_enum) = PumItemField::from_raw(kind) else {
+                            return;
+                        };
+                        let Some(field_cstr) = item_view.field(field_enum) else {
+                            return;
+                        };
+                        let field_bytes = field_cstr.to_bytes();
+                        let field_with_nul = field_cstr.to_bytes_with_nul();
+                        let mut seg_start = 0usize;
+                        let mut pos = 0usize;
+                        let mut width = 0;
                         loop {
                             // Do not scan/draw another segment from a negative grid column.
                             if s.rightleft.get() && col < 0 {
-                                needs_trunc |= *text != 0;
+                                needs_trunc |= pos < field_bytes.len();
                                 break;
                             }
-                            if segment.is_null() {
-                                segment = text;
-                            }
-                            let text_cstr = CStr::from_ptr(text.cast());
-                            let cells = pointer_cells(text_cstr, false);
-                            if *text != 0 && *text != b'\t' && total + cells <= s.width.get() {
+                            let tail = &field_bytes[pos..];
+                            let cells = pointer_cells_slice(tail, false);
+                            if pos < field_bytes.len()
+                                && field_bytes[pos] != b'\t'
+                                && total + cells <= s.width.get()
+                            {
                                 width += cells;
-                                text = text.add(advance(text_cstr.to_bytes()));
+                                pos += advance(tail).max(1);
                                 continue;
                             }
                             let limit = s.width.get();
-                            let saved = *text;
-                            if saved != 0 {
-                                *text = 0;
-                            }
-                            let segment_bytes = CStr::from_ptr(segment.cast()).to_bytes();
-                            let ascii = printable_ascii(segment_bytes);
-                            let translated = match ascii {
-                                Some(ptr) => ptr,
-                                None => {
-                                    crate::value::expression::text::reovim_transstr(segment, true)
-                                }
-                            };
-                            if saved != 0 {
-                                *text = saved;
-                            }
-                            let translated_cstr = CStr::from_ptr(translated.cast());
-                            let has_attrs = if kind == 0 {
-                                let abbr_hl = with_pum_items(|items| {
-                                    items
-                                        .get(index as usize)
-                                        .map_or(0, |it| it.abbreviation_highlight)
-                                });
-                                text_attrs(translated_cstr, hlf, abbr_hl)
-                            } else {
-                                false
-                            };
-                            if s.rightleft.get() {
-                                let translated_bytes = translated_cstr.to_bytes();
-                                ROW_REVERSED.with_borrow_mut(|reversed| {
-                                    reversed.resize(translated_bytes.len() + 1, 0);
-                                    crate::text_unicode::reverse_clusters_into(
-                                        translated_bytes,
-                                        reversed,
-                                        crate::value::mbyte::arabic_shaping(),
-                                        |a, b, state| {
-                                            crate::utf8proc::grapheme_break_stateful(
-                                                a,
-                                                b,
-                                                Some(state),
-                                            )
-                                        },
-                                    );
-                                    let mut offset = 0usize;
-                                    let mut cells = utf_string_cells(
-                                        CStr::from_bytes_until_nul(reversed).unwrap_or(c""),
-                                    );
-                                    let padding = if next_empty { 0 } else { 2 };
-                                    if limit - total < cells + padding {
-                                        needs_trunc = true;
-                                    }
-                                    if col - cells < col_off - limit {
-                                        loop {
-                                            let rest =
-                                                CStr::from_bytes_until_nul(&reversed[offset..])
-                                                    .unwrap_or(c"");
-                                            cells -= pointer_cells(rest, true);
-                                            offset += advance(rest.to_bytes());
-                                            if col - cells >= col_off - limit {
-                                                break;
-                                            }
-                                        }
-                                        if col - cells > col_off - limit && offset > 0 {
-                                            offset -= 1;
-                                            reversed[offset] = b'<';
-                                            cells += 1;
-                                        }
-                                    }
-                                    let draw_cstr = CStr::from_bytes_until_nul(&reversed[offset..])
-                                        .unwrap_or(c"");
-                                    if !has_attrs {
-                                        crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                                            col - cells + 1,
-                                            draw_cstr.as_ptr().cast(),
-                                            -1,
-                                            attr,
-                                        );
-                                    } else {
-                                        ROW_ATTRS.with_borrow(|attrs| {
-                                            grid_puts_with_attrs(
-                                                col - cells + 1,
-                                                cells,
-                                                draw_cstr,
-                                                -1,
-                                                attrs,
-                                            );
-                                        });
-                                    }
-                                });
-                                if ascii.is_none() {
-                                    reovim_base::allocation::ops::free(translated.cast());
-                                }
-                                col -= width;
-                            } else {
-                                let mut cells = utf_string_cells(translated_cstr);
-                                let padding = if next_empty { 0 } else { 2 };
-                                if limit - total < cells + padding {
-                                    needs_trunc = true;
-                                }
-                                let mut put_len = -1i32;
-                                if needs_trunc {
-                                    let available = limit - total;
-                                    let translated_with_nul = translated_cstr.to_bytes_with_nul();
-                                    let mut offset = 0usize;
-                                    let mut displayed = 0;
-                                    while offset + 1 < translated_with_nul.len() {
-                                        let rest = CStr::from_bytes_until_nul(
-                                            &translated_with_nul[offset..],
+                            let segment = &field_bytes[seg_start..pos];
+                            let seg_tail_cstr = CStr::from_bytes_until_nul(&field_with_nul[seg_start..])
+                                .unwrap_or(c"");
+                            ROW_TEXT.with_borrow_mut(|row_text| {
+                                let translated_len =
+                                    translate_segment_with(segment, row_text, |buf| {
+                                        buf.resize(segment.len() * 9 + 1, 0);
+                                        crate::value::expression::text::reovim_transstr_buf(
+                                            seg_tail_cstr.as_ptr().cast(),
+                                            segment.len() as isize,
+                                            buf.as_mut_ptr(),
+                                            buf.len(),
+                                            true,
                                         )
+                                    });
+                                let translated_bytes = &row_text[..translated_len];
+                                let translated_cstr =
+                                    CStr::from_bytes_until_nul(&row_text[..=translated_len])
                                         .unwrap_or(c"");
-                                        let cells = pointer_cells(rest, true);
-                                        if displayed + cells > available {
-                                            break;
-                                        }
-                                        displayed += cells;
-                                        offset += advance(rest.to_bytes());
-                                    }
-                                    put_len = offset as i32;
-                                    cells = displayed;
-                                    width = displayed;
-                                }
-                                if !has_attrs {
-                                    crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                                        col, translated, put_len, attr,
+                                let has_attrs = if kind == 0 {
+                                    text_attrs(
+                                        translated_cstr,
+                                        hlf,
+                                        item_view.abbreviation_highlight,
+                                    )
+                                } else {
+                                    false
+                                };
+                                let seg_draw = PumSegmentDraw {
+                                    width,
+                                    col_off,
+                                    limit,
+                                    total,
+                                    next_empty,
+                                    attr,
+                                    has_attrs,
+                                };
+                                if s.rightleft.get() {
+                                    draw_rtl_segment(
+                                        &mut col,
+                                        seg_draw,
+                                        translated_bytes,
+                                        &mut needs_trunc,
                                     );
                                 } else {
-                                    ROW_ATTRS.with_borrow(|attrs| {
-                                        grid_puts_with_attrs(
-                                            col,
-                                            cells,
-                                            translated_cstr,
-                                            put_len,
-                                            attrs,
-                                        );
-                                    });
+                                    draw_ltr_segment(
+                                        &mut col,
+                                        seg_draw,
+                                        translated_bytes,
+                                        &mut needs_trunc,
+                                    );
                                 }
-                                if ascii.is_none() {
-                                    reovim_base::allocation::ops::free(translated.cast());
-                                }
-                                col += width;
-                            }
-                            if *text != b'\t' {
+                            });
+                            if pos >= field_bytes.len() || field_bytes[pos] != b'\t' {
                                 break;
                             }
                             let tab_col = if s.rightleft.get() { col - 1 } else { col };
@@ -2846,11 +3050,11 @@ fn redraw() {
                             }
                             col += if s.rightleft.get() { -2 } else { 2 };
                             total += 2;
-                            segment = ptr::null_mut();
+                            pos += advance(&field_bytes[pos..]).max(1);
+                            seg_start = pos;
                             width = 0;
-                            text = text.add(advance(CStr::from_ptr(text.cast()).to_bytes()));
                         }
-                    }
+                    });
                     let padding = if j > 0 {
                         item_widths[order[1] as usize] + if last_abbr { 0 } else { 1 }
                     } else {
@@ -2858,7 +3062,7 @@ fn redraw() {
                     };
                     if j == 2
                         || (next_empty
-                            && (j == 1 || (j == 0 && get_item(index, order[j + 2]).is_null())))
+                            && (j == 1 || (j == 0 && !has_pum_item_field(index, order[j + 2]))))
                         || basic + padding >= s.width.get()
                     {
                         break;
@@ -2882,53 +3086,28 @@ fn redraw() {
                     }
                     total = basic + padding;
                 }
-                if s.rightleft.get() {
-                    let left = col_off - s.width.get() + 1;
-                    crate::grid::controller::grid_line_fill(left, col + 1, fill, original_attr);
-                    if needs_trunc {
-                        (*g.chars()).add(left as usize).write(if trunc != 0 {
-                            trunc
-                        } else {
-                            u32::from_ne_bytes([b'<', 0, 0, 0])
-                        });
-                        (*g.attrs()).add(left as usize).write(trunc_attr);
-                        if s.width.get() > 1 && (*g.chars()).add((left + 1) as usize).read() == 0 {
-                            (*g.chars()).add((left + 1) as usize).write(fill);
-                        }
-                    }
-                } else {
-                    let right = col_off + s.width.get();
-                    crate::grid::controller::grid_line_fill(col, right, fill, original_attr);
-                    if needs_trunc {
-                        if s.width.get() > 1 && (*g.chars()).add((right - 1) as usize).read() == 0 {
-                            (*g.chars()).add((right - 2) as usize).write(fill);
-                        }
-                        (*g.chars()).add((right - 1) as usize).write(if trunc != 0 {
-                            trunc
-                        } else {
-                            u32::from_ne_bytes([b'>', 0, 0, 0])
-                        });
-                        (*g.attrs()).add((right - 1) as usize).write(trunc_attr);
-                    }
-                }
+                draw_pum_truncation_marker(
+                    PumTruncStyle {
+                        rightleft: s.rightleft.get(),
+                        col_off,
+                        width: s.width.get(),
+                        fill,
+                        trunc,
+                        trunc_attr,
+                        original_attr,
+                    },
+                    col,
+                    needs_trunc,
+                );
                 if s.scrollbar.get() > 0 {
-                    let thumb = i >= thumb_pos && i < thumb_pos + thumb_height;
-                    let styled = has_border && !shadow;
-                    crate::grid::controller::grid_line_put_schar(
-                        col_off
-                            + if s.rightleft.get() {
-                                -s.width.get()
-                            } else {
-                                s.width.get()
-                            },
-                        if styled && !thumb { border_char } else { fill },
-                        if thumb {
-                            attr_thumb
-                        } else if styled {
-                            border_attr
-                        } else {
-                            attr_scroll
-                        },
+                    draw_pum_scrollbar_cell(
+                        i,
+                        thumb_pos,
+                        thumb_height,
+                        col_off,
+                        s.width.get(),
+                        s.rightleft.get(),
+                        &scrollbar_style,
                     );
                 }
                 crate::grid::controller::grid_line_flush();
@@ -2942,9 +3121,7 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
     // SAFETY: `window` is a live preview `WindowRef` on the main editor thread.
     unsafe {
         let mut live_win = window.as_live_mut();
-        let config = &mut *live_win
-            .field_ptr(win::CONFIG)
-            .cast::<crate::value::abi_types::Config>();
+        let mut config = live_win.read(WIN_CONFIG);
         pum_state(|state| {
             let Some((new_width, new_col)) = compute_info_popup_placement(
                 state.col.get(),
@@ -2954,6 +3131,7 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
                 width,
             ) else {
                 config.hide = true;
+                live_win.write(WIN_CONFIG, config);
                 return false;
             };
             config.width = new_width;
@@ -2970,8 +3148,8 @@ fn adjust_info(window: WindowRef, width: i32) -> bool {
             config.height = height;
             config.row = state.row.get() as f64;
             config.hide = false;
-            let mut copy = *config;
-            crate::value::window::reovim_win_config_float(win_ptr, (&raw mut copy).cast());
+            live_win.write(WIN_CONFIG, config);
+            crate::value::window::reovim_win_config_float(win_ptr, (&raw mut config).cast());
             true
         })
     }
@@ -3084,10 +3262,13 @@ mod tests {
         let opts = dummy_display_width_key();
         let gen1 = bump_pum_array_gen();
 
-        let fp1 = pum_slices_fingerprint(&[
-            (Some(&text0[..3]), Some(b"f"), None),
-            (Some(b"bar"), None, None),
-        ]);
+        let fp1 = pum_slices_fingerprint(
+            [
+                (Some(&text0[..3]), Some(&b"f"[..]), None),
+                (Some(&b"bar"[..]), None, None),
+            ]
+            .into_iter(),
+        );
         let mut cache = PumSizeCache::new();
         assert_eq!(cache.lookup(true, opts, gen1, 2, fp1), None);
         cache.store(gen1, 2, fp1, 3, 2, 0);
@@ -3100,10 +3281,13 @@ mod tests {
         text0.copy_from_slice(b"foobar");
         assert_eq!(text0.as_ptr() as usize, saved_addr);
 
-        let fp2 = pum_slices_fingerprint(&[
-            (Some(&text0[..6]), Some(b"f"), None),
-            (Some(b"bar"), None, None),
-        ]);
+        let fp2 = pum_slices_fingerprint(
+            [
+                (Some(&text0[..6]), Some(&b"f"[..]), None),
+                (Some(&b"bar"[..]), None, None),
+            ]
+            .into_iter(),
+        );
         assert_ne!(fp1, fp2);
         assert_eq!(
             cache.lookup(false, opts, gen1, 2, fp2),
@@ -3116,7 +3300,7 @@ mod tests {
     fn pum_size_cache_misses_on_generation_bump_and_session_clear() {
         let opts = dummy_display_width_key();
         let gen1 = bump_pum_array_gen();
-        let fp = pum_slices_fingerprint(&[(Some(b"alpha"), None, None)]);
+        let fp = pum_slices_fingerprint([(Some(&b"alpha"[..]), None, None)].into_iter());
         let mut cache = PumSizeCache::new();
         assert_eq!(cache.lookup(true, opts, gen1, 1, fp), None);
         cache.store(gen1, 1, fp, 5, 0, 0);
@@ -3134,10 +3318,13 @@ mod tests {
 
     #[test]
     fn pum_items_fingerprint_distinguishes_null_empty_and_field_boundaries() {
-        let fp_null = pum_slices_fingerprint(&[(Some(b"ab"), None, None)]);
-        let fp_empty = pum_slices_fingerprint(&[(Some(b"ab"), Some(b""), None)]);
-        let fp_ab_c = pum_slices_fingerprint(&[(Some(b"ab"), Some(b"c"), None)]);
-        let fp_a_bc = pum_slices_fingerprint(&[(Some(b"a"), Some(b"bc"), None)]);
+        let fp_null = pum_slices_fingerprint([(Some(&b"ab"[..]), None, None)].into_iter());
+        let fp_empty =
+            pum_slices_fingerprint([(Some(&b"ab"[..]), Some(&b""[..]), None)].into_iter());
+        let fp_ab_c =
+            pum_slices_fingerprint([(Some(&b"ab"[..]), Some(&b"c"[..]), None)].into_iter());
+        let fp_a_bc =
+            pum_slices_fingerprint([(Some(&b"a"[..]), Some(&b"bc"[..]), None)].into_iter());
         assert_ne!(fp_null, fp_empty);
         assert_ne!(fp_ab_c, fp_a_bc);
     }
@@ -3446,13 +3633,26 @@ mod tests {
         reovim_pum_clear();
         reovim_pum_invalidate();
         // Bounds/null-safe item accessor when no array is active.
-        assert!(get_item(0, 0).is_null());
-        assert!(get_item(-1, 0).is_null());
-        assert!(get_item(0, 99).is_null());
-        // Printable ASCII helper copies into ROW_TEXT and rejects control/non-ASCII bytes.
-        assert!(printable_ascii(b"hello world").is_some());
-        assert!(printable_ascii(b"tab\there").is_none());
-        assert!(printable_ascii("café".as_bytes()).is_none());
+        assert!(!has_pum_item_field(0, 0));
+        assert!(!has_pum_item_field(-1, 0));
+        assert!(!has_pum_item_field(0, 99));
+        // Printable ASCII segment translation uses ROW_TEXT fast path without fallback; control/non-ASCII uses fallback.
+        let mut scratch = Vec::new();
+        let len_ascii = translate_segment_with(b"hello world", &mut scratch, |_| unreachable!());
+        assert_eq!(&scratch[..len_ascii], b"hello world");
+        let mut fallback_called = false;
+        let len_ctrl = translate_segment_with(b"tab\there", &mut scratch, |buf| {
+            fallback_called = true;
+            buf.clear();
+            buf.extend_from_slice(b"tab^Ihere\0");
+            9
+        });
+        assert_eq!(&scratch[..len_ctrl], b"tab^Ihere");
+        assert!(fallback_called);
+        assert!(utf_compare_casefold_eq(b"Hello", b"hELLO"));
+        assert!(utf_compare_casefold_eq("Été".as_bytes(), "été".as_bytes()));
+        assert!(!utf_compare_casefold_eq(b"Hello", b"World"));
+        assert!(!utf_compare_casefold_eq(b"ab", b"abc"));
         // PreviewLinesBuf yields safe &CStr iterators.
         let buf = PreviewLinesBuf::from_info(b"one\ntwo\n");
         let cstrs: Vec<&CStr> = buf.line_cstrs().collect();

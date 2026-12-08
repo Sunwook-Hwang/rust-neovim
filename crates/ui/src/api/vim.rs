@@ -253,10 +253,6 @@ pub mod vim_hf {
         ([16, 8, 2])
     }
     #[inline(always)]
-    pub(crate) fn changedticks() -> [usize; 3] {
-        ([248, 256, 264])
-    }
-    #[inline(always)]
     pub(crate) fn scratch_option_ids() -> [i32; 2] {
         ([27, 29])
     }
@@ -598,10 +594,9 @@ fn client_info(
             .any(|p| !p.key.data.is_null() && helpers::bytes(p.key.data) == b"major");
         if !has_major {
             let mut v = helpers::reovim_api_arena_dict(arena, version.size + 1);
-            if version.size != 0 {
-                let src = core::slice::from_raw_parts(version.items, version.size);
-                let dst = core::slice::from_raw_parts_mut(v.items, version.size);
-                dst.copy_from_slice(src);
+            if !version_pairs.is_empty() {
+                let dst = core::slice::from_raw_parts_mut(v.items, version_pairs.len());
+                dst.copy_from_slice(version_pairs);
             }
             v.size = version.size;
             put(&mut v, c"major", integer(0));
@@ -716,11 +711,11 @@ fn color_map(arena: *mut Arena) -> Dict {
         let colors =
             core::slice::from_raw_parts(highlight_group::colors(), highlight_group::COLORS_COUNT);
         let dst = core::slice::from_raw_parts_mut(out.items, highlight_group::COLORS_COUNT);
-        for c in colors {
-            if c.name.is_null() {
-                break;
-            }
-            dst[out.size] = Pair {
+        for (slot, c) in dst
+            .iter_mut()
+            .zip(colors.iter().take_while(|c| !c.name.is_null()))
+        {
+            *slot = Pair {
                 key: cstring(c.name),
                 value: integer(c.color as i64),
             };
@@ -775,7 +770,9 @@ fn proc_children(pid: i64, arena: *mut Arena, err: &mut Error) -> Array {
                 }
             }
         }
-        allocation::reovim_xfree(processes.cast());
+        if !processes.is_null() {
+            allocation::reovim_xfree(processes.cast());
+        }
         out
     }
 }
@@ -879,11 +876,11 @@ fn set_highlight_ns(ns: i64, err: &mut Error) {
         return;
     }
     reovim_base::editor_globals::set_ns_hl_global(ns as i32);
-    // SAFETY: Highlight namespace update and redraw scheduling run on the main thread.
+    // SAFETY: Highlight namespace update runs on the main thread.
     unsafe {
         hlcore::namespace::hl_check_ns();
-        screen::reovim_redraw_all_later(UPD_NOT_VALID);
     }
+    screen::reovim_redraw_all_later(UPD_NOT_VALID);
 }
 fn set_highlight_ns_fast(ns: i64, _err: &mut Error) {
     // SAFETY: Fast highlight namespace global update runs on the main thread.
@@ -1144,7 +1141,7 @@ fn strwidth(text: String, err: &mut Error) -> i64 {
     }
     // SAFETY: `text.data` is NUL-terminated; grid/width globals are live on main thread.
     unsafe {
-        let g = &*vim_hf::grids();
+        let g = crate::grid::controller::GridCtl;
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             text.data,
@@ -1172,21 +1169,21 @@ fn set_current_window(id: i32, err: &mut Error) {
     let Some(win) = helpers::find_window_live(id, err) else {
         return;
     };
-    let win_buf = win.read(win::BUFFER);
-    let cur_buf = crate::value::window::host::curbuf_live().map_or(
-        ptr::null_mut(),
-        reovim_state::typed_refs::LiveBuffer::as_ptr,
-    );
+    let win_buf = win
+        .read_linked::<BufferTag>(win::BUFFER)
+        .map(reovim_state::typed_refs::LiveBuffer::as_ptr);
+    let cur_buf = crate::value::window::host::curbuf_live()
+        .map(reovim_state::typed_refs::LiveBuffer::as_ptr);
     let win_ptr = win.as_ptr();
+    let tab = window::reovim_win_find_tabpage(win_ptr);
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: `win_ptr` is a live `win_T` on the main thread.
+    // SAFETY: `win_ptr` and `tab` are live window/tabpage pointers on the main thread.
     unsafe {
         if win_buf != cur_buf {
             // This is the existing input owner service, not the original API body.
             crate::value::window::eval_retired::reset_VIsual_and_resel();
         }
-        let tab = window::reovim_win_find_tabpage(win_ptr);
         window::reovim_goto_tabpage_win(tab, win_ptr);
     }
     helpers::try_leave(&saved, err);
@@ -1235,8 +1232,13 @@ unsafe extern "C" fn find_runtime_callback(
     // `names` has `n` NUL-terminated path strings for the duration of the callback.
     unsafe {
         let collector = &mut *data.cast::<RuntimeCollector>();
-        for i in 0..n {
-            let name = cstring(*names.add(i as usize));
+        let name_ptrs = if n <= 0 || names.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(names, n as usize)
+        };
+        for &raw_name in name_ptrs {
+            let name = cstring(raw_name);
             collector
                 .items
                 .push(string(helpers::arena_string(collector.arena, name)));
@@ -1320,9 +1322,14 @@ fn runtime_named(
     if opts.do_source {
         // SAFETY: `out.items` has `out.size` String objects and `c_do_source` runs on the main thread.
         unsafe {
-            for i in 0..out.size {
+            let items = if out.size == 0 || out.items.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(out.items, out.size)
+            };
+            for item in items {
                 crate::runtime::retired::c_do_source(
-                    (*out.items.add(i)).data.string.data,
+                    item.data.string.data,
                     false,
                     SOURCE_NONE,
                     ptr::null_mut(),
@@ -1372,7 +1379,7 @@ fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: &mut Erro
     // SAFETY: Grid/pum globals and highlight tables are live on the main thread.
     unsafe {
         let mut out = helpers::empty_array();
-        let mut g = (*vim_hf::grids()).default();
+        let mut g = crate::grid::controller::GridCtl.default();
         let pum_grid = crate::startup::globals_retired::pum_grid
             .get()
             .cast::<crate::compositor::Grid>();
@@ -1394,11 +1401,15 @@ fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: &mut Erro
             return out;
         }
         out = helpers::arena_array(arena, 3);
-        let off = *(*g).line_offset.add(row as usize) + col as usize;
+        let line_offsets = core::slice::from_raw_parts((*g).line_offset, (*g).rows as usize);
+        let row_base = line_offsets[row as usize];
+        let cols = (*g).cols as usize;
+        let row_chars = core::slice::from_raw_parts((*g).chars.add(row_base), cols);
+        let row_attrs = core::slice::from_raw_parts((*g).attrs.add(row_base), cols);
         let text = allocation::reovim_arena_alloc(arena, MAX_SCHAR, false).cast::<u8>();
-        crate::grid::controller::abi::reovim_grid_schar_get(text, *(*g).chars.add(off));
+        crate::grid::controller::abi::reovim_grid_schar_get(text, row_chars[col as usize]);
         append(&mut out, string(cstring(text)));
-        let attr = *(*g).attrs.add(off);
+        let attr = row_attrs[col as usize];
         append(
             &mut out,
             dictionary(hlcore::abi::reovim_hlcore_hl_get_attr_by_id(
@@ -1915,7 +1926,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
     }
     // SAFETY: Screen/window/buffer redraw globals run on the main thread.
     unsafe {
-        let s = &*vim_hf::screen();
+        let s = Screen;
         let has_valid = present & vim_hf::redraw_bits()[2] != 0;
         let has_range = present & vim_hf::redraw_bits()[3] != 0;
         if has_valid {
@@ -2096,12 +2107,10 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                 crate::value::window::eval_retired::reovim_window_block(false);
                 break 'create;
             }
-            let tick = (*bref.field_ptr(buf::TICK_VALUE).cast::<value::Value>())
-                .data
-                .number;
-            for offset in vim_hf::changedticks() {
-                buf.byte_add(offset).cast::<i64>().write(tick);
-            }
+            let tick = bref.as_ref().changedtick();
+            bref.write(buf::LAST_TICK, tick);
+            bref.write(buf::LAST_INSERT_TICK, tick);
+            bref.write(buf::LAST_POPUP_TICK, tick);
             crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS);
             if scratch {
                 for (index, text) in [
@@ -2299,7 +2308,12 @@ fn eval_statusline(
 ) -> Dict {
     // SAFETY: Statusline evaluation, window/buffer lookup, and arena allocation run on main thread.
     unsafe {
-        if text.size < 2 || *text.data != b'%' || *text.data.add(1) != b'!' {
+        let text_bytes = if text.size == 0 || text.data.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text.data, text.size)
+        };
+        if !text_bytes.starts_with(b"%!") {
             let error = crate::options::reovim_check_stl_option(text.data);
             if !error.is_null() {
                 validation(err, helpers::bytes(error));
@@ -2324,7 +2338,11 @@ fn eval_statusline(
                 return helpers::empty_dict();
             }
             let mut c = 0;
-            fill = crate::grid::controller::api_schar(opts.fillchar.data, &mut c, vim_hf::grids());
+            fill = crate::grid::controller::api_schar(
+                opts.fillchar.data,
+                &mut c,
+                &crate::grid::controller::GridCtl,
+            );
         }
         let mut bools = i32::from(opts.winbar) + i32::from(opts.tabline);
         let win_live = if opts.tabline {
@@ -2468,15 +2486,21 @@ fn eval_statusline(
             let mut values = helpers::arena_array(arena, n + 1);
             let default_window = (!opts.tabline).then_some(win_live.raw());
             let default = helpers::stl(default_window, opts.winbar, stc_id);
-            if (*records).start.is_null() || (*records).start.offset_from(buffer) != 0 {
+            let record_slice = if records.is_null() || n == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(records, n)
+            };
+            if record_slice
+                .first()
+                .is_none_or(|first| first.start.is_null() || first.start != buffer)
+            {
                 append(
                     &mut values,
                     statusline_highlight(arena, 0, default, default, false),
                 );
             }
-            let mut record = records;
-            while !(*record).start.is_null() {
-                let r = &*record;
+            for r in record_slice.iter().take_while(|r| !r.start.is_null()) {
                 let group = if r.user_highlight == 0 {
                     helpers::stl(default_window, opts.winbar, stc_id)
                 } else if r.user_highlight < 0 {
@@ -2503,7 +2527,6 @@ fn eval_statusline(
                         combine != group,
                     ),
                 );
-                record = record.add(1);
             }
             put(
                 &mut out,
