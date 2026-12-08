@@ -34,17 +34,24 @@ impl Drop for TempFile {
     }
 }
 
-unsafe fn bytes<'a>(name: *const u8) -> &'a [u8] {
-    unsafe { CStr::from_ptr(name.cast()).to_bytes() }
+fn bytes<'a>(name: *const u8) -> &'a [u8] {
+    if name.is_null() {
+        &[]
+    } else {
+        // SAFETY: Non-null `name` is a valid NUL-terminated C string live for `'a`.
+        unsafe { CStr::from_ptr(name.cast()).to_bytes() }
+    }
 }
-unsafe fn error(code: i32) {
+fn error(code: i32) {
+    // SAFETY: Calls the static diff file error reporter on the main thread.
     unsafe {
         ((*diff_update_host().files).error)(code);
     }
 }
 
 #[cfg(unix)]
-unsafe fn enter_tempdir() -> Option<Vec<u8>> {
+fn enter_tempdir() -> Option<Vec<u8>> {
+    // SAFETY: Queries and changes working directory to tempdir on the main thread.
     unsafe {
         let mut current = vec![0; crate::value::window::PATH_SIZE];
         if os_dirname(current.as_mut_ptr(), current.len()) != 1 || os_chdir(current.as_ptr()) != 0 {
@@ -61,7 +68,8 @@ unsafe fn enter_tempdir() -> Option<Vec<u8>> {
     }
 }
 
-unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
+fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
+    // SAFETY: Caller passes live `Exarg` and valid NUL-terminated `orig`/`new` paths.
     unsafe {
         #[cfg(unix)]
         let full = crate::paths::full_name_save((*e).arg, false);

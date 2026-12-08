@@ -28,7 +28,8 @@ pub(super) struct Commands {
     pub(super) error: unsafe extern "C" fn(i32, *const u8),
 }
 
-unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
+fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
+    // SAFETY: Main-thread current tabpage and `e.arg` NUL-terminated buffer argument.
     unsafe {
         let buffers = load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let commands = diff_command_host();
@@ -91,7 +92,8 @@ unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
     }
 }
 
-unsafe fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
+fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
+    // SAFETY: Main-thread current buffer and window for range adjustment.
     unsafe {
         let mut status = 0;
         if e.line1
@@ -120,7 +122,8 @@ unsafe fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
     }
 }
 
-unsafe fn finish(tabs: &DiffTabs) {
+fn finish(tabs: &DiffTabs) {
+    // SAFETY: Main-thread diff update and redraw after `:diffget`/`:diffput`.
     unsafe {
         let update = diff_update_host();
         super::retired::set_diff_busy(false);

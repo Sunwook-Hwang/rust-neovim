@@ -170,7 +170,8 @@ extern "C" fn diff_file_error(code: i32) {
     }
 }
 
-unsafe extern "C" fn diff_anchor_error(code: i32) {
+extern "C" fn diff_anchor_error(code: i32) {
+    // SAFETY: Reports a static diff anchor error message on the main editor thread.
     unsafe {
         match code {
             0 => {
@@ -270,7 +271,7 @@ pub(crate) fn diff_tabs() -> &'static DiffTabs {
     &DIFF_TABS
 }
 
-unsafe fn diff_files() -> &'static Files {
+fn diff_files() -> &'static Files {
     FILES.get_or_init(|| {
         // SAFETY: Main-thread option lookup for `'diffexpr'` and `'shellredir'`.
         unsafe {
@@ -289,7 +290,7 @@ unsafe fn diff_files() -> &'static Files {
     })
 }
 
-unsafe fn diff_anchors() -> &'static Anchors {
+fn diff_anchors() -> &'static Anchors {
     ANCHORS.get_or_init(|| {
         // SAFETY: Main-thread option lookup for `'diffanchors'` against `curbuf`.
         unsafe {
@@ -306,17 +307,12 @@ unsafe fn diff_anchors() -> &'static Anchors {
     })
 }
 
-pub(super) unsafe fn diff_update_host() -> &'static Update {
-    UPDATE.get_or_init(|| {
-        // SAFETY: Main-thread initialization of static diff file/anchor host pointers.
-        unsafe {
-            Update {
-                files: diff_files(),
-                anchors: diff_anchors(),
-                memfile: crate::storage::memfile::BUFFER_MEMFILE,
-                updated_event: EVENT_DIFFUPDATED,
-            }
-        }
+pub(super) fn diff_update_host() -> &'static Update {
+    UPDATE.get_or_init(|| Update {
+        files: diff_files(),
+        anchors: diff_anchors(),
+        memfile: crate::storage::memfile::BUFFER_MEMFILE,
+        updated_event: EVENT_DIFFUPDATED,
     })
 }
 
@@ -397,7 +393,7 @@ pub use super::{
 };
 
 pub unsafe extern "C" fn ex_diffthis(_eap: *mut Exarg) {
-    unsafe { windows::reovim_ex_diffthis() }
+    windows::reovim_ex_diffthis()
 }
 
 pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
@@ -416,7 +412,7 @@ pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_vo
 }
 
 pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
-    unsafe { anchors::reovim_diffanchors_changed(buflocal, diff_anchors()) }
+    anchors::reovim_diffanchors_changed(buflocal, diff_anchors())
 }
 
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
@@ -465,15 +461,13 @@ pub unsafe extern "C" fn diff_change_parse(
     change_start: *mut i32,
     change_end: *mut i32,
 ) -> bool {
-    unsafe {
-        status::reovim_diff_change_parse(
-            diffline,
-            change,
-            change_start,
-            change_end,
-            core::ptr::eq(change, SIMPLE_DIFFLINE_CHANGE.get().cast_const()),
-        )
-    }
+    status::reovim_diff_change_parse(
+        diffline,
+        change,
+        change_start,
+        change_end,
+        core::ptr::eq(change, SIMPLE_DIFFLINE_CHANGE.get().cast_const()),
+    )
 }
 
 pub unsafe extern "C" fn diff_find_change(
@@ -481,7 +475,7 @@ pub unsafe extern "C" fn diff_find_change(
     lnum: i32,
     diffline: *mut DiffLine,
 ) -> bool {
-    unsafe { inline::reovim_diff_find_change(wp, lnum, diffline, SIMPLE_DIFFLINE_CHANGE.get()) }
+    inline::reovim_diff_find_change(wp, lnum, diffline, SIMPLE_DIFFLINE_CHANGE.get())
 }
 
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
@@ -508,7 +502,7 @@ pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
 }
 
 pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe { functions::reovim_f_diff_filler(argvars, rettv) }
+    functions::reovim_f_diff_filler(argvars, rettv)
 }
 
 #[allow(non_snake_case)]
@@ -519,9 +513,7 @@ pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fp
         text: HLF_TXD,
         added_text: HLF_TXA,
     };
-    unsafe {
-        functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, SIMPLE_DIFFLINE_CHANGE.get())
-    }
+    functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, SIMPLE_DIFFLINE_CHANGE.get())
 }
 
 #[cfg(test)]

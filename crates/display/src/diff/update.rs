@@ -31,21 +31,24 @@ pub(super) struct Update {
 type Lines = [[i32; MAX_ANCHORS]; SLOTS];
 
 impl Update {
-    unsafe fn first(&self) -> *mut *mut Block {
+    fn first(&self) -> *mut *mut Block {
+        // SAFETY: Current tabpage and `self.files` descriptor are live on the main thread.
         unsafe {
             let tabs = &*(*self.files).tabs;
             field(*crate::value::window::host::current_tab(), tabs.first)
         }
     }
 
-    unsafe fn buffers(&self) -> Buffers {
+    fn buffers(&self) -> Buffers {
+        // SAFETY: Current tabpage and `self.files` descriptor are live on the main thread.
         unsafe {
             let tabs = &*(*self.files).tabs;
             load(*crate::value::window::host::current_tab(), tabs.buffers)
         }
     }
 
-    unsafe fn anchors(&self, lines: &mut Lines) -> usize {
+    fn anchors(&self, lines: &mut Lines) -> usize {
+        // SAFETY: `self.anchors` is the static `Anchors` descriptor on the main thread.
         unsafe {
             let h = &*self.anchors;
             if super::retired::diff_flags() & anchors::ANCHOR == 0 {
@@ -78,7 +81,8 @@ fn section(row: &[i32; MAX_ANCHORS], index: usize, count: usize) -> (i32, i32) {
     (start, end)
 }
 
-unsafe fn join_section(first: *mut *mut Block, previous: *mut Block, lines: &Lines, anchor: usize) {
+fn join_section(first: *mut *mut Block, previous: *mut Block, lines: &Lines, anchor: usize) {
+    // SAFETY: `first` points to a live `Block` list head and `previous` is null or a live predecessor.
     unsafe {
         let mut block = *first;
         while !block.is_null() {
@@ -100,7 +104,8 @@ unsafe fn join_section(first: *mut *mut Block, previous: *mut Block, lines: &Lin
     }
 }
 
-unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
+fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
+    // SAFETY: `io` and `h` hold initialized diff file/anchor descriptors on the main thread.
     unsafe {
         let files = &*h.files;
         let tabs = &*files.tabs;
@@ -176,7 +181,8 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
+pub(super) fn reovim_ex_diffupdate(force: bool) {
+    // SAFETY: Main-thread `:diffupdate` on the live current tabpage.
     unsafe {
         let h = diff_update_host();
         if super::retired::diff_busy() {

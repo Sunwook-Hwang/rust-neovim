@@ -17,7 +17,7 @@ pub(super) struct Anchors {
     pub(super) error: unsafe extern "C" fn(i32),
 }
 
-pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
+pub(super) fn reovim_parse_diffanchors(
     check_only: bool,
     buf: *mut c_void,
     anchors: *mut i32,
@@ -108,7 +108,8 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
     }
 }
 
-pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
+pub(super) fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
+    // SAFETY: `h` is the static `Anchors` descriptor on the main thread.
     unsafe {
         let tabs = &*h.tabs;
         let result = reovim_parse_diffanchors(

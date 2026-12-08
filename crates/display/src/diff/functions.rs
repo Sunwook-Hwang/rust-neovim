@@ -43,7 +43,8 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
     id: 0,
 });
 
-unsafe fn tick(buf: *mut c_void) -> i64 {
+fn tick(buf: *mut c_void) -> i64 {
+    // SAFETY: `buf` is a live `buf_T` with verified `buf::TICK_VALUE` offset.
     unsafe {
         (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
             .field(reovim_state::typed_refs::buf::TICK_VALUE)
@@ -53,7 +54,8 @@ unsafe fn tick(buf: *mut c_void) -> i64 {
     }
 }
 
-pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
+pub(super) fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
+    // SAFETY: Caller passes valid eval `args` and writable `ret` on the main thread.
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
         (*ret).data.number = i64::from(
@@ -62,12 +64,13 @@ pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
     }
 }
 
-pub(super) unsafe fn reovim_f_diff_hl_id(
+pub(super) fn reovim_f_diff_hl_id(
     args: *const Value,
     ret: *mut Value,
     hl: &Highlights,
     simple: *mut Change,
 ) {
+    // SAFETY: Caller passes valid eval `args`, writable `ret`, and optional `simple` out-pointer.
     unsafe {
         let cached = super::retired::diff_flags() & (0x8000 | 0x10000) == 0;
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);

@@ -37,13 +37,7 @@ impl Edit {
 
     // A deletion can cross several blocks. Consume only the part before the
     // next block and adjust the equivalent range in the other buffers.
-    unsafe fn delete_from(
-        &mut self,
-        block: *mut Block,
-        last: i32,
-        slot: usize,
-        slots: &Buffers,
-    ) -> bool {
+    fn delete_from(&mut self, block: *mut Block, last: i32, slot: usize, slots: &Buffers) -> bool {
         unsafe {
             let start = (*block).line[slot];
             let next = (*block).next;
@@ -95,7 +89,8 @@ impl Edit {
     }
 }
 
-unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTabs) {
+fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTabs) {
+    // SAFETY: `tab` is a live `tabpage_T` with verified `h` offsets and valid `Block` linked list.
     unsafe {
         let update = diff_update_host();
         if reovim_diff_internal(super::retired::diff_flags(), *(*update.files).expr) {
@@ -198,19 +193,17 @@ pub unsafe extern "C" fn reovim_diff_mark_adjust(
     amount: i32,
     after: i32,
 ) {
-    unsafe {
-        let tabs = diff_tabs();
-        let mut tab = crate::value::window::host::firsttab_live();
-        while let Some(t) = tab {
-            if let Some(slot) = tabs.slot(t, buf) {
-                diff_mark_adjust_tp(
-                    t.as_ptr(),
-                    slot,
-                    Edit::new(first, last, amount, after),
-                    tabs,
-                );
-            }
-            tab = t.next();
+    let tabs = diff_tabs();
+    let mut tab = crate::value::window::host::firsttab_live();
+    while let Some(t) = tab {
+        if let Some(slot) = tabs.slot(t, buf) {
+            diff_mark_adjust_tp(
+                t.as_ptr(),
+                slot,
+                Edit::new(first, last, amount, after),
+                tabs,
+            );
         }
+        tab = t.next();
     }
 }

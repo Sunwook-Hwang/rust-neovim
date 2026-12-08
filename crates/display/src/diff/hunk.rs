@@ -143,10 +143,12 @@ enum Style {
     Unified,
 }
 
-unsafe fn reovim_extract_hunk(file: *mut c_void, style: &mut Style) -> Option<Hunk> {
+fn reovim_extract_hunk(file: *mut c_void, style: &mut Style) -> Option<Hunk> {
     let mut line = [0; 50];
-    let read =
-        |line: &mut [u8; 50]| !unsafe { vim_fgets(line.as_mut_ptr(), line.len() as i32, file) };
+    let read = |line: &mut [u8; 50]| {
+        // SAFETY: Caller passes an open readable `FILE*` diff output stream.
+        !unsafe { vim_fgets(line.as_mut_ptr(), line.len() as i32, file) }
+    };
     while read(&mut line) {
         if *style == Style::Unknown {
             if line[0].is_ascii_digit() {
@@ -201,7 +203,8 @@ use super::{
 use crate::options::field;
 use core::ptr;
 
-pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
+pub(super) fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
+    // SAFETY: Caller passes null or NUL-terminated `filename` and valid `data` pointer.
     unsafe {
         if filename.is_null() {
             crate::allocation::xfree((*data).cast());
@@ -212,7 +215,7 @@ pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *
     }
 }
 
-pub(super) unsafe fn reovim_clear_diffout(filename: *const u8, hunks: &mut Vec<Hunk>) {
+pub(super) fn reovim_clear_diffout(filename: *const u8, hunks: &mut Vec<Hunk>) {
     if filename.is_null() {
         hunks.clear();
     } else {
@@ -228,7 +231,8 @@ struct MergeCursor {
     fresh: bool,
 }
 impl MergeCursor {
-    unsafe fn advance(&mut self, src: usize, dst: usize) {
+    fn advance(&mut self, src: usize, dst: usize) {
+        // SAFETY: `self.previous` and `self.block` belong to the active diff `Block` list.
         unsafe {
             if self.fresh {
                 reovim_diff_copy_entry(self.previous, self.block, src as i32, dst as i32);
@@ -239,7 +243,7 @@ impl MergeCursor {
         }
     }
 
-    unsafe fn process_hunk(
+    fn process_hunk(
         &mut self,
         h: Hunk,
         src: usize,
@@ -313,7 +317,7 @@ impl MergeCursor {
 }
 
 // The same hunk merger is used for a tab's line diff and private token diffs.
-unsafe fn merge(
+fn merge(
     head: *mut *mut Block,
     buffers: &Buffers,
     src: usize,
@@ -335,18 +339,17 @@ unsafe fn merge(
     }
 }
 
-pub(super) unsafe fn merge_internal(
+pub(super) fn merge_internal(
     head: *mut *mut Block,
     buffers: &Buffers,
     src: usize,
     dst: usize,
     hunks: &[Hunk],
 ) {
-    // SAFETY: Caller passes valid `head` and `buffers`.
-    unsafe { merge(head, buffers, src, dst, hunks.iter().copied()) }
+    merge(head, buffers, src, dst, hunks.iter().copied())
 }
 
-pub(super) unsafe fn reovim_diff_read(
+pub(super) fn reovim_diff_read(
     src: i32,
     dst: i32,
     internal: bool,

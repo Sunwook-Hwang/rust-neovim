@@ -63,7 +63,7 @@ fn diff_split_flags(diff_flags: i32) -> i32 {
     if diff_flags & 0x080 != 0 { 2 } else { 0 }
 }
 
-unsafe fn horizontal_scroll(enable: bool) {
+fn horizontal_scroll(enable: bool) {
     // SAFETY: `p_sbo` holds a live NUL-terminated global string option; cmdline dispatch is valid here.
     unsafe {
         let sbo = CStr::from_ptr(
@@ -80,7 +80,8 @@ unsafe fn horizontal_scroll(enable: bool) {
     }
 }
 
-unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
+fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
+    // SAFETY: `win` is a live `win_T` pointer on the main editor thread.
     unsafe {
         let h = diff_window_host();
         let _tabs = diff_tabs();
@@ -110,7 +111,8 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
     }
 }
 
-unsafe fn remember_text(win: *mut c_void, current: usize, saved: usize) {
+fn remember_text(win: *mut c_void, current: usize, saved: usize) {
+    // SAFETY: `win` is a live `win_T` with verified option offsets `current` and `saved`.
     unsafe {
         let dest = field::<*mut u8>(win, saved);
         if load::<i32>(win, diff_window_host().saved) != 0 {
@@ -120,7 +122,8 @@ unsafe fn remember_text(win: *mut c_void, current: usize, saved: usize) {
     }
 }
 
-unsafe fn restore_text(win: *mut c_void, current: usize, saved: usize, default: &CStr) {
+fn restore_text(win: *mut c_void, current: usize, saved: usize, default: &CStr) {
+    // SAFETY: `win` is a live `win_T` with verified option offsets `current` and `saved`.
     unsafe {
         let dest = field::<*mut u8>(win, current);
         release(*dest);
@@ -240,13 +243,14 @@ fn format_diff_foldcolumn(value: i32) -> [u8; 2] {
     [b'0' + n as u8, 0]
 }
 
-pub(super) unsafe fn reovim_ex_diffthis() {
+pub(super) fn reovim_ex_diffthis() {
+    // SAFETY: Main-thread `:diffthis` on `curwin`.
     unsafe {
         reovim_diff_win_options(*crate::value::window::host::current_win(), true);
     }
 }
 
-unsafe fn restore_options(win: *mut c_void) {
+fn restore_options(win: *mut c_void) {
     // SAFETY: Caller passes a live window pointer `win` whose saved diff option fields are initialized.
     unsafe {
         let h = diff_window_host();
@@ -290,7 +294,8 @@ unsafe fn restore_options(win: *mut c_void) {
     }
 }
 
-pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
+pub(super) fn reovim_ex_diffoff(force: bool) {
+    // SAFETY: Main-thread `:diffoff` walking the live window list.
     unsafe {
         let tabs = diff_tabs();
         let mut any = false;
@@ -335,7 +340,7 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
     }
 }
 
-unsafe fn split_window() -> bool {
+fn split_window() -> bool {
     // SAFETY: `diff_window_host` and `diff_tabs` are initialized editor globals.
     unsafe {
         *diff_window_host().tab_modifier = 0;
@@ -392,7 +397,8 @@ pub unsafe extern "C" fn reovim_ex_diffsplit(e: *mut Exarg) {
     }
 }
 
-pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) -> bool {
+pub(super) fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) -> bool {
+    // SAFETY: Caller passes live `Exarg`, `old` window, and NUL-terminated `path`.
     unsafe {
         if !split_window() {
             return false;

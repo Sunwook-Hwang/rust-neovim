@@ -81,7 +81,7 @@ fn compare_ends(a: &[u8], b: &[u8], flags: i32, first: &mut i32, last: &mut i32)
     *last = (*last).max(end_a);
 }
 
-unsafe fn diff_find_change_simple(
+fn diff_find_change_simple(
     win: *mut c_void,
     line: i32,
     block: &Block,
@@ -89,6 +89,7 @@ unsafe fn diff_find_change_simple(
     first: &mut i32,
     last: &mut i32,
 ) -> bool {
+    // SAFETY: `win` is a live diff window and `block` is a valid diff block for `slot`.
     unsafe {
         let tabs = diff_tabs();
         let flags = super::retired::diff_flags();
@@ -124,7 +125,7 @@ unsafe fn diff_find_change_simple(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_find_change(
+pub(super) fn reovim_diff_find_change(
     win: *mut c_void,
     line: i32,
     out: *mut DiffLine,

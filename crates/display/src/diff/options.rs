@@ -111,7 +111,7 @@ fn parse(option: &[u8]) -> Option<Options> {
     Some(values)
 }
 
-pub(super) unsafe fn reovim_diffopt_changed(
+pub(super) fn reovim_diffopt_changed(
     option: *const u8,
     tabs: &DiffTabs,
     context: *mut i32,
@@ -157,7 +157,8 @@ pub(super) extern "C" fn reovim_diffopt_closeoff(flags: i32) -> bool {
 pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
     flags & FILLER != 0
 }
-pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
+pub(super) fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
+    // SAFETY: `diffexpr` is a valid NUL-terminated `'diffexpr'` option string.
     flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
 }
 

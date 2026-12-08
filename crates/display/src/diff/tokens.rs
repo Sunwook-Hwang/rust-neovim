@@ -34,7 +34,7 @@ struct Token {
 }
 type Maps = [Vec<Token>; SLOTS];
 
-unsafe fn tokenize(
+fn tokenize(
     line: *const u8,
     offset: i32,
     table: *const u64,
@@ -122,7 +122,8 @@ unsafe fn tokenize(
     }
 }
 
-unsafe fn join(block: *mut Block, next: *mut Block, slots: impl Iterator<Item = usize>) {
+fn join(block: *mut Block, next: *mut Block, slots: impl Iterator<Item = usize>) {
+    // SAFETY: `block` and `next` are live adjacent nodes in a diff `Block` list.
     unsafe {
         for i in slots {
             (*block).count[i] = (*next).line[i] + (*next).count[i] - (*block).line[i];
@@ -132,7 +133,8 @@ unsafe fn join(block: *mut Block, next: *mut Block, slots: impl Iterator<Item = 
     }
 }
 
-unsafe fn refine_chars(first: *mut Block, map: &[Token], slot: usize) {
+fn refine_chars(first: *mut Block, map: &[Token], slot: usize) {
+    // SAFETY: `first` is null or heads a live inline diff `Block` list.
     unsafe {
         for _ in 0..4 {
             let mut block = first;
@@ -183,7 +185,7 @@ fn changed_bytes(block: &Block, maps: &Maps, buffers: &Buffers) -> i64 {
         .sum()
 }
 
-unsafe fn refine_words(
+fn refine_words(
     first: *mut Block,
     maps: &Maps,
     buffers: &Buffers,
@@ -278,7 +280,8 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
     })
 }
 
-pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
+pub(super) fn diff_find_change_inline_diff(block: *mut Block) {
+    // SAFETY: `block` is a live `Block` in the current tabpage's diff list on the main thread.
     unsafe {
         let tabs = diff_tabs();
         let flags = super::retired::diff_flags();

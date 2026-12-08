@@ -14,7 +14,8 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-unsafe fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Block {
+fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Block {
+    // SAFETY: `block` is null or heads a live `Block` linked list on the main thread.
     unsafe {
         while !block.is_null() && line > (*block).line[slot] + (*block).count[slot] {
             block = (*block).next;
@@ -23,7 +24,8 @@ unsafe fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Bloc
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool {
+pub(super) fn reovim_valid_diff(needle: *const Block) -> bool {
+    // SAFETY: `diff_tabs().current_head()` heads a live `Block` linked list on the main thread.
     unsafe {
         let mut current = diff_tabs().current_head();
         while !current.is_null() {
@@ -68,7 +70,7 @@ pub struct DiffLine {
     pub offset: i32,
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_change_parse(
+pub(super) fn reovim_diff_change_parse(
     line: &DiffLine,
     change: &Change,
     start: *mut i32,
@@ -95,10 +97,10 @@ pub(super) unsafe extern "C" fn reovim_diff_change_parse(
         })
 }
 
-unsafe fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) -> i32 {
+fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) -> i32 {
     let peers = || active_slots(slots).filter(|&i| i != index && block.count[i] != 0);
     if peers().any(|i| block.count[i] != block.count[index])
-        || peers().any(|i| unsafe { !reovim_diff_equal_entry(block, index, i, tabs) })
+        || peers().any(|i| !reovim_diff_equal_entry(block, index, i, tabs))
     {
         -1
     } else if active_slots(slots).any(|i| i != index && block.count[i] == 0) {
@@ -203,7 +205,8 @@ pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> 
     }
 }
 
-pub(super) unsafe fn reovim_diff_fold_update(block: &BlockSpan, skip: i32) {
+pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: i32) {
+    // SAFETY: Main-thread window list and current tabpage diff buffers are live editor state.
     unsafe {
         let tabs = diff_tabs();
         let mut win = *crate::value::window::host::first_win();

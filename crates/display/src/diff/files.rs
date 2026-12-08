@@ -116,7 +116,7 @@ fn is_external_diff_header(line: &[u8]) -> bool {
     line.starts_with(b"1c1") || line.starts_with(b"@@ -1 +1 @@")
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_write(
+pub(super) fn reovim_diff_write(
     buf: *mut c_void,
     input: *mut Input,
     start: i32,
@@ -173,7 +173,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 {
+pub(super) fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 {
     // SAFETY: Caller provides valid `Io` with NUL-terminated filenames and initialized `Files`.
     unsafe {
         let (a, b, out) = (
@@ -220,7 +220,8 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
     }
 }
 
-unsafe fn sample(file: *mut c_void, line: &[u8; 6]) -> bool {
+fn sample(file: *mut c_void, line: &[u8; 6]) -> bool {
+    // SAFETY: Caller passes an open writable `FILE*` stream.
     unsafe {
         let ok = fwrite(line.as_ptr().cast(), line.len(), 1, file) == 1;
         hunk::fclose(file);
@@ -228,7 +229,7 @@ unsafe fn sample(file: *mut c_void, line: &[u8; 6]) -> bool {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &Files) -> i32 {
+pub(super) fn reovim_check_external_diff(io: *mut Io, h: &Files) -> i32 {
     // SAFETY: Caller provides valid `Io` with NUL-terminated filenames and initialized `Files`.
     unsafe {
         let mut io_error = false;

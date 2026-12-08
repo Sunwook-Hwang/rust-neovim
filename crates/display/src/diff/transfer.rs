@@ -54,7 +54,8 @@ impl Region {
         r
     }
 
-    unsafe fn replace_lines(&self, block: *mut Block, from: usize, tabs: &DiffTabs) -> i32 {
+    fn replace_lines(&self, block: *mut Block, from: usize, tabs: &DiffTabs) -> i32 {
+        // SAFETY: `block` is a live diff `Block` and `curbuf` is valid on the main thread.
         unsafe {
             let mut empty = buffer::reovim_buffer_empty(*crate::value::window::host::current_buf());
             let mut added = 0;
@@ -99,7 +100,8 @@ impl Region {
         }
     }
 
-    unsafe fn changed(&self, added: i32, _tabs: &DiffTabs) {
+    fn changed(&self, added: i32, _tabs: &DiffTabs) {
+        // SAFETY: Main-thread mark/line notification for the active `:diffget`/`:diffput` transfer.
         unsafe {
             let end = self.first + self.delete;
             if added != 0 {
@@ -147,7 +149,7 @@ impl Region {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diffgetput(
+pub(super) fn reovim_diffgetput(
     addr_count: i32,
     current: i32,
     from: i32,

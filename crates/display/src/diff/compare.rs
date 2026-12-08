@@ -113,7 +113,7 @@ fn diff_cmp_with_spaces(
     i32::from(!is_blank_line(a) || !is_blank_line(b))
 }
 
-pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
+pub(crate) fn cluster(p: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte string.
     unsafe {
         if (*p).is_ascii() && (*p == 0 || (*p.add(1)).is_ascii()) {
@@ -162,17 +162,12 @@ fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i
     })
 }
 
-pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
+pub(super) fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
     // SAFETY: Caller passes a live buffer and valid 1-based line number.
     unsafe { xstrdup(reovim_ml_get_buf(buffer, line)) }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
-    block: &Block,
-    a: usize,
-    b: usize,
-    tabs: &DiffTabs,
-) -> bool {
+pub(super) fn reovim_diff_equal_entry(block: &Block, a: usize, b: usize, tabs: &DiffTabs) -> bool {
     let arabic = crate::value::mbyte::arabic_shaping();
     let mut scratch = Vec::new();
     // SAFETY: Current tabpage, its diff buffers, and `tabs` offsets are live editor state.
@@ -196,11 +191,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
-    tab: *mut c_void,
-    block: &mut Block,
-    tabs: &DiffTabs,
-) {
+pub(super) fn reovim_diff_check_unchanged(tab: *mut c_void, block: &mut Block, tabs: &DiffTabs) {
     let arabic = crate::value::mbyte::arabic_shaping();
     let mut scratch = Vec::new();
     // SAFETY: Caller passes a live tabpage `tab`, mutable `block`, and verified `tabs`.
