@@ -106,6 +106,411 @@ impl Value {
         }
     }
 }
+
+/// Borrowed read-only view of a live Vimscript `Value`.
+#[derive(Clone, Copy)]
+pub struct ValueRef<'a>(&'a Value);
+
+impl<'a> ValueRef<'a> {
+    /// Wraps a borrowed `Value` without `unsafe`.
+    #[inline]
+    pub const fn from_value(value: &'a Value) -> Self {
+        Self(value)
+    }
+
+    /// Wraps a non-null raw `*const Value` at an FFI boundary.
+    ///
+    /// # Safety
+    /// If non-null, `ptr` must point to a valid, initialized `Value` for lifetime `'a`.
+    #[inline]
+    pub unsafe fn from_raw(ptr: *const Value) -> Option<Self> {
+        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
+        unsafe { ptr.as_ref().map(Self) }
+    }
+
+    /// Returns the raw pointer for legacy interop.
+    #[inline]
+    pub const fn as_ptr(self) -> *mut Value {
+        (self.0 as *const Value).cast_mut()
+    }
+
+    /// Returns the raw Vimscript type tag (`UNKNOWN`, `NUMBER`, `STRING`, ...).
+    #[inline]
+    pub const fn kind(self) -> i32 {
+        self.0.kind
+    }
+
+    /// Returns `true` when this argument slot is the `VAR_UNKNOWN` sentinel.
+    #[inline]
+    pub const fn is_unknown(self) -> bool {
+        self.0.kind == UNKNOWN
+    }
+
+    /// Reads a scalar or null-container snapshot safely.
+    #[inline]
+    pub fn scalar_snapshot(self) -> Option<ScalarSnapshot> {
+        self.0.scalar_snapshot()
+    }
+
+    /// Converts this value to `i64` using Neovim's `tv_get_number_chk` with an error sink
+    /// (returns `0` on conversion failure without aborting).
+    #[inline]
+    pub fn number_or_zero(self) -> i64 {
+        let mut error = false;
+        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
+        unsafe { value_number(self.0, &mut error) }
+    }
+
+    /// Converts this value to `i64`, returning `None` if conversion failed.
+    #[inline]
+    pub fn number_checked(self) -> Option<i64> {
+        let mut error = false;
+        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
+        let n = unsafe { value_number(self.0, &mut error) };
+        (!error).then_some(n)
+    }
+
+    /// Converts this value to `i64` using Neovim's `tv_get_number_chk(tv, NULL)` semantics.
+    #[inline]
+    pub fn number_strict(self) -> i64 {
+        // SAFETY: `self.0` is a valid borrowed `Value` on the editor main thread.
+        unsafe { value_number(self.0, ptr::null_mut()) }
+    }
+
+    /// Converts this value to a borrowed byte slice using `numbuf` for numeric formatting.
+    #[inline]
+    pub fn str_bytes<'b>(self, numbuf: &'b mut [u8; 65]) -> Option<&'b [u8]>
+    where
+        'a: 'b,
+    {
+        // SAFETY: `self.0` is a valid borrowed `Value` and `numbuf` is a 65-byte writable buffer.
+        unsafe {
+            let text = crate::value::typval_retired::reovim_value_string(
+                self.as_ptr(),
+                numbuf.as_mut_ptr(),
+                true,
+            );
+            if text.is_null() {
+                None
+            } else {
+                Some(core::ffi::CStr::from_ptr(text.cast()).to_bytes())
+            }
+        }
+    }
+}
+
+/// Borrowed slice of Vimscript builtin arguments (`argvars`), stopped at the first `UNKNOWN` sentinel.
+#[derive(Clone, Copy)]
+pub struct EvalArgs<'a> {
+    args: &'a [Value],
+}
+
+impl<'a> EvalArgs<'a> {
+    /// Creates `EvalArgs` from a safe Rust slice of `Value`s, truncating at the first `UNKNOWN`.
+    #[inline]
+    pub fn from_slice(values: &'a [Value]) -> Self {
+        let len = values
+            .iter()
+            .position(|v| v.kind == UNKNOWN)
+            .unwrap_or(values.len());
+        Self {
+            args: &values[..len],
+        }
+    }
+
+    /// Creates `EvalArgs` from a C `argvars` pointer terminated by a `VAR_UNKNOWN` entry.
+    ///
+    /// # Safety
+    /// If non-null, `argvars` must point to a contiguous array of initialized `Value`s
+    /// terminated by an entry with `kind == UNKNOWN` (within 64 elements).
+    #[inline]
+    pub unsafe fn from_raw(argvars: *mut Value) -> Self {
+        if argvars.is_null() {
+            return Self { args: &[] };
+        }
+        // SAFETY: Caller guarantees `argvars` is `UNKNOWN`-terminated within valid readable memory.
+        unsafe {
+            let mut len = 0usize;
+            while len < 64 && (*argvars.add(len)).kind != UNKNOWN {
+                len += 1;
+            }
+            Self {
+                args: core::slice::from_raw_parts(argvars, len),
+            }
+        }
+    }
+
+    /// Number of present arguments before the `UNKNOWN` sentinel.
+    #[inline]
+    pub const fn len(self) -> usize {
+        self.args.len()
+    }
+
+    /// Returns `true` when no arguments were passed.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.args.is_empty()
+    }
+
+    /// Returns the `idx`-th argument if present.
+    #[inline]
+    pub fn get(self, idx: usize) -> Option<ValueRef<'a>> {
+        self.args.get(idx).map(ValueRef)
+    }
+
+    /// Returns the `idx`-th argument converted via [`ValueRef::number_or_zero`], or `0` if absent.
+    #[inline]
+    pub fn number_or_zero(self, idx: usize) -> i64 {
+        self.get(idx).map_or(0, ValueRef::number_or_zero)
+    }
+
+    /// Returns the `idx`-th argument converted via [`ValueRef::number_strict`], or `0` if absent.
+    #[inline]
+    pub fn number_strict(self, idx: usize) -> i64 {
+        self.get(idx).map_or(0, ValueRef::number_strict)
+    }
+}
+
+/// Borrowed mutable view of a live Vimscript `List`.
+pub struct ListMut<'a> {
+    ptr: core::ptr::NonNull<List>,
+    _life: core::marker::PhantomData<&'a mut List>,
+}
+
+impl<'a> ListMut<'a> {
+    /// Wraps a non-null raw `*mut List` at an FFI boundary.
+    ///
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `List` valid for `'a` on the editor main thread.
+    #[inline]
+    pub unsafe fn from_raw(ptr: *mut List) -> Option<Self> {
+        core::ptr::NonNull::new(ptr).map(|ptr| Self {
+            ptr,
+            _life: core::marker::PhantomData,
+        })
+    }
+
+    /// Returns the raw `*mut List` pointer for interop.
+    #[inline]
+    pub fn as_ptr(&mut self) -> *mut List {
+        self.ptr.as_ptr()
+    }
+
+    /// Appends an `i64` number to the list.
+    #[inline]
+    pub fn append_number(&mut self, n: i64) {
+        // SAFETY: `self.ptr` is a live `List` on the editor main thread.
+        unsafe { list_append_number(self.ptr.as_ptr(), n) }
+    }
+
+    /// Appends a byte string to the list.
+    #[inline]
+    pub fn append_bytes(&mut self, bytes: &[u8]) {
+        // SAFETY: `self.ptr` is a live `List` and `bytes` is a valid readable slice.
+        unsafe { list_append_string(self.ptr.as_ptr(), bytes.as_ptr(), bytes.len() as isize) }
+    }
+
+    /// Allocates a child list with capacity hint `len`, appends it to `self`, and returns a mutable handle.
+    #[inline]
+    pub fn append_new_list(&mut self, len: isize) -> Option<ListMut<'_>> {
+        // SAFETY: `self.ptr` is a live `List` on the editor main thread; `list_alloc` returns a live `List`.
+        unsafe {
+            let inner = list_alloc(len);
+            list_append_list(self.ptr.as_ptr(), inner);
+            ListMut::from_raw(inner)
+        }
+    }
+
+    /// Appends an existing dictionary pointer to the list (transferring a ref).
+    #[inline]
+    pub fn append_dict(&mut self, dict: DictMut<'_>) {
+        // SAFETY: Both `self.ptr` and `dict.ptr` are live containers on the editor main thread.
+        unsafe { list_append_dict(self.ptr.as_ptr(), dict.ptr.as_ptr()) }
+    }
+}
+
+/// Live editor object owning a Vimscript `vars` dictionary (`b_vars`, `w_vars`, `tp_vars`).
+pub trait LiveVarsOwner {
+    /// Returns the live `dict_T*` owned by this editor object.
+    fn vars_dict_ptr(self) -> *mut Dict;
+}
+
+impl LiveVarsOwner for reovim_base::typed_refs::LiveBuffer<'_> {
+    #[inline]
+    fn vars_dict_ptr(self) -> *mut Dict {
+        self.read(reovim_base::typed_refs::buf::VARS).cast()
+    }
+}
+
+impl LiveVarsOwner for reovim_base::typed_refs::LiveWindow<'_> {
+    #[inline]
+    fn vars_dict_ptr(self) -> *mut Dict {
+        self.read(reovim_base::typed_refs::win::VARS).cast()
+    }
+}
+
+impl LiveVarsOwner for reovim_base::typed_refs::LiveTabpage<'_> {
+    #[inline]
+    fn vars_dict_ptr(self) -> *mut Dict {
+        self.read(reovim_base::typed_refs::tab::VARS).cast()
+    }
+}
+
+/// Borrowed mutable view of a live Vimscript `Dict`.
+pub struct DictMut<'a> {
+    ptr: core::ptr::NonNull<Dict>,
+    _life: core::marker::PhantomData<&'a mut Dict>,
+}
+
+impl<'a> DictMut<'a> {
+    /// Allocates a new empty Vimscript dictionary on the editor main thread.
+    #[inline]
+    pub fn alloc() -> Option<Self> {
+        // SAFETY: Editor main-thread allocator returns a fresh live `Dict`.
+        unsafe { Self::from_raw(dict_alloc()) }
+    }
+
+    /// Wraps a non-null raw `*mut Dict` at an FFI boundary.
+    ///
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `Dict` valid for `'a` on the editor main thread.
+    #[inline]
+    pub unsafe fn from_raw(ptr: *mut Dict) -> Option<Self> {
+        core::ptr::NonNull::new(ptr).map(|ptr| Self {
+            ptr,
+            _life: core::marker::PhantomData,
+        })
+    }
+
+    /// Returns the raw `*mut Dict` pointer for interop.
+    #[inline]
+    pub fn as_ptr(&mut self) -> *mut Dict {
+        self.ptr.as_ptr()
+    }
+
+    /// Consumes this handle and returns the underlying raw `*mut Dict` pointer.
+    #[inline]
+    pub fn into_raw(self) -> *mut Dict {
+        self.ptr.as_ptr()
+    }
+
+    /// Adds a numeric entry (`key -> n`) to the dictionary.
+    #[inline]
+    pub fn add_number(&mut self, key: &[u8], n: i64) -> i32 {
+        // SAFETY: `self.ptr` is a live `Dict` and `key` is a valid byte slice.
+        unsafe { dict_add_nr(self.ptr.as_ptr(), key.as_ptr(), key.len(), n) }
+    }
+
+    /// Adds a list entry (`key -> list`) to the dictionary.
+    #[inline]
+    pub fn add_list(&mut self, key: &[u8], list: ListMut<'_>) -> i32 {
+        // SAFETY: Both `self.ptr` and `list.ptr` are live containers on the editor main thread.
+        unsafe {
+            dict_add_list(
+                self.ptr.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+                list.ptr.as_ptr(),
+            )
+        }
+    }
+
+    /// Adds the Vimscript `vars` dictionary owned by a live buffer, window, or tabpage.
+    #[inline]
+    pub fn add_vars(&mut self, key: &[u8], owner: impl LiveVarsOwner) -> i32 {
+        // SAFETY: `self.ptr` is a live `Dict` and `owner` exposes its live Vimscript variables `Dict`.
+        unsafe {
+            dict_add_dict(
+                self.ptr.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+                owner.vars_dict_ptr(),
+            )
+        }
+    }
+
+    /// Allocates a new list with capacity hint `len`, populates it with `fill`, and attaches it under `key`.
+    #[inline]
+    pub fn add_new_list(
+        &mut self,
+        key: &[u8],
+        len: isize,
+        fill: impl FnOnce(&mut ListMut<'_>),
+    ) -> i32 {
+        // SAFETY: `list_alloc` returns a fresh live `List` on the editor main thread.
+        let Some(mut list) = (unsafe { ListMut::from_raw(list_alloc(len)) }) else {
+            return -1;
+        };
+        fill(&mut list);
+        self.add_list(key, list)
+    }
+}
+
+/// Borrowed mutable view of a Vimscript builtin return slot (`rettv`).
+pub struct ValueMut<'a>(&'a mut Value);
+
+impl<'a> ValueMut<'a> {
+    /// Wraps a borrowed mutable `Value` without `unsafe`.
+    #[inline]
+    pub fn from_value(value: &'a mut Value) -> Self {
+        Self(value)
+    }
+
+    /// Wraps a non-null raw `*mut Value` at an FFI boundary.
+    ///
+    /// # Safety
+    /// `ptr` must be non-null and point to an exclusively accessible, initialized `Value` for `'a`.
+    #[inline]
+    pub unsafe fn from_raw(ptr: *mut Value) -> Self {
+        // SAFETY: Caller guarantees `ptr` is non-null and exclusively writable for `'a`.
+        Self(unsafe { &mut *ptr })
+    }
+
+    /// Returns the raw `*mut Value` pointer for legacy interop.
+    #[inline]
+    pub fn as_ptr(&mut self) -> *mut Value {
+        self.0 as *mut Value
+    }
+
+    /// Sets the return value to a Vimscript `Number`.
+    #[inline]
+    pub fn set_number(&mut self, n: i64) {
+        self.0.kind = NUMBER;
+        self.0.data.number = n;
+    }
+
+    /// Sets the return value to an empty (null-pointer) Vimscript `String`.
+    #[inline]
+    pub fn set_empty_string(&mut self) {
+        self.0.kind = STRING;
+        self.0.data.string = ptr::null_mut();
+    }
+
+    /// Sets the return value to a freshly allocated Vimscript `String` copied from `bytes`.
+    #[inline]
+    pub fn set_bytes(&mut self, bytes: &[u8]) {
+        self.0.kind = STRING;
+        // SAFETY: `bytes` is a valid readable slice; `duplicate` allocates a NUL-terminated copy.
+        self.0.data.string = unsafe { duplicate(bytes.as_ptr(), bytes.len()) };
+    }
+
+    /// Allocates a Vimscript `List` into this return slot and returns a mutable handle.
+    #[inline]
+    pub fn alloc_list(&mut self, len: isize) -> Option<ListMut<'_>> {
+        // SAFETY: `self.0` is a valid writable `Value` on the editor main thread.
+        unsafe { ListMut::from_raw(list_alloc_ret(self.0, len)) }
+    }
+
+    /// Allocates a Vimscript `Dict` into this return slot and returns a mutable handle.
+    #[inline]
+    pub fn alloc_dict(&mut self) -> Option<DictMut<'_>> {
+        // SAFETY: `self.0` is a valid writable `Value` on the editor main thread.
+        unsafe {
+            dict_alloc_ret(self.0);
+            DictMut::from_raw(self.0.data.dict)
+        }
+    }
+}
 #[repr(C)]
 pub struct ListItem {
     pub next: *mut ListItem,
@@ -2093,6 +2498,47 @@ mod layout_tests {
         assert_eq!(
             float_conversion_error(BLOB),
             Some(c"E975: Using a Blob as a Float")
+        );
+    }
+
+    #[test]
+    fn eval_args_and_value_mut_safe_roundtrip() {
+        let storage = [
+            Value::from_scalar(ScalarSnapshot::Number(17), 0),
+            Value::from_scalar(ScalarSnapshot::Bool(1), 0),
+            Value::from_scalar(ScalarSnapshot::Unknown, 0),
+            Value::from_scalar(ScalarSnapshot::Number(99), 0),
+        ];
+        let args = EvalArgs::from_slice(&storage);
+        assert_eq!(args.len(), 2);
+        assert!(!args.is_empty());
+        assert_eq!(
+            args.get(0).and_then(ValueRef::scalar_snapshot),
+            Some(ScalarSnapshot::Number(17))
+        );
+        assert_eq!(
+            args.get(1).and_then(ValueRef::scalar_snapshot),
+            Some(ScalarSnapshot::Bool(1))
+        );
+        assert!(args.get(2).is_none());
+
+        let empty = EvalArgs::from_slice(&[Value::from_scalar(ScalarSnapshot::Unknown, 0)]);
+        assert!(empty.is_empty());
+        assert!(empty.get(0).is_none());
+
+        let mut ret_val = Value::from_scalar(ScalarSnapshot::Unknown, 0);
+        let mut ret = ValueMut::from_value(&mut ret_val);
+        ret.set_number(-42);
+        assert_eq!(
+            ValueRef::from_value(&ret_val).scalar_snapshot(),
+            Some(ScalarSnapshot::Number(-42))
+        );
+
+        let mut ret = ValueMut::from_value(&mut ret_val);
+        ret.set_empty_string();
+        assert_eq!(
+            ValueRef::from_value(&ret_val).scalar_snapshot(),
+            Some(ScalarSnapshot::NullContainer(STRING))
         );
     }
 }
