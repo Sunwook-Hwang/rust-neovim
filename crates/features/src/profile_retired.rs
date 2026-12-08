@@ -72,10 +72,7 @@ pub(crate) fn set_profile_wait_time(value: u64) {
 
 #[inline]
 pub(crate) fn add_profile_wait_time(delta: u64) {
-    // SAFETY: `reovim_profile_wait_time` is accessed exclusively on the editor thread.
-    unsafe {
-        *reovim_profile_wait_time.get() = (*reovim_profile_wait_time.get()).wrapping_add(delta);
-    }
+    set_profile_wait_time(profile_wait_time().wrapping_add(delta));
 }
 
 /// Editor-thread-local runtime state for `:profile` and `--startuptime`.
@@ -174,14 +171,6 @@ fn pexpand_what_ptr() -> *mut i32 {
     PROFILE_STATE.with(|cell| {
         // SAFETY: `PROFILE_STATE` lives for the editor thread; returns raw field pointer for completion.
         unsafe { ptr::addr_of_mut!((*cell.get()).pexpand_what) }
-    })
-}
-
-#[inline]
-fn message_buffer_ptr() -> *mut u8 {
-    PROFILE_STATE.with(|cell| {
-        // SAFETY: `PROFILE_STATE` lives for the editor thread; returns 50-byte message buffer pointer.
-        unsafe { ptr::addr_of_mut!((*cell.get()).message_buffer).cast::<u8>() }
     })
 }
 /// `static char *pexpand_cmds[]`.
@@ -292,15 +281,17 @@ extern "C" fn hrtime() -> u64 {
 }
 entry_safe!("profile_start", profile_start, () -> u64, owner::reovim_profile_start(hrtime));
 entry_safe!("profile_end", profile_end, (tm: u64) -> u64, owner::reovim_profile_end(tm, hrtime));
-entry!("profile_msg", profile_msg, (tm: u64) -> *const u8,
-    owner::reovim_profile_msg(tm, message_buffer_ptr(), 50));
+entry_safe!("profile_msg", profile_msg, (tm: u64) -> *const u8, {
+    with_profile_state(|s| {
+        owner::format_profile_time(tm, &mut s.message_buffer);
+        s.message_buffer.as_ptr()
+    })
+});
 entry_safe!("profile_setlimit", profile_setlimit, (msec: i64) -> u64, {
-    // SAFETY: `os_hrtime` is a valid monotonic clock function.
-    unsafe { owner::reovim_profile_setlimit(msec, os_hrtime) }
+    owner::profile_setlimit_safe(msec, hrtime)
 });
 entry_safe!("profile_passed_limit", profile_passed_limit, (tm: u64) -> bool, {
-    // SAFETY: `os_hrtime` is a valid monotonic clock function.
-    unsafe { owner::reovim_profile_passed_limit(tm, os_hrtime) }
+    owner::profile_passed_limit_safe(tm, hrtime)
 });
 entry_safe!("profile_zero", profile_zero, () -> u64, owner::reovim_profile_zero());
 entry_safe!("profile_divide", profile_divide, (tm: u64, count: i32) -> u64,

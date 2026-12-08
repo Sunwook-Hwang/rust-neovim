@@ -7,6 +7,16 @@ pub extern "C" fn reovim_profile_start(clock: SafeClock) -> u64 {
 pub extern "C" fn reovim_profile_end(time: u64, clock: SafeClock) -> u64 {
     clock().wrapping_sub(time)
 }
+pub(crate) fn profile_setlimit_safe(milliseconds: i64, clock: SafeClock) -> u64 {
+    if milliseconds <= 0 {
+        return 0;
+    }
+    debug_assert!(milliseconds < i64::MAX / 1_000_000);
+    clock().wrapping_add((milliseconds as u64).wrapping_mul(1_000_000))
+}
+pub(crate) fn profile_passed_limit_safe(time: u64, clock: SafeClock) -> bool {
+    time != 0 && reovim_profile_cmp(clock(), time) < 0
+}
 pub unsafe extern "C" fn reovim_profile_setlimit(
     milliseconds: i64,
     clock: unsafe extern "C" fn() -> u64,
