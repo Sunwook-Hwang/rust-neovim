@@ -46,7 +46,15 @@ pub unsafe extern "C" fn do_searchpair(
     // SAFETY: Caller supplies valid search pattern/skip/position pointers on the main thread.
     unsafe {
         super::reovim_search_pair(
-            spat, mpat, epat, dir, skip, flags, match_pos, lnum_stop, time_limit,
+            CStr::from_ptr(spat.cast()),
+            CStr::from_ptr(mpat.cast()),
+            CStr::from_ptr(epat.cast()),
+            dir,
+            skip.as_ref(),
+            flags,
+            match_pos.as_mut(),
+            lnum_stop,
+            time_limit,
         )
     }
 }

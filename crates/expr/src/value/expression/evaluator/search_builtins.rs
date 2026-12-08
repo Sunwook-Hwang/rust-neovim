@@ -140,23 +140,23 @@ pub(crate) fn build_pair_patterns(
     (pair, outer, outer_len)
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn fast_search_pair_ascii(
+fn fast_search_pair_ascii(
     s_byte: u8,
     e_byte: u8,
     direction: i32,
-    skip: *const Value,
+    skip: Option<&Value>,
     flags: i32,
-    matched: *mut Position,
+    matched: Option<&mut Position>,
     stop: i32,
     time: u64,
 ) -> Option<i32> {
-    // SAFETY: Caller supplies live `curwin`/`curbuf`, optional valid `skip`/`matched` pointers,
-    // and executes on the main editor thread; memline pointers are refreshed after any skip eval.
+    let skip_ptr = skip.map_or(ptr::null(), ptr::from_ref);
+    // SAFETY: Live `curwin`/`curbuf` on the main editor thread; memline pointers are refreshed after any skip eval.
     unsafe {
         let mut returned = 0i32;
         let mut nesting = 1i32;
-        let eval_skip = !skip_is_trivially_false(skip.as_ref().map(TypvalRef::from_ref))
-            && reovim_eval_expr_valid_arg(skip);
+        let eval_skip = !skip_is_trivially_false(skip.map(TypvalRef::from_ref))
+            && reovim_eval_expr_valid_arg(skip_ptr);
         let saved_cursor = *cursor();
         let total_lines = retired::hosts::reovim_system_lines(*BUFFER);
         let mut scanned_bytes = 0usize;
@@ -195,7 +195,7 @@ unsafe fn fast_search_pair_ascii(
                                 let old = *cursor();
                                 *cursor() = pos;
                                 let mut error = false;
-                                let skipped = reovim_eval_expr_to_bool(skip, &mut error);
+                                let skipped = reovim_eval_expr_to_bool(skip_ptr, &mut error);
                                 *cursor() = old;
                                 if error {
                                     *cursor() = saved_cursor;
@@ -271,7 +271,7 @@ unsafe fn fast_search_pair_ascii(
                                 let old = *cursor();
                                 *cursor() = pos;
                                 let mut error = false;
-                                let skipped = reovim_eval_expr_to_bool(skip, &mut error);
+                                let skipped = reovim_eval_expr_to_bool(skip_ptr, &mut error);
                                 *cursor() = old;
                                 if error {
                                     *cursor() = saved_cursor;
@@ -314,9 +314,9 @@ unsafe fn fast_search_pair_ascii(
                 }
             }
         }
-        if !matched.is_null() {
-            (*matched).line = (*cursor()).line;
-            (*matched).column = (*cursor()).column.wrapping_add(1);
+        if let Some(m) = matched {
+            m.line = (*cursor()).line;
+            m.column = (*cursor()).column.wrapping_add(1);
         }
         if flags & NOMOVE != 0 || returned == 0 {
             *cursor() = saved_cursor;
@@ -324,22 +324,19 @@ unsafe fn fast_search_pair_ascii(
         Some(returned)
     }
 }
-/// # Safety
-/// Arguments, positions and live Native window/buffer pointers satisfy search's contract.
-pub(crate) unsafe fn reovim_search_common(
-    args: *mut Value,
-    matched: *mut Position,
-    output_flags: *mut i32,
+fn reovim_search_common(
+    args: &mut [Value; 5],
+    matched: Option<&mut Position>,
+    output_flags: &mut i32,
 ) -> i32 {
+    // SAFETY: `args`, `matched`, and `output_flags` are valid references on the main editor thread.
     unsafe {
         let saved_wrap = *WRAPSCAN != 0;
         let mut returned = 0;
         'search: {
-            let pattern = funcs_retired::native::tv_get_string(args);
-            let direction = remaining_builtins::reovim_remaining_search_flags(
-                &*args.add(1),
-                output_flags.as_mut(),
-            );
+            let pattern = funcs_retired::native::tv_get_string(&args[0]);
+            let direction =
+                remaining_builtins::reovim_remaining_search_flags(&args[1], Some(output_flags));
             if direction == 0 {
                 break 'search;
             }
@@ -348,23 +345,23 @@ pub(crate) unsafe fn reovim_search_common(
             let mut stop = 0;
             let mut limit = 0;
             let mut use_skip = false;
-            if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
-                stop = crate::value::reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32;
+            if args[1].kind != UNKNOWN && args[2].kind != UNKNOWN {
+                stop = crate::value::reovim_tv_get_number_chk(&args[2], ptr::null_mut()) as i32;
                 if stop < 0 {
                     break 'search;
                 }
-                if (*args.add(3)).kind != UNKNOWN {
-                    limit = crate::value::reovim_tv_get_number_chk(args.add(3), ptr::null_mut());
+                if args[3].kind != UNKNOWN {
+                    limit = crate::value::reovim_tv_get_number_chk(&args[3], ptr::null_mut());
                     if limit < 0 {
                         break 'search;
                     }
-                    use_skip = reovim_eval_expr_valid_arg(args.add(4));
+                    use_skip = reovim_eval_expr_valid_arg(&args[4]);
                 }
             }
             let mut time =
                 crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
             if invalid_search_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(1)).cast()));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[1]).cast()));
                 break 'search;
             }
             let saved_cursor = *cursor();
@@ -404,7 +401,7 @@ pub(crate) unsafe fn reovim_search_common(
                 let old = *cursor();
                 *cursor() = position;
                 let mut error = false;
-                let skip = reovim_eval_expr_to_bool(args.add(4), &mut error);
+                let skip = reovim_eval_expr_to_bool(&args[4], &mut error);
                 *cursor() = old;
                 if error {
                     subpattern = 0;
@@ -425,9 +422,9 @@ pub(crate) unsafe fn reovim_search_common(
                     funcs_retired::native::setpcmark();
                 }
                 *cursor() = position;
-                if !matched.is_null() {
-                    (*matched).line = position.line;
-                    (*matched).column = position.column.wrapping_add(1);
+                if let Some(m) = matched {
+                    m.line = position.line;
+                    m.column = position.column.wrapping_add(1);
                 }
                 funcs_retired::native::check_cursor((*WINDOW).cast());
             }
@@ -441,20 +438,26 @@ pub(crate) unsafe fn reovim_search_common(
         returned
     }
 }
-/// # Safety
-/// Patterns are live NUL-terminated strings; skip may change window and option state.
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn reovim_search_pair(
-    start: *const u8,
-    middle: *const u8,
-    end: *const u8,
+pub(crate) fn reovim_search_pair(
+    start: &core::ffi::CStr,
+    middle: &core::ffi::CStr,
+    end: &core::ffi::CStr,
     direction: i32,
-    skip: *const Value,
+    skip: Option<&Value>,
     flags: i32,
-    matched: *mut Position,
+    mut matched: Option<&mut Position>,
     stop: i32,
     limit: i64,
 ) -> i32 {
+    let start_bytes = start.to_bytes();
+    let end_bytes = end.to_bytes();
+    let start = start.as_ptr().cast::<u8>();
+    let middle_empty = middle.to_bytes().is_empty();
+    let middle = middle.as_ptr().cast::<u8>();
+    let end = end.as_ptr().cast::<u8>();
+    let skip_ptr = skip.map_or(ptr::null(), ptr::from_ref);
+    // SAFETY: Patterns and optional `skip`/`matched` are valid references on the main editor thread.
     unsafe {
         let mut returned = 0i32;
         let mut nesting = 1i32;
@@ -463,29 +466,25 @@ pub(crate) unsafe fn reovim_search_pair(
         *CPOPTIONS = EMPTY_OPTION;
         let mut time =
             crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
-        if *middle == 0
+        if middle_empty
             && (direction == 1 || direction == -1)
             && flags & (START | REPEAT | COUNT) == 0
             && *WRAPSCAN == 0
             && let (Some(s_byte), Some(e_byte)) = (
-                (!start.is_null())
-                    .then(|| {
-                        single_literal_nonalpha_ascii_bytes(
-                            core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
-                        )
-                    })
-                    .flatten(),
-                (!end.is_null())
-                    .then(|| {
-                        single_literal_nonalpha_ascii_bytes(
-                            core::ffi::CStr::from_ptr(end.cast()).to_bytes(),
-                        )
-                    })
-                    .flatten(),
+                single_literal_nonalpha_ascii_bytes(start_bytes),
+                single_literal_nonalpha_ascii_bytes(end_bytes),
             )
             && s_byte != e_byte
-            && let Some(fast_res) =
-                fast_search_pair_ascii(s_byte, e_byte, direction, skip, flags, matched, stop, time)
+            && let Some(fast_res) = fast_search_pair_ascii(
+                s_byte,
+                e_byte,
+                direction,
+                skip,
+                flags,
+                matched.as_deref_mut(),
+                stop,
+                time,
+            )
         {
             returned = fast_res;
             if *CPOPTIONS == EMPTY_OPTION {
@@ -509,7 +508,7 @@ pub(crate) unsafe fn reovim_search_pair(
         if flags & START != 0 {
             options |= SEARCH_START;
         }
-        let use_skip = !skip.is_null() && reovim_eval_expr_valid_arg(skip);
+        let use_skip = !skip_ptr.is_null() && reovim_eval_expr_valid_arg(skip_ptr);
         let saved_cursor = *cursor();
         let mut position = saved_cursor;
         let mut first = zero();
@@ -560,7 +559,7 @@ pub(crate) unsafe fn reovim_search_pair(
                 let old = *cursor();
                 *cursor() = position;
                 let mut error = false;
-                let skipped = reovim_eval_expr_to_bool(skip, &mut error);
+                let skipped = reovim_eval_expr_to_bool(skip_ptr, &mut error);
                 *cursor() = old;
                 if error {
                     *cursor() = saved_cursor;
@@ -596,9 +595,9 @@ pub(crate) unsafe fn reovim_search_pair(
                 nesting = 1;
             }
         }
-        if !matched.is_null() {
-            (*matched).line = (*cursor()).line;
-            (*matched).column = (*cursor()).column.wrapping_add(1);
+        if let Some(m) = matched {
+            m.line = (*cursor()).line;
+            m.column = (*cursor()).column.wrapping_add(1);
         }
         if flags & NOMOVE != 0 || returned == 0 {
             *cursor() = saved_cursor;
@@ -617,31 +616,29 @@ pub(crate) unsafe fn reovim_search_pair(
         returned
     }
 }
-/// # Safety
-/// Pair arguments follow Vimscript's optional flags/skip/line/timeout order.
-pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut Position) -> i32 {
+fn reovim_search_pair_common(args: &mut [Value; 7], matched: Option<&mut Position>) -> i32 {
+    // SAFETY: `args` and optional `matched` are valid references on the main editor thread.
     unsafe {
         let saved = *WRAPSCAN != 0;
         let mut returned = 0;
         'pair: {
             let mut middle_buffer = [0u8; 65];
             let mut end_buffer = [0u8; 65];
-            let start = funcs_retired::native::tv_get_string_chk(args);
+            let start = funcs_retired::native::tv_get_string_chk(&args[0]);
             let middle =
-                crate::value::reovim_tv_get_string_buf_chk(args.add(1), middle_buffer.as_mut_ptr());
-            let end =
-                crate::value::reovim_tv_get_string_buf_chk(args.add(2), end_buffer.as_mut_ptr());
+                crate::value::reovim_tv_get_string_buf_chk(&args[1], middle_buffer.as_mut_ptr());
+            let end = crate::value::reovim_tv_get_string_buf_chk(&args[2], end_buffer.as_mut_ptr());
             if start.is_null() || middle.is_null() || end.is_null() {
                 break 'pair;
             }
             let mut flags = 0;
             let direction =
-                remaining_builtins::reovim_remaining_search_flags(&*args.add(3), Some(&mut flags));
+                remaining_builtins::reovim_remaining_search_flags(&args[3], Some(&mut flags));
             if direction == 0 {
                 break 'pair;
             }
             if invalid_pair_flags(flags) {
-                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(3)).cast()));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[3]).cast()));
                 break 'pair;
             }
             if flags & REPEAT != 0 {
@@ -649,28 +646,34 @@ pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut P
             }
             let mut stop = 0;
             let mut limit = 0;
-            let mut skip = ptr::null();
-            if (*args.add(3)).kind != UNKNOWN && (*args.add(4)).kind != UNKNOWN {
-                skip = args.add(4);
-                if (*args.add(5)).kind != UNKNOWN {
-                    stop =
-                        crate::value::reovim_tv_get_number_chk(args.add(5), ptr::null_mut()) as i32;
+            let mut skip: Option<&Value> = None;
+            if args[3].kind != UNKNOWN && args[4].kind != UNKNOWN {
+                skip = Some(&args[4]);
+                if args[5].kind != UNKNOWN {
+                    stop = crate::value::reovim_tv_get_number_chk(&args[5], ptr::null_mut()) as i32;
                     if stop < 0 {
-                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(5)).cast()));
+                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[5]).cast()));
                         break 'pair;
                     }
-                    if (*args.add(6)).kind != UNKNOWN {
-                        limit =
-                            crate::value::reovim_tv_get_number_chk(args.add(6), ptr::null_mut());
+                    if args[6].kind != UNKNOWN {
+                        limit = crate::value::reovim_tv_get_number_chk(&args[6], ptr::null_mut());
                         if limit < 0 {
-                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(args.add(6)).cast()));
+                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(core::ffi::CStr::from_ptr(funcs_retired::native::tv_get_string(&args[6]).cast()));
                             break 'pair;
                         }
                     }
                 }
             }
             returned = reovim_search_pair(
-                start, middle, end, direction, skip, flags, matched, stop, limit,
+                core::ffi::CStr::from_ptr(start.cast()),
+                core::ffi::CStr::from_ptr(middle.cast()),
+                core::ffi::CStr::from_ptr(end.cast()),
+                direction,
+                skip,
+                flags,
+                matched,
+                stop,
+                limit,
             );
         }
         *WRAPSCAN = i32::from(saved);
@@ -680,18 +683,28 @@ pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut P
 /// # Safety
 /// Builtin arguments and return value follow the Native search contract.
 pub unsafe extern "C" fn reovim_f_search(args: *mut Value, result: *mut Value) {
+    // SAFETY: Builtin caller supplies valid 5-slot `args` array and writable `result` Value.
     unsafe {
         let mut flags = 0;
-        (*result).data.number = i64::from(reovim_search_common(args, ptr::null_mut(), &mut flags));
+        (*result).data.number = i64::from(reovim_search_common(
+            &mut *args.cast::<[Value; 5]>(),
+            None,
+            &mut flags,
+        ));
     }
 }
 /// # Safety
 /// Builtin arguments and return list follow the Native searchpos contract.
 pub(crate) unsafe fn reovim_f_searchpos(args: *mut Value, result: *mut Value) {
+    // SAFETY: Builtin caller supplies valid 5-slot `args` array and writable `result` Value.
     unsafe {
         let mut matched = zero();
         let mut flags = 0;
-        let n = reovim_search_common(args, &mut matched, &mut flags);
+        let n = reovim_search_common(
+            &mut *args.cast::<[Value; 5]>(),
+            Some(&mut matched),
+            &mut flags,
+        );
         crate::value::reovim_tv_list_alloc_ret(result, 2 + isize::from(flags & SUBPAT != 0));
         let line = if n > 0 { matched.line } else { 0 };
         let col = if n > 0 { matched.column } else { 0 };
@@ -705,17 +718,23 @@ pub(crate) unsafe fn reovim_f_searchpos(args: *mut Value, result: *mut Value) {
 /// # Safety
 /// Builtin arguments follow the Native searchpair contract.
 pub(crate) unsafe fn reovim_f_searchpair(args: *mut Value, result: *mut Value) {
+    // SAFETY: Builtin caller supplies valid 7-slot `args` array and writable `result` Value.
     unsafe {
-        (*result).data.number = i64::from(reovim_search_pair_common(args, ptr::null_mut()));
+        (*result).data.number = i64::from(reovim_search_pair_common(
+            &mut *args.cast::<[Value; 7]>(),
+            None,
+        ));
     }
 }
 /// # Safety
 /// Return list is allocated before the paired search, preserving callback-visible order.
 pub(crate) unsafe fn reovim_f_searchpairpos(args: *mut Value, result: *mut Value) {
+    // SAFETY: Builtin caller supplies valid 7-slot `args` array and writable `result` Value.
     unsafe {
         let mut matched = zero();
         crate::value::reovim_tv_list_alloc_ret(result, 2);
-        let success = reovim_search_pair_common(args, &mut matched) > 0;
+        let success =
+            reovim_search_pair_common(&mut *args.cast::<[Value; 7]>(), Some(&mut matched)) > 0;
         let line = if success { matched.line } else { 0 };
         let col = if success { matched.column } else { 0 };
         crate::value::reovim_tv_list_append_number((*result).data.list, i64::from(line));

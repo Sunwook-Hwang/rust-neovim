@@ -16,27 +16,26 @@ pub struct Handler {
 }
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
 use reovim_features::safe_facade::tv_string_or_empty as string;
-unsafe fn convert_arguments(
-    args: *mut Value,
+fn convert_arguments(
+    args: &mut [Value],
     arena: &mut Arena,
     storage: &mut [ApiObject; 20],
     reuse: bool,
 ) -> ApiArray {
-    // SAFETY: `args` is a UNKNOWN-terminated Vimscript arg array with at most 20 elements.
-    unsafe {
-        let mut count = 0;
-        let mut arg = args;
-        while (*arg).kind != UNKNOWN {
-            storage[count] =
-                funcs_retired::native::reovim_api_vim_to_object_native(arg, arena, reuse);
-            count += 1;
-            arg = arg.add(1);
+    let mut count = 0;
+    for arg in args.iter_mut() {
+        if arg.kind == UNKNOWN || count >= storage.len() {
+            break;
         }
-        ApiArray {
-            size: count,
-            capacity: 20,
-            items: storage.as_mut_ptr(),
-        }
+        // SAFETY: `arg` and `arena` are valid mutable references on the editor main thread.
+        storage[count] =
+            unsafe { funcs_retired::native::reovim_api_vim_to_object_native(arg, arena, reuse) };
+        count += 1;
+    }
+    ApiArray {
+        size: count,
+        capacity: 20,
+        items: storage.as_mut_ptr(),
     }
 }
 
@@ -48,8 +47,8 @@ fn finish(arena: &mut Arena) {
     }
 }
 
-pub(crate) unsafe fn reovim_rpc_api(args: *mut Value, result: *mut Value, handler: *const Handler) {
-    // SAFETY: Caller supplies valid Vimscript `args`, `result`, and `handler` descriptor.
+pub(crate) fn reovim_rpc_api(args: &mut [Value; 21], result: &mut Value, handler: &Handler) {
+    // SAFETY: `args`, `result`, and `handler` are valid references on the editor main thread.
     unsafe {
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
@@ -120,7 +119,12 @@ pub(crate) unsafe fn reovim_rpc_notify(args: *mut Value, result: *mut Value) {
             position: 0,
             size: 0,
         };
-        let array = convert_arguments(args.add(2), &mut arena, &mut storage, true);
+        let array = convert_arguments(
+            core::slice::from_raw_parts_mut(args.add(2), 19),
+            &mut arena,
+            &mut storage,
+            true,
+        );
         let mut buffer = [0u8; 65];
         let name = string(args.add(1), buffer.as_mut_ptr());
         let ok = funcs_retired::native::rpc_send_event((*args).data.number as u64, name, array);
@@ -156,7 +160,12 @@ pub(crate) unsafe fn reovim_rpc_request(args: *mut Value, result: *mut Value) {
             position: 0,
             size: 0,
         };
-        let array = convert_arguments(args.add(2), &mut arena, &mut storage, true);
+        let array = convert_arguments(
+            core::slice::from_raw_parts_mut(args.add(2), 19),
+            &mut arena,
+            &mut storage,
+            true,
+        );
         let mut script = empty_script_context();
         let mut filename = ptr::null_mut();
         let mut pattern = ptr::null_mut();

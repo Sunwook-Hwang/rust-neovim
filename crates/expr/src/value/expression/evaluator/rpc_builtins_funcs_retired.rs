@@ -106,7 +106,15 @@ pub(super) fn server_log_error(text: &CStr) {
 /// # Safety
 /// `fptr.api_handler` is the entry's `method_handlers[]` element.
 pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
-    unsafe { super::reovim_rpc_api(args, ret, fptr.api_handler.cast()) }
+    // SAFETY: Builtin caller supplies valid 21-slot `args`, writable `ret`, and `api_handler` descriptor.
+    let (args, ret, handler) = unsafe {
+        (
+            &mut *args.cast::<[Value; 21]>(),
+            &mut *ret,
+            &*fptr.api_handler.cast(),
+        )
+    };
+    super::reovim_rpc_api(args, ret, handler);
 }
 
 /// `"api_info()"` function.

@@ -44,8 +44,9 @@ pub(crate) use super::reovim_remaining_function_name as get_function_name;
 /// As every builtin.
 pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
     let mut context: ExpandStorage = [0; EXPAND_SIZE / 8];
-    // SAFETY: Caller supplies valid `args` and `ret` pointers; `context` is aligned `expand_T` storage.
-    unsafe { super::reovim_remaining_expand(args, ret, &mut context) }
+    // SAFETY: Caller supplies valid 3-slot `args` and writable `ret` Value on the editor thread.
+    let (args, ret) = unsafe { (&mut *args.cast::<[Value; 3]>(), &mut *ret) };
+    super::reovim_remaining_expand(args, ret, &mut context);
 }
 
 /// `"tagfiles()"` function.
@@ -53,7 +54,6 @@ pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: Data) {
-    // SAFETY: Caller supplies a valid writable `ret` Value on the editor thread.
     // SAFETY: Builtin caller supplies a valid writable `ret` Value on the editor thread.
     let ret = unsafe { &mut *ret };
     super::reovim_remaining_tagfiles(ret);

@@ -176,13 +176,13 @@ pub(crate) unsafe fn reovim_remaining_expandcmd(args: *mut Value, result: *mut V
         (*result).data.string = command;
     }
 }
-pub(crate) unsafe fn reovim_remaining_expand(
-    args: *mut Value,
-    result: *mut Value,
+pub(crate) fn reovim_remaining_expand(
+    args: &mut [Value; 3],
+    result: &mut Value,
     context_storage: &mut remaining_builtins_funcs_retired::ExpandStorage,
 ) {
     let context: *mut c_void = context_storage.as_mut_ptr().cast();
-    // SAFETY: Caller supplies valid `args`/`result` pointers and aligned `ExpandStorage`.
+    // SAFETY: `args`, `result`, and `context_storage` are valid references on the editor main thread.
     unsafe {
         let flags = core::slice::from_raw_parts(expand_constants(), 7);
         let mut options = flags[0];
@@ -194,17 +194,17 @@ pub(crate) unsafe fn reovim_remaining_expand(
             *completeslash() = empty_option();
             old
         };
-        (*result).kind = STRING;
-        if (*args.add(1)).kind != UNKNOWN
-            && (*args.add(2)).kind != UNKNOWN
-            && crate::value::reovim_tv_get_number_chk(args.add(2), &mut error) != 0
+        result.kind = STRING;
+        if args[1].kind != UNKNOWN
+            && args[2].kind != UNKNOWN
+            && crate::value::reovim_tv_get_number_chk(&args[2], &mut error) != 0
             && !error
         {
-            (*result).kind = LIST;
-            (*result).data.list = ptr::null_mut();
+            result.kind = LIST;
+            result.data.list = ptr::null_mut();
         }
         let mut buffer = [0u8; 65];
-        let text = string(args, buffer.as_mut_ptr());
+        let text = string(&args[0], buffer.as_mut_ptr());
         if matches!(*text, b'%' | b'#' | b'<') {
             if *verbose() == 0 {
                 reovim_base::editor_globals::add_emsg_off(1);
@@ -225,18 +225,18 @@ pub(crate) unsafe fn reovim_remaining_expand(
             } else if !message.is_null() {
                 (crate::value::typval_retired::reovim_value_message)(message);
             }
-            if (*result).kind == LIST {
+            if result.kind == LIST {
                 crate::value::reovim_tv_list_alloc_ret(result, isize::from(!output.is_null()));
                 if !output.is_null() {
-                    crate::value::reovim_tv_list_append_string((*result).data.list, output, -1);
+                    crate::value::reovim_tv_list_append_string(result.data.list, output, -1);
                 }
                 crate::allocation::xfree(output.cast());
             } else {
-                (*result).data.string = output;
+                result.data.string = output;
             }
         } else {
-            if (*args.add(1)).kind != UNKNOWN
-                && crate::value::reovim_tv_get_number_chk(args.add(1), &mut error) != 0
+            if args[1].kind != UNKNOWN
+                && crate::value::reovim_tv_get_number_chk(&args[1], &mut error) != 0
             {
                 options |= flags[1];
             }
@@ -246,8 +246,8 @@ pub(crate) unsafe fn reovim_remaining_expand(
                 if *wild_ignore_case() != 0 {
                     options = options.wrapping_add(flags[2]);
                 }
-                if (*result).kind == STRING {
-                    (*result).data.string = funcs_retired::native::ExpandOne(
+                if result.kind == STRING {
+                    result.data.string = funcs_retired::native::ExpandOne(
                         context,
                         text.cast_mut(),
                         ptr::null_mut(),
@@ -270,7 +270,7 @@ pub(crate) unsafe fn reovim_remaining_expand(
                             .byte_add(*expand_fields().add(2))
                             .cast::<*mut *mut u8>();
                         crate::value::reovim_tv_list_append_string(
-                            (*result).data.list,
+                            result.data.list,
                             *files.add(i as usize),
                             -1,
                         );
@@ -279,7 +279,7 @@ pub(crate) unsafe fn reovim_remaining_expand(
                     funcs_retired::native::ExpandCleanup(context);
                 }
             } else {
-                (*result).data.string = ptr::null_mut();
+                result.data.string = ptr::null_mut();
             }
         }
         if !completeslash().is_null() {
