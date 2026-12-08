@@ -139,17 +139,18 @@ unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut
             return;
         }
         let l = (*(*data).ctx).state;
+        let s = LuvStack::from_raw(l);
         let nargs = if status < 0 {
-            LuvStack::from_raw(l).push_status(status);
+            s.push_status(status);
             1
         } else {
-            luajit::lua_pushnil(l);
+            s.push_nil();
             push_addrinfo_list(l, res.cast::<libc::addrinfo>());
             2
         };
-        req::fulfill(l, data, nargs);
+        req::fulfill(s, &*data, nargs);
         req::detach(raw_req);
-        req::cleanup(l, data);
+        req::cleanup(s, data);
         if !res.is_null() {
             libuv::uv_freeaddrinfo(res);
         }
@@ -254,7 +255,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
             ptr::null()
         };
         let cb_ref = req::continuation(s, 4);
-        let raw_req = req::alloc(s.raw(), ctx, ReqKind::GetAddrInfo, cb_ref);
+        let raw_req = req::alloc(s, ctx, ReqKind::GetAddrInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             ptr::null()
         } else {
@@ -263,7 +264,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
         let ret = libuv::uv_getaddrinfo((*ctx).loop_, raw_req, cb, node, service, hints_ptr);
         if ret < 0 {
             let data = req::detach(raw_req);
-            req::cleanup(s.raw(), data);
+            req::cleanup(s, data);
             s.set_top(-2);
             return s.push_error(ret);
         }
@@ -275,7 +276,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
             if !ai.is_null() {
                 libuv::uv_freeaddrinfo(ai.cast());
             }
-            req::cleanup(s.raw(), data);
+            req::cleanup(s, data);
         }
     }
     1
@@ -293,27 +294,27 @@ unsafe extern "C" fn getnameinfo_cb(
         if data.is_null() {
             return;
         }
-        let l = (*(*data).ctx).state;
+        let s = LuvStack::from_raw((*(*data).ctx).state);
         let nargs = if status < 0 {
-            LuvStack::from_raw(l).push_status(status);
+            s.push_status(status);
             1
         } else {
-            luajit::lua_pushnil(l);
+            s.push_nil();
             if hostname.is_null() {
-                luajit::lua_pushnil(l);
+                s.push_nil();
             } else {
-                luajit::lua_pushstring(l, hostname.cast());
+                s.push_cstr(CStr::from_ptr(hostname));
             }
             if service.is_null() {
-                luajit::lua_pushnil(l);
+                s.push_nil();
             } else {
-                luajit::lua_pushstring(l, service.cast());
+                s.push_cstr(CStr::from_ptr(service));
             }
             3
         };
-        req::fulfill(l, data, nargs);
+        req::fulfill(s, &*data, nargs);
         req::detach(raw_req);
-        req::cleanup(l, data);
+        req::cleanup(s, data);
     }
 }
 
@@ -369,7 +370,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         }
 
         let cb_ref = req::continuation(s, 2);
-        let raw_req = req::alloc(s.raw(), ctx, ReqKind::GetNameInfo, cb_ref);
+        let raw_req = req::alloc(s, ctx, ReqKind::GetNameInfo, cb_ref);
         let cb = if cb_ref == NOREF {
             None
         } else {
@@ -381,7 +382,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         let ret = libuv::uv_getnameinfo((*ctx).loop_, raw_req, cb, (&raw const storage).cast(), 0);
         if ret < 0 {
             let data = req::detach(raw_req);
-            req::cleanup(s.raw(), data);
+            req::cleanup(s, data);
             s.set_top(-2);
             return s.push_error(ret);
         }
@@ -389,9 +390,9 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
             let gni = &*raw_req.cast::<UvGetNameInfo>();
             let data = req::detach(raw_req);
             s.set_top(-2);
-            luajit::lua_pushstring(s.raw(), gni.host.as_ptr().cast());
-            luajit::lua_pushstring(s.raw(), gni.service.as_ptr().cast());
-            req::cleanup(s.raw(), data);
+            s.push_cstr(CStr::from_ptr(gni.host.as_ptr()));
+            s.push_cstr(CStr::from_ptr(gni.service.as_ptr()));
+            req::cleanup(s, data);
             return 2;
         }
     }

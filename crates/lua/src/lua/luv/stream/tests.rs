@@ -1,5 +1,6 @@
 use super::*;
 use crate::lua::luv::{
+    REGISTRY,
     handle::tests::{event_pcall, run},
     set_loop,
 };

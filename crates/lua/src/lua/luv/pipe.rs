@@ -35,7 +35,7 @@ fn connect(s: LuvStack) -> i32 {
     // SAFETY: Lua validates `h` and `name`. The registration roots the request until completion.
     unsafe {
         let ctx = context(s.raw());
-        let r = req::alloc(s.raw(), ctx, ReqKind::Connect, continuation);
+        let r = req::alloc(s, ctx, ReqKind::Connect, continuation);
         uv::pipe_connect(r, h, name, stream::complete);
     }
     1
@@ -74,10 +74,10 @@ fn connect2(s: LuvStack) -> i32 {
     // rejection schedules no callback and leaves the request on top for disposal.
     unsafe {
         let ctx = context(s.raw());
-        let r = req::alloc(s.raw(), ctx, ReqKind::Connect, continuation);
+        let r = req::alloc(s, ctx, ReqKind::Connect, continuation);
         let status = uv::pipe_connect2(r, h, name_ptr, name_len, flags, stream::complete);
         if status < 0 {
-            req::cleanup(s.raw(), req::detach(r));
+            req::cleanup(s, req::detach(r));
             s.set_top(-2);
             return s.push_error(status);
         }

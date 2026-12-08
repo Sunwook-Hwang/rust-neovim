@@ -225,12 +225,12 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     unsafe {
         let ctx = context(s.raw());
         let cb_ref = req::continuation(s, 4);
-        let raw_req = req::alloc(s.raw(), ctx, ReqKind::Connect, cb_ref);
+        let raw_req = req::alloc(s, ctx, ReqKind::Connect, cb_ref);
         let ret =
             libuv::uv_tcp_connect(raw_req, raw, (&raw const addr).cast(), stream::complete_cb);
         if ret < 0 {
             let data = req::detach(raw_req);
-            req::cleanup(s.raw(), data);
+            req::cleanup(s, data);
             s.set_top(-2);
             return s.push_error(ret);
         }

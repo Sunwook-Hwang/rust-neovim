@@ -1,11 +1,10 @@
 //! Methods shared by Lua pipe, TCP, and TTY userdata.
 
 use super::{
-    CallbackSlot, HandleKind, LuvStack, NOREF, REGISTRY, RawHandle, RawReq, ReqKind, SafeMethod,
-    context, handle, req,
+    CallbackSlot, HandleKind, LuvStack, NOREF, RawHandle, RawReq, ReqKind, SafeMethod, context,
+    handle, req,
 };
-use crate::ffi::{libc_ext as mem, luajit as lua};
-use crate::lua::converter::State;
+use crate::ffi::libc_ext as mem;
 use crate::runtime_rs::uv::luv_stream as uv;
 use core::{ffi::c_void, ptr};
 
@@ -43,11 +42,11 @@ pub(super) unsafe extern "C-unwind" fn complete(r: RawReq, status: i32) {
     // SAFETY: request userdata and continuation remain rooted during the callback; Lua may inspect r.
     unsafe {
         let data = req::data(r);
-        let l = (*(*data).ctx).state;
-        LuvStack::from_raw(l).push_status(status);
-        req::fulfill(l, data, 1);
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        s.push_status(status);
+        req::fulfill(s, &*data, 1);
         req::detach(r);
-        req::cleanup(l, data);
+        req::cleanup(s, data);
     }
 }
 
@@ -60,7 +59,7 @@ pub(super) unsafe extern "C" fn complete_cb(raw_req: *mut c_void, status: i32) {
 fn submitted(s: LuvStack, r: RawReq, status: i32) -> i32 {
     if status < 0 {
         // SAFETY: r is the top userdata; a synchronous rejection schedules no callback.
-        unsafe { req::cleanup(s.raw(), req::detach(r)) };
+        unsafe { req::cleanup(s, req::detach(r)) };
         s.set_top(-2);
         return s.push_error(status);
     }
@@ -72,7 +71,7 @@ fn shutdown(s: LuvStack) -> i32 {
     let (r, status) = unsafe {
         let h = check(s, 1);
         let cb = req::continuation(s, 2);
-        let r = req::alloc(s.raw(), context(s.raw()), ReqKind::Shutdown, cb);
+        let r = req::alloc(s, context(s.raw()), ReqKind::Shutdown, cb);
         (r, uv::shutdown(r, h, complete))
     };
     submitted(s, r, status)
@@ -108,19 +107,24 @@ unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_vo
     // SAFETY: libuv passes one descriptor from allocate_read; any positive nread fits that buffer.
     unsafe {
         let data = handle::data(h);
-        let l = (*(*data).ctx).state;
+        let s = LuvStack::from_raw((*(*data).ctx).state);
         let bytes = (*buf.cast::<uv::Buffer>()).base;
         let action = classify_read_result(nread);
         if let ReadAction::Data(len) = action {
-            lua::lua_pushnil(l);
-            lua::lua_pushlstring(l, bytes, len);
+            s.push_nil();
+            let slice = if len == 0 || bytes.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(bytes, len)
+            };
+            s.push_bytes(slice);
         }
         mem::free(bytes.cast());
         let nargs = match action {
             ReadAction::Ignore => return,
             ReadAction::Eof => 0,
             ReadAction::Error(code) => {
-                LuvStack::from_raw(l).push_status(code);
+                s.push_status(code);
                 1
             }
             ReadAction::Data(_) => 2,
@@ -226,28 +230,17 @@ pub(super) fn buffers(s: LuvStack, index: i32) -> Buffers {
 
 impl Buffers {
     #[inline(never)]
-    pub(super) unsafe fn retain(&self, l: *mut State, data: *mut req::ReqData) {
-        // SAFETY: data is a fresh request in this VM. cleanup owns the NOREF-terminated array
-        // and each registry ref; advance the terminator whenever one more reference is added.
-        unsafe {
-            if !self.table {
-                req::root_data(l, data, self.values);
-                return;
-            }
-            let refs = mem::calloc(self.count as usize + 1, size_of::<i32>()).cast::<i32>();
-            if refs.is_null() {
-                lua::luaL_error(l, c"Failed to allocate refs array".as_ptr().cast());
-            }
-            refs.write(NOREF);
-            (*data).data_ref = req::MULTIREF;
-            (*data).data = refs.cast();
-            for row in 0..self.count as usize {
-                lua::lua_rawgeti(l, self.values, (row + 1) as i32);
-                let reference = lua::luaL_ref(l, REGISTRY);
-                refs.add(row + 1).write(NOREF);
-                refs.add(row).write(reference);
-            }
+    pub(super) fn retain(&self, s: LuvStack, data: &mut req::ReqData) {
+        if !self.table {
+            req::root_data(s, data, self.values);
+            return;
         }
+        let mut refs = Vec::with_capacity(self.count as usize);
+        for row in 0..self.count as usize {
+            s.raw_geti(self.values, (row + 1) as i32);
+            refs.push(s.ref_registry());
+        }
+        data.set_multi_refs(refs);
     }
 }
 
@@ -276,8 +269,8 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         } else {
             NOREF
         };
-        let r = req::alloc(s.raw(), context(s.raw()), ReqKind::Write, reference);
-        bufs.retain(s.raw(), req::data(r));
+        let r = req::alloc(s, context(s.raw()), ReqKind::Write, reference);
+        bufs.retain(s, &mut *req::data(r));
         submitted(
             s,
             r,

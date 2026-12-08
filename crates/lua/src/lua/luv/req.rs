@@ -1,26 +1,82 @@
 //! Lua request userdata, registry roots, and the request methods.
 
 use super::{LuaRef, LuvCtx, LuvStack, NOREF, REGISTRY, RawReq, ReqKind, SafeLuaFn, SafeMethod};
-use crate::ffi::{libc_ext, luajit as lua};
-use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_req as native;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use core::{mem, ptr};
 
 const USERDATA: i32 = 7;
 const UV_REQ: &CStr = c"uv_req";
 const UV_FS_SCANDIR: &CStr = c"uv_fs_scandir";
 
-pub(super) const MULTIREF: LuaRef = -0x1234;
+/// Typed ownership for per-request auxiliary data (replaces raw `libc::malloc` + `MULTIREF` sentinel).
+pub(super) enum ReqPayload {
+    None,
+    SingleRef(LuaRef),
+    MultiRef(Vec<LuaRef>),
+    ReadBuf(Vec<u8>),
+}
 
-#[repr(C)]
 pub(super) struct ReqData {
     pub(super) req_ref: LuaRef,
     pub(super) callback_ref: LuaRef,
-    pub(super) data_ref: LuaRef,
+    pub(super) payload: ReqPayload,
     pub(super) ctx: *mut LuvCtx,
-    // Owned libc allocation. With MULTIREF, it contains refs terminated by NOREF.
-    pub(super) data: *mut c_void,
+}
+
+impl ReqData {
+    /// Whether this request currently roots any Lua registry payload.
+    pub(super) fn has_payload_ref(&self) -> bool {
+        matches!(
+            self.payload,
+            ReqPayload::SingleRef(r) if r != NOREF
+        ) || matches!(self.payload, ReqPayload::MultiRef(ref refs) if !refs.is_empty())
+    }
+
+    /// Return the single rooted registry reference, or `NOREF` if none.
+    pub(super) fn single_ref(&self) -> LuaRef {
+        match self.payload {
+            ReqPayload::SingleRef(r) => r,
+            _ => NOREF,
+        }
+    }
+
+    /// Release any registry references held by `payload` and reset it to `ReqPayload::None`.
+    pub(super) fn unref_payload(&mut self, s: LuvStack) {
+        match mem::replace(&mut self.payload, ReqPayload::None) {
+            ReqPayload::None | ReqPayload::ReadBuf(_) => {}
+            ReqPayload::SingleRef(r) => {
+                s.inner().unref_registry(REGISTRY, r);
+            }
+            ReqPayload::MultiRef(refs) => {
+                for r in refs {
+                    s.inner().unref_registry(REGISTRY, r);
+                }
+            }
+        }
+    }
+
+    /// Retain a table-of-strings set of registry references in `payload`.
+    pub(super) fn set_multi_refs(&mut self, refs: Vec<LuaRef>) {
+        self.payload = ReqPayload::MultiRef(refs);
+    }
+
+    /// Attach a Safe Rust `Vec<u8>` read buffer and return a raw mutable pointer to its storage.
+    pub(super) fn set_read_buf(&mut self, buf: Vec<u8>) -> *mut u8 {
+        self.payload = ReqPayload::ReadBuf(buf);
+        match &mut self.payload {
+            ReqPayload::ReadBuf(v) => v.as_mut_ptr(),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Borrow the first `len` bytes of the attached read buffer (clamped to buffer length).
+    pub(super) fn read_buf_slice(&self, len: usize) -> &[u8] {
+        match &self.payload {
+            ReqPayload::ReadBuf(v) => &v[..len.min(v.len())],
+            _ => &[],
+        }
+    }
 }
 
 /// Extract an optional callback at `index` into a registry reference (`NOREF` when absent).
@@ -37,41 +93,30 @@ pub(super) fn continuation(s: LuvStack, index: i32) -> LuaRef {
 /// Push inline native request storage and transfer `callback` to its metadata.
 ///
 /// # Safety
-/// `l` and `ctx` belong to the same live VM. `callback` is NOREF or an owned
+/// `s` and `ctx` belong to the same live VM. `callback` is NOREF or an owned
 /// registry reference from that VM. The request metatable is registered.
 #[inline(never)]
 pub(super) unsafe fn alloc(
-    l: *mut State,
+    s: LuvStack,
     ctx: *mut LuvCtx,
     kind: ReqKind,
     callback: LuaRef,
 ) -> RawReq {
-    // SAFETY: the caller provides the owning VM and libuv reports the concrete request size.
-    // Ordinary luv requests use LuaJIT userdata as their aligned native allocation.
-    unsafe {
-        let req = lua::lua_newuserdata(l, native::size(kind as i32));
-        lua::lua_getfield(l, REGISTRY, UV_REQ.as_ptr().cast());
-        lua::lua_setmetatable(l, -2);
-        lua::lua_pushvalue(l, -1);
-        let req_ref = lua::luaL_ref(l, REGISTRY);
+    let req = s.inner().new_userdata(native::size(kind as i32));
+    s.get_registry_field(UV_REQ);
+    s.set_metatable(-2);
+    s.push_value(-1);
+    let req_ref = s.ref_registry();
 
-        let data = libc_ext::malloc(mem::size_of::<ReqData>()).cast::<ReqData>();
-        if data.is_null() {
-            lua::luaL_unref(l, REGISTRY, req_ref);
-            lua::luaL_unref(l, REGISTRY, callback);
-            lua::luaL_error(l, c"Problem allocating luv request".as_ptr().cast());
-            return ptr::null_mut();
-        }
-        data.write(ReqData {
-            req_ref,
-            callback_ref: callback,
-            data_ref: NOREF,
-            ctx,
-            data: ptr::null_mut(),
-        });
-        native::set_data(req, data.cast());
-        req
-    }
+    let data = Box::into_raw(Box::new(ReqData {
+        req_ref,
+        callback_ref: callback,
+        payload: ReqPayload::None,
+        ctx,
+    }));
+    // SAFETY: `req` is a freshly allocated `uv_req_t` userdata; `data` is an owned `Box<ReqData>`.
+    unsafe { native::set_data(req, data.cast()) };
+    req
 }
 
 /// # Safety
@@ -94,75 +139,48 @@ pub(super) unsafe fn detach(req: RawReq) -> *mut ReqData {
     }
 }
 
-/// # Safety
-/// `data` is live and belongs to `l`. Its payload reference is NOREF. `index`
-/// identifies the value to retain in the VM's registry.
-pub(super) unsafe fn root_data(l: *mut State, data: *mut ReqData, index: i32) {
-    // SAFETY: the caller provides the owning VM, metadata, and source value.
-    unsafe {
-        lua::lua_pushvalue(l, index);
-        (*data).data_ref = lua::luaL_ref(l, REGISTRY);
-    }
+/// Retain the value at `index` in the VM's registry as `data`'s single payload reference.
+pub(super) fn root_data(s: LuvStack, data: &mut ReqData, index: i32) {
+    s.push_value(index);
+    data.payload = ReqPayload::SingleRef(s.ref_registry());
 }
 
 /// Consume `nargs` arguments through the configured protected callback hook.
 ///
 /// # Safety
-/// `l` is the context's callback state with `nargs` arguments at the stack top.
+/// `s` is the context's callback state with `nargs` arguments at the stack top.
 /// `data` and its context are live and the context has an event hook.
 #[inline(never)]
-pub(super) unsafe fn fulfill(l: *mut State, data: *mut ReqData, nargs: i32) {
+pub(super) unsafe fn fulfill(s: LuvStack, data: &ReqData, nargs: i32) {
+    let callback = data.callback_ref;
+    if callback == NOREF {
+        s.set_top(-nargs - 1);
+        return;
+    }
+
+    s.raw_geti(REGISTRY, callback);
+    if nargs != 0 {
+        s.inner().insert(-nargs - 1);
+    }
     // SAFETY: callers push the arguments and hold the metadata's roots through this call.
     unsafe {
-        let callback = (*data).callback_ref;
-        if callback == NOREF {
-            lua::lua_settop(l, -nargs - 1);
-            return;
-        }
-
-        lua::lua_rawgeti(l, REGISTRY, callback);
-        if nargs != 0 {
-            lua::lua_insert(l, -nargs - 1);
-        }
-        let pcall = (*(*data).ctx)
+        let pcall = (*data.ctx)
             .event_pcall
             .expect("initialized luv callback hook");
-        pcall(l, nargs, 0, 0);
+        pcall(s.raw(), nargs, 0, 0);
     }
 }
 
 /// # Safety
-/// The caller owns `data`, which came from `alloc` in the VM for `l`. The
+/// The caller owns `data`, which came from `alloc` in the VM for `s`. The
 /// native request will no longer expose or use this metadata or its payload.
 #[inline(never)]
-pub(super) unsafe fn cleanup(l: *mut State, data: *mut ReqData) {
-    // SAFETY: the caller owns the now-detached metadata and all its registry and libc allocations.
-    unsafe {
-        let ReqData {
-            req_ref,
-            callback_ref,
-            data_ref,
-            data: payload,
-            ..
-        } = data.read();
-        lua::luaL_unref(l, REGISTRY, req_ref);
-        lua::luaL_unref(l, REGISTRY, callback_ref);
-        if data_ref == MULTIREF {
-            let mut refs = payload.cast::<LuaRef>();
-            loop {
-                let reference = refs.read();
-                if reference == NOREF {
-                    break;
-                }
-                lua::luaL_unref(l, REGISTRY, reference);
-                refs = refs.add(1);
-            }
-        } else {
-            lua::luaL_unref(l, REGISTRY, data_ref);
-        }
-        libc_ext::free(payload);
-        libc_ext::free(data.cast());
-    }
+pub(super) unsafe fn cleanup(s: LuvStack, data: *mut ReqData) {
+    // SAFETY: the caller owns the now-detached `Box<ReqData>` created by `alloc`.
+    let mut req_data = unsafe { Box::from_raw(data) };
+    s.inner().unref_registry(REGISTRY, req_data.req_ref);
+    s.inner().unref_registry(REGISTRY, req_data.callback_ref);
+    req_data.unref_payload(s);
 }
 
 fn check(s: LuvStack, index: i32) -> RawReq {
@@ -246,5 +264,41 @@ pub(super) fn register_metatables(s: LuvStack, scandir_gc: SafeLuaFn) {
             s.register_safe_functions(&[(c"__gc", gc)]);
         }
         s.pop(1);
+    }
+}
+
+#[cfg(test)]
+mod req_safe_tests {
+    use super::{NOREF, ReqData, ReqPayload, ptr};
+
+    fn empty_req_data() -> ReqData {
+        ReqData {
+            req_ref: NOREF,
+            callback_ref: NOREF,
+            payload: ReqPayload::None,
+            ctx: ptr::null_mut(),
+        }
+    }
+
+    #[test]
+    fn req_payload_single_multi_and_read_buf_invariants() {
+        let mut d = empty_req_data();
+        assert!(!d.has_payload_ref());
+        assert_eq!(d.single_ref(), NOREF);
+        assert_eq!(d.read_buf_slice(16), b"");
+
+        d.payload = ReqPayload::SingleRef(42);
+        assert!(d.has_payload_ref());
+        assert_eq!(d.single_ref(), 42);
+
+        d.set_multi_refs(vec![7, 8, 9]);
+        assert!(d.has_payload_ref());
+        assert_eq!(d.single_ref(), NOREF);
+
+        let ptr_buf = d.set_read_buf(b"hello world".to_vec());
+        assert!(!ptr_buf.is_null());
+        assert!(!d.has_payload_ref());
+        assert_eq!(d.read_buf_slice(5), b"hello");
+        assert_eq!(d.read_buf_slice(999), b"hello world");
     }
 }

@@ -741,18 +741,23 @@ unsafe extern "C" fn random_cb(
         if data.is_null() {
             return;
         }
-        let l = (*(*data).ctx).state;
+        let s = LuvStack::from_raw((*(*data).ctx).state);
         let nargs = if status < 0 {
-            LuvStack::from_raw(l).push_status(status);
+            s.push_status(status);
             1
         } else {
-            luajit::lua_pushnil(l);
-            luajit::lua_pushlstring(l, buf.cast(), buflen);
+            s.push_nil();
+            let slice = if buflen == 0 || buf.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(buf.cast::<u8>(), buflen)
+            };
+            s.push_bytes(slice);
             2
         };
-        super::req::fulfill(l, data, nargs);
+        super::req::fulfill(s, &*data, nargs);
         super::req::detach(raw_req);
-        super::req::cleanup(l, data);
+        super::req::cleanup(s, data);
     }
 }
 
@@ -782,8 +787,8 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
             return 1;
         }
         let buf_idx = s.get_top();
-        let raw_req = super::req::alloc(l, ctx, super::ReqKind::Random, cb_ref);
-        super::req::root_data(l, super::req::data(raw_req), buf_idx);
+        let raw_req = super::req::alloc(s, ctx, super::ReqKind::Random, cb_ref);
+        super::req::root_data(s, &mut *super::req::data(raw_req), buf_idx);
         let ret = crate::ffi::libuv::uv_random(
             (*ctx).loop_,
             raw_req,
@@ -794,7 +799,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
         );
         if ret < 0 {
             let data = super::req::detach(raw_req);
-            super::req::cleanup(l, data);
+            super::req::cleanup(s, data);
             s.pop(1);
             return s.push_uv_error(ret, None);
         }

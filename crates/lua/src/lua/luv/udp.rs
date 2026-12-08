@@ -422,8 +422,8 @@ fn luv_udp_send(s: LuvStack) -> i32 {
             super::NOREF
         };
         let ctx = (*handle::data(raw)).ctx;
-        let native = req::alloc(s.raw(), ctx, ReqKind::UdpSend, reference);
-        buffers.retain(s.raw(), req::data(native));
+        let native = req::alloc(s, ctx, ReqKind::UdpSend, reference);
+        buffers.retain(s, &mut *req::data(native));
         let status = libuv::uv_udp_send(
             native,
             raw,
@@ -433,7 +433,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
             Some(stream::complete_cb),
         );
         if status < 0 {
-            req::cleanup(s.raw(), req::detach(native));
+            req::cleanup(s, req::detach(native));
             s.set_top(-2);
             return s.push_error(status);
         }

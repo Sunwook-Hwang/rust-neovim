@@ -1,4 +1,5 @@
 use super::*;
+use crate::lua::converter::State;
 use crate::lua::luv::{context, set_loop};
 use crate::lua::stack::OwnedLuaState;
 use crate::runtime_rs::uv::legacy;
@@ -51,9 +52,9 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
         s.register_safe_functions(METHODS);
         s.register_safe_functions(MODULE_FUNCTIONS);
         s.set_field(GLOBALS, c"uv");
-        let h = alloc(l, HandleKind::Timer);
+        let h = alloc(s, HandleKind::Timer);
         assert_eq!(legacy::init_timer(loop_, h), 0);
-        setup(l, ctx, h, HandleKind::Timer);
+        setup(s, ctx, h, HandleKind::Timer);
         s.set_field(GLOBALS, c"timer");
 
         run(
