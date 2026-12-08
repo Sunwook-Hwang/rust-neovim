@@ -216,78 +216,77 @@ pub mod executor;
 fn is_valid_typed_arg(kind: i32, number_val: i64, mask: u32, bool_number: bool) -> bool {
     (mask & (1 << kind)) != 0 && (!bool_number || kind != NUMBER || matches!(number_val, 0 | 1))
 }
-unsafe fn argument<const MASK: u32, const BOOL_NUMBER: bool>(
-    _e: &ExpressionFrame,
-    args: *const Value,
+fn argument<const MASK: u32, const BOOL_NUMBER: bool>(
+    tv: &Value,
     idx: i32,
-    message: *const u8,
+    message: &core::ffi::CStr,
 ) -> i32 {
-    // SAFETY: idx identifies a live argument and only the active numeric union member is read.
-    unsafe {
-        let tv = args.add(idx as usize);
-        let number_val = if (*tv).kind == NUMBER {
-            (*tv).data.number
-        } else {
-            0
-        };
-        if is_valid_typed_arg((*tv).kind, number_val, MASK, BOOL_NUMBER) {
-            1
-        } else {
+    let number_val = if tv.kind == NUMBER {
+        // SAFETY: `tv.kind == NUMBER` guarantees `tv.data.number` is the active union member.
+        unsafe { tv.data.number }
+    } else {
+        0
+    };
+    if is_valid_typed_arg(tv.kind, number_val, MASK, BOOL_NUMBER) {
+        1
+    } else {
+        // SAFETY: `message` is a NUL-terminated `%d` format literal on the main thread.
+        unsafe {
             crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(
-                message,
+                message.as_ptr().cast(),
                 idx + 1,
             );
-            0
         }
+        0
     }
 }
-expression!(tv_check_for_blob_arg, reovim_tv_check_for_blob_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ 1 << BLOB }, false>(e, args, idx, c"E1238: Blob required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_blob_arg, reovim_tv_check_for_blob_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ 1 << BLOB }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1238: Blob required for argument %d")
 });
-expression!(tv_check_for_bool_arg, reovim_tv_check_for_bool_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(e, args, idx, c"E1212: Bool required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_bool_arg, reovim_tv_check_for_bool_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(unsafe { &*args.add(idx as usize) }, idx, c"E1212: Bool required for argument %d")
 });
-expression!(tv_check_for_dict_arg, reovim_tv_check_for_dict_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ 1 << DICT }, false>(e, args, idx, c"E1206: Dictionary required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_dict_arg, reovim_tv_check_for_dict_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ 1 << DICT }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1206: Dictionary required for argument %d")
 });
-expression!(tv_check_for_float_or_nr_arg, reovim_tv_check_for_float_or_nr_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << FLOAT) | (1 << NUMBER) }, false>(e, args, idx, c"E1219: Float or Number required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_float_or_nr_arg, reovim_tv_check_for_float_or_nr_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << FLOAT) | (1 << NUMBER) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1219: Float or Number required for argument %d")
 });
-expression!(tv_check_for_list_arg, reovim_tv_check_for_list_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ 1 << LIST }, false>(e, args, idx, c"E1211: List required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_list_arg, reovim_tv_check_for_list_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ 1 << LIST }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1211: List required for argument %d")
 });
-expression!(tv_check_for_list_or_blob_arg, reovim_tv_check_for_list_or_blob_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << LIST) | (1 << BLOB) }, false>(e, args, idx, c"E1226: List or Blob required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_list_or_blob_arg, reovim_tv_check_for_list_or_blob_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << LIST) | (1 << BLOB) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1226: List or Blob required for argument %d")
 });
-expression!(tv_check_for_number_arg, reovim_tv_check_for_number_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ 1 << NUMBER }, false>(e, args, idx, c"E1210: Number required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_number_arg, reovim_tv_check_for_number_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ 1 << NUMBER }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1210: Number required for argument %d")
 });
-expression!(tv_check_for_string_arg, reovim_tv_check_for_string_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ 1 << STRING }, false>(e, args, idx, c"E1174: String required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_string_arg, reovim_tv_check_for_string_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ 1 << STRING }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1174: String required for argument %d")
 });
-expression!(tv_check_for_string_or_func_arg, reovim_tv_check_for_string_or_func_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << STRING) | (1 << FUNC) | (1 << PARTIAL) }, false>(e, args, idx, c"E1256: String or function required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_string_or_func_arg, reovim_tv_check_for_string_or_func_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << STRING) | (1 << FUNC) | (1 << PARTIAL) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1256: String or function required for argument %d")
 });
-expression!(tv_check_for_string_or_list_arg, reovim_tv_check_for_string_or_list_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << STRING) | (1 << LIST) }, false>(e, args, idx, c"E1222: String or List required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_string_or_list_arg, reovim_tv_check_for_string_or_list_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << STRING) | (1 << LIST) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1222: String or List required for argument %d")
 });
-expression!(tv_check_for_string_or_list_or_blob_arg, reovim_tv_check_for_string_or_list_or_blob_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << STRING) | (1 << LIST) | (1 << BLOB) }, false>(e, args, idx, c"E1252: String, List or Blob required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_string_or_list_or_blob_arg, reovim_tv_check_for_string_or_list_or_blob_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << STRING) | (1 << LIST) | (1 << BLOB) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1252: String, List or Blob required for argument %d")
 });
-expression!(tv_check_for_string_or_number_arg, reovim_tv_check_for_string_or_number_arg, (e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: arguments follow the original indexed C validation contract.
-    unsafe { argument::<{ (1 << STRING) | (1 << NUMBER) }, false>(e, args, idx, c"E1220: String or Number required for argument %d".as_ptr().cast()) }
+expression!(tv_check_for_string_or_number_arg, reovim_tv_check_for_string_or_number_arg, (_e, args: *const Value, idx: i32) -> i32, {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    argument::<{ (1 << STRING) | (1 << NUMBER) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1220: String or Number required for argument %d")
 });
 expression!(tv_check_for_opt_bool_arg, reovim_tv_check_for_opt_bool_arg, (e, args: *const Value, idx: i32) -> i32, {
     // SAFETY: optional argument slot is initialized, including the UNKNOWN terminator.
@@ -1199,7 +1198,7 @@ expression!(max_min, reovim_max_min, (e, tv: *const Value, ret: *mut Value, maxi
     }
 });
 #[inline]
-unsafe fn dict2list_entries<const WHAT: i32>(_e: &ExpressionFrame, d: *mut Dict, l: *mut List) {
+fn dict2list_entries<const WHAT: i32>(d: &mut Dict, l: &mut List) {
     // SAFETY: preserve dictionary slot traversal and each mode's Native allocation/refcount order.
     unsafe {
         each_dict(d, |_, di| {
@@ -1224,11 +1223,12 @@ expression!(tv_dict2list, reovim_tv_dict2list, (e, args: *mut Value, ret: *mut V
     unsafe {
         if tv_check_for_dict_arg(e,args,0)==0 { list_alloc_ret(ret,0); return; }
         let d=(*args).data.dict; let l=list_alloc_ret(ret,if d.is_null() { 0 } else { (*d).table.used as isize }); if d.is_null() { return; }
+        let (d, l) = (&mut *d, &mut *l);
         match what {
-            0 => dict2list_entries::<0>(e, d, l),
-            1 => dict2list_entries::<1>(e, d, l),
-            2 => dict2list_entries::<2>(e, d, l),
-            _ => dict2list_entries::<-1>(e, d, l),
+            0 => dict2list_entries::<0>(d, l),
+            1 => dict2list_entries::<1>(d, l),
+            2 => dict2list_entries::<2>(d, l),
+            _ => dict2list_entries::<-1>(d, l),
         }
     }
 });

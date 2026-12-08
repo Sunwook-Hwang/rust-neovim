@@ -1,17 +1,18 @@
 //! Augmented assignment stays in Rust through numeric and container operations.
 use super::*;
-unsafe fn tv_op_blob(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
+fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if op != b'+' || b.kind != BLOB {
+        return 0;
+    }
+    // SAFETY: `a` and `b` have `BLOB` kind, so `data.blob` is the active union member.
     unsafe {
-        if *op != b'+' || (*b).kind != BLOB {
-            return 0;
-        }
-        let src = (*b).data.blob;
+        let src = b.data.blob;
         if src.is_null() {
             return 1;
         }
-        let dest = (*a).data.blob;
+        let dest = a.data.blob;
         if dest.is_null() {
-            (*a).data.blob = src;
+            a.data.blob = src;
             (*src).refs += 1;
             return 1;
         }
@@ -32,20 +33,21 @@ unsafe fn tv_op_blob(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *
         1
     }
 }
-unsafe fn tv_op_list(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
+fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if op != b'+' || b.kind != LIST {
+        return 0;
+    }
+    // SAFETY: `a` and `b` have `LIST` kind, so `data.list` is the active union member.
     unsafe {
-        if *op != b'+' || (*b).kind != LIST {
-            return 0;
-        }
-        let src = (*b).data.list;
+        let src = b.data.list;
         if src.is_null() {
             return 1;
         }
-        if (*a).data.list.is_null() {
-            (*a).data.list = src;
+        if a.data.list.is_null() {
+            a.data.list = src;
             (*src).refs += 1;
         } else {
-            list_extend((*a).data.list, src, ptr::null_mut());
+            list_extend(a.data.list, src, ptr::null_mut());
         }
         1
     }
@@ -94,18 +96,19 @@ fn apply_int_op(lhs: i64, rhs: i64, op: Option<NumericOp>) -> i64 {
     }
 }
 
-unsafe fn tv_op_number(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
+fn tv_op_number(a: &mut Value, b: &Value, op: u8) -> i32 {
+    let parsed_op = NumericOp::from_byte(op);
+    // SAFETY: `a` and `b` are live `Value`s; union reads are gated by `b.kind`.
     unsafe {
         let mut error = false;
         let n = value_number(a, &mut error);
-        let parsed_op = NumericOp::from_byte(*op);
-        if (*b).kind == FLOAT {
-            let Some(f) = apply_float_op(n as f64, (*b).data.float, parsed_op) else {
+        if b.kind == FLOAT {
+            let Some(f) = apply_float_op(n as f64, b.data.float, parsed_op) else {
                 return 0;
             };
             clear_value(a);
-            (*a).kind = FLOAT;
-            (*a).data.float = f;
+            a.kind = FLOAT;
+            a.data.float = f;
         } else {
             let rhs = if parsed_op.is_some() {
                 value_number(b, &mut error)
@@ -114,17 +117,18 @@ unsafe fn tv_op_number(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op:
             };
             let result = apply_int_op(n, rhs, parsed_op);
             clear_value(a);
-            (*a).kind = NUMBER;
-            (*a).data.number = result;
+            a.kind = NUMBER;
+            a.data.number = result;
         }
         1
     }
 }
-unsafe fn tv_op_string(e: &ExpressionFrame, a: *mut Value, b: *const Value, _op: *const u8) -> i32 {
+fn tv_op_string(e: &ExpressionFrame, a: &mut Value, b: &Value) -> i32 {
+    if b.kind == FLOAT {
+        return 0;
+    }
+    // SAFETY: `a` and `b` are live `Value`s; `dest` is allocated for `n1 + n2 + 1` bytes.
     unsafe {
-        if (*b).kind == FLOAT {
-            return 0;
-        }
         let mut buf = [0u8; 65];
         let rhs = value_string(b, buf.as_mut_ptr());
         let rhs = if rhs.is_null() {
@@ -148,59 +152,57 @@ unsafe fn tv_op_string(e: &ExpressionFrame, a: *mut Value, b: *const Value, _op:
         ptr::copy_nonoverlapping(lhs, dest, n1);
         ptr::copy_nonoverlapping(rhs, dest.add(n1), n2 + 1);
         clear_value(a);
-        (*a).kind = STRING;
-        (*a).data.string = dest;
+        a.kind = STRING;
+        a.data.string = dest;
         1
     }
 }
-unsafe fn tv_op_nr_or_string(
-    e: &ExpressionFrame,
-    a: *mut Value,
-    b: *const Value,
-    op: *const u8,
-) -> i32 {
-    unsafe {
-        if (*b).kind == LIST {
-            return 0;
-        }
-        if matches!(*op, b'+' | b'-' | b'*' | b'/' | b'%') {
-            tv_op_number(e, a, b, op)
-        } else {
-            tv_op_string(e, a, b, op)
-        }
+fn tv_op_nr_or_string(e: &ExpressionFrame, a: &mut Value, b: &Value, op: u8) -> i32 {
+    if b.kind == LIST {
+        return 0;
+    }
+    if matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
+        tv_op_number(a, b, op)
+    } else {
+        tv_op_string(e, a, b)
     }
 }
-unsafe fn tv_op_float(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
+fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if matches!(op, b'%' | b'.') || !matches!(b.kind, FLOAT | NUMBER | STRING) {
+        return 0;
+    }
+    // SAFETY: `a` has `FLOAT` kind and `b` has `FLOAT | NUMBER | STRING` kind.
     unsafe {
-        if matches!(*op, b'%' | b'.') || !matches!((*b).kind, FLOAT | NUMBER | STRING) {
-            return 0;
-        }
         let mut error = false;
-        let rhs = if (*b).kind == FLOAT {
-            (*b).data.float
+        let rhs = if b.kind == FLOAT {
+            b.data.float
         } else {
             value_number(b, &mut error) as f64
         };
-        match *op {
-            b'+' => (*a).data.float += rhs,
-            b'-' => (*a).data.float -= rhs,
-            b'*' => (*a).data.float *= rhs,
-            b'/' => (*a).data.float /= rhs,
+        match op {
+            b'+' => a.data.float += rhs,
+            b'-' => a.data.float -= rhs,
+            b'*' => a.data.float *= rhs,
+            b'/' => a.data.float /= rhs,
             _ => {}
         }
         1
     }
 }
 expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
+    // SAFETY: FFI caller passes distinct live `a` (mutable LHS) and `b` (RHS) plus NUL-terminated `op`.
     unsafe {
-        if matches!((*b).kind, FUNC | DICT) || (matches!((*b).kind, BOOL | SPECIAL) && *op == b'.') {
+        let a = &mut *a;
+        let b = &*b;
+        let op_byte = *op;
+        if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
             (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); return 0;
         }
-        let result = match (*a).kind {
-            BLOB => tv_op_blob(e, a, b, op),
-            LIST => tv_op_list(e, a, b, op),
-            NUMBER | STRING => tv_op_nr_or_string(e, a, b, op),
-            FLOAT => tv_op_float(e, a, b, op),
+        let result = match a.kind {
+            BLOB => tv_op_blob(a, b, op_byte),
+            LIST => tv_op_list(a, b, op_byte),
+            NUMBER | STRING => tv_op_nr_or_string(e, a, b, op_byte),
+            FLOAT => tv_op_float(a, b, op_byte),
             UNKNOWN => std::process::abort(),
             _ => 0,
         };

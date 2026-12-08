@@ -74,17 +74,16 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         event.number = number;
         self.event(event)
     }
-    unsafe fn text(&self, kind: i32, value: *mut Value, bytes: *const u8, length: usize) -> bool {
+    fn text(&self, kind: i32, value: *mut Value, slice: &[u8]) -> bool {
         if FORMAT == 3 && matches!(kind, 6 | 7) {
-            let slice = if bytes.is_null() || length == 0 {
-                &[]
-            } else {
-                // SAFETY: Caller passes a valid `bytes` pointer of `length` bytes.
-                unsafe { core::slice::from_raw_parts(bytes, length) }
-            };
             self.pack_string_slice(slice, kind == 7);
             return true;
         }
+        let (bytes, length) = if slice.is_empty() {
+            (ptr::null(), 0)
+        } else {
+            (slice.as_ptr(), slice.len())
+        };
         if FORMAT == 4 && matches!(kind, 6 | 7) {
             // SAFETY: `self.output` is valid for `Walker<4>` and `bytes` has `length` bytes.
             return unsafe {
@@ -112,7 +111,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             2
         }
     }
-    unsafe fn list(&self, value: *mut Value, list: *mut List, kind: i32) -> bool {
+    fn list(&self, value: *mut Value, list: *mut List, kind: i32) -> bool {
+        // SAFETY: `list` is either null or a live Vimscript `List` owned by the walked `Value`.
         unsafe {
             if list.is_null() {
                 return self.simple(if kind == 2 { 18 } else { 14 }, value);
@@ -174,7 +174,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     )
                 {
                     let next = (*item).next;
-                    if !self.one(ptr::addr_of_mut!((*item).value)) {
+                    if !self.one(&mut (*item).value) {
                         return false;
                     }
                     item = next;
@@ -195,7 +195,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             true
         }
     }
-    unsafe fn dict(&self, value: *mut Value, location: *mut *mut Dict) -> bool {
+    fn dict(&self, value: *mut Value, location: *mut *mut Dict) -> bool {
+        // SAFETY: `location` points to a non-null live `Dict` slot in the walked `Value` or `Partial`.
         unsafe {
             let dict = *location;
             let saved = (*dict).copy_id;
@@ -224,9 +225,10 @@ impl<const FORMAT: i32> Walker<FORMAT> {
         }
     }
     // Malformed special representations fall back to ordinary dictionary output.
-    unsafe fn special(&self, value: *mut Value) -> Option<bool> {
+    fn special(&self, value: &mut Value) -> Option<bool> {
+        // SAFETY: `value` has `DICT` kind with a non-null `data.dict` pointer.
         unsafe {
-            let dict = (*value).data.dict;
+            let dict = value.data.dict;
             if !self.specials || (*dict).table.used != 2 {
                 return None;
             }
@@ -349,62 +351,60 @@ impl<const FORMAT: i32> Walker<FORMAT> {
             })
         }
     }
-    unsafe fn one(&self, value: *mut Value) -> bool {
+    fn one(&self, value: &mut Value) -> bool {
+        let value_ptr = core::ptr::from_mut(value);
+        // SAFETY: `value` is a live Vimscript `Value`; union reads are gated by `value.kind`.
         unsafe {
-            if !self.simple(0, value) {
+            if !self.simple(0, value_ptr) {
                 return false;
             }
-            match (*value).kind {
+            match value.kind {
                 STRING => {
-                    let text = (*value).data.string;
-                    self.text(
-                        6,
-                        value,
-                        text,
-                        if text.is_null() {
-                            0
-                        } else {
-                            garray::string_len(text)
-                        },
-                    )
+                    let text = value.data.string;
+                    let slice = if text.is_null() {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(text, garray::string_len(text))
+                    };
+                    self.text(6, value_ptr, slice)
                 }
-                NUMBER => self.numeric(3, value, (*value).data.number),
+                NUMBER => self.numeric(3, value_ptr, value.data.number),
                 FLOAT => {
-                    let mut event = Event::new(5, value);
-                    event.floating = (*value).data.float;
+                    let mut event = Event::new(5, value_ptr);
+                    event.floating = value.data.float;
                     self.event(event)
                 }
-                BOOL => match (*value).data.small {
-                    0 => self.numeric(2, value, 0),
-                    1 => self.numeric(2, value, 1),
+                BOOL => match value.data.small {
+                    0 => self.numeric(2, value_ptr, 0),
+                    1 => self.numeric(2, value_ptr, 1),
                     _ => true,
                 },
                 SPECIAL => {
-                    if (*value).data.small == 0 {
-                        self.simple(1, value)
+                    if value.data.small == 0 {
+                        self.simple(1, value_ptr)
                     } else {
                         true
                     }
                 }
                 BLOB => {
-                    let blob = (*value).data.blob;
-                    let mut event = Event::new(9, value);
+                    let blob = value.data.blob;
+                    let mut event = Event::new(9, value_ptr);
                     event.container = blob.cast();
                     event.length = blob_len(blob) as usize;
                     self.event(event)
                 }
                 FUNC | PARTIAL => {
-                    let partial = (*value).data.pointer.cast::<Partial>();
-                    let name = if (*value).kind == FUNC {
-                        (*value).data.string
+                    let partial = value.data.pointer.cast::<Partial>();
+                    let name = if value.kind == FUNC {
+                        value.data.string
                     } else if partial.is_null() {
                         ptr::null_mut()
                     } else {
                         reovim_partial_name(partial)
                     };
-                    let mut event = Event::new(10, value);
+                    let mut event = Event::new(10, value_ptr);
                     event.bytes = name;
-                    if (*value).kind == PARTIAL
+                    if value.kind == PARTIAL
                         && !name.is_null()
                         && !partial.is_null()
                         && (*partial).name.is_null()
@@ -418,19 +418,19 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     if FORMAT == 4 {
                         return true;
                     }
-                    if (*value).kind == FUNC {
-                        self.numeric(11, value, 0)
-                            && self.numeric(12, value, -1)
-                            && self.simple(13, value)
+                    if value.kind == FUNC {
+                        self.numeric(11, value_ptr, 0)
+                            && self.numeric(12, value_ptr, -1)
+                            && self.simple(13, value_ptr)
                     } else {
                         self.push(ConversionValue {
                             kind: 3,
-                            value,
+                            value: value_ptr,
                             copy_id: self.copy_id.wrapping_sub(1),
                             data: ConversionPayload {
                                 partial: ConversionPartial {
                                     stage: 0,
-                                    partial: (*value).data.pointer.cast(),
+                                    partial: value.data.pointer.cast(),
                                 },
                             },
                         });
@@ -438,29 +438,30 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     }
                 }
                 LIST => {
-                    let list = (*value).data.list;
+                    let list = value.data.list;
                     if list_len(list) == 0 {
-                        self.simple(14, value)
+                        self.simple(14, value_ptr)
                     } else {
-                        self.list(value, list, 1)
+                        self.list(value_ptr, list, 1)
                     }
                 }
                 DICT => {
-                    let location = ptr::addr_of_mut!((*value).data.dict);
+                    let location = ptr::addr_of_mut!(value.data.dict);
                     if dict_len(*location) == 0 {
-                        self.simple(18, value)
+                        self.simple(18, value_ptr)
                     } else if let Some(ok) = self.special(value) {
                         ok
                     } else {
-                        self.dict(value, location)
+                        self.dict(value_ptr, location)
                     }
                 }
-                UNKNOWN => self.simple(25, value),
+                UNKNOWN => self.simple(25, value_ptr),
                 _ => unreachable!(),
             }
         }
     }
-    unsafe fn walk(&self, root: *mut Value) -> bool {
+    fn walk(&self, root: &mut Value) -> bool {
+        // SAFETY: `self.stack` is initialized for the lifetime of `Walker` and holds live frames.
         unsafe {
             if !self.one(root) {
                 return false;
@@ -492,9 +493,8 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         (*frame).data.dict.todo -= 1;
                         (*frame).data.dict.slot = slot.add(1);
                         let key = dict_key(item);
-                        if !self.text(7, ptr::null_mut(), key, garray::string_len(key))
-                            || !self.simple(21, value)
-                        {
+                        let key_slice = core::slice::from_raw_parts(key, garray::string_len(key));
+                        if !self.text(7, ptr::null_mut(), key_slice) || !self.simple(21, value) {
                             return false;
                         }
                         ptr::addr_of_mut!((*item).value)
@@ -521,7 +521,10 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                         } else {
                             let pair = (*data.item).value.data.list;
                             let key = ptr::addr_of_mut!((*(*pair).first).value);
-                            if !self.simple(24, key) || !self.one(key) || !self.simple(21, value) {
+                            if !self.simple(24, key)
+                                || !self.one(&mut *key)
+                                || !self.simple(21, value)
+                            {
                                 return false;
                             }
                             // Nested key conversion may grow the inline vector.
@@ -617,7 +620,7 @@ impl<const FORMAT: i32> Walker<FORMAT> {
                     }
                     _ => unreachable!(),
                 };
-                if !self.one(leaf) {
+                if !self.one(&mut *leaf) {
                     return false;
                 }
             }
@@ -666,7 +669,7 @@ unsafe fn walk<const FORMAT: i32>(
             stack,
             copy_id: reovim_get_copyID(),
         };
-        let result = walker.walk(root);
+        let result = walker.walk(&mut *root);
         viml::destroy(stack);
         i32::from(result)
     }
