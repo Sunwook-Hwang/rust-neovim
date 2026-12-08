@@ -9,7 +9,7 @@ use crate::utf8::{
 use std::ptr;
 
 // Borrow the platform's optimized, page-safe byte search for ASCII needles.
-use crate::ffi::libc_ext::{strchr, strnlen, strstr};
+use crate::ffi::libc_ext::strnlen;
 
 /// Pure-Rust `Decompose` callback replacing `utf8proc_decompose_char(..., UTF8PROC_CASEFOLD, NULL)`.
 ///
@@ -341,13 +341,13 @@ fn remove_bom_bytes(bytes: &mut [u8]) -> usize {
 pub unsafe fn reovim_text_remove_bom(p: *mut u8) {
     // SAFETY: compacting copies within the input allocation, including its NUL.
     unsafe {
-        let first = if *p == 0xef { p } else { strchr(p, 0xef) };
-        if first.is_null() {
+        let len = crate::text::length(p);
+        let buf = core::slice::from_raw_parts_mut(p, len);
+        let Some(pos) = buf.iter().position(|&b| b == 0xef) else {
             return;
-        }
-        let len = crate::text::length(first);
-        let new_len = remove_bom_bytes(core::slice::from_raw_parts_mut(first, len));
-        *first.add(new_len) = 0;
+        };
+        let new_len = remove_bom_bytes(&mut buf[pos..]);
+        *p.add(pos + new_len) = 0;
     }
 }
 
@@ -746,24 +746,15 @@ pub unsafe fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, fille
     if !(1..=255).contains(&special) {
         return;
     }
-    // SAFETY: compaction writes within the input buffer; `first` is NUL-terminated.
+    // SAFETY: compaction writes within the input buffer; `p` is NUL-terminated.
     unsafe {
-        let first = if i32::from(*p) == special {
-            p
-        } else {
-            strchr(p, special)
-        };
-        if first.is_null() {
+        let len = crate::text::length(p);
+        let buf = core::slice::from_raw_parts_mut(p, len);
+        let Some(pos) = buf.iter().position(|&b| b == special as u8) else {
             return;
-        }
-        let len = crate::text::length(first);
-        let new_len = unescape_keys_bytes(
-            core::slice::from_raw_parts_mut(first, len),
-            special as u8,
-            ks as u8,
-            filler as u8,
-        );
-        *first.add(new_len) = 0;
+        };
+        let new_len = unescape_keys_bytes(&mut buf[pos..], special as u8, ks as u8, filler as u8);
+        *p.add(pos + new_len) = 0;
     }
 }
 
@@ -813,20 +804,34 @@ pub unsafe fn reovim_text_reverse_clusters(
         out
     }
 }
+/// Safe slice equivalent of `vim_strchr`: finds the byte offset of Unicode codepoint `c` in `haystack`.
+pub fn find_char_offset(haystack: &[u8], c: i32) -> Option<usize> {
+    if c <= 0 {
+        return None;
+    }
+    if c < 128 {
+        return haystack.iter().position(|&b| b == c as u8);
+    }
+    let mut needle = [0u8; 7];
+    let n = char2bytes_slice(c, &mut needle);
+    if n == 0 {
+        return None;
+    }
+    let pat = &needle[..n];
+    haystack.windows(n).position(|w| w == pat)
+}
+
 /// # Safety
 /// p is terminated; the return pointer is null or aliases p.
 pub unsafe extern "C" fn entry_vim_strchr(p: *const u8, c: i32) -> *mut u8 {
     if c <= 0 {
         return ptr::null_mut();
     }
-    if c < 128 {
-        // SAFETY: `p` is NUL-terminated.
-        return unsafe { strchr(p, c) };
+    // SAFETY: `p` is NUL-terminated; returned offset is within `haystack.len()`.
+    unsafe {
+        let haystack = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        find_char_offset(haystack, c).map_or(ptr::null_mut(), |off| p.add(off).cast_mut())
     }
-    let mut needle = [0u8; 7];
-    char2bytes_slice(c, &mut needle);
-    // SAFETY: `p` and `needle` are NUL-terminated.
-    unsafe { strstr(p, needle.as_ptr()) }
 }
 pub use entry_vim_strchr as reovim_text_strchr;
 #[inline]
@@ -1142,5 +1147,12 @@ mod wrapper_tests {
         assert_eq!(utf_index_slice(emoji, 2, true), Some(5));
         assert_eq!(utf_index_slice(emoji, 3, true), Some(5));
         assert_eq!(utf_index_slice(emoji, 4, true), Some(6));
+
+        assert_eq!(find_char_offset(b"hello", 0), None);
+        assert_eq!(find_char_offset(b"hello", -1), None);
+        assert_eq!(find_char_offset(b"hello", i32::from(b'l')), Some(2));
+        assert_eq!(find_char_offset(b"hello", i32::from(b'z')), None);
+        assert_eq!(find_char_offset("a\u{1f600}b".as_bytes(), 0x1f600), Some(1));
+        assert_eq!(find_char_offset("a\u{1f600}b".as_bytes(), 0x00e9), None);
     }
 }
