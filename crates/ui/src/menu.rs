@@ -34,6 +34,20 @@ pub(crate) fn menu_namecmp_bytes(name: &[u8], other: &[u8]) -> bool {
     name_part == other_part
 }
 
+pub(crate) fn menu_name_equal_bytes(
+    name: &[u8],
+    translated: &[u8],
+    displayed: &[u8],
+    english: Option<(&[u8], &[u8])>,
+) -> bool {
+    let matches_english = english.is_some_and(|(en, en_disp)| {
+        menu_namecmp_bytes(name, en) || menu_namecmp_bytes(name, en_disp)
+    });
+    matches_english
+        || menu_namecmp_bytes(name, translated)
+        || menu_namecmp_bytes(name, displayed)
+}
+
 pub(crate) fn parse_menu_cmd_modes_bytes(cmd: &[u8], force: bool) -> (i32, i32, bool) {
     let first = cmd.first().copied().unwrap_or(0);
     let second = cmd.get(1).copied().unwrap_or(0);
@@ -84,12 +98,9 @@ pub(crate) fn menu_translate_tab_and_shift_bytes(buf: &mut [u8]) -> usize {
     while arg < buf.len() && !matches!(buf[arg], 0 | b' ' | b'\t') {
         if matches!(buf[arg], b'\\' | 22) && arg + 1 < buf.len() && buf[arg + 1] != 0 {
             arg += 1;
-        } else if arg + 4 < buf.len()
-            && buf[arg] == b'<'
-            && matches!(buf[arg + 1], b't' | b'T')
-            && matches!(buf[arg + 2], b'a' | b'A')
-            && matches!(buf[arg + 3], b'b' | b'B')
-            && buf[arg + 4] == b'>'
+        } else if buf[arg..]
+            .get(..5)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"<tab>"))
         {
             let count = arg - literal;
             if literal != write {
@@ -171,15 +182,16 @@ pub unsafe extern "C" fn reovim_menu_name_equal(
     english: *const u8,
     english_displayed: *const u8,
 ) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated menu name pointers (english nullable).
-    unsafe {
-        if !english.is_null()
-            && (reovim_menu_namecmp(name, english) || reovim_menu_namecmp(name, english_displayed))
-        {
-            return true;
-        }
-        reovim_menu_namecmp(name, translated) || reovim_menu_namecmp(name, displayed)
-    }
+    // SAFETY: Caller passes valid NUL-terminated menu name pointers; `english_displayed` is valid when `english` is non-null.
+    let (name, translated, displayed, english) = unsafe {
+        (
+            bytes(name),
+            bytes(translated),
+            bytes(displayed),
+            (!english.is_null()).then(|| (bytes(english), bytes(english_displayed))),
+        )
+    };
+    menu_name_equal_bytes(name, translated, displayed, english)
 }
 /// # Safety
 /// Cmd is the Native command spelling; optional output pointers are writable.
@@ -312,6 +324,46 @@ mod pure_tests {
         assert!(!menu_namecmp_bytes(b"File", b"Edit"));
         assert!(!menu_namecmp_bytes(b"File", b"File2"));
         assert!(menu_namecmp_bytes(b"", b"\tshortcut"));
+    }
+
+    #[test]
+    fn menu_name_equal_checks_translated_displayed_and_optional_english() {
+        assert!(menu_name_equal_bytes(
+            b"Datei\tCtrl+D",
+            b"Other",
+            b"Datei\tD",
+            None
+        ));
+        assert!(menu_name_equal_bytes(
+            b"Datei",
+            b"Datei",
+            b"&Datei",
+            None
+        ));
+        assert!(!menu_name_equal_bytes(
+            b"File",
+            b"Datei",
+            b"&Datei",
+            None
+        ));
+        assert!(menu_name_equal_bytes(
+            b"File",
+            b"Datei",
+            b"&Datei",
+            Some((b"File", b"&File")),
+        ));
+        assert!(menu_name_equal_bytes(
+            b"&File\tCtrl+F",
+            b"Datei",
+            b"&Datei",
+            Some((b"File", b"&File")),
+        ));
+        assert!(!menu_name_equal_bytes(
+            b"Edit",
+            b"Datei",
+            b"&Datei",
+            Some((b"File", b"&File")),
+        ));
     }
 
     #[test]

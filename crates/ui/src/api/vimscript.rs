@@ -1,4 +1,5 @@
 //! Vimscript API execution and AST object conversion share canonical Rust owners.
+use super::helpers::{try_enter as begin, try_leave as end};
 use super::{converter, helpers};
 use crate::{
     allocation::{self, Arena},
@@ -7,57 +8,26 @@ use crate::{
         ApiPair as Pair, ApiString as String,
     },
     garray::{self, GArray},
+    runtime::reovim_do_source_str as source_text,
+    script::api_object::{boolean, cstring, dictionary, integer, string},
     value::{
         self, Dict as VimDict, Value,
         expression::evaluator::{self, EvalArg},
+        typval_retired::entry_tv_clear as clear,
     },
     viml::{self, expressions as ast},
 };
-use core::cell::Cell;
-use core::{
-    ffi::CStr,
-    mem::{self, MaybeUninit},
-    ptr,
-};
+use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
+
 #[repr(C)]
 pub struct ExecOptions {
     pub output: bool,
 }
-const NIL: Object = Object {
-    kind: 0,
-    data: ApiData { integer: 0 },
-};
-fn integer(n: i64) -> Object {
-    Object {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-fn string(s: String) -> Object {
-    Object {
-        kind: 4,
-        data: ApiData { string: s },
-    }
-}
+
 fn array(a: Array) -> Object {
     Object {
         kind: 5,
         data: ApiData { array: a },
-    }
-}
-fn dict(d: Dict) -> Object {
-    Object {
-        kind: 6,
-        data: ApiData { dict: d },
-    }
-}
-unsafe fn cstr(p: *const u8) -> String {
-    // SAFETY: Caller passes a valid NUL-terminated C string.
-    unsafe {
-        String {
-            data: p.cast_mut(),
-            size: CStr::from_ptr(p.cast()).count_bytes(),
-        }
     }
 }
 
@@ -68,28 +38,47 @@ fn borrowed(key: &CStr) -> String {
     }
 }
 
-fn put(d: &mut Dict, key: &CStr, value: Object) {
-    assert!(!d.items.is_null() && d.size < d.capacity);
-    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
+fn arena_dict_from_pairs(
+    a: Option<&mut Arena>,
+    capacity: usize,
+    pairs: &[(&'static CStr, Object)],
+) -> Dict {
+    assert!(pairs.len() <= capacity);
+    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `arena` is null or a live `Arena`, `arena_dict` allocates `capacity` writable
+    // `ApiPair` slots, and `pairs.len() <= capacity` is asserted above.
     unsafe {
-        d.items.add(d.size).write(Pair {
-            key: borrowed(key),
-            value,
-        });
-        d.size += 1;
+        let mut d = helpers::arena_dict(arena, capacity);
+        if !pairs.is_empty() && !d.items.is_null() {
+            let dst = core::slice::from_raw_parts_mut(d.items, pairs.len());
+            for (slot, &(key, value)) in dst.iter_mut().zip(pairs.iter()) {
+                *slot = Pair {
+                    key: borrowed(key),
+                    value,
+                };
+            }
+            d.size = pairs.len();
+        }
+        d
     }
 }
 
-fn add(a: &mut Array, value: Object) {
-    assert!(!a.items.is_null() && a.size < a.capacity);
-    // SAFETY: `a.items` is non-null and `a.size < a.capacity` is checked above.
-    unsafe {
-        a.items.add(a.size).write(value);
-        a.size += 1;
-    }
+fn arena_array_slice(a: Option<&mut Arena>, items: &[Object]) -> Array {
+    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    // SAFETY: `arena` is null or a live `Arena` and `items` is a valid Rust slice.
+    unsafe { helpers::arena_array_from_slice(arena, items) }
 }
-use super::helpers::{try_enter as begin, try_leave as end};
-use crate::value::typval_retired::entry_tv_clear as clear;
+
+fn copied_bytes(a: Option<&mut Arena>, bytes: &[u8]) -> Object {
+    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    let slice = String {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
+    };
+    // SAFETY: `arena` is null or a live `Arena` and `slice` points to `bytes.len()` readable bytes.
+    string(unsafe { helpers::arena_string(arena, slice) })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VimscriptDepthKind {
     Eval,
@@ -149,150 +138,149 @@ fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
     guard
 }
 
-pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> String {
-    // SAFETY: Main-thread Vimscript execution with valid `ApiString` `src` and live `Error` `e`.
-    unsafe {
-        let output = o.output;
-        let (silent, redirect, capture, column) = (
-            reovim_base::editor_globals::msg_silent(),
-            *crate::startup::globals_retired::redir_off
+/// Unwind-safe RAII guard for `exec_impl` message capture, redirect state, script context,
+/// try-state restoration, and captured `GArray` ownership.
+struct ExecCaptureGuard<'a> {
+    output: bool,
+    capture: *mut GArray,
+    silent: i32,
+    redirect: bool,
+    column: i32,
+    context: crate::value::abi_types::ScriptContext,
+    state: &'a helpers::TryState,
+    err: &'a mut Error,
+    local: *mut GArray,
+    result: &'a mut String,
+    completed: bool,
+}
+
+impl<'a> ExecCaptureGuard<'a> {
+    fn enter(
+        id: u64,
+        output: bool,
+        local: *mut GArray,
+        state: &'a helpers::TryState,
+        err: &'a mut Error,
+        result: &'a mut String,
+    ) -> Self {
+        let silent = reovim_base::editor_globals::msg_silent();
+        let column = reovim_base::editor_globals::msg_col();
+        let context = helpers::sctx(id);
+        // SAFETY: Main-thread execution; `capture_ga`/`redir_off` are live globals and
+        // `local` points to the caller's pinned stack `GArray` for the guard's lifetime.
+        let (capture, redirect) = unsafe {
+            let capture = *crate::startup::globals_retired::capture_ga
                 .get()
                 .cast_const()
-                .cast::<bool>(),
-            *crate::startup::globals_retired::capture_ga
+                .cast::<*mut GArray>();
+            let redirect = *crate::startup::globals_retired::redir_off
                 .get()
                 .cast_const()
-                .cast::<*mut GArray>(),
-            reovim_base::editor_globals::msg_col(),
-        );
-        let mut local = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
+                .cast::<bool>();
+            if output {
+                *crate::startup::globals_retired::capture_ga
+                    .get()
+                    .cast::<*mut GArray>() = local;
+                *crate::startup::globals_retired::redir_off
+                    .get()
+                    .cast::<bool>() = false;
+            }
+            (capture, redirect)
         };
         if output {
-            *crate::startup::globals_retired::capture_ga
-                .get()
-                .cast::<*mut GArray>() = &mut local;
-        }
-        let mut state = helpers::TryState::default();
-        begin(&mut state);
-        if output {
             reovim_base::editor_globals::add_msg_silent(1);
-            *crate::startup::globals_retired::redir_off
-                .get()
-                .cast::<bool>() = false;
             reovim_base::editor_globals::set_msg_col(0);
         }
-        struct ExecCleanup {
-            output: bool,
-            capture: *mut GArray,
-            silent: i32,
-            redirect: bool,
-            column: i32,
-            context: crate::value::abi_types::ScriptContext,
-            state: *const helpers::TryState,
-            err: *mut Error,
-            local: *mut GArray,
-            armed: bool,
-        }
-        impl Drop for ExecCleanup {
-            fn drop(&mut self) {
-                if !self.armed {
-                    return;
-                }
-                // SAFETY: Unwind-only cleanup restoring globals that pointed at stack locals in `exec_impl`.
-                unsafe {
-                    if self.output {
-                        *crate::startup::globals_retired::capture_ga
-                            .get()
-                            .cast::<*mut GArray>() = self.capture;
-                        reovim_base::editor_globals::set_msg_silent(self.silent);
-                        *crate::startup::globals_retired::redir_off
-                            .get()
-                            .cast::<bool>() = self.redirect;
-                        reovim_base::editor_globals::set_msg_col(self.column);
-                    }
-                    *crate::api::helpers::helpers_hf::script() = self.context;
-                    end(&*self.state, &mut *self.err);
-                    if self.output {
-                        garray::reovim_ga_clear(self.local);
-                    }
-                }
-            }
-        }
-        let context = helpers::sctx(id);
-        let err_ptr: *mut Error = e;
-        let mut cleanup = ExecCleanup {
+        Self {
             output,
             capture,
             silent,
             redirect,
             column,
             context,
-            state: &state,
-            err: err_ptr,
-            local: &mut local,
-            armed: true,
-        };
-        source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast());
-        cleanup.armed = false;
-        if output {
-            *crate::startup::globals_retired::capture_ga
-                .get()
-                .cast::<*mut GArray>() = capture;
-            reovim_base::editor_globals::set_msg_silent(silent);
-            *crate::startup::globals_retired::redir_off
-                .get()
-                .cast::<bool>() = redirect;
-            reovim_base::editor_globals::set_msg_col(column);
+            state,
+            err,
+            local,
+            result,
+            completed: false,
         }
-        *crate::api::helpers::helpers_hf::script() = context;
-        end(&state, &mut *err_ptr);
-        if (*err_ptr).kind == -1 && output && local.len > 1 {
-            let slice = core::slice::from_raw_parts_mut(local.data, local.len as usize);
-            let size = trim_leading_newline_cstr(slice);
-            String {
-                data: local.data,
-                size,
+    }
+}
+
+impl Drop for ExecCaptureGuard<'_> {
+    fn drop(&mut self) {
+        if self.output {
+            reovim_base::editor_globals::set_msg_silent(self.silent);
+            reovim_base::editor_globals::set_msg_col(self.column);
+        }
+        // SAFETY: Restores main-thread globals saved by `ExecCaptureGuard::enter` and either
+        // transfers trimmed captured output to `*self.result` or frees `self.local`.
+        unsafe {
+            if self.output {
+                *crate::startup::globals_retired::capture_ga
+                    .get()
+                    .cast::<*mut GArray>() = self.capture;
+                *crate::startup::globals_retired::redir_off
+                    .get()
+                    .cast::<bool>() = self.redirect;
             }
-        } else {
-            if output {
-                garray::reovim_ga_clear(&mut local);
-            }
-            String {
-                data: ptr::null_mut(),
-                size: 0,
+            *crate::api::helpers::helpers_hf::script() = self.context;
+            end(self.state, self.err);
+            if self.completed && self.err.kind == -1 && self.output && (*self.local).len > 1 {
+                let slice =
+                    core::slice::from_raw_parts_mut((*self.local).data, (*self.local).len as usize);
+                let size = trim_leading_newline_cstr(slice);
+                *self.result = String {
+                    data: (*self.local).data,
+                    size,
+                };
+            } else if self.output {
+                garray::reovim_ga_clear(self.local);
             }
         }
     }
 }
 
+pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> String {
+    let mut local = GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 1,
+        growsize: 80,
+        data: ptr::null_mut(),
+    };
+    let mut state = helpers::TryState::default();
+    begin(&mut state);
+    let mut result = helpers::empty_string();
+    {
+        let mut guard =
+            ExecCaptureGuard::enter(id, o.output, &mut local, &state, e, &mut result);
+        // SAFETY: `src.data` is a NUL-terminated caller string on the main thread.
+        unsafe { source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast()) };
+        guard.completed = true;
+    }
+    result
+}
+
 fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
     let text = exec_impl(id, src, o, e);
-    let mut d = Dict {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
     if e.kind == -1 && o.output {
         // SAFETY: Allocates a 1-entry heap `Dict` and writes its single `"output"` pair.
+        // This result is heap-owned and `free_dict` frees its keys too;
+        // AST arena dictionaries below deliberately use borrowed static keys.
         unsafe {
-            d.items = allocation::reovim_xmalloc(mem::size_of::<Pair>()).cast();
-            d.capacity = 1;
-            // This result is heap-owned and api_free_dict frees its keys too.
-            // AST arena dictionaries below deliberately use borrowed static keys.
+            let mut d = helpers::arena_dict(ptr::null_mut(), 1);
             let key = helpers::arena_string(ptr::null_mut(), borrowed(c"output"));
-            d.items.write(Pair {
+            let slot = core::slice::from_raw_parts_mut(d.items, 1);
+            slot[0] = Pair {
                 key,
                 value: string(text),
-            });
+            };
             d.size = 1;
+            return d;
         }
     }
-    d
+    helpers::empty_dict()
 }
 
 pub(crate) fn command(cmd: String, e: &mut Error) {
@@ -304,6 +292,7 @@ pub(crate) fn command(cmd: String, e: &mut Error) {
     }
     end(&s, e);
 }
+
 const EVAL_ERROR_PREFIX: &[u8] = b"Failed to evaluate expression: '";
 const EVAL_ERROR_MAX_EXPR_BYTES: usize = 256;
 const EVAL_ERROR_BUF_LEN: usize = EVAL_ERROR_PREFIX.len() + EVAL_ERROR_MAX_EXPR_BYTES + 1;
@@ -324,17 +313,48 @@ const fn empty_value() -> Value {
     }
 }
 
-fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `expr` is a valid API `String`, `a` is an optional live `Arena`, and `e` is a live `Error`.
+fn clear_value(v: &mut Value) {
+    // SAFETY: `v` is an initialized Vimscript `Value` on the main editor thread.
     unsafe {
-        let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
-        let mut value = empty_value();
-        let mut s = helpers::TryState::default();
-        begin(&mut s);
+        clear(v);
+    }
+}
+
+/// RAII owner that clears a Vimscript `Value` (`typval_T`) on drop when `must_free` is set.
+struct OwnedValue {
+    value: Value,
+    must_free: bool,
+}
+
+impl OwnedValue {
+    const fn new(must_free: bool) -> Self {
+        Self {
+            value: empty_value(),
+            must_free,
+        }
+    }
+}
+
+impl Drop for OwnedValue {
+    fn drop(&mut self) {
+        if self.must_free {
+            clear_value(&mut self.value);
+        }
+    }
+}
+
+/// Evaluates an expression `Object` (`kind == 4`) into an owned `Value` via `reovim_eval0`.
+fn eval_expr_to_value(expr_obj: Object, format_error: bool, e: &mut Error) -> Option<OwnedValue> {
+    let mut owned = OwnedValue::new(true);
+    let mut s = helpers::TryState::default();
+    begin(&mut s);
+    // SAFETY: Caller passes a valid string `ApiObject` (`kind == 4`) and `EVALARG_EVALUATE` is live
+    // on the main editor thread.
+    let (ok, expr_slice) = unsafe {
+        let expr = expr_obj.data.string;
         let ok = evaluator::reovim_eval0(
             expr.data,
-            &mut value,
+            &mut owned.value,
             ptr::null_mut(),
             crate::startup::globals_retired::EVALARG_EVALUATE
                 .get()
@@ -346,26 +366,39 @@ fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
                 .cast::<EvalArg>(),
             ptr::null_mut(),
         );
-        end(&s, &mut *e);
-        let result = if e.kind != -1 {
-            NIL
-        } else if ok == 0 {
-            let text = if expr.data.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(expr.data.cast()).to_bytes()
-            };
-            let mut message = [0u8; EVAL_ERROR_BUF_LEN];
-            let message_len = format_eval_error(text, &mut message);
-            helpers::set_error(e, 0, &message[..message_len]);
-            NIL
+        let expr_bytes = if ok == 0 && format_error && !expr.data.is_null() {
+            helpers::bytes(expr.data)
         } else {
-            converter::vim_to_object(&mut value, a, false)
+            &[][..]
         };
-        clear(&mut value);
-        result
+        (ok, expr_bytes)
+    };
+    end(&s, e);
+    if e.kind != -1 {
+        return None;
     }
+    if ok == 0 {
+        if format_error {
+            let mut message = [0u8; EVAL_ERROR_BUF_LEN];
+            let message_len = format_eval_error(expr_slice, &mut message);
+            helpers::set_error(e, 0, &message[..message_len]);
+        } else {
+            assert!(ok != 0);
+        }
+        return None;
+    }
+    Some(owned)
 }
+
+fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
+    let Some(mut owned) = eval_expr_to_value(string(expr), true, e) else {
+        return helpers::nil();
+    };
+    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    converter::vim_to_object(&mut owned.value, arena, false)
+}
+
 /// Invoke a Vimscript function directly with caller-owned `Value` (`typval_T`) arguments.
 ///
 /// # Safety
@@ -414,44 +447,51 @@ fn call(
 ) -> Object {
     if args.size > 20usize {
         helpers::set_error(e, 1, b"Function called with too many arguments");
-        return NIL;
+        return helpers::nil();
     }
     let selfdict: *mut VimDict = selfdict.map_or(ptr::null_mut(), core::ptr::from_mut);
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    let arena: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
     let mut values = [empty_value(); 21];
-    // SAFETY: `name`/`args` are valid API values, `selfdict`/`a` are optional live refs, and `e` is a live `Error`.
+    let mut out = OwnedValue::new(true);
+    // SAFETY: `name`/`args` are valid API values (`args.size <= 20` is checked above),
+    // `values` has 21 slots leaving a `VAR_UNKNOWN` sentinel at `values[args.size]`, and `selfdict`/`e` are valid.
     unsafe {
-        if args.size > 0 {
-            let arg_items = core::slice::from_raw_parts(args.items, args.size);
-            for (v, &item) in values.iter_mut().zip(arg_items) {
+        if args.size > 0 && !args.items.is_null() {
+            for (v, &item) in values
+                .iter_mut()
+                .zip(core::slice::from_raw_parts(args.items, args.size))
+            {
                 let mut item = item;
-                converter::object_to_vim(&mut item, &mut *v, false);
+                converter::object_to_vim(&mut item, v, false);
             }
         }
-        let mut value = empty_value();
         call_function_typvals(
             name,
             values.as_mut_ptr(),
             args.size,
             selfdict,
-            &mut value,
+            &mut out.value,
             e,
         );
-        let result = if e.kind == -1 {
-            converter::vim_to_object(&mut value, a, false)
-        } else {
-            NIL
-        };
-        clear(&mut value);
-        for v in values[..args.size].iter_mut().rev() {
-            clear(v);
-        }
-        result
     }
+    let result = if e.kind == -1 {
+        converter::vim_to_object(&mut out.value, arena, false)
+    } else {
+        helpers::nil()
+    };
+    values[..args.size].iter_mut().rev().for_each(clear_value);
+    result
 }
 
 fn call_function(name: String, args: Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
     call(name, args, None, a, e)
+}
+
+fn format_prefixed_error(prefix: &[u8], name: &[u8], e: &mut Error) {
+    let mut text = Vec::with_capacity(prefix.len() + name.len());
+    text.extend_from_slice(prefix);
+    text.extend_from_slice(name);
+    helpers::set_error(e, 1, &text);
 }
 
 fn call_dict(
@@ -461,100 +501,53 @@ fn call_dict(
     a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `input`/`name`/`args` are valid API values, `a` is an optional live `Arena`, and `e` is a live `Error`.
-    unsafe {
-        let mut value = empty_value();
-        let mustfree = input.kind == 4;
-        match input.kind {
-            4 => {
-                let mut s = helpers::TryState::default();
-                begin(&mut s);
-                let ok = evaluator::reovim_eval0(
-                    input.data.string.data,
-                    &mut value,
-                    ptr::null_mut(),
-                    crate::startup::globals_retired::EVALARG_EVALUATE
-                        .get()
-                        .cast::<EvalArg>(),
-                );
-                evaluator::reovim_clear_evalarg(
-                    crate::startup::globals_retired::EVALARG_EVALUATE
-                        .get()
-                        .cast::<EvalArg>(),
-                    ptr::null_mut(),
-                );
-                end(&s, &mut *e);
-                if e.kind != -1 {
-                    return NIL;
-                }
-                assert!(ok != 0);
-            }
-            6 => {
-                let mut input = input;
-                converter::object_to_vim(&mut input, &mut value, false);
-            }
-            _ => {
-                helpers::expect_cstr_bytes(e, c"dict argument", b"String or Dict", None);
-                return NIL;
-            }
+    let owned = match input.kind {
+        4 => match eval_expr_to_value(input, false, e) {
+            Some(v) => v,
+            None => return helpers::nil(),
+        },
+        6 => {
+            let mut input = input;
+            let mut v = OwnedValue::new(false);
+            converter::object_to_vim(&mut input, &mut v.value, false);
+            v
         }
-        let result = 'result: {
-            let selfdict = value.data.dict;
-            if value.kind != 5 || selfdict.is_null() {
-                helpers::set_error(e, 1, b"dict not found");
-                break 'result NIL;
-            }
-            if !name.data.is_null() && name.size > 0 && input.kind != 6 {
-                let item = value::reovim_tv_dict_find(selfdict, name.data, name.size as isize);
-                if item.is_null() {
-                    let mut text = b"Not found: ".to_vec();
-                    text.extend_from_slice(CStr::from_ptr(name.data.cast()).to_bytes());
-                    helpers::set_error(e, 1, &text);
-                    break 'result NIL;
-                }
-                if (*item).value.kind == 9 {
-                    helpers::set_error(e, 1, b"partial function not supported");
-                    break 'result NIL;
-                }
-                if (*item).value.kind != 3 {
-                    let mut text = b"Not a function: ".to_vec();
-                    text.extend_from_slice(CStr::from_ptr(name.data.cast()).to_bytes());
-                    helpers::set_error(e, 1, &text);
-                    break 'result NIL;
-                }
-                name = cstr((*item).value.data.string);
-            }
-            if name.data.is_null() || name.size < 1 {
-                helpers::set_error(e, 1, b"Invalid function name: (empty)");
-                break 'result NIL;
-            }
-            call(name, args, selfdict.as_mut(), a.as_mut(), e)
-        };
-        if mustfree {
-            clear(&mut value);
+        _ => {
+            helpers::expect_cstr_bytes(e, c"dict argument", b"String or Dict", None);
+            return helpers::nil();
         }
-        result
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Convert {
-    node: *mut *mut ast::Node,
-    output: *mut Object,
-}
-
-unsafe fn copied(a: *mut Arena, p: *const u8, n: usize) -> Object {
-    // SAFETY: Caller passes valid arena `a` and `n`-byte slice starting at `p`.
-    unsafe {
-        string(helpers::arena_string(
-            a,
-            String {
-                data: p.cast_mut(),
-                size: n,
-            },
-        ))
-    }
+    };
+    // SAFETY: `owned.value` is a live `Value` (`kind == 5` selects `data.dict`), `name` is a valid
+    // `ApiString`, and `selfdict` remains valid until `owned` drops after `call`.
+    let selfdict_ref = unsafe {
+        let selfdict = owned.value.data.dict;
+        if owned.value.kind != 5 || selfdict.is_null() {
+            helpers::set_error(e, 1, b"dict not found");
+            return helpers::nil();
+        }
+        if !name.data.is_null() && name.size > 0 && input.kind != 6 {
+            let item = value::reovim_tv_dict_find(selfdict, name.data, name.size as isize);
+            if item.is_null() {
+                format_prefixed_error(b"Not found: ", helpers::bytes(name.data), e);
+                return helpers::nil();
+            }
+            if (*item).value.kind == 9 {
+                helpers::set_error(e, 1, b"partial function not supported");
+                return helpers::nil();
+            }
+            if (*item).value.kind != 3 {
+                format_prefixed_error(b"Not a function: ", helpers::bytes(name.data), e);
+                return helpers::nil();
+            }
+            name = cstring((*item).value.data.string);
+        }
+        if name.data.is_null() || name.size < 1 {
+            helpers::set_error(e, 1, b"Invalid function name: (empty)");
+            return helpers::nil();
+        }
+        selfdict.as_mut()
+    };
+    call(name, args, selfdict_ref, a, e)
 }
 
 /// Pure Safe Rust parser for `nvim_parse_expression` flag string (`"m"`, `"E"`, `"l"`).
@@ -592,23 +585,105 @@ const fn ast_node_dict_capacity(kind: i32, has_children: bool) -> usize {
         + (matches!(kind, 24 | 25 | 26 | 27 | 38) as usize)
 }
 
+const AST_NODE_TYPES: [&CStr; 39] = [
+    c"Missing",
+    c"OpMissing",
+    c"Ternary",
+    c"TernaryValue",
+    c"Register",
+    c"Subscript",
+    c"ListLiteral",
+    c"UnaryPlus",
+    c"BinaryPlus",
+    c"Nested",
+    c"Call",
+    c"PlainIdentifier",
+    c"PlainKey",
+    c"ComplexIdentifier",
+    c"UnknownFigure",
+    c"Lambda",
+    c"DictLiteral",
+    c"CurlyBracesIdentifier",
+    c"Comma",
+    c"Colon",
+    c"Arrow",
+    c"Comparison",
+    c"Concat",
+    c"ConcatOrSubscript",
+    c"Integer",
+    c"Float",
+    c"SingleQuotedString",
+    c"DoubleQuotedString",
+    c"Or",
+    c"And",
+    c"UnaryMinus",
+    c"BinaryMinus",
+    c"Not",
+    c"Multiplication",
+    c"Division",
+    c"Mod",
+    c"Option",
+    c"Environment",
+    c"Assignment",
+];
+
+const CMP_TYPES: [&CStr; 5] = [
+    c"Equal",
+    c"Matches",
+    c"Greater",
+    c"GreaterOrEqual",
+    c"Identical",
+];
+
+const ASGN_TYPES: [&CStr; 4] = [c"Plain", c"Add", c"Subtract", c"Concat"];
+
+fn ast_node_type_name(kind: i32) -> &'static CStr {
+    usize::try_from(kind)
+        .ok()
+        .and_then(|idx| AST_NODE_TYPES.get(idx).copied())
+        .unwrap_or_else(|| panic!("invalid VimL AST node kind: {kind}"))
+}
+
+fn cmp_type_name(kind: i32) -> &'static CStr {
+    usize::try_from(kind)
+        .ok()
+        .and_then(|idx| CMP_TYPES.get(idx).copied())
+        .unwrap_or_else(|| panic!("invalid VimL comparison kind: {kind}"))
+}
+
+fn ccs_strategy_name(case: i32) -> &'static CStr {
+    match u8::try_from(case) {
+        Ok(0) => c"UseOption",
+        Ok(b'#') => c"MatchCase",
+        Ok(b'?') => c"IgnoreCase",
+        _ => panic!("invalid VimL case-compare strategy: {case}"),
+    }
+}
+
+fn asgn_type_name(kind: i32) -> &'static CStr {
+    usize::try_from(kind)
+        .ok()
+        .and_then(|idx| ASGN_TYPES.get(idx).copied())
+        .unwrap_or_else(|| panic!("invalid VimL assignment kind: {kind}"))
+}
+
+struct AstFrame {
+    node: *mut ast::Node,
+    children_len: Option<usize>,
+}
+
 fn parse(
     expr: String,
     flags: String,
     highlight: bool,
-    a: Option<&mut Arena>,
+    mut a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Dict {
-    let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `expr`/`flags` are valid API strings, `a` is an optional live `Arena`, and `e` is a live `Error`.
+    // SAFETY: `expr`/`flags` are valid API strings, `a` is an optional live `Arena`,
+    // and `viml`/`ast` FFI calls run synchronously on the main editor thread.
     unsafe {
-        let empty = Dict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
         let flag_bytes = if flags.data.is_null() || flags.size == 0 {
-            &[]
+            &[][..]
         } else {
             core::slice::from_raw_parts(flags.data, flags.size)
         };
@@ -616,7 +691,7 @@ fn parse(
             Ok(b) => b,
             Err(text) => {
                 helpers::set_error(e, 1, &text);
-                return empty;
+                return helpers::empty_dict();
             }
         };
         let lines = [
@@ -646,193 +721,185 @@ fn parse(
             },
         );
         let mut tree = ast::reovim_viml_parse(state.as_mut_ptr(), bits);
-        let mut ret = helpers::arena_dict(
-            a,
-            2 + usize::from(!tree.error.message.is_null()) + usize::from(highlight),
-        );
+        let mut ret_pairs: Vec<(&'static CStr, Object)> = Vec::with_capacity(4);
         let pos = (*state.as_ptr()).position;
-        put(
-            &mut ret,
+        ret_pairs.push((
             c"len",
             integer(if pos.line == 1 { expr.size } else { pos.column } as i64),
-        );
+        ));
         if !tree.error.message.is_null() {
-            let mut d = helpers::arena_dict(a, 2);
-            let text = cstr(tree.error.message);
-            put(&mut d, c"message", copied(a, text.data, text.size));
-            put(
-                &mut d,
-                c"arg",
-                copied(a, tree.error.argument, tree.error.length as usize),
+            let msg = copied_bytes(a.as_deref_mut(), helpers::bytes(tree.error.message));
+            let arg_bytes = if tree.error.argument.is_null() || tree.error.length <= 0 {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(tree.error.argument, tree.error.length as usize)
+            };
+            let arg = copied_bytes(a.as_deref_mut(), arg_bytes);
+            let err_dict = arena_dict_from_pairs(
+                a.as_deref_mut(),
+                2,
+                &[(c"message", msg), (c"arg", arg)],
             );
-            put(&mut ret, c"error", dict(d));
+            ret_pairs.push((c"error", dictionary(err_dict)));
         }
         if highlight {
-            let mut output = helpers::arena_array(a, (*colors.as_ptr()).size);
-            let hl_items = if (*colors.as_ptr()).items.is_null() || (*colors.as_ptr()).size == 0 {
-                &[]
+            let colors_ref = &*colors.as_ptr();
+            let hl_items = if colors_ref.items.is_null() || colors_ref.size == 0 {
+                &[][..]
             } else {
-                core::slice::from_raw_parts((*colors.as_ptr()).items, (*colors.as_ptr()).size)
+                core::slice::from_raw_parts(colors_ref.items, colors_ref.size)
             };
+            let mut hl_rows = Vec::with_capacity(hl_items.len());
             for &v in hl_items {
-                let mut row = helpers::arena_array(a, 4);
-                add(&mut row, integer(v.start.line as i64));
-                add(&mut row, integer(v.start.column as i64));
-                add(&mut row, integer(v.end as i64));
-                add(&mut row, string(cstr(v.group)));
-                add(&mut output, array(row));
+                let row = [
+                    integer(v.start.line as i64),
+                    integer(v.start.column as i64),
+                    integer(v.end as i64),
+                    string(cstring(v.group)),
+                ];
+                hl_rows.push(array(arena_array_slice(a.as_deref_mut(), &row)));
             }
-            put(&mut ret, c"highlight", array(output));
+            ret_pairs.push((
+                c"highlight",
+                array(arena_array_slice(a.as_deref_mut(), &hl_rows)),
+            ));
         }
         viml::destroy(colors.as_mut_ptr());
-        let mut stack = Vec::with_capacity(16);
-        let mut output = NIL;
-        stack.push(Convert {
-            node: ptr::addr_of_mut!(tree.root),
-            output: &mut output,
-        });
-        while let Some(&cur) = stack.last() {
-            let node = *cur.node;
-            if node.is_null() {
-                assert!(stack.len() == 1);
-                stack.pop();
+
+        let mut stack: Vec<AstFrame> = Vec::with_capacity(16);
+        let mut values: Vec<Object> = Vec::with_capacity(16);
+        if !tree.root.is_null() {
+            stack.push(AstFrame {
+                node: tree.root,
+                children_len: None,
+            });
+            tree.root = ptr::null_mut();
+        }
+        while let Some(frame) = stack.pop() {
+            let node = frame.node;
+            if frame.children_len.is_none() && !(*node).children.is_null() {
+                let mut child_ptrs = Vec::with_capacity(2);
+                let mut child = (*node).children;
+                while !child.is_null() {
+                    child_ptrs.push(child);
+                    child = (*child).next;
+                }
+                stack.push(AstFrame {
+                    node,
+                    children_len: Some(child_ptrs.len()),
+                });
+                for &c in child_ptrs.iter().rev() {
+                    stack.push(AstFrame {
+                        node: c,
+                        children_len: None,
+                    });
+                }
                 continue;
             }
             let kind = (*node).kind;
-            if (*cur.output).kind == 0 {
-                let n = ast_node_dict_capacity(kind, !(*node).children.is_null());
-                cur.output.write(dict(helpers::arena_dict(a, n)));
+            let has_children = frame.children_len.is_some();
+            let capacity = ast_node_dict_capacity(kind, has_children);
+            let mut pairs: Vec<(&'static CStr, Object)> = Vec::with_capacity(capacity);
+            if let Some(count) = frame.children_len {
+                let start_idx = values.len() - count;
+                let children = arena_array_slice(a.as_deref_mut(), &values[start_idx..]);
+                values.truncate(start_idx);
+                pairs.push((c"children", array(children)));
             }
-            let d = &mut (*cur.output).data.dict;
-            if !(*node).children.is_null() {
-                let count = 1 + usize::from(!(*(*node).children).next.is_null());
-                let mut children = helpers::arena_array(a, count);
-                for _ in 0..count {
-                    add(&mut children, NIL);
+            pairs.push((c"type", string(borrowed(ast_node_type_name(kind)))));
+            let start = [
+                integer((*node).start.line as i64),
+                integer((*node).start.column as i64),
+            ];
+            pairs.push((c"start", array(arena_array_slice(a.as_deref_mut(), &start))));
+            pairs.push((c"len", integer((*node).length as i64)));
+            match kind {
+                26 | 27 => {
+                    let s = (*node).data.string;
+                    let bytes = if s.value.is_null() || s.size == 0 {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(s.value, s.size)
+                    };
+                    pairs.push((c"svalue", copied_bytes(a.as_deref_mut(), bytes)));
+                    allocation::reovim_xfree(s.value.cast());
                 }
-                put(d, c"children", array(children));
-                stack.push(Convert {
-                    node: ptr::addr_of_mut!((*node).children),
-                    output: children.items,
-                });
-            } else if !(*node).next.is_null() {
-                stack.push(Convert {
-                    node: ptr::addr_of_mut!((*node).next),
-                    output: cur.output.add(1),
-                });
-            } else {
-                stack.pop();
-                put(
-                    d,
-                    c"type",
-                    string(cstr(
-                        *(&raw const east_node_type_tab)
-                            .cast::<*const u8>()
-                            .add(kind as usize),
-                    )),
-                );
-                let mut start = helpers::arena_array(a, 2);
-                add(&mut start, integer((*node).start.line as i64));
-                add(&mut start, integer((*node).start.column as i64));
-                put(d, c"start", array(start));
-                put(d, c"len", integer((*node).length as i64));
-                match kind {
-                    26 | 27 => {
-                        let s = (*node).data.string;
-                        put(d, c"svalue", copied(a, s.value, s.size));
-                        allocation::reovim_xfree(s.value.cast());
+                36 => {
+                    let v = (*node).data.option;
+                    pairs.push((c"scope", integer(v.scope as i64)));
+                    let bytes = if v.name.is_null() || v.length == 0 {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(v.name, v.length)
+                    };
+                    pairs.push((c"ident", copied_bytes(a.as_deref_mut(), bytes)));
+                }
+                11 | 12 => {
+                    let v = (*node).data.variable;
+                    if kind == 11 {
+                        pairs.push((c"scope", integer(v.scope as i64)));
                     }
-                    36 => {
-                        let v = (*node).data.option;
-                        put(d, c"scope", integer(v.scope as i64));
-                        put(d, c"ident", copied(a, v.name, v.length));
-                    }
-                    11 | 12 => {
-                        let v = (*node).data.variable;
-                        if kind == 11 {
-                            put(d, c"scope", integer(v.scope as i64));
-                        }
-                        put(d, c"ident", copied(a, v.identifier, v.length));
-                    }
-                    37 => {
-                        let v = (*node).data.environment;
-                        put(d, c"ident", copied(a, v.identifier, v.length));
-                    }
-                    4 => put(d, c"name", integer((*node).data.scalar as i64)),
-                    21 => {
-                        let v = (*node).data.comparison;
-                        put(
-                            d,
-                            c"cmp_type",
-                            string(cstr(
-                                *(&raw const eltkn_cmp_type_tab)
-                                    .cast::<*const u8>()
-                                    .add(v.kind as usize),
-                            )),
-                        );
-                        put(
-                            d,
-                            c"ccs_strategy",
-                            string(cstr(
-                                *(&raw const ccs_tab)
-                                    .cast::<*const u8>()
-                                    .add(v.case as usize),
-                            )),
-                        );
-                        put(
-                            d,
-                            c"invert",
-                            Object {
-                                kind: 1,
-                                data: ApiData {
-                                    boolean: v.inverted,
-                                },
-                            },
-                        );
-                    }
-                    25 => put(
-                        d,
-                        c"fvalue",
-                        Object {
-                            kind: 3,
-                            data: ApiData {
-                                floating: ptr::addr_of!((*node).data).cast::<f64>().read(),
-                            },
+                    let bytes = if v.identifier.is_null() || v.length == 0 {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(v.identifier, v.length)
+                    };
+                    pairs.push((c"ident", copied_bytes(a.as_deref_mut(), bytes)));
+                }
+                37 => {
+                    let v = (*node).data.environment;
+                    let bytes = if v.identifier.is_null() || v.length == 0 {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(v.identifier, v.length)
+                    };
+                    pairs.push((c"ident", copied_bytes(a.as_deref_mut(), bytes)));
+                }
+                4 => pairs.push((c"name", integer((*node).data.scalar as i64))),
+                21 => {
+                    let v = (*node).data.comparison;
+                    pairs.push((c"cmp_type", string(borrowed(cmp_type_name(v.kind)))));
+                    pairs.push((
+                        c"ccs_strategy",
+                        string(borrowed(ccs_strategy_name(v.case))),
+                    ));
+                    pairs.push((c"invert", boolean(v.inverted)));
+                }
+                25 => pairs.push((
+                    c"fvalue",
+                    Object {
+                        kind: 3,
+                        data: ApiData {
+                            floating: f64::from_bits((*node).data.number),
                         },
-                    ),
-                    24 => put(
-                        d,
-                        c"ivalue",
-                        integer((*node).data.number.min(i64::MAX as u64) as i64),
-                    ),
-                    38 => {
-                        let n = (*node).data.scalar;
-                        put(
-                            d,
-                            c"augmentation",
-                            string(if n == 0 {
-                                String {
-                                    data: ptr::null_mut(),
-                                    size: 0,
-                                }
-                            } else {
-                                cstr(
-                                    *(&raw const expr_asgn_type_tab)
-                                        .cast::<*const u8>()
-                                        .add(n as usize),
-                                )
-                            }),
-                        );
-                    }
-                    _ => {}
+                    },
+                )),
+                24 => pairs.push((
+                    c"ivalue",
+                    integer((*node).data.number.min(i64::MAX as u64) as i64),
+                )),
+                38 => {
+                    let n = (*node).data.scalar;
+                    pairs.push((
+                        c"augmentation",
+                        string(if n == 0 {
+                            helpers::empty_string()
+                        } else {
+                            borrowed(asgn_type_name(n))
+                        }),
+                    ));
                 }
-                assert!(d.size == d.capacity);
-                allocation::reovim_xfree(node.cast());
-                *cur.node = ptr::null_mut();
+                _ => {}
             }
+            assert_eq!(pairs.len(), capacity);
+            let node_dict = arena_dict_from_pairs(a.as_deref_mut(), capacity, &pairs);
+            allocation::reovim_xfree(node.cast());
+            values.push(dictionary(node_dict));
         }
-        put(&mut ret, c"ast", output);
-        assert!(ret.size == ret.capacity);
+        let output = values.pop().unwrap_or_else(helpers::nil);
+        assert!(values.is_empty());
+        ret_pairs.push((c"ast", output));
+        let ret = arena_dict_from_pairs(a, ret_pairs.len(), &ret_pairs);
         ast::reovim_viml_free_ast(tree);
         viml::reovim_viml_destroy(state.as_mut_ptr());
         ret
@@ -840,10 +907,6 @@ fn parse(
 }
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
-use crate::runtime::reovim_do_source_str as source_text;
-use crate::viml::expressions::retired::{
-    ccs_tab, east_node_type_tab, eltkn_cmp_type_tab, expr_asgn_type_tab,
-};
 
 fn cursor_line() -> i32 {
     crate::value::window::host::curwin_live()
@@ -971,5 +1034,19 @@ mod tests {
         assert_eq!(super::ast_node_dict_capacity(11, false), 5);
         assert_eq!(super::ast_node_dict_capacity(21, true), 7);
         assert_eq!(super::ast_node_dict_capacity(24, false), 4);
+    }
+
+    #[test]
+    fn viml_ast_name_tables_match_canonical_names() {
+        assert_eq!(super::ast_node_type_name(0), c"Missing");
+        assert_eq!(super::ast_node_type_name(21), c"Comparison");
+        assert_eq!(super::ast_node_type_name(38), c"Assignment");
+        assert_eq!(super::cmp_type_name(0), c"Equal");
+        assert_eq!(super::cmp_type_name(4), c"Identical");
+        assert_eq!(super::ccs_strategy_name(0), c"UseOption");
+        assert_eq!(super::ccs_strategy_name(i32::from(b'#')), c"MatchCase");
+        assert_eq!(super::ccs_strategy_name(i32::from(b'?')), c"IgnoreCase");
+        assert_eq!(super::asgn_type_name(1), c"Add");
+        assert_eq!(super::asgn_type_name(3), c"Concat");
     }
 }
