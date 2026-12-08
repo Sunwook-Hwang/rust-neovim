@@ -3142,10 +3142,10 @@ fn frame_new_height_opt(
 export!(live_frame_mut reovim_frame_new_height, frame_new_height_opt, (height: i32, topfirst: bool, fixed: bool, set_ch: bool) -> ());
 
 /// Pure Safe Rust helper adjusting a frame's height by `n` and propagating up to ancestors.
-pub(super) fn frame_add_height_live(mut fr_mut: LiveFrameMut<'_>, n: i32) {
+pub(super) fn frame_add_height_live(fr_mut: &mut LiveFrameMut<'_>, n: i32) {
     let initial_height = fr_mut.as_ref().height();
-    frame_new_height_live(&mut fr_mut, initial_height + n, false, false, false);
-    let mut parent = fr_mut.into_linked_mut::<FrameTag>(frame_field::PARENT);
+    frame_new_height_live(fr_mut, initial_height + n, false, false, false);
+    let mut parent = fr_mut.linked_mut::<FrameTag>(frame_field::PARENT);
     while let Some(mut cur) = parent {
         let h = cur.as_ref().height();
         cur.set_height(h + n);
@@ -3154,8 +3154,8 @@ pub(super) fn frame_add_height_live(mut fr_mut: LiveFrameMut<'_>, n: i32) {
 }
 
 fn frame_add_height_opt(fr: Option<LiveFrameMut<'_>>, n: i32) {
-    if let Some(fr_mut) = fr {
-        frame_add_height_live(fr_mut, n);
+    if let Some(mut fr_mut) = fr {
+        frame_add_height_live(&mut fr_mut, n);
     }
 }
 export!(live_frame_mut reovim_frame_add_height, frame_add_height_opt, (n: i32) -> ());
@@ -3712,6 +3712,21 @@ pub mod host {
     #[inline]
     pub fn command_height_val() -> i64 {
         read_global(command_height())
+    }
+
+    #[inline]
+    pub fn set_command_height(val: i64) {
+        write_global(command_height().cast_mut(), val);
+    }
+
+    #[inline]
+    pub fn set_cmdline_row(val: i32) {
+        write_global(super::CMDLINE_ROW_MUT, val);
+    }
+
+    #[inline]
+    pub fn set_message_row(val: i32) {
+        write_global(message_row(), val);
     }
 
     #[inline]

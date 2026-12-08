@@ -5445,55 +5445,55 @@ fn find_cmdheight_resize_frame_live(cols: i32) -> Option<reovim_base::typed_refs
 }
 
 fn command_height() {
-    // SAFETY: Adjusts topframe and window heights for `cmdheight` on the editor main thread.
-    unsafe {
-        let mut old = super::host::curtab_live()
-            .map_or(0, |tp| tp.read(reovim_base::typed_refs::tab::CH_USED))
-            as i32;
-        let mut frame = find_cmdheight_resize_frame_live(super::host::columns_val())
-            .map_or(ptr::null_mut(), reovim_base::typed_refs::FrameRef::as_ptr);
-        while super::host::command_height_val() > i64::from(old)
-            && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
-        {
-            let Some(live_fr) = LiveFrameMut::from_raw(frame) else {
-                super::host::error(5, "");
-                *super::host::command_height().cast_mut() = i64::from(old);
-                break;
-            };
+    let mut old = super::host::curtab_live()
+        .map_or(0, |tp| tp.read(reovim_base::typed_refs::tab::CH_USED)) as i32;
+    let mut frame = find_cmdheight_resize_frame_live(super::host::columns_val());
+    while super::host::command_height_val() > i64::from(old)
+        && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
+    {
+        let Some(frame_ref) = frame else {
+            super::host::error(5, "");
+            super::host::set_command_height(i64::from(old));
+            break;
+        };
+        let Some((amount, prev)) = with_frame_mut_in_tab(None, frame_ref, |live_fr| {
             let amount = ((super::host::command_height_val() - i64::from(old)) as i32).min(
                 live_fr.as_ref().height() - frame_minimum_live::<true>(live_fr.as_ref(), None),
             );
-            let prev = live_fr
-                .as_ref()
-                .prev()
-                .map_or(ptr::null_mut(), LiveFrame::as_ptr);
+            let prev = live_fr.as_ref().prev().map(LiveFrame::raw);
             super::frame_add_height_live(live_fr, -amount);
-            old += amount;
-            frame = prev;
-        }
-        if super::host::command_height_val() < i64::from(old)
-            && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
-            && let Some(live_fr) = LiveFrameMut::from_raw(frame)
-        {
-            super::frame_add_height_live(
-                live_fr,
-                (i64::from(old) - super::host::command_height_val()) as i32,
-            );
-        }
-        win_comp_pos();
-        *super::CMDLINE_ROW_MUT =
-            super::host::rows_val() - super::host::command_height_val() as i32;
-        reovim_base::editor_globals::set_redraw_cmdline(true);
-        if *super::host::msg_scrolled() == 0 && reovim_base::editor_globals::full_screen() {
-            eval_retired::reovim_window_clear_command_area();
-            *super::host::message_row() = *super::host::cmdline_row();
-        }
-        let ch = super::host::command_height_val();
-        if let Some(mut curtab) = super::host::curtab_live_mut() {
-            curtab.write(reovim_base::typed_refs::tab::CH_USED, ch);
-        }
-        retired::reovim_window_min_ch().store(ch, core::sync::atomic::Ordering::Relaxed);
+            (amount, prev)
+        }) else {
+            super::host::error(5, "");
+            super::host::set_command_height(i64::from(old));
+            break;
+        };
+        old += amount;
+        frame = prev;
     }
+    if super::host::command_height_val() < i64::from(old)
+        && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
+        && let Some(frame_ref) = frame
+    {
+        let delta = (i64::from(old) - super::host::command_height_val()) as i32;
+        with_frame_mut_in_tab(None, frame_ref, |live_fr| {
+            super::frame_add_height_live(live_fr, delta);
+        });
+    }
+    win_comp_pos();
+    super::host::set_cmdline_row(
+        super::host::rows_val() - super::host::command_height_val() as i32,
+    );
+    reovim_base::editor_globals::set_redraw_cmdline(true);
+    if super::host::msg_scrolled_val() == 0 && reovim_base::editor_globals::full_screen() {
+        eval_retired::reovim_window_clear_command_area();
+        super::host::set_message_row(super::host::cmdline_row_val());
+    }
+    let ch = super::host::command_height_val();
+    if let Some(mut curtab) = super::host::curtab_live_mut() {
+        curtab.write(reovim_base::typed_refs::tab::CH_USED, ch);
+    }
+    retired::reovim_window_min_ch().store(ch, core::sync::atomic::Ordering::Relaxed);
 }
 export!(safe reovim_command_height,command_height,()->());
 
