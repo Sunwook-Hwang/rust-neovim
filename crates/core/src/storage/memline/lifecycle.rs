@@ -203,7 +203,7 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
             buf_mut.write(buf::ORIG_MODE, st.mode);
         }
         // Native deliberately uses curbuf here, even when updating another buffer.
-        let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+        let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
         reovim_storage_add_encoding(zero, cur_buf);
     }
 }
@@ -540,7 +540,7 @@ pub fn reovim_storage_check_swap(newfile: bool) {
     unsafe {
         let saved = reovim_base::editor_globals::msg_silent();
         reovim_base::editor_globals::set_msg_silent(0);
-        let buf_ref = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+        let buf_ref = crate::value::window::host::curbuf_live().expect("live curbuf");
         if buf_ref.read(buf::MAY_SWAP) && (buf_ref.read(buf::READONLY) == 0 || !newfile) {
             reovim_storage_open_file(buf_ref.as_ptr());
         }

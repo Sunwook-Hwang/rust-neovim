@@ -570,7 +570,10 @@ unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
     // SAFETY: Dispatched from `MultiQueue` with `argv[0]` encoding the exit status.
     unsafe {
         let status = *argv as isize as i32;
-        let timer = proc_host::proc_hf::main_loop().byte_add(event_runtime::EXIT_DELAY_TIMER);
+        let Some(main_loop) = LiveEventLoop::from_raw(proc_host::proc_hf::main_loop()) else {
+            return;
+        };
+        let timer = main_loop.field_ptr(event_runtime::EXIT_DELAY_TIMER);
         if proc_host::proc_hf::exit_delay().load(core::sync::atomic::Ordering::Relaxed) != 0 {
             legacy::set_handle_data(timer, *argv);
             legacy::start_timer(timer, legacy::process_exit_delay, 0, 0);

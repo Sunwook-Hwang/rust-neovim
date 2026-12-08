@@ -47,12 +47,11 @@ use crate::{
     upcalls_l8_l9::reovim_upcall_l8_shada_read_everything as shada_read_everything,
     value::window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
 };
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 use core::ptr;
 use reovim_base::typed_refs::{LiveWindow, win};
 
 type Argv = *mut *mut c_char;
-type Window = *mut c_void;
 
 use crate::options::option_retired::{c_set_init_2 as set_init_2, c_set_init_3 as set_init_3};
 use crate::upcalls_l2::reovim_upcall_l2_shorten_fnames as shorten_fnames;

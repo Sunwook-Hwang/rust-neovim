@@ -5,7 +5,7 @@ use super::{
 };
 use crate::allocation;
 use core::ffi::CStr;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+use reovim_base::typed_refs::{LiveBufferMut, buf};
 
 /// `BF_DUMMY`, `BF_RECOVERED`, `B0_SAME_DIR`
 const DUMMY_FLAG: i32 = 128;
@@ -118,7 +118,7 @@ pub fn select_swap(
                     }
                     native::close(fd);
                 }
-                let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
+                let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
                 if !differ
                     && cur_buf.read(buf::FLAGS) & RECOVERED_FLAG == 0
                     && !CStr::from_ptr(
