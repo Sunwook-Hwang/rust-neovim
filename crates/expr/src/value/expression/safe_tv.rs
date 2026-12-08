@@ -8,34 +8,97 @@ use crate::value::{ListMut, ScalarSnapshot, ValueMut, ValueRef};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 
+#[derive(Clone, Copy)]
+enum ErrorArg<'a> {
+    String(&'a [u8]),
+    Signed(i64),
+}
+
+fn push_truncated(dst: &mut [u8], pos: &mut usize, bytes: &[u8]) {
+    let max_len = dst.len().saturating_sub(1);
+    let take = bytes.len().min(max_len.saturating_sub(*pos));
+    dst[*pos..*pos + take].copy_from_slice(&bytes[..take]);
+    *pos += take;
+}
+
+fn format_error_cstr<'a>(buf: &'a mut [u8; 1025], fmt: &[u8], arg: ErrorArg<'_>) -> &'a CStr {
+    let max_len = buf.len() - 1;
+    let mut pos = 0usize;
+    let mut num_buf = [0u8; 22];
+    let arg_bytes = match arg {
+        ErrorArg::String(s) => s,
+        ErrorArg::Signed(n) => {
+            let len = crate::value::format_i64_into(&mut num_buf, n);
+            &num_buf[..len]
+        }
+    };
+    let mut replaced = false;
+    let mut i = 0usize;
+    while i < fmt.len() && pos < max_len {
+        if fmt[i] == b'%' {
+            if fmt.get(i + 1) == Some(&b'%') {
+                push_truncated(buf, &mut pos, b"%");
+                i += 2;
+                continue;
+            }
+            if !replaced {
+                let spec_len = match arg {
+                    ErrorArg::String(_) if fmt.get(i + 1) == Some(&b's') => Some(2),
+                    ErrorArg::Signed(_) => {
+                        let rest = &fmt[i..];
+                        if rest.starts_with(b"%d") || rest.starts_with(b"%i") {
+                            Some(2)
+                        } else if rest.starts_with(b"%ld") || rest.starts_with(b"%li") {
+                            Some(3)
+                        } else if rest.starts_with(b"%lld") || rest.starts_with(b"%lli") {
+                            Some(4)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(len) = spec_len {
+                    push_truncated(buf, &mut pos, arg_bytes);
+                    i += len;
+                    replaced = true;
+                    continue;
+                }
+            }
+        }
+        let next = fmt[i..]
+            .iter()
+            .position(|&b| b == b'%')
+            .map_or(fmt.len(), |off| if off == 0 { i + 1 } else { i + off });
+        push_truncated(buf, &mut pos, &fmt[i..next]);
+        i = next;
+    }
+    buf[pos] = 0;
+    CStr::from_bytes_until_nul(&buf[..=pos]).unwrap_or(c"")
+}
+
 /// Emits a Vimscript error message on the editor main thread.
 #[inline]
 pub(crate) fn emit_error(msg: &CStr) {
-    // SAFETY: `msg` is a valid NUL-terminated CStr on the main editor thread.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_message)(msg.as_ptr().cast());
-    }
+    crate::message::emsg_cstr(msg);
 }
 
 /// Emits a `%d`/`%i`-formatted argument error message on the editor main thread.
 #[inline]
 pub(crate) fn emit_arg_error(fmt: &CStr, arg_num: i32) {
-    // SAFETY: `fmt` is a valid NUL-terminated format string with one integer specifier.
-    unsafe {
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(
-            fmt.as_ptr().cast(),
-            arg_num,
-        );
-    }
+    emit_number_error(fmt, i64::from(arg_num));
 }
 
 /// Emits an internal error message on the editor main thread.
 #[inline]
 pub(crate) fn emit_internal_error(msg: &CStr) {
-    // SAFETY: `msg` is a valid NUL-terminated CStr on the main editor thread.
-    unsafe {
-        crate::value::expression::evaluator::retired::hosts::internal_error(msg.as_ptr().cast());
-    }
+    let mut buf = [0u8; 1025];
+    let formatted = format_error_cstr(
+        &mut buf,
+        b"E685: Internal error: %s",
+        ErrorArg::String(msg.to_bytes()),
+    );
+    crate::message::iemsg_cstr(formatted);
 }
 
 /// Reads `v` as a `f64` if `v.kind == FLOAT`.
@@ -50,12 +113,14 @@ pub(crate) fn as_float(v: &Value) -> Option<f64> {
 /// Converts `v` to `f64` using Vimscript's `tv_get_float_chk`, returning `None` on error.
 #[inline]
 pub(crate) fn get_float_checked(v: &Value) -> Option<f64> {
-    let mut out = 0.0;
-    // SAFETY: `v` is a live `Value` reference and `out` is a writable `f64`.
-    let ok = unsafe {
-        crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(v, &mut out)
-    };
-    ok.then_some(out)
+    match v.scalar_snapshot() {
+        Some(ScalarSnapshot::Float(f)) => Some(f),
+        Some(ScalarSnapshot::Number(n)) => Some(n as f64),
+        _ => {
+            emit_error(c"E808: Number or Float required");
+            None
+        }
+    }
 }
 
 /// Converts `v` to `i64` using Vimscript's `tv_get_number_chk` (ignoring error flag).
@@ -106,8 +171,7 @@ pub(crate) fn copy_temporary(from: &Value, to: &mut Value) {
     {
         *to = Value::from_scalar(snapshot, 0);
     } else {
-        // SAFETY: `from` and `to` are disjoint valid `Value`s on the editor main thread.
-        unsafe { value_copy(from, to) };
+        from.clone_into(to);
     }
 }
 
@@ -215,27 +279,37 @@ pub(crate) fn is_non_zero(v: &Value) -> bool {
     }
 }
 
-#[inline]
-fn emit_type_error(msg: *const u8) -> bool {
-    // SAFETY: `msg` is a valid NUL-terminated static diagnostic string from `num_error_for`/`str_error_for`.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_message)(msg);
-    }
-    false
-}
-
 /// Safe Vimscript `tv_check_num(v)` check (emits diagnostic on invalid type).
 #[inline]
 pub(crate) fn check_num(v: &Value) -> bool {
-    matches!(v.kind, NUMBER | BOOL | SPECIAL | STRING)
-        || emit_type_error(crate::value::host::num_error_for(v.kind))
+    let msg = match v.kind {
+        NUMBER | BOOL | SPECIAL | STRING => return true,
+        UNKNOWN => c"E685: using an invalid value as a Number",
+        FUNC | PARTIAL => c"E703: Using a Funcref as a Number",
+        LIST => c"E745: Using a List as a Number",
+        DICT => c"E728: Using a Dictionary as a Number",
+        FLOAT => c"E805: Using a Float as a Number",
+        BLOB => c"E974: Using a Blob as a Number",
+        _ => return false,
+    };
+    emit_error(msg);
+    false
 }
 
 /// Safe Vimscript `tv_check_str(v)` check (emits diagnostic on invalid type).
 #[inline]
 pub(crate) fn check_str(v: &Value) -> bool {
-    matches!(v.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING)
-        || emit_type_error(crate::value::host::str_error_for(v.kind))
+    let msg = match v.kind {
+        NUMBER | FLOAT | BOOL | SPECIAL | STRING => return true,
+        UNKNOWN => c"E908: Using an invalid value as a String",
+        FUNC | PARTIAL => c"E729: Using a Funcref as a String",
+        LIST => c"E730: Using a List as a String",
+        DICT => c"E731: Using a Dictionary as a String",
+        BLOB => c"E976: Using a Blob as a String",
+        _ => return false,
+    };
+    emit_error(msg);
+    false
 }
 
 /// Safe wrapper over `tv_check_for_opt_bool_arg` for typed `&[Value]` slices.
@@ -268,11 +342,10 @@ pub(crate) fn deep_copy_into(src: &mut Value, dst: &mut Value, ref_copy: bool, u
     }
 }
 
-/// Safe wrapper over `reovim_utf_char2bytes` returning the encoded UTF-8 byte slice.
+/// Safe wrapper over `char2bytes_slice` returning the encoded UTF-8 byte slice.
 #[inline]
 pub(crate) fn encode_utf_char(ch: i32, buf: &mut [u8; 7]) -> &[u8] {
-    // SAFETY: `buf` has 7 writable bytes, exceeding the maximum UTF-8 sequence length (6).
-    let len = unsafe { crate::unicode::reovim_utf_char2bytes(ch, buf.as_mut_ptr()) as usize };
+    let len = reovim_base::unicode::char2bytes_slice(ch, buf);
     &buf[..len.min(buf.len())]
 }
 
@@ -287,13 +360,9 @@ pub(crate) fn random_seed_u32() -> u32 {
 /// Emits a `%s`-formatted string error message on the editor main thread.
 #[inline]
 pub(crate) fn emit_string_error(fmt: &CStr, arg: &CStr) {
-    // SAFETY: `fmt` and `arg` are valid NUL-terminated CStrs on the main editor thread.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_string_error)(
-            fmt.as_ptr().cast(),
-            arg.as_ptr().cast(),
-        );
-    }
+    let mut buf = [0u8; 1025];
+    let formatted = format_error_cstr(&mut buf, fmt.to_bytes(), ErrorArg::String(arg.to_bytes()));
+    crate::message::emsg_cstr(formatted);
 }
 
 /// Converts a C `argvars` array terminated by `UNKNOWN` (up to `MAX_FUNC_ARGS = 20`) into `&mut [Value]`.
@@ -320,8 +389,7 @@ pub(crate) fn dict_has_key(dict_val: &Value, key_val: &Value) -> bool {
     };
     let mut buf = [0u8; 65];
     let key = get_string_buf(key_val, &mut buf).unwrap_or(c"");
-    // SAFETY: `d` is a live `Dict` and `key` is a valid NUL-terminated `CStr`.
-    unsafe { !dict_find(ptr::from_ref(d).cast_mut(), key.as_ptr().cast(), -1).is_null() }
+    d.find_item(key.to_bytes()).is_some()
 }
 
 /// Converts a `LIST` of integer codepoints into an owned UTF-8 `Vec<u8>`.
@@ -350,10 +418,9 @@ pub(crate) fn list_codepoints_to_bytes(list_val: &Value) -> Option<Vec<u8>> {
 /// Emits a `%ld`/`%d`-formatted numeric error message on the editor main thread.
 #[inline]
 pub(crate) fn emit_number_error(fmt: &CStr, n: i64) {
-    // SAFETY: `fmt` is a valid NUL-terminated CStr on the main editor thread.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_number_error)(fmt.as_ptr().cast(), n);
-    }
+    let mut buf = [0u8; 1025];
+    let formatted = format_error_cstr(&mut buf, fmt.to_bytes(), ErrorArg::Signed(n));
+    crate::message::emsg_cstr(formatted);
 }
 
 /// Converts `v` to a `&CStr` via `tv_get_string` (never fails, returns `c""` on error).
@@ -393,12 +460,7 @@ pub(crate) fn get_string_buf<'a>(v: &'a Value, buf: &'a mut [u8; 65]) -> Option<
 /// Converts `v` to `(bool_val, error)` via `tv_get_bool_chk`.
 #[inline]
 pub(crate) fn get_bool_checked(v: &Value) -> (i64, bool) {
-    let mut error = false;
-    // SAFETY: `v` is a live `Value` reference and `error` is a writable `bool`.
-    let n = unsafe {
-        crate::value::typval_retired::entry_tv_get_bool_chk(ptr::from_ref(v), &mut error)
-    };
-    (n, error)
+    get_number_checked(v)
 }
 
 /// Safe wrapper over `tv_check_for_string_arg` for typed `&[Value]` slices.
@@ -456,15 +518,13 @@ pub(crate) fn is_secure() -> bool {
 /// Safe query for evaluator `aborting()`.
 #[inline]
 pub(crate) fn is_aborting() -> bool {
-    // SAFETY: Single-threaded editor runtime; aborting state is initialized.
-    unsafe { crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() }
+    reovim_features::reovim_upcall_feat_ex_aborting()
 }
 
 /// Safe wrapper over `update_force_abort()`.
 #[inline]
 pub(crate) fn update_force_abort() {
-    // SAFETY: Single-threaded editor runtime; force-abort state is initialized.
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort() }
+    reovim_features::reovim_upcall_feat_ex_update_force_abort();
 }
 
 /// Safe wrapper over `os_fast_breakcheck()`.
@@ -482,9 +542,9 @@ pub(crate) struct ListOut<'a> {
 impl<'a> ListOut<'a> {
     #[inline]
     pub(crate) fn alloc_ret(ret: &'a mut Value, capacity: isize) -> Self {
-        // SAFETY: `ret` is a valid writable `Value` on the editor main thread.
-        let list = unsafe { ListMut::from_raw(list_alloc_ret(ret, capacity)) };
-        Self { list }
+        Self {
+            list: ret.alloc_list(capacity),
+        }
     }
 
     #[inline]
@@ -732,9 +792,7 @@ pub(crate) fn list_lock_val(v: &Value) -> i32 {
 /// Borrows the underlying `&Dict` of a non-null `DICT` `Value`.
 #[inline]
 pub(crate) fn dict_ref(v: &Value) -> Option<&Dict> {
-    let d = TypvalRef::from_ref(v).as_dict_ptr()?;
-    // SAFETY: `as_dict_ptr` returned a non-null `Dict` pointer from a live `DICT` `Value`.
-    Some(unsafe { &*d })
+    v.as_dict()
 }
 
 /// Returns the lock level of a `DICT` `Value` (`2` when null).
@@ -761,20 +819,66 @@ pub(crate) fn for_each_dict(v: &Value, mut visit: impl FnMut(&CStr, &Value) -> b
 /// Adds a string entry (`key -> val`) to a live mutable Vimscript dictionary.
 #[inline]
 pub(crate) fn dict_add_bytes(dict: &mut crate::value::DictMut<'_>, key: &[u8], val: &[u8]) {
-    // SAFETY: `dict` is a live `DictMut` and `key`/`val` are valid byte slices.
-    unsafe {
-        crate::value::reovim_tv_dict_add_str_len(
-            dict.as_ptr(),
-            key.as_ptr(),
-            key.len(),
-            val.as_ptr(),
-            val.len() as i32,
-        );
-    }
+    let clamped = val.split(|&b| b == 0).next().unwrap_or(val);
+    let _ = dict.add_string(key, clamped);
 }
 
 /// Adds a NUL-terminated C string entry (`key -> val`) to a live mutable Vimscript dictionary.
 #[inline]
 pub(crate) fn dict_add_cstr(dict: &mut crate::value::DictMut<'_>, key: &[u8], val: &CStr) {
     dict_add_bytes(dict, key, val.to_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_error_cstr_formats_strings_numbers_escapes_and_truncates() {
+        let mut buf = [0u8; 1025];
+        assert_eq!(
+            format_error_cstr(&mut buf, b"E475: Invalid argument: %s", ErrorArg::String(b"foo")),
+            c"E475: Invalid argument: foo"
+        );
+        assert_eq!(
+            format_error_cstr(&mut buf, b"100%% of %lld items (%d)", ErrorArg::Signed(-42)),
+            c"100% of -42 items (%d)"
+        );
+        assert_eq!(
+            format_error_cstr(&mut buf, b"E1210: Number required for argument %d", ErrorArg::Signed(3)),
+            c"E1210: Number required for argument 3"
+        );
+        let long_arg = [b'x'; 1100];
+        let truncated = format_error_cstr(&mut buf, b"prefix:%s", ErrorArg::String(&long_arg));
+        assert_eq!(truncated.to_bytes().len(), 1024);
+        assert!(truncated.to_bytes().starts_with(b"prefix:xxxx"));
+    }
+
+    #[test]
+    fn scalar_helpers_and_encode_utf_char_are_pure_safe() {
+        let mut num = Value::from_scalar(ScalarSnapshot::Number(0), 0);
+        set_number(&mut num, 42);
+        assert_eq!(num.scalar_snapshot(), Some(ScalarSnapshot::Number(42)));
+        assert_eq!(as_float(&num), None);
+        assert!(!is_empty(&num));
+        assert!(is_non_zero(&num));
+
+        let mut flt = empty_value();
+        set_float(&mut flt, 1.5);
+        assert_eq!(as_float(&flt), Some(1.5));
+
+        let mut copied = empty_value();
+        copy_temporary(&num, &mut copied);
+        assert_eq!(copied.scalar_snapshot(), Some(ScalarSnapshot::Number(42)));
+
+        let mut ubuf = [0u8; 7];
+        assert_eq!(encode_utf_char(0x41, &mut ubuf), b"A");
+        assert_eq!(encode_utf_char(0x3042, &mut ubuf), "あ".as_bytes());
+
+        assert!(check_num(&num));
+        assert!(check_str(&flt));
+        assert!(dict_ref(&num).is_none());
+        assert_eq!(dict_lock_val(&num), 2);
+        assert_eq!(list_lock_val(&num), 2);
+    }
 }

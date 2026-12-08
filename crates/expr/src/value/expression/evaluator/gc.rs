@@ -1,8 +1,8 @@
 //! Iterative container marking shares the native GC stacks and allocation contract.
 use super::retired::hosts;
 use super::*;
-use crate::value::expression::{DictWatcher, Partial};
-use reovim_features::safe_facade::TypvalRef;
+use crate::value::expression::{CallbackKind, DictWatcher, Partial};
+use reovim_features::safe_facade::{TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, tab, win,
 };
@@ -13,10 +13,30 @@ pub struct HashStack {
     previous: *mut HashStack,
 }
 
+impl HashStack {
+    #[inline]
+    fn push(head: &mut *mut Self, table: *mut HashTable) {
+        *head = Box::into_raw(Box::new(Self {
+            table,
+            previous: *head,
+        }));
+    }
+}
+
 #[repr(C)]
 pub struct ListStack {
     list: *mut List,
     previous: *mut ListStack,
+}
+
+impl ListStack {
+    #[inline]
+    fn push(head: &mut *mut Self, list: *mut List) {
+        *head = Box::into_raw(Box::new(Self {
+            list,
+            previous: *head,
+        }));
+    }
 }
 
 pub type GcHost = u8;
@@ -33,8 +53,19 @@ const BUF_CPT_CB: FieldOffset<BufferTag, *mut Callback> =
     FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_CB);
 const BUF_CPT_COUNT: FieldOffset<BufferTag, i32> =
     FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_COUNT);
-/// `offsetof(Channel, on_data)`, `on_stderr`, `on_exit`
-const CHANNEL_OFFSETS: [usize; 3] = [1856, 1920, 1984];
+const BUFFER_CALLBACK_OFFSETS: [FieldOffset<BufferTag, Callback>; 7] = [
+    FieldOffset::new(buf::PROMPT_CALLBACK.offset()),
+    FieldOffset::new(buf::PROMPT_INTERRUPT.offset()),
+    BUF_CFU_CB,
+    BUF_OFU_CB,
+    BUF_TSRFU_CB,
+    FieldOffset::new(buf::TAGFUNC_CB.offset()),
+    BUF_FFU_CB,
+];
+/// `offsetof(Channel, on_data)`, `on_stderr`
+const CHANNEL_READER_OFFSETS: [usize; 2] = [1856, 1920];
+/// `offsetof(Channel, on_exit)`
+const CHANNEL_EXIT_OFFSET: usize = 1984;
 
 /// Pure Safe Rust check: two GC copy IDs match iff their upper bits (ignoring bit 0) match.
 #[inline]
@@ -53,16 +84,30 @@ fn exestack_shrink_target(len: i32, maxlen: i32, growsize: i32) -> Option<i32> {
     (target < maxlen).then_some(target)
 }
 
+/// Pure Safe Rust intrusive-chain traversal helper (`next` is read before `visit`).
+#[inline]
+fn walk_gc_chain<T>(
+    mut cur: *mut T,
+    next: impl Fn(*mut T) -> *mut T,
+    mut visit: impl FnMut(*mut T),
+) {
+    while !cur.is_null() {
+        let nxt = next(cur);
+        visit(cur);
+        cur = nxt;
+    }
+}
+
 fn callback(
-    cb: &mut Callback,
+    cb: &Callback,
     id: i32,
     hash: Option<&mut *mut HashStack>,
     list: Option<&mut *mut ListStack>,
 ) -> bool {
-    match cb.kind {
-        0 | 1 => false,
-        2 => {
-            // SAFETY: `cb.kind == 2` (`CallbackKind::Partial`) guarantees `cb.data.pointer` is active.
+    match CallbackKind::from_raw(cb.kind) {
+        Some(CallbackKind::None | CallbackKind::Func) => false,
+        Some(CallbackKind::Partial) => {
+            // SAFETY: `CallbackKind::Partial` (`cb.kind == 2`) guarantees `cb.data.pointer` is active.
             let pointer = unsafe { cb.data.pointer };
             let tv = Value {
                 kind: PARTIAL,
@@ -71,8 +116,8 @@ fn callback(
             };
             reovim_gc_item(&tv, id, hash, list)
         }
-        3 => std::process::abort(),
-        _ => unreachable!(),
+        Some(CallbackKind::Lua) => std::process::abort(),
+        Some(CallbackKind::Script4 | CallbackKind::Script5) | None => unreachable!(),
     }
 }
 
@@ -94,11 +139,7 @@ fn set_ref_in_item_dict(
         // SAFETY: `dict.table` is live and `list_ptr` is null or a valid GC list stack.
         return unsafe { reovim_gc_hash(&raw mut dict.table, id, list_ptr) };
     };
-    let node = Box::into_raw(Box::new(HashStack {
-        table: &raw mut dict.table,
-        previous: *head,
-    }));
-    *head = node;
+    HashStack::push(head, &raw mut dict.table);
     // SAFETY: `dict.watchers` is an initialized circular `DictWatcher` list on the editor main thread.
     unsafe {
         let watchers_head = &raw mut dict.watchers;
@@ -106,14 +147,9 @@ fn set_ref_in_item_dict(
         while cur != watchers_head {
             let watcher = cur
                 .cast::<u8>()
-                .sub(core::mem::offset_of!(DictWatcher, node))
+                .wrapping_sub(core::mem::offset_of!(DictWatcher, node))
                 .cast::<DictWatcher>();
-            let _ = callback(
-                &mut (*watcher).callback,
-                id,
-                Some(head),
-                list.as_deref_mut(),
-            );
+            let _ = callback(&(*watcher).callback, id, Some(head), list.as_deref_mut());
             cur = (*cur).next;
         }
     }
@@ -135,11 +171,7 @@ fn set_ref_in_item_list(
     value.copy_id = id;
     let value_ptr = core::ptr::from_mut(value);
     if let Some(head) = list {
-        let node = Box::into_raw(Box::new(ListStack {
-            list: value_ptr,
-            previous: *head,
-        }));
-        *head = node;
+        ListStack::push(head, value_ptr);
         return false;
     }
     let hash_ptr = hash.map_or(ptr::null_mut(), ptr::from_mut);
@@ -179,7 +211,10 @@ fn set_ref_in_item_partial(
         abort = abort || reovim_gc_item(&tv, id, hash.as_deref_mut(), list.as_deref_mut());
     }
     for arg in argv {
-        abort = abort || reovim_gc_item(arg, id, hash.as_deref_mut(), list.as_deref_mut());
+        if abort {
+            break;
+        }
+        abort = reovim_gc_item(arg, id, hash.as_deref_mut(), list.as_deref_mut());
     }
     abort
 }
@@ -190,15 +225,33 @@ pub(crate) fn reovim_gc_item(
     hash: Option<&mut *mut HashStack>,
     list: Option<&mut *mut ListStack>,
 ) -> bool {
+    let tv_ref = TypvalRef::from_ref(tv);
     // SAFETY: `tv` is an initialized `Value` on the editor main thread; container pointers are valid.
     unsafe {
-        match tv.kind {
-            DICT => set_ref_in_item_dict(tv.data.dict.as_mut(), id, hash, list),
-            LIST => set_ref_in_item_list(tv.data.list.as_mut(), id, hash, list),
-            FUNC => userfunc::reovim_user_set_ref_in_func(tv.data.string, ptr::null_mut(), id),
-            PARTIAL => {
-                set_ref_in_item_partial(tv.data.pointer.cast::<Partial>().as_mut(), id, hash, list)
+        match tv_ref.kind() {
+            TypvalKind::Dict => set_ref_in_item_dict(
+                tv_ref.as_dict_ptr().and_then(|p| p.as_mut()),
+                id,
+                hash,
+                list,
+            ),
+            TypvalKind::List => set_ref_in_item_list(
+                tv_ref.as_list_ptr().and_then(|p| p.as_mut()),
+                id,
+                hash,
+                list,
+            ),
+            TypvalKind::Func => {
+                userfunc::reovim_user_set_ref_in_func(tv.data.string, ptr::null_mut(), id)
             }
+            TypvalKind::Partial => set_ref_in_item_partial(
+                tv_ref
+                    .as_partial_ptr()
+                    .and_then(|p| p.cast::<Partial>().as_mut()),
+                id,
+                hash,
+                list,
+            ),
             _ => false,
         }
     }
@@ -211,26 +264,30 @@ pub unsafe fn reovim_gc_hash(
     id: i32,
     list: *mut *mut ListStack,
 ) -> bool {
+    let removed = crate::value::host::removed();
+    let mut hash = ptr::null_mut::<HashStack>();
+    let mut abort = false;
     // SAFETY: `table` is a live `HashTable` and `hash` nodes are `Box`-allocated in `set_ref_in_item_dict`.
     unsafe {
-        let mut hash = ptr::null_mut::<HashStack>();
-        let mut abort = false;
         loop {
             if !abort {
+                let cap = (*table).mask + 1;
+                let array = (*table).array;
                 let mut todo = (*table).used;
-                let mut slot = (*table).array;
-                while todo > 0 {
-                    if !(*slot).key.is_null() && (*slot).key != crate::value::host::removed() {
-                        todo -= 1;
-                        abort = abort
-                            || reovim_gc_item(
-                                &(*crate::value::dict_slot_item(slot)).value,
-                                id,
-                                Some(&mut hash),
-                                list.as_mut(),
-                            );
+                for idx in 0..cap {
+                    if todo == 0 || abort {
+                        break;
                     }
-                    slot = slot.add(1);
+                    let slot = array.add(idx);
+                    if (*slot).is_live(removed) {
+                        todo -= 1;
+                        abort = reovim_gc_item(
+                            &(*crate::value::dict_slot_item(slot)).value,
+                            id,
+                            Some(&mut hash),
+                            list.as_mut(),
+                        );
+                    }
                 }
             }
             if hash.is_null() {
@@ -240,29 +297,27 @@ pub unsafe fn reovim_gc_hash(
             table = node.table;
             hash = node.previous;
         }
-        abort
     }
+    abort
 }
 
 /// # Safety
 /// `list` is null or a live `List*` and `hash` is null or a valid GC hash stack pointer on the editor main thread.
 pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashStack) -> bool {
+    let mut stack = ptr::null_mut::<ListStack>();
+    let mut abort = false;
     // SAFETY: `list` is null or a live `List` and `stack` nodes are `Box`-allocated in `set_ref_in_item_list`.
     unsafe {
-        let mut stack = ptr::null_mut::<ListStack>();
-        let mut abort = false;
         loop {
-            let mut item = if list.is_null() {
-                ptr::null_mut()
-            } else {
-                (*list).first
-            };
-            while !item.is_null() {
-                if abort {
-                    break;
+            if !abort && !list.is_null() {
+                let mut item = (*list).first;
+                while !item.is_null() {
+                    if reovim_gc_item(&(*item).value, id, hash.as_mut(), Some(&mut stack)) {
+                        abort = true;
+                        break;
+                    }
+                    item = (*item).next;
                 }
-                abort = reovim_gc_item(&(*item).value, id, hash.as_mut(), Some(&mut stack));
-                item = (*item).next;
             }
             if stack.is_null() {
                 break;
@@ -271,8 +326,8 @@ pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashS
             list = node.list;
             stack = node.previous;
         }
-        abort
     }
+    abort
 }
 
 fn free_unref_items(id: i32) -> bool {
@@ -280,68 +335,69 @@ fn free_unref_items(id: i32) -> bool {
     unsafe {
         let mut freed = false;
         *crate::value::host::in_free().cast_mut() = true;
-        let mut dict = *crate::value::host::gc_dict();
-        while !dict.is_null() {
-            if is_unreachable_copy_id((*dict).copy_id, id) {
-                crate::value::reovim_tv_dict_free_contents(dict);
-                freed = true;
-            }
-            dict = (*dict).used_next;
-        }
-        let mut list = *crate::value::host::gc_list();
-        while !list.is_null() {
-            if is_unreachable_copy_id((*list).copy_id, id) && (*list).watch.is_null() {
-                crate::value::reovim_tv_list_free_contents(list);
-                freed = true;
-            }
-            list = (*list).used_next;
-        }
-        let mut dict = *crate::value::host::gc_dict();
-        while !dict.is_null() {
-            let next = (*dict).used_next;
-            if is_unreachable_copy_id((*dict).copy_id, id) {
-                crate::value::reovim_tv_dict_free_dict(dict);
-            }
-            dict = next;
-        }
-        let mut list = *crate::value::host::gc_list();
-        while !list.is_null() {
-            let next = (*list).used_next;
-            if is_unreachable_copy_id((*list).copy_id, id) && (*list).watch.is_null() {
-                crate::value::reovim_tv_list_free_list(list);
-            }
-            list = next;
-        }
+        walk_gc_chain(
+            *crate::value::host::gc_dict(),
+            |d| (*d).used_next,
+            |dict| {
+                if is_unreachable_copy_id((*dict).copy_id, id) {
+                    crate::value::reovim_tv_dict_free_contents(dict);
+                    freed = true;
+                }
+            },
+        );
+        walk_gc_chain(
+            *crate::value::host::gc_list(),
+            |l| (*l).used_next,
+            |list| {
+                if is_unreachable_copy_id((*list).copy_id, id) && (*list).watch.is_null() {
+                    crate::value::reovim_tv_list_free_contents(list);
+                    freed = true;
+                }
+            },
+        );
+        walk_gc_chain(
+            *crate::value::host::gc_dict(),
+            |d| (*d).used_next,
+            |dict| {
+                if is_unreachable_copy_id((*dict).copy_id, id) {
+                    crate::value::reovim_tv_dict_free_dict(dict);
+                }
+            },
+        );
+        walk_gc_chain(
+            *crate::value::host::gc_list(),
+            |l| (*l).used_next,
+            |list| {
+                if is_unreachable_copy_id((*list).copy_id, id) && (*list).watch.is_null() {
+                    crate::value::reovim_tv_list_free_list(list);
+                }
+            },
+        );
         *crate::value::host::in_free().cast_mut() = false;
         freed
     }
 }
 
 pub fn reovim_gc_globals(id: i32) -> i32 {
+    let table = hosts::reovim_gc_global_table();
     // SAFETY: Global variable table is live on the editor main thread.
-    unsafe {
-        i32::from(reovim_gc_hash(
-            hosts::reovim_gc_global_table(),
-            id,
-            ptr::null_mut(),
-        ))
-    }
+    i32::from(unsafe { reovim_gc_hash(table, id, ptr::null_mut()) })
 }
 
 pub fn reovim_gc_vimvars(id: i32) -> bool {
+    let table = hosts::reovim_gc_vim_table();
     // SAFETY: Vim variable table is live on the editor main thread.
-    unsafe { reovim_gc_hash(hosts::reovim_gc_vim_table(), id, ptr::null_mut()) }
+    unsafe { reovim_gc_hash(table, id, ptr::null_mut()) }
 }
 
 pub fn reovim_gc_scripts(id: i32) -> bool {
-    // SAFETY: Script variable tables `1..=count` are live on the editor main thread.
-    unsafe {
-        let mut abort = false;
-        for i in 1..=hosts::reovim_gc_script_count() {
-            abort = abort || reovim_gc_hash(hosts::reovim_gc_script_table(i), id, ptr::null_mut());
-        }
-        abort
+    let mut abort = false;
+    for i in 1..=hosts::reovim_gc_script_count() {
+        let table = hosts::reovim_gc_script_table(i);
+        // SAFETY: Script variable table `i` in `1..=count` is live on the editor main thread.
+        abort = abort || unsafe { reovim_gc_hash(table, id, ptr::null_mut()) };
     }
+    abort
 }
 
 pub fn collect(testing: bool) -> bool {
@@ -381,36 +437,23 @@ fn gc_mark_scope_tv<Tag>(
     offset: FieldOffset<Tag, c_void>,
     id: i32,
 ) -> bool {
-    // SAFETY: `owner` is a live native struct and `offset` points to its embedded `Value` slot.
-    let tv = unsafe { &*owner.field_ptr(offset).cast::<Value>() };
-    reovim_gc_item(tv, id, None, None)
+    let tv = owner.read(FieldOffset::<Tag, Value>::new(offset.offset()));
+    reovim_gc_item(&tv, id, None, None)
 }
 
 fn gc_mark_buffer_callbacks(live_buf: LiveBuffer<'_>, id: i32) -> bool {
     let mut abort = false;
-    for cb_ptr in [
-        live_buf.field_ptr(buf::PROMPT_CALLBACK).cast::<Callback>(),
-        live_buf.field_ptr(buf::PROMPT_INTERRUPT).cast::<Callback>(),
-        live_buf.field_ptr(BUF_CFU_CB),
-        live_buf.field_ptr(BUF_OFU_CB),
-        live_buf.field_ptr(BUF_TSRFU_CB),
-        live_buf.field_ptr(buf::TAGFUNC_CB).cast::<Callback>(),
-        live_buf.field_ptr(BUF_FFU_CB),
-    ] {
-        // SAFETY: Each offset points to an initialized embedded `Callback` on `live_buf`.
-        let cb = unsafe { &mut *cb_ptr };
-        abort = abort || callback(cb, id, None, None);
+    for offset in BUFFER_CALLBACK_OFFSETS {
+        let cb = live_buf.read(offset);
+        abort = abort || callback(&cb, id, None, None);
     }
     abort
 }
 
 fn drain_gc_cursor(mut step: impl FnMut(*const c_void) -> *const c_void) {
-    let mut cursor = ptr::null();
-    loop {
+    let mut cursor = step(ptr::null());
+    while !cursor.is_null() {
         cursor = step(cursor);
-        if cursor.is_null() {
-            break;
-        }
     }
 }
 
@@ -419,7 +462,7 @@ extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
     unsafe {
         let id = *ctx.cast::<i32>();
         let channel = channel.cast::<u8>();
-        for offset in [CHANNEL_OFFSETS[0], CHANNEL_OFFSETS[1]] {
+        for offset in CHANNEL_READER_OFFSETS {
             let _ = reovim_set_ref_in_callback_reader(
                 channel.add(offset).cast(),
                 id,
@@ -428,7 +471,7 @@ extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
             );
         }
         let _ = callback(
-            &mut *channel.add(CHANNEL_OFFSETS[2]).cast::<Callback>(),
+            &*channel.add(CHANNEL_EXIT_OFFSET).cast::<Callback>(),
             id,
             None,
             None,
@@ -452,11 +495,12 @@ fn gc_collect_inner(testing: bool) -> bool {
         abort = abort || gc_mark_buffer_callbacks(live_buf, id);
         let cpt = live_buf.read(BUF_CPT_CB);
         if !abort && !cpt.is_null() {
-            // SAFETY: `cpt` is a non-null array of `BUF_CPT_COUNT` completion callbacks on `live_buf`.
+            let cpt_count = live_buf.read(BUF_CPT_COUNT);
+            // SAFETY: `cpt` is a non-null array of `cpt_count` completion callbacks on `live_buf`.
             let cpt_abort = unsafe {
                 crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(
                     cpt.cast(),
-                    live_buf.read(BUF_CPT_COUNT),
+                    cpt_count,
                     id,
                 )
             };
@@ -513,8 +557,8 @@ fn gc_collect_inner(testing: bool) -> bool {
     abort = abort || userfunc::reovim_user_set_ref_in_functions(id);
     // SAFETY: Iterates live channels on the editor main thread, passing `&id` as callback cookie.
     unsafe {
-        crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast())
-    };
+        crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast());
+    }
     super::timer::for_each_timer_callback(|cb| {
         let _ = callback(cb, id, None, None);
     });
@@ -551,6 +595,7 @@ pub mod direct {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::{CallbackPayload, ScalarSnapshot};
 
     #[test]
     fn copy_id_reachability_ignores_lowest_bit() {
@@ -567,5 +612,44 @@ mod tests {
         assert_eq!(exestack_shrink_target(100, 601, 10), Some(150));
         assert_eq!(exestack_shrink_target(10, 600, 20), Some(30));
         assert_eq!(exestack_shrink_target(100, 601, 600), None);
+    }
+
+    #[test]
+    fn callback_none_and_func_do_not_abort() {
+        for kind in [CallbackKind::None, CallbackKind::Func] {
+            let cb = Callback {
+                data: CallbackPayload {
+                    pointer: ptr::null_mut(),
+                },
+                kind: kind as i32,
+            };
+            assert!(!callback(&cb, 4, None, None));
+        }
+    }
+
+    #[test]
+    fn gc_item_skips_scalars_and_null_containers() {
+        for tv in [
+            Value::unknown(),
+            Value::from_scalar(ScalarSnapshot::Number(42), 0),
+            Value::from_scalar(ScalarSnapshot::Float(1.5), 0),
+            Value::from_scalar(ScalarSnapshot::Bool(1), 0),
+            Value::from_scalar(ScalarSnapshot::NullContainer(DICT), 0),
+            Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0),
+            Value {
+                kind: PARTIAL,
+                lock: 0,
+                data: Payload {
+                    pointer: ptr::null_mut(),
+                },
+            },
+        ] {
+            assert!(!reovim_gc_item(&tv, 4, None, None));
+        }
+    }
+
+    #[test]
+    fn walk_gc_chain_handles_empty_chain() {
+        walk_gc_chain::<i32>(ptr::null_mut(), |_| unreachable!(), |_| unreachable!());
     }
 }
