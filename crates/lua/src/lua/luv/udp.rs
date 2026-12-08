@@ -5,7 +5,7 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, size_of};
 use core::ptr;
 
-use crate::ffi::{libuv, luajit};
+use crate::ffi::libuv;
 
 use super::tcp::{bind_sockaddr, check_address, push_sockaddr, query_sockname};
 use super::{CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
@@ -143,34 +143,33 @@ unsafe extern "C" fn udp_recv_cb(
             }
             return;
         }
-        let l = (*(*data).ctx).state;
-        LuvStack::from_raw(l).push_status(if nread < 0 { nread as i32 } else { 0 });
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        s.push_status(if nread < 0 { nread as i32 } else { 0 });
         if nread < 0 || (nread == 0 && addr.is_null()) {
-            luajit::lua_pushnil(l);
+            s.push_nil();
         } else if nread == 0 {
-            luajit::lua_pushstring(l, c"".as_ptr().cast());
+            s.push_cstr(c"");
         } else {
-            luajit::lua_pushlstring(l, base, nread as usize);
+            s.push_bytes(core::slice::from_raw_parts(base, nread as usize));
         }
         if udp_recv_should_free_buf(flags) {
             libc::free(base.cast());
         }
 
         if addr.is_null() {
-            luajit::lua_pushnil(l);
+            s.push_nil();
         } else {
             let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
             let sa = &*addr.cast::<libc::sockaddr>();
             let copy_len = sockaddr_copy_len(i32::from(sa.sa_family));
             ptr::copy_nonoverlapping(addr.cast::<u8>(), storage.as_mut_ptr().cast(), copy_len);
-            push_sockaddr(LuvStack::from_raw(l), storage.assume_init_ref());
+            push_sockaddr(s, storage.assume_init_ref());
         }
 
-        luajit::lua_createtable(l, 0, 2);
+        s.create_table(0, 2);
         for (mask, name) in [(UDP_PARTIAL, c"partial"), (UDP_MMSG_CHUNK, c"mmsg_chunk")] {
             if flags & mask != 0 {
-                luajit::lua_pushboolean(l, 1);
-                luajit::lua_setfield(l, -2, name.as_ptr().cast());
+                s.set_bool_field(name, true);
             }
         }
         handle::call_callback(data, CallbackSlot::Event, 4);
@@ -448,10 +447,6 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
     s.push_result(status)
 }
 
-fn batch_storage<T>(s: LuvStack, count: usize) -> *mut T {
-    s.inner().new_userdata(count * size_of::<T>()).cast()
-}
-
 fn batch_message(
     s: LuvStack,
     row: i32,
@@ -500,37 +495,37 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
         s.raise_error("Failed to allocate addrs");
     }
     let flags = parse_try_send2_flags(s, 3);
-    // SAFETY: Lua keeps the address, descriptor and count arrays live until
-    // the synchronous libuv call returns. Each row initializes one slot.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        let addresses = batch_storage::<MaybeUninit<libc::sockaddr_storage>>(s, count);
-        let address_ptrs = batch_storage::<*mut c_void>(s, count);
-        let buffer_counts = batch_storage::<u32>(s, count);
-        let buffers = batch_storage::<*mut c_void>(s, count);
-        s.create_table(count as i32, 0);
-        let roots = s.get_top();
+    let raw = handle::check_kind(s, 1, HandleKind::Udp);
+    let mut addresses: Vec<MaybeUninit<libc::sockaddr_storage>> =
+        (0..count).map(|_| MaybeUninit::zeroed()).collect();
+    let mut address_ptrs: Vec<*mut c_void> = Vec::with_capacity(count);
+    let mut buffer_counts: Vec<u32> = Vec::with_capacity(count);
+    let mut buffers: Vec<*mut c_void> = Vec::with_capacity(count);
+    let mut owned_bufs: Vec<stream::Buffers> = Vec::with_capacity(count);
 
-        let mut owned_bufs = Vec::with_capacity(count);
-        for slot in 0..count {
-            let (data, addr) =
-                batch_message(s, (slot + 1) as i32, roots, &mut *addresses.add(slot));
-            address_ptrs.add(slot).write(addr);
-            buffer_counts.add(slot).write(data.count());
-            buffers.add(slot).write(data.as_ptr().cast_mut().cast());
-            owned_bufs.push(data);
-        }
-        let status = libuv::uv_udp_try_send2(
+    s.create_table(count as i32, 0);
+    let roots = s.get_top();
+    for (slot, addr_slot) in addresses.iter_mut().enumerate() {
+        let (data, addr) = batch_message(s, (slot + 1) as i32, roots, addr_slot);
+        address_ptrs.push(addr);
+        buffer_counts.push(data.count());
+        buffers.push(data.as_ptr().cast_mut().cast());
+        owned_bufs.push(data);
+    }
+    // SAFETY: `raw` was validated by `handle::check_kind`; `owned_bufs`, `addresses`, and the
+    // parallel pointer/count `Vec`s stay live and unmoved across the synchronous `uv_udp_try_send2`.
+    let status = unsafe {
+        libuv::uv_udp_try_send2(
             raw,
             count as u32,
-            buffers,
-            buffer_counts,
-            address_ptrs,
+            buffers.as_mut_ptr(),
+            buffer_counts.as_mut_ptr(),
+            address_ptrs.as_mut_ptr(),
             flags,
-        );
-        drop(owned_bufs);
-        status
+        )
     };
+    drop(owned_bufs);
+    drop(addresses);
     s.push_result(status)
 }
 

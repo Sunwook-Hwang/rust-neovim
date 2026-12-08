@@ -222,6 +222,64 @@ impl DiagnosticStore {
     }
 }
 
+/// Places location extmarks for `diags` in `bufnr`/`loc_ns` and records each extmark ID on the
+/// corresponding `StoredDiagnostic`. Returns `true` when `diags` is empty or placement succeeds.
+fn place_location_extmarks(
+    bufnr: i32,
+    loc_ns: i64,
+    coords: &[(i32, i32, Option<i32>, Option<i32>)],
+    diags: &mut [StoredDiagnostic],
+) -> bool {
+    if diags.is_empty() {
+        return true;
+    }
+    let mut ids = Vec::with_capacity(diags.len());
+    // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
+    if !unsafe { set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) } {
+        return false;
+    }
+    for (d, &id) in diags.iter_mut().zip(ids.iter()) {
+        d.extmark_id = id;
+    }
+    true
+}
+
+/// Resolves UTF-8/UTF-16/UTF-32 LSP `(start_line, start_char, end_line, end_char)` tuples into
+/// byte columns for `bufnr`. Returns `None` if resolution fails (e.g. unloaded buffer).
+fn resolve_lsp_cols(
+    bufnr: i32,
+    encoding: OffsetEncoding,
+    raw_ranges: &[(i32, i32, i32, i32)],
+) -> Option<Vec<(i32, i32)>> {
+    let mut cols = Vec::with_capacity(raw_ranges.len());
+    if !raw_ranges.is_empty()
+        // SAFETY: called on the Neovim main loop with a valid buffer.
+        && !unsafe { resolve_lsp_ranges(bufnr, encoding, raw_ranges, &mut cols) }
+    {
+        return None;
+    }
+    Some(cols)
+}
+
+/// Fuzzy-matches a NUL-terminated Lua string slice against `pptr`.
+/// Returns `None` when `vslice` contains an interior NUL (caller falls back to Lua),
+/// `Some(None)` on no match (`i32::MIN`), or `Some(Some(score))` on match.
+fn fuzzy_score_lua_string(vslice: &[u8], pptr: *const u8) -> Option<Option<i32>> {
+    if vslice.contains(&0) {
+        return None;
+    }
+    let vptr = if vslice.is_empty() {
+        c"".as_ptr().cast::<u8>()
+    } else {
+        vslice.as_ptr()
+    };
+    // SAFETY: Lua strings are NUL-terminated (empty uses static NUL) and free of interior NULs.
+    let score = unsafe {
+        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(vptr.cast_mut(), pptr)
+    };
+    Some((score != i32::MIN).then_some(score))
+}
+
 #[derive(Clone, Copy)]
 struct DiagHookState {
     bufnr: i32,
@@ -882,21 +940,8 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         return 3;
     }
 
-    let mut extmarks_placed = false;
-    if let Some(loc_ns) = location_ns {
-        if parsed.is_empty() {
-            extmarks_placed = true;
-        } else {
-            let mut ids = Vec::with_capacity(parsed.len());
-            // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-            if unsafe { set_diag_location_extmarks(bufnr, loc_ns, &coords, &mut ids) } {
-                for (d, &id) in parsed.iter_mut().zip(ids.iter()) {
-                    d.extmark_id = id;
-                }
-                extmarks_placed = true;
-            }
-        }
-    }
+    let extmarks_placed = location_ns
+        .is_some_and(|loc_ns| place_location_extmarks(bufnr, loc_ns, &coords, &mut parsed));
 
     if mutate_input && !parsed.is_empty() {
         let k_base = lua.get_top();
@@ -1332,9 +1377,7 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
         return 2;
     }
 
-    let mut cols = Vec::with_capacity(parsed.len());
-    // SAFETY: called on the Neovim main loop with a valid buffer.
-    if !unsafe { resolve_lsp_ranges(bufnr, encoding, &raw_ranges, &mut cols) } {
+    let Some(cols) = resolve_lsp_cols(bufnr, encoding, &raw_ranges) else {
         STORE.with(|cell| {
             let mut store = cell.borrow_mut();
             store.unref_vec(lua, &mut parsed);
@@ -1342,7 +1385,7 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
         lua.push_bool(false);
         lua.push_bool(false);
         return 2;
-    }
+    };
 
     let mut coords = if location_ns.is_some() {
         Vec::with_capacity(parsed.len())
@@ -1357,21 +1400,8 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
         }
     }
 
-    let mut extmarks_placed = false;
-    if let Some(loc_ns) = location_ns {
-        if parsed.is_empty() {
-            extmarks_placed = true;
-        } else {
-            let mut ids = Vec::with_capacity(parsed.len());
-            // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-            if unsafe { set_diag_location_extmarks(bufnr, loc_ns, &coords, &mut ids) } {
-                for (d, &id) in parsed.iter_mut().zip(ids.iter()) {
-                    d.extmark_id = id;
-                }
-                extmarks_placed = true;
-            }
-        }
-    }
+    let extmarks_placed = location_ns
+        .is_some_and(|loc_ns| place_location_extmarks(bufnr, loc_ns, &coords, &mut parsed));
 
     let push_meta = is_simple_lsp && extmarks_placed && !parsed.is_empty();
     let meta_snapshot: Vec<(i32, i32, u32)> = if push_meta {
@@ -1484,15 +1514,7 @@ extern "C-unwind" fn diag_place_extmarks(lua: LuaStack) -> i32 {
             .iter()
             .map(|d| (d.lnum, d.col, Some(d.end_lnum), Some(d.end_col)))
             .collect();
-        let mut ids = Vec::with_capacity(ns_store.diags.len());
-        // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-        if !unsafe { set_diag_location_extmarks(bufnr, location_ns, &coords, &mut ids) } {
-            return false;
-        }
-        for (d, &id) in ns_store.diags.iter_mut().zip(ids.iter()) {
-            d.extmark_id = id;
-        }
-        true
+        place_location_extmarks(bufnr, location_ns, &coords, &mut ns_store.diags)
     });
     lua.push_bool(ok);
     1
@@ -3772,15 +3794,11 @@ extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
         stored.push(d);
     }
 
-    let mut cols = Vec::with_capacity(count);
-    if !raw_ranges.is_empty()
-        // SAFETY: called on the Neovim main loop with a valid buffer.
-        && !unsafe { resolve_lsp_ranges(bufnr, encoding, &raw_ranges, &mut cols) }
-    {
+    let Some(cols) = resolve_lsp_cols(bufnr, encoding, &raw_ranges) else {
         lua.push_bool(false);
         lua.push_bool(false);
         return 2;
-    }
+    };
 
     let mut coords = if location_ns.is_some() {
         Vec::with_capacity(count)
@@ -3795,21 +3813,8 @@ extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
         }
     }
 
-    let mut extmarks_placed = false;
-    if let Some(loc_ns) = location_ns {
-        if stored.is_empty() {
-            extmarks_placed = true;
-        } else {
-            let mut ids = Vec::with_capacity(stored.len());
-            // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-            if unsafe { set_diag_location_extmarks(bufnr, loc_ns, &coords, &mut ids) } {
-                for (d, &id) in stored.iter_mut().zip(ids.iter()) {
-                    d.extmark_id = id;
-                }
-                extmarks_placed = true;
-            }
-        }
-    }
+    let extmarks_placed = location_ns
+        .is_some_and(|loc_ns| place_location_extmarks(bufnr, loc_ns, &coords, &mut stored));
 
     STORE.with(|cell| {
         let mut store = cell.borrow_mut();
@@ -4086,25 +4091,12 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
                 lua.push_nil();
                 return 1;
             }
-            let vslice = lua.bytes_at(-1);
-            if vslice.contains(&0) {
+            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), pptr) else {
                 lua.set_top(base);
                 lua.push_nil();
                 return 1;
-            }
-            let vptr = if vslice.is_empty() {
-                c"".as_ptr().cast::<u8>()
-            } else {
-                vslice.as_ptr()
             };
-            // SAFETY: Lua strings are NUL-terminated (empty uses static NUL) and free of interior NULs.
-            let score = unsafe {
-                reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
-                    vptr.cast_mut(),
-                    pptr,
-                )
-            };
-            if score != i32::MIN {
+            if let Some(score) = maybe_score {
                 matched_idx.push(i as i32);
                 matched_score.push(Some(score));
             }
@@ -4142,25 +4134,12 @@ extern "C-unwind" fn fuzzy_score_lsp_items(lua: LuaStack) -> i32 {
         lua.push_value(k_label);
         lua.raw_get(item_slot);
         if lua.type_at(-1) == LUA_TSTRING {
-            let vslice = lua.bytes_at(-1);
-            if vslice.contains(&0) {
+            let Some(maybe_score) = fuzzy_score_lua_string(lua.bytes_at(-1), pptr) else {
                 lua.set_top(base);
                 lua.push_nil();
                 return 1;
-            }
-            let vptr = if vslice.is_empty() {
-                c"".as_ptr().cast::<u8>()
-            } else {
-                vslice.as_ptr()
             };
-            // SAFETY: Lua strings are NUL-terminated (empty uses static NUL) and free of interior NULs.
-            let score = unsafe {
-                reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
-                    vptr.cast_mut(),
-                    pptr,
-                )
-            };
-            if score != i32::MIN {
+            if let Some(score) = maybe_score {
                 matched_idx.push(i as i32);
                 matched_score.push(Some(score));
             }
