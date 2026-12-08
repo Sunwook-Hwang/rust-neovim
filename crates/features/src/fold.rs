@@ -236,14 +236,10 @@ impl<'a> FoldListMut<'a> {
     fn remove_slot(&mut self, index: usize) {
         let len = self.len();
         debug_assert!(index < len);
-        // SAFETY: `index < len` and `self.0.data` holds `len` valid `Fold`s.
-        unsafe {
-            let base = self.0.data.cast::<Fold>();
-            if index + 1 < len {
-                ptr::copy(base.add(index + 1), base.add(index), len - index - 1);
-            }
-            self.0.len = (len - 1) as i32;
+        if index + 1 < len {
+            self.as_mut_slice()[index..].rotate_left(1);
         }
+        self.0.len = (len - 1) as i32;
     }
 
     fn splice_nested_up(&mut self, index: usize) {
@@ -252,16 +248,13 @@ impl<'a> FoldListMut<'a> {
         let moved = self.as_slice()[index].nested.len as usize;
         debug_assert!(moved > 0);
         self.reserve(moved - 1);
-        // SAFETY: `reserve(moved - 1)` ensures `len + moved - 1` capacity; `nested.data` is disjoint from `self.0.data`.
-        unsafe {
-            let base = self.0.data.cast::<Fold>();
-            let fold = base.add(index);
-            let top = (*fold).top;
-            let flags = (*fold).flags;
-            let small = (*fold).small;
-            let nested = (*fold).nested.data.cast::<Fold>();
-            for i in 0..moved {
-                let child = &mut *nested.add(i);
+        let nested = {
+            let fold = &mut self.as_mut_slice()[index];
+            let top = fold.top;
+            let flags = fold.flags;
+            let small = fold.small;
+            let mut children = FoldListMut::from_mut(&mut fold.nested);
+            for child in children.as_mut_slice() {
                 child.top += top;
                 if flags == LEVEL {
                     child.flags = LEVEL;
@@ -270,6 +263,11 @@ impl<'a> FoldListMut<'a> {
                     child.small = NONE;
                 }
             }
+            fold.nested.data.cast::<Fold>()
+        };
+        // SAFETY: `reserve(moved - 1)` ensures `len + moved - 1` capacity; `nested` is disjoint from `self.0.data`.
+        unsafe {
+            let base = self.0.data.cast::<Fold>();
             if index + 1 < len {
                 ptr::copy(
                     base.add(index + 1),
@@ -291,14 +289,14 @@ impl<'a> FoldListMut<'a> {
         let count = len - from_idx;
         let dst_len = dest.len();
         dest.reserve(count);
+        for fold in &mut self.as_mut_slice()[from_idx..] {
+            fold.top += top_delta;
+        }
         // SAFETY: `self.0` and `dest.0` are disjoint `GArray`s; `dest` has capacity for `dst_len + count`.
         unsafe {
             let src = self.0.data.cast::<Fold>().add(from_idx);
             let dst = dest.0.data.cast::<Fold>().add(dst_len);
             ptr::copy_nonoverlapping(src, dst, count);
-            for i in 0..count {
-                (*dst.add(i)).top += top_delta;
-            }
             dest.0.len = (dst_len + count) as i32;
             self.0.len = from_idx as i32;
         }
@@ -636,9 +634,18 @@ fn method_matches(foldmethod: &[u8], index: usize, character: u8) -> bool {
     !foldmethod.is_empty() && foldmethod.get(index) == Some(&character)
 }
 
-pub(crate) fn method(window: *mut c_void, index: usize, character: u8) -> bool {
-    let foldmethod = live_window(window).read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
+#[inline]
+fn window_method(
+    window: reovim_state::typed_refs::LiveWindow<'_>,
+    index: usize,
+    character: u8,
+) -> bool {
+    let foldmethod = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
     method_matches(foldmethod, index, character)
+}
+
+pub(crate) fn method(window: *mut c_void, index: usize, character: u8) -> bool {
+    window_method(live_window(window), index, character)
 }
 pub(super) fn fold_level_window(window: *mut c_void, line: i32) -> i32 {
     level_safe(FoldList::from_window(live_window(window)), line)
@@ -676,7 +683,7 @@ pub(crate) fn fold_any_internal(window: *mut c_void) -> i32 {
             .read(reovim_state::typed_refs::buf::TERMINAL)
             .is_null()
             && w.read(reovim_state::typed_refs::win::FOLDENABLE) != 0
-            && (!method(window, 3, b'u') || !FoldList::from_window(w).as_slice().is_empty()),
+            && (!window_method(w, 3, b'u') || !FoldList::from_window(w).as_slice().is_empty()),
     )
 }
 /// # Safety
@@ -1150,7 +1157,7 @@ fn fold_info(window: *mut c_void, line: i32) -> FoldInfo {
 fn manual(position: Position, opening: bool, recursive: bool, done: Option<&mut i32>) -> i32 {
     if let Some(current) = crate::value::window::host::curwin_live() {
         let current_ptr = current.as_ptr();
-        if method(current_ptr, 0, b'd')
+        if window_method(current, 0, b'd')
             && current.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
         {
             let cursor = current.read(reovim_state::typed_refs::win::CURSOR);
@@ -1158,7 +1165,7 @@ fn manual(position: Position, opening: bool, recursive: bool, done: Option<&mut 
             while let Some(win) = next_win {
                 let win_ptr = win.as_ptr();
                 if win_ptr != current_ptr
-                    && method(win_ptr, 0, b'd')
+                    && window_method(win, 0, b'd')
                     && win.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
                 {
                     // SAFETY: `win_ptr` is a live diff-mode window and `cursor.line` is the current cursor line.
@@ -1260,14 +1267,15 @@ pub fn reovim_fold_new_level() {
         return;
     };
     let current_ptr = current.as_ptr();
-    if method(current_ptr, 0, b'd') && current.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
+    if window_method(current, 0, b'd')
+        && current.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
     {
         let foldlevel = current.read(reovim_state::typed_refs::win::FOLDLEVEL);
         let mut next_win = crate::value::window::host::firstwin_live_mut();
         while let Some(mut window) = next_win {
             let win_ptr = window.as_ptr();
             if win_ptr != current_ptr
-                && method(win_ptr, 0, b'd')
+                && window_method(window.as_ref(), 0, b'd')
                 && window.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
             {
                 window.write(reovim_state::typed_refs::win::FOLDLEVEL, foldlevel);
@@ -1451,7 +1459,7 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
     let w = live_window(window);
     let foldlevel = w.read(reovim_state::typed_refs::win::FOLDLEVEL);
     let foldminlines = w.read(reovim_state::typed_refs::win::FOLDMINLINES);
-    let is_manual = method(window, 3, b'u');
+    let is_manual = window_method(w, 3, b'u');
     let buf_ptr = w.buffer().map_or(ptr::null_mut(), |b| b.as_ptr());
     let mut walk = DeleteWalkState {
         use_level: false,
@@ -1483,7 +1491,7 @@ fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visua
                 &mut |l| retired::plines_win_nofold(window, l),
                 &mut |fold, offset| {
                     if !did_one {
-                        parse_markers(window);
+                        parse_markers(w);
                     }
                     delete_markers(window, fold, recursive, offset);
                 },
@@ -1782,7 +1790,7 @@ pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
     // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
     unsafe {
         if reovim_base::editor_globals::disable_fold_update() != 0
-            || (*host::state() & MODE_INSERT != 0 && !method(window, 0, b'i'))
+            || (*host::state() & MODE_INSERT != 0 && !window_method(w, 0, b'i'))
             || *host::diff_redraw()
         {
             return;
@@ -1803,11 +1811,11 @@ pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
                 fold.small = NONE;
             }
         }
-        if method(window, 0, b'i')
-            || method(window, 1, b'x')
-            || method(window, 2, b'r')
-            || method(window, 0, b'd')
-            || method(window, 0, b's')
+        if window_method(w, 0, b'i')
+            || window_method(w, 1, b'x')
+            || window_method(w, 2, b'r')
+            || window_method(w, 0, b'd')
+            || window_method(w, 0, b's')
         {
             let previous = *host::interrupted();
             *host::interrupted() = false;
@@ -1971,8 +1979,8 @@ fn scan_fold_marker_level(
     }
 }
 
-fn parse_markers(window: *mut c_void) {
-    let fmr = live_window(window).read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
+fn parse_markers(window: reovim_state::typed_refs::LiveWindow<'_>) {
+    let fmr = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
     let (start_len, end_offset, end_len) =
         parse_foldmarker_option(fmr).unwrap_or((fmr.len(), fmr.len(), 0));
     retired::set_markers(
@@ -2005,8 +2013,18 @@ fn build_line_with_marker(
     (out, added)
 }
 
-fn fold_marker_slices(window: *mut c_void) -> (&'static [u8], &'static [u8]) {
-    let fmr = live_window(window).read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
+/// Pure Safe Rust builder for removing `[column..column + length]` from a line slice.
+fn build_line_without_marker(line: &[u8], column: usize, length: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(line.len().saturating_sub(length));
+    out.extend_from_slice(&line[..column]);
+    out.extend_from_slice(&line[column + length..]);
+    out
+}
+
+fn fold_marker_slices<'a>(
+    window: reovim_state::typed_refs::LiveWindow<'a>,
+) -> (&'a [u8], &'a [u8]) {
+    let fmr = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
     match parse_foldmarker_option(fmr) {
         Some((start_len, end_offset, end_len)) => {
             (&fmr[..start_len], &fmr[end_offset..end_offset + end_len])
@@ -2068,16 +2086,10 @@ fn delete_marker(
             find_fold_marker_span(line_bytes, marker_bytes, comment_bytes)
             && retired::u_save(line_number - 1, line_number + 1) == 1
         {
-            let newline = reovim_base::array_host::alloc(
-                retired::ml_get_buf_len(buf_ptr, line_number) as usize - length + 1,
-            )
-            .cast::<u8>();
-            ptr::copy_nonoverlapping(line, newline, column);
-            ptr::copy_nonoverlapping(
-                line.add(column + length),
-                newline.add(column),
-                line_bytes.len() - (column + length) + 1,
-            );
+            let built = build_line_without_marker(line_bytes, column, length);
+            let newline = reovim_base::array_host::alloc(built.len() + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(built.as_ptr(), newline, built.len());
+            *newline.add(built.len()) = 0;
             retired::ml_replace_buf(buf_ptr, line_number, newline, false, false);
             retired::extmark_splice_cols(
                 buf_ptr,
@@ -2091,15 +2103,16 @@ fn delete_marker(
     }
 }
 fn create_markers(window: *mut c_void, start: Position, end: Position) {
-    let Some(buffer) = live_window(window).buffer() else {
+    let w = live_window(window);
+    let Some(buffer) = w.buffer() else {
         return;
     };
     if buffer.modifiable() == 0 {
         retired::reovim_fold_native_marker_error();
         return;
     }
-    parse_markers(window);
-    let (start_marker, end_marker) = fold_marker_slices(window);
+    parse_markers(w);
+    let (start_marker, end_marker) = fold_marker_slices(w);
     add_marker(buffer, start, start_marker);
     add_marker(buffer, end, end_marker);
     let buf_ptr = buffer.as_ptr();
@@ -2117,17 +2130,19 @@ fn delete_markers(window: *mut c_void, fold: &mut Fold, recursive: bool, offset:
             delete_markers(window, child, true, child_offset);
         }
     }
-    let Some(buffer) = live_window(window).buffer() else {
+    let w = live_window(window);
+    let Some(buffer) = w.buffer() else {
         return;
     };
-    let (start_marker, end_marker) = fold_marker_slices(window);
+    let (start_marker, end_marker) = fold_marker_slices(w);
     delete_marker(buffer, fold.top + offset, start_marker);
     delete_marker(buffer, fold.top + offset + fold.len - 1, end_marker);
 }
 pub(super) fn marker_level(info: &mut FoldLine) {
     let initial = info.level;
-    let (start_marker, end_marker) = fold_marker_slices(info.window);
-    let Some(buffer) = live_window(info.window).buffer() else {
+    let w = live_window(info.window);
+    let (start_marker, end_marker) = fold_marker_slices(w);
+    let Some(buffer) = w.buffer() else {
         return;
     };
     let buf_ptr = buffer.as_ptr();
@@ -2367,6 +2382,65 @@ mod tests {
             super::build_line_with_marker(b"// hello", b"{{{", b"// %s", true);
         assert_eq!(built_in_comment, b"// hello{{{");
         assert_eq!(added_in_comment, 3);
+
+        assert_eq!(
+            super::build_line_without_marker(b"code /*{{{2*/ tail", 5, 8),
+            b"code  tail"
+        );
+        assert_eq!(super::build_line_without_marker(b"{{{end", 0, 3), b"end");
+        assert_eq!(super::build_line_without_marker(b"start{{{", 5, 3), b"start");
+    }
+
+    #[test]
+    fn fold_list_remove_slot_and_drain_tail_are_safe() {
+        use super::{Fold, FoldListMut, new_garray};
+        let fold_size = core::mem::size_of::<Fold>() as i32;
+        let mk = |top, len| Fold {
+            top,
+            len,
+            nested: new_garray(fold_size, 10),
+            flags: 0,
+            small: 0,
+        };
+        let mut src_storage = [mk(10, 2), mk(20, 3), mk(30, 4), mk(40, 5)];
+        let mut src_ga = new_garray(fold_size, 10);
+        src_ga.len = 4;
+        src_ga.maxlen = 4;
+        src_ga.data = src_storage.as_mut_ptr().cast();
+
+        let mut dst_storage = [mk(0, 0), mk(0, 0), mk(0, 0), mk(0, 0)];
+        let mut dst_ga = new_garray(fold_size, 10);
+        dst_ga.len = 0;
+        dst_ga.maxlen = 4;
+        dst_ga.data = dst_storage.as_mut_ptr().cast();
+
+        {
+            let mut src_list = FoldListMut::from_mut(&mut src_ga);
+            src_list.remove_slot(1);
+            assert_eq!(src_list.len(), 3);
+            assert_eq!(
+                src_list
+                    .as_slice()
+                    .iter()
+                    .map(|f| f.top)
+                    .collect::<Vec<_>>(),
+                vec![10, 30, 40]
+            );
+
+            let mut dst_list = FoldListMut::from_mut(&mut dst_ga);
+            src_list.drain_tail_into(1, &mut dst_list, -10);
+            assert_eq!(src_list.len(), 1);
+            assert_eq!(src_list.as_slice()[0].top, 10);
+            assert_eq!(dst_list.len(), 2);
+            assert_eq!(
+                dst_list
+                    .as_slice()
+                    .iter()
+                    .map(|f| f.top)
+                    .collect::<Vec<_>>(),
+                vec![20, 30]
+            );
+        }
     }
 }
 

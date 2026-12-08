@@ -189,7 +189,9 @@ fn cleanup(buf: &mut [u8]) {
         )
         .read(reovim_state::typed_refs::buf::COMMENTSTRING);
         let cms = core::slice::from_raw_parts(cms_ptr, garray::string_len(cms_ptr));
-        parse_markers(w);
+        if let Some(live_w) = reovim_state::typed_refs::LiveWindow::from_raw(w) {
+            parse_markers(live_w);
+        }
         let start_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
             .read(reovim_state::typed_refs::win::FOLDMARKER);
         let start_marker = core::slice::from_raw_parts(start_ptr, retired::start_marker_len());

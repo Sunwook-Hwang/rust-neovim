@@ -608,7 +608,9 @@ pub(super) fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         let getter;
         if method(window, 2, b'r') {
             getter = Getter::Marker;
-            parse_markers(window);
+            if let Some(live_w) = reovim_state::typed_refs::LiveWindow::from_raw(window) {
+                parse_markers(live_w);
+            }
             if top > 1 {
                 let previous = fold_level_window(window, top - 1);
                 info.line = top - 1;
