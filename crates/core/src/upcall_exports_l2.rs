@@ -45,14 +45,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_lines_info(
     count: *mut i32,
     flags: *mut i32,
 ) {
-    // SAFETY: reads `memline::Lines` at `LINES_OFFSET` from the valid buffer pointer.
+    // SAFETY: reads `buf::LINES` and `buf::MLFLAGS` from the valid buffer pointer.
     unsafe {
-        let lines = crate::options::field::<crate::storage::memline::Lines>(
-            buffer,
-            crate::storage::memline::LINES_OFFSET,
-        );
-        *count = (*lines).count;
-        *flags = (*lines).flags;
+        if let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer) {
+            *count = live_b.read(reovim_base::typed_refs::buf::LINES);
+            *flags = live_b.read(reovim_base::typed_refs::buf::MLFLAGS);
+        }
     }
 }
 
@@ -84,15 +82,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
     line_count: *mut i32,
     is_binary: *mut bool,
 ) {
-    // SAFETY: reads `Lines.count` and `BUFFER_BINARY` from the active buffer.
+    // SAFETY: reads `buf::LINES` and `buf::BINARY` from the active buffer.
     unsafe {
-        let buffer = *crate::value::window::host::current_buf();
-        *line_count = (*crate::options::field::<crate::storage::memline::Lines>(
-            buffer,
-            crate::storage::memline::LINES_OFFSET,
-        ))
-        .count;
-        *is_binary = crate::options::load::<i32>(buffer, crate::value::window::BUFFER_BINARY) != 0;
+        if let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(
+            *crate::value::window::host::current_buf(),
+        ) {
+            *line_count = live_b.read(reovim_base::typed_refs::buf::LINES);
+            *is_binary = live_b.read(reovim_base::typed_refs::buf::BINARY) != 0;
+        }
     }
 }
 

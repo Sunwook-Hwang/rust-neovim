@@ -27,19 +27,12 @@ const LOOP_EVENTS_OFFSET: usize = 1072;
 pub(super) const ALIST_ID_OFFSET: usize = 28;
 pub(super) const AENTRY_SIZE: usize = 16;
 
-pub(super) const TAB_TP_NEXT: usize = 8;
 const TAB_TP_FIRSTWIN: usize = 40;
 
-pub(super) const WIN_W_BUFFER: usize = 8;
-pub(super) const WIN_W_NEXT: usize = 112;
 const WIN_W_CURSOR_LNUM: usize = 136;
-pub(super) const WIN_W_ARG_IDX: usize = 784;
 const WIN_W_ARG_IDX_INVALID: usize = 788;
 const WIN_W_P_DIFF: usize = 824;
-pub(super) const WIN_W_P_FDL: usize = 872;
-pub(super) const WIN_W_P_PVW: usize = 996;
 const WIN_W_P_SCB: usize = 1096;
-pub(super) const WIN_W_FLOATING: usize = 10417;
 
 pub(super) const BUF_HANDLE: usize = 0;
 const BUF_ML_LINE_COUNT: usize = 8;

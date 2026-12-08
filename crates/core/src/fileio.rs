@@ -40,7 +40,7 @@ mod encoding {
         e: *mut crate::value::abi_types::Exarg,
     ) {
         use crate::options::{
-            field, reovim_default_fileformat, reovim_get_fileformat_force, reovim_set_fileformat,
+            reovim_default_fileformat, reovim_get_fileformat_force, reovim_set_fileformat,
             reovim_set_options_bin,
         };
         // SAFETY: Caller passes valid `OptionHost` and nullable `Exarg` pointer.
@@ -58,14 +58,16 @@ mod encoding {
                     reovim_set_fileformat(reovim_default_fileformat(), 2);
                 }
             }
-            if !e.is_null() && (*e).force_bin != 0 {
-                let option = field::<i32>(
+            if !e.is_null()
+                && (*e).force_bin != 0
+                && let Some(mut cur) = reovim_base::typed_refs::LiveBufferMut::from_raw(
                     *crate::value::window::host::current_buf(),
-                    crate::options::BUFFER_BINARY,
-                );
-                let old = *option;
-                *option = i32::from((*e).force_bin == 1);
-                reovim_set_options_bin(old, *option, 2);
+                )
+            {
+                let old = cur.read(reovim_base::typed_refs::buf::BINARY);
+                let new = i32::from((*e).force_bin == 1);
+                cur.write(reovim_base::typed_refs::buf::BINARY, new);
+                reovim_set_options_bin(old, new, 2);
             }
         }
     }

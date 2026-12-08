@@ -90,9 +90,6 @@ pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 // `buf_T` field offsets of the original initializers.
 pub const B_OP_START: usize = 7704;
 pub const B_OP_END: usize = 7728;
-pub(super) const B_U_SEQ_LAST: usize = 7784;
-pub(super) const B_U_SEQ_CUR: usize = 7792;
-pub(super) const B_U_TIME_CUR: usize = 7800;
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
