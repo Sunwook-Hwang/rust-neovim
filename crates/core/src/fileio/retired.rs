@@ -287,7 +287,7 @@ pub(super) unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
     }
 }
 
-unsafe extern "C-unwind" fn directory_error(path: *const u8) {
+pub unsafe extern "C-unwind" fn directory_error(path: *const u8) {
     // SAFETY: Caller passes a valid NUL-terminated `path` on the main thread.
     unsafe {
         smsg_fmt(
@@ -500,7 +500,7 @@ fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
 /// Pure Safe Rust directory scanner replacing `MaybeUninit<Request>` + `os_scandir` +
 /// `GArray`/`reovim_sort_strings`. Returns lexicographically sorted entry basenames.
 /// `filter` receives each NUL-terminated entry name: `< 0` stops scanning, `0` skips, `> 0` keeps.
-fn read_dir_entries_filtered(
+pub fn read_dir_entries_filtered(
     path_bytes: &[u8],
     mut filter: impl FnMut(&[u8]) -> i32,
 ) -> std::io::Result<Vec<Vec<u8>>> {
