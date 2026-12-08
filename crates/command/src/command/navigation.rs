@@ -112,6 +112,7 @@ pub(crate) fn preview_height() -> *const i64 {
 }
 pub(crate) use super::ex_docmd_retired::ex_splitview as split_view;
 unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
+    // SAFETY: Error strings are static NUL-terminated; `arg` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => c"E16: Invalid range".as_ptr().cast_mut().cast(),
@@ -153,27 +154,31 @@ fn window_number(mut n: i32) -> *mut c_void {
         let mut p = *super::ranges::first_window();
         loop {
             n -= 1;
-            if n <= 0 || read::<*mut c_void>(p, 5).is_null() {
+            let next_w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::NEXT);
+            if n <= 0 || next_w.is_null() {
                 break;
             }
-            p = read(p, 5);
+            p = next_w;
         }
         p
     }
 }
-unsafe fn selected(e: *mut Exarg) -> *mut c_void {
+fn selected(e: &Exarg) -> *mut c_void {
+    // SAFETY: Main-thread `curwin`/`firstwin`/`lastwin` globals are initialized.
     unsafe {
-        if (*e).addr_count == 0 {
+        if e.addr_count == 0 {
             return *super::ranges::window();
         }
         let mut p = *super::ranges::first_window();
         let mut n = 0;
         while !p.is_null() {
             n += 1;
-            if n == (*e).line2 {
+            if n == e.line2 {
                 return p;
             }
-            p = read(p, 5);
+            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::NEXT);
         }
         *self::last_window()
     }
@@ -205,6 +210,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
     }
 }
 unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32) {
+    // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
     unsafe {
         super::ex_docmd_retired::goto_buffer(e.cast(), start, direction, count);
         if !(*e).do_ecmd_cmd.is_null() {
@@ -319,7 +325,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg) {
         } else if !super::ex_docmd_retired::text_locked()
             && !super::ex_docmd_retired::curbuf_locked()
         {
-            let p = selected(e);
+            let p = selected(&*e);
             super::ex_docmd_retired::ex_win_close((*e).forceit, p, ptr::null_mut());
         }
     }
@@ -395,7 +401,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
         if (*e).skip != 0 {
             return;
         }
-        let p = selected(e);
+        let p = selected(&*e);
         if !*super::slot_at::<bool>(p, self::offsets(), 1)
             && super::ex_docmd_retired::window_layout_locked(id(4))
         {

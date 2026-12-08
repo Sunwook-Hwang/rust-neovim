@@ -87,6 +87,7 @@ pub(crate) fn interrupted() -> *mut bool {
 }
 use crate::storage::undo::retired::entry_u_write_undo as write;
 unsafe fn operation_error(kind: i32, arg: *const u8) {
+    // SAFETY: Static error strings are NUL-terminated; `arg` is valid when required by `kind`.
     unsafe {
         match kind {
             0 => {
@@ -150,6 +151,7 @@ fn format_i64(mut value: i64, buf: &mut [u8; 24]) -> &[u8] {
     &buf[pos..]
 }
 unsafe fn state<T: Copy>(p: *mut c_void, i: usize) -> T {
+    // SAFETY: Caller supplies a valid native struct pointer and in-bounds operation offset index.
     unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
 }
 pub(super) fn cursor() -> *mut Position {
@@ -256,18 +258,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
         reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }
-unsafe fn put(e: *mut Exarg, indent: bool) {
+fn put(e: &mut Exarg, indent: bool) {
+    // SAFETY: `curwin` and cursor state are live on the editor main thread; `do_put` does not alias `e`.
     unsafe {
-        if (*e).line2 == 0 {
-            (*e).line2 = 1;
-            (*e).forceit = 1;
+        if e.line2 == 0 {
+            e.line2 = 1;
+            e.forceit = 1;
         }
-        (*cursor()).line = (*e).line2;
+        (*cursor()).line = e.line2;
         crate::value::window::host::check_cursor_col(*super::ranges::window());
         super::ex_docmd_retired::do_put(
-            (*e).regname,
+            e.regname,
             ptr::null_mut(),
-            if (*e).forceit != 0 { -1 } else { 1 },
+            if e.forceit != 0 { -1 } else { 1 },
             1,
             12 | i32::from(indent),
         );
@@ -276,15 +279,17 @@ unsafe fn put(e: *mut Exarg, indent: bool) {
 /// # Safety
 /// Exarg and current cursor obey Native put contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_put(e: *mut Exarg) {
+    // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
     unsafe {
-        put(e, false);
+        put(&mut *e, false);
     }
 }
 /// # Safety
 /// Exarg and current cursor obey Native put contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_iput(e: *mut Exarg) {
+    // SAFETY: Caller supplies a live `Exarg*` on the editor main thread.
     unsafe {
-        put(e, true);
+        put(&mut *e, true);
     }
 }
 /// # Safety

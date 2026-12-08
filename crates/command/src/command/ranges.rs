@@ -6,6 +6,7 @@ use crate::{
     value::expression::text::reovim_getdigits_int32,
 };
 use core::{ffi::c_void, mem, ptr, slice};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, TabpageRef, WindowRef, buf, tab, win};
 
 #[inline(always)]
 pub(crate) fn offsets() -> *const usize {
@@ -80,25 +81,27 @@ const UNSIGNED: i32 = 9;
 const OTHER: i32 = 10;
 const NONE: i32 = 11;
 pub(super) unsafe fn read<T: Copy>(p: *mut c_void, i: usize) -> T {
+    // SAFETY: Caller supplies a valid native struct pointer and in-bounds range offset index.
     unsafe { *p.cast::<u8>().add(*self::offsets().add(i)).cast::<T>() }
 }
 pub(super) fn lines() -> i32 {
     // SAFETY: Main-thread `curbuf` has a valid line count field.
-    unsafe { read(*self::buffer(), 4) }
+    unsafe { BufferRef::from_raw_unchecked(*self::buffer()).read(buf::LINES) }
 }
 fn arguments() -> i32 {
     // SAFETY: Main-thread `curwin` has a valid arglist pointer and length.
     unsafe { read(read(*self::window(), 8), 9) }
 }
-unsafe fn loaded(p: *mut c_void) -> bool {
-    unsafe { !read::<*mut c_void>(p, 2).is_null() }
+fn loaded(b: LiveBuffer<'_>) -> bool {
+    !b.read(buf::MEMFILE).is_null()
 }
-unsafe fn number(p: *mut c_void) -> i32 {
-    unsafe { read(p, 3) }
+fn number(b: LiveBuffer<'_>) -> i32 {
+    b.read(buf::NUMBER)
 }
 /// # Safety
 /// Host globals and list links obey Native lifetime and address-domain contracts.
 pub unsafe extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
+    // SAFETY: Main-thread `firstwin` list is initialized.
     unsafe {
         let mut p = *self::first_window();
         let mut nr = 0;
@@ -107,7 +110,7 @@ pub unsafe extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
             if p == win.cast_mut() {
                 break;
             }
-            p = read(p, 5);
+            p = WindowRef::from_raw_unchecked(p).read(win::NEXT);
         }
         nr
     }
@@ -115,6 +118,7 @@ pub unsafe extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
 /// # Safety
 /// Host globals and list links obey Native lifetime contracts.
 pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
+    // SAFETY: Main-thread `first_tabpage` list is initialized.
     unsafe {
         let mut p = *self::first_tab();
         let mut nr = 0;
@@ -123,7 +127,7 @@ pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
             if p == tab.cast_mut() {
                 break;
             }
-            p = read(p, 10);
+            p = TabpageRef::from_raw_unchecked(p).read(tab::NEXT);
         }
         nr
     }
@@ -131,39 +135,39 @@ pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void) -> i32 {
 /// # Safety
 /// Buffer chain is nonempty and Native loaded/unloaded links remain valid.
 pub fn reovim_cmd_buffer_count(domain: i32, line: i32, offset: i32) -> i32 {
-    // SAFETY: Main-thread buffer list is initialized.
+    // SAFETY: Main-thread buffer list is initialized and nonempty.
     unsafe {
         let mut count = offset;
-        let mut b = *self::first_buffer();
-        while !read::<*mut c_void>(b, 0).is_null() && number(b) < line {
-            b = read(b, 0);
-        }
-        let direction = usize::from(offset < 0);
-        while count != 0 {
-            count += if count < 0 { 1 } else { -1 };
-            let next = read::<*mut c_void>(b, direction);
-            if next.is_null() {
+        let mut b = LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf is non-null");
+        while let Some(next_b) = LiveBuffer::from_raw(b.read(buf::NEXT)) {
+            if number(b) >= line {
                 break;
             }
-            b = next;
+            b = next_b;
+        }
+        let step_field = if offset < 0 { buf::PREV } else { buf::NEXT };
+        while count != 0 {
+            count += if count < 0 { 1 } else { -1 };
+            let Some(next_b) = LiveBuffer::from_raw(b.read(step_field)) else {
+                break;
+            };
+            b = next_b;
             if domain == LOADED {
                 while !loaded(b) {
-                    let next = read::<*mut c_void>(b, direction);
-                    if next.is_null() {
+                    let Some(next_b) = LiveBuffer::from_raw(b.read(step_field)) else {
                         break;
-                    }
-                    b = next;
+                    };
+                    b = next_b;
                 }
             }
         }
         if domain == LOADED {
-            let back = usize::from(offset >= 0);
+            let back_field = if offset >= 0 { buf::PREV } else { buf::NEXT };
             while !loaded(b) {
-                let next = read::<*mut c_void>(b, back);
-                if next.is_null() {
+                let Some(next_b) = LiveBuffer::from_raw(b.read(back_field)) else {
                     break;
-                }
-                b = next;
+                };
+                b = next_b;
             }
         }
         number(b)
@@ -288,7 +292,9 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg) -> i32 {
             LINES | OTHER => read::<i32>(*self::window(), 6).min(lines()),
             WINDOWS => reovim_cmd_current_window(*self::window()),
             ARGUMENTS => (read::<i32>(*self::window(), 7) + 1).min(arguments()),
-            LOADED | BUFFERS => number(*self::buffer()),
+            LOADED | BUFFERS => {
+                number(LiveBuffer::from_raw(*self::buffer()).expect("curbuf is non-null"))
+            }
             TABS => reovim_cmd_current_tab(*self::tab()),
             RELATIVE | UNSIGNED => 1,
             QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32,
@@ -305,20 +311,27 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg) {
         match (*e).addr_type {
             LINES | OTHER => (*e).line2 = lines(),
             LOADED => {
-                let mut b = *self::first_buffer();
-                while !read::<*mut c_void>(b, 0).is_null() && !loaded(b) {
-                    b = read(b, 0);
+                let mut b =
+                    LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf is non-null");
+                while !loaded(b)
+                    && let Some(next_b) = LiveBuffer::from_raw(b.read(buf::NEXT))
+                {
+                    b = next_b;
                 }
                 (*e).line1 = number(b);
-                b = *self::last_buffer();
-                while !read::<*mut c_void>(b, 1).is_null() && !loaded(b) {
-                    b = read(b, 1);
+                b = LiveBuffer::from_raw(*self::last_buffer()).expect("lastbuf is non-null");
+                while !loaded(b)
+                    && let Some(prev_b) = LiveBuffer::from_raw(b.read(buf::PREV))
+                {
+                    b = prev_b;
                 }
                 (*e).line2 = number(b);
             }
             BUFFERS => {
-                (*e).line1 = number(*self::first_buffer());
-                (*e).line2 = number(*self::last_buffer());
+                (*e).line1 =
+                    number(LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf non-null"));
+                (*e).line2 =
+                    number(LiveBuffer::from_raw(*self::last_buffer()).expect("lastbuf non-null"));
             }
             WINDOWS => (*e).line2 = reovim_cmd_current_window(ptr::null()),
             TABS => (*e).line2 = reovim_cmd_current_tab(ptr::null()),
@@ -467,24 +480,23 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
                     (*e).line1 < 1 || (*e).line2 > super::ex_docmd_retired::get_highest_fnum()
                 }
                 LOADED => {
-                    let mut b = *self::first_buffer();
+                    let mut b =
+                        LiveBuffer::from_raw(*self::first_buffer()).expect("firstbuf is non-null");
                     while !loaded(b) {
-                        let next = read::<*mut c_void>(b, 0);
-                        if next.is_null() {
+                        let Some(next_b) = LiveBuffer::from_raw(b.read(buf::NEXT)) else {
                             return super::ex_docmd_retired::reovim_ex_range_error(0);
-                        }
-                        b = next;
+                        };
+                        b = next_b;
                     }
                     if (*e).line1 < number(b) {
                         return super::ex_docmd_retired::reovim_ex_range_error(0);
                     }
-                    b = *self::last_buffer();
+                    b = LiveBuffer::from_raw(*self::last_buffer()).expect("lastbuf is non-null");
                     while !loaded(b) {
-                        let next = read::<*mut c_void>(b, 1);
-                        if next.is_null() {
+                        let Some(prev_b) = LiveBuffer::from_raw(b.read(buf::PREV)) else {
                             return super::ex_docmd_retired::reovim_ex_range_error(0);
-                        }
-                        b = next;
+                        };
+                        b = prev_b;
                     }
                     (*e).line2 > number(b)
                 }

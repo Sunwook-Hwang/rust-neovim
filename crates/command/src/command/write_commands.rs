@@ -6,20 +6,30 @@ use super::{
 };
 use crate::allocation::reovim_xfree;
 use core::{ffi::c_void, ptr};
-unsafe fn write_error(kind: i32, name: *const u8) {
+enum WriteError {
+    SecureMode,
+    Sandbox,
+    NotWritable(*const u8),
+    WriteDisabled,
+    BufferDeleted(*const u8),
+    InvalidArgument,
+}
+
+unsafe fn write_error(err: WriteError) {
+    // SAFETY: Static error strings are NUL-terminated; caller guarantees any embedded C-string pointer is valid.
     unsafe {
-        match kind {
-            0 => {
+        match err {
+            WriteError::SecureMode => {
                 crate::message::emsg(
                     c"E12: Command not allowed in secure mode in current dir or tag search"
                         .as_ptr()
                         .cast(),
                 );
             }
-            1 => {
+            WriteError::Sandbox => {
                 crate::message::emsg(c"E48: Not allowed in sandbox".as_ptr().cast());
             }
-            2 => {
+            WriteError::NotWritable(name) => {
                 crate::message::semsg_fmt(
                     c"E503: \"%s\" is not a file or writable device"
                         .as_ptr()
@@ -27,14 +37,14 @@ unsafe fn write_error(kind: i32, name: *const u8) {
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            3 => {
+            WriteError::WriteDisabled => {
                 crate::message::emsg(
                     c"E142: File not written: Writing is disabled by 'write' option"
                         .as_ptr()
                         .cast(),
                 );
             }
-            4 => {
+            WriteError::BufferDeleted(name) => {
                 crate::message::semsg_fmt(
                     c"E143: Autocommands unexpectedly deleted new buffer %s"
                         .as_ptr()
@@ -42,7 +52,7 @@ unsafe fn write_error(kind: i32, name: *const u8) {
                     &[crate::message::FormatArg::Str(name)],
                 );
             }
-            _ => {
+            WriteError::InvalidArgument => {
                 crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
             }
         }
@@ -56,14 +66,15 @@ use super::ranges::cur_window as win;
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
 pub extern "C-unwind" fn reovim_write_secure() -> bool {
+    // SAFETY: Main-thread secure/sandbox globals are initialized.
     unsafe {
         if *super::ex_cmds_retired::write_native::secure() != 0 {
             *super::ex_cmds_retired::write_native::secure() = 2;
-            write_error(0, ptr::null());
+            write_error(WriteError::SecureMode);
             return true;
         }
         if *super::ex_cmds_retired::write_native::sandbox() != 0 {
-            write_error(1, ptr::null());
+            write_error(WriteError::Sandbox);
             return true;
         }
         false
@@ -72,9 +83,10 @@ pub extern "C-unwind" fn reovim_write_secure() -> bool {
 /// # Safety
 /// Name is a terminated Native path, borrowed by the filesystem and message services.
 pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(name: *const u8) -> i32 {
+    // SAFETY: Caller supplies a valid NUL-terminated path pointer.
     unsafe {
         if crate::filesystem::executable::reovim_os_nodetype(name) == id(0) {
-            write_error(2, name);
+            write_error(WriteError::NotWritable(name));
             0
         } else {
             1
@@ -89,22 +101,20 @@ pub(crate) fn reovim_write_disabled() -> bool {
         if *super::buffer_commands::write() != 0 {
             return false;
         }
-        write_error(3, ptr::null());
+        write_error(WriteError::WriteDisabled);
         true
     }
 }
 /// # Safety
 /// Name is owned by the Native allocator and consumed exactly once.
 pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8) {
+    // SAFETY: Caller transfers ownership of `name` (or null) on the editor main thread.
     unsafe {
-        write_error(
-            4,
-            if name.is_null() {
-                c"".as_ptr().cast()
-            } else {
-                name
-            },
-        );
+        write_error(WriteError::BufferDeleted(if name.is_null() {
+            c"".as_ptr().cast()
+        } else {
+            name
+        }));
         reovim_xfree(name.cast());
         (*super::ex_cmds_retired::write_native::new_buffer()).buffer = ptr::null_mut();
         (*super::ex_cmds_retired::write_native::new_buffer()).free_count = 0;
@@ -225,7 +235,7 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
 pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg) {
     unsafe {
         if (*e).addr_count > 0 && (*(*e).arg != 0 || (*e).line2 > 0 || (*e).addr_count > 1) {
-            write_error(5, ptr::null());
+            write_error(WriteError::InvalidArgument);
             return;
         }
         if *(*e).arg != 0 || (*e).addr_count == 1 {
