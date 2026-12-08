@@ -48,8 +48,6 @@ use crate::filesystem::operations::reovim_os_fchown as os_fchown;
 pub(super) use crate::filesystem::operations::{
     os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_setperm as os_setperm,
 };
-#[cfg(unix)]
-use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
 pub(super) use crate::filesystem::reovim_os_getperm as os_getperm;
 pub(super) use crate::os_time::entry_os_localtime_r as os_localtime_r;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
@@ -57,18 +55,11 @@ pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 use crate::storage::memline::native::resolve_symlink;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_undo;
 
-/// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.
+/// File ownership metadata read via `std::fs::metadata`.
 #[cfg(unix)]
-#[repr(C)]
-#[derive(Default)]
-struct FileInfo {
-    _device: u64,
-    _mode: u64,
-    _links: u64,
+struct FileOwner {
     uid: u64,
     gid: u64,
-    _rest: [u64; 7],
-    _times: [[core::ffi::c_long; 2]; 4],
 }
 
 // File-scope state of the retired C file.
@@ -135,11 +126,15 @@ fn format_undo_leaf_saved(saved: i32, buf: &mut [u8; 32]) -> usize {
 }
 
 #[cfg(unix)]
-fn stat_file_info(path: Option<&core::ffi::CStr>) -> Option<FileInfo> {
-    let path = path?;
-    let mut info = FileInfo::default();
-    // SAFETY: `path` is a valid NUL-terminated CStr; `os_fileinfo` populates `info` when returning true.
-    unsafe { os_fileinfo(path.as_ptr().cast(), (&raw mut info).cast()).then_some(info) }
+fn stat_file_info(path: Option<&core::ffi::CStr>) -> Option<FileOwner> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path?.to_bytes()));
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileOwner {
+        uid: u64::from(meta.uid()),
+        gid: u64::from(meta.gid()),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

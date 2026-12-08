@@ -68,20 +68,6 @@ const HLF_E: i32 = 6;
 /// `IOSIZE`
 pub const IOSIZE: usize = 1025;
 
-/// `uv_stat_t` inside `FileInfo`: 12 `uint64_t` fields and four `uv_timespec_t`.
-#[repr(C)]
-#[derive(Default)]
-struct FileInfo {
-    dev: u64,
-    mode: u64,
-    nlink: u64,
-    uid: u64,
-    rest: [u64; 10],
-    mtime_seconds: i64,
-    mtime_nanos: i64,
-    times: [i64; 4],
-}
-
 /// Typed status notice emitted by swapfile selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SelectionNotice {
@@ -136,7 +122,6 @@ use crate::environment::users::entry_os_get_uname as os_get_uname;
 pub(crate) use crate::environment::users::entry_os_get_username as os_get_username;
 pub(super) use crate::ffi::libc_ext::close;
 #[cfg(unix)]
-use crate::ffi::libc_ext::readlink;
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
 pub(super) use crate::fileio::retired::{
     c_modname as modname, c_read_eintr as read_eintr, c_readfile as readfile,
@@ -174,13 +159,7 @@ pub(crate) use crate::environment::identity::{os_get_hostname, reovim_os_get_pid
 pub(super) use crate::filesystem::descriptors::reovim_os_open as os_open;
 pub(super) use crate::filesystem::operations::reovim_os_remove as os_remove;
 pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
-use crate::filesystem::{
-    reovim_os_fileinfo as os_fileinfo, reovim_os_fileinfo_link as os_fileinfo_link,
-    reovim_os_path_exists as os_path_exists,
-};
-use crate::filesystem::{
-    reovim_os_fileinfo_inode as os_fileinfo_inode, reovim_os_fileinfo_size as os_fileinfo_size,
-};
+use crate::filesystem::reovim_os_path_exists as os_path_exists;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
@@ -329,25 +308,21 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
 }
 
 pub(crate) use selection::select_swap as find_swap_name;
-fn stat_file_info(name: &core::ffi::CStr) -> Option<FileInfo> {
-    let mut info = FileInfo::default();
-    // SAFETY: `name` is a valid NUL-terminated CStr on the main thread.
-    unsafe { os_fileinfo(name.as_ptr().cast(), (&raw mut info).cast()).then_some(info) }
+fn cstr_to_path(name: &core::ffi::CStr) -> &std::path::Path {
+    use std::os::unix::ffi::OsStrExt;
+    std::path::Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()))
 }
 
 pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
-    let info = stat_file_info(name)?;
-    let info_ptr = core::ptr::from_ref(&info);
-    // SAFETY: `info_ptr` points to a valid initialized `FileInfo` for the duration of these queries.
-    unsafe {
-        Some(FileStat {
-            seconds: info.mtime_seconds,
-            nanos: info.mtime_nanos,
-            size: os_fileinfo_size(info_ptr.cast()),
-            inode: os_fileinfo_inode(info_ptr.cast()),
-            mode: info.mode as i32,
-        })
-    }
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(cstr_to_path(name)).ok()?;
+    Some(FileStat {
+        seconds: meta.mtime(),
+        nanos: meta.mtime_nsec(),
+        size: meta.len(),
+        inode: meta.ino(),
+        mode: meta.mode() as i32,
+    })
 }
 pub(super) fn storage_error(error: StorageError<'_>) {
     // SAFETY: Runs on the editor main thread; `LiveBuffer` guarantees a live `buf_T` for `UnableToOpen`.
@@ -380,13 +355,19 @@ pub(super) fn storage_error(error: StorageError<'_>) {
 }
 
 pub(super) fn read_link(name: &core::ffi::CStr, out: &mut [u8]) -> (i32, bool) {
-    // SAFETY: `name` is NUL-terminated and `out` provides `out.len()` writable bytes.
-    unsafe {
-        let ret = readlink(name.as_ptr().cast(), out.as_mut_ptr(), out.len()) as i32;
-        let errno = std::io::Error::last_os_error().raw_os_error();
-        // EINVAL, ENOENT
-        let stop = matches!(errno, Some(22) | Some(2));
-        (ret, stop)
+    use std::os::unix::ffi::OsStrExt;
+    match std::fs::read_link(cstr_to_path(name)) {
+        Ok(target) => {
+            let bytes = target.as_os_str().as_bytes();
+            let len = bytes.len().min(out.len());
+            out[..len].copy_from_slice(&bytes[..len]);
+            (len as i32, false)
+        }
+        Err(err) => {
+            // EINVAL, ENOENT
+            let stop = matches!(err.raw_os_error(), Some(22) | Some(2));
+            (-1, stop)
+        }
     }
 }
 pub(super) fn symlink_error(name: &core::ffi::CStr) {
@@ -474,8 +455,9 @@ pub(super) fn expand(source: &core::ffi::CStr, dest: &mut [u8]) {
 }
 
 pub(super) fn report_stat_pair(name: &core::ffi::CStr) -> Option<(i64, u64)> {
-    let info = stat_file_info(name)?;
-    Some((info.mtime_seconds, info.uid))
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(cstr_to_path(name)).ok()?;
+    Some((meta.mtime(), u64::from(meta.uid())))
 }
 pub(super) fn report_username(uid: u64, out: &mut [u8]) -> i32 {
     // SAFETY: `out` provides `out.len()` writable bytes for `os_get_uname`.
@@ -489,9 +471,7 @@ pub(super) fn attention_error() {
 }
 
 pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
-    let mut info = FileInfo::default();
-    // SAFETY: `name` is a valid NUL-terminated CStr and `info` is a writable `FileInfo`.
-    unsafe { os_fileinfo_link(name.as_ptr().cast(), (&raw mut info).cast()) }
+    std::fs::symlink_metadata(cstr_to_path(name)).is_ok()
 }
 pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> bool {
     // SAFETY: `name` is NUL-terminated and `buffer` is a live `buf_T` on the main thread.
@@ -1082,12 +1062,6 @@ mod tests {
 
     #[test]
     fn test_native_layouts_match_c() {
-        // sizeof(FileInfo), offsetof(FileInfo, stat.st_{mode,uid,mtim.tv_sec,mtim.tv_nsec})
-        assert_eq!(size_of::<FileInfo>(), 160);
-        assert_eq!(offset_of!(FileInfo, mode), 8);
-        assert_eq!(offset_of!(FileInfo, uid), 24);
-        assert_eq!(offset_of!(FileInfo, mtime_seconds), 112);
-        assert_eq!(offset_of!(FileInfo, mtime_nanos), 120);
         // sizeof(OptVal), offsetof(OptVal, data)
         assert_eq!(size_of::<crate::options::OptionValue>(), 24);
         assert_eq!(offset_of!(crate::options::OptionValue, data), 8);
