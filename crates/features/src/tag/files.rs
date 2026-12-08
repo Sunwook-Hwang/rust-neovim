@@ -36,15 +36,7 @@ pub(super) unsafe fn adjust_slashes(path: *mut u8) {
         adjust_slashes_bytes(slice, crate::paths::native::separator_byte());
     }
 }
-#[inline]
-unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    unsafe {
-        let size = crate::text::length(text) + 1;
-        let result = crate::regex::alloc(size).cast();
-        ptr::copy_nonoverlapping(text, result, size);
-        result
-    }
-}
+use crate::allocation::reovim_xstrdup as duplicate;
 pub(super) unsafe fn expand(
     mut filename: *mut u8,
     tag_file: *mut u8,

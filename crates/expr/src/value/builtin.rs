@@ -1,15 +1,7 @@
 //! Evaluator builtin bodies use typed Native editor services.
 use super::*;
+use crate::allocation::reovim_xstrdup as duplicate;
 use builtin_funcs_retired as bfr;
-unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    // SAFETY: `text` is a NUL-terminated C string.
-    unsafe {
-        let length = garray::string_len(text);
-        let out = crate::allocation::xmalloc(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, out, length + 1);
-        out
-    }
-}
 use control::reovim_value_get_string as string;
 macro_rules! builtin {
     ($name:ident,($args:ident,$ret:ident),$body:block) => {

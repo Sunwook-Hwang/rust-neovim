@@ -5,26 +5,14 @@ use super::{
     parser::{self, Fields, Format},
     retired,
 };
+use crate::allocation::reovim_xstrdup as duplicate;
 use crate::{
     storage::buffer,
     value::{self, Value, window},
 };
-use core::ptr;
+use core::{ffi::CStr, ptr};
 const BUFFER_ENTRY: usize = 10168;
 const PATH_FLAGS: u32 = 1;
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe {
-        let n = crate::text::length(p) + 1;
-        let out = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(p, out, n);
-        out
-    }
-}
-unsafe fn free(p: *mut u8) {
-    unsafe {
-        crate::allocation::xfree(p.cast());
-    }
-}
 unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 {
     unsafe {
         let mut node =
@@ -39,21 +27,21 @@ unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 
             while !node.is_null() {
                 let path = crate::paths::native::concat_fnames((*node).name, name);
                 if crate::filesystem::reovim_os_isdir(path) {
-                    free((**slot).name);
+                    crate::allocation::xfree((**slot).name.cast());
                     (**slot).name = path;
                     break;
                 }
-                free(path);
+                crate::allocation::xfree(path.cast());
                 node = (*node).next;
             }
             while (**slot).next != node {
                 let old = (**slot).next;
                 (**slot).next = (*old).next;
-                free((*old).name);
-                free(old.cast());
+                crate::allocation::xfree((*old).name.cast());
+                crate::allocation::xfree(old.cast());
             }
             if node.is_null() {
-                free((**slot).name);
+                crate::allocation::xfree((**slot).name.cast());
                 (**slot).name = duplicate(name);
             }
         }
@@ -62,7 +50,7 @@ unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 
         }
         let old = *slot;
         *slot = (*old).next;
-        free(old.cast());
+        crate::allocation::xfree(old.cast());
         ptr::null_mut()
     }
 }
@@ -71,8 +59,8 @@ unsafe fn pop(slot: *mut *mut Directory) -> *mut u8 {
         if !(*slot).is_null() {
             let old = *slot;
             *slot = (*old).next;
-            free((*old).name);
-            free(old.cast());
+            crate::allocation::xfree((*old).name.cast());
+            crate::allocation::xfree(old.cast());
         }
         if (*slot).is_null() {
             ptr::null_mut()
@@ -87,40 +75,26 @@ unsafe fn guess(list: *mut List, name: *mut u8) -> *mut u8 {
             return ptr::null_mut();
         }
         let mut node = (*(*list).directories).next;
-        let mut full = ptr::null_mut();
+        let mut full: *mut u8 = ptr::null_mut();
         while !node.is_null() {
-            free(full);
+            crate::allocation::xfree(full.cast());
             full = crate::paths::native::concat_fnames((*node).name, name);
             if crate::filesystem::reovim_os_path_exists(full) {
                 break;
             }
             node = (*node).next;
         }
-        free(full);
+        crate::allocation::xfree(full.cast());
         while (*(*list).directories).next != node {
             let old = (*(*list).directories).next;
             (*(*list).directories).next = (*old).next;
-            free((*old).name);
-            free(old.cast());
+            crate::allocation::xfree((*old).name.cast());
+            crate::allocation::xfree(old.cast());
         }
         if node.is_null() {
             ptr::null_mut()
         } else {
             (*node).name
-        }
-    }
-}
-unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
         }
     }
 }
@@ -134,7 +108,7 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         {
             allocated = crate::paths::native::concat_fnames(directory, name);
             if !crate::filesystem::reovim_os_path_exists(allocated) {
-                free(allocated);
+                crate::allocation::xfree(allocated.cast());
                 directory = guess(list, name);
                 allocated = if !directory.is_null() {
                     crate::paths::native::concat_fnames(directory, name)
@@ -149,13 +123,14 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         let cache_ref = retired::qf_last_bufref.get().cast::<buffer::Reference>();
         let b;
         if !(*retired::qf_last_bufname.get()).is_null()
-            && equal(text, *retired::qf_last_bufname.get())
+            && CStr::from_ptr(text.cast()).to_bytes()
+                == CStr::from_ptr((*retired::qf_last_bufname.get()).cast()).to_bytes()
             && window::reovim_bufref_valid(cache_ref.cast())
         {
             b = (*cache_ref).buffer;
-            free(allocated);
+            crate::allocation::xfree(allocated.cast());
         } else {
-            free(*retired::qf_last_bufname.get());
+            crate::allocation::xfree((*retired::qf_last_bufname.get()).cast());
             b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
             *retired::qf_last_bufname.get() = if text == allocated {
                 text
@@ -406,7 +381,7 @@ unsafe fn add(
                 }
             }
         }
-        free(full);
+        crate::allocation::xfree(full.cast());
         (*e).text = duplicate(message);
         (*e).line = lnum;
         (*e).end_line = end;

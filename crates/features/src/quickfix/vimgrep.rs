@@ -514,7 +514,11 @@ unsafe fn files(
                     if !b.is_null() {
                         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                             .field(reovim_state::typed_refs::buf::FLAGS) &= !dummy::FLAGS[0];
-                        if b == *first && (*target).is_null() && !dummy::equal(start, now) {
+                        if b == *first
+                            && (*target).is_null()
+                            && core::ffi::CStr::from_ptr(start.cast()).to_bytes()
+                                != core::ffi::CStr::from_ptr(now.cast()).to_bytes()
+                        {
                             let n = string_len(now) + 1;
                             *target = crate::allocation::xmalloc(n).cast();
                             ptr::copy_nonoverlapping(now, *target, n);

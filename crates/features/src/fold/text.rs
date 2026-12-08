@@ -166,12 +166,6 @@ unsafe fn line(lnum: i32) -> *mut u8 {
         )
     }
 }
-unsafe fn free(p: *mut u8) {
-    // SAFETY: Caller passes a pointer allocated by `reovim_base::array_host::alloc` or null.
-    unsafe {
-        reovim_base::array_host::free(p.cast());
-    }
-}
 unsafe fn cleanup(base: *mut u8) {
     // SAFETY: Caller guarantees `base` is a mutable NUL-terminated buffer and `curbuf`/current window are valid.
     unsafe {
@@ -356,7 +350,7 @@ pub(super) unsafe fn get_text(
                 if *p != 0 {
                     let translated =
                         crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(result, true);
-                    free(result);
+                    reovim_base::array_host::free(result.cast());
                     result = translated;
                 }
             }
@@ -467,7 +461,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
                         break;
                     }
                     let concatenated = reovim_base::text::concat_str_cstr(text, chunk);
-                    free(text);
+                    reovim_base::array_host::free(text.cast());
                     text = concatenated;
                 }
             }

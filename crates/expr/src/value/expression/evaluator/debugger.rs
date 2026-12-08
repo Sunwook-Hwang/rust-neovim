@@ -401,14 +401,7 @@ pub(crate) unsafe fn reovim_debug_has_profiling(
     unsafe { reovim_debug_find(file, filename, 0, retired::prof_ga_ptr(), force) != 0 }
 }
 
-unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    unsafe {
-        let len = crate::garray::string_len(text) + 1;
-        let copy = crate::allocation::xmalloc(len).cast();
-        ptr::copy_nonoverlapping(text, copy, len);
-        copy
-    }
-}
+use crate::allocation::reovim_xstrdup as duplicate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebugBreakpointKind {

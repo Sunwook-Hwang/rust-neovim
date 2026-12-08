@@ -19,7 +19,9 @@ unsafe fn restore(start: *mut u8) {
     unsafe {
         let now = crate::allocation::xmalloc(4096usize).cast();
         crate::filesystem::operations::reovim_os_dirname(now, 4096usize);
-        if !equal(start, now) {
+        if core::ffi::CStr::from_ptr(start.cast()).to_bytes()
+            != core::ffi::CStr::from_ptr(now.cast()).to_bytes()
+        {
             let mut e: Exarg = mem::zeroed();
             e.arg = start;
             e.cmdidx = IDS[usize::from(
@@ -32,20 +34,6 @@ unsafe fn restore(start: *mut u8) {
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
         }
         crate::allocation::xfree(now.cast());
-    }
-}
-pub(super) unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
     }
 }
 pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {

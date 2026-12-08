@@ -194,14 +194,7 @@ unsafe fn swap_message(name: *const u8) -> usize {
         format_swap_message(dst, name_bytes)
     }
 }
-unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    unsafe {
-        let n = crate::text::length(text) + 1;
-        let p = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(text, p, n);
-        p
-    }
-}
+use crate::allocation::reovim_xstrdup as duplicate;
 /// # Safety
 /// The single editor thread owns cache/stack records;recursive callbacks retain the Native live-state contract.
 pub(crate) unsafe fn reovim_tag_control(

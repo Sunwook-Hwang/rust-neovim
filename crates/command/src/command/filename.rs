@@ -150,10 +150,6 @@ pub(crate) fn argopt_value_getter_index(before_eq: &[u8]) -> Option<usize> {
 
 use super::ranges::cur_buffer as buf;
 use native::id;
-unsafe fn free(p: *mut u8) {
-    // SAFETY: `p` is null or allocated by `reovim_xmalloc`.
-    unsafe { reovim_xfree(p.cast()) }
-}
 use reovim_xstrdup as duplicate;
 
 /// Pure Safe Rust filename extension stripper (`:r` / `<` modifier): returns the byte length
@@ -346,7 +342,7 @@ pub unsafe extern "C" fn reovim_replace_cmdline(
         if !(*e).do_ecmd_cmd.is_null() && (*e).do_ecmd_cmd != native::dollar_command() {
             (*e).do_ecmd_cmd = new.offset((*e).do_ecmd_cmd.offset_from(*cmdline));
         }
-        free(*cmdline);
+        reovim_xfree((*cmdline).cast());
         *cmdline = new;
         resume
     }
@@ -385,7 +381,7 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
                 ptr::copy_nonoverlapping(arg, new.add(n + 1), m + 1);
             }
             super::ex_docmd_retired::msg_make(arg);
-            free(*cmdline);
+            reovim_xfree((*cmdline).cast());
             *cmdline = new;
             arg = new;
         }
@@ -525,7 +521,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                             result,
                             native::PATH_SIZE,
                         );
-                        free(result);
+                        reovim_xfree(result.cast());
                     }
                     result = *native::autocmd_name();
                     if result.is_null() {
@@ -630,7 +626,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         } else {
             result = reovim_xmemdupz(result.cast(), length).cast();
         }
-        free(owned);
+        reovim_xfree(owned.cast());
         result
     }
 }
@@ -660,7 +656,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
                 if *error != 0 {
                     emsg(error);
                 }
-                free(result);
+                reovim_xfree(result.cast());
                 return ptr::null_mut();
             }
             if replacement.is_null() {
@@ -676,8 +672,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
             let resume = string_len(new);
             let tail = p.add(used);
             ptr::copy_nonoverlapping(tail, new.add(resume), string_len(tail) + 1);
-            free(replacement);
-            free(result);
+            reovim_xfree(replacement.cast());
+            reovim_xfree(result.cast());
             result = new;
             p = new.add(resume);
         }
@@ -794,7 +790,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
             if repl_slice.contains(&b'$') || repl_slice.contains(&b'~') {
                 let old = repl;
                 repl = super::ex_docmd_retired::expand_env_save(repl);
-                free(old);
+                reovim_xfree(old.cast());
             }
             if (*e).usefilter == 0
                 && escaped == 0
@@ -809,7 +805,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 if repl_slice.iter().any(|b| esc_slice.contains(b)) {
                     let old = repl;
                     repl = super::ex_docmd_retired::vim_strsave_escaped(repl, esc);
-                    free(old);
+                    reovim_xfree(old.cast());
                 }
             }
             if ((*e).usefilter != 0 || (*e).cmdidx == id(28) || (*e).cmdidx == id(29))
@@ -817,10 +813,10 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
             {
                 let old = repl;
                 repl = super::ex_docmd_retired::vim_strsave_escaped(repl, c"!".as_ptr().cast());
-                free(old);
+                reovim_xfree(old.cast());
             }
             p = reovim_replace_cmdline(e, p, used, repl, cmdline);
-            free(repl);
+            reovim_xfree(repl.cast());
         }
         if (*e).argt & id(30) as u32 != 0 && (*e).usefilter == 0 {
             if wild {
@@ -863,7 +859,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     return 0;
                 }
                 reovim_replace_cmdline(e, (*e).arg, string_len((*e).arg), p, cmdline);
-                free(p);
+                reovim_xfree(p.cast());
             }
         }
         1

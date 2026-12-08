@@ -16,15 +16,7 @@ macro_rules! register{
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated string.
-    unsafe {
-        let size = garray::string_len(p) + 1;
-        let out = crate::allocation::xmalloc(size).cast::<u8>();
-        ptr::copy_nonoverlapping(p, out, size);
-        out
-    }
-}
+use crate::allocation::reovim_xstrdup as duplicate;
 register!(getreg_get_regname,reovim_getreg_get_regname,(args:*mut Value)->i32,{
  unsafe{let mut buf=[0u8;65];let name=if (*args).kind!=UNKNOWN{let p=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());if p.is_null(){return 0;}p}else{let p=crate::value::reovim_tv_get_string_buf_chk(ptr::addr_of_mut!((*crate::value::expression::evaluator::eval_host::variable_slot(VIM_REGISTER)).value),buf.as_mut_ptr());if p.is_null(){crate::value::host::empty()}else{p}};if *name==0{i32::from(b'"')}else{i32::from(*name)}}
 });

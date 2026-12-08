@@ -5,37 +5,14 @@ use super::{
     parser::{self, Fields},
     retired,
 };
+use crate::allocation::reovim_xstrdup as duplicate;
 use crate::value::{self, Value};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 const BUFFER_FORMAT: usize = 10824;
 const WINDOW_HISTORY: usize = 1000;
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe {
-        let n = crate::text::length(p) + 1;
-        let out = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(p, out, n);
-        out
-    }
-}
-unsafe fn free(p: *mut u8) {
-    unsafe {
-        crate::allocation::xfree(p.cast());
-    }
-}
-unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-    }
-}
 #[allow(clippy::too_many_arguments)]
 unsafe fn initialize(
     stack: *mut Stack,
@@ -55,7 +32,7 @@ unsafe fn initialize(
         let mut fields: Fields = core::mem::zeroed();
         let mut old = ptr::null_mut();
         let mut result = -1;
-        free(*retired::qf_last_bufname.get());
+        crate::allocation::xfree((*retired::qf_last_bufname.get()).cast());
         *retired::qf_last_bufname.get() = ptr::null_mut();
         parser::reovim_qf_fields_alloc(&mut fields);
         if input::reovim_qf_input_setup(&mut state, encoding, file, value, buffer, first, last) != 0
@@ -82,9 +59,10 @@ unsafe fn initialize(
                 format
             };
             if (*retired::reovim_qf_last_format.get()).is_null()
-                || !equal(*retired::reovim_qf_last_format.get(), format)
+                || CStr::from_ptr((*retired::reovim_qf_last_format.get()).cast()).to_bytes()
+                    != CStr::from_ptr(format.cast()).to_bytes()
             {
-                free(*retired::reovim_qf_last_format.get());
+                crate::allocation::xfree((*retired::reovim_qf_last_format.get()).cast());
                 *retired::reovim_qf_last_format.get() = ptr::null_mut();
                 parser::reovim_qf_efm_free(retired::reovim_qf_format_cache.get());
                 *retired::reovim_qf_format_cache.get() = parser::reovim_qf_efm_parse(format);

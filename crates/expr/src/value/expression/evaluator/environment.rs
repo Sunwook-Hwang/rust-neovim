@@ -18,14 +18,7 @@ macro_rules! environment {
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn duplicate(text: *const u8, len: usize) -> *mut u8 {
-    unsafe {
-        let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, len);
-        *p.add(len) = 0;
-        p
-    }
-}
+use crate::allocation::xmemdupz;
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let p = crate::value::reovim_tv_get_string_buf_chk(tv, buf);
@@ -71,7 +64,7 @@ environment!(f_environ, reovim_f_environ, (args: *mut Value, ret: *mut Value) ->
             let key = if MICROSOFT {
                 environment_funcs_retired::reovim_environment_uppercase(text)
             } else {
-                duplicate(text, len)
+                xmemdupz(text.cast(), len)
             };
             *text.add(len) = saved;
             if !crate::value::reovim_tv_dict_find((*ret).data.dict, key, len as isize).is_null() {
@@ -97,7 +90,7 @@ if (*args.add(1)).kind==SPECIAL && (*args.add(1)).data.small==0{funcs_retired::n
 environment!(get_xdg_var_list,reovim_xdg_var_list,(kind:i32,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let list=crate::value::reovim_tv_list_alloc(-2);(*ret).kind=LIST;(*ret).data.list=list;(*list).refs+=1;let dirs=environment_funcs_retired::reovim_environment_xdg(kind);if dirs.is_null(){return;}let mut cursor=ptr::null();let app=environment_funcs_retired::reovim_environment_app(false);
-  loop{let mut len=0;let mut dir=ptr::null();cursor=funcs_retired::native::vim_env_iter(SEPARATOR,dirs,cursor,&mut dir,&mut len);if !dir.is_null() && len>0{let entry=funcs_retired::native::concat_fnames_realloc(duplicate(dir,len),app,true);crate::value::reovim_tv_list_append_allocated_string(list,entry);}
+  loop{let mut len=0;let mut dir=ptr::null();cursor=funcs_retired::native::vim_env_iter(SEPARATOR,dirs,cursor,&mut dir,&mut len);if !dir.is_null() && len>0{let entry=funcs_retired::native::concat_fnames_realloc(xmemdupz(dir.cast(),len),app,true);crate::value::reovim_tv_list_append_allocated_string(list,entry);}
 if cursor.is_null(){break;}}crate::allocation::xfree(dirs.cast());
  }
 });
@@ -110,7 +103,8 @@ environment!(f_stdpath,reovim_f_stdpath,(args:*mut Value,ret:*mut Value)->(),{
  }
 });
 environment!(f_hostname,reovim_f_hostname,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=args;let mut buf=[0u8;256];funcs_retired::native::os_get_hostname(buf.as_mut_ptr(),256);(*ret).kind=STRING;(*ret).data.string=duplicate(buf.as_ptr(),garray::string_len(buf.as_ptr()));}
+ // SAFETY: `buf` is a 256-byte writable stack buffer and `ret` is a valid writable `Value`.
+ unsafe{let _=args;let mut buf=[0u8;256];funcs_retired::native::os_get_hostname(buf.as_mut_ptr(),256);(*ret).kind=STRING;(*ret).data.string=xmemdupz(buf.as_ptr().cast(),garray::string_len(buf.as_ptr()));}
 });
 environment!(f_getpid,reovim_f_getpid,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=funcs_retired::native::os_get_pid();}});
 environment!(f_localtime,reovim_f_localtime,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=environment_funcs_retired::reovim_environment_time();}});
@@ -153,7 +147,7 @@ environment!(f_reltime,reovim_f_reltime,(args:*mut Value,ret:*mut Value)->(),{
 });
 environment!(f_reltimestr,reovim_f_reltimestr,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
- unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let mut time=0;if list2proftime(args,&mut time)==1{let text=funcs_retired::native::profile_msg(time);(*ret).data.string=duplicate(text,garray::string_len(text));}}
+ unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let mut time=0;if list2proftime(args,&mut time)==1{let text=funcs_retired::native::profile_msg(time);(*ret).data.string=xmemdupz(text.cast(),garray::string_len(text));}}
 });
 environment!(f_reltimefloat,reovim_f_reltimefloat,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.

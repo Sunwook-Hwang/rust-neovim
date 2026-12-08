@@ -77,70 +77,87 @@ fn decimal(n: i32, out: &mut [u8; 11]) -> &[u8] {
     }
     &out[i..]
 }
+/// Pure Safe Rust formatter for a quickfix entry's `line[-end_line][ col col[-end_col]]` range.
+pub(crate) fn format_qf_range(
+    line: i32,
+    end_line: i32,
+    column: i32,
+    end_column: i32,
+    output: &mut [u8; 64],
+) -> usize {
+    let mut len = 0;
+    let mut digits = [0u8; 11];
+    let mut add = |prefix: &[u8], n: i32| {
+        output[len..len + prefix.len()].copy_from_slice(prefix);
+        len += prefix.len();
+        let d = decimal(n, &mut digits);
+        output[len..len + d.len()].copy_from_slice(d);
+        len += d.len();
+    };
+    add(b"", line);
+    if end_line > 0 && line != end_line {
+        add(b"-", end_line);
+    }
+    if column > 0 {
+        add(b" col ", column);
+        if end_column > 0 && column != end_column {
+            add(b"-", end_column);
+        }
+    }
+    len
+}
+
+/// Pure Safe Rust formatter for quickfix error type + optional padded error number.
+pub(crate) fn format_qf_type_label(c: i32, n: i32, out: &mut [u8]) -> usize {
+    let mut single = [b' ', c as u8];
+    let prefix: &[u8] = match c {
+        87 | 119 => b" warning",
+        73 | 105 => b" info",
+        78 | 110 => b" note",
+        69 | 101 => b" error",
+        0 if n > 0 => b" error",
+        0 | 1 => b"",
+        _ => {
+            single[1] = c as u8;
+            &single
+        }
+    };
+    let mut len = prefix.len();
+    out[..len].copy_from_slice(prefix);
+    if n > 0 {
+        out[len] = b' ';
+        len += 1;
+        let mut digits = [0u8; 11];
+        let number = decimal(n, &mut digits);
+        let width = number.len().max(3);
+        let pad = width - number.len();
+        out[len..len + pad].fill(b' ');
+        len += pad;
+        out[len..len + number.len()].copy_from_slice(number);
+        len += number.len();
+    }
+    out[len] = 0;
+    len
+}
+
 unsafe fn range(gap: *mut GArray, e: *const Entry) {
+    // SAFETY: `gap` and `e` are valid main-thread pointers; `IOSIZE > 64`.
     unsafe {
         let mut output = [0u8; 64];
-        let mut len = 0;
-        let mut digits = [0; 11];
         let e = &*e;
-        let mut add = |prefix: &[u8], n| {
-            output[len..len + prefix.len()].copy_from_slice(prefix);
-            len += prefix.len();
-            let d = decimal(n, &mut digits);
-            output[len..len + d.len()].copy_from_slice(d);
-            len += d.len();
-        };
-        add(b"", e.line);
-        if e.end_line > 0 && e.line != e.end_line {
-            add(b"-", e.end_line);
-        }
-        if e.column > 0 {
-            add(b" col ", e.column);
-            if e.end_column > 0 && e.column != e.end_column {
-                add(b"-", e.end_column);
-            }
-        }
+        let len = format_qf_range(e.line, e.end_line, e.column, e.end_column, &mut output);
         let io = retired::iobuff_ptr();
-        // Native IOSIZE is larger than the maximum four i32 fields plus separators.
         ptr::copy_nonoverlapping(output.as_ptr(), io, len);
         *io.add(len) = 0;
         garray::reovim_ga_concat_len(gap, io, len);
     }
 }
 unsafe fn types(c: i32, n: i32) -> *mut u8 {
+    // SAFETY: `reovim_qf_render_number` is a 32-byte editor-thread scratch buffer.
     unsafe {
-        let short_type = retired::reovim_qf_render_short.get().cast::<u8>();
-        let prefix = match c {
-            87 | 119 => c" warning".as_ptr().cast(),
-            73 | 105 => c" info".as_ptr().cast(),
-            78 | 110 => c" note".as_ptr().cast(),
-            69 | 101 => c" error".as_ptr().cast(),
-            0 if n > 0 => c" error".as_ptr().cast(),
-            0 | 1 => c"".as_ptr().cast(),
-            _ => {
-                *short_type = b' ';
-                *short_type.add(1) = c as u8;
-                *short_type.add(2) = 0;
-                short_type
-            }
-        };
-        if n <= 0 {
-            return prefix.cast_mut();
-        }
-        let len = crate::text::length(prefix);
         let out = retired::reovim_qf_render_number.get().cast::<u8>();
-        ptr::copy_nonoverlapping(prefix, out, len);
-        *out.add(len) = b' ';
-        let mut digits = [0; 11];
-        let number = decimal(n, &mut digits);
-        let width = number.len().max(3);
-        ptr::write_bytes(out.add(len + 1), b' ', width - number.len());
-        ptr::copy_nonoverlapping(
-            number.as_ptr(),
-            out.add(len + 1 + width - number.len()),
-            number.len(),
-        );
-        *out.add(len + 1 + width) = 0;
+        let slice = core::slice::from_raw_parts_mut(out, 32);
+        format_qf_type_label(c, n, slice);
         out
     }
 }
@@ -295,3 +312,27 @@ pub unsafe extern "C" fn reovim_qf_render_line(
     unsafe { line(b, n, e, directory, custom, first) }
 }
 export!(reovim_qf_render_callback, (l:*mut List,win:i32,first:i32,last:i32) -> *mut value::List, callback);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_qf_range_and_type_label_match_vim_format() {
+        let mut buf = [0u8; 64];
+        let n = format_qf_range(10, 0, 0, 0, &mut buf);
+        assert_eq!(&buf[..n], b"10");
+        let n = format_qf_range(10, 12, 3, 8, &mut buf);
+        assert_eq!(&buf[..n], b"10-12 col 3-8");
+
+        let mut tbuf = [0u8; 32];
+        let n = format_qf_type_label(b'E' as i32, 42, &mut tbuf);
+        assert_eq!(&tbuf[..n], b" error  42");
+        let n = format_qf_type_label(b'W' as i32, 0, &mut tbuf);
+        assert_eq!(&tbuf[..n], b" warning");
+        let n = format_qf_type_label(b'X' as i32, 7, &mut tbuf);
+        assert_eq!(&tbuf[..n], b" X   7");
+        let n = format_qf_type_label(0, 0, &mut tbuf);
+        assert_eq!(&tbuf[..n], b"");
+    }
+}

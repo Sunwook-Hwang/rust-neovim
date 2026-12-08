@@ -15,14 +15,7 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *mut u8 {
         }
     }
 }
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe {
-        let n = garray::string_len(p);
-        let out = crate::allocation::xmalloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(p, out, n + 1);
-        out
-    }
-}
+use crate::allocation::reovim_xstrdup as duplicate;
 unsafe fn setup(c: *mut Conversion, from: *mut u8, to: *mut u8) {
     unsafe {
         mbyte::reovim_convert_setup_ext(c, from, true, to, true);

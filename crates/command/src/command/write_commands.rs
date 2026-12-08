@@ -53,9 +53,6 @@ fn id(i: usize) -> i32 {
 }
 use super::ranges::cur_buffer as buf;
 use super::ranges::cur_window as win;
-unsafe fn free(p: *mut u8) {
-    unsafe { reovim_xfree(p.cast()) }
-}
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
 pub unsafe extern "C-unwind" fn reovim_write_secure() -> bool {
@@ -107,7 +104,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8) {
                 name
             },
         );
-        free(name);
+        reovim_xfree(name.cast());
         (*super::ex_cmds_retired::write_native::new_buffer()).buffer = ptr::null_mut();
         (*super::ex_cmds_retired::write_native::new_buffer()).free_count = 0;
     }
@@ -215,8 +212,8 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
                     *super::slot_at::<i32>(old, super::ex_cmds_retired::write_native::offsets(), 6);
             }
         }
-        free(full);
-        free(short);
+        reovim_xfree(full.cast());
+        reovim_xfree(short.cast());
         crate::autocmd::apply_autocmds(id(3), ptr::null(), ptr::null(), false, buf());
         crate::value::window::frame::direct::do_autochdir();
         1
@@ -284,7 +281,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             if crate::storage::undo::reovim_undo_current_changed() {
                 *super::buffer_commands::no_wait() -= 1;
                 super::ex_cmds_retired::no_write_message();
-                free(owned);
+                reovim_xfree(owned.cast());
                 return id(8);
             }
         }
@@ -315,7 +312,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
                 id(7)
             }
         };
-        free(owned);
+        reovim_xfree(owned.cast());
         result
     }
 }
