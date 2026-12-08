@@ -1051,8 +1051,8 @@ mod tests {
         assert_eq!(offset_of!(FileInfo, mtime_seconds), 112);
         assert_eq!(offset_of!(FileInfo, mtime_nanos), 120);
         // sizeof(OptVal), offsetof(OptVal, data); sizeof(StringBuilder)
-        assert_eq!(size_of::<OptVal>(), 24);
-        assert_eq!(offset_of!(OptVal, data), 8);
+        assert_eq!(size_of::<crate::options::OptionValue>(), 24);
+        assert_eq!(offset_of!(crate::options::OptionValue, data), 8);
         assert_eq!(size_of::<StringBuilder>(), 24);
         assert_eq!(offset_of!(StringBuilder, items), 16);
     }
