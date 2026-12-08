@@ -609,6 +609,37 @@ parser!(eval_lit_dict, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut Eva
         }
     }
 });
+/// Pure Safe Rust cluster length over a slice `bytes` (clamped to `1..=bytes.len()`, `0` if empty).
+#[inline]
+fn cluster_len_slice_bytes(bytes: &[u8], arabic: bool) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first == 0 {
+        return 1;
+    }
+    if first < 0x80 {
+        let second = bytes.get(1).copied().unwrap_or(0);
+        if second < 0x80 && !(first == b'\r' && second == b'\n') {
+            return 1;
+        }
+    }
+    reovim_base::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
+        reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state))
+    })
+    .min(bytes.len())
+    .max(1)
+}
+
+/// Pure Safe Rust horizontal ASCII whitespace (`' '` or `'\t'`) prefix length.
+#[inline]
+fn skip_ascii_horiz_ws(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
 /// Pure Safe Rust decoder for backslash escapes inside double-quoted Vimscript strings
 /// (`\b`, `\e`, `\f`, `\n`, `\r`, `\t`, `\xHH`, `\XHH`, `\uHHHH`, `\UHHHHHHHH`, and octal `\0`..`\7`).
 /// `rest` starts immediately after `\`. Returns `Some(consumed)` when handled without `\<special>`
@@ -655,6 +686,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
         let source = *arg;
         let source_cstr = CStr::from_ptr(source.cast());
         let source_bytes = source_cstr.to_bytes();
+        let arabic = crate::value::mbyte::arabic_shaping();
         let off = usize::from(!interpolate);
         let mut idx = off;
         while idx < source_bytes.len() && source_bytes[idx] != b'"' {
@@ -689,9 +721,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                     return 0;
                 }
             }
-            let step = cluster(&e.expression, source.add(idx))
-                .max(1)
-                .min(source_bytes.len() - idx);
+            let step = cluster_len_slice_bytes(&source_bytes[idx..], arabic);
             idx += step;
         }
         if source_bytes.get(idx) != Some(&b'"')
@@ -729,16 +759,12 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                     if n != 0 {
                         out.extend_from_slice(&special[..n as usize]);
                     } else {
-                        let step = cluster(&e.expression, source.add(pos))
-                            .max(1)
-                            .min(source_bytes.len() - pos);
+                        let step = cluster_len_slice_bytes(&source_bytes[pos..], arabic);
                         out.extend_from_slice(&source_bytes[pos..pos + step]);
                         pos += step;
                     }
                 } else {
-                    let step = cluster(&e.expression, source.add(pos))
-                        .max(1)
-                        .min(source_bytes.len() - pos);
+                    let step = cluster_len_slice_bytes(&source_bytes[pos..], arabic);
                     out.extend_from_slice(&source_bytes[pos..pos + step]);
                     pos += step;
                 }
@@ -749,9 +775,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                     }
                     pos += 1;
                 }
-                let step = cluster(&e.expression, source.add(pos))
-                    .max(1)
-                    .min(source_bytes.len() - pos);
+                let step = cluster_len_slice_bytes(&source_bytes[pos..], arabic);
                 out.extend_from_slice(&source_bytes[pos..pos + step]);
                 pos += step;
             }
@@ -1398,13 +1422,11 @@ pub unsafe extern "C-unwind" fn reovim_buf_byteidx_to_charidx(
         {
             return -1;
         }
-        let frame = fresh_frame();
+        let arabic = crate::value::mbyte::arabic_shaping();
         let line = line.min(buf_ref.read(reovim_state::typed_refs::buf::LINES));
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
         let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        byteidx_to_charidx_bytes(bytes, byte, |rest| {
-            cluster(&frame.expression, rest.as_ptr())
-        })
+        byteidx_to_charidx_bytes(bytes, byte, |rest| cluster_len_slice_bytes(rest, arabic))
     }
 }
 
@@ -1426,12 +1448,12 @@ pub unsafe extern "C-unwind" fn reovim_buf_charidx_to_byteidx(
         {
             return -1;
         }
-        let frame = fresh_frame();
+        let arabic = crate::value::mbyte::arabic_shaping();
         let line = line.min(buf_ref.read(reovim_state::typed_refs::buf::LINES));
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
         let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
         charidx_to_byteidx_bytes(bytes, character, |rest| {
-            cluster(&frame.expression, rest.as_ptr())
+            cluster_len_slice_bytes(rest, arabic)
         })
     }
 }
@@ -1916,15 +1938,14 @@ fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(i32, &mut Value) -> R) -> R 
     f(index, value)
 }
 
-pub(super) fn set_reg_var(e: &EvaluatorFrame, register: i32) {
-    with_vim_var(VimVarSlot::Register, |index, value| {
+pub(super) fn set_reg_var(register: i32) {
+    with_vim_var(VimVarSlot::Register, |_, value| {
         let matches = TypvalRef::from_ref(value)
             .as_nonnull_str_bytes()
             .is_some_and(|b| i32::from(b.first().copied().unwrap_or(0) as i8) == register);
         if !matches {
-            let name = [normalize_reg_var_byte(register), 0];
-            // SAFETY: `index` is `VimVarSlot::Register` and `name` is a 2-byte NUL-terminated buffer.
-            unsafe { set_vim_var_string(e, index, name.as_ptr(), 1) };
+            safe_tv::clear_val(value);
+            safe_tv::set_string_bytes(value, &[normalize_reg_var_byte(register)]);
         }
     });
 }
@@ -1943,15 +1964,6 @@ fn swap_vim_var_string(slot: VimVarSlot, old: *mut u8) -> *mut u8 {
         }
     })
 }
-
-parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
-    let _ = e;
-    swap_vim_var_string(VimVarSlot::Exception, old)
-});
-parser!(v_throwpoint, (e, old: *mut u8) -> *mut u8, {
-    let _ = e;
-    swap_vim_var_string(VimVarSlot::Throwpoint, old)
-});
 fn set_vcount(count: i64, count1: i64, previous: bool) {
     if previous {
         let cur = with_vim_var(VimVarSlot::Count, |_, value| {
@@ -2761,27 +2773,25 @@ pub(super) fn encode_check_json_key_ref(tv: &Value, msgpack_str_list: *const Lis
     if safe_tv::value_len(tv) != Some(2) {
         return false;
     }
-    let Some(dict_ref) = as_dict_ref(tv) else {
+    let Some(dict) = safe_tv::dict_ref(tv) else {
         return false;
     };
-    let Some(tag) = dict_ref.find_value(b"_TYPE") else {
+    let dict_ref = reovim_features::safe_facade::DictRef::from_ref(dict);
+    let Some(tag) = dict_ref.find("_TYPE") else {
         return false;
     };
-    if tag.kind() != LIST
-        || TypvalRef::from_ref(value_ref_inner(tag))
-            .as_list_ptr()
-            .map_or(ptr::null(), |p| p.cast_const())
-            != msgpack_str_list
+    if tag.kind() != reovim_features::safe_facade::TypvalKind::List
+        || tag.as_list_ptr().map_or(ptr::null(), |p| p.cast_const()) != msgpack_str_list
     {
         return false;
     }
-    let Some(value) = dict_ref.find_value(b"_VAL") else {
+    let Some(value) = dict_ref.find("_VAL") else {
         return false;
     };
-    if value.kind() != LIST {
+    if value.kind() != reovim_features::safe_facade::TypvalKind::List {
         return false;
     }
-    let Some(list) = as_list_ref(value_ref_inner(value)) else {
+    let Some(list) = safe_tv::list_ref(value.as_raw()).map(ListRef::from_ref) else {
         return true;
     };
     list.iter()
@@ -2794,12 +2804,13 @@ pub(super) fn value_ref_inner<'a>(v: crate::value::ValueRef<'a>) -> &'a Value {
     unsafe { &*v.as_ptr() }
 }
 
-parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
-    let _ = e;
+/// # Safety
+/// `tv` is a live `Value`.
+pub unsafe extern "C-unwind" fn reovim_encode_check_json_key(tv: *const Value) -> bool {
     // SAFETY: `tv` is a live `Value`.
     let tv_ref = unsafe { &*tv };
     encode_check_json_key_ref(tv_ref, crate::value::decode::msgpack_type_list(4))
-});
+}
 #[inline]
 fn format_json_unicode_escape(c: i32) -> [u8; 6] {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -2955,6 +2966,40 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
     }
 });
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConvPathSegment<'a> {
+    DictKey(&'a [u8]),
+    ListIndex(i32),
+    SpecialMapEntry { key: &'a [u8], index: i32 },
+    Raw(&'a [u8]),
+    Argument(i32),
+}
+
+/// Pure Safe Rust formatter for one conversion-error path segment.
+fn append_conv_path_segment(out: &mut Vec<u8>, seg: ConvPathSegment<'_>) {
+    use std::io::Write;
+    match seg {
+        ConvPathSegment::DictKey(key) => {
+            out.extend_from_slice(b"key ");
+            out.extend_from_slice(key);
+        }
+        ConvPathSegment::ListIndex(idx) => {
+            let _ = write!(out, "index {idx}");
+        }
+        ConvPathSegment::SpecialMapEntry { key, index } => {
+            out.extend_from_slice(b"key ");
+            out.extend_from_slice(key);
+            let _ = write!(out, " at index {index} from special map");
+        }
+        ConvPathSegment::Raw(bytes) => {
+            out.extend_from_slice(bytes);
+        }
+        ConvPathSegment::Argument(idx) => {
+            let _ = write!(out, "argument {idx}");
+        }
+    }
+}
+
 pub(super) fn conv_error_entries(
     message: &CStr,
     entries: &[ConversionValue],
@@ -2967,7 +3012,7 @@ pub(super) fn conv_error_entries(
             if i != 0 {
                 out.extend_from_slice(b", ");
             }
-            let path = match v.kind {
+            match v.kind {
                 0 => {
                     let dict = v.data.dict;
                     let slot = if dict.slot.is_null() {
@@ -2984,7 +3029,12 @@ pub(super) fn conv_error_entries(
                     };
                     let key =
                         OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::String));
-                    encoding::retired::reovim_codec_path(0, 0, key.as_ptr())
+                    let key_bytes = if key.is_null() {
+                        &b""[..]
+                    } else {
+                        CStr::from_ptr(key.as_ptr().cast()).to_bytes()
+                    };
+                    append_conv_path_segment(&mut out, ConvPathSegment::DictKey(key_bytes));
                 }
                 1 | 2 => {
                     let list = v.data.list;
@@ -3004,34 +3054,50 @@ pub(super) fn conv_error_entries(
                         || item.is_null()
                         || ((*item).value.kind != LIST && list_len((*item).value.data.list) <= 0)
                     {
-                        encoding::retired::reovim_codec_path(1, idx, ptr::null())
+                        append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(idx));
                     } else {
                         let first = first((*item).value.data.list);
                         debug_assert!(!first.is_null());
                         let mut tv = (*first).value;
                         let key =
                             OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::Echo));
-                        encoding::retired::reovim_codec_path(2, idx, key.as_ptr())
+                        let key_bytes = if key.is_null() {
+                            &b""[..]
+                        } else {
+                            CStr::from_ptr(key.as_ptr().cast()).to_bytes()
+                        };
+                        append_conv_path_segment(
+                            &mut out,
+                            ConvPathSegment::SpecialMapEntry {
+                                key: key_bytes,
+                                index: idx,
+                            },
+                        );
                     }
                 }
-                3 => match v.data.partial.stage {
-                    0 => std::process::abort(),
-                    1 => crate::value::typval_retired::reovim_value_translate(
-                        c"partial".as_ptr().cast(),
-                    ),
-                    _ => crate::value::typval_retired::reovim_value_translate(
-                        c"partial self dictionary".as_ptr().cast(),
-                    ),
-                },
+                3 => {
+                    let translated = match v.data.partial.stage {
+                        0 => std::process::abort(),
+                        1 => crate::value::typval_retired::reovim_value_translate(
+                            c"partial".as_ptr().cast(),
+                        ),
+                        _ => crate::value::typval_retired::reovim_value_translate(
+                            c"partial self dictionary".as_ptr().cast(),
+                        ),
+                    };
+                    if !translated.is_null() {
+                        append_conv_path_segment(
+                            &mut out,
+                            ConvPathSegment::Raw(CStr::from_ptr(translated.cast()).to_bytes()),
+                        );
+                    }
+                }
                 4 => {
                     let args = v.data.arguments;
                     let index = args.argument.offset_from(args.argv) as i32 - 1;
-                    encoding::retired::reovim_codec_path(3, index, ptr::null())
+                    append_conv_path_segment(&mut out, ConvPathSegment::Argument(index));
                 }
-                _ => ptr::null(),
-            };
-            if !path.is_null() {
-                out.extend_from_slice(CStr::from_ptr(path.cast()).to_bytes());
+                _ => {}
             }
         }
         out.push(0);
@@ -3082,6 +3148,20 @@ parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mu
         })
     }
 });
+/// Pure Safe Rust extractor converting an evaluated `'foldexpr'` `Value` into `(level, prefix)`.
+#[inline]
+fn resolve_foldexpr_value(tv: &Value) -> (i32, i32) {
+    let value = TypvalRef::from_ref(tv);
+    if let Some(n) = value.as_number() {
+        (n as i32, 0)
+    } else if let Some(bytes) = value.as_nonnull_str_bytes() {
+        let (parsed_prefix, level) = parse_foldexpr_string_bytes(bytes);
+        (level as i32, parsed_prefix.map_or(0, i32::from))
+    } else {
+        (0, 0)
+    }
+}
+
 /// Option indexes of 'foldexpr' / 'foldtext' (upstream passes `kOptFoldexpr` / `kOptFoldtext`).
 use crate::options::ids::{K_OPT_FOLDEXPR, K_OPT_FOLDTEXT};
 parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
@@ -3093,9 +3173,8 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
             whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
         let next_sctx = super::retired::hosts::reovim_parser_window_context(window);
         let _lock = EvalLockGuard::enter(sandbox, true, Some(next_sctx));
-        *prefix = 0;
         let mut tv = OwnedValue::empty();
-        let result = if eval0_simple_funccal(
+        let (level, parsed_prefix) = if eval0_simple_funccal(
             e,
             source,
             tv.as_mut_ptr(),
@@ -3103,24 +3182,14 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
             eval_host::evaluate_context(),
         ) == 0
         {
-            0
+            (0, 0)
         } else {
-            let value = TypvalRef::from_ref(tv.as_value());
-            if let Some(n) = value.as_number() {
-                n
-            } else if let Some(bytes) = value.as_nonnull_str_bytes() {
-                let (parsed_prefix, level) = parse_foldexpr_string_bytes(bytes);
-                if let Some(ch) = parsed_prefix {
-                    *prefix = i32::from(ch);
-                }
-                level
-            } else {
-                0
-            }
+            resolve_foldexpr_value(tv.as_value())
         };
+        *prefix = parsed_prefix;
         drop(tv);
         clear_evalarg(e, eval_host::evaluate_context(), ptr::null_mut());
-        result as i32
+        level
     }
 });
 parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
@@ -3329,10 +3398,18 @@ parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: b
 /// # Safety
 /// Caller upholds `reovim_set_reg_var` contract.
 pub unsafe extern "C-unwind" fn reovim_set_reg_var(register: i32) {
-    set_reg_var(&fresh_frame(), register);
+    set_reg_var(register);
 }
-parser_export!(v_exception, reovim_v_exception, (old: *mut u8) -> *mut u8);
-parser_export!(v_throwpoint, reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
+/// # Safety
+/// Caller upholds `reovim_v_exception` contract.
+pub unsafe extern "C-unwind" fn reovim_v_exception(old: *mut u8) -> *mut u8 {
+    swap_vim_var_string(VimVarSlot::Exception, old)
+}
+/// # Safety
+/// Caller upholds `reovim_v_throwpoint` contract.
+pub unsafe extern "C-unwind" fn reovim_v_throwpoint(old: *mut u8) -> *mut u8 {
+    swap_vim_var_string(VimVarSlot::Throwpoint, old)
+}
 /// # Safety
 /// Caller upholds `reovim_set_vcount` contract.
 pub unsafe extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
@@ -3356,7 +3433,6 @@ parser_export!(get_func_tv, reovim_get_func_tv, (name: *const u8, length: i32, r
 parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());
 parser_export!(encode_init_lrstate, reovim_encode_init_lrstate, (list:*const List) -> ListReader);
 parser_export!(encode_read_from_list, reovim_encode_read_from_list, (state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize) -> i32);
-parser_export!(encode_check_json_key, reovim_encode_check_json_key, (tv:*const Value) -> bool);
 parser_export!(convert_to_json_string, reovim_convert_to_json_string, (array:*mut GArray, source:*const u8, len:usize) -> i32);
 parser_export!(conv_error, reovim_conv_error, (message:*const u8, stack:*const c_void, object:*const u8) -> i32);
 parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
@@ -3391,8 +3467,9 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
         let mut len = if bytes.starts_with(b"v:lua.") {
             lua = name.add(6);
             let skipped = skip_luafunc_name_bytes(&bytes[6..]);
-            *arg = crate::text::reovim_text_skipwhite(lua.add(skipped));
-            (*arg).offset_from(lua) as i32
+            let ws = skip_ascii_horiz_ws(&bytes[6 + skipped..]);
+            *arg = lua.add(skipped + ws);
+            (skipped + ws) as i32
         } else {
             let n = get_name_len(e, arg.cast(), alias.slot_mut(), evaluate, true);
             if !alias.is_null() {
@@ -3819,6 +3896,94 @@ mod fold_option_index_tests {
         assert_eq!(
             super::scan_interp_chunk(b"bad } brace"),
             InterpScan::StrayCurly
+        );
+    }
+
+    #[test]
+    fn cluster_len_and_skip_ascii_horiz_ws_match_expected() {
+        assert_eq!(super::cluster_len_slice_bytes(b"", false), 0);
+        assert_eq!(super::cluster_len_slice_bytes(b"\0x", false), 1);
+        assert_eq!(super::cluster_len_slice_bytes(b"abc", false), 1);
+        assert_eq!(super::cluster_len_slice_bytes(b"\r\nx", false), 2);
+        assert_eq!(
+            super::cluster_len_slice_bytes("éx".as_bytes(), false),
+            "é".len()
+        );
+        assert_eq!(
+            super::cluster_len_slice_bytes("😀x".as_bytes(), false),
+            "😀".len()
+        );
+
+        assert_eq!(super::skip_ascii_horiz_ws(b""), 0);
+        assert_eq!(super::skip_ascii_horiz_ws(b"foo"), 0);
+        assert_eq!(super::skip_ascii_horiz_ws(b" \t foo"), 3);
+        assert_eq!(super::skip_ascii_horiz_ws(b"\t\t"), 2);
+    }
+
+    #[test]
+    fn resolve_foldexpr_value_decodes_numbers_strings_and_unknown() {
+        use crate::value::{NUMBER, Payload, STRING, UNKNOWN, Value};
+
+        let num = Value {
+            kind: NUMBER,
+            lock: 0,
+            data: Payload { number: 3 },
+        };
+        assert_eq!(super::resolve_foldexpr_value(&num), (3, 0));
+
+        let mut s_prefixed = *b">2\0";
+        let str_prefixed = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: s_prefixed.as_mut_ptr(),
+            },
+        };
+        assert_eq!(
+            super::resolve_foldexpr_value(&str_prefixed),
+            (2, i32::from(b'>'))
+        );
+
+        let mut s_neg = *b"-1\0";
+        let str_neg = Value {
+            kind: STRING,
+            lock: 0,
+            data: Payload {
+                string: s_neg.as_mut_ptr(),
+            },
+        };
+        assert_eq!(super::resolve_foldexpr_value(&str_neg), (-1, 0));
+
+        let unk = Value {
+            kind: UNKNOWN,
+            lock: 0,
+            data: Payload { number: 0 },
+        };
+        assert_eq!(super::resolve_foldexpr_value(&unk), (0, 0));
+    }
+
+    #[test]
+    fn append_conv_path_segment_formats_all_variants() {
+        use super::ConvPathSegment;
+        let mut out = Vec::new();
+        super::append_conv_path_segment(&mut out, ConvPathSegment::DictKey(b"'foo'"));
+        out.extend_from_slice(b", ");
+        super::append_conv_path_segment(&mut out, ConvPathSegment::ListIndex(3));
+        out.extend_from_slice(b", ");
+        super::append_conv_path_segment(
+            &mut out,
+            ConvPathSegment::SpecialMapEntry {
+                key: b"EXT",
+                index: 1,
+            },
+        );
+        out.extend_from_slice(b", ");
+        super::append_conv_path_segment(&mut out, ConvPathSegment::Raw(b"partial"));
+        out.extend_from_slice(b", ");
+        super::append_conv_path_segment(&mut out, ConvPathSegment::Argument(2));
+        assert_eq!(
+            String::from_utf8(out).expect("valid utf8"),
+            "key 'foo', index 3, key EXT at index 1 from special map, partial, argument 2"
         );
     }
 }
