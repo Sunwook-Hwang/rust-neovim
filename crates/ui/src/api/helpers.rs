@@ -1273,15 +1273,15 @@ fn resolve_key_field_pure(
             Some(ApiValue::Dict(d)) => Ok(KeyFieldValue::Dict(d)),
             _ => Err(KeyFieldError::ExpectedKind(ApiObjectKind::Dict)),
         },
-        expected_kind @ (ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage) => {
-            match decoded {
-                Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Handle(n as i32)),
-                Some(ApiValue::Handle(hk, n)) if hk == expected_kind => {
-                    Ok(KeyFieldValue::Handle(n as i32))
-                }
-                _ => Err(KeyFieldError::ExpectedKind(expected_kind)),
+        expected_kind
+        @ (ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage) => match decoded
+        {
+            Some(ApiValue::Integer(n)) => Ok(KeyFieldValue::Handle(n as i32)),
+            Some(ApiValue::Handle(hk, n)) if hk == expected_kind => {
+                Ok(KeyFieldValue::Handle(n as i32))
             }
-        }
+            _ => Err(KeyFieldError::ExpectedKind(expected_kind)),
+        },
         ApiObjectKind::LuaRef => Err(KeyFieldError::LuaOnly),
         ApiObjectKind::ScriptRef => std::process::abort(),
     }
@@ -2463,9 +2463,18 @@ mod tests {
 
     #[test]
     fn decode_bool_value_and_empty_message_are_pure() {
-        assert_eq!(decode_bool_value(Some(ApiValue::Boolean(true)), false), Some(true));
-        assert_eq!(decode_bool_value(Some(ApiValue::Integer(0)), true), Some(false));
-        assert_eq!(decode_bool_value(Some(ApiValue::Integer(7)), false), Some(true));
+        assert_eq!(
+            decode_bool_value(Some(ApiValue::Boolean(true)), false),
+            Some(true)
+        );
+        assert_eq!(
+            decode_bool_value(Some(ApiValue::Integer(0)), true),
+            Some(false)
+        );
+        assert_eq!(
+            decode_bool_value(Some(ApiValue::Integer(7)), false),
+            Some(true)
+        );
         assert_eq!(decode_bool_value(Some(ApiValue::Nil), true), Some(true));
         assert_eq!(decode_bool_value(Some(ApiValue::Float(1.0)), false), None);
 
@@ -2490,11 +2499,7 @@ mod tests {
             Ok(KeyFieldValue::Float(f)) if (f - 42.0).abs() < f64::EPSILON
         ));
         assert!(matches!(
-            resolve_key_field_pure(
-                ApiObjectKind::Buffer,
-                raw_int,
-                Some(ApiValue::Integer(7)),
-            ),
+            resolve_key_field_pure(ApiObjectKind::Buffer, raw_int, Some(ApiValue::Integer(7)),),
             Ok(KeyFieldValue::Handle(7))
         ));
         let raw_win = Object {

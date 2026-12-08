@@ -1249,8 +1249,9 @@ pub fn reovim_ui_flush() {
                 position: 0,
                 size: 0,
             };
-            let style =
-                crate::cursor::shape::reovim_mode_style_array(core::ptr::from_mut(&mut arena).cast());
+            let style = crate::cursor::shape::reovim_mode_style_array(
+                core::ptr::from_mut(&mut arena).cast(),
+            );
             retired::ui_call_mode_info_set(
                 **crate::startup::globals_retired::p_guicursor
                     .get()

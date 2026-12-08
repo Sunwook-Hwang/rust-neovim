@@ -5655,9 +5655,7 @@ fn command_prompt_event(
         }
         crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(), error);
         if leaving {
-            if DictRef::from_ptr(dictionary)
-                .is_some_and(|d| d.get_number_def(c"abort", 0) != 0)
-            {
+            if DictRef::from_ptr(dictionary).is_some_and(|d| d.get_number_def(c"abort", 0) != 0) {
                 *state_field::<bool>(state, 18) = true;
             }
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dictionary, &mut saved);

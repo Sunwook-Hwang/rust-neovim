@@ -1024,10 +1024,7 @@ fn window_bg_attr(win: LiveWindow<'_>) -> i32 {
 fn start_window_grid_line(win: LiveWindow<'_>, row: i32) {
     // SAFETY: `win.field_ptr(WIN_GRIDVIEW)` points to the window's live `GridView`.
     unsafe {
-        crate::grid::controller::abi::reovim_grid_grid_line_start(
-            win.field_ptr(WIN_GRIDVIEW),
-            row,
-        );
+        crate::grid::controller::abi::reovim_grid_grid_line_start(win.field_ptr(WIN_GRIDVIEW), row);
     }
 }
 fn draw_vsep_win(w: LiveWindow<'_>) {
@@ -1648,7 +1645,10 @@ pub fn reovim_update_screen() -> i32 {
             let command_height = host::command_height_val();
             let valid = (rows - crate::message::reovim_msg_scrollsize()).max(0);
             let msg_grid = h.message_grid();
-            if !(*msg_grid).chars.is_null() && !(*msg_grid).line_offset.is_null() && (*msg_grid).rows > 0 {
+            if !(*msg_grid).chars.is_null()
+                && !(*msg_grid).line_offset.is_null()
+                && (*msg_grid).rows > 0
+            {
                 let msg_rows = (*msg_grid).rows as usize;
                 let offsets = core::slice::from_raw_parts((*msg_grid).line_offset, msg_rows);
                 let clear_end =
@@ -1679,10 +1679,7 @@ pub fn reovim_update_screen() -> i32 {
                     if start < end {
                         for &offset in &offsets[start..end] {
                             crate::grid::controller::abi::reovim_grid_grid_clear_line(
-                                def_grid,
-                                offset,
-                                columns,
-                                false,
+                                def_grid, offset, columns, false,
                             );
                         }
                     }
@@ -2151,8 +2148,7 @@ pub fn reovim_showmode() -> i32 {
             let saved_wait = *NEED_WAIT_RETURN;
             crate::message::reovim_msg_check_for_delay(false);
             let mut need_clear = reovim_base::editor_globals::clear_cmdline();
-            if reovim_base::editor_globals::clear_cmdline() && *COMMAND_ROW < host::rows_val() - 1
-            {
+            if reovim_base::editor_globals::clear_cmdline() && *COMMAND_ROW < host::rows_val() - 1 {
                 crate::message::reovim_msg_clr_cmdline();
             }
             reovim_msg_pos_mode();
@@ -3485,8 +3481,7 @@ fn win_update_rows(
                             &mut last_line,
                         );
                     }
-                    if let Some(cached) =
-                        idx.and_then(|i| window_lines_mut(win, i + 1).get_mut(i))
+                    if let Some(cached) = idx.and_then(|i| window_lines_mut(win, i + 1).get_mut(i))
                     {
                         cached.folded = fold.lines > 0;
                         cached.fold_end = last_line;
@@ -4522,10 +4517,7 @@ mod tests {
         assert!(super::should_display_mode(true, 0, 1, 0, true));
         assert!(!super::should_display_mode(true, 0, 1, 0, false));
 
-        assert_eq!(
-            super::submode_extra_highlight(5, super::MODE_HIGHLIGHT),
-            5
-        );
+        assert_eq!(super::submode_extra_highlight(5, super::MODE_HIGHLIGHT), 5);
         assert_eq!(
             super::submode_extra_highlight(super::HIGHLIGHT_COUNT, super::MODE_HIGHLIGHT),
             super::MODE_HIGHLIGHT

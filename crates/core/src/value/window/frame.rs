@@ -4660,7 +4660,8 @@ fn with_aucmd_window_slot(
             return;
         }
         let entries = core::slice::from_raw_parts_mut(items, count);
-        if let Some(mut entry) = LiveAucmdWinMut::from_raw(ptr::from_mut(&mut entries[index]).cast())
+        if let Some(mut entry) =
+            LiveAucmdWinMut::from_raw(ptr::from_mut(&mut entries[index]).cast())
         {
             let cur = WindowRef::from_raw(entry.read(aucmd_win::WINDOW));
             if let Some(next) = f(cur) {
@@ -4694,16 +4695,18 @@ fn win_free_all() {
             let mut direction = 0;
             win_free_mem(Some(lw), Some(&mut direction), None);
             for index in 0..*super::AUCMD_COUNT {
-                with_aucmd_window_slot(index, |cur| {
-                    (cur == Some(win_ref)).then_some(None)
-                });
+                with_aucmd_window_slot(index, |cur| (cur == Some(win_ref)).then_some(None));
             }
         }
         for index in 0..*super::AUCMD_COUNT {
             with_aucmd_window_slot(index, |cur| {
                 let win_ref = cur?;
                 let mut direction = 0;
-                win_free_mem(LiveWindow::from_raw(win_ref.as_ptr()), Some(&mut direction), None);
+                win_free_mem(
+                    LiveWindow::from_raw(win_ref.as_ptr()),
+                    Some(&mut direction),
+                    None,
+                );
                 Some(None)
             });
         }

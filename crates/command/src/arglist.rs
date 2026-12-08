@@ -497,7 +497,10 @@ pub mod retired {
         let cap = dst.len() - 1;
         let prefix_len = PREFIX.len().min(cap);
         dst[..prefix_len].copy_from_slice(&PREFIX[..prefix_len]);
-        let pat_nul = pattern.iter().position(|&b| b == 0).unwrap_or(pattern.len());
+        let pat_nul = pattern
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(pattern.len());
         let pat_len = pat_nul.min(cap - prefix_len);
         dst[prefix_len..prefix_len + pat_len].copy_from_slice(&pattern[..pat_len]);
         let total = prefix_len + pat_len;
