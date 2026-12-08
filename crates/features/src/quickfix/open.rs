@@ -8,9 +8,18 @@ use crate::{
     value::{mbyte::Position, window},
 };
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, TabpageRef, WindowRef, buf, tab, win};
 const OPTION_IDS: [i32; 4] = [297, 29, 27, 109];
 const USE_LAST: u32 = 32;
 use crate::options::field;
+
+/// Typed Neovim buffer-type discriminator matching `reovim_buffer_type` (`bt_help`, `bt_normal`, `bt_quickfix`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BufType {
+    Help = 0,
+    Normal = 1,
+    Quickfix = 2,
+}
 
 /// Pure Safe Rust split-flag builder for opening a new quickfix/location window.
 #[inline]
@@ -48,21 +57,16 @@ pub(crate) const fn qf_should_resize_height(
     target != height && height + hsep + status_height + tabline_height < cmdline_row
 }
 
-pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
-    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
-    unsafe { reovim_buffer_type(b, t) }
+pub(super) fn is_type(b: LiveBuffer<'_>, t: BufType) -> bool {
+    // SAFETY: `LiveBuffer` guarantees `b` points to a live `buf_T` on the editor main thread.
+    unsafe { reovim_buffer_type(b.as_ptr(), t as i32) }
 }
 fn reset() {
     // SAFETY: `curwin` is live on the editor main thread.
     unsafe {
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::SCROLLBIND) = 0;
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::CURSORBIND) = 0;
+        let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+        curwin.write(win::SCROLLBIND, 0);
+        curwin.write(win::CURSORBIND, 0);
     }
 }
 /// # Safety
@@ -72,21 +76,15 @@ pub fn reovim_qf_open_find_help() -> *mut c_void {
     unsafe {
         let mut p = *crate::value::window::host::first_win();
         while !p.is_null() {
-            if is_type(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
-                0,
-            ) && !*reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .field(reovim_state::typed_refs::win::HIDE)
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::FOCUSABLE)
+            let w = WindowRef::from_raw_unchecked(p);
+            if LiveBuffer::from_raw(w.read(win::BUFFER).cast())
+                .is_some_and(|b| is_type(b, BufType::Help))
+                && !w.read(win::HIDE)
+                && w.read(win::FOCUSABLE)
             {
                 return p;
             }
-            p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .field(reovim_state::typed_refs::win::NEXT)
-                .cast();
+            p = w.read(win::NEXT).cast();
         }
         ptr::null_mut()
     }
@@ -98,23 +96,19 @@ pub fn reovim_qf_open_find_normal() -> *mut c_void {
     unsafe {
         let mut p = *crate::value::window::host::first_win();
         while !p.is_null() {
-            if is_type(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
-                1,
-            ) {
+            let w = WindowRef::from_raw_unchecked(p);
+            if LiveBuffer::from_raw(w.read(win::BUFFER).cast())
+                .is_some_and(|b| is_type(b, BufType::Normal))
+            {
                 return p;
             }
-            p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .field(reovim_state::typed_refs::win::NEXT)
-                .cast();
+            p = w.read(win::NEXT).cast();
         }
         ptr::null_mut()
     }
 }
-unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) -> i32 {
-    // SAFETY: `s` and editor windows are live on the editor main thread.
+fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
+    // SAFETY: `s` is a valid `Stack` and editor windows are live on the editor main thread.
     unsafe {
         let p = properties::reovim_qf_find_window(s);
         if p.is_null() {
@@ -122,11 +116,9 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
         }
         window::reovim_win_goto(p);
         if resize {
+            let w = WindowRef::from_raw_unchecked(p);
             if vertical {
-                if size
-                    != *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::WIDTH)
-                {
+                if size != w.read(win::WIDTH) {
                     window::reovim_win_setwidth_win(
                         size,
                         *crate::value::window::host::current_win(),
@@ -134,12 +126,9 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
                 }
             } else if qf_should_resize_height(
                 size,
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::HEIGHT),
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::HSEP),
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::STATUS_HEIGHT),
+                w.read(win::HEIGHT),
+                w.read(win::HSEP),
+                w.read(win::STATUS_HEIGHT),
                 window::reovim_tabline_height(),
                 *crate::value::window::host::cmdline_row(),
             ) {
@@ -156,31 +145,22 @@ pub fn reovim_qf_open_tab_file(number: i32) -> bool {
     unsafe {
         let mut t = *crate::value::window::host::first_tab();
         while !t.is_null() {
+            let tp = TabpageRef::from_raw_unchecked(t);
             let mut p = if t == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                    .field(reovim_state::typed_refs::tab::FIRST)
-                    .cast()
+                tp.read(tab::FIRST).cast()
             };
             while !p.is_null() {
-                if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field(
-                    p,
-                    crate::value::window::WIN_BUFFER,
-                ))
-                .field(reovim_state::typed_refs::buf::NUMBER)
-                    == number
-                {
+                let w = WindowRef::from_raw_unchecked(p);
+                let b = BufferRef::from_raw_unchecked(w.read(win::BUFFER).cast());
+                if b.read(buf::NUMBER) == number {
                     window::reovim_goto_tabpage_win(t, p);
                     return true;
                 }
-                p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::NEXT)
-                    .cast();
+                p = w.read(win::NEXT).cast();
             }
-            t = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
-                .field(reovim_state::typed_refs::tab::NEXT)
-                .cast();
+            t = tp.read(tab::NEXT).cast();
         }
         false
     }
@@ -197,33 +177,24 @@ pub unsafe extern "C-unwind" fn reovim_qf_open_location_file(
         if p.is_null() {
             let mut candidate = *crate::value::window::host::first_win();
             while !candidate.is_null() {
-                if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field(
-                    candidate,
-                    crate::value::window::WIN_BUFFER,
-                ))
-                .field(reovim_state::typed_refs::buf::NUMBER)
-                    == number
-                {
+                let cw = WindowRef::from_raw_unchecked(candidate);
+                let cb = BufferRef::from_raw_unchecked(cw.read(win::BUFFER).cast());
+                if cb.read(buf::NUMBER) == number {
                     p = candidate;
                     break;
                 }
-                candidate = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(candidate)
-                    .field(reovim_state::typed_refs::win::NEXT)
-                    .cast();
+                candidate = cw.read(win::NEXT).cast();
             }
             if p.is_null() {
                 p = *crate::value::window::host::current_win();
                 loop {
-                    if is_type(
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                            .field(reovim_state::typed_refs::win::BUFFER)
-                            .cast(),
-                        1,
-                    ) {
+                    let w = WindowRef::from_raw_unchecked(p);
+                    if LiveBuffer::from_raw(w.read(win::BUFFER).cast())
+                        .is_some_and(|b| is_type(b, BufType::Normal))
+                    {
                         break;
                     }
-                    let previous = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::PREV);
+                    let previous = w.read(win::PREV);
                     p = if previous.is_null() {
                         *crate::value::window::host::last_win()
                     } else {
@@ -250,28 +221,21 @@ pub fn reovim_qf_open_quick_file(number: i32) {
         let mut p = *crate::value::window::host::current_win();
         let mut alternate: *mut c_void = ptr::null_mut();
         loop {
-            if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field(
-                p,
-                crate::value::window::WIN_BUFFER,
-            ))
-            .field(reovim_state::typed_refs::buf::NUMBER)
-                == number
+            let w = WindowRef::from_raw_unchecked(p);
+            if BufferRef::from_raw_unchecked(w.read(win::BUFFER).cast()).read(buf::NUMBER) == number
             {
                 break;
             }
-            let previous = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .field(reovim_state::typed_refs::win::PREV);
+            let previous = w.read(win::PREV);
             p = if previous.is_null() {
                 *crate::value::window::host::last_win()
             } else {
                 previous
             };
-            if is_type(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
-                2,
-            ) && (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL_REF)).is_null()
+            let pw = WindowRef::from_raw_unchecked(p);
+            if LiveBuffer::from_raw(pw.read(win::BUFFER).cast())
+                .is_some_and(|b| is_type(b, BufType::Quickfix))
+                && pw.read(win::LLIST_REF).is_null()
             {
                 let previous = *crate::value::window::host::prev_win();
                 if *retired::swb_flags_ptr() & USE_LAST != 0
@@ -279,43 +243,28 @@ pub fn reovim_qf_open_quick_file(number: i32) {
                         *crate::value::window::host::current_tab(),
                         previous,
                     )
-                    && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(previous)
-                        .field(reovim_state::typed_refs::win::FIXBUF)
-                        == 0
+                    && WindowRef::from_raw_unchecked(previous).read(win::FIXBUF) == 0
                 {
                     p = previous;
                 } else if !alternate.is_null() {
                     p = alternate;
                 } else {
-                    let previous = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                        *crate::value::window::host::current_win(),
-                    )
-                    .field(reovim_state::typed_refs::win::PREV);
+                    let curwin =
+                        WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+                    let previous = curwin.read(win::PREV);
                     p = if !previous.is_null() {
                         previous
                     } else {
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                            *crate::value::window::host::current_win(),
-                        )
-                        .field(reovim_state::typed_refs::win::NEXT)
-                        .cast()
+                        curwin.read(win::NEXT).cast()
                     };
                 }
                 break;
             }
             if alternate.is_null()
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::PREVIEW)
-                    == 0
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::FIXBUF)
-                    == 0
-                && is_type(
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::BUFFER)
-                        .cast(),
-                    1,
-                )
+                && pw.read(win::PREVIEW) == 0
+                && pw.read(win::FIXBUF) == 0
+                && LiveBuffer::from_raw(pw.read(win::BUFFER).cast())
+                    .is_some_and(|b| is_type(b, BufType::Normal))
             {
                 alternate = p;
             }
@@ -381,6 +330,7 @@ fn set_options() {
     option(3, Some(b"manual\0"));
 }
 unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
+    // SAFETY: Caller supplies a live `Stack*` on the editor main thread.
     unsafe {
         let mut old = *crate::value::window::host::current_win();
         let tab = *crate::value::window::host::current_tab();
@@ -395,10 +345,8 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         }
         reset();
         if (*s).kind == 1 {
-            *field::<*mut Stack>(
-                *crate::value::window::host::current_win(),
-                crate::quickfix::OFF_WIN_LL_REF,
-            ) = s;
+            WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
+                .write(win::LLIST_REF, s.cast());
             (*s).refs += 1;
         }
         if old != *crate::value::window::host::current_win() {
@@ -407,8 +355,7 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         let number = if b.is_null() {
             0
         } else {
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .field(reovim_state::typed_refs::buf::NUMBER)
+            BufferRef::from_raw_unchecked(b).read(buf::NUMBER)
         };
         let flags = qf_ecmd_flags(!b.is_null());
         if reovim_do_ecmd(
@@ -424,27 +371,21 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
             return 0;
         }
         if b.is_null() {
-            (*s).buffer = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .field(reovim_state::typed_refs::buf::NUMBER);
+            (*s).buffer = BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf())
+                .read(buf::NUMBER);
         }
-        if !is_type(*crate::value::window::host::current_buf(), 2) {
+        if !LiveBuffer::from_raw(*crate::value::window::host::current_buf())
+            .is_some_and(|cur| is_type(cur, BufType::Quickfix))
+        {
             set_options();
         }
+        let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
         if *crate::value::window::host::current_tab() == tab
-            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::WIDTH)
-                == *crate::value::window::host::columns()
+            && curwin.read(win::WIDTH) == *crate::value::window::host::columns()
         {
-            window::reovim_win_setheight_win(height, *crate::value::window::host::current_win());
+            window::reovim_win_setheight_win(height, curwin.as_ptr());
         }
-        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .field(reovim_state::typed_refs::win::FIXHEIGHT) = 1;
+        curwin.write(win::FIXHEIGHT, 1);
         if window::reovim_tabpage_win_valid(*crate::value::window::host::current_tab(), previous) {
             *crate::value::window::host::prev_win() = previous;
         }
@@ -466,7 +407,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_open(e: *mut Exarg) {
         let mut status = 0;
         if *crate::value::window::host::tab_modifier() == 0 {
             status = goto_quickfix(
-                s,
+                &*s,
                 (*e).addr_count != 0,
                 height,
                 *crate::value::window::host::split_modifiers() & 2 != 0,

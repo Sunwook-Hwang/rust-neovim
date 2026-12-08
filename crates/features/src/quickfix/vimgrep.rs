@@ -1,8 +1,5 @@
 //! Internal grep keeps file loading, matching, list invalidation and jump ownership connected.
-use super::{
-    List, Stack, buffer, command, dummy, flow, intake, jump, render, retired, window_state,
-};
-use crate::options::field;
+use super::{List, Stack, buffer, command, dummy, flow, intake, jump, retired, window_state};
 use crate::{
     autocmd::{context, dispatch},
     fold,
@@ -158,10 +155,10 @@ impl Arguments {
     }
 }
 
-unsafe fn initialize(m: *mut MultiMatch, s: *mut u8) {
+unsafe fn initialize(m: &mut MultiMatch, s: *mut u8) {
     // SAFETY: `m` is a valid writable `MultiMatch` and `s` is null or NUL-terminated.
     unsafe {
-        (*m).prog = ptr::null_mut();
+        m.prog = ptr::null_mut();
         let mut pattern = s;
         if pattern.is_null() || *pattern == 0 {
             pattern = state::reovim_search_last_used_pattern();
@@ -170,9 +167,9 @@ unsafe fn initialize(m: *mut MultiMatch, s: *mut u8) {
                 return;
             }
         }
-        (*m).prog = regex::reovim_vim_regcomp(pattern, RE_MAGIC);
-        (*m).ic = *retired::p_ic_ptr();
-        (*m).maxcol = 0;
+        m.prog = regex::reovim_vim_regcomp(pattern, RE_MAGIC);
+        m.ic = *retired::p_ic_ptr();
+        m.maxcol = 0;
     }
 }
 
@@ -226,7 +223,7 @@ unsafe fn match_line_regex(
     list: *mut List,
     name: *mut u8,
     b: *mut c_void,
-    m: *mut MultiMatch,
+    m: &mut MultiMatch,
     line: i32,
     maximum: &mut i32,
     duplicate: bool,
@@ -246,14 +243,14 @@ unsafe fn match_line_regex(
             ptr::null_mut(),
         ) > 0
         {
-            let text = memline::reovim_ml_get_buf(b, (*m).start[0].line.wrapping_add(line));
-            let start = (*m).start[0];
-            let end = (*m).end[0];
+            let text = memline::reovim_ml_get_buf(b, m.start[0].line.wrapping_add(line));
+            let start = m.start[0];
+            let end = m.end[0];
             let buf_nr = if duplicate {
                 0
             } else {
-                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                    .field(reovim_state::typed_refs::buf::NUMBER)
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::NUMBER)
             };
             if flow::reovim_qf_add_entry(
                 list,
@@ -282,10 +279,10 @@ unsafe fn match_line_regex(
             if *maximum == 0 {
                 break;
             }
-            if flags & VGR_GLOBAL == 0 || (*m).end[0].line > 0 {
+            if flags & VGR_GLOBAL == 0 || m.end[0].line > 0 {
                 break;
             }
-            let end_col = (*m).end[0].col;
+            let end_col = m.end[0].col;
             col = end_col.wrapping_add(i32::from(col == end_col));
             if col > memline::reovim_ml_get_length(b, line) {
                 break;
@@ -300,7 +297,7 @@ unsafe fn matches(
     name: *mut u8,
     b: *mut c_void,
     pattern: *mut u8,
-    m: *mut MultiMatch,
+    m: &mut MultiMatch,
     maximum: &mut i32,
     duplicate: bool,
     flags: i32,
@@ -309,17 +306,17 @@ unsafe fn matches(
     unsafe {
         let pat_len = string_len(pattern).min(1024);
         let mut found = false;
-        let total_lines = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::LINES);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
+        let total_lines = buf_ref.read(reovim_state::typed_refs::buf::LINES);
         if flags & VGR_FUZZY == 0
             && total_lines >= 1024
             && *maximum > 0
-            && !(*m).prog.is_null()
-            && regex::entry_re_multiline((*m).prog) == 0
+            && !m.prog.is_null()
+            && regex::entry_re_multiline(m.prog) == 0
         {
             let pat_bytes = core::slice::from_raw_parts(pattern, string_len(pattern));
             if let Some(sp) =
-                crate::storage::parallel_search::parse_simple_pattern(pat_bytes, (*m).ic != 0)
+                crate::storage::parallel_search::parse_simple_pattern(pat_bytes, m.ic != 0)
             {
                 match crate::storage::parallel_search::scan_matching_lines(
                     b,
@@ -370,8 +367,7 @@ unsafe fn matches(
                     let buf_nr = if duplicate {
                         0
                     } else {
-                        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                            .field(reovim_state::typed_refs::buf::NUMBER)
+                        buf_ref.read(reovim_state::typed_refs::buf::NUMBER)
                     };
                     if flow::reovim_qf_add_entry(
                         list,
@@ -443,18 +439,14 @@ unsafe fn jump_match(
     }
 }
 
-unsafe fn arguments(e: *mut Exarg, a: &mut Arguments) -> bool {
+unsafe fn arguments(e: &Exarg, a: &mut Arguments) -> bool {
     // SAFETY: `e` is a valid Ex command `Exarg` on the editor main thread.
     unsafe {
-        let title = command::reovim_qf_command_title(*(*e).cmdlinep);
+        let title = command::reovim_qf_command_title(*e.cmdlinep);
         a.title = to_nul_vec(CStr::from_ptr(title.cast()).to_bytes());
-        a.maximum = if (*e).addr_count > 0 {
-            (*e).line2
-        } else {
-            i32::MAX
-        };
+        a.maximum = if e.addr_count > 0 { e.line2 } else { i32::MAX };
         let p = crate::upcalls_l4_eval::reovim_upcall_l4e_vimgrep_pattern(
-            (*e).arg,
+            e.arg,
             &mut a.pattern,
             &mut a.flags,
         );
@@ -576,12 +568,13 @@ unsafe fn files(
                             *target =
                                 Some(to_nul_vec(CStr::from_ptr(now.as_ptr().cast()).to_bytes()));
                         }
+                        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
                         let mut saved = retired::empty_autocmd_save();
                         context::reovim_autocmd_prepare(&raw mut saved, b);
                         dispatch::reovim_autocmd_apply(
                             EVENT_FILETYPE,
-                            *field(b, crate::value::window::BUFFER_FILETYPE),
-                            *field(b, render::BUFFER_NAME),
+                            buf_ref.read(reovim_state::typed_refs::buf::FILETYPE),
+                            buf_ref.read(reovim_state::typed_refs::buf::FNAME),
                             true,
                             b,
                         );
@@ -610,7 +603,8 @@ pub unsafe extern "C-unwind" fn reovim_qf_vimgrep(e: *mut Exarg) {
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 au_name,
-                *field(b, render::BUFFER_NAME),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::FNAME),
                 true,
                 b,
             )
@@ -625,7 +619,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_vimgrep(e: *mut Exarg) {
         let s = command::reovim_qf_command_allocate(e, &mut win);
         let mut target: Option<Vec<u8>> = None;
         let mut a = Arguments::new();
-        if arguments(e, &mut a) {
+        if arguments(&*e, &mut a) {
             if !is_add_command((*e).cmdidx) || s.as_ref().is_none_or(super::Stack::is_empty) {
                 super::reovim_qf_new_list(s, a.title_ptr());
             }

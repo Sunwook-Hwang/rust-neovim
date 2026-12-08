@@ -1,7 +1,8 @@
 //! Make/external grep command construction and cleanup retain Native ownership.
-use super::{command, intake, jump, properties, render, retired, window_state};
+use super::{command, intake, jump, properties, retired, window_state};
 use crate::{autocmd::dispatch, garray::string_len, message, value::abi_types::Exarg};
 use core::{ffi::CStr, ptr};
+use reovim_state::typed_refs::{BufferRef, buf};
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;
@@ -143,7 +144,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 au,
-                *field(b, render::BUFFER_NAME),
+                BufferRef::from_raw_unchecked(b).read(buf::FNAME),
                 true,
                 b,
             )

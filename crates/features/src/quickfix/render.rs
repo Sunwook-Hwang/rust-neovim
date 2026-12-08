@@ -5,11 +5,10 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-pub(super) const BUFFER_NAME: usize = 176;
-const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
+use reovim_state::typed_refs::{BufferRef, buf};
+const PATH_FLAGS: u32 = 1;
 const SCRATCH_INITIAL_CAP: usize = 256;
 const SCRATCH_MAX_RETAIN_CAP: usize = 1000;
-use crate::options::field;
 
 /// RAII handle owning the reusable thread-local quickfix render scratch buffer.
 /// Automatically returns the buffer to thread-local storage on drop (releasing it if oversized).
@@ -214,18 +213,14 @@ pub unsafe extern "C" fn reovim_qf_render_line(
                 buf.extend_from_slice(CStr::from_ptr(entry.module.cast()).to_bytes());
             } else if entry.buffer != 0 {
                 let error_buffer = value::window::reovim_buflist_findnr(entry.buffer);
-                if !error_buffer.is_null()
-                    && !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(error_buffer)
-                        .field(reovim_state::typed_refs::buf::FNAME))
-                    .is_null()
+                if let Some(err_buf) = BufferRef::from_raw(error_buffer)
+                    && !err_buf.read(buf::FNAME).is_null()
                 {
                     if entry.kind == 1 {
-                        let tail = crate::paths::path_tail(*field(error_buffer, BUFFER_NAME));
+                        let tail = crate::paths::path_tail(err_buf.read(buf::FNAME).cast_const());
                         buf.extend_from_slice(CStr::from_ptr(tail.cast()).to_bytes());
                     } else {
-                        let short =
-                            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(error_buffer)
-                                .field(reovim_state::typed_refs::buf::SFNAME);
+                        let short = err_buf.read(buf::SFNAME);
                         if first
                             && (short.is_null()
                                 || crate::paths::reovim_path_abs_name(short, PATH_FLAGS))
@@ -236,7 +231,7 @@ pub unsafe extern "C" fn reovim_qf_render_line(
                             retired::shorten_buf_fname(error_buffer, directory, 0);
                         }
                         let name = if entry.filename.is_null() {
-                            *field(error_buffer, BUFFER_NAME)
+                            err_buf.read(buf::FNAME)
                         } else {
                             entry.filename
                         };

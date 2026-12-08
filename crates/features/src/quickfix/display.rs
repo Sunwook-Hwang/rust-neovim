@@ -132,25 +132,26 @@ fn format_qf_entry_prefix(dst: &mut [u8], index: i32, label: Option<&[u8]>) -> u
     pos
 }
 
-unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
+fn list_entry(e: &Entry, index: i32, selected: bool) {
+    // SAFETY: `e` is a valid quickfix `Entry` and editor globals/buffers are live on the main thread.
     unsafe {
         let io = retired::iobuff_ptr();
         let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
         let mut fname = ptr::null_mut();
-        let module = !(*e).module.is_null() && *(*e).module != 0;
+        let module = !e.module.is_null() && *e.module != 0;
         if module {
-            let mod_bytes = core::ffi::CStr::from_ptr((*e).module.cast()).to_bytes();
+            let mod_bytes = core::ffi::CStr::from_ptr(e.module.cast()).to_bytes();
             format_qf_entry_prefix(io_buf, index, Some(mod_bytes));
         } else {
-            if (*e).buffer != 0 {
-                let b = window::reovim_buflist_findnr((*e).buffer);
-                if !b.is_null() {
-                    fname = if (*e).filename.is_null() {
-                        *field(b, render::BUFFER_NAME)
+            if e.buffer != 0 {
+                let b = window::reovim_buflist_findnr(e.buffer);
+                if let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) {
+                    fname = if e.filename.is_null() {
+                        buf_ref.read(reovim_state::typed_refs::buf::FNAME)
                     } else {
-                        (*e).filename
+                        e.filename
                     };
-                    if (*e).kind == 1 {
+                    if e.kind == 1 {
                         fname = crate::paths::path_tail(fname);
                     }
                 }
@@ -161,16 +162,16 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         }
         let mut filtered = true;
         if module {
-            filtered = message::reovim_message_filtered((*e).module);
+            filtered = message::reovim_message_filtered(e.module);
         }
         if filtered && !fname.is_null() {
             filtered = message::reovim_message_filtered(fname);
         }
-        if filtered && !(*e).pattern.is_null() {
-            filtered = message::reovim_message_filtered((*e).pattern);
+        if filtered && !e.pattern.is_null() {
+            filtered = message::reovim_message_filtered(e.pattern);
         }
         if filtered {
-            filtered = message::reovim_message_filtered((*e).text);
+            filtered = message::reovim_message_filtered(e.text);
         }
         if filtered {
             return;
@@ -187,16 +188,15 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             },
             false,
         );
-        if (*e).line != 0 {
+        if e.line != 0 {
             separator();
         }
         let mut buf = render::ScratchBuf::take();
-        if (*e).line != 0 {
-            render::append_qf_range(&mut buf, &*e);
+        if e.line != 0 {
+            render::append_qf_range(&mut buf, e);
         }
         let mut type_buf = [0u8; 32];
-        let type_len =
-            render::format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
+        let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
         if type_len > 0 {
             buf.extend_from_slice(&type_buf[..type_len]);
         }
@@ -205,19 +205,19 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
             message::reovim_msg_puts_hl(buf.as_ptr(), retired::hl_line_id(), false);
         }
         separator();
-        if !(*e).pattern.is_null() {
+        if !e.pattern.is_null() {
             buf.clear();
-            render::append_collapsed_cstr(&mut buf, (*e).pattern);
+            render::append_collapsed_cstr(&mut buf, e.pattern);
             buf.push(0);
             message::reovim_msg_puts(buf.as_ptr());
             separator();
         }
         message::reovim_msg_puts(c" ".as_ptr().cast());
         buf.clear();
-        let value = if !fname.is_null() || (*e).line != 0 {
-            text::reovim_text_skipwhite((*e).text)
+        let value = if !fname.is_null() || e.line != 0 {
+            text::reovim_text_skipwhite(e.text)
         } else {
-            (*e).text
+            e.text
         };
         render::append_collapsed_cstr(&mut buf, value);
         buf.push(0);
@@ -276,7 +276,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
         let mut i = 1;
         while !*retired::got_int_ptr() && i <= (*l).count && !item.is_null() {
             if ((*item).valid != 0 || all) && first <= i && i <= last {
-                list_entry(item, i, i == (*l).index);
+                list_entry(&*item, i, i == (*l).index);
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             item = (*item).next;

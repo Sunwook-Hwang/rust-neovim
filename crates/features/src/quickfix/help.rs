@@ -1,5 +1,9 @@
 //! Help search keeps regex, option restoration and location-list ownership connected.
-use super::{List, Stack, buffer, command, flow, intake, jump, open, properties, render, retired};
+use super::{
+    List, Stack, buffer, command, flow, intake, jump,
+    open::{self, BufType},
+    properties, retired,
+};
 use crate::{
     autocmd::dispatch,
     garray::string_len,
@@ -7,10 +11,8 @@ use crate::{
     regex::{self, Match},
     value::abi_types::Exarg,
 };
-use core::{
-    ffi::{c_char, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_char, ptr};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, WindowRef, buf, win};
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
 const CPO_OPTION: i32 = crate::options::ids::K_OPT_CPOPTIONS;
@@ -51,17 +53,14 @@ pub(crate) fn append_help_glob(dir: &mut [u8]) -> bool {
     dir[len + HELP_GLOB_SUFFIX.len()] = 0;
     true
 }
-unsafe fn location(new: *mut bool) -> *mut Stack {
+fn location(new: &mut bool) -> *mut Stack {
+    // SAFETY: `curwin` and window location-list slots are live on the editor main thread.
     unsafe {
-        let p = if open::is_type(
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            )
-            .field(reovim_state::typed_refs::win::BUFFER)
-            .cast(),
-            0,
-        ) {
-            *crate::value::window::host::current_win()
+        let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+        let p = if LiveBuffer::from_raw(curwin.read(win::BUFFER).cast())
+            .is_some_and(|b| open::is_type(b, BufType::Help))
+        {
+            curwin.as_ptr()
         } else {
             open::reovim_qf_open_find_help()
         };
@@ -77,7 +76,8 @@ unsafe fn location(new: *mut bool) -> *mut Stack {
         s
     }
 }
-unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
+unsafe fn file(list: *mut List, name: *mut u8, m: &mut Match) {
+    // SAFETY: Caller supplies live `list` and NUL-terminated `name` on the editor main thread.
     unsafe {
         let fd = crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast());
         if fd.is_null() {
@@ -98,8 +98,8 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                     io,
                     line,
                     0,
-                    (*m).start[0].offset_from(io) as i32 + 1,
-                    (*m).end[0].offset_from(io) as i32 + 1,
+                    m.start[0].offset_from(io) as i32 + 1,
+                    m.end[0].offset_from(io) as i32 + 1,
                     0,
                     ptr::null_mut(),
                     0,
@@ -118,7 +118,7 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
         crate::ffi::libc_ext::fclose(fd);
     }
 }
-unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u8) {
+unsafe fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) {
     // SAFETY: `dir` points to `NameBuff` (4096 bytes), `list` and `m` are live main-thread pointers.
     unsafe {
         crate::paths::retired::entry_add_pathsep(dir);
@@ -126,8 +126,6 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
         if !append_help_glob(dir_buf) {
             return;
         }
-        let lang_bytes =
-            (!lang.is_null()).then(|| core::ffi::CStr::from_ptr(lang.cast()).to_bytes());
         let mut count = 0;
         let mut names = ptr::null_mut();
         let mut pattern = dir;
@@ -145,7 +143,7 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
                     break;
                 }
                 let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                if !help_file_matches_lang(name_bytes, lang_bytes) {
+                if !help_file_matches_lang(name_bytes, lang) {
                     continue;
                 }
                 file(list, name, m);
@@ -154,7 +152,8 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
         }
     }
 }
-unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
+unsafe fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
+    // SAFETY: `p_rtp` and `NameBuff` are live on the editor main thread; `list` is valid.
     unsafe {
         let mut p = *crate::startup::globals_retired::p_rtp
             .get()
@@ -195,7 +194,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_help(e: *mut Exarg) {
             dispatch::reovim_autocmd_apply(
                 intake::EVENTS[usize::from(post)],
                 name,
-                *field(b, render::BUFFER_NAME),
+                BufferRef::from_raw_unchecked(b).read(buf::FNAME),
                 true,
                 b,
             )
@@ -213,7 +212,9 @@ pub unsafe extern "C-unwind" fn reovim_qf_help(e: *mut Exarg) {
             s = location(&mut new);
         }
         super::reovim_qf_increment_busy();
-        let lang = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language((*e).arg);
+        let lang_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language((*e).arg);
+        let lang =
+            (!lang_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(lang_ptr.cast()).to_bytes());
         let mut m = retired::empty_match();
         m.prog = regex::reovim_vim_regcomp((*e).arg, FLAGS[1]);
         let updated = !m.prog.is_null();
@@ -267,18 +268,11 @@ pub unsafe extern "C-unwind" fn reovim_qf_help(e: *mut Exarg) {
         }
         super::reovim_qf_decrement_busy();
         if (*e).cmdidx == IDS[1] {
-            let slot = field::<*mut Stack>(
-                *crate::value::window::host::current_win(),
-                crate::quickfix::OFF_WIN_LL,
-            );
-            if !open::is_type(
-                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
-                )
-                .field(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-                0,
-            ) || *slot == s
+            let curwin = WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());
+            let slot = field::<*mut Stack>(curwin.as_ptr(), crate::quickfix::OFF_WIN_LL);
+            if !LiveBuffer::from_raw(curwin.read(win::BUFFER).cast())
+                .is_some_and(|b| open::is_type(b, BufType::Help))
+                || *slot == s
             {
                 if new {
                     super::reovim_qf_free_location(&mut s);

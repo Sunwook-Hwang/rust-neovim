@@ -1,5 +1,5 @@
 //! File, buffer and expression intake preserves autocommand and list lifetimes.
-use super::{List, Stack, command, control, jump, properties, render, retired, window_state};
+use super::{List, Stack, command, control, jump, properties, retired, window_state};
 use crate::{
     autocmd::dispatch,
     options::{self, OptionData, OptionString, OptionValue},
@@ -7,7 +7,8 @@ use crate::{
     value::abi_types::Exarg,
     value::{self, Value, window},
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
+use reovim_state::typed_refs::{BufferRef, buf};
 const IDS: [i32; 18] = [
     65, 68, 51, 233, 236, 218, 55, 69, 49, 221, 237, 217, 64, 70, 50, 232, 238, 216,
 ];
@@ -124,7 +125,7 @@ fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
             EVENTS[usize::from(post)],
             n,
             if file {
-                *field(b, render::BUFFER_NAME)
+                BufferRef::from_raw_unchecked(b).read(buf::FNAME)
             } else {
                 ptr::null_mut()
             },
@@ -222,45 +223,36 @@ pub unsafe extern "C-unwind" fn reovim_qf_intake_file(e: *mut Exarg) {
         super::reovim_qf_decrement_busy();
     }
 }
-unsafe fn buffer_args(
-    e: *mut Exarg,
-    out: *mut *mut c_void,
-    first: *mut i32,
-    last: *mut i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `e`, `out`, `first`, `last`, and `(*e).arg` are valid.
+unsafe fn buffer_args(e: &mut Exarg) -> Option<reovim_state::typed_refs::BufferRef> {
+    // SAFETY: Caller guarantees `e` and `e.arg` are valid on the editor main thread.
     unsafe {
-        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let arg_bytes = core::ffi::CStr::from_ptr(e.arg.cast()).to_bytes();
         let b = match parse_buffer_arg(arg_bytes) {
             BufferArgTarget::Current => *crate::value::window::host::current_buf(),
             BufferArgTarget::Number(nr) => window::reovim_buflist_findnr(nr),
             BufferArgTarget::Invalid => ptr::null_mut(),
         };
-        if b.is_null() {
+        let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) else {
             intake_error(0);
-            return 0;
-        }
+            return None;
+        };
         let lines = &*field::<Lines>(b, crate::storage::memline::LINES_OFFSET);
         if lines.file.is_null() {
             intake_error(1);
-            return 0;
+            return None;
         }
-        let Some((l1, l2)) =
-            validate_line_range((*e).addr_count, (*e).line1, (*e).line2, lines.count)
+        let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, lines.count)
         else {
-            if (*e).addr_count == 0 {
-                (*e).line1 = 1;
-                (*e).line2 = lines.count;
+            if e.addr_count == 0 {
+                e.line1 = 1;
+                e.line2 = lines.count;
             }
             intake_error(2);
-            return 0;
+            return None;
         };
-        (*e).line1 = l1;
-        (*e).line2 = l2;
-        *first = l1;
-        *last = l2;
-        *out = b;
-        1
+        e.line1 = l1;
+        e.line2 = l2;
+        Some(buf_ref)
     }
 }
 /// # Safety
@@ -273,14 +265,12 @@ pub unsafe extern "C-unwind" fn reovim_qf_intake_buffer(e: *mut Exarg) {
         }
         let mut win = ptr::null_mut();
         let s = command::reovim_qf_command_allocate(e, &mut win);
-        let mut b = ptr::null_mut();
-        let (mut first, mut last) = (0, 0);
-        if buffer_args(e, &mut b, &mut first, &mut last) == 0 {
+        let Some(buf_ref) = buffer_args(&mut *e) else {
             return;
-        }
+        };
+        let b = buf_ref.as_ptr();
         let mut title = command::reovim_qf_command_title(*(*e).cmdlinep);
-        let short = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::SFNAME);
+        let short = buf_ref.read(reovim_state::typed_refs::buf::SFNAME);
         if !short.is_null() {
             let io = retired::iobuff_ptr();
             let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
@@ -326,7 +316,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_intake_buffer(e: *mut Exarg) {
         super::reovim_qf_decrement_busy();
     }
 }
-unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
+unsafe fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
     // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
     unsafe {
         let mut win = ptr::null_mut();
@@ -343,10 +333,10 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
             ptr::null_mut(),
             tv,
             *retired::p_efm_ptr(),
-            new_list((*e).cmdidx, 2),
+            new_list(e.cmdidx, 2),
             0,
             0,
-            command::reovim_qf_command_title(*(*e).cmdlinep),
+            command::reovim_qf_command_title(*e.cmdlinep),
             ptr::null_mut(),
         );
         if (*s).count <= 0 {
@@ -359,9 +349,9 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
             l.bump_changed();
         }
         let id = (*s).current_slot().map_or(0, |l| l.id);
-        apply((*e).cmdidx, 2, true, true);
-        if result > 0 && jumps((*e).cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, (*e).forceit);
+        apply(e.cmdidx, 2, true, true);
+        if result > 0 && jumps(e.cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
+            jump::reovim_qf_jump_first(s, id, e.forceit);
         }
         super::reovim_qf_decrement_busy();
         1
@@ -380,7 +370,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_intake_expr(e: *mut Exarg) {
         if tv.is_null() {
             return;
         }
-        expr_core(e, tv);
+        expr_core(&*e, tv);
         value::reovim_tv_free(tv);
     }
 }
