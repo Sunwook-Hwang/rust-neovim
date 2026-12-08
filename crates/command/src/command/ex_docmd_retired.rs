@@ -92,22 +92,21 @@ pub use crate::ex_cmds_table::SyncCmdDefs;
 
 #[repr(transparent)]
 pub(super) struct SyncModifiers<const N: usize>(pub(super) [Modifier; N]);
+// SAFETY: `Modifier` entries point only to immutable `'static` C command-modifier strings.
 unsafe impl<const N: usize> Sync for SyncModifiers<N> {}
 
 #[repr(transparent)]
 pub(super) struct SyncPtrs<const N: usize>(pub(super) [*const c_void; N]);
+// SAFETY: `SyncPtrs` stores immutable function pointers for static Ex command lookup tables.
 unsafe impl<const N: usize> Sync for SyncPtrs<N> {}
 
 #[repr(transparent)]
 struct SyncStrings<const N: usize>([*mut u8; N]);
+// SAFETY: `SyncStrings` stores static NUL-terminated filetype script name pointers read-only.
 unsafe impl<const N: usize> Sync for SyncStrings<N> {}
 
 type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
-
-#[repr(transparent)]
-struct SyncCompleteGetters<const N: usize>([Option<CompleteGetter>; N]);
-unsafe impl<const N: usize> Sync for SyncCompleteGetters<N> {}
 
 pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 pub(super) const EXPAND_NOTHING: i32 = 0;
@@ -616,7 +615,6 @@ pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpreview_get_ns;
-use crate::completion::ex_getln_retired::c_get_text_locked_msg as get_text_locked_msg;
 pub(super) use crate::paths::file_search::vim_findfile_cleanup;
 pub(crate) use crate::regex::entry_vim_regfree as vim_regfree;
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
@@ -662,7 +660,6 @@ pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scro
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 use crate::options::retired::get_fileformat_name;
-use crate::os_shell::reovim_text_gettext;
 pub(super) use crate::profile_retired::func_line_end;
 pub(super) use crate::profile_retired::func_line_exec;
 pub(super) use crate::profile_retired::func_line_start;
@@ -934,43 +931,36 @@ pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_do_
 // ---------------------------------------------------------------------------
 
 pub(crate) fn reovim_ex_lookup_fatal() {
-    // SAFETY: Fatal internal error message on editor main thread.
+    crate::message::iemsg_cstr(c"E943: Command table needs to be updated, run 'make'");
+    // SAFETY: Fatal internal error exit on editor main thread.
     unsafe {
-        iemsg(reovim_text_gettext(s(
-            c"E943: Command table needs to be updated, run 'make'",
-        )));
         getout(1);
     }
 }
 
 pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
-    // SAFETY: Returns a static translated error string or logs an internal error.
-    unsafe {
-        match kind {
-            0 => reovim_text_gettext(
-                ((&raw const crate::startup::globals_retired::e_invrange).cast::<[u8; 0]>()).cast(),
-            )
+    match kind {
+        0 => crate::startup::globals_retired::e_invrange
+            .0
+            .as_ptr()
             .cast_mut(),
-            1 => reovim_text_gettext(
-                ((&raw const crate::startup::globals_retired::e_no_errors).cast::<[u8; 0]>())
-                    .cast(),
-            )
+        1 => crate::startup::globals_retired::e_no_errors
+            .0
+            .as_ptr()
             .cast_mut(),
-            2 => reovim_text_gettext(
-                ((&raw const crate::startup::globals_retired::e_norange).cast::<[u8; 0]>()).cast(),
-            )
+        2 => crate::startup::globals_retired::e_norange
+            .0
+            .as_ptr()
             .cast_mut(),
-            3 => reovim_text_gettext(
-                ((&raw const crate::startup::globals_retired::e_zerocount).cast::<[u8; 0]>())
-                    .cast(),
-            )
+        3 => crate::startup::globals_retired::e_zerocount
+            .0
+            .as_ptr()
             .cast_mut(),
-            _ => {
-                iemsg(reovim_text_gettext(s(
-                    c"INTERNAL: Cannot use EX_DFLALL with ADDR_NONE, ADDR_UNSIGNED or ADDR_QUICKFIX",
-                )));
-                ptr::null_mut()
-            }
+        _ => {
+            crate::message::iemsg_cstr(
+                c"INTERNAL: Cannot use EX_DFLALL with ADDR_NONE, ADDR_UNSIGNED or ADDR_QUICKFIX",
+            );
+            ptr::null_mut()
         }
     }
 }
@@ -980,26 +970,17 @@ pub(super) extern "C-unwind" fn reovim_ex_setting_filetype(arg: *const u8) {
 }
 
 pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
-    // SAFETY: Stack buffer `text` has `DIALOG_MSG_SIZE` bytes for formatting on the editor thread.
+    let mut text = [0u8; DIALOG_MSG_SIZE];
+    crate::message::format_into_stack_buf(
+        &mut text,
+        format_args!(
+            "{n} more {} to edit.  Quit anyway?",
+            if n == 1 { "file" } else { "files" }
+        ),
+    );
+    // SAFETY: Stack buffer `text` is NUL-terminated by `format_into_stack_buf` on the editor thread.
     unsafe {
-        let mut text = [0u8; DIALOG_MSG_SIZE];
-        let fmt = if n == 1 {
-            s(c"%d more file to edit.  Quit anyway?")
-        } else {
-            s(c"%d more files to edit.  Quit anyway?")
-        };
-        crate::message::format_to_buf(
-            text.as_mut_ptr(),
-            DIALOG_MSG_SIZE,
-            fmt,
-            &[crate::message::FormatArg::Signed(i64::from(n))],
-        );
-        crate::message::reovim_vim_dialog_yesno(
-            VIM_QUESTION,
-            ptr::null_mut(),
-            text.as_ptr().cast_mut(),
-            1,
-        )
+        crate::message::reovim_vim_dialog_yesno(VIM_QUESTION, ptr::null_mut(), text.as_mut_ptr(), 1)
     }
 }
 
@@ -1010,22 +991,25 @@ pub(super) fn reovim_filename_oldfiles() -> *mut List {
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as reovim_filename_stack;
 
 #[inline(always)]
-fn sourcing_entry() -> *mut u8 {
+fn sourcing_entry() -> *mut crate::value::expr_types::StackEntry {
     // SAFETY: Main-thread exestack has at least one active sourcing entry when queried.
     unsafe {
-        let len = (*exestack.get()).len as usize;
-        (*exestack.get()).data.cast::<u8>().add((len - 1) * 32)
+        let stack = &*exestack.get();
+        stack
+            .data
+            .cast::<crate::value::expr_types::StackEntry>()
+            .add(stack.len as usize - 1)
     }
 }
 
 pub(crate) fn reovim_filename_source_name() -> *const u8 {
-    // SAFETY: `sourcing_entry()` points to a valid 32-byte `estack_T` record.
-    unsafe { *(sourcing_entry().add(8).cast::<*const u8>()) }
+    // SAFETY: `sourcing_entry()` points to a valid live `StackEntry` record.
+    unsafe { (*sourcing_entry()).name.cast_const() }
 }
 
 pub(super) fn reovim_filename_source_line() -> i32 {
-    // SAFETY: `sourcing_entry()` points to a valid `estack_T` record starting with `i32` line.
-    unsafe { *(sourcing_entry().cast::<i32>()) }
+    // SAFETY: `sourcing_entry()` points to a valid live `StackEntry` record.
+    unsafe { (*sourcing_entry()).line }
 }
 
 pub(super) extern "C-unwind" fn reovim_filename_expand_one(
@@ -1082,60 +1066,55 @@ pub(super) extern "C-unwind" fn reovim_ui_command_lua(
     arg: *const u8,
     err: *mut ApiError,
 ) {
-    // SAFETY: Caller passes valid `mods`, `arg`, and `err` pointers on the editor main thread.
+    let arg_obj = ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: borrowed(arg),
+        },
+    };
+    let (chunk, mut items, count) = if kind == 0 {
+        let mods_obj = ApiObject {
+            kind: 4,
+            data: ApiData {
+                string: ApiString {
+                    data: mods.cast_mut(),
+                    size: modslen,
+                },
+            },
+        };
+        (
+            borrowed_cstr(c"vim.health._check(...)"),
+            [mods_obj, arg_obj],
+            2,
+        )
+    } else {
+        (
+            borrowed_cstr(c"require'vim._core.ex_cmd'.ex_lsp(...)"),
+            [
+                arg_obj,
+                ApiObject {
+                    kind: 0,
+                    data: ApiData { boolean: false },
+                },
+            ],
+            1,
+        )
+    };
+    let args = ApiArray {
+        size: count,
+        capacity: count,
+        items: items.as_mut_ptr(),
+    };
+    // SAFETY: Static Lua chunk string, valid argument objects, and live `ApiError` pointer on the editor main thread.
     unsafe {
-        if kind == 0 {
-            let mut items = [
-                ApiObject {
-                    kind: 4,
-                    data: ApiData {
-                        string: ApiString {
-                            data: mods.cast_mut(),
-                            size: modslen,
-                        },
-                    },
-                },
-                ApiObject {
-                    kind: 4,
-                    data: ApiData {
-                        string: borrowed(arg),
-                    },
-                },
-            ];
-            let args = ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            };
-            nlua_exec(
-                borrowed_cstr(c"vim.health._check(...)"),
-                ptr::null(),
-                args,
-                K_RET_NIL_BOOL,
-                ptr::null_mut(),
-                err,
-            );
-        } else {
-            let mut items = [ApiObject {
-                kind: 4,
-                data: ApiData {
-                    string: borrowed(arg),
-                },
-            }];
-            let args = ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            };
-            nlua_exec(
-                borrowed_cstr(c"require'vim._core.ex_cmd'.ex_lsp(...)"),
-                ptr::null(),
-                args,
-                K_RET_NIL_BOOL,
-                ptr::null_mut(),
-                err,
-            );
-        }
+        nlua_exec(
+            chunk,
+            ptr::null(),
+            args,
+            K_RET_NIL_BOOL,
+            ptr::null_mut(),
+            err,
+        );
     }
 }
 
@@ -1147,24 +1126,19 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
                 emsg(message);
             }
             1 => {
-                emsg(
-                    ((&raw const crate::startup::globals_retired::e_invchan).cast::<[u8; 0]>())
-                        .cast(),
-                );
+                emsg(crate::startup::globals_retired::e_invchan.0.as_ptr());
             }
             2 => {
-                emsg(reovim_text_gettext(s(
-                    c"E5009: $VIMRUNTIME is empty or unset",
-                )));
+                crate::message::emsg_cstr(c"E5009: $VIMRUNTIME is empty or unset");
             }
             3 => {
                 crate::message::semsg_fmt(
-                    reovim_text_gettext(s(c"E5009: Invalid $VIMRUNTIME: %s")),
+                    s(c"E5009: Invalid $VIMRUNTIME: %s"),
                     &[crate::message::FormatArg::Str(message)],
                 );
             }
             4 => {
-                emsg(reovim_text_gettext(s(c"E5009: Invalid 'runtimepath'")));
+                crate::message::emsg_cstr(c"E5009: Invalid 'runtimepath'");
             }
             5 => {
                 crate::message::semsg_multiline_bytes(
@@ -1172,7 +1146,7 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
                     if message.is_null() {
                         b""
                     } else {
-                        core::ffi::CStr::from_ptr(message.cast()).to_bytes()
+                        CStr::from_ptr(message.cast()).to_bytes()
                     },
                 );
             }
@@ -1191,21 +1165,26 @@ pub(crate) extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bo
     // SAFETY: Caller passes a valid `buf_T*`.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer.cast_mut())
-            .read(reovim_state::typed_refs::buf::MODIFIABLE)
+            .as_live()
+            .modifiable()
             != 0
     }
 }
 
 pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
-    // SAFETY: Static translated error string on the editor main thread.
-    unsafe { reovim_text_gettext(get_text_locked_msg()) }
+    if reovim_base::editor_globals::cmdwin_type() != 0 {
+        crate::startup::globals_retired::e_cmdwin.0.as_ptr()
+    } else {
+        crate::startup::globals_retired::e_textlock.0.as_ptr()
+    }
 }
 
 pub(super) extern "C" fn reovim_editing_changedtick(buf: *const c_void) -> i64 {
     // SAFETY: Caller passes a valid `buf_T*`.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut())
-            .read(reovim_state::typed_refs::buf::CHANGEDTICK)
+            .as_live()
+            .changedtick()
     }
 }
 
@@ -1215,22 +1194,13 @@ pub(super) fn reovim_editing_cmdline_ui() -> bool {
 }
 
 pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
-    // SAFETY: Returns a static translated error string on the editor thread.
-    unsafe {
-        match kind {
-            0 => reovim_text_gettext(s(
-                c"Entering Ex mode.  Type \"visual\" to go to Normal mode.",
-            )),
-            1 => reovim_text_gettext(
-                ((&raw const crate::startup::globals_retired::e_empty_buffer).cast::<[u8; 0]>())
-                    .cast(),
-            ),
-            2 => reovim_text_gettext(s(c"E501: At end-of-file")),
-            _ => reovim_text_gettext(
-                ((&raw const crate::startup::globals_retired::e_autocmd_close).cast::<[u8; 0]>())
-                    .cast(),
-            ),
-        }
+    match kind {
+        0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
+            .as_ptr()
+            .cast(),
+        1 => crate::startup::globals_retired::e_empty_buffer.0.as_ptr(),
+        2 => c"E501: At end-of-file".as_ptr().cast(),
+        _ => crate::startup::globals_retired::e_autocmd_close.0.as_ptr(),
     }
 }
 
@@ -1311,13 +1281,13 @@ pub(super) extern "C-unwind" fn reovim_command_restart_job(
 }
 
 pub(super) fn reovim_command_execution_ask() -> i32 {
-    // SAFETY: Static translated prompt on the editor main thread.
-    unsafe { ask_yesno(reovim_text_gettext(s(c"Backwards range given, OK to swap"))) }
+    // SAFETY: Static prompt on the editor main thread.
+    unsafe { ask_yesno(s(c"Backwards range given, OK to swap")) }
 }
 
 pub(super) fn reovim_commandline_source_name() -> *mut u8 {
-    // SAFETY: `sourcing_entry()` points to a valid `estack_T` record.
-    unsafe { *(sourcing_entry().add(8).cast::<*mut u8>()) }
+    // SAFETY: `sourcing_entry()` points to a valid live `StackEntry` record.
+    unsafe { (*sourcing_entry()).name }
 }
 
 pub(super) fn reovim_commandline_source_line() -> *mut i32 {
@@ -1430,12 +1400,12 @@ pub(super) static reovim_ex_lookup_functions: SyncPtrs<7> = SyncPtrs([
     ex_script_ni as *const c_void,
 ]);
 
-static reovim_filename_getters: SyncCompleteGetters<4> = SyncCompleteGetters([
+static reovim_filename_getters: [Option<CompleteGetter>; 4] = [
     Some(get_fileformat_name),
     Some(get_encoding_name),
     Some(reovim_cmd_get_bad_name),
     Some(reovim_cmd_get_argopt_name),
-]);
+];
 
 // ---------------------------------------------------------------------------
 // Sync impls & the 23 exported `reovim_*_host` tables
@@ -1521,7 +1491,7 @@ pub(crate) mod feature_native {
             .cast_const()
             .cast::<NativeModifiers>())
         .cast::<u8>()
-        .wrapping_add(8)
+        .wrapping_add(core::mem::offset_of!(NativeModifiers, tab))
         .cast()
     }
     pub(crate) fn postponed_flags() -> *mut i32 {
@@ -1711,7 +1681,7 @@ pub mod filename_native {
             .cast::<*mut u8>()
     }
     pub(crate) fn complete_getters() -> *const Option<CompleteGetter> {
-        reovim_filename_getters.0.as_ptr()
+        reovim_filename_getters.as_ptr()
     }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         // SAFETY: Main-thread quickfix grep command dispatch.
@@ -1819,7 +1789,7 @@ pub mod normal_native {
             .cast_const()
             .cast::<NativeModifiers>())
         .cast::<u8>()
-        .wrapping_add(4)
+        .wrapping_add(core::mem::offset_of!(NativeModifiers, split))
         .cast()
     }
     #[inline]
@@ -1829,7 +1799,7 @@ pub mod normal_native {
             .cast_const()
             .cast::<NativeModifiers>())
         .cast::<u8>()
-        .wrapping_add(8)
+        .wrapping_add(core::mem::offset_of!(NativeModifiers, tab))
         .cast()
     }
     #[inline]
@@ -1894,7 +1864,7 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<NativeModifiers>())
         .cast::<u8>()
-        .wrapping_add(8)
+        .wrapping_add(core::mem::offset_of!(NativeModifiers, tab))
         .cast()
     }
     pub(crate) fn modifier_split() -> *const i32 {
@@ -1903,7 +1873,7 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<NativeModifiers>())
         .cast::<u8>()
-        .wrapping_add(4)
+        .wrapping_add(core::mem::offset_of!(NativeModifiers, split))
         .cast()
     }
     pub(crate) fn runtimepath() -> *const *mut u8 {
