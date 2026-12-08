@@ -419,7 +419,8 @@ unsafe fn call(
         if args.size > 0 {
             let arg_items = core::slice::from_raw_parts(args.items, args.size);
             for (v, &item) in values.iter_mut().zip(arg_items) {
-                converter::reovim_api_object_to_vim(item, v, e);
+                let mut item = item;
+                converter::object_to_vim(&mut item, &mut *v, false);
             }
         }
         let mut value = empty_value();
@@ -484,7 +485,10 @@ unsafe fn call_dict(
                 }
                 assert!(ok != 0);
             }
-            6 => converter::reovim_api_object_to_vim(input, &mut value, e),
+            6 => {
+                let mut input = input;
+                converter::object_to_vim(&mut input, &mut value, false);
+            }
             _ => {
                 helpers::expected(
                     e,

@@ -1488,7 +1488,7 @@ pub unsafe fn try_dict_get_value(
             return None;
         }
         Some(super::converter::vim_to_object(
-            ptr::addr_of_mut!((*item).value),
+            &mut (*item).value,
             arena,
             true,
         ))
@@ -1504,7 +1504,7 @@ unsafe fn dict_get(d: *mut VimDict, key: String, arena: *mut Arena, err: *mut Er
             set_error(err, 1, &out);
             return nil();
         }
-        super::converter::vim_to_object(ptr::addr_of_mut!((*item).value), arena, true)
+        super::converter::vim_to_object(&mut (*item).value, arena, true)
     }
 }
 unsafe fn writable(d: *mut VimDict, key: String, del: bool, err: *mut Error) -> *mut DictItem {
@@ -1553,11 +1553,7 @@ unsafe fn dict_set(
                     );
                 }
                 if retval {
-                    ret = super::converter::vim_to_object(
-                        ptr::addr_of_mut!((*item).value),
-                        arena,
-                        false,
-                    );
+                    ret = super::converter::vim_to_object(&mut (*item).value, arena, false);
                 }
                 value::reovim_tv_dict_item_remove(d, item);
             }
@@ -1568,7 +1564,7 @@ unsafe fn dict_set(
                 lock: 0,
                 data: Payload { number: 0 },
             };
-            super::converter::object_to_vim(&mut o, &mut tv, false, err);
+            super::converter::object_to_vim(&mut o, &mut tv, false);
             let mut old = Value {
                 kind: 0,
                 lock: 0,
@@ -1579,11 +1575,7 @@ unsafe fn dict_set(
                 value::reovim_tv_dict_add(d, item);
             } else {
                 if retval {
-                    ret = super::converter::vim_to_object(
-                        ptr::addr_of_mut!((*item).value),
-                        arena,
-                        false,
-                    );
+                    ret = super::converter::vim_to_object(&mut (*item).value, arena, false);
                 }
                 let mut type_error = false;
                 if d == crate::value::expression::evaluator::eval_host::vim_dict()

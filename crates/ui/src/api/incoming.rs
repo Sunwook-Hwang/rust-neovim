@@ -33,7 +33,7 @@ callback!(reovim_api_direct_nvim_create_buf,(listed:bool,scratch:bool,error:*mut
 callback!(reovim_api_direct_nvim_buf_set_lines,(id:u64,buf:i32,start:i64,end:i64,strict:bool,lines:Array,arena:*mut Arena,error:*mut Error)->(),{buffer::reovim_api_buffer_set_lines(id,buf,start,end,strict,lines,arena,error)});
 callback!(reovim_api_indirect_reovim_ctx_execute,(command:String,error:*mut Error)->String,{vimscript::exec_impl(crate::api::helpers::helpers_hf::internal_vim(),command,&vimscript::ExecOptions{output:true},&mut *error)});
 callback!(reovim_api_indirect_reovim_provider_bool,(ret:Object,default_true:bool,error:*mut Error)->bool,{helpers::reovim_api_api_object_to_bool(ret,c"provider %s retval".as_ptr().cast(),default_true,error)});
-callback!(reovim_api_indirect_reovim_parser_list_object,(tv:*mut Value,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(converter::reovim_api_vim_to_object(tv,core::ptr::null_mut(),false))});
+callback!(reovim_api_indirect_reovim_parser_list_object,(tv:*mut Value,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(converter::vim_to_object(&mut *tv,core::ptr::null_mut(),false))});
 callback!(reovim_api_indirect_reovim_parser_string_object,(text:*const u8,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(Object{kind:4,data:ApiData{string:helpers::reovim_api_cstr_to_string(text)}})});
 callback!(reovim_api_indirect_reovim_evaluator_input_feed,(keys:*const u8,flags:*const u8)->(),{let borrowed=|p:*const u8|String{data:p.cast_mut(),size:if p.is_null(){0}else{core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()}};vim::reovim_api_vim_feedkeys(borrowed(keys),borrowed(flags),true)});
 callback!(reovim_api_indirect_reovim_window_try_enter,(state:*mut core::ffi::c_void)->(),{helpers::reovim_api_try_enter(state.cast())});
@@ -51,7 +51,7 @@ callback!(reovim_api_indirect_reovim_mapping_find_buffer,(handle:i32,error:*mut 
 callback!(reovim_api_indirect_reovim_window_create_preview_buffer,(error:*mut Error)->i32,{vim::reovim_api_vim_create_buf(false,true,error)});
 callback!(reovim_api_indirect_reovim_lua_context,()->ScriptContext,{helpers::reovim_api_api_set_sctx(crate::api::helpers::helpers_hf::internal_lua())});
 callback!(reovim_api_indirect_reovim_lua_find_scope,(kind:i32,handle:i32,error:*mut Error)->*mut core::ffi::c_void,{match kind{0=>helpers::reovim_api_find_buffer_by_handle(handle,error),1=>helpers::reovim_api_find_window_by_handle(handle,error),_=>helpers::reovim_api_find_tab_by_handle(handle,error)}});
-callback!(reovim_api_indirect_reovim_mapping_dict_to_value,(dict:Dict,result:*mut Value)->(),{let mut object=Object{kind:6,data:ApiData{dict}};converter::reovim_api_object_to_vim_take_luaref(&mut object,result,true,core::ptr::null_mut())});
+callback!(reovim_api_indirect_reovim_mapping_dict_to_value,(dict:Dict,result:*mut Value)->(),{let mut object=Object{kind:6,data:ApiData{dict}};converter::object_to_vim(&mut object,&mut *result,true)});
 callback!(reovim_api_indirect_reovim_option_arena_dict,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_dictionary,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_string,(arena:*mut Arena,text:String)->String,{helpers::reovim_api_arena_string(arena,text)});

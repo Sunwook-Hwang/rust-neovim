@@ -1,9 +1,6 @@
-#![allow(unused_variables, clippy::only_used_in_recursion)]
 //! Object conversion extends the existing Rust iterative typval walker.
 use super::helpers;
-use crate::decoration::{
-    ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiString as String,
-};
+use crate::decoration::{ApiData, ApiObject as Object, ApiString as String};
 use crate::{
     allocation::{self, Arena},
     value::{
@@ -11,14 +8,7 @@ use crate::{
         expression::evaluator::{parser::encoding, userfunc},
     },
 };
-use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-pub struct Encoded {
-    pub stack: Array,
-    pub initial: [Object; 2],
-    pub arena: *mut Arena,
-    pub reuse: bool,
-}
+use core::{ffi::c_void, ptr};
 const INLINE_STACK_CAP: usize = 16;
 
 /// Safe Rust small-buffer object stack for iterative `Value -> Object` conversion.
@@ -95,7 +85,7 @@ struct Context {
     reuse: bool,
 }
 
-unsafe fn cbuf(ctx: &Context, p: *const u8, n: usize) -> Object {
+fn cbuf(ctx: &Context, p: *const u8, n: usize) -> Object {
     // SAFETY: Caller supplies a readable `p` of `n` bytes and a valid `ctx.arena` when `!ctx.reuse`.
     unsafe {
         Object {
@@ -123,7 +113,7 @@ unsafe fn cbuf(ctx: &Context, p: *const u8, n: usize) -> Object {
         }
     }
 }
-unsafe fn list_between(ctx: &mut Context) {
+fn list_between(ctx: &mut Context) {
     // SAFETY: Top of `ctx.stack` is a `kind == 5` Array whose `items` has `capacity` slots.
     unsafe {
         let child = ctx.stack.pop();
@@ -135,7 +125,7 @@ unsafe fn list_between(ctx: &mut Context) {
         a.size += 1;
     }
 }
-unsafe fn after_key(ctx: &mut Context) {
+fn after_key(ctx: &mut Context) {
     // SAFETY: Top of `ctx.stack` is a `kind == 6` Dict whose `items` has `capacity` slots.
     unsafe {
         let key = ctx.stack.pop();
@@ -150,7 +140,7 @@ unsafe fn after_key(ctx: &mut Context) {
         };
     }
 }
-unsafe fn dict_between(ctx: &mut Context) {
+fn dict_between(ctx: &mut Context) {
     // SAFETY: Top of `ctx.stack` is a `kind == 6` Dict whose `items` has `capacity` slots.
     unsafe {
         let child = ctx.stack.pop();
@@ -325,43 +315,45 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
     }
 }
 #[inline]
-unsafe fn primitive_object(tv: *const Value) -> Option<Object> {
+fn primitive_object(tv: &Value) -> Option<Object> {
+    // SAFETY: Each `tv.kind` tag guarantees the matching `tv.data` union field is initialized.
     unsafe {
-        match (*tv).kind {
+        match tv.kind {
             1 => Some(Object {
                 kind: 2,
                 data: ApiData {
-                    integer: (*tv).data.number,
+                    integer: tv.data.number,
                 },
             }),
             6 => Some(Object {
                 kind: 3,
                 data: ApiData {
-                    floating: (*tv).data.float,
+                    floating: tv.data.float,
                 },
             }),
-            7 if matches!((*tv).data.small, 0 | 1) => Some(Object {
+            7 if matches!(tv.data.small, 0 | 1) => Some(Object {
                 kind: 1,
                 data: ApiData {
-                    boolean: (*tv).data.small != 0,
+                    boolean: tv.data.small != 0,
                 },
             }),
-            8 if (*tv).data.small == 0 => Some(helpers::nil()),
+            8 if tv.data.small == 0 => Some(helpers::nil()),
             _ => None,
         }
     }
 }
 #[inline]
-pub(crate) unsafe fn direct_leaf(tv: *const Value) -> bool {
-    unsafe { matches!((*tv).kind, 2 | 10) || primitive_object(tv).is_some() }
+pub(crate) fn direct_leaf(tv: &Value) -> bool {
+    matches!(tv.kind, 2 | 10) || primitive_object(tv).is_some()
 }
-unsafe fn leaf_object(tv: *const Value, arena: *mut Arena, reuse: bool) -> Object {
+fn leaf_object(tv: &Value, arena: *mut Arena, reuse: bool) -> Object {
+    if let Some(o) = primitive_object(tv) {
+        return o;
+    }
+    // SAFETY: `tv` is a string (`kind == 2`) or blob (`kind == 10`) leaf with a valid/null `arena`.
     unsafe {
-        if let Some(o) = primitive_object(tv) {
-            return o;
-        }
-        let (p, n) = if (*tv).kind == 2 {
-            let p = (*tv).data.string.cast_const();
+        let (p, n) = if tv.kind == 2 {
+            let p = tv.data.string.cast_const();
             (
                 p,
                 if p.is_null() {
@@ -371,7 +363,7 @@ unsafe fn leaf_object(tv: *const Value, arena: *mut Arena, reuse: bool) -> Objec
                 },
             )
         } else {
-            let blob = (*tv).data.blob;
+            let blob = tv.data.blob;
             if blob.is_null() || (*blob).array.len == 0 {
                 (ptr::null(), 0)
             } else {
@@ -407,7 +399,7 @@ pub(crate) unsafe fn output_leaf(context: *mut c_void, tv: *const Value) {
     // SAFETY: `context` points to a live `Context` and `tv` is a valid `Value`.
     unsafe {
         let ctx = &mut *context.cast::<Context>();
-        let o = leaf_object(tv, ctx.arena, ctx.reuse);
+        let o = leaf_object(&*tv, ctx.arena, ctx.reuse);
         ctx.stack.push(o);
     }
 }
@@ -415,7 +407,7 @@ pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
     // SAFETY: `context` points to a live `Context` whose stack top is a `kind == 5` Array.
     unsafe {
         let ctx = &mut *context.cast::<Context>();
-        let o = leaf_object(tv, ctx.arena, ctx.reuse);
+        let o = leaf_object(&*tv, ctx.arena, ctx.reuse);
         let parent = ctx.stack.last_mut();
         debug_assert_eq!(parent.kind, 5);
         let a = &mut parent.data.array;
@@ -424,64 +416,62 @@ pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
         a.size += 1;
     }
 }
-pub unsafe fn vim_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
-    unsafe {
-        if direct_leaf(tv) {
-            crate::value::expression::evaluator::reovim_get_copyID();
-            return leaf_object(tv, arena, reuse);
-        }
-        container_to_object(tv, arena, reuse)
+pub fn vim_to_object(tv: &mut Value, arena: *mut Arena, reuse: bool) -> Object {
+    if direct_leaf(tv) {
+        // SAFETY: Advancing the global copyID runs on the main thread.
+        unsafe { crate::value::expression::evaluator::reovim_get_copyID() };
+        return leaf_object(tv, arena, reuse);
     }
+    container_to_object(tv, arena, reuse)
 }
 // Do not charge the private container stack frame to primitive return values.
 #[inline(never)]
-unsafe fn container_to_object(tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
-    // SAFETY: `tv` is a valid `Value` and `arena` is valid when `!reuse`.
-    unsafe {
-        let mut context = Context {
-            stack: SmallObjectStack::new(),
-            arena,
-            reuse,
-        };
-        let result = encoding::encode_api_objects(ptr::addr_of_mut!(context).cast(), tv);
-        assert_eq!(result, 1);
-        assert_eq!(context.stack.len(), 1);
-        context.stack.pop()
-    }
+fn container_to_object(tv: &mut Value, arena: *mut Arena, reuse: bool) -> Object {
+    let mut context = Context {
+        stack: SmallObjectStack::new(),
+        arena,
+        reuse,
+    };
+    // SAFETY: `tv` is a valid `Value` and `context` lives for the entire synchronous encode call.
+    let result = unsafe { encoding::encode_api_objects(ptr::addr_of_mut!(context).cast(), tv) };
+    assert_eq!(result, 1);
+    assert_eq!(context.stack.len(), 1);
+    context.stack.pop()
 }
-pub unsafe fn object_to_vim(obj: *mut Object, tv: *mut Value, take: bool, _err: *mut Error) {
+pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
+    tv.kind = 0;
+    tv.lock = 0;
+    // SAFETY: `obj.kind` selects the active `obj.data` union field and container allocations run on the main thread.
     unsafe {
-        (*tv).kind = 0;
-        (*tv).lock = 0;
-        match (*obj).kind {
+        match obj.kind {
             0 => {
-                (*tv).kind = 8;
-                (*tv).data = Payload { small: 0 };
+                tv.kind = 8;
+                tv.data = Payload { small: 0 };
             }
             1 => {
-                (*tv).kind = 7;
-                (*tv).data = Payload {
-                    small: i32::from((*obj).data.boolean),
+                tv.kind = 7;
+                tv.data = Payload {
+                    small: i32::from(obj.data.boolean),
                 };
             }
             2 | 8..=10 => {
-                (*tv).kind = 1;
-                (*tv).data = Payload {
-                    number: (*obj).data.integer,
+                tv.kind = 1;
+                tv.data = Payload {
+                    number: obj.data.integer,
                 };
             }
             3 => {
-                (*tv).kind = 6;
-                (*tv).data = Payload {
-                    float: (*obj).data.floating,
+                tv.kind = 6;
+                tv.data = Payload {
+                    float: obj.data.floating,
                 };
             }
             4 => {
-                let s = (*obj).data.string;
+                let s = obj.data.string;
                 *tv = value::decode::reovim_decode_string(s.data, s.size, false, false);
             }
             5 => {
-                let a = (*obj).data.array;
+                let a = obj.data.array;
                 let list = value::reovim_tv_list_alloc(a.size as isize);
                 let items = if a.items.is_null() || a.size == 0 {
                     &mut []
@@ -494,61 +484,59 @@ pub unsafe fn object_to_vim(obj: *mut Object, tv: *mut Value, take: bool, _err: 
                         lock: 0,
                         data: Payload { number: 0 },
                     };
-                    object_to_vim(elem, &mut item, take, _err);
+                    object_to_vim(elem, &mut item, take);
                     value::reovim_tv_list_append_owned_tv(list, item);
                 }
                 (*list).refs += 1;
-                (*tv).kind = 4;
-                (*tv).data = Payload { list };
+                tv.kind = 4;
+                tv.data = Payload { list };
             }
             6 => {
-                let d = (*obj).data.dict;
+                let d = obj.data.dict;
                 let dict = value::reovim_tv_dict_alloc();
-                for i in 0..d.size {
-                    let p = d.items.add(i);
-                    let key = (*p).key;
+                let pairs = if d.items.is_null() || d.size == 0 {
+                    &mut []
+                } else {
+                    core::slice::from_raw_parts_mut(d.items, d.size)
+                };
+                for pair in pairs {
+                    let key = pair.key;
                     let item = value::reovim_tv_dict_item_alloc_len(
                         key.data,
                         helpers::bytes(key.data).len(),
                     );
-                    object_to_vim(
-                        ptr::addr_of_mut!((*p).value),
-                        ptr::addr_of_mut!((*item).value),
-                        take,
-                        _err,
-                    );
+                    object_to_vim(&mut pair.value, &mut (*item).value, take);
                     value::reovim_tv_dict_add(dict, item);
                 }
                 (*dict).refs += 1;
-                (*tv).kind = 5;
-                (*tv).data = Payload { dict };
+                tv.kind = 5;
+                tv.data = Payload { dict };
             }
             7 => {
                 let reference = if take {
-                    let reference = (*obj).data.lua_ref;
-                    (*obj).data.lua_ref = -2;
+                    let reference = obj.data.lua_ref;
+                    obj.data.lua_ref = -2;
                     reference
                 } else {
-                    crate::upcalls::reovim_lua_copy_ref((*obj).data.lua_ref)
+                    crate::upcalls::reovim_lua_copy_ref(obj.data.lua_ref)
                 };
                 let name = userfunc::reovim_user_register_luafunc(reference);
-                (*tv).kind = 3;
-                (*tv).data = Payload {
+                tv.kind = 3;
+                tv.data = Payload {
                     string: allocation::reovim_xstrdup(name),
                 };
             }
             crate::script::api_object::SCRIPT_REF => {
-                // SAFETY: the object is live and its tag identifies a script handle.
-                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&*obj) {
+                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(obj) {
                     let reference = if take {
-                        (*obj).kind = 0;
+                        obj.kind = 0;
                         id
                     } else {
                         crate::script::copy_ref(engine, id)
                     };
                     let name = userfunc::register_script_ref(engine, reference);
-                    (*tv).kind = 3;
-                    (*tv).data = Payload {
+                    tv.kind = 3;
+                    tv.data = Payload {
                         string: allocation::reovim_xstrdup(name),
                     };
                 }
@@ -558,53 +546,36 @@ pub unsafe fn object_to_vim(obj: *mut Object, tv: *mut Value, take: bool, _err: 
     }
 }
 
-/// # Safety
-/// The value is a live editor typval on the main thread.
-pub unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
-    // SAFETY: the input is caller-owned and live throughout conversion.
-    unsafe {
-        script_arg_with_strings(tv, |bytes| {
-            std::string::String::from_utf8_lossy(bytes).into_owned()
-        })
-    }
+pub fn script_arg(tv: &mut Value) -> crate::script::Object {
+    script_arg_with_strings(tv, |bytes| {
+        std::string::String::from_utf8_lossy(bytes).into_owned()
+    })
 }
 
-/// # Safety
-/// The value is a live editor typval on the main thread.
-pub unsafe fn script_arg_with_strings(
-    tv: *mut Value,
+pub fn script_arg_with_strings(
+    tv: &mut Value,
     decode: fn(&[u8]) -> std::string::String,
 ) -> crate::script::Object {
-    // SAFETY: no arena and no reuse means the converter returns an owned API
-    // value. from_api copies the data and roots before it is freed.
-    unsafe {
-        let object = vim_to_object(tv, ptr::null_mut(), false);
-        let argument = crate::script::api_object::from_api_with_strings(&object, decode);
-        helpers::free_object(object);
-        argument
-    }
+    let object = vim_to_object(tv, ptr::null_mut(), false);
+    // SAFETY: `object` is an owned API value returned by `vim_to_object` with null arena and `!reuse`.
+    let argument = unsafe { crate::script::api_object::from_api_with_strings(&object, decode) };
+    // SAFETY: `object` is uniquely owned here and `from_api_with_strings` copied all needed data.
+    unsafe { helpers::free_object(object) };
+    argument
 }
 
-/// # Safety
-/// The output must be a writable typval slot.
-pub unsafe fn script_result(result: &crate::script::Object, tv: *mut Value) {
-    // SAFETY: the output is a writable caller-owned typval.
-    unsafe { script_result_with_strings(result, tv, |s| std::borrow::Cow::Borrowed(s.as_bytes())) };
+pub fn script_result(result: &crate::script::Object, tv: &mut Value) {
+    script_result_with_strings(result, tv, |s| std::borrow::Cow::Borrowed(s.as_bytes()));
 }
 
-/// # Safety
-/// The output must be a writable typval slot.
-pub unsafe fn script_result_with_strings(
+pub fn script_result_with_strings(
     result: &crate::script::Object,
-    tv: *mut Value,
+    tv: &mut Value,
     encode: fn(&str) -> std::borrow::Cow<'_, [u8]>,
 ) {
     let mut arena = crate::script::api_object::ApiArena::new();
     let mut object = arena.object_with_strings(result, encode);
-    // SAFETY: borrowed API values keep their refs until conversion finishes.
-    unsafe {
-        object_to_vim(&mut object, tv, false, ptr::null_mut());
-    }
+    object_to_vim(&mut object, tv, false);
 }
 
 /// # Safety
@@ -622,100 +593,19 @@ pub(crate) unsafe fn call_script_ref(
             if crate::command::ex_cmds_retired::retired_check_secure() {
                 return;
             }
-            let args: Vec<_> = (0..count)
-                .map(|i| script_arg(args.add(i as usize)))
-                .collect();
+            let arg_slice = if count > 0 && !args.is_null() {
+                core::slice::from_raw_parts_mut(args, count as usize)
+            } else {
+                &mut []
+            };
+            let args: Vec<_> = arg_slice.iter_mut().map(script_arg).collect();
             if let Some(value) = crate::script::call_reported(engine, id, &args) {
-                script_result(&value, result);
+                script_result(&value, &mut *result);
             }
         }
     });
     if let Err(error) = call {
         crate::script::report_error(engine.callback_prefix(), &error);
-    }
-}
-
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Host and arguments obey Native converter layouts and ownership.
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-export!(reovim_api_vim_to_object,vim_to_object,(tv:*mut Value,arena:*mut Arena,reuse:bool)->Object);
-export!(reovim_api_object_to_vim_take_luaref,object_to_vim,(o:*mut Object,tv:*mut Value,take:bool,err:*mut Error)->());
-/// # Safety
-/// Input Object remains borrowed; tv is writable and uninitialized.
-pub unsafe extern "C" fn reovim_api_object_to_vim(mut o: Object, tv: *mut Value, err: *mut Error) {
-    unsafe { object_to_vim(&mut o, tv, false, err) }
-}
-
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_vim_to_object_native(
-    tv: *mut Value,
-    arena: *mut Arena,
-    reuse: bool,
-) -> Object {
-    unsafe { vim_to_object(tv, arena, reuse) }
-}
-
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
-pub unsafe extern "C" fn reovim_api_object_to_vim_take_luaref_native(
-    o: *mut Object,
-    tv: *mut Value,
-    take: bool,
-    err: *mut Error,
-) {
-    unsafe { object_to_vim(o, tv, take, err) }
-}
-
-/// # Safety
-/// Input is borrowed and tv/error obey Native converter ownership.
-pub unsafe extern "C" fn reovim_api_object_to_vim_native(
-    mut o: Object,
-    tv: *mut Value,
-    err: *mut Error,
-) {
-    unsafe { object_to_vim(&mut o, tv, false, err) }
-}
-
-// `api/private/converter.c` is not compiled under REOVIM_RUST_CORE.
-/// # Safety
-/// Retains Neovim's `vim_to_object` C entry point contract.
-pub unsafe extern "C" fn entry_vim_to_object(
-    tv: *mut Value,
-    arena: *mut Arena,
-    reuse: bool,
-) -> Object {
-    unsafe { vim_to_object(tv, arena, reuse) }
-}
-
-/// # Safety
-/// Retains Neovim's `object_to_vim` C entry point contract.
-pub unsafe extern "C" fn entry_object_to_vim(mut o: Object, tv: *mut Value, err: *mut Error) {
-    unsafe { object_to_vim(&mut o, tv, false, err) }
-}
-
-/// # Safety
-/// Retains Neovim's `object_to_vim_take_luaref` C entry point contract.
-pub unsafe extern "C" fn entry_object_to_vim_take_luaref(
-    o: *mut Object,
-    tv: *mut Value,
-    take: bool,
-    err: *mut Error,
-) {
-    unsafe { object_to_vim(o, tv, take, err) }
-}
-
-pub(crate) mod direct {
-    use super::{Arena, Object, Value, reovim_api_vim_to_object};
-
-    pub(crate) unsafe fn vim_to_object(
-        tv: *mut Value,
-        arena: *mut Arena,
-        reuse_strdata: bool,
-    ) -> Object {
-        unsafe { reovim_api_vim_to_object(tv, arena, reuse_strdata) }
     }
 }
 
@@ -761,5 +651,56 @@ mod tests {
             assert_eq!(stack.pop().kind, i);
         }
         assert_eq!(stack.len(), 0);
+    }
+
+    #[test]
+    fn primitive_object_and_direct_leaf_classify_typvals_without_unsafe() {
+        let num = Value {
+            kind: 1,
+            lock: 0,
+            data: Payload { number: 42 },
+        };
+        assert!(direct_leaf(&num));
+        assert_eq!(primitive_object(&num).map(|o| o.kind), Some(2));
+
+        let flt = Value {
+            kind: 6,
+            lock: 0,
+            data: Payload { float: 3.5 },
+        };
+        assert!(direct_leaf(&flt));
+        assert_eq!(primitive_object(&flt).map(|o| o.kind), Some(3));
+
+        let boolean = Value {
+            kind: 7,
+            lock: 0,
+            data: Payload { small: 1 },
+        };
+        assert!(direct_leaf(&boolean));
+        assert_eq!(primitive_object(&boolean).map(|o| o.kind), Some(1));
+
+        let nil_val = Value {
+            kind: 8,
+            lock: 0,
+            data: Payload { small: 0 },
+        };
+        assert!(direct_leaf(&nil_val));
+        assert_eq!(primitive_object(&nil_val).map(|o| o.kind), Some(0));
+
+        let string_val = Value {
+            kind: 2,
+            lock: 0,
+            data: Payload { number: 0 },
+        };
+        assert!(direct_leaf(&string_val));
+        assert!(primitive_object(&string_val).is_none());
+
+        let list_val = Value {
+            kind: 4,
+            lock: 0,
+            data: Payload { number: 0 },
+        };
+        assert!(!direct_leaf(&list_val));
+        assert!(primitive_object(&list_val).is_none());
     }
 }

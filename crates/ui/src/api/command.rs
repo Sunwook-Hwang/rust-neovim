@@ -103,13 +103,14 @@ unsafe fn iswhite(s: String) -> bool {
     let raw = unsafe { slice::from_raw_parts(s.data, s.size) };
     is_ascii_blank(raw)
 }
-unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
+fn delete_buffer(id: i32, name: String, e: &mut Error) {
+    // SAFETY: Caller supplies a valid NUL-terminated command `name` and editor buffer state is live.
     unsafe {
         let array = if id == -1 {
             usercmd_retired::ucmds_ptr()
         } else {
             let b = helpers::reovim_api_find_buffer_by_handle(id, e);
-            if (*e).kind != -1 {
+            if e.kind != -1 {
                 return;
             }
             b.byte_add(usercmd_retired::BUF_UCMDS).cast::<GArray>()
@@ -140,66 +141,81 @@ unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
         fail(e, 0, &message);
     }
 }
-unsafe fn delete_global(name: String, e: *mut Error) {
-    unsafe { delete_buffer(-1, name, e) }
+fn delete_global(name: String, e: &mut Error) {
+    delete_buffer(-1, name, e)
 }
-unsafe fn get_buffer(id: i32, o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Dict {
+fn get_buffer(id: i32, o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
+    if e.kind != -1 {
+        return helpers::empty_dict();
+    }
+    // SAFETY: `a` is a valid/null arena and `e` is a live error out-param for metadata/buffer lookup.
     unsafe {
-        if (*e).kind != -1 {
-            return helpers::empty_dict();
-        }
         if id == -1 {
-            if (*o).builtin {
+            if o.builtin {
                 fail(e, 1, b"builtin=true not implemented");
                 return helpers::empty_dict();
             }
             return metadata::reovim_commands_array(ptr::null_mut(), a.cast());
         }
         let b = helpers::reovim_api_find_buffer_by_handle(id, e);
-        if (*o).builtin || b.is_null() {
+        if o.builtin || b.is_null() {
             helpers::empty_dict()
         } else {
             metadata::reovim_commands_array(b, a.cast())
         }
     }
 }
-unsafe fn get_global(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Dict {
-    unsafe { get_buffer(-1, o, a, e) }
+fn get_global(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Dict {
+    get_buffer(-1, o, a, e)
 }
-unsafe fn create_global(id: u64, name: String, cmd: Object, o: *mut UserOptions, e: *mut Error) {
-    unsafe { create(id, name, cmd, o, 0, e) }
+fn create_global(id: u64, name: String, cmd: Object, o: &mut UserOptions, e: &mut Error) {
+    create(id, name, cmd, o, 0, e)
 }
-unsafe fn create_buffer(
-    id: u64,
-    bid: i32,
-    name: String,
-    cmd: Object,
-    o: *mut UserOptions,
-    e: *mut Error,
-) {
-    unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
-        if (*e).kind != -1 {
-            return;
-        }
-        let curbuf: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
-        let old = *curbuf;
-        *curbuf = b;
-        create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
-        *curbuf = old;
+
+/// RAII guard that temporarily switches `curbuf` and restores it on drop/unwind.
+struct CurbufGuard {
+    slot: *mut *mut c_void,
+    saved: *mut c_void,
+}
+
+impl CurbufGuard {
+    /// # Safety
+    /// Must run on the main thread with a valid `buf` pointer.
+    unsafe fn switch(buf: *mut c_void) -> Self {
+        let slot: *mut *mut c_void = crate::startup::globals_retired::curbuf.get().cast();
+        // SAFETY: Main-thread `curbuf` global slot is always valid and aligned.
+        let saved = unsafe {
+            let old = *slot;
+            *slot = buf;
+            old
+        };
+        Self { slot, saved }
     }
 }
-#[allow(clippy::too_many_arguments)] // Preserve Native create_user_command ownership boundary.
-unsafe fn create(
-    id: u64,
-    name: String,
-    cmd: Object,
-    o: *mut UserOptions,
-    local: i32,
-    e: *mut Error,
-) {
+
+impl Drop for CurbufGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.slot` is the main-thread `curbuf` global slot saved by `switch`.
+        unsafe {
+            *self.slot = self.saved;
+        }
+    }
+}
+
+fn create_buffer(id: u64, bid: i32, name: String, cmd: Object, o: &mut UserOptions, e: &mut Error) {
+    // SAFETY: Buffer handle lookup and temporary `curbuf` switch run on the main thread.
+    let _guard = unsafe {
+        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
+        if e.kind != -1 {
+            return;
+        }
+        CurbufGuard::switch(b)
+    };
+    create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
+}
+fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e: &mut Error) {
+    // SAFETY: Caller supplies valid API `name`/`cmd` objects and main-thread editor state is live.
     unsafe {
-        let o = &mut *o;
         let (mut argt, mut default, mut address, mut context) = (
             0u32,
             -1i64,
@@ -350,7 +366,7 @@ unsafe fn create(
                 argt |= masks[2];
             }
             let force = if has(o, FORCE) { o.force } else { true };
-            if (*e).kind != -1 {
+            if e.kind != -1 {
                 break 'validate;
             }
             match o.complete.kind {
@@ -625,13 +641,46 @@ fn parse_mod_split(value: &[u8], m_splits: &[i32]) -> Option<i32> {
     }
 }
 
-unsafe fn parse(
-    input: String,
-    _opts: *const c_void,
-    a: *mut Arena,
-    e: *mut Error,
-) -> CommandOptions {
-    // SAFETY: Caller supplies valid API string, arena, and error pointers.
+fn nargs_indicator(argt: u32, masks: &[u32]) -> u8 {
+    if argt & masks[4] != 0 {
+        if argt & masks[5] != 0 {
+            if argt & masks[6] != 0 { b'1' } else { b'?' }
+        } else if argt & masks[6] != 0 {
+            b'+'
+        } else {
+            b'*'
+        }
+    } else {
+        b'0'
+    }
+}
+
+fn addr_type_name(addr_type: i32) -> &'static CStr {
+    const ADDRESSES: [&CStr; 8] = [
+        c"line", c"arg", c"buf", c"load", c"win", c"tab", c"qf", c"none",
+    ];
+    ADDRESS_KINDS
+        .iter()
+        .position(|&kind| kind == addr_type)
+        .map_or(c"?", |i| ADDRESSES[i])
+}
+
+fn split_mod_name(split: i32, m_splits: &[i32]) -> &'static CStr {
+    if split & m_splits[2] != 0 {
+        c"botright"
+    } else if split & m_splits[3] != 0 {
+        c"topleft"
+    } else if split & m_splits[1] != 0 {
+        c"belowright"
+    } else if split & m_splits[0] != 0 {
+        c"aboveleft"
+    } else {
+        c""
+    }
+}
+
+fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> CommandOptions {
+    // SAFETY: Caller supplies valid API string and arena pointers.
     unsafe {
         let mut out = CommandOptions::default();
         let mut ea = empty_exarg();
@@ -748,17 +797,7 @@ unsafe fn parse(
         out.bang = ea.forceit != 0;
         out.args = args;
         out.present |= CMD_BITS[4] | CMD_BITS[5];
-        let nargs = if ea.argt & masks[4] != 0 {
-            if ea.argt & masks[5] != 0 {
-                if ea.argt & masks[6] != 0 { b'1' } else { b'?' }
-            } else if ea.argt & masks[6] != 0 {
-                b'+'
-            } else {
-                b'*'
-            }
-        } else {
-            b'0'
-        };
+        let nargs = nargs_indicator(ea.argt, masks);
         let chars = [nargs, 0];
         out.nargs = string_object(helpers::arena_string(
             a,
@@ -768,13 +807,7 @@ unsafe fn parse(
             },
         ));
         out.present |= CMD_BITS[8];
-        let addresses = [
-            c"line", c"arg", c"buf", c"load", c"win", c"tab", c"qf", c"none",
-        ];
-        let addr = ADDRESS_KINDS
-            .iter()
-            .position(|kind| *kind == ea.addr_type)
-            .map_or(c"?", |i| addresses[i]);
+        let addr = addr_type_name(ea.addr_type);
         out.addr = borrowed(addr.as_ptr().cast());
         out.nextcmd = borrowed(ea.nextcmd);
         out.present |= CMD_BITS[9] | CMD_BITS[10];
@@ -847,17 +880,7 @@ unsafe fn parse(
             c"horizontal",
             boolean(info.modifiers.split & m_splits[5] != 0),
         );
-        let split = if info.modifiers.split & m_splits[2] != 0 {
-            c"botright"
-        } else if info.modifiers.split & m_splits[3] != 0 {
-            c"topleft"
-        } else if info.modifiers.split & m_splits[1] != 0 {
-            c"belowright"
-        } else if info.modifiers.split & m_splits[0] != 0 {
-            c"aboveleft"
-        } else {
-            c""
-        };
+        let split = split_mod_name(info.modifiers.split, m_splits);
         put(
             &mut mods,
             c"split",
@@ -892,10 +915,10 @@ fn decimal(value: i64, scratch: &mut [u8; 20]) -> &[u8] {
     }
     &scratch[start..]
 }
-unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args: Array) {
+fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
+    // SAFETY: `e.cmd` is NUL-terminated and `args` holds `args.size` initialized `String` objects.
     unsafe {
-        let e = &mut *ea;
-        let cm = &(*info).modifiers;
+        let cm = &info.modifiers;
         let m_flags = &usercmd_retired::MODIFIER_FLAGS;
         let m_splits = &usercmd_retired::MODIFIER_SPLITS;
         let mask = &usercmd_retired::ATTRIBUTE_MASKS;
@@ -1029,7 +1052,7 @@ unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args
             storage.add(len - 1)
         };
         *line = storage;
-        let p = crate::command::filename::reovim_replace_makeprg(ea, e.arg, line);
+        let p = crate::command::filename::reovim_replace_makeprg(e, e.arg, line);
         if p != e.arg {
             e.arg = p;
             allocation::reovim_xfree(e.args.cast());
@@ -1176,31 +1199,30 @@ pub(crate) fn parse_c_decimal_opt(bytes: &[u8]) -> Option<i32> {
     let (value, consumed) = parse_c_strtol_base10(bytes);
     (consumed != 0).then_some(value as i32)
 }
-unsafe fn reject_modifier(e: *mut Error, valid: bool, kind: &[u8], name: *const u8) -> bool {
+fn reject_modifier(e: &mut Error, valid: bool, kind: &[u8], name: *const u8) -> bool {
+    if valid {
+        return false;
+    }
+    // SAFETY: `name` is a NUL-terminated command name pointer from `CommandOptions`.
     unsafe {
-        if valid {
-            return false;
-        }
         let mut text = b"Command cannot accept ".to_vec();
         text.extend_from_slice(kind);
         text.extend_from_slice(b": ");
         text.extend_from_slice(bytes(name));
         fail(e, 1, &text);
-        true
     }
+    true
 }
-unsafe fn execute(
+fn execute(
     id: u64,
-    cmd: *const CommandOptions,
-    opts: *const ExecuteOptions,
+    cmd: &CommandOptions,
+    opts: &ExecuteOptions,
     a: *mut Arena,
-    e: *mut Error,
+    e: &mut Error,
 ) -> String {
-    // SAFETY: Caller supplies valid command/execute options, arena, and error pointers.
+    // SAFETY: Caller supplies valid API `cmd`/`opts` references, arena pointer, and main-thread editor state.
     unsafe {
         use crate::command::{arguments, ranges};
-        let cmd = &*cmd;
-        let opts = &*opts;
         let mut ea = empty_exarg();
         let mut info = empty_parse_info();
         let mut line = ptr::null_mut();
@@ -1227,7 +1249,13 @@ unsafe fn execute(
                 && crate::value::window::eval_retired::reovim_window_has_event(29i32)
             {
                 let text = helpers::arena_string(a, cmd.cmd).data;
-                let did = apply_autocmds_cast(29i32, text, text, true, ptr::null_mut());
+                let did = crate::autocmd::retired::apply_autocmds(
+                    29i32,
+                    text,
+                    text,
+                    true,
+                    ptr::null_mut(),
+                );
                 found = if did && !crate::ex_eval::reovim_aborting() {
                     lookup::reovim_cmd_find_ex_command(
                         (&mut ea as *mut Exarg).cast(),
@@ -1626,7 +1654,7 @@ unsafe fn execute(
                 reovim_base::editor_globals::set_msg_col(old_col);
             }
             helpers::reovim_api_try_leave(&saved, e);
-            if (*e).kind == -1 && opts.output && capture.len > 1 {
+            if e.kind == -1 && opts.output && capture.len > 1 {
                 ret = helpers::arena_string(
                     a,
                     String {
@@ -1656,25 +1684,31 @@ use crate::api::dispatch_retired::{
     KeyDict_cmd_magic_get_field, KeyDict_cmd_mods_filter_get_field, KeyDict_cmd_mods_get_field,
 };
 use crate::completion::user_context::usercmd_retired;
-macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains Neovim's `api/command.c` C entry point contract.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     // SAFETY: C API caller satisfies Neovim's `api/command.c` entry-point contract.
+     unsafe{$body}
+ }
 }}
-macro_rules! entry_export{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains Neovim's `api/command.c` C entry point contract.
- #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     // SAFETY: C API caller satisfies Neovim's `api/command.c` entry-point contract.
+     unsafe{$body}
+ }
 }}
-entry!("nvim_parse_cmd",entry_nvim_parse_cmd,parse,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions);
-entry_export!("nvim_cmd",entry_nvim_cmd,execute,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String);
-entry_export!("nvim_create_user_command",entry_nvim_create_user_command,create_global,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
-entry!("nvim_del_user_command",entry_nvim_del_user_command,delete_global,(name:String,e:*mut Error)->());
-entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,create_buffer,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
-entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,delete_buffer,(id:i32,name:String,e:*mut Error)->());
-entry!("create_user_command",entry_create_user_command,create,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->());
-entry_export!("nvim_get_commands",entry_nvim_get_commands,get_global,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
-entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,get_buffer,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
+entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions,parse(input,o,a,&mut *e));
+entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String,execute(id,&*cmd,&*opts,a,&mut *e));
+entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_global(id,name,cmd,&mut *o,&mut *e));
+entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:*mut Error)->(),delete_global(name,&mut *e));
+entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_buffer(id,bid,name,cmd,&mut *o,&mut *e));
+entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:*mut Error)->(),delete_buffer(id,name,&mut *e));
+entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->(),create(id,name,cmd,&mut *o,local,&mut *e));
+entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_global(&*o,a,&mut *e));
+entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_buffer(id,&*o,a,&mut *e));
 
 const USER_BITS: [u64; 12] = [
     super::keydict_masks::user_command::BIT_ADDR,
@@ -1727,23 +1761,6 @@ const MOD_BITS: [u64; 20] = [
     super::keydict_masks::cmd_mods::BIT_VERTICAL,
     super::keydict_masks::cmd_mods::BIT_SPLIT,
 ];
-unsafe fn apply_autocmds_cast(
-    event: i32,
-    fname: *const u8,
-    fname_io: *const u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    unsafe {
-        crate::autocmd::retired::apply_autocmds(
-            event,
-            fname.cast_mut(),
-            fname_io.cast_mut(),
-            force,
-            buf,
-        )
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1869,5 +1886,27 @@ mod tests {
         assert_eq!(super::parse_mod_split(b"botright", &splits), Some(30));
         assert_eq!(super::parse_mod_split(b"topleft", &splits), Some(40));
         assert_eq!(super::parse_mod_split(b"sideways", &splits), None);
+    }
+
+    #[test]
+    fn nargs_indicator_addr_type_and_split_mod_names() {
+        let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4];
+        assert_eq!(super::nargs_indicator(0, &masks), b'0');
+        assert_eq!(super::nargs_indicator(0x1, &masks), b'*');
+        assert_eq!(super::nargs_indicator(0x1 | 0x2, &masks), b'?');
+        assert_eq!(super::nargs_indicator(0x1 | 0x4, &masks), b'+');
+        assert_eq!(super::nargs_indicator(0x1 | 0x2 | 0x4, &masks), b'1');
+
+        assert_eq!(super::addr_type_name(0), c"line");
+        assert_eq!(super::addr_type_name(4), c"buf");
+        assert_eq!(super::addr_type_name(11), c"none");
+        assert_eq!(super::addr_type_name(999), c"?");
+
+        let m_splits = [1, 2, 4, 8];
+        assert_eq!(super::split_mod_name(0, &m_splits), c"");
+        assert_eq!(super::split_mod_name(1, &m_splits), c"aboveleft");
+        assert_eq!(super::split_mod_name(2, &m_splits), c"belowright");
+        assert_eq!(super::split_mod_name(8, &m_splits), c"topleft");
+        assert_eq!(super::split_mod_name(4 | 8, &m_splits), c"botright");
     }
 }

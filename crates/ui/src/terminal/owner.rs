@@ -6,7 +6,7 @@ use super::vterm::{
 use super::*;
 use crate::{
     allocation::xfree,
-    api::{converter::direct::vim_to_object, helpers::api_free_object},
+    api::{converter::vim_to_object, helpers::api_free_object},
     autocmd::{
         context::{aucmd_prepbuf, aucmd_restbuf},
         dispatch::is_autocmd_blocked,
@@ -116,7 +116,7 @@ unsafe extern "C" fn reovim_terminal_get_config_string(buf: Terminal, key: *cons
                 continue;
             }
             // Copy strings so nested values and the selected name have independent ownership.
-            let value = vim_to_object(&raw mut (*item).value, ptr::null_mut(), false);
+            let value = vim_to_object(&mut (*item).value, ptr::null_mut(), false);
             if value.kind == 4 {
                 return value.data.string.data;
             }

@@ -61,6 +61,7 @@ unsafe fn add(a: &mut Array, o: Object) {
 use super::helpers::reovim_api_find_buffer_by_handle as buffer;
 use super::helpers::reovim_api_find_window_by_handle as window;
 unsafe fn exec(id: u64, src: String, output: bool, e: *mut Error) -> String {
+    // SAFETY: Caller provides a valid writable `Error` pointer for `exec_impl`.
     unsafe { vimscript::exec_impl(id, src, &vimscript::ExecOptions { output }, &mut *e) }
 }
 unsafe fn command_output(id: u64, src: String, e: *mut Error) -> String {

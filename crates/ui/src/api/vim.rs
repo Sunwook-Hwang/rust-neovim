@@ -356,7 +356,7 @@ unsafe fn get_var(name: String, arena: *mut Arena, err: *mut Error) -> Object {
         if item.is_null() {
             return missing_var(name, err);
         }
-        converter::reovim_api_vim_to_object(ptr::addr_of_mut!((*item).value), arena, true)
+        converter::vim_to_object(&mut (*item).value, arena, true)
     }
 }
 unsafe fn missing_var(name: String, err: *mut Error) -> Object {
