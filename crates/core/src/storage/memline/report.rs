@@ -158,7 +158,6 @@ pub(super) fn append_dialog_tail(out: &mut Vec<u8>, display_name: &[u8]) {
 }
 
 pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
-    let name_ptr = name.as_ptr().cast::<u8>().cast_mut();
     let mut report = SwapReport::new(out);
     let mut time = 0i64;
     // SAFETY: `name` is a valid NUL-terminated swapfile path on the main thread.
@@ -181,12 +180,8 @@ pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
             };
             report.append_owner_and_date(owner, date_bytes);
         }
-        let fd = native::os_open(name_ptr, 0i32, 0);
-        if fd >= 0 {
-            let mut block = super::empty_zero_block();
-            if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
-                == mem::size_of::<ZeroBlock>() as isize
-            {
+        match native::read_zero_block(name) {
+            Ok(block) => {
                 let z = &block;
                 let z_ptr = core::ptr::from_ref(z);
                 let summary = if z.version[..7] == *b"VIM 3.0" {
@@ -215,12 +210,9 @@ pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
                     }
                 };
                 report.append_zero_block_details(summary);
-            } else {
-                report.push_str("         [cannot be read]");
             }
-            native::close(fd);
-        } else {
-            report.push_str("         [cannot be opened]");
+            Err(native::SwapReadError::Read) => report.push_str("         [cannot be read]"),
+            Err(native::SwapReadError::Open) => report.push_str("         [cannot be opened]"),
         }
         report.push_str("\n");
     }

@@ -80,7 +80,9 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                     ptr::null_mut(),
                 );
                 if count == 0 {
-                    native::recovery_message(RecoveryMessage::NoSwapFileFound(name));
+                    native::recovery_message(RecoveryMessage::NoSwapFileFound(CStr::from_ptr(
+                        name.cast(),
+                    )));
                     break 'recover;
                 }
                 let ordinal = if count == 1 {
@@ -130,30 +132,35 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             file = memfile::reovim_mf_open(used, 0i32);
             used = copy;
             if file.is_null() || (*file).fd < 0 {
-                native::recovery_message(RecoveryMessage::CannotOpen(used));
+                native::recovery_message(RecoveryMessage::CannotOpen(CStr::from_ptr(used.cast())));
                 break 'recover;
             }
             (*state).file = file;
             (*file).page_size = 1048u32;
+            let file_name = if (*file).name.is_null() {
+                c""
+            } else {
+                CStr::from_ptr((*file).name.cast())
+            };
             native::recovery_kind(RecoveryMsgKind::Error);
             block = memfile::reovim_mf_get(file, 0, 1);
             if block.is_null() {
-                native::recovery_message(RecoveryMessage::UnableToReadBlock0((*file).name));
+                native::recovery_message(RecoveryMessage::UnableToReadBlock0(file_name));
                 break 'recover;
             }
             let mut zero: *mut ZeroBlock = (*block).data.cast();
             if (&(*zero).version)[..7] == *b"VIM 3.0" {
-                native::recovery_message(RecoveryMessage::Vim30((*file).name));
+                native::recovery_message(RecoveryMessage::Vim30(file_name));
                 break 'recover;
             }
             if !reovim_ml_check_id(zero) {
-                native::recovery_message(RecoveryMessage::NotSwapFile((*file).name));
+                native::recovery_message(RecoveryMessage::NotSwapFile(file_name));
                 break 'recover;
             }
             if reovim_ml_magic_wrong(zero) != 0 {
                 native::recovery_message(RecoveryMessage::CannotUseOnComputer {
-                    name: (*file).name,
-                    block: zero,
+                    name: file_name,
+                    block: &mut *zero,
                 });
                 break 'recover;
             }
@@ -162,7 +169,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 let previous = (*file).page_size;
                 memfile::reovim_mf_page_size(file, page);
                 if (*file).page_size < previous {
-                    native::recovery_message(RecoveryMessage::PageSizeTooSmall((*file).name));
+                    native::recovery_message(RecoveryMessage::PageSizeTooSmall(file_name));
                     break 'recover;
                 }
                 let size = crate::ffi::libc_ext::lseek((*file).fd, 0, 2);
@@ -202,9 +209,9 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 lifecycle::PATH_CAPACITY,
                 true,
             );
-            native::recovery_message(RecoveryMessage::UsingSwapFile(
-                native::NameBuff.get().cast::<u8>(),
-            ));
+            native::recovery_message(RecoveryMessage::UsingSwapFile(CStr::from_ptr(
+                native::NameBuff.get().cast_const().cast(),
+            )));
             let special = native::recovery_special(*super::current());
             if !special.is_null() {
                 crate::text::reovim_text_strlcpy(
@@ -222,9 +229,9 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                     true,
                 );
             }
-            native::recovery_message(RecoveryMessage::OriginalFile(
-                native::NameBuff.get().cast::<u8>(),
-            ));
+            native::recovery_message(RecoveryMessage::OriginalFile(CStr::from_ptr(
+                native::NameBuff.get().cast_const().cast(),
+            )));
             reovim_base::editor_globals::set_msg_ext_skip_flush(false);
             let full = crate::value::window::host::curbuf_live()
                 .expect("live curbuf")
@@ -295,7 +302,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 block = memfile::reovim_mf_get(file, number, pages);
                 if block.is_null() {
                     if number == 1 {
-                        native::recovery_message(RecoveryMessage::UnableToReadBlock1((*file).name));
+                        native::recovery_message(RecoveryMessage::UnableToReadBlock1(file_name));
                         break 'recover;
                     }
                     errors += 1;
@@ -389,9 +396,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                         let data = (*block).data.cast::<DataBlock>();
                         if (*data).id != DATA {
                             if number == 1 {
-                                native::recovery_message(RecoveryMessage::Block1IdWrong(
-                                    (*file).name,
-                                ));
+                                native::recovery_message(RecoveryMessage::Block1IdWrong(file_name));
                                 break 'recover;
                             }
                             errors += 1;
@@ -527,7 +532,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                     (!used.is_null()).then(|| CStr::from_ptr(used.cast())),
                 ) != 0
                 {
-                    native::recovery_message(RecoveryMessage::ProcessStillRunning(zero));
+                    native::recovery_message(RecoveryMessage::ProcessStillRunning(&*zero));
                 }
                 if !native::recovery_external() {
                     native::recovery_message(RecoveryMessage::TrailingBlankLines);

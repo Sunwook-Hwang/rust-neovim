@@ -2,7 +2,7 @@
 use super::*;
 use crate::{allocation::reovim_xstrdup, text::reovim_text_strlcpy};
 use core::ffi::CStr;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
 #[repr(C)]
 #[derive(Default)]
 pub struct FileStat {
@@ -12,8 +12,6 @@ pub struct FileStat {
     pub inode: u64,
     pub mode: i32,
 }
-/// `O_RDONLY`.
-const READONLY_FLAG: i32 = 0;
 /// `MAXPATHL`.
 pub(crate) const PATH_CAPACITY: usize = 4096;
 
@@ -325,9 +323,12 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
                 reovim_storage_header_name(&mut *z, &mut buf_mut);
                 super::native::os_get_username((*z).user.as_mut_ptr(), 40);
                 (*z).user[39] = 0;
-                super::native::os_get_hostname((*z).hostname.as_mut_ptr(), 40);
+                reovim_base::environment_identity::write_hostname(&mut (*z).hostname);
                 (*z).hostname[39] = 0;
-                reovim_ml_long_to_bytes(super::native::os_get_pid(), (*z).pid.as_mut_ptr());
+                reovim_ml_long_to_bytes(
+                    reovim_base::environment_identity::os_get_pid(),
+                    (*z).pid.as_mut_ptr(),
+                );
             }
             memfile::reovim_mf_put(m, block, true, false);
             if !buf_mut.read(buf::HELP) && !is_spell {
@@ -509,9 +510,9 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
 }
 pub fn reovim_storage_all(mode: i32, delete: bool) {
     let sweep = BufferSweepMode::from_raw(mode, delete);
+    let mut cur = crate::value::window::host::firstbuf_live();
     // SAFETY: Called on the main thread while traversing the live buffer list.
     unsafe {
-        let mut cur = LiveBuffer::from_raw(*crate::value::window::host::first_buffer());
         while let Some(buf_ref) = cur {
             let b = buf_ref.as_ptr();
             match sweep {
@@ -527,7 +528,7 @@ pub fn reovim_storage_all(mode: i32, delete: bool) {
                     }
                 }
             };
-            cur = LiveBuffer::from_raw(buf_ref.read(buf::NEXT));
+            cur = buf_ref.next();
         }
         if matches!(sweep, BufferSweepMode::CloseAll { .. }) {
             super::native::spell_delete_wordlist();
@@ -536,16 +537,16 @@ pub fn reovim_storage_all(mode: i32, delete: bool) {
     }
 }
 pub fn reovim_storage_check_swap(newfile: bool) {
-    // SAFETY: Called on the main thread with a live current buffer.
-    unsafe {
-        let saved = reovim_base::editor_globals::msg_silent();
-        reovim_base::editor_globals::set_msg_silent(0);
-        let buf_ref = crate::value::window::host::curbuf_live().expect("live curbuf");
-        if buf_ref.read(buf::MAY_SWAP) && (buf_ref.read(buf::READONLY) == 0 || !newfile) {
+    let saved = reovim_base::editor_globals::msg_silent();
+    reovim_base::editor_globals::set_msg_silent(0);
+    let buf_ref = crate::value::window::host::curbuf_live().expect("live curbuf");
+    if buf_ref.read(buf::MAY_SWAP) && (buf_ref.read(buf::READONLY) == 0 || !newfile) {
+        // SAFETY: Called on the main thread with a live current buffer.
+        unsafe {
             reovim_storage_open_file(buf_ref.as_ptr());
         }
-        reovim_base::editor_globals::set_msg_silent(saved);
     }
+    reovim_base::editor_globals::set_msg_silent(saved);
 }
 /// # Safety
 /// Buffer memfile and translation maps obey preservation contracts; interrupt state is restored with OR.
@@ -667,9 +668,9 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
     check_char: i32,
     fsync: bool,
 ) {
+    let mut cur = crate::value::window::host::firstbuf_live();
     // SAFETY: Called on the main thread while traversing the live buffer list.
     unsafe {
-        let mut cur = LiveBuffer::from_raw(*crate::value::window::host::first_buffer());
         while let Some(buf_ref) = cur {
             let b = buf_ref.as_ptr();
             let m = (*line_state(b)).file;
@@ -709,7 +710,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     }
                 }
             }
-            cur = LiveBuffer::from_raw(buf_ref.read(buf::NEXT));
+            cur = buf_ref.next();
         }
     }
 }
@@ -749,8 +750,7 @@ pub fn reovim_storage_goto_byte(count: i32) {
             offset -= 1;
         }
         let n = reovim_ml_find_offset(*super::current(), 0, &mut offset, false);
-        let mut win_mut = LiveWindowMut::from_raw(*crate::value::window::host::current_win())
-            .expect("live curwin");
+        let mut win_mut = crate::value::window::host::curwin_live_mut().expect("live curwin");
         if n < 1 {
             let mut pos = win_mut.read(win::CURSOR);
             pos.line = (*line_state(*super::current())).count;
@@ -781,6 +781,7 @@ pub unsafe extern "C" fn reovim_storage_percent_name(
     end: *mut u8,
     name: *const u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated path pointers and writable `end` within `directory`.
     unsafe {
         let full = super::native::fix_fname(if name.is_null() {
             c"".as_ptr().cast()
@@ -811,6 +812,7 @@ pub unsafe extern "C" fn reovim_storage_file_in_directory(
     name: *mut u8,
     directory: *mut u8,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated mutable path strings on the main thread.
     unsafe {
         let tail = super::native::path_tail(name);
         if *directory == b'.' && *directory.add(1) == 0 {
@@ -882,51 +884,41 @@ pub(super) fn reovim_storage_process_running(z: &ZeroBlock, name: Option<&CStr>)
         }
     }
 }
+#[inline]
+fn zero_block_header_matches(z: &ZeroBlock) -> bool {
+    z.id == *b"b0"
+        && z.magic_long == 0x3031_3233
+        && z.magic_int == 0x2021_2223
+        && z.magic_short == 0x1213
+        && z.magic_char == 0x55
+        && z.filename[899] == 0
+}
+
+#[inline]
+fn nul_terminated_prefix(bytes: &[u8]) -> &[u8] {
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..len]
+}
+
 /// Returns whether the swap file at `name` is valid, clean, from this host, and not owned by a running process.
 pub(super) fn reovim_storage_swap_unchanged(name: &CStr) -> bool {
-    let name_ptr = name.as_ptr().cast::<u8>();
-    // SAFETY: `name_ptr` is a valid NUL-terminated swapfile path on the main thread.
-    unsafe {
-        if !crate::filesystem::reovim_os_path_exists(name_ptr) {
-            return false;
-        }
-        let fd = crate::filesystem::descriptors::reovim_os_open(name_ptr, READONLY_FLAG, 0);
-        if fd < 0 {
-            return false;
-        }
-        let mut z = super::empty_zero_block();
-        if crate::fileio::retired::c_read_eintr(
-            fd,
-            (&raw mut z).cast(),
-            mem::size_of::<ZeroBlock>(),
-        ) != mem::size_of::<ZeroBlock>() as isize
-        {
-            crate::ffi::libc_ext::close(fd);
-            return false;
-        }
-        let mut result = reovim_ml_check_id(&z) && reovim_ml_magic_wrong(&z) == 0;
-        if z.filename[899] != 0 {
-            result = false;
-        }
-        if z.hostname[0] == 0 {
-            result = false;
-        } else {
-            let mut hostname = [0u8; 40];
-            super::native::os_get_hostname(hostname.as_mut_ptr(), 40);
-            hostname[39] = 0;
-            z.hostname[39] = 0;
-            if super::native::strcasecmp(z.hostname.as_ptr(), hostname.as_ptr()) != 0 {
-                result = false;
-            }
-        }
-        if reovim_ml_bytes_to_long(z.pid.as_ptr()) == 0
-            || reovim_storage_process_running(&z, Some(name)) != 0
-        {
-            result = false;
-        }
-        crate::ffi::libc_ext::close(fd);
-        result
+    if super::native::storage_stat(name).is_none() {
+        return false;
     }
+    let Ok(mut z) = super::native::read_zero_block(name) else {
+        return false;
+    };
+    if !zero_block_header_matches(&z) || z.hostname[0] == 0 {
+        return false;
+    }
+    let mut hostname = [0u8; 40];
+    reovim_base::environment_identity::write_hostname(&mut hostname);
+    hostname[39] = 0;
+    z.hostname[39] = 0;
+    if !nul_terminated_prefix(&z.hostname).eq_ignore_ascii_case(nul_terminated_prefix(&hostname)) {
+        return false;
+    }
+    u32::from_le_bytes(z.pid) != 0 && reovim_storage_process_running(&z, Some(name)) == 0
 }
 
 #[cfg(test)]
@@ -1029,5 +1021,15 @@ mod tests {
         assert_eq!(z.id, [0, 0]);
         assert_eq!(z.magic_long, 0);
         assert_eq!(z.filename[899], 0);
+        assert!(!zero_block_header_matches(&z));
+
+        let mut valid = super::super::empty_zero_block();
+        init_zero_block_magic(&mut valid);
+        assert!(zero_block_header_matches(&valid));
+        valid.filename[899] = 0x55;
+        assert!(!zero_block_header_matches(&valid));
+
+        assert_eq!(nul_terminated_prefix(b"host\0junk"), b"host");
+        assert_eq!(nul_terminated_prefix(b"abc"), b"abc");
     }
 }

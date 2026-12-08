@@ -85,41 +85,35 @@ pub fn select_swap(
                 && !buf_mut.read(buf::HELP)
                 && buf_mut.read(buf::FLAGS) & DUMMY_FLAG == 0
             {
-                let fd = native::os_open(name, 0i32, 0);
+                let name_cstr = CStr::from_ptr(name.cast());
                 let mut differ = false;
-                if fd >= 0 {
-                    let mut block = super::empty_zero_block();
-                    if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
-                        == mem::size_of::<ZeroBlock>() as isize
-                    {
-                        native::set_proc_running(lifecycle::reovim_storage_process_running(
-                            &block,
-                            Some(CStr::from_ptr(name.cast())),
-                        ));
-                        let full = buf_mut.read(buf::FULL_NAME);
-                        let compare = if block.filename[898] & SAME_DIRECTORY_FLAG != 0 {
-                            super::native::path_fnamecmp(
-                                crate::paths::retired::entry_path_tail(full),
-                                crate::paths::retired::entry_path_tail(block.filename.as_ptr()),
-                            ) != 0
-                                || !super::native::same_directory(name, full)
-                        } else {
-                            true
-                        };
-                        if compare {
-                            let mut expanded = vec![0u8; lifecycle::PATH_CAPACITY];
-                            native::expand(
-                                CStr::from_ptr(block.filename.as_ptr().cast()),
-                                &mut expanded,
-                            );
-                            differ = lifecycle::reovim_storage_compare_inode(
-                                (!full.is_null()).then(|| CStr::from_ptr(full.cast())),
-                                Some(CStr::from_ptr(expanded.as_ptr().cast())),
-                                reovim_ml_bytes_to_long(block.inode.as_ptr()),
-                            );
-                        }
+                if let Ok(block) = native::read_zero_block(name_cstr) {
+                    native::set_proc_running(lifecycle::reovim_storage_process_running(
+                        &block,
+                        Some(name_cstr),
+                    ));
+                    let full = buf_mut.read(buf::FULL_NAME);
+                    let compare = if block.filename[898] & SAME_DIRECTORY_FLAG != 0 {
+                        super::native::path_fnamecmp(
+                            crate::paths::retired::entry_path_tail(full),
+                            crate::paths::retired::entry_path_tail(block.filename.as_ptr()),
+                        ) != 0
+                            || !super::native::same_directory(name, full)
+                    } else {
+                        true
+                    };
+                    if compare {
+                        let mut expanded = vec![0u8; lifecycle::PATH_CAPACITY];
+                        native::expand(
+                            CStr::from_ptr(block.filename.as_ptr().cast()),
+                            &mut expanded,
+                        );
+                        differ = lifecycle::reovim_storage_compare_inode(
+                            (!full.is_null()).then(|| CStr::from_ptr(full.cast())),
+                            Some(CStr::from_ptr(expanded.as_ptr().cast())),
+                            reovim_ml_bytes_to_long(block.inode.as_ptr()),
+                        );
                     }
-                    native::close(fd);
                 }
                 let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
                 if !differ

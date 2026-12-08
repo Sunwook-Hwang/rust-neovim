@@ -55,6 +55,7 @@ impl SwapExistsChoice {
 /// # Safety
 /// Names are terminated and output has Native path-capacity bytes.
 pub unsafe extern "C" fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u8) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated `name` and writable `out` of `PATH_CAPACITY` bytes.
     unsafe {
         if name.is_null() {
             return 0;
@@ -98,6 +99,7 @@ pub unsafe extern "C" fn reovim_storage_resolve_symlink(name: *const u8, out: *m
 /// # Safety
 /// Names and directory obey makeswapname's mutable path contracts.
 pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated `name` and `directory` buffers per `makeswapname`.
     unsafe {
         let mut temp_buf = vec![0u8; lifecycle::PATH_CAPACITY];
         let temp = temp_buf.as_mut_ptr();
@@ -140,6 +142,7 @@ pub unsafe extern "C" fn reovim_storage_recovery_names(
     path: *mut u8,
     dot: bool,
 ) -> i32 {
+    // SAFETY: Caller provides at least two pointer slots in `names` and a NUL-terminated `path`.
     unsafe {
         let mut count = 0;
         if dot {
@@ -204,56 +207,45 @@ fn string(d: &mut Dict, key: &[u8], text: *const u8, length: i32) {
 pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
     // SAFETY: Caller passes a NUL-terminated path and a live mutable `Dict` on the main thread.
     unsafe {
-        let fd = native::os_open(name, 0i32, 0);
-        let mut block = super::empty_zero_block();
-        let error = if fd < 0 {
-            Some(c"Cannot open file")
-        } else {
-            let error =
-                if native::read_eintr(fd, (&raw mut block).cast(), mem::size_of::<ZeroBlock>())
-                    != mem::size_of::<ZeroBlock>() as isize
-                {
-                    Some(c"Cannot read file")
+        let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
+        let error = match name_cstr.map(native::read_zero_block) {
+            None | Some(Err(native::SwapReadError::Open)) => Some(c"Cannot open file"),
+            Some(Err(native::SwapReadError::Read)) => Some(c"Cannot read file"),
+            Some(Ok(block)) => {
+                let z = &raw const block;
+                if !reovim_ml_check_id(z) {
+                    Some(c"Not a swap file")
+                } else if reovim_ml_magic_wrong(z) != 0 {
+                    Some(c"Magic number mismatch")
                 } else {
-                    let z = &raw const block;
-                    if !reovim_ml_check_id(z) {
-                        Some(c"Not a swap file")
-                    } else if reovim_ml_magic_wrong(z) != 0 {
-                        Some(c"Magic number mismatch")
-                    } else {
-                        for (key, text, len) in [
-                            (b"version".as_slice(), block.version.as_ptr(), 10),
-                            (b"user".as_slice(), block.user.as_ptr(), 40),
-                            (b"host".as_slice(), block.hostname.as_ptr(), 40),
-                            (b"fname".as_slice(), block.filename.as_ptr(), 900),
-                        ] {
-                            string(&mut *d, key, text, len);
-                        }
-                        for (key, n) in [
-                            (
-                                b"pid".as_slice(),
-                                i64::from(lifecycle::reovim_storage_process_running(
-                                    &block,
-                                    (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-                                )),
-                            ),
-                            (
-                                b"mtime".as_slice(),
-                                reovim_ml_bytes_to_long(block.mtime.as_ptr()),
-                            ),
-                            (b"dirty".as_slice(), i64::from(block.filename[899] != 0)),
-                            (
-                                b"inode".as_slice(),
-                                reovim_ml_bytes_to_long(block.inode.as_ptr()),
-                            ),
-                        ] {
-                            value::reovim_tv_dict_add_nr(d, key.as_ptr(), key.len(), n);
-                        }
-                        None
+                    for (key, text, len) in [
+                        (b"version".as_slice(), block.version.as_ptr(), 10),
+                        (b"user".as_slice(), block.user.as_ptr(), 40),
+                        (b"host".as_slice(), block.hostname.as_ptr(), 40),
+                        (b"fname".as_slice(), block.filename.as_ptr(), 900),
+                    ] {
+                        string(&mut *d, key, text, len);
                     }
-                };
-            native::close(fd);
-            error
+                    for (key, n) in [
+                        (
+                            b"pid".as_slice(),
+                            i64::from(lifecycle::reovim_storage_process_running(&block, name_cstr)),
+                        ),
+                        (
+                            b"mtime".as_slice(),
+                            reovim_ml_bytes_to_long(block.mtime.as_ptr()),
+                        ),
+                        (b"dirty".as_slice(), i64::from(block.filename[899] != 0)),
+                        (
+                            b"inode".as_slice(),
+                            reovim_ml_bytes_to_long(block.inode.as_ptr()),
+                        ),
+                    ] {
+                        value::reovim_tv_dict_add_nr(d, key.as_ptr(), key.len(), n);
+                    }
+                    None
+                }
+            }
         };
         if let Some(error) = error {
             string(&mut *d, b"error", error.as_ptr().cast(), -1);
@@ -269,6 +261,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
     ordinal: i32,
     output: *mut *mut u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid optional `filename`, `list`, and `output` pointers on the main thread.
     unsafe {
         let mut temp_buf = vec![0u8; lifecycle::PATH_CAPACITY];
         let temp = temp_buf.as_mut_ptr();
