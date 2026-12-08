@@ -4297,7 +4297,7 @@ fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name_bytes: &[u8], tv: &m
 evaluation!(f_setbufvar, reovim_f_setbufvar, (e, args: *mut Value, _ret: *mut Value) -> (), {
     // SAFETY: buffer context changes restore after option/variable callbacks, exactly in C order.
     unsafe {
-        if safe_tv::is_secure() || !tv_check_str_or_nr(&e.expression, args) {
+        if safe_tv::is_secure() || !crate::value::expression::check_str_or_nr_val(&*args) {
             return;
         }
         let mut buf = [0u8; 65];

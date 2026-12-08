@@ -126,14 +126,17 @@ pub(super) fn text_uhex() -> bool {
 }
 
 pub(super) unsafe extern "C" fn text_buffer_table(buffer: *mut c_void) -> *mut u64 {
+    // SAFETY: Caller supplies a live `buf_T*` whose `b_chartab` sits at `BUF_B_CHARTAB`.
     unsafe { buffer.cast::<u8>().add(BUF_B_CHARTAB).cast::<u64>() }
 }
 
 pub(super) unsafe extern "C" fn text_buffer_keyword(buffer: *mut c_void) -> *const u8 {
+    // SAFETY: Caller supplies a live `buf_T*` whose `b_p_isk` sits at `BUF_B_P_ISK`.
     unsafe { *(buffer.cast::<u8>().add(BUF_B_P_ISK).cast::<*const u8>()) }
 }
 
 pub(super) unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
+    // SAFETY: Caller supplies a live `buf_T*` whose `b_p_lisp` sits at `BUF_B_P_LISP`.
     unsafe { *(buffer.cast::<u8>().add(BUF_B_P_LISP).cast::<i32>()) != 0 }
 }
 
@@ -151,10 +154,12 @@ pub(super) fn text_shell_kind(kind: i32) -> bool {
 }
 
 pub(super) unsafe extern "C" fn text_cmdline_var(p: *const u8, len: *mut usize) -> i32 {
+    // SAFETY: Caller supplies a valid C string pointer `p` and writable `len` out-pointer.
     unsafe { find_cmdline_var(p, len) as i32 }
 }
 
 pub(super) unsafe extern "C" fn text_gettext(message: *const u8) -> *mut u8 {
+    // SAFETY: Caller supplies a valid NUL-terminated message string.
     unsafe { crate::os_shell::reovim_text_gettext(message).cast_mut() }
 }
 
@@ -164,6 +169,7 @@ pub(super) unsafe extern "C" fn text_format_error(
     one: *const u8,
     two: *const u8,
 ) {
+    // SAFETY: Caller supplies valid NUL-terminated `one`/`two` diagnostic strings on the main thread.
     unsafe {
         use crate::message::{FormatArg, semsg_fmt};
         let gt =
@@ -249,6 +255,7 @@ macro_rules! entry {
         #[allow(unused_unsafe)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the C entry-point contract of retired `charset.c`.
             unsafe { $body }
         }
     };
@@ -257,6 +264,7 @@ macro_rules! entry {
         /// Internal Rust entry point of the retired `charset.c`.
         #[allow(unused_unsafe)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the internal Rust entry-point contract of retired `charset.c`.
             unsafe { $body }
         }
     };

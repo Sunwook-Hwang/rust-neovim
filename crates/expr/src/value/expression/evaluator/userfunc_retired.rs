@@ -72,20 +72,20 @@ thread_local! {
             }; 16],
         })
     };
-    static PREVIOUS_FUNCCAL: core::cell::UnsafeCell<*mut Call> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static PREVIOUS_FUNCCAL: core::cell::Cell<*mut Call> =
+        const { core::cell::Cell::new(ptr::null_mut()) };
     static LAMBDA_NAME: core::cell::UnsafeCell<[u8; 73]> =
         const { core::cell::UnsafeCell::new([0; 73]) };
-    static REOVIM_FUNCCAL_MADE_COPY: core::cell::UnsafeCell<i32> =
-        const { core::cell::UnsafeCell::new(0) };
-    static REOVIM_LAMBDA_COUNTER: core::cell::UnsafeCell<i32> =
-        const { core::cell::UnsafeCell::new(0) };
-    static REOVIM_USERFUNC_DEPTH: core::cell::UnsafeCell<i32> =
-        const { core::cell::UnsafeCell::new(0) };
-    static REOVIM_USERFUNC_NUMBER: core::cell::UnsafeCell<i32> =
-        const { core::cell::UnsafeCell::new(0) };
-    static REOVIM_USER_COMPLETION: core::cell::UnsafeCell<CompletionCursor> = const {
-        core::cell::UnsafeCell::new(CompletionCursor {
+    static REOVIM_FUNCCAL_MADE_COPY: core::cell::Cell<i32> =
+        const { core::cell::Cell::new(0) };
+    static REOVIM_LAMBDA_COUNTER: core::cell::Cell<i32> =
+        const { core::cell::Cell::new(0) };
+    static REOVIM_USERFUNC_DEPTH: core::cell::Cell<i32> =
+        const { core::cell::Cell::new(0) };
+    static REOVIM_USERFUNC_NUMBER: core::cell::Cell<i32> =
+        const { core::cell::Cell::new(0) };
+    static REOVIM_USER_COMPLETION: core::cell::Cell<CompletionCursor> = const {
+        core::cell::Cell::new(CompletionCursor {
             done: 0,
             changed: 0,
             item: ptr::null_mut(),
@@ -93,7 +93,6 @@ thread_local! {
     };
     static USER_RUNTIME_TLS: core::cell::UnsafeCell<UserRuntime> = const {
         core::cell::UnsafeCell::new(UserRuntime {
-            depth: ptr::null_mut(),
             max_depth: globals_retired::p_mfd.get().cast_const().cast(),
             redraw_disabled: globals_retired::RedrawingDisabled.get().cast(),
             try_level: globals_retired::trylevel.get().cast_const().cast(),
@@ -102,10 +101,10 @@ thread_local! {
     };
     static FUNCARGS: core::cell::UnsafeCell<GArray> =
         const { core::cell::UnsafeCell::new(crate::value::expression::empty_zeroed_garray()) };
-    static CURRENT_FUNCCAL: core::cell::UnsafeCell<*mut Call> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
-    static FUNCCAL_STACK: core::cell::UnsafeCell<*mut SavedCall> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
+    static CURRENT_FUNCCAL: core::cell::Cell<*mut Call> =
+        const { core::cell::Cell::new(ptr::null_mut()) };
+    static FUNCCAL_STACK: core::cell::Cell<*mut SavedCall> =
+        const { core::cell::Cell::new(ptr::null_mut()) };
 }
 
 pub(crate) fn reovim_user_testing() -> bool {
@@ -137,13 +136,11 @@ pub(super) use super::super::debugger::retired::entry_dbg_breakpoint as reovim_u
 
 pub use super::reovim_user_get_func_line as reovim_userfunc_get_func_line_unwind;
 
-pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
-    code: i32,
-    text: *const u8,
-    number: i64,
-) {
+pub(super) fn print_message(code: i32, text: Option<&core::ffi::CStr>, number: i64) {
+    // SAFETY: Formats a verbose user-function trace message with valid NUL-terminated strings on the main thread.
     unsafe {
         let name = reovim_userfunc_source_name();
+        let text_ptr = text.map_or(ptr::null(), |s| s.as_ptr().cast());
         use crate::message::{FormatArg, smsg_fmt};
         match code {
             0 => {
@@ -163,7 +160,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
                 smsg_fmt(
                     0,
                     c"%s returning %s".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Str(text)],
+                    &[FormatArg::Str(name), FormatArg::Str(text_ptr)],
                 );
             }
             4 => {
@@ -233,7 +230,15 @@ pub mod def_host_fns {
     }
     #[inline(always)]
     pub fn number() -> *mut i32 {
-        REOVIM_USERFUNC_NUMBER.with(core::cell::UnsafeCell::get)
+        REOVIM_USERFUNC_NUMBER.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn next_number() -> i32 {
+        REOVIM_USERFUNC_NUMBER.with(|c| {
+            let next = c.get().wrapping_add(1);
+            c.set(next);
+            next
+        })
     }
 }
 
@@ -246,19 +251,55 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn current() -> *mut *mut Call {
-        CURRENT_FUNCCAL.with(core::cell::UnsafeCell::get)
+        CURRENT_FUNCCAL.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn current_call() -> *mut Call {
+        CURRENT_FUNCCAL.with(core::cell::Cell::get)
+    }
+    #[inline(always)]
+    pub(in super::super) fn set_current_call(fc: *mut Call) {
+        CURRENT_FUNCCAL.with(|c| c.set(fc));
+    }
+    #[inline(always)]
+    pub(in super::super) fn has_current_call() -> bool {
+        !current_call().is_null()
     }
     #[inline(always)]
     pub fn previous() -> *mut *mut Call {
-        PREVIOUS_FUNCCAL.with(core::cell::UnsafeCell::get)
+        PREVIOUS_FUNCCAL.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn previous_call() -> *mut Call {
+        PREVIOUS_FUNCCAL.with(core::cell::Cell::get)
+    }
+    #[inline(always)]
+    pub(in super::super) fn set_previous_call(fc: *mut Call) {
+        PREVIOUS_FUNCCAL.with(|c| c.set(fc));
     }
     #[inline(always)]
     pub fn stack() -> *mut *mut SavedCall {
-        FUNCCAL_STACK.with(core::cell::UnsafeCell::get)
+        FUNCCAL_STACK.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn stack_ptr() -> *mut SavedCall {
+        FUNCCAL_STACK.with(core::cell::Cell::get)
+    }
+    #[inline(always)]
+    pub(in super::super) fn set_stack_ptr(s: *mut SavedCall) {
+        FUNCCAL_STACK.with(|c| c.set(s));
     }
     #[inline(always)]
     pub fn made_copy() -> *mut i32 {
-        REOVIM_FUNCCAL_MADE_COPY.with(core::cell::UnsafeCell::get)
+        REOVIM_FUNCCAL_MADE_COPY.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn made_copy_val() -> i32 {
+        REOVIM_FUNCCAL_MADE_COPY.with(core::cell::Cell::get)
+    }
+    #[inline(always)]
+    pub(in super::super) fn set_made_copy_val(v: i32) {
+        REOVIM_FUNCCAL_MADE_COPY.with(|c| c.set(v));
     }
     #[inline(always)]
     pub fn did_emsg() -> *const i32 {
@@ -274,7 +315,23 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn lambda_counter() -> *mut i32 {
-        REOVIM_LAMBDA_COUNTER.with(core::cell::UnsafeCell::get)
+        REOVIM_LAMBDA_COUNTER.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn next_lambda_counter() -> i32 {
+        REOVIM_LAMBDA_COUNTER.with(|c| {
+            let next = c.get().wrapping_add(1);
+            c.set(next);
+            next
+        })
+    }
+    #[inline(always)]
+    pub(in super::super) fn depth() -> i32 {
+        REOVIM_USERFUNC_DEPTH.with(core::cell::Cell::get)
+    }
+    #[inline(always)]
+    pub(in super::super) fn set_depth(v: i32) {
+        REOVIM_USERFUNC_DEPTH.with(|c| c.set(v));
     }
     #[inline(always)]
     pub fn lambda_buffer() -> *mut u8 {
@@ -326,20 +383,21 @@ pub mod user_host {
     }
     #[inline(always)]
     pub fn runtime() -> *const UserRuntime {
-        USER_RUNTIME_TLS.with(|cell| {
-            let rt = cell.get();
-            // SAFETY: wire `depth` lazily to the current thread's `REOVIM_USERFUNC_DEPTH`.
-            unsafe {
-                if (*rt).depth.is_null() {
-                    (*rt).depth = REOVIM_USERFUNC_DEPTH.with(core::cell::UnsafeCell::get);
-                }
-            }
-            rt.cast_const()
-        })
+        USER_RUNTIME_TLS
+            .with(core::cell::UnsafeCell::get)
+            .cast_const()
     }
     #[inline(always)]
     pub fn completion() -> *mut CompletionCursor {
-        REOVIM_USER_COMPLETION.with(core::cell::UnsafeCell::get)
+        REOVIM_USER_COMPLETION.with(core::cell::Cell::as_ptr)
+    }
+    #[inline(always)]
+    pub(in super::super) fn completion_get() -> CompletionCursor {
+        REOVIM_USER_COMPLETION.with(core::cell::Cell::get)
+    }
+    #[inline(always)]
+    pub(in super::super) fn completion_set(cursor: CompletionCursor) {
+        REOVIM_USER_COMPLETION.with(|c| c.set(cursor));
     }
     #[inline(always)]
     pub fn lvalue() -> *const lvalue::LValueHost {
@@ -354,6 +412,7 @@ macro_rules! uf_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller satisfies the retired `eval/userfunc.c` C ABI contract.
             unsafe { super::$target($( $arg),*) }
         }
     };
@@ -380,6 +439,7 @@ macro_rules! ev_entry {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller satisfies the retired `eval/userfunc.c` C ABI contract.
             unsafe { $target($( $arg),*) }
         }
     };
@@ -388,6 +448,7 @@ macro_rules! ev_entry {
         /// Internal Rust entry point of the retired `eval/userfunc.c`.
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller satisfies the retired `eval/userfunc.c` contract.
             unsafe { $target($( $arg),*) }
         }
     };

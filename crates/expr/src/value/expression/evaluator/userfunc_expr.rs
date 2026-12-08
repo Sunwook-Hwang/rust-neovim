@@ -124,8 +124,7 @@ impl Drop for CachedRegex {
     fn drop(&mut self) {
         let p = self.program.get();
         if !p.is_null() {
-            // SAFETY: `p` came from `regex_compile` (or a regex_exec engine switch) and only
-            // this node holds it.
+            // SAFETY: `p` came from `regex_compile` and only this node holds it.
             unsafe {
                 crate::regex::boundaries::reovim_regex_free_program(p.cast());
             }
@@ -616,7 +615,7 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
             if trailing {
                 TypvalMut::from_mut(out).clear();
             }
-            if !vars::retired::reovim_evaluator_aborting()
+            if !safe_tv::is_aborting()
                 && *hosts::did_emsg_ptr() == did
                 && hosts::called_emsg() == called
             {
@@ -625,7 +624,7 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
                 } else {
                     (super::eval_host::invexpr(), start)
                 };
-                (crate::value::typval_retired::reovim_value_string_error)(msg, at);
+                safe_tv::emit_string_error(CStr::from_ptr(msg.cast()), CStr::from_ptr(at.cast()));
             }
             false
         })
@@ -865,8 +864,7 @@ fn cmp_ic(ic: u8) -> bool {
 #[inline(never)]
 fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i64> {
     let text_ptr = text.as_ptr().cast::<u8>();
-    // SAFETY: 'cpoptions' is emptied around compile and exec as both callers do, then
-    // restored; the engine may replace the program, so it is stored back after exec.
+    // SAFETY: 'cpoptions' is emptied around compile and exec, then restored; updated `program` is stored back.
     unsafe {
         let saved = *super::eval_host::cpoptions();
         *super::eval_host::cpoptions() = super::eval_host::empty_option();

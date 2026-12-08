@@ -1,8 +1,9 @@
 //! Shared iterative traversal and format output preserve Native encoding contracts.
 use super::*;
 pub use crate::value::expr_types::Event;
-use crate::viml_vec::{self as viml, Vector};
-type Stack = Vector<ConversionValue, 8>;
+use core::ffi::CStr;
+use reovim_features::safe_facade::{TypvalKind, TypvalRef};
+
 enum OutputSink<'a> {
     GArray(&'a mut GArray),
     Packer(&'a mut PackerBuffer),
@@ -11,10 +12,10 @@ enum OutputSink<'a> {
 
 struct Walker<'a, const FORMAT: i32> {
     specials: bool,
-    types: *const *const List,
+    types: Option<&'a [*const List; 8]>,
     output: OutputSink<'a>,
-    label: *const u8,
-    stack: *mut Stack,
+    label: &'a CStr,
+    stack: Vec<ConversionValue>,
     copy_id: i32,
 }
 impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
@@ -110,9 +111,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
         event.length = length;
         self.event(event)
     }
-    fn push(&self, value: ConversionValue) {
-        // SAFETY: `self.stack` is a valid `Stack` owned by `walk` for the lifetime of `Walker`.
-        unsafe { viml::push(self.stack, value) }
+    fn push(&mut self, value: ConversionValue) {
+        self.stack.push(value);
     }
     // Native NOTDONE=2, successful recursion=1, failure=0.
     fn reference(&mut self, container: *const c_void, id: &mut i32, kind: i32) -> i32 {
@@ -247,125 +247,59 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
     }
     // Malformed special representations fall back to ordinary dictionary output.
     fn special(&mut self, value: &mut Value) -> Option<bool> {
-        // SAFETY: `value` has `DICT` kind with a non-null `data.dict` pointer.
-        unsafe {
-            let dict = value.data.dict;
-            if !self.specials || (*dict).table.used != 2 {
-                return None;
-            }
-            let dict_ref = crate::value::DictRef::from_raw(dict)?;
+        if !self.specials || safe_tv::value_len(value) != Some(2) {
+            return None;
+        }
+        let types = self.types?;
+        let (kind, payload) = {
+            let dict_ref = as_dict_ref(value)?;
             let ty = dict_ref.find_value(b"_TYPE")?;
             if ty.kind() != LIST {
                 return None;
             }
+            let ty_list = TypvalRef::from_ref(super::value_ref_inner(ty))
+                .as_list_ptr()
+                .map_or(ptr::null(), |p| p.cast_const());
             let data = dict_ref.find_value(b"_VAL")?;
-            let ty_list = (*ty.as_ptr()).data.list.cast_const();
-            let types = self.types;
-            let kind = (0..8).find(|&i| ty_list == *types.add(i));
-            if !self.simple(0, value) {
-                return Some(false);
-            }
-            let kind = kind?;
-            let data = data.as_ptr();
-            Some(match kind {
-                0 => self.simple(1, value),
-                1 => {
-                    if (*data).kind != NUMBER {
-                        return None;
-                    }
-                    self.numeric(2, value, (*data).data.number)
-                }
-                2 => {
-                    if (*data).kind != LIST || list_len((*data).data.list) != 4 {
-                        return None;
-                    }
-                    let mut item = (*(*data).data.list).first;
-                    let mut numbers = [0i64; 4];
-                    for number in &mut numbers {
-                        if (*item).value.kind != NUMBER {
-                            return None;
-                        }
-                        *number = (*item).value.data.number;
-                        item = (*item).next;
-                    }
-                    let (positive, unsigned) = decode_msgpack_int_parts(numbers)?;
-                    if positive {
-                        let mut event = Event::new(4, value);
-                        event.unsigned_number = unsigned;
-                        self.event(event)
-                    } else {
-                        self.numeric(3, value, unsigned.wrapping_neg() as i64)
-                    }
-                }
-                3 => {
-                    if (*data).kind != FLOAT {
-                        return None;
-                    }
-                    let mut event = Event::new(5, value);
-                    event.floating = (*data).data.float;
-                    self.event(event)
-                }
-                4 | 7 => {
-                    let (list, extension) = if kind == 4 {
-                        if (*data).kind != LIST {
-                            return None;
-                        }
-                        ((*data).data.list, 0)
-                    } else {
-                        if (*data).kind != LIST || list_len((*data).data.list) != 2 {
-                            return None;
-                        }
-                        let list = (*data).data.list;
-                        let first = (*list).first;
-                        let last = (*list).last;
-                        if (*first).value.kind != NUMBER
-                            || !(-128..=127).contains(&(*first).value.data.number)
-                            || (*last).value.kind != LIST
-                        {
-                            return None;
-                        }
-                        ((*last).value.data.list, (*first).value.data.number)
-                    };
-                    let mut length = 0;
-                    let mut buffer = ptr::null_mut();
-                    if !reovim_encode_vim_list_to_buf(list, &mut length, &mut buffer) {
-                        return None;
-                    }
-                    let mut event = Event::new(if kind == 4 { 7 } else { 8 }, value);
-                    event.bytes = buffer;
-                    event.length = length;
-                    event.number = extension;
-                    let ok = self.event(event);
-                    // Conversion owns this buffer regardless of the output result.
-                    crate::allocation::xfree(buffer.cast());
-                    ok
-                }
-                5 => {
-                    if (*data).kind != LIST {
-                        return None;
-                    }
-                    self.list(value, (*data).data.list, 1)
-                }
-                6 => {
-                    if (*data).kind != LIST {
-                        return None;
-                    }
-                    let list = (*data).data.list;
-                    if list_len(list) == 0 {
-                        return Some(self.simple(18, value));
-                    }
-                    let mut item = (*list).first;
-                    while !item.is_null() {
-                        if (*item).value.kind != LIST || list_len((*item).value.data.list) != 2 {
-                            return None;
-                        }
-                        item = (*item).next;
-                    }
-                    self.list(value, list, 2)
-                }
-                _ => unreachable!(),
-            })
+            let kind = types.iter().position(|&p| p == ty_list);
+            let payload = kind.and_then(|k| parse_special_payload(k, super::value_ref_inner(data)));
+            (kind, payload)
+        };
+        let value_ptr = core::ptr::from_mut(value);
+        if !self.simple(0, value_ptr) {
+            return Some(false);
         }
+        let _ = kind?;
+        let payload = payload?;
+        Some(match payload {
+            SpecialPayload::Nil => self.simple(1, value_ptr),
+            SpecialPayload::Bool(b) => self.numeric(2, value_ptr, b),
+            SpecialPayload::Int(n) => self.numeric(3, value_ptr, n),
+            SpecialPayload::Uint(u) => {
+                let mut event = Event::new(4, value_ptr);
+                event.unsigned_number = u;
+                self.event(event)
+            }
+            SpecialPayload::Float(f) => {
+                let mut event = Event::new(5, value_ptr);
+                event.floating = f;
+                self.event(event)
+            }
+            SpecialPayload::Ext { kind, ext, bytes } => {
+                let mut event = Event::new(kind, value_ptr);
+                event.bytes = if bytes.is_empty() {
+                    ptr::null()
+                } else {
+                    bytes.as_ptr()
+                };
+                event.length = bytes.len();
+                event.number = ext;
+                self.event(event)
+            }
+            SpecialPayload::List(list_ptr) => self.list(value_ptr, list_ptr, 1),
+            SpecialPayload::EmptyMap => self.simple(18, value_ptr),
+            SpecialPayload::Map(list_ptr) => self.list(value_ptr, list_ptr, 2),
+        })
     }
     fn one(&mut self, value: &mut Value) -> bool {
         let value_ptr = core::ptr::from_mut(value);
@@ -484,21 +418,21 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
         }
     }
     fn walk(&mut self, root: &mut Value) -> bool {
-        // SAFETY: `self.stack` is initialized for the lifetime of `Walker` and holds live frames.
+        // SAFETY: `self.stack` holds live traversal frames for `Walker` and container pointers remain valid.
         unsafe {
             if !self.one(root) {
                 return false;
             }
-            while (*self.stack).size != 0 {
-                let frame_index = (*self.stack).size - 1;
-                let frame = (*self.stack).items.add(frame_index);
-                let value = (*frame).value;
-                let leaf = match (*frame).kind {
+            while !self.stack.is_empty() {
+                let frame_index = self.stack.len() - 1;
+                let frame = self.stack[frame_index];
+                let value = frame.value;
+                let leaf = match frame.kind {
                     0 => {
-                        let data = (*frame).data.dict;
+                        let data = frame.data.dict;
                         if data.todo == 0 {
-                            (*self.stack).size -= 1;
-                            (*data.dict).copy_id = (*frame).copy_id;
+                            self.stack.pop();
+                            (*data.dict).copy_id = frame.copy_id;
                             if !self.simple(22, value) {
                                 return false;
                             }
@@ -513,8 +447,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                             slot = slot.add(1);
                         }
                         let item = dict_slot_item(slot);
-                        (*frame).data.dict.todo -= 1;
-                        (*frame).data.dict.slot = slot.add(1);
+                        self.stack[frame_index].data.dict.todo -= 1;
+                        self.stack[frame_index].data.dict.slot = slot.add(1);
                         let key = dict_key(item);
                         let key_slice = core::slice::from_raw_parts(key, garray::string_len(key));
                         if !self.text(7, ptr::null_mut(), key_slice) || !self.simple(21, value) {
@@ -523,11 +457,11 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         ptr::addr_of_mut!((*item).value)
                     }
                     1 | 2 => {
-                        let data = (*frame).data.list;
-                        let pairs = (*frame).kind == 2;
+                        let data = frame.data.list;
+                        let pairs = frame.kind == 2;
                         if data.item.is_null() {
-                            (*self.stack).size -= 1;
-                            (*data.list).copy_id = (*frame).copy_id;
+                            self.stack.pop();
+                            (*data.list).copy_id = frame.copy_id;
                             if !self.simple(if pairs { 22 } else { 17 }, value) {
                                 return false;
                             }
@@ -539,7 +473,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                             return false;
                         }
                         if !pairs {
-                            (*frame).data.list.item = (*data.item).next;
+                            self.stack[frame_index].data.list.item = (*data.item).next;
                             ptr::addr_of_mut!((*data.item).value)
                         } else {
                             let pair = (*data.item).value.data.list;
@@ -550,14 +484,13 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                             {
                                 return false;
                             }
-                            // Nested key conversion may grow the inline vector.
-                            let frame = (*self.stack).items.add(frame_index);
-                            (*frame).data.list.item = (*data.item).next;
+                            // Nested key conversion may grow the stack vector.
+                            self.stack[frame_index].data.list.item = (*data.item).next;
                             ptr::addr_of_mut!((*(*pair).last).value)
                         }
                     }
                     3 => {
-                        let data = (*frame).data.partial;
+                        let data = frame.data.partial;
                         match data.stage {
                             0 => {
                                 let argc = if data.partial.is_null() {
@@ -568,7 +501,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                 if !self.numeric(11, value, argc as i64) {
                                     return false;
                                 }
-                                (*frame).data.partial.stage = 1;
+                                self.stack[frame_index].data.partial.stage = 1;
                                 if argc > 0 {
                                     if !self.sized(15, ptr::null_mut(), argc as usize) {
                                         return false;
@@ -589,7 +522,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                 }
                             }
                             1 => {
-                                (*frame).data.partial.stage = 2;
+                                self.stack[frame_index].data.partial.stage = 2;
                                 let dict = if data.partial.is_null() {
                                     ptr::null_mut()
                                 } else {
@@ -619,16 +552,16 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                 if !self.simple(13, value) {
                                     return false;
                                 }
-                                (*self.stack).size -= 1;
+                                self.stack.pop();
                             }
                             _ => unreachable!(),
                         }
                         continue;
                     }
                     4 => {
-                        let data = (*frame).data.arguments;
+                        let data = frame.data.arguments;
                         if data.todo == 0 {
-                            (*self.stack).size -= 1;
+                            self.stack.pop();
                             if !self.simple(17, ptr::null_mut()) {
                                 return false;
                             }
@@ -637,8 +570,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         if data.argv != data.argument && !self.simple(16, ptr::null_mut()) {
                             return false;
                         }
-                        (*frame).data.arguments.argument = data.argument.add(1);
-                        (*frame).data.arguments.todo -= 1;
+                        self.stack[frame_index].data.arguments.argument = data.argument.add(1);
+                        self.stack[frame_index].data.arguments.todo -= 1;
                         data.argument
                     }
                     _ => unreachable!(),
@@ -651,6 +584,134 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
         }
     }
 }
+
+enum SpecialPayload {
+    Nil,
+    Bool(i64),
+    Int(i64),
+    Uint(u64),
+    Float(f64),
+    Ext { kind: i32, ext: i64, bytes: Vec<u8> },
+    List(*mut List),
+    EmptyMap,
+    Map(*mut List),
+}
+
+fn parse_special_payload(kind: usize, data_raw: &Value) -> Option<SpecialPayload> {
+    let data_ref = TypvalRef::from_ref(data_raw);
+    Some(match kind {
+        0 => SpecialPayload::Nil,
+        1 => SpecialPayload::Bool(data_ref.as_number()?),
+        2 => {
+            let list = as_list_ref(data_raw)?;
+            if list.len() != 4 {
+                return None;
+            }
+            let mut numbers = [0i64; 4];
+            for (slot, item) in numbers.iter_mut().zip(list.iter()) {
+                *slot = item.as_number()?;
+            }
+            let (positive, unsigned) = decode_msgpack_int_parts(numbers)?;
+            if positive {
+                SpecialPayload::Uint(unsigned)
+            } else {
+                SpecialPayload::Int(unsigned.wrapping_neg() as i64)
+            }
+        }
+        3 => SpecialPayload::Float(safe_tv::as_float(data_raw)?),
+        4 | 7 => {
+            let (list_raw, ext) = if kind == 4 {
+                (data_raw, 0)
+            } else {
+                let outer = as_list_ref(data_raw)?;
+                if outer.len() != 2 {
+                    return None;
+                }
+                let mut it = outer.iter();
+                let ext = it.next()?.as_number()?;
+                if !(-128..=127).contains(&ext) {
+                    return None;
+                }
+                (it.next()?.as_raw(), ext)
+            };
+            if TypvalRef::from_ref(list_raw).kind() != TypvalKind::List {
+                return None;
+            }
+            let bytes = match as_list_ref(list_raw) {
+                Some(l) => encode_vim_list_ref_to_vec(l)?,
+                None => Vec::new(),
+            };
+            SpecialPayload::Ext {
+                kind: if kind == 4 { 7 } else { 8 },
+                ext,
+                bytes,
+            }
+        }
+        5 => {
+            if data_ref.kind() != TypvalKind::List {
+                return None;
+            }
+            SpecialPayload::List(data_ref.as_list_ptr().unwrap_or(ptr::null_mut()))
+        }
+        6 => {
+            if data_ref.kind() != TypvalKind::List {
+                return None;
+            }
+            let Some(list_ptr) = data_ref.as_list_ptr() else {
+                return Some(SpecialPayload::EmptyMap);
+            };
+            let list = as_list_ref(data_raw)?;
+            if list.is_empty() {
+                return Some(SpecialPayload::EmptyMap);
+            }
+            for item in list.iter() {
+                if as_list_ref(item.as_raw()).is_none_or(|pair| pair.len() != 2) {
+                    return None;
+                }
+            }
+            SpecialPayload::Map(list_ptr)
+        }
+        _ => unreachable!(),
+    })
+}
+
+fn dispatch_walk(
+    specials: bool,
+    types: Option<&[*const List; 8]>,
+    format: i32,
+    output: OutputSink<'_>,
+    root: &mut Value,
+    label: &CStr,
+    copy_id: i32,
+) -> i32 {
+    match format {
+        0 => walk_sink::<0>(specials, types, output, root, label, copy_id),
+        1 => walk_sink::<1>(specials, types, output, root, label, copy_id),
+        2 => walk_sink::<2>(specials, types, output, root, label, copy_id),
+        3 => walk_sink::<3>(specials, types, output, root, label, copy_id),
+        _ => unreachable!(),
+    }
+}
+
+fn walk_sink<const FORMAT: i32>(
+    specials: bool,
+    types: Option<&[*const List; 8]>,
+    output: OutputSink<'_>,
+    root: &mut Value,
+    label: &CStr,
+    copy_id: i32,
+) -> i32 {
+    let mut walker = Walker::<FORMAT> {
+        specials,
+        types,
+        output,
+        label,
+        stack: Vec::with_capacity(8),
+        copy_id,
+    };
+    i32::from(walker.walk(root))
+}
+
 /// Dispatches recursive value encoding for Vimscript/JSON/msgpack (`format` 0..=3).
 ///
 /// # Safety
@@ -665,61 +726,23 @@ pub(super) unsafe fn encode_walk(
 ) -> i32 {
     // SAFETY: Caller supplies valid `types`, sink `output`, live `root`, and C string `label`.
     unsafe {
-        match format {
-            0 => walk::<0>(specials, types, output, root, label),
-            1 => walk::<1>(specials, types, output, root, label),
-            2 => walk::<2>(specials, types, output, root, label),
-            3 => walk::<3>(specials, types, output, root, label),
-            _ => unreachable!(),
-        }
-    }
-}
-unsafe fn walk<const FORMAT: i32>(
-    specials: bool,
-    types: *const *const List,
-    output: *mut c_void,
-    root: *mut Value,
-    label: *const u8,
-) -> i32 {
-    // SAFETY: `stack_buf` is 8-byte aligned and sized for `Stack`; `viml::initialize`/`destroy` manage its lifecycle.
-    unsafe {
-        const STACK_WORDS: usize =
-            core::mem::size_of::<Stack>().div_ceil(core::mem::size_of::<usize>());
-        const _: () = assert!(core::mem::align_of::<Stack>() <= core::mem::align_of::<usize>());
-        let mut storage = [0usize; STACK_WORDS];
-        let stack = storage.as_mut_ptr().cast::<Stack>();
-        viml::initialize(stack);
-        let output = match FORMAT {
+        let types = if types.is_null() {
+            None
+        } else {
+            Some(&*types.cast::<[*const List; 8]>())
+        };
+        let sink = match format {
             0..=2 => OutputSink::GArray(&mut *output.cast()),
             3 => OutputSink::Packer(&mut *output.cast()),
-            4 => OutputSink::Api(output),
             _ => unreachable!(),
         };
-        let mut walker = Walker::<FORMAT> {
-            specials,
-            types,
-            output,
-            label,
-            stack,
-            copy_id: reovim_get_copyID(),
-        };
-        let result = walker.walk(&mut *root);
-        viml::destroy(stack);
-        i32::from(result)
+        let label = CStr::from_ptr(label.cast());
+        let copy_id = reovim_get_copyID();
+        dispatch_walk(specials, types, format, sink, &mut *root, label, copy_id)
     }
 }
 
 impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
-    fn frame(&self) -> EvaluatorFrame {
-        EvaluatorFrame {
-            expression: ExpressionFrame {
-                variables: [
-                    std::cell::Cell::new(ptr::null_mut()),
-                    std::cell::Cell::new(ptr::null_mut()),
-                ],
-            },
-        }
-    }
     fn write(&mut self, bytes: &[u8]) {
         let OutputSink::GArray(ref mut array) = self.output else {
             unreachable!();
@@ -815,7 +838,6 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 return crate::upcalls_l6_api::reovim_upcall_l6a_output(output, event);
             }
             let format = FORMAT;
-            let frame = self.frame();
             let failed_function = if format == 3 {
                 c"E5004: Error while dumping %s, %s: attempt to dump function reference"
             } else {
@@ -864,22 +886,14 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         self.pack_string_slice(slice, false);
                     }
                     10 => {
-                        return conv_error(
-                            &frame,
-                            failed_function.as_ptr().cast(),
-                            self.stack.cast(),
-                            self.label,
-                        ) != 0;
+                        return conv_error_entries(failed_function, &self.stack, self.label) != 0;
                     }
                     14 | 15 => self.pack_count(event.length, false),
                     18 | 19 => self.pack_count(event.length, true),
                     23 => {
-                        return conv_error(
-                            &frame,
-                            c"E5005: Unable to dump %s: container references itself in %s"
-                                .as_ptr()
-                                .cast(),
-                            self.stack.cast(),
+                        return conv_error_entries(
+                            c"E5005: Unable to dump %s: container references itself in %s",
+                            &self.stack,
                             self.label,
                         ) != 0;
                     }
@@ -934,20 +948,30 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     }
                 }
                 6 | 7 => {
+                    let slice = if event.bytes.is_null() {
+                        None
+                    } else {
+                        Some(core::slice::from_raw_parts(event.bytes, event.length))
+                    };
                     if format == 2 {
                         let OutputSink::GArray(ref mut array) = self.output else {
                             unreachable!();
                         };
-                        if convert_to_json_string(&frame, *array, event.bytes, event.length) == 0 {
-                            return false;
+                        match slice {
+                            None => append_garray(array, b"\"\""),
+                            Some(slice) => {
+                                if let Err(err) = append_json_string(array, slice) {
+                                    retired::reovim_codec_json_error(
+                                        err.kind,
+                                        (slice.len() - err.offset) as i32,
+                                        slice.as_ptr().add(err.offset),
+                                    );
+                                    return false;
+                                }
+                            }
                         }
                     } else {
-                        let slice = if event.bytes.is_null() || event.length == 0 {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts(event.bytes, event.length)
-                        };
-                        self.quoted_slice(slice);
+                        self.quoted_slice(slice.unwrap_or(&[]));
                     }
                 }
                 8 => {
@@ -967,12 +991,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                 }
                 10 => {
                     if format == 2 {
-                        return conv_error(
-                            &frame,
-                            failed_function.as_ptr().cast(),
-                            self.stack.cast(),
-                            self.label,
-                        ) != 0;
+                        return conv_error_entries(failed_function, &self.stack, self.label) != 0;
                     }
                     if event.bytes.is_null() {
                         crate::value::expression::safe_tv::emit_internal_error(
@@ -1023,9 +1042,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                         self.error(c"E724: unable to correctly dump variable with self-referencing container");
                     }
                     if format != 2 {
-                        let stack_entries =
-                            core::slice::from_raw_parts((*self.stack).items, (*self.stack).size);
-                        let backref = stack_entries
+                        let backref = self
+                            .stack
                             .iter()
                             .position(|entry| {
                                 entry.kind == event.container_kind
@@ -1035,7 +1053,7 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                                         entry.data.list.list.cast_const().cast()
                                     }) == event.container
                             })
-                            .unwrap_or(stack_entries.len());
+                            .unwrap_or(self.stack.len());
                         self.write(if format == 0 {
                             b"{E724@"
                         } else if event.container_kind == 0 {
@@ -1052,7 +1070,8 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
                     }
                 }
                 24 => {
-                    if format == 2 && !encode_check_json_key(&frame, event.value) {
+                    let msgpack_str = self.types.map_or(ptr::null(), |t| t[4]);
+                    if format == 2 && !encode_check_json_key_ref(&*event.value, msgpack_str) {
                         return self.error(c"E474: Invalid key in special dictionary");
                     }
                 }
@@ -1069,6 +1088,32 @@ impl<'a, const FORMAT: i32> Walker<'a, FORMAT> {
             true
         }
     }
+}
+
+pub(in super::super) fn encode_garray(
+    array: &mut GArray,
+    root: &mut Value,
+    label: &CStr,
+    format: i32,
+) -> i32 {
+    // SAFETY: `eval_msgpack_type_lists` holds 8 live `*const List` pointers and `reovim_get_copyID` runs on the main thread.
+    let (types, copy_id) = unsafe {
+        let types = (format >= 2).then(|| {
+            &*retired::eval_msgpack_type_lists
+                .get()
+                .cast::<[*const List; 8]>()
+        });
+        (types, reovim_get_copyID())
+    };
+    dispatch_walk(
+        format >= 2,
+        types,
+        format,
+        OutputSink::GArray(array),
+        root,
+        label,
+        copy_id,
+    )
 }
 
 pub(in super::super) unsafe fn encode(
@@ -1098,12 +1143,13 @@ pub(in super::super) unsafe fn encode(
 pub unsafe fn encode_api_objects(output: *mut c_void, root: *mut Value) -> i32 {
     // SAFETY: Caller supplies a valid API sink `output` and live `root` `Value`.
     unsafe {
-        walk::<4>(
+        walk_sink::<4>(
             false,
-            ptr::null(),
-            output,
-            root,
-            c"vim_to_object argument".as_ptr().cast(),
+            None,
+            OutputSink::Api(output),
+            &mut *root,
+            c"vim_to_object argument",
+            reovim_get_copyID(),
         )
     }
 }

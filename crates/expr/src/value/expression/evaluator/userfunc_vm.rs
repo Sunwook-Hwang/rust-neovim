@@ -97,8 +97,7 @@ pub(super) fn set_ref_in_slots(fc: &Call, id: i32) -> bool {
             .iter()
             .filter(|e| e.0 == fc_ptr)
             .any(|&(_, slots)| {
-                // SAFETY: `slots` stays registered only while its `try_run` frame owns the
-                // array; zeroed slots are UNKNOWN, which marking skips.
+                // SAFETY: `slots` stays registered only while its `try_run` frame owns the array; zeroed slots are UNKNOWN.
                 let slots = unsafe { &*slots };
                 slots.iter().any(|v| gc::reovim_gc_item(v, id, None, None))
             })
@@ -487,28 +486,10 @@ fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
     if let Some(cached) = hit {
         return cached;
     }
-    // SAFETY: `fp.lines` holds `len` NUL-terminated C-string pointers (or null entries).
-    let slices: Vec<&[u8]> = unsafe {
-        super::ga_ptrs::<u8>(&fp.lines)
-            .iter()
-            .map(|&p| {
-                if p.is_null() {
-                    &[][..]
-                } else {
-                    CStr::from_ptr(p.cast()).to_bytes()
-                }
-            })
-            .collect()
-    };
+    let slices: Vec<&[u8]> = super::func_str_array(fp, super::FuncArray::Lines);
     let fixed = (fp.args.len - fp.defaults.len.max(0)).max(0) as usize;
-    // SAFETY: `fp.args` holds `args.len` NUL-terminated parameter names; fixed ones come first.
-    let params: Vec<&[u8]> = unsafe {
-        super::ga_ptrs::<u8>(&fp.args)
-            .iter()
-            .take(fixed)
-            .map(|&p| CStr::from_ptr(p.cast()).to_bytes())
-            .collect()
-    };
+    let mut params: Vec<&[u8]> = super::func_str_array(fp, super::FuncArray::Args);
+    params.truncate(fixed);
     let mut env = expr::CompileEnv::new(params);
     // FC_CLOSURE: its `l:` names may live in the outer call (find_var_in_scoped_ht).
     let closure = fp.flags & 8 != 0;
@@ -735,8 +716,8 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                     if ok {
                         // SAFETY: `fc.result` is a live writable return `Value` for this call.
                         unsafe {
-                            let res = fc.result;
-                            crate::value::typval_retired::entry_tv_clear(res);
+                            let res = &mut *fc.result;
+                            TypvalMut::from_mut(res).clear();
                             *res = tv;
                         }
                     } else {
@@ -880,8 +861,8 @@ mod compiled_body {
 
     impl CompiledBody {
         pub(super) fn begin(fc: &mut super::Call) -> Option<Self> {
-            // SAFETY: Main thread; `fc` is the live `funccall` of the function being run.
             let body =
+                // SAFETY: Main thread; `fc` is the live `funccall` of the function being run.
                 unsafe { up::reovim_upcall_l4e_cmd_body_begin(core::ptr::from_mut(fc).cast()) };
             (!body.is_null()).then_some(Self(body))
         }

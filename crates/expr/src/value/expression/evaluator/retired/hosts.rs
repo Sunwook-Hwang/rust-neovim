@@ -12,14 +12,6 @@ use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
 use core::ptr;
 
-type P = *const c_void;
-
-/// A host table: immutable after initialization, read from any C or Rust caller.
-#[repr(transparent)]
-pub struct Shared<T>(T);
-// SAFETY: the tables are never written; their pointers name process-global C/Rust objects.
-unsafe impl<T> Sync for Shared<T> {}
-
 pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::ffi::libc_ext::abort;
 pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
@@ -31,6 +23,7 @@ pub(crate) use reovim_state::xmalloc_u8 as xmalloc;
 pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 /// `nlua_funcref_str()` with the untyped arena pointer the tables and callers use.
 pub(crate) unsafe extern "C" fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8 {
+    // SAFETY: Caller supplies a valid Lua ref and arena pointer on the editor main thread.
     unsafe { crate::upcalls::nlua_funcref_str(luaref, arena.cast()) }
 }
 pub use crate::message::retired::msg::{
@@ -59,23 +52,15 @@ pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
 }
 #[inline]
 pub(crate) fn first_tabpage() -> *mut c_void {
-    // SAFETY: `first_tabpage` global is initialized on the editor main thread.
-    unsafe {
-        *globals::first_tabpage
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
+    crate::value::window::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr())
 }
 #[inline]
 pub(crate) fn curbuf() -> *mut c_void {
-    // SAFETY: `curbuf` global is initialized on the editor main thread.
-    unsafe { *globals::curbuf.get().cast_const().cast::<*mut c_void>() }
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
 }
 #[inline]
 pub(crate) fn curwin() -> *mut c_void {
-    // SAFETY: `curwin` global is initialized on the editor main thread.
-    unsafe { *globals::curwin.get().cast_const().cast::<*mut c_void>() }
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 #[inline]
 pub(crate) fn p_verbose() -> i64 {
@@ -246,11 +231,13 @@ pub(crate) fn position_result_ptr() -> *mut [i32; 3] {
 }
 
 unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
+    // SAFETY: Caller guarantees `base.byte_add(offset)` is valid and aligned for `T`.
     unsafe { base.byte_add(offset).cast::<T>().read() }
 }
 
 // --- reovim_expression_host -------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8, n: i32) {
+    // SAFETY: Caller passes a valid NUL-terminated format string with one integer specifier.
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(i64::from(n))]);
     }
@@ -260,6 +247,7 @@ pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
     n: i32,
     s: *const u8,
 ) {
+    // SAFETY: Caller passes valid NUL-terminated `fmt` and `s` strings on the editor main thread.
     unsafe {
         crate::message::semsg_fmt(
             fmt,
@@ -283,14 +271,10 @@ pub(crate) unsafe extern "C" fn reovim_expression_line_position(
     tv: *const crate::value::Value,
 ) -> i64 {
     let mut fnum = 0i32;
+    let win = curwin();
+    // SAFETY: Caller supplies a valid `Value` pointer on the editor main thread.
     unsafe {
-        let p = super::var2fpos(
-            tv.cast(),
-            true,
-            (&raw mut fnum).cast(),
-            false,
-            *globals::curwin.get().cast_const().cast(),
-        );
+        let p = super::var2fpos(tv.cast(), true, (&raw mut fnum).cast(), false, win);
         if p.is_null() {
             i64::MIN
         } else {
@@ -347,6 +331,7 @@ pub(crate) unsafe extern "C" fn reovim_expression_fixed_check(
     name: *const u8,
     n: usize,
 ) -> bool {
+    // SAFETY: Caller supplies a readable variable name slice `(name, n)` on the editor main thread.
     unsafe { var_check_fixed(i32::from(flags), name, n) }
 }
 fn vv_key_or_val(which: i32) -> i32 {
@@ -360,26 +345,27 @@ pub(crate) unsafe extern "C" fn reovim_expression_prepare_var(
     which: i32,
     saved: *mut crate::value::Value,
 ) {
+    // SAFETY: Caller supplies writable `saved` `Value` storage on the editor main thread.
     unsafe { prepare_vimvar(vv_key_or_val(which), saved.cast()) }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_restore_var(
     which: i32,
     saved: *mut crate::value::Value,
 ) {
+    // SAFETY: Caller supplies `saved` initialized by `prepare_vimvar` on the editor main thread.
     unsafe { restore_vimvar(vv_key_or_val(which), saved.cast()) }
 }
 
 /// `static inline void reovim_header_float_error(void)` (typval.h).
 unsafe extern "C" fn reovim_header_float_error() {
-    unsafe {
-        crate::message::semsg_bytes(b"E808: Number or Float required");
-    }
+    crate::value::expression::safe_tv::emit_error(c"E808: Number or Float required");
 }
 /// `static inline bool tv_get_float_chk(const typval_T *tv, float_T *ret_f)` (typval.h).
 pub(crate) unsafe extern "C" fn tv_get_float_chk(
     tv: *const crate::value::Value,
     ret: *mut f64,
 ) -> bool {
+    // SAFETY: Caller supplies valid `tv` and writable `ret` pointers on the editor main thread.
     unsafe {
         crate::value::headers::reovim_header_checked_float(tv, ret, reovim_header_float_error)
     }
@@ -391,9 +377,11 @@ pub(crate) unsafe fn expression_evaluate(
     argc: i32,
     ret: *mut crate::value::Value,
 ) -> i32 {
+    // SAFETY: Caller supplies valid `expr`, `argv[..argc]`, and `ret` pointers on the main thread.
     unsafe { super::eval_expr_typval(expr.cast(), want_func, argv.cast(), argc, ret.cast()) }
 }
 pub unsafe fn expression_partial_name(p: *const c_void) -> *const u8 {
+    // SAFETY: Caller supplies a valid `partial_T*` on the editor main thread.
     unsafe { super::partial_name(p.cast_mut()).cast() }
 }
 
@@ -431,6 +419,7 @@ pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
 }
 pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
     // `*(Object *)out = STRING_OBJ(NULL_STRING);`
+    // SAFETY: Caller supplies writable `ApiObject`-aligned storage for `out`.
     unsafe {
         let object = out.cast::<crate::decoration::ApiObject>();
         ptr::write_bytes(object, 0, 1);
@@ -442,6 +431,7 @@ pub static reovim_parser_host: u8 = 0;
 
 // --- reovim_lvalue_host -----------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const u8, length: i32) {
+    // SAFETY: Caller supplies a valid NUL-terminated `name` (or bounded by `length`) on the main thread.
     unsafe {
         use crate::message::{FormatArg, semsg_fmt};
         match code {
@@ -528,14 +518,12 @@ pub static reovim_lvalue_host: u8 = 0;
 
 // --- reovim_iteration_host --------------------------------------------------------------
 pub(crate) fn reovim_iteration_diagnostic(code: i32) {
-    // SAFETY: Main-thread error diagnostic with static NUL-terminated message.
-    unsafe {
-        if code == 0 {
-            emsg(c"E690: Missing \"in\" after :for".as_ptr().cast());
-        } else {
-            emsg(c"E1098: String, List or Blob required".as_ptr().cast());
-        }
-    }
+    let msg = if code == 0 {
+        c"E690: Missing \"in\" after :for"
+    } else {
+        c"E1098: String, List or Blob required"
+    };
+    crate::value::expression::safe_tv::emit_error(msg);
 }
 
 pub static reovim_iteration_host: u8 = 0;
@@ -597,6 +585,7 @@ pub(crate) fn reovim_gc_aborted() {
 
 // --- reovim_timer_host ------------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, data: *mut c_void) {
+    // SAFETY: Caller supplies writable `TimeWatcher` and timer `data` on the main loop.
     unsafe {
         crate::event::watchers::entry_time_watcher_init(
             globals::main_loop.get().cast(),
@@ -617,6 +606,7 @@ pub(crate) fn reovim_timer_new_queue() -> *mut c_void {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_timer_due_cb(watcher: *mut c_void, data: *mut c_void) {
+    // SAFETY: Caller invokes libuv timer callback with live watcher and `TimerRecord` pointer.
     unsafe { super::timer_due_cb(watcher, data) }
 }
 
@@ -627,7 +617,11 @@ pub static reovim_prompt_host: u8 = 0;
 
 // --- reovim_system_host -----------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 {
-    unsafe { read(buffer, B_ML_LINE_COUNT) }
+    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .read(reovim_state::typed_refs::buf::LINES)
+    }
 }
 pub(crate) fn reovim_system_missing_buffer(number: i64) {
     // SAFETY: Main-thread error diagnostic with static NUL-terminated format string.
@@ -639,6 +633,7 @@ pub(crate) fn reovim_system_missing_buffer(number: i64) {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
+    // SAFETY: Caller supplies null or NUL-terminated `text` on the editor main thread.
     unsafe {
         use crate::message::{FormatArg, semsg_fmt};
         match code {
@@ -671,6 +666,7 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
     }
 }
 pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
+    // SAFETY: Caller supplies a valid NUL-terminated command string on the editor main thread.
     unsafe {
         verbose_enter_scroll();
         crate::message::smsg_fmt(
@@ -690,6 +686,7 @@ pub(crate) fn reovim_system_shell_error(status: i64) {
 /// `static inline bool proc_is_stopped(Proc *proc)` (event/proc.h):
 /// `proc->status >= 0 || proc->stopped_time != 0`.
 pub(crate) unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
+    // SAFETY: Caller supplies a valid `Proc*` on the editor main thread.
     unsafe {
         read::<i32>(process, crate::event::proc_host::STATUS) >= 0
             || read::<u64>(process, crate::event::proc_host::STOPPED_TIME) != 0
@@ -704,6 +701,7 @@ pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
     name: *const u8,
     function: *const u8,
 ) {
+    // SAFETY: Caller supplies valid NUL-terminated `name` and `function` strings on the main thread.
     unsafe {
         use crate::message::{FormatArg, semsg_fmt};
         match code {
@@ -757,6 +755,7 @@ pub(crate) unsafe extern "C" fn reovim_position_mark(
     window: *mut c_void,
     name: i32,
 ) -> *const u8 {
+    // SAFETY: Caller supplies valid `buf_T*` and `win_T*` pointers on the editor main thread.
     unsafe { mark_get(buffer, window, ptr::null_mut(), K_MARK_ALL, name).cast() }
 }
 
@@ -773,6 +772,7 @@ pub(crate) fn reovim_message_empty() {
 pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messages;
 pub(crate) use msg_end as reovim_message_end;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
+    // SAFETY: Caller supplies a valid NUL-terminated error string on the editor main thread.
     unsafe { emsg_multiline(text, c"echoerr".as_ptr().cast(), HLF_E, true) }
 }
 pub(crate) unsafe extern "C" fn reovim_message_execute_line(text: *const u8, command: *mut c_void) {

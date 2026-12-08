@@ -45,14 +45,6 @@ pub(super) fn got_int_get() -> bool {
 pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
     crate::startup::globals_retired::NameBuff.get().cast()
 }
-#[inline]
-fn curbuf() -> *mut *mut u8 {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-#[inline]
-fn curwin() -> *mut *mut u8 {
-    crate::startup::globals_retired::curwin.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn State() -> *mut i32 {
@@ -278,18 +270,17 @@ pub(super) fn stack_name() -> Option<OwnedCStr> {
 
 /// `reovim_debug_source_line`: `SOURCING_LNUM`, the `es_lnum` of the last `exestack` entry.
 pub unsafe extern "C" fn reovim_debugger_native_source_line() -> i32 {
+    source_line()
+}
+
+/// Safe Rust query for `SOURCING_LNUM` on the main editor thread.
+pub(super) fn source_line() -> i32 {
     // SAFETY: `exestack` is a non-empty main-thread grow array whose last entry starts with `es_lnum: i32`.
     unsafe {
         let stack = exestack.get().cast_const();
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
         *entry.add(ESTACK_LINE).cast::<i32>()
     }
-}
-
-/// Safe Rust query for `SOURCING_LNUM` on the main editor thread.
-pub(super) fn source_line() -> i32 {
-    // SAFETY: Called on the main editor thread with live `exestack`.
-    unsafe { reovim_debugger_native_source_line() }
 }
 
 /// Safe Rust message emitter for all debugger messages.
@@ -402,35 +393,27 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
 
 /// `reovim_debug_file_name`: `curbuf->b_ffname`.
 pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
-    // SAFETY: `curbuf` is a live `buf_T*` on the main editor thread.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked((*curbuf()).cast())
-            .read(reovim_state::typed_refs::buf::FULL_NAME)
-    }
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
+        b.read(reovim_state::typed_refs::buf::FULL_NAME)
+    })
 }
 
 /// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
 pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
-    // SAFETY: `curwin` is a live `win_T*` on the main editor thread.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked((*curwin()).cast())
-            .read(reovim_state::typed_refs::win::CURSOR)
-            .line
-    }
+    crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
 }
 
 /// Safe Rust query for `(curbuf->b_ffname, curwin->w_cursor.lnum)` used by `:breakadd here`.
 pub(super) fn curbuf_fullname_and_line() -> Option<(CString, i32)> {
-    // SAFETY: Called on the main editor thread with live `curbuf` and `curwin`.
-    unsafe {
-        let fname = reovim_debugger_native_file_name();
-        if fname.is_null() {
-            return None;
-        }
-        let bytes = CStr::from_ptr(fname.cast()).to_bytes();
-        let line = reovim_debugger_native_cursor_line();
-        CString::new(bytes).ok().map(|name| (name, line))
+    let buf = crate::value::window::host::curbuf_live()?;
+    if buf.read(reovim_state::typed_refs::buf::FULL_NAME).is_null() {
+        return None;
     }
+    let bytes = buf.read_cstr_bytes(reovim_state::typed_refs::buf::FULL_NAME);
+    let line = crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line);
+    CString::new(bytes).ok().map(|name| (name, line))
 }
 
 /// Safe Rust `expand_env_save` (twice) + optional `fix_fname` for `:breakadd file` patterns.

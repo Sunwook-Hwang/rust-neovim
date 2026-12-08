@@ -5,7 +5,15 @@ pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
+use crate::value::ValueMut;
 use core::ffi::CStr;
+use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
+use safe_tv::{
+    ListIter, SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val,
+    clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
+    got_int_flag, is_null_container, list_append_val, list_index_err_fmt, list_insert_at,
+    list_lock_val, values_equal, with_blob_mut,
+};
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
 // receive a fresh frame and never retain a Rust reference to mutable values.
@@ -27,7 +35,7 @@ impl ExpressionFrame {
         crate::startup::globals_retired::did_emsg.get().cast()
     }
     #[inline]
-    fn with_did_emsg<R>(&self, f: impl FnOnce(&mut i32) -> R) -> R {
+    pub(crate) fn with_did_emsg<R>(&self, f: impl FnOnce(&mut i32) -> R) -> R {
         // SAFETY: `did_emsg` points to the initialized global error flag on the main thread.
         f(unsafe { &mut *self.did_emsg() })
     }
@@ -73,62 +81,6 @@ impl ExpressionFrame {
     #[inline]
     fn clear_var(&self, which: usize) {
         self.with_var(which, clear_val);
-    }
-}
-
-/// RAII scope saving `v:val`, `v:key`, and `did_emsg` around callback loops (`filter`/`map`/`indexof`).
-struct SavedKeyValScope<'a> {
-    frame: &'a ExpressionFrame,
-    saved_val: Value,
-    saved_key: Value,
-    saved_error: i32,
-}
-
-impl<'a> SavedKeyValScope<'a> {
-    #[inline]
-    fn enter(frame: &'a ExpressionFrame) -> Self {
-        let mut saved_val = empty_value();
-        let mut saved_key = empty_value();
-        // SAFETY: `saved_val` and `saved_key` are initialized `Value` slots on the main thread.
-        unsafe {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(
-                1,
-                &mut saved_val,
-            );
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(
-                0,
-                &mut saved_key,
-            );
-        }
-        let saved_error = frame.with_did_emsg(|d| {
-            let prev = *d;
-            *d = 0;
-            prev
-        });
-        Self {
-            frame,
-            saved_val,
-            saved_key,
-            saved_error,
-        }
-    }
-}
-
-impl Drop for SavedKeyValScope<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        // SAFETY: `saved_key` and `saved_val` hold values produced by `reovim_expression_prepare_var`.
-        unsafe {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(
-                0,
-                &mut self.saved_key,
-            );
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(
-                1,
-                &mut self.saved_val,
-            );
-        }
-        self.frame.with_did_emsg(|d| *d |= self.saved_error);
     }
 }
 /// Safe `const` unknown `Value` (replaces `MaybeUninit::<Value>::uninit()`).
@@ -357,66 +309,8 @@ fn check_arg_string_or_list_or_blob(args: &[Value], idx: usize) -> bool {
         c"E1252: String, List or Blob required for argument %d",
     )
 }
-expression!(tv_check_for_blob_arg, reovim_tv_check_for_blob_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ 1 << BLOB }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1238: Blob required for argument %d")
-});
-expression!(tv_check_for_bool_arg, reovim_tv_check_for_bool_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(unsafe { &*args.add(idx as usize) }, idx, c"E1212: Bool required for argument %d")
-});
-expression!(tv_check_for_dict_arg, reovim_tv_check_for_dict_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ 1 << DICT }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1206: Dictionary required for argument %d")
-});
-expression!(tv_check_for_float_or_nr_arg, reovim_tv_check_for_float_or_nr_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << FLOAT) | (1 << NUMBER) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1219: Float or Number required for argument %d")
-});
-expression!(tv_check_for_list_arg, reovim_tv_check_for_list_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ 1 << LIST }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1211: List required for argument %d")
-});
-expression!(tv_check_for_list_or_blob_arg, reovim_tv_check_for_list_or_blob_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << LIST) | (1 << BLOB) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1226: List or Blob required for argument %d")
-});
-expression!(tv_check_for_number_arg, reovim_tv_check_for_number_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ 1 << NUMBER }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1210: Number required for argument %d")
-});
-expression!(tv_check_for_string_arg, reovim_tv_check_for_string_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ 1 << STRING }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1174: String required for argument %d")
-});
-expression!(tv_check_for_string_or_func_arg, reovim_tv_check_for_string_or_func_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << STRING) | (1 << FUNC) | (1 << PARTIAL) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1256: String or function required for argument %d")
-});
-expression!(tv_check_for_string_or_list_arg, reovim_tv_check_for_string_or_list_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << STRING) | (1 << LIST) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1222: String or List required for argument %d")
-});
-expression!(tv_check_for_string_or_list_or_blob_arg, reovim_tv_check_for_string_or_list_or_blob_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << STRING) | (1 << LIST) | (1 << BLOB) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1252: String, List or Blob required for argument %d")
-});
-expression!(tv_check_for_string_or_number_arg, reovim_tv_check_for_string_or_number_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
-    argument::<{ (1 << STRING) | (1 << NUMBER) }, false>(unsafe { &*args.add(idx as usize) }, idx, c"E1220: String or Number required for argument %d")
-});
-expression!(tv_check_for_opt_bool_arg, reovim_tv_check_for_opt_bool_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: optional argument slot is initialized, including the UNKNOWN terminator.
-    let tv = unsafe { &*args.add(idx as usize) };
-    if tv.kind == UNKNOWN {
-        1
-    } else {
-        argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(tv, idx, c"E1212: Bool required for argument %d")
-    }
-});
-expression!(tv_check_for_nonempty_string_arg, reovim_tv_check_for_nonempty_string_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to an initialized `Value` in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
+#[inline]
+fn check_nonempty_string_val(tv: &Value, idx: i32) -> i32 {
     if argument::<{ 1 << STRING }, false>(tv, idx, c"E1174: String required for argument %d") == 0 {
         return 0;
     }
@@ -426,39 +320,179 @@ expression!(tv_check_for_nonempty_string_arg, reovim_tv_check_for_nonempty_strin
     } else {
         1
     }
-});
-expression!(tv_check_for_nonnull_dict_arg, reovim_tv_check_for_nonnull_dict_arg, (_e, args: *const Value, idx: i32) -> i32, {
-    // SAFETY: `args.add(idx)` points to an initialized `Value` in the builtin call frame.
-    let tv = unsafe { &*args.add(idx as usize) };
-    if argument::<{ 1 << DICT }, false>(tv, idx, c"E1206: Dictionary required for argument %d") == 0 {
+}
+#[inline]
+fn check_nonnull_dict_val(tv: &Value, idx: i32) -> i32 {
+    if argument::<{ 1 << DICT }, false>(tv, idx, c"E1206: Dictionary required for argument %d") == 0
+    {
         return 0;
     }
     if tv.scalar_snapshot() == Some(crate::value::ScalarSnapshot::NullContainer(DICT)) {
-        safe_tv::emit_arg_error(c"E1297: Non-NULL Dictionary required for argument %d", idx + 1);
+        safe_tv::emit_arg_error(
+            c"E1297: Non-NULL Dictionary required for argument %d",
+            idx + 1,
+        );
         0
     } else {
         1
     }
-});
-expression!(tv_check_num, reovim_tv_check_num, (_e, tv: *const Value) -> bool, {
-    // SAFETY: caller passes a valid live `Value` pointer.
-    safe_tv::check_num(unsafe { &*tv })
-});
-expression!(tv_check_str, reovim_tv_check_str, (_e, tv: *const Value) -> bool, {
-    // SAFETY: initialized type metadata indexes the original host diagnostic table.
-    let tv = unsafe { &*tv };
-    if matches!(tv.kind, NUMBER | BOOL | SPECIAL | STRING | FLOAT) {
-        true
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_blob_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ 1 << BLOB }, false>(tv, idx, c"E1238: Blob required for argument %d")
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_bool_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(
+        tv,
+        idx,
+        c"E1212: Bool required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_dict_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ 1 << DICT }, false>(tv, idx, c"E1206: Dictionary required for argument %d")
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_float_or_nr_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << FLOAT) | (1 << NUMBER) }, false>(
+        tv,
+        idx,
+        c"E1219: Float or Number required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_list_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ 1 << LIST }, false>(tv, idx, c"E1211: List required for argument %d")
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_list_or_blob_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << LIST) | (1 << BLOB) }, false>(
+        tv,
+        idx,
+        c"E1226: List or Blob required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_number_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ 1 << NUMBER }, false>(tv, idx, c"E1210: Number required for argument %d")
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_string_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ 1 << STRING }, false>(tv, idx, c"E1174: String required for argument %d")
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_string_or_func_arg(
+    args: *const Value,
+    idx: i32,
+) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << STRING) | (1 << FUNC) | (1 << PARTIAL) }, false>(
+        tv,
+        idx,
+        c"E1256: String or function required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_string_or_list_arg(
+    args: *const Value,
+    idx: i32,
+) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << STRING) | (1 << LIST) }, false>(
+        tv,
+        idx,
+        c"E1222: String or List required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_string_or_list_or_blob_arg(
+    args: *const Value,
+    idx: i32,
+) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << STRING) | (1 << LIST) | (1 << BLOB) }, false>(
+        tv,
+        idx,
+        c"E1252: String, List or Blob required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_string_or_number_arg(
+    args: *const Value,
+    idx: i32,
+) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    argument::<{ (1 << STRING) | (1 << NUMBER) }, false>(
+        tv,
+        idx,
+        c"E1220: String or Number required for argument %d",
+    )
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_opt_bool_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    if tv.kind == UNKNOWN {
+        1
     } else {
-        // SAFETY: `tv.kind` is a valid `VarType` index into the static `str_errors` table.
-        unsafe {
-            (crate::value::typval_retired::reovim_value_message)(
-                *crate::value::host::str_errors().add(tv.kind as usize),
-            );
-        }
-        false
+        argument::<{ (1 << BOOL) | (1 << NUMBER) }, true>(
+            tv,
+            idx,
+            c"E1212: Bool required for argument %d",
+        )
     }
-});
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_nonempty_string_arg(
+    args: *const Value,
+    idx: i32,
+) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    check_nonempty_string_val(tv, idx)
+}
+/// # Safety
+/// `args` must point to a live argument array containing at least `idx + 1` initialized `Value`s.
+pub unsafe extern "C" fn reovim_tv_check_for_nonnull_dict_arg(args: *const Value, idx: i32) -> i32 {
+    // SAFETY: `args.add(idx)` points to a live argument in the builtin call frame.
+    let tv = unsafe { &*args.add(idx as usize) };
+    check_nonnull_dict_val(tv, idx)
+}
 #[inline]
 fn tv_check_str_or_nr_error(kind: i32) -> Result<(), Option<&'static core::ffi::CStr>> {
     match kind {
@@ -476,10 +510,9 @@ fn tv_check_str_or_nr_error(kind: i32) -> Result<(), Option<&'static core::ffi::
         _ => unreachable!(),
     }
 }
-expression!(tv_check_str_or_nr, reovim_tv_check_str_or_nr, (_e, tv: *const Value) -> bool, {
-    // SAFETY: caller passes a valid live `Value` pointer.
-    let kind = unsafe { (*tv).kind };
-    match tv_check_str_or_nr_error(kind) {
+#[inline]
+pub(crate) fn check_str_or_nr_val(tv: &Value) -> bool {
+    match tv_check_str_or_nr_error(tv.kind) {
         Ok(()) => true,
         Err(Some(message)) => {
             safe_tv::emit_error(message);
@@ -490,7 +523,25 @@ expression!(tv_check_str_or_nr, reovim_tv_check_str_or_nr, (_e, tv: *const Value
             false
         }
     }
-});
+}
+/// # Safety
+/// `tv` must point to a live initialized `Value`.
+pub unsafe extern "C" fn reovim_tv_check_num(tv: *const Value) -> bool {
+    // SAFETY: caller passes a valid live `Value` pointer.
+    safe_tv::check_num(unsafe { &*tv })
+}
+/// # Safety
+/// `tv` must point to a live initialized `Value`.
+pub unsafe extern "C" fn reovim_tv_check_str(tv: *const Value) -> bool {
+    // SAFETY: caller passes a valid live `Value` pointer.
+    safe_tv::check_str(unsafe { &*tv })
+}
+/// # Safety
+/// `tv` must point to a live initialized `Value`.
+pub unsafe extern "C" fn reovim_tv_check_str_or_nr(tv: *const Value) -> bool {
+    // SAFETY: caller passes a valid live `Value` pointer.
+    check_str_or_nr_val(unsafe { &*tv })
+}
 #[inline]
 fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
     if lock == 0 {
@@ -570,7 +621,7 @@ expression!(tv_get_lnum, reovim_tv_get_lnum, (e, tv: *const Value) -> i32, {
 expression!(tv_get_lnum_buf, reovim_tv_get_lnum_buf, (_e, tv: *const Value, buf: *const c_void) -> i32, {
     // SAFETY: caller passes a valid live `Value` pointer on the main thread.
     let tv = unsafe { &*tv };
-    if tv.kind == STRING && safe_tv::get_string(tv) == c"$" && !buf.is_null() {
+    if TypvalRef::from_ref(tv).is_dollar_string() && !buf.is_null() {
         // SAFETY: `buf` is a valid non-null buffer pointer passed by caller.
         unsafe {
             crate::value::expression::evaluator::retired::hosts::reovim_expression_line_count(buf)
@@ -1337,241 +1388,6 @@ pub fn reovim_f_srand(args: &mut [Value], ret: &mut Value) {
         list.push_number(i64::from(n));
     }
 }
-/// Safe boundary helpers over C-owned `Value`, `Blob`, `List`, and `Dict` handles.
-#[inline(always)]
-fn copy_temporary(from: &Value, to: &mut Value) {
-    if let Some(snapshot) = from.scalar_snapshot()
-        && !matches!(snapshot, crate::value::ScalarSnapshot::NullContainer(_))
-    {
-        *to = Value::from_scalar(snapshot, 0);
-    } else {
-        // SAFETY: `from` and `to` are disjoint valid `Value`s on the editor main thread.
-        unsafe { value_copy(from, to) };
-    }
-}
-#[inline]
-fn clear_val(tv: &mut Value) {
-    // SAFETY: `tv` is an initialized `Value` on the editor main thread.
-    unsafe { clear_value(tv) };
-}
-#[inline]
-fn values_equal(a: &Value, b: &Value, ic: bool) -> bool {
-    // SAFETY: `value_equal` reads `a` and `b` without mutating them on the main thread.
-    unsafe { value_equal(ptr::from_ref(a).cast_mut(), ptr::from_ref(b).cast_mut(), ic) }
-}
-#[inline]
-fn eval_expr(expr: &mut Value, is_reduce: bool, argv: &mut [Value; 3], ret: &mut Value) -> bool {
-    // SAFETY: `expr`, `argv` (2 active args + sentinel), and `ret` are live on the main thread.
-    unsafe {
-        crate::value::expression::evaluator::retired::hosts::expression_evaluate(
-            expr,
-            is_reduce,
-            argv.as_mut_ptr(),
-            2,
-            ret,
-        ) != 0
-    }
-}
-#[inline]
-fn emit_invalid_arg_val(v: &Value) {
-    let mut buf = [0u8; 65];
-    let s = safe_tv::get_string_buf(v, &mut buf).unwrap_or(c"");
-    safe_tv::emit_string_error(c"E475: Invalid argument: %s", s);
-}
-#[inline]
-fn list_index_err_fmt() -> &'static CStr {
-    // SAFETY: `list_index_error()` returns a static NUL-terminated format string.
-    unsafe { CStr::from_ptr(crate::value::host::list_index_error().cast()) }
-}
-#[inline]
-fn is_null_container(v: &Value, expected_kind: i32) -> bool {
-    v.kind != expected_kind
-        || v.scalar_snapshot() == Some(crate::value::ScalarSnapshot::NullContainer(expected_kind))
-}
-#[inline]
-fn blob_bytes(v: &Value) -> &[u8] {
-    if is_null_container(v, BLOB) {
-        return &[];
-    }
-    // SAFETY: `v.kind == BLOB` and `!v.data.blob.is_null()`; `array.data` is valid for `len` bytes.
-    unsafe {
-        let b = v.data.blob;
-        let len = blob_len(b);
-        if len <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*b).array.data, len as usize)
-        }
-    }
-}
-#[inline]
-fn with_blob_mut<R>(v: &Value, f: impl FnOnce(&mut Blob) -> R) -> Option<R> {
-    if is_null_container(v, BLOB) {
-        return None;
-    }
-    // SAFETY: `v.kind == BLOB` and `!v.data.blob.is_null()` on the single-threaded editor runtime.
-    Some(f(unsafe { &mut *v.data.blob }))
-}
-#[inline]
-fn blob_bytes_mut(b: &mut Blob) -> &mut [u8] {
-    if b.array.len <= 0 || b.array.data.is_null() {
-        &mut []
-    } else {
-        // SAFETY: `b.array.data` is valid for `b.array.len` bytes.
-        unsafe { core::slice::from_raw_parts_mut(b.array.data, b.array.len as usize) }
-    }
-}
-#[inline]
-fn blob_insert_byte_at(b: &mut Blob, before: usize, byte: u8) {
-    let len = b.array.len.max(0) as usize;
-    // SAFETY: grows `b.array` by 1 byte and shifts `before..len` right by 1 slot.
-    unsafe {
-        garray::grow(ptr::addr_of_mut!(b.array), 1);
-        let slice = core::slice::from_raw_parts_mut(b.array.data, len + 1);
-        slice.copy_within(before..len, before + 1);
-        slice[before] = byte;
-        b.array.len += 1;
-    }
-}
-#[inline]
-fn blob_remove_val(args: &[Value], ret: &mut Value, msg: &CStr) {
-    let mut raw_args = [
-        args[0],
-        args[1],
-        args.get(2).copied().unwrap_or_else(empty_value),
-        empty_value(),
-    ];
-    // SAFETY: `raw_args` is `UNKNOWN`-terminated and `ret`/`msg` are valid on the main thread.
-    unsafe { blob_remove(raw_args.as_mut_ptr(), ret, msg.as_ptr().cast()) };
-}
-
-#[inline]
-fn got_int_flag() -> bool {
-    // SAFETY: `got_int` points to the initialized main-thread interrupt flag.
-    unsafe { *crate::value::host::got_int() }
-}
-#[inline]
-fn list_append_val(list: &mut crate::value::ListMut<'_>, val: &Value) {
-    // SAFETY: `list.as_ptr()` is a live `List` and `val` is a borrowed `Value`.
-    unsafe { list_append_tv(list.as_ptr(), val) };
-}
-#[inline]
-fn list_insert_at(list_val: &Value, item: &Value, before: Option<i64>) -> bool {
-    if is_null_container(list_val, LIST) {
-        return false;
-    }
-    // SAFETY: `!is_null_container(list_val, LIST)` guarantees `list_val.data.list` is live; `item` is borrowed.
-    unsafe {
-        let l = list_val.data.list;
-        match before {
-            None => {
-                list_insert_tv(l, item, ptr::null_mut());
-                true
-            }
-            Some(pos) if pos == i64::from(list_len(l)) => {
-                list_insert_tv(l, item, ptr::null_mut());
-                true
-            }
-            Some(pos) => {
-                let p = list_find(l, pos as i32);
-                if p.is_null() {
-                    false
-                } else {
-                    list_insert_tv(l, item, p);
-                    true
-                }
-            }
-        }
-    }
-}
-#[inline]
-fn list_ref(v: &Value) -> Option<&List> {
-    if is_null_container(v, LIST) {
-        None
-    } else {
-        // SAFETY: `!is_null_container(v, LIST)` guarantees `v.data.list` is non-null.
-        Some(unsafe { &*v.data.list })
-    }
-}
-
-/// Non-mutating iterator over `&Value` elements of a Vimscript `List`.
-struct ListIter<'a> {
-    next: *const ListItem,
-    _life: core::marker::PhantomData<&'a Value>,
-}
-
-impl<'a> ListIter<'a> {
-    #[inline]
-    fn from_val(v: &'a Value) -> Self {
-        Self {
-            next: list_ref(v).map_or(ptr::null(), |l| l.first.cast_const()),
-            _life: core::marker::PhantomData,
-        }
-    }
-    #[inline]
-    fn from_index(v: &'a Value, idx: i32) -> Option<Self> {
-        if safe_tv::value_len(v).unwrap_or(0) == 0 {
-            return Some(Self {
-                next: ptr::null(),
-                _life: core::marker::PhantomData,
-            });
-        }
-        // SAFETY: `v.kind == LIST` and non-empty; `list_find` caches valid index.
-        let item = unsafe { list_find(v.data.list, idx).cast_const() };
-        if item.is_null() {
-            None
-        } else {
-            Some(Self {
-                next: item,
-                _life: core::marker::PhantomData,
-            })
-        }
-    }
-}
-
-impl<'a> Iterator for ListIter<'a> {
-    type Item = &'a Value;
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next.is_null() {
-            return None;
-        }
-        // SAFETY: `self.next` points to a live `ListItem` during non-mutating traversal.
-        unsafe {
-            let item = &*self.next;
-            self.next = item.next.cast_const();
-            Some(&item.value)
-        }
-    }
-}
-
-#[inline]
-fn list_lock_val(v: &Value) -> i32 {
-    list_ref(v).map_or(2, |l| l.lock)
-}
-#[inline]
-fn dict_lock_val(v: &Value) -> i32 {
-    if is_null_container(v, DICT) {
-        2
-    } else {
-        // SAFETY: `!is_null_container(v, DICT)` guarantees `v.data.dict` is non-null.
-        unsafe { (*v.data.dict).lock }
-    }
-}
-#[inline]
-fn for_each_dict(v: &Value, mut visit: impl FnMut(&CStr, &Value) -> bool) {
-    if is_null_container(v, DICT) {
-        return;
-    }
-    // SAFETY: `!is_null_container(v, DICT)`; borrows each occupied slot sequentially.
-    unsafe {
-        each_dict(v.data.dict, |_, di| {
-            let key = CStr::from_ptr(ptr::addr_of!((*di).key).cast());
-            visit(key, &(*di).value)
-        });
-    }
-}
-
 pub(crate) fn flatten_common(
     _e: &ExpressionFrame,
     args: &mut [Value],
@@ -1888,8 +1704,7 @@ pub fn reovim_f_items(args: &mut [Value], ret: &mut Value) {
     }
 }
 pub fn reovim_f_list2str(args: &mut [Value], ret: &mut Value) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ValueMut::from_value(ret).set_empty_string();
     let Some(bytes) = safe_tv::list_codepoints_to_bytes(&args[0]) else {
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
@@ -2023,8 +1838,7 @@ pub fn reovim_f_repeat(args: &mut [Value], ret: &mut Value) {
             }
         }
         _ => {
-            ret.kind = STRING;
-            ret.data.string = ptr::null_mut();
+            ValueMut::from_value(ret).set_empty_string();
             if n <= 0 {
                 return;
             }
@@ -2098,7 +1912,13 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         }
     }
 }
-expression!(tv_list_remove, reovim_tv_list_remove, (_e, args: *mut Value, ret: *mut Value, message: *const u8) -> (), {
+/// # Safety
+/// `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
+pub unsafe extern "C" fn reovim_tv_list_remove(
+    args: *mut Value,
+    ret: *mut Value,
+    message: *const u8,
+) {
     // SAFETY: `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
     let (args_slice, ret_ref, msg) = unsafe {
         (
@@ -2108,7 +1928,7 @@ expression!(tv_list_remove, reovim_tv_list_remove, (_e, args: *mut Value, ret: *
         )
     };
     tv_list_remove_impl(args_slice, ret_ref, msg);
-});
+}
 fn extend_list(args: &[Value], message: &CStr, is_new: bool, ret: &mut Value) {
     if !is_new && check_lock_msg(list_lock_val(&args[0]), Some(message)) {
         return;
@@ -2746,7 +2566,13 @@ fn tv_dict_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
         }
     }
 }
-expression!(tv_dict_remove, reovim_tv_dict_remove, (_e, args: *mut Value, ret: *mut Value, message: *const u8) -> (), {
+/// # Safety
+/// `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
+pub unsafe extern "C" fn reovim_tv_dict_remove(
+    args: *mut Value,
+    ret: *mut Value,
+    message: *const u8,
+) {
     // SAFETY: `args` is `UNKNOWN`-terminated, `ret` is writable, and `message` is a valid C string.
     let (args_slice, ret_ref, msg) = unsafe {
         (
@@ -2756,7 +2582,7 @@ expression!(tv_dict_remove, reovim_tv_dict_remove, (_e, args: *mut Value, ret: *
         )
     };
     tv_dict_remove_impl(args_slice, ret_ref, msg);
-});
+}
 fn reovim_f_remove(args: &mut [Value], ret: &mut Value) {
     let message = c"remove() argument";
     match args[0].kind {
@@ -2854,8 +2680,7 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
         Some(arg1) if arg1.kind != UNKNOWN => safe_tv::get_string_buf(arg1, &mut buf),
         _ => Some(c" "),
     };
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ValueMut::from_value(ret).set_empty_string();
     let Some(sep) = sep else {
         return;
     };
@@ -3174,8 +2999,7 @@ fn filter_map_string_mode<const MODE: i32>(
     expr: &mut Value,
     ret: &mut Value,
 ) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ValueMut::from_value(ret).set_empty_string();
     let mut out = Vec::new();
     let mut rest = string.to_bytes_with_nul();
     let mut index = 0i32;
@@ -3335,12 +3159,9 @@ pub fn reovim_f_indexof(args: &mut [Value], ret: &mut Value) {
     if empty_expr {
         return;
     }
-    let start = args
-        .get(2)
-        .filter(|v| v.kind == DICT)
-        // SAFETY: `v.kind == DICT` guarantees `v.data.dict` is active.
-        .and_then(|v| unsafe { crate::value::DictRef::from_raw(v.data.dict) })
-        .map_or(0, |d| d.get_number_or(b"startidx", 0));
+    let start = args.get(2).and_then(safe_tv::dict_ref).map_or(0, |d| {
+        FacadeDictRef::from_ref(d).get_number_def(c"startidx", 0)
+    });
     let frame = ExpressionFrame::new();
     let _scope = SavedKeyValScope::enter(&frame);
     let (container, rest) = args.split_at_mut(1);
