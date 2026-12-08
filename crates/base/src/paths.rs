@@ -371,7 +371,7 @@ pub unsafe fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *
             .cast_mut()
     }
 }
-unsafe extern "C" fn ascii_alpha_c(c: i32) -> i32 {
+extern "C" fn ascii_alpha_c(c: i32) -> i32 {
     i32::from((c as u8).is_ascii_alphabetic() && (0..=127).contains(&c))
 }
 

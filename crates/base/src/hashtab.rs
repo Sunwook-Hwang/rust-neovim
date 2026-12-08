@@ -352,26 +352,6 @@ pub unsafe fn reovim_hash_clear(table: *mut HashTable) {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_clear_all(table: *mut HashTable, offset: u32) {
-    // SAFETY: `table` is initialized and every live key sits `offset` bytes inside a heap allocation.
-    unsafe {
-        let slots = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
-        let removed = host::removed();
-        let mut remaining = (*table).used;
-        for item in slots {
-            if remaining == 0 {
-                break;
-            }
-            if item.is_live(removed) {
-                crate::allocation::xfree(item.key.sub(offset as usize).cast_mut().cast());
-                remaining -= 1;
-            }
-        }
-        reovim_hash_clear(table);
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize) {
     // SAFETY: `table` is exclusively owned, initialized, and its backing array has `mask + 1` slots.
     unsafe {

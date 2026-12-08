@@ -183,33 +183,6 @@ pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     }
 }
 
-/// Decode a draw-line cluster once, returning its full byte length and glyph.
-/// The glyph keeps the bounded prefix while traversal continues past that prefix.
-///
-/// # Safety
-/// `p` is NUL-terminated through the complete cluster; `length`/`firstc` are distinct writable outputs; `breaks` is utf8proc's predicate.
-pub unsafe fn reovim_utfc_decode_direct(
-    p: *const u8,
-    length: *mut i32,
-    firstc: *mut i32,
-    first_compose: FirstCompose,
-    breaks: crate::grapheme::Break,
-    arabic: bool,
-    store: Store,
-) -> u32 {
-    // SAFETY: caller supplies the host rules and valid terminated input/outputs.
-    unsafe {
-        decode_cluster(
-            p,
-            length,
-            firstc,
-            |c| first_compose(c),
-            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            |p, len| store(p, len),
-        )
-    }
-}
-
 #[inline]
 pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,

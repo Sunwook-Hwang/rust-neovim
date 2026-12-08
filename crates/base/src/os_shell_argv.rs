@@ -9,7 +9,7 @@ use core::{
     ptr,
 };
 
-unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
+extern "C" fn alloc(size: usize) -> *mut u8 {
     // SAFETY: forwards to editor allocator.
     unsafe { xmalloc(size).cast() }
 }

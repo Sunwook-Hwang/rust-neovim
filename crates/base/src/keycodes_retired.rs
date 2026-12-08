@@ -1293,7 +1293,7 @@ entry!("replace_termcodes", entry_replace_termcodes,
     reovim_replace_termcodes(from, from_len, bufp, sid_arg, flags, did_simplify, cpo_val));
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
-unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
+extern "C" fn alloc_u8(size: usize) -> *mut u8 {
     // SAFETY: caller upholds Neovim `xmalloc` contract.
     unsafe { crate::allocation::xmalloc(size).cast() }
 }

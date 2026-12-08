@@ -52,7 +52,7 @@ impl NativeHandleHeader {
         (self.flags.load(Ordering::Acquire) & HANDLE_REF) != 0
     }
 
-    pub unsafe fn set_active(&mut self, active: bool) {
+    pub fn set_active(&mut self, active: bool) {
         if self.is_active() == active {
             return;
         }

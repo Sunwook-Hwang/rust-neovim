@@ -444,16 +444,6 @@ pub fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
     }
 }
 
-/// # Safety
-/// encoding is a readable terminated string.
-pub unsafe fn reovim_text_bom_size(encoding: *const u8, bom: bool, binary: bool) -> i32 {
-    if !bom || binary {
-        return 0;
-    }
-    // SAFETY: caller guarantees `encoding` is a readable NUL-terminated string.
-    let bytes = unsafe { core::slice::from_raw_parts(encoding, crate::text::length(encoding)) };
-    bom_size_bytes(bytes, bom, binary)
-}
 #[inline]
 pub unsafe fn starts(p: *const u8, prefix: &[u8]) -> bool {
     // SAFETY: prefix comparison stops on an earlier NUL/mismatch.

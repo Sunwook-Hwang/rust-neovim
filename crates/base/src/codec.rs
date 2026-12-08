@@ -1,7 +1,6 @@
 //! Binary codecs retain native allocation ownership and exact byte contracts.
 pub use crate::allocation::{xfree as free, xmalloc as allocate};
 pub use crate::sha256;
-use core::ptr;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const fn decode_table() -> [u8; 256] {
     let mut table = [0; 256];
@@ -145,66 +144,6 @@ pub fn base64_decode_into(source: &[u8], destination: &mut [u8]) -> Option<usize
         }
     }
     Some(size)
-}
-
-/// # Safety
-/// Source is readable for `length` bytes. Host allocation sizes follow native limits.
-pub unsafe fn reovim_base64_encode(source: *const u8, length: usize) -> *mut u8 {
-    debug_assert!(!source.is_null());
-    let output_length = base64_encoded_len(length);
-    // SAFETY: `source` is readable for `length` bytes; `allocate` returns `output_length + 1` writable bytes.
-    unsafe {
-        let src = if length == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(source, length)
-        };
-        let destination = allocate(output_length + 1).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(destination, output_length + 1);
-        base64_encode_into(src, dst);
-        dst[output_length] = 0;
-        destination
-    }
-}
-
-/// # Safety
-/// Source is readable for `length` bytes, output length is writable, and native
-/// allocation/index sizes are representable. Returned storage remains native-owned.
-pub unsafe fn reovim_base64_decode(
-    source: *const u8,
-    length: usize,
-    output_length: *mut usize,
-) -> *mut u8 {
-    debug_assert!(!source.is_null() && !output_length.is_null());
-    // SAFETY: `source` is readable for `length` bytes, `output_length` is writable, and `allocate` returns `size` writable bytes.
-    unsafe {
-        let src = if length == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(source, length)
-        };
-        let Some(size) = base64_decoded_len(src) else {
-            *output_length = 0;
-            return ptr::null_mut();
-        };
-        let destination = allocate(size).cast::<u8>();
-        let dst = if size == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(destination, size)
-        };
-        match base64_decode_into(src, dst) {
-            Some(decoded_len) => {
-                *output_length = decoded_len;
-                destination
-            }
-            None => {
-                free(destination.cast());
-                *output_length = 0;
-                ptr::null_mut()
-            }
-        }
-    }
 }
 
 #[cfg(test)]

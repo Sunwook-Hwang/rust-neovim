@@ -307,7 +307,7 @@ pub fn utf_class_with(c: i32, chartab: &[u64; 4], mut property: impl FnMut(i32) 
 
 /// # Safety
 /// chartab has four readable u64 keyword bitsets. property obeys the above contract.
-unsafe extern "C" fn unicode_property_bits_c(c: i32) -> u32 {
+extern "C" fn unicode_property_bits_c(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
 

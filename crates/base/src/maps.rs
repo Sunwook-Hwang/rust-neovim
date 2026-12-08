@@ -376,19 +376,6 @@ pub unsafe fn reovim_mh_realloc(hash: *mut MapHash, minimum: u32) {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_mh_clear(hash: *mut MapHash) {
-    // SAFETY: Caller grants exclusive access to `hash`; when non-null, `hash` has `buckets` entries.
-    unsafe {
-        if !(*hash).hash.is_null() {
-            (*hash).hash.write_bytes(0, (*hash).buckets as usize);
-            (*hash).size = 0;
-            (*hash).occupied = 0;
-            (*hash).keys = 0;
-        }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 #[inline]
 pub unsafe fn reovim_mh_find_bucket(
     set: *mut Set,

@@ -524,31 +524,27 @@ fn plan_slow_arena_alloc(
     })
 }
 
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_free_reuse_blks() {
-    // SAFETY: caller upholds `host` validity; lock is released before calling `h.free`.
+/// Frees all cached reusable arena blocks.
+pub fn reovim_arena_free_reuse_blks() {
+    // SAFETY: lock is released before calling `ops::free` on each popped reuse block.
     unsafe {
         while let Some(block) = ops::pop_reuse_block() {
             ops::free(block.cast());
         }
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_try_to_free_memory() {
+/// Releases scrollback, memfiles, and arena reuse blocks under re-entrancy guard.
+pub fn reovim_try_to_free_memory() {
     if !ops::try_enter_free() {
         return;
     }
     ops::release_scrollback(true);
     ops::release_memfiles();
-    // SAFETY: Caller upholds allocator teardown invariants on the main thread.
-    unsafe { reovim_arena_free_reuse_blks() };
+    reovim_arena_free_reuse_blks();
     ops::leave_free();
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_do_outofmem_msg(size: usize) {
+/// Reports an out-of-memory condition at most once.
+pub fn reovim_do_outofmem_msg(size: usize) {
     if !ops::mark_outofmem_reported() {
         return;
     }

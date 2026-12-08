@@ -593,18 +593,6 @@ pub use entry_memchrsub as reovim_text_memsub;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe fn entry_strchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char) {
-    if c == 0 || c == x {
-        return;
-    }
-    // SAFETY: the string is writable through its original NUL.
-    unsafe { entry_memchrsub(p, c, x, length(p)) }
-}
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
 pub unsafe fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usize) -> usize {
     let c = c as u8;
     if n == 0 {
@@ -617,18 +605,6 @@ pub unsafe fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usize) -> usize
         .count()
 }
 pub use entry_memcnt as reovim_text_memcount;
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn entry_strcnt(p: *const u8, c: std::ffi::c_char) -> usize {
-    if c == 0 {
-        return 0;
-    }
-    // SAFETY: the terminated input has exactly `length(p)` bytes before NUL.
-    unsafe { entry_memcnt(p, c, length(p)) }
-}
 
 #[inline]
 fn stpncpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
