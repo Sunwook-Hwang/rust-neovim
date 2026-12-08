@@ -1,6 +1,6 @@
 //! Swap-file lifecycle and portable header fields compose the Rust block tree.
 use super::*;
-use crate::{allocation::reovim_xstrdup, text::reovim_text_strlcpy};
+use crate::allocation::reovim_xstrdup;
 use core::ffi::CStr;
 use reovim_base::typed_refs::{
     LiveBuffer, LiveBufferMut, MemfileTag, buf, memfile as memfile_fields, win,
@@ -199,8 +199,12 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
         zero.filename[0] = 0;
     } else {
         let mut user = [0u8; 40];
+        let st_opt = std::ffi::CString::new(buf_mut.read_cstr_bytes(buf::FULL_NAME))
+            .ok()
+            .as_deref()
+            .and_then(super::native::storage_stat);
         // SAFETY: `full` is non-null and NUL-terminated; `zero.filename` and `user` provide writable byte buffers.
-        let (get_user_res, st_opt) = unsafe {
+        let get_user_res = unsafe {
             super::native::home_replace(
                 ptr::null_mut(),
                 full,
@@ -208,15 +212,11 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
                 890,
                 true,
             );
-            let res = if zero.filename[0] == b'~' {
+            if zero.filename[0] == b'~' {
                 super::native::os_get_username(user.as_mut_ptr(), 40)
             } else {
                 1
-            };
-            (
-                res,
-                super::native::storage_stat(CStr::from_ptr(full.cast())),
-            )
+            }
         };
         if zero.filename[0] == b'~'
             && (get_user_res == 0
@@ -314,15 +314,15 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
     // SAFETY: Caller passes a live writable `buf_T` on the main thread.
     unsafe {
         let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
-        let l = line_state(b);
-        (*l).capacity = 0;
-        (*l).stack = ptr::null_mut();
-        (*l).top = 0;
-        (*l).locked = ptr::null_mut();
-        (*l).number = 0;
-        (*l).byte_offset = 0;
-        (*l).chunks = ptr::null_mut();
-        (*l).chunk_count = 0;
+        let l = &mut *line_state(b);
+        l.capacity = 0;
+        l.stack = ptr::null_mut();
+        l.top = 0;
+        l.locked = ptr::null_mut();
+        l.number = 0;
+        l.byte_offset = 0;
+        l.chunks = ptr::null_mut();
+        l.chunk_count = 0;
         if crate::value::window::host::command_flags_val() & 0x2000 != 0 {
             buf_mut.write(buf::SWAPFILE, 0);
         }
@@ -332,34 +332,35 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
         buf_mut.write(buf::MAY_SWAP, may_swap);
         let m = memfile::reovim_mf_open(ptr::null_mut(), 0);
         if m.is_null() {
-            (*l).file = ptr::null_mut();
+            l.file = ptr::null_mut();
             return 0;
         }
-        (*l).file = m;
-        (*l).flags = 1;
-        (*l).count = 1;
+        l.file = m;
+        l.flags = 1;
+        l.count = 1;
         let mut block = memfile::reovim_mf_new(m, false, 1);
         let mut missing_block: u8 = 0;
         let mut failed = (*block).number != 0;
         if !failed {
-            let z = (*block).data.cast::<ZeroBlock>();
-            init_zero_block_magic(&mut *z);
-            reovim_text_strlcpy((*z).version.as_mut_ptr().add(4), *version(), 6);
-            (*z).page_size = long_to_le4(i64::from((*m).page_size));
+            let z = &mut *(*block).data.cast::<ZeroBlock>();
+            init_zero_block_magic(z);
+            let ver = CStr::from_ptr((*version()).cast()).to_bytes();
+            copy_cstr_truncated(&mut z.version[4..], ver);
+            z.page_size = long_to_le4(i64::from((*m).page_size));
             let is_spell = buf_mut.read(buf::SPELL);
             if !is_spell {
                 set_dirty_and_fileformat(
-                    &mut (*z).filename,
+                    &mut z.filename,
                     buf_mut.read(buf::CHANGED) != 0,
                     crate::options::option_retired::c_get_fileformat(b),
                     false,
                 );
-                reovim_storage_header_name(&mut *z, &mut buf_mut);
-                super::native::os_get_username((*z).user.as_mut_ptr(), 40);
-                (*z).user[39] = 0;
-                reovim_base::environment_identity::write_hostname(&mut (*z).hostname);
-                (*z).hostname[39] = 0;
-                (*z).pid = long_to_le4(reovim_base::environment_identity::os_get_pid());
+                reovim_storage_header_name(z, &mut buf_mut);
+                super::native::os_get_username(z.user.as_mut_ptr(), 40);
+                z.user[39] = 0;
+                reovim_base::environment_identity::write_hostname(&mut z.hostname);
+                z.hostname[39] = 0;
+                z.pid = long_to_le4(reovim_base::environment_identity::os_get_pid());
             }
             memfile::reovim_mf_put(m, block, true, false);
             if !buf_mut.read(buf::HELP) && !is_spell {
@@ -370,8 +371,8 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
             assert!(!block.is_null());
             failed = (*block).number != 1;
             if !failed {
-                let p = (*block).data.cast::<PointerBlock>();
-                (*p).count = 1;
+                let p = &mut *(*block).data.cast::<PointerBlock>();
+                p.count = 1;
                 entries(p).write(Entry {
                     number: 2,
                     count: 1,
@@ -383,12 +384,13 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
                 block = reovim_ml_new_data(m, false, 1);
                 failed = (*block).number != 2;
                 if !failed {
-                    let d = (*block).data.cast::<DataBlock>();
-                    (*d).start -= 1;
-                    *indices(d) = (*d).start;
-                    (*d).free -= 5;
-                    (*d).count = 1;
-                    *d.cast::<u8>().add((*d).start as usize) = 0;
+                    let d_ptr = (*block).data.cast::<DataBlock>();
+                    let d = &mut *d_ptr;
+                    d.start -= 1;
+                    *indices(d_ptr) = d.start;
+                    d.free -= 5;
+                    d.count = 1;
+                    *d_ptr.cast::<u8>().add(d.start as usize) = 0;
                     return 1;
                 }
             }
@@ -398,7 +400,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
         }
         memfile::reovim_mf_put(m, block, false, false);
         memfile::reovim_mf_close(m, true);
-        (*l).file = ptr::null_mut();
+        (*line_state(b)).file = ptr::null_mut();
         0
     }
 }
@@ -528,19 +530,19 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
     // SAFETY: Caller passes a live writable `buf_T` owning its memline.
     unsafe {
         let mut buf_mut = LiveBufferMut::from_raw(b).expect("live buffer");
-        let l = line_state(b);
-        if (*l).file.is_null() {
+        let l = &mut *line_state(b);
+        if l.file.is_null() {
             return;
         }
         reovim_storage::large_file::detach(b);
-        memfile::reovim_mf_close((*l).file, delete != 0);
-        if (*l).number != 0 && (*l).flags & (2 | 16) != 0 {
-            reovim_xfree((*l).text.cast());
+        memfile::reovim_mf_close(l.file, delete != 0);
+        if l.number != 0 && l.flags & (2 | 16) != 0 {
+            reovim_xfree(l.text.cast());
         }
-        reovim_xfree((*l).stack.cast());
-        reovim_xfree((*l).chunks.cast());
-        (*l).chunks = ptr::null_mut();
-        (*l).file = ptr::null_mut();
+        reovim_xfree(l.stack.cast());
+        reovim_xfree(l.chunks.cast());
+        l.chunks = ptr::null_mut();
+        l.file = ptr::null_mut();
         let flags = buf_mut.read(buf::FLAGS);
         buf_mut.write(buf::FLAGS, flags & !1);
     }
@@ -567,8 +569,10 @@ pub fn reovim_storage_all(mode: i32, delete: bool) {
         }
         if matches!(sweep, BufferSweepMode::CloseAll { .. }) {
             super::native::spell_delete_wordlist();
-            super::native::vim_deltempdir();
         }
+    }
+    if matches!(sweep, BufferSweepMode::CloseAll { .. }) {
+        super::native::vim_deltempdir();
     }
 }
 pub fn reovim_storage_check_swap(newfile: bool) {
@@ -713,19 +717,23 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
             let m = mf.as_ptr().cast::<memfile::MemFile>();
             reovim_ml_flush(b, false);
             reovim_ml_find(b, 0, 2);
-            let full_name = buf_ref.read(buf::FULL_NAME);
+            let has_full_name = !buf_ref.read(buf::FULL_NAME).is_null();
             if crate::value::window::host::is_buffer_changed(buf_ref)
                 && check_file != 0
                 && memfile::reovim_mf_need_translation(m)
-                && !full_name.is_null()
-                && super::native::storage_stat(CStr::from_ptr(full_name.cast())).is_none_or(|st| {
-                    !stat_matches_recorded(
-                        &st,
-                        buf_ref.read(buf::MTIME_READ),
-                        buf_ref.read(buf::MTIME_READ_NS),
-                        buf_ref.read(buf::ORIG_SIZE),
-                    )
-                })
+                && has_full_name
+                && std::ffi::CString::new(buf_ref.read_cstr_bytes(buf::FULL_NAME))
+                    .ok()
+                    .as_deref()
+                    .and_then(super::native::storage_stat)
+                    .is_none_or(|st| {
+                        !stat_matches_recorded(
+                            &st,
+                            buf_ref.read(buf::MTIME_READ),
+                            buf_ref.read(buf::MTIME_READ_NS),
+                            buf_ref.read(buf::ORIG_SIZE),
+                        )
+                    })
             {
                 preserve(buf_ref, false, fsync, false);
                 *did_check() = false;
@@ -761,14 +769,14 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_flags(b: *mut c_void) {
         if block.is_null() {
             return;
         }
-        let z = (*block).data.cast::<ZeroBlock>();
+        let z = &mut *(*block).data.cast::<ZeroBlock>();
         set_dirty_and_fileformat(
-            &mut (*z).filename,
+            &mut z.filename,
             buf_ref.read(buf::CHANGED) != 0,
             crate::options::option_retired::c_get_fileformat(b),
             true,
         );
-        reovim_storage_add_encoding(&mut *z, buf_ref);
+        reovim_storage_add_encoding(z, buf_ref);
         (*block).flags |= 1;
         memfile::reovim_mf_sync(m, 8);
     }
@@ -830,31 +838,88 @@ pub unsafe extern "C" fn reovim_storage_percent_name(
         super::native::concat_fnames(directory, copy.as_mut_ptr(), true)
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileInDirectoryPlan<'a> {
+    SamePath,
+    TwoComponents {
+        dir: &'a [u8],
+        tail: &'a [u8],
+    },
+    ThreeComponents {
+        prefix: &'a [u8],
+        sub: &'a [u8],
+        tail: &'a [u8],
+    },
+}
+
+fn plan_file_in_directory<'a>(
+    name: &'a [u8],
+    directory: &'a [u8],
+    flags: u32,
+) -> FileInDirectoryPlan<'a> {
+    let tail_off =
+        reovim_base::paths::tail_start_offset(name, flags, |b| b.is_ascii_alphabetic());
+    let tail = &name[tail_off..];
+    if directory == b"." {
+        return FileInDirectoryPlan::SamePath;
+    }
+    if directory.len() >= 2
+        && directory[0] == b'.'
+        && reovim_base::paths::separator(i32::from(directory[1]), flags, false)
+    {
+        let sub = &directory[2..];
+        if tail_off == 0 {
+            FileInDirectoryPlan::TwoComponents { dir: sub, tail }
+        } else {
+            FileInDirectoryPlan::ThreeComponents {
+                prefix: &name[..tail_off],
+                sub,
+                tail,
+            }
+        }
+    } else {
+        FileInDirectoryPlan::TwoComponents {
+            dir: directory,
+            tail,
+        }
+    }
+}
+
+#[inline]
+fn to_nul_terminated(bytes: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(bytes.len() + 1);
+    buf.extend_from_slice(bytes);
+    buf.push(0);
+    buf
+}
+
 /// # Safety
-/// Filename and directory are writable terminated strings; temporary tail mutation is restored before callbacks reuse it.
+/// Filename and directory are valid NUL-terminated path strings.
 pub unsafe extern "C" fn reovim_storage_file_in_directory(
     name: *mut u8,
     directory: *mut u8,
 ) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated mutable path strings on the main thread.
+    // SAFETY: Caller passes valid NUL-terminated path strings on the main thread.
     unsafe {
-        let tail = super::native::path_tail(name);
-        if *directory == b'.' && *directory.add(1) == 0 {
-            return reovim_xstrdup(name);
-        }
-        if *directory == b'.' && super::native::vim_ispathsep(i32::from(*directory.add(1))) {
-            if tail == name {
-                return super::native::concat_fnames(directory.add(2), tail, true);
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let dir_bytes = CStr::from_ptr(directory.cast()).to_bytes();
+        match plan_file_in_directory(name_bytes, dir_bytes, reovim_base::paths::HOST_PATH_FLAGS) {
+            FileInDirectoryPlan::SamePath => reovim_xstrdup(name),
+            FileInDirectoryPlan::TwoComponents { dir, tail } => {
+                let dir_z = to_nul_terminated(dir);
+                let tail_z = to_nul_terminated(tail);
+                super::native::concat_fnames(dir_z.as_ptr(), tail_z.as_ptr(), true)
             }
-            let saved = *tail;
-            *tail = 0;
-            let temporary = super::native::concat_fnames(name, directory.add(2), true);
-            *tail = saved;
-            let result = super::native::concat_fnames(temporary, tail, true);
-            reovim_xfree(temporary.cast());
-            result
-        } else {
-            super::native::concat_fnames(directory, tail, true)
+            FileInDirectoryPlan::ThreeComponents { prefix, sub, tail } => {
+                let prefix_z = to_nul_terminated(prefix);
+                let sub_z = to_nul_terminated(sub);
+                let tail_z = to_nul_terminated(tail);
+                let temporary =
+                    super::native::concat_fnames(prefix_z.as_ptr(), sub_z.as_ptr(), true);
+                let result = super::native::concat_fnames(temporary, tail_z.as_ptr(), true);
+                reovim_xfree(temporary.cast());
+                result
+            }
         }
     }
 }
@@ -894,6 +959,7 @@ pub(super) fn reovim_storage_compare_inode(
 }
 /// Checks whether the swap file's owning process is still running.
 pub(super) fn reovim_storage_process_running(z: &ZeroBlock, name: Option<&CStr>) -> i32 {
+    const UV_ESRCH: i32 = if cfg!(windows) { -4040 } else { -3 };
     if let Some(st) = name.and_then(super::native::storage_stat)
         && let Ok(uptime) = crate::runtime_rs::uv::os::uptime_seconds()
     {
@@ -905,8 +971,8 @@ pub(super) fn reovim_storage_process_running(z: &ZeroBlock, name: Option<&CStr>)
         }
     }
     let pid = le4_to_long(z.pid) as i32;
-    // SAFETY: Queries process liveness on the editor main thread.
-    if unsafe { super::native::os_proc_running(pid) } {
+    if crate::runtime_rs::uv::os::kill(pid, 0) != Err(crate::runtime_rs::uv::error::UvError(UV_ESRCH))
+    {
         pid
     } else {
         0
@@ -1066,5 +1132,36 @@ mod tests {
         let mut path = "/tmp/é/a.rs\0".as_bytes().to_vec();
         replace_pathseps_with_percent(&mut path);
         assert_eq!(&path, "%tmp%é%a.rs\0".as_bytes());
+    }
+
+    #[test]
+    fn plan_file_in_directory_splits_relative_and_absolute_swap_dirs() {
+        let unix = reovim_base::paths::UNIX;
+        assert_eq!(
+            plan_file_in_directory(b"/a/b.rs", b".", unix),
+            FileInDirectoryPlan::SamePath
+        );
+        assert_eq!(
+            plan_file_in_directory(b"b.rs", b"./.swpdir", unix),
+            FileInDirectoryPlan::TwoComponents {
+                dir: b".swpdir",
+                tail: b"b.rs",
+            }
+        );
+        assert_eq!(
+            plan_file_in_directory(b"/a/b.rs", b"./.swpdir", unix),
+            FileInDirectoryPlan::ThreeComponents {
+                prefix: b"/a/",
+                sub: b".swpdir",
+                tail: b"b.rs",
+            }
+        );
+        assert_eq!(
+            plan_file_in_directory(b"/a/b.rs", b"/var/tmp", unix),
+            FileInDirectoryPlan::TwoComponents {
+                dir: b"/var/tmp",
+                tail: b"b.rs",
+            }
+        );
     }
 }

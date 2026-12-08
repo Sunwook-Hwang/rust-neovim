@@ -7,16 +7,14 @@ use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::message::{
-    msg_delay, reovim_msg_clr_eos as msg_clr_eos, reovim_msg_source as msg_source,
-    reovim_wait_return as wait_return,
+    msg_delay, msg_puts_hl_bytes, reovim_msg_clr_eos as msg_clr_eos,
+    reovim_msg_source as msg_source, reovim_wait_return as wait_return,
 };
 pub use crate::message::{
     reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts_hl as msg_puts_hl,
     reovim_msg_start as msg_start,
 };
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as get_lisp_indent;
-
-pub(super) use crate::startup::globals_retired::curbuf;
 
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
@@ -45,17 +43,20 @@ pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
         b.read(buf::MARKTREE_META_ROOT)[marktree_meta_slot(kind)]
     })
 }
+#[inline]
+fn curbuf_ptr() -> *mut c_void {
+    crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), LiveBuffer::as_ptr)
+}
+
 pub(super) fn readonly_warning() {
     // `_()` is the identity: the build has no working libintl.
-    let warning = c"W10: Warning: Changing a readonly file"
-        .as_ptr()
-        .cast::<u8>();
-    // SAFETY: Emits static warning string and records `v:warningmsg` on the main thread.
+    const WARNING: &core::ffi::CStr = c"W10: Warning: Changing a readonly file";
+    // SAFETY: Main-thread message FFI calls with static NUL-terminated C strings.
     unsafe {
         msg_source(HLF_W);
         msg_ext_set_kind(c"wmsg".as_ptr().cast());
-        msg_puts_hl(warning, HLF_W, true);
-        set_vim_var_string(VV_WARNINGMSG, warning, -1);
+        msg_puts_hl_bytes(WARNING.to_bytes(), HLF_W, true);
+        set_vim_var_string(VV_WARNINGMSG, WARNING.as_ptr().cast(), -1);
     }
 }
 pub(super) fn open_lisp_indent() {
@@ -83,10 +84,10 @@ entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_v
 entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col));
 entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::reovim_change_inserted(lnum,start_col,old_col,new_col));
 entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
-entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(*curbuf.get().cast_const().cast::<*mut c_void>(),lnum,count));
+entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(curbuf_ptr(),lnum,count));
 entry!("appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false));
 entry!("deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count));
-entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(*curbuf.get().cast_const().cast::<*mut c_void>(),lnum,count));
+entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(curbuf_ptr(),lnum,count));
 entry!("deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true));
 entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
 entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
@@ -143,7 +144,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_clr_eos")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_msg_clr_eos() {
-        // SAFETY: L2 upcall clearing message area on the main thread.
+        // SAFETY: L2 upcall forwarding to main-thread `reovim_msg_clr_eos`.
         unsafe { msg_clr_eos() }
     }
 
@@ -154,7 +155,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_wait_return")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_wait_return(redraw: i32) {
-        // SAFETY: L2 upcall invoking `wait_return` on the main thread.
+        // SAFETY: L2 upcall forwarding to main-thread `reovim_wait_return`.
         unsafe { wait_return(redraw) }
     }
 

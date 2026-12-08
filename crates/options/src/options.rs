@@ -167,32 +167,29 @@ export!(reovim_opt_strings_flags, (value:*const u8, values:*const *const u8, out
 export!(reovim_did_set_opt_flags, (value:*const u8, values:*const *const u8, output:*mut u32, list:bool) -> *const u8, {
     if reovim_opt_strings_flags(value, values, output, list) == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
 });
-unsafe fn option_values(index: i32, length: *mut usize) -> *const *const u8 {
-    // SAFETY: `index` selects a valid option table entry; `length` is null or writable.
-    unsafe {
-        let index = if index == VIEW_INDEX {
-            SESSION_INDEX
-        } else if index == FILEFORMATS_INDEX {
-            FILEFORMAT_INDEX
-        } else {
-            index
-        };
-        let option = lifecycle::reovim_get_option(index);
-        if !length.is_null() {
-            *length = load(option, OPTION_VALUES_LEN);
-        }
-        load(option, OPTION_VALUES)
+fn values_option_index(index: i32) -> i32 {
+    if index == VIEW_INDEX {
+        SESSION_INDEX
+    } else if index == FILEFORMATS_INDEX {
+        FILEFORMAT_INDEX
+    } else {
+        index
     }
 }
 export!(reovim_opt_values, (index:i32, length:*mut usize) -> *const *const u8, {
-    option_values(index, length)
+    let option = lifecycle::reovim_get_option(values_option_index(index));
+    if !length.is_null() {
+        *length = load(option, OPTION_VALUES_LEN);
+    }
+    load(option, OPTION_VALUES)
 });
+pub(super) use reovim_opt_values as option_values;
 export!(reovim_check_str_opt, (index:i32, value:*mut *mut u8) -> i32, {
     let mut value = value;
     let option = lifecycle::reovim_get_option(index);
     if value.is_null() { value = load(option, OPTION_VAR); }
     let list = lifecycle::reovim_get_option_flags(index) & ((1 << 10) | (1 << 11)) != 0;
-    reovim_opt_strings_flags(*value, option_values(index, ptr::null_mut()), load(option, OPTION_FLAGS_VAR), list)
+    reovim_opt_strings_flags(*value, reovim_opt_values(index, ptr::null_mut()), load(option, OPTION_FLAGS_VAR), list)
 });
 export!(reovim_did_set_option_listflag, (value:*const u8, allowed:*const u8, buffer:*mut u8, capacity:usize) -> *const u8, {
     if let Some(character) = parse::first_illegal_listflag(bytes(value), bytes(allowed)) {
@@ -750,8 +747,9 @@ fn parse_encoded_hex_escape(input: &[u8]) -> Option<(Result<i32, ()>, usize)> {
 
 export!(reovim_get_encoded_char_adv, (pointer:*mut *const u8) -> u32, {
     let text = *pointer;
-    if *text == b'\\' && matches!(*text.add(1), b'x' | b'u' | b'U') {
-        let (parsed, consumed) = parse_encoded_hex_escape(bytes(text)).unwrap();
+    if *text == b'\\'
+        && let Some((parsed, consumed)) = parse_encoded_hex_escape(bytes(text))
+    {
         *pointer = text.add(consumed);
         let Ok(number) = parsed else { return 0; };
         if crate::options::host::char_cells(number) > 1 {
@@ -1533,14 +1531,14 @@ export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, {
     if load::<u32>(option, OPTION_FLAGS) & 1 == 0
         || (load::<bool>(option, OPTION_IMMUTABLE) && variable == ptr::addr_of_mut!((*default).data).cast()) { return ptr::null_mut(); }
     let value = if value.is_null() { *variable.cast::<*const u8>() } else { value };
-    use crate::ffi::libc_ext::{strcmp, strnlen};
+    use crate::ffi::libc_ext::strnlen;
     if value.is_null() || strnlen(value.cast(), PATH_CAPACITY.saturating_add(1)) > PATH_CAPACITY {
         return ptr::null_mut();
     }
     let escape = variable == TAGS_GLOBAL.cast() || variable == PATH_GLOBAL.cast();
     let start = if variable == SPELL_SUGGEST_GLOBAL.cast() { c"file:".as_ptr().cast() } else { ptr::null() };
     crate::options::retired::expand_environment(value, crate::options::host::name_buffer(), PATH_CAPACITY, escape, false, start);
-    if strcmp(crate::options::host::name_buffer(), value) == 0 { ptr::null_mut() } else { crate::options::host::name_buffer() }
+    if bytes(crate::options::host::name_buffer()) == bytes(value) { ptr::null_mut() } else { crate::options::host::name_buffer() }
 });
 
 export!(reovim_stropt_expand_envvar, (index:i32, original:*const u8, value:*mut u8, operation:i32) -> *mut u8, {
@@ -1675,14 +1673,14 @@ fn remove_comma_item_bytes(buf: &mut Vec<u8>, start: usize, len: usize) {
 export!(reovim_remove_comma_item, (source:*const u8, item:*mut u8, length:isize) -> (), {
     let tail_len = bytes(item).len();
     let len = length as usize;
-    if *item.add(len) == b',' {
-        let buf = core::slice::from_raw_parts_mut(item, tail_len + 1);
+    let buf = core::slice::from_raw_parts_mut(item, tail_len + 1);
+    if buf.get(len) == Some(&b',') {
         buf.copy_within(len + 1.., 0);
     } else if item.cast_const() > source && *item.sub(1) == b',' {
         let buf = core::slice::from_raw_parts_mut(item.sub(1), tail_len + 2);
         buf.copy_within(len + 1.., 0);
     } else {
-        *item = 0;
+        buf[0] = 0;
     }
 });
 
@@ -2176,24 +2174,29 @@ pub struct OptionExpand {
 
 export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const *const u8, count:usize, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let regex = (*args).regex;
-    let include = (*args).include_original;
-    let original = (*args).value;
-    let output = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
-    *matches = output;
+    let original_bytes = ((*args).include_original && *(*args).value != 0).then(|| bytes((*args).value));
+    let output_ptr = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
+    let output = core::slice::from_raw_parts_mut(output_ptr, count + 1);
+    *matches = output_ptr;
     let mut length = 0;
-    if include && *original != 0 { *output.add(length) = duplicate_option_text(bytes(original)); length += 1; }
+    if let Some(orig) = original_bytes {
+        output[length] = duplicate_option_text(orig);
+        length += 1;
+    }
     let mut entry = values;
     while !(*entry).is_null() {
         let value = *entry;
-        use crate::ffi::libc_ext::strcmp;
-        if *value != 0 && !(include && *original != 0 && strcmp(value, original) == 0)
-            && crate::options::host::regex_execute(regex,value,0) != 0 {
-            *output.add(length) = duplicate_option_text(bytes(value));
+        let value_bytes = bytes(value);
+        if !value_bytes.is_empty()
+            && Some(value_bytes) != original_bytes
+            && crate::options::host::regex_execute(regex, value, 0) != 0
+        {
+            output[length] = duplicate_option_text(value_bytes);
             length += 1;
         }
         entry = entry.add(1);
     }
-    if length == 0 { crate::allocation::xfree(output.cast()); *matches = ptr::null_mut(); return 0; }
+    if length == 0 { crate::allocation::xfree(output_ptr.cast()); *matches = ptr::null_mut(); return 0; }
     *matches_count = length as i32;
     1
 });
@@ -2219,19 +2222,20 @@ export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, 
     let command = bytes(command);
     let original_flags = if append || include { bytes(original) } else { &[] };
     let count = flags.len();
-    let output = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
-    *matches = output;
+    let output_ptr = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
+    let output = core::slice::from_raw_parts_mut(output_ptr, count + 1);
+    *matches = output_ptr;
     let mut length = 0;
-    if include { *output.add(length) = duplicate_option_text(original_flags); length += 1; }
+    if include { output[length] = duplicate_option_text(original_flags); length += 1; }
     for &flag in flags {
         if append && original_flags.contains(&flag) { continue; }
         if !command.contains(&flag) {
             if include && original_flags == [flag] { continue; }
-            *output.add(length) = duplicate_option_text(&[flag]);
+            output[length] = duplicate_option_text(&[flag]);
             length += 1;
         }
     }
-    if length == 0 { crate::allocation::xfree(output.cast()); *matches = ptr::null_mut(); return 0; }
+    if length == 0 { crate::allocation::xfree(output_ptr.cast()); *matches = ptr::null_mut(); return 0; }
     *matches_count = length as i32;
     1
 });
@@ -2360,6 +2364,46 @@ pub unsafe fn option_variable(index: i32, flags: i32) -> *mut c_void {
         )
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalOptionOwner {
+    Buffer,
+    Window,
+    WindowSyntax,
+}
+
+impl LocalOptionOwner {
+    fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Buffer),
+            2 => Some(Self::Window),
+            3 => Some(Self::WindowSyntax),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalOptionCondition {
+    Always,
+    NonEmptyString,
+    NonNegativeI32,
+    NonNegativeI64,
+    NotUnsetUndoLevels,
+}
+
+impl LocalOptionCondition {
+    fn from_raw(raw: u8) -> Self {
+        match raw {
+            0 => Self::Always,
+            1 => Self::NonEmptyString,
+            2 => Self::NonNegativeI32,
+            3 => Self::NonNegativeI64,
+            4 => Self::NotUnsetUndoLevels,
+            _ => unreachable!(),
+        }
+    }
+}
+
 unsafe fn local_option_pointer(
     entry: &LocalOptionField,
     buffer: *mut c_void,
@@ -2367,11 +2411,13 @@ unsafe fn local_option_pointer(
 ) -> *mut c_void {
     // SAFETY: Caller guarantees `buffer` or `window` matches `entry.owner` and is live.
     unsafe {
-        let object = match entry.owner {
-            1 => buffer,
-            2 => window,
-            3 => WindowRef::from_raw_unchecked(window).read(win::SYNTAX),
-            _ => return ptr::null_mut(),
+        let Some(owner) = LocalOptionOwner::from_raw(entry.owner) else {
+            return ptr::null_mut();
+        };
+        let object = match owner {
+            LocalOptionOwner::Buffer => buffer,
+            LocalOptionOwner::Window => window,
+            LocalOptionOwner::WindowSyntax => WindowRef::from_raw_unchecked(window).read(win::SYNTAX),
         };
         field::<c_void>(object, entry.offset)
     }
@@ -2410,13 +2456,12 @@ unsafe fn option_effective_variable(
                 .field(buf::WRAPMARGIN)
                 .cast::<c_void>();
         }
-        let set = match entry.condition {
-            0 => true,
-            1 => *local.cast::<*const u8>().read() != 0,
-            2 => local.cast::<i32>().read() >= 0,
-            3 => local.cast::<i64>().read() >= 0,
-            4 => local.cast::<i64>().read() != -123456,
-            _ => unreachable!(),
+        let set = match LocalOptionCondition::from_raw(entry.condition) {
+            LocalOptionCondition::Always => true,
+            LocalOptionCondition::NonEmptyString => *local.cast::<*const u8>().read() != 0,
+            LocalOptionCondition::NonNegativeI32 => local.cast::<i32>().read() >= 0,
+            LocalOptionCondition::NonNegativeI64 => local.cast::<i64>().read() >= 0,
+            LocalOptionCondition::NotUnsetUndoLevels => local.cast::<i64>().read() != -123456,
         };
         if set { local } else { global }
     }
@@ -2619,36 +2664,190 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
     }
     result
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumberRuleKind {
+    None,
+    PositiveRange,
+    Range,
+    AlwaysInvalid,
+    ClampConstant,
+    ZeroBecomesThree,
+    NonNegativeFullscreen,
+    QuickfixRange,
+    MinHeight,
+    DesiredHeight,
+    MinWidth,
+    DesiredWidth,
+}
+
+impl NumberRuleKind {
+    fn from_raw(raw: u8) -> Self {
+        match raw {
+            1 => Self::PositiveRange,
+            2 => Self::Range,
+            3 => Self::AlwaysInvalid,
+            4 => Self::ClampConstant,
+            5 => Self::ZeroBecomesThree,
+            6 => Self::NonNegativeFullscreen,
+            7 => Self::QuickfixRange,
+            8 => Self::MinHeight,
+            9 => Self::DesiredHeight,
+            10 => Self::MinWidth,
+            11 => Self::DesiredWidth,
+            _ => Self::None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumberRuleError {
+    Positive,
+    InvalidArgument,
+    QuickfixMin,
+    QuickfixMax,
+    Height,
+    Width,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NumberRuleContext {
+    full_screen: bool,
+    min_height: i64,
+    desired_height: i64,
+    min_width: i64,
+    desired_width: i64,
+}
+
+fn validate_number_rule(
+    number: i64,
+    rule: &NumberRule,
+    ctx: NumberRuleContext,
+) -> Result<i64, NumberRuleError> {
+    if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&number) {
+        return Err(NumberRuleError::InvalidArgument);
+    }
+    match NumberRuleKind::from_raw(rule.kind) {
+        NumberRuleKind::PositiveRange => {
+            if number < rule.minimum {
+                return Err(NumberRuleError::Positive);
+            }
+            if number > rule.maximum {
+                return Err(NumberRuleError::InvalidArgument);
+            }
+            Ok(number)
+        }
+        NumberRuleKind::Range => {
+            if number < rule.minimum || number > rule.maximum {
+                Err(NumberRuleError::InvalidArgument)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::AlwaysInvalid => Err(NumberRuleError::InvalidArgument),
+        NumberRuleKind::ClampConstant => Ok(rule.minimum),
+        NumberRuleKind::ZeroBecomesThree => {
+            if number == 0 {
+                Ok(3)
+            } else if number == 3 {
+                Ok(number)
+            } else {
+                Err(NumberRuleError::InvalidArgument)
+            }
+        }
+        NumberRuleKind::NonNegativeFullscreen => {
+            if number < 0 && ctx.full_screen {
+                Err(NumberRuleError::Positive)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::QuickfixRange => {
+            if number < rule.minimum {
+                Err(NumberRuleError::QuickfixMin)
+            } else if number > rule.maximum {
+                Err(NumberRuleError::QuickfixMax)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::MinHeight => {
+            if number < 1 {
+                Err(NumberRuleError::Positive)
+            } else if ctx.min_height > number {
+                Err(NumberRuleError::Height)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::DesiredHeight => {
+            if number < 0 {
+                Err(NumberRuleError::Positive)
+            } else if number > ctx.desired_height {
+                Err(NumberRuleError::Height)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::MinWidth => {
+            if number < 1 {
+                Err(NumberRuleError::Positive)
+            } else if ctx.min_width > number {
+                Err(NumberRuleError::Width)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::DesiredWidth => {
+            if number < 0 {
+                Err(NumberRuleError::Positive)
+            } else if number > ctx.desired_width {
+                Err(NumberRuleError::Width)
+            } else {
+                Ok(number)
+            }
+        }
+        NumberRuleKind::None => Ok(number),
+    }
+}
+
 export!(reovim_validate_num_option, (index:i32, value:*mut i64, error:*mut u8, capacity:usize) -> *const u8, {
-    let number = *value;
-    if !(i32::MIN as i64..=i32::MAX as i64).contains(&number) { return crate::options::host::invalid_argument(); }
     let rule = &crate::options::retired::OPTION_NUMBER_RULES[index as usize];
-    match rule.kind {
-        1=>{ if number < rule.minimum { return crate::options::host::positive_error(); }
-            if number > rule.maximum { return crate::options::host::invalid_argument(); } },
-        2=>{ if number < rule.minimum || number > rule.maximum { return crate::options::host::invalid_argument(); } },
-        3=>return crate::options::host::invalid_argument(),
-        4=>*value = rule.minimum,
-        5=>{ if number == 0 { *value = 3; } else if number != 3 { return crate::options::host::invalid_argument(); } },
-        6=>{ if number < 0 && reovim_base::editor_globals::full_screen() { return crate::options::host::positive_error(); } },
-        7=>{ if number < rule.minimum { return crate::options::host::quickfix_min_error(); }
-            if number > rule.maximum { return crate::options::host::quickfix_max_error(); } },
-        8=>{ if number < 1 { return crate::options::host::positive_error(); }
-            if *MIN_HEIGHT > number { return crate::options::host::height_error(); } },
-        9=>{ if number < 0 { return crate::options::host::positive_error(); }
-            if number > *DESIRED_HEIGHT { return crate::options::host::height_error(); } },
-        10=>{ if number < 1 { return crate::options::host::positive_error(); }
-            if *MIN_WIDTH > number { return crate::options::host::width_error(); } },
-        11=>{ if number < 0 { return crate::options::host::positive_error(); }
-            if number > *DESIRED_WIDTH { return crate::options::host::width_error(); } },
-        _=>{},
+    let ctx = NumberRuleContext {
+        full_screen: reovim_base::editor_globals::full_screen(),
+        min_height: *MIN_HEIGHT,
+        desired_height: *DESIRED_HEIGHT,
+        min_width: *MIN_WIDTH,
+        desired_width: *DESIRED_WIDTH,
+    };
+    match validate_number_rule(*value, rule, ctx) {
+        Ok(validated) => *value = validated,
+        Err(NumberRuleError::Positive) => return crate::options::host::positive_error(),
+        Err(NumberRuleError::InvalidArgument) => return crate::options::host::invalid_argument(),
+        Err(NumberRuleError::QuickfixMin) => return crate::options::host::quickfix_min_error(),
+        Err(NumberRuleError::QuickfixMax) => return crate::options::host::quickfix_max_error(),
+        Err(NumberRuleError::Height) => return crate::options::host::height_error(),
+        Err(NumberRuleError::Width) => return crate::options::host::width_error(),
     }
     reovim_check_num_option_bounds(index,value,error,capacity)
 });
 
+fn parse_termcode_key(arg: &[u8], has_left: bool) -> Option<i32> {
+    if arg.len() >= 4 && arg[0] == b't' && arg[1] == b'_' {
+        let valid = !has_left || arg.get(4) == Some(&b'>');
+        Some(if valid {
+            -(i32::from(arg[2]) + (i32::from(arg[3]) << 8))
+        } else {
+            0
+        })
+    } else {
+        None
+    }
+}
+
 export!(reovim_find_key_len, (argument:*const u8, length:usize, has_left:bool) -> i32, {
-    if length >= 4 && *argument == b't' && *argument.add(1) == b'_' {
-        if !has_left || *argument.add(4) == b'>' { -(*argument.add(2) as i32 + ((*argument.add(3) as i32)<<8)) } else { 0 }
+    let slice_len = if has_left && length == 4 && *argument == b't' { 5 } else { length };
+    if let Some(key) = parse_termcode_key(core::slice::from_raw_parts(argument, slice_len), has_left) {
+        key
     } else if has_left {
         let mut source = argument.sub(1);
         let mut modifiers = 0;
@@ -2672,6 +2871,36 @@ export!(reovim_string_to_key, (argument:*mut u8) -> i32, {
     }
     parse_ctrl_or_single_key(arg_bytes)
 });
+fn resolve_boolean_option_value(previous: i32, current: i32, next: i32, prefix: i32) -> i32 {
+    if next == i32::from(b'!') {
+        match previous {
+            -1 => -1,
+            0 => 1,
+            1 => 0,
+            _ => unreachable!(),
+        }
+    } else if prefix == 2 {
+        current ^ 1
+    } else {
+        i32::from(prefix != 0)
+    }
+}
+
+fn is_wildchar_key_literal(source: &[u8]) -> bool {
+    matches!(source.first(), Some(b'<' | b'^'))
+        || (source.first().is_some_and(|b| !b.is_ascii_digit())
+            && matches!(source.get(1), None | Some(b' ' | b'\t')))
+}
+
+fn apply_number_option_op(old: i64, number: i64, operation: i32) -> i64 {
+    match operation {
+        OP_ADD => old.wrapping_add(number),
+        OP_PREPEND => old.wrapping_mul(number),
+        OP_REMOVE => old.wrapping_sub(number),
+        _ => number,
+    }
+}
+
 export!(reovim_get_option_newval, (index:i32, flags:i32, prefix:i32, argument:*mut *mut u8, next:i32, operation:i32, option_flags:u32, variable:*mut c_void, _error:*mut u8, _capacity:usize, error_message:*mut *const u8) -> OptionValue, {
     debug_assert!(!variable.is_null());
     let option = lifecycle::reovim_get_option(index);
@@ -2687,26 +2916,27 @@ export!(reovim_get_option_newval, (index:i32, flags:i32, prefix:i32, argument:*m
     match previous.kind {
         -1=>std::process::abort(),
         0=>{
-            let boolean = if next == b'!' as i32 {
-                match previous.data.boolean { -1=>-1,0=>1,1=>0,_=>unreachable!() }
-            } else if prefix == 2 { variable.cast::<i32>().read() ^ 1 }
-            else { i32::from(prefix != 0) };
+            let boolean = resolve_boolean_option_value(previous.data.boolean, variable.cast::<i32>().read(), next, prefix);
             OptionValue{kind:0,data:OptionData{boolean}}
         },
         1=>{
             let source = (*argument).add(1);
+            let source_bytes = bytes(source);
             let old = previous.data.number;
             let mut number = 0;
             if (variable == crate::options::host::wild_character().cast() || variable == crate::options::host::wild_character_mapping().cast())
-                && (*source == b'<' || *source == b'^' || (*source != 0 && matches!(*source.add(1),0|b' '|b'\t') && !(*source).is_ascii_digit())) {
+                && is_wildchar_key_literal(source_bytes) {
                 number = reovim_string_to_key(source) as i64;
                 if number == 0 { *error_message = crate::options::host::invalid_argument(); return nil; }
-            } else if *source == b'-' || (*source).is_ascii_digit() {
+            } else if matches!(source_bytes.first(), Some(b'-')) || source_bytes.first().is_some_and(u8::is_ascii_digit) {
                 let mut length = 0;
                 crate::text::reovim_text_str2nr(source,ptr::null_mut(),&mut length,15,&mut number,ptr::null_mut(),0,true,ptr::null_mut());
-                if length == 0 || !matches!(*source.add(length as usize),0|b' '|b'\t') { *error_message = crate::options::host::number_required_error(); return nil; }
+                if length == 0 || !matches!(source_bytes.get(length as usize), None | Some(b' ' | b'\t')) {
+                    *error_message = crate::options::host::number_required_error();
+                    return nil;
+                }
             } else { *error_message = crate::options::host::number_required_error(); return nil; }
-            number = match operation { OP_ADD=>old.wrapping_add(number), OP_PREPEND=>old.wrapping_mul(number), OP_REMOVE=>old.wrapping_sub(number), _=>number };
+            number = apply_number_option_op(old, number, operation);
             OptionValue{kind:1,data:OptionData{number}}
         },
         2=>{
@@ -3241,8 +3471,9 @@ export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_voi
         (c"allows_duplicates",api_option_bool(option_flags & OPTION_NO_DUP == 0)),
     ];
     debug_assert!(dict.capacity>=entries.len());
+    let items = core::slice::from_raw_parts_mut(dict.items, entries.len());
     for (index,(key,value)) in entries.into_iter().enumerate() {
-        dict.items.add(index).write(crate::script::api_object::ApiPair{key:crate::script::api_object::ApiString{data:key.as_ptr().cast_mut().cast(),size:key.to_bytes().len()},value});
+        items[index] = crate::script::api_object::ApiPair{key:crate::script::api_object::ApiString{data:key.as_ptr().cast_mut().cast(),size:key.to_bytes().len()},value};
     }
     dict.size = 13;
     dict
@@ -3256,12 +3487,13 @@ export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void,
 export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::script::api_object::ApiDict, {
     let mut dict = crate::options::host::arena_dict(arena,OPTION_COUNT);
     debug_assert!(dict.capacity>=OPTION_COUNT);
-    for index in 0..OPTION_COUNT {
+    let items = core::slice::from_raw_parts_mut(dict.items, OPTION_COUNT);
+    for (index, slot) in items.iter_mut().enumerate() {
         let option = lifecycle::reovim_get_option(index as i32);
         let value = reovim_vimoption2dict(option,1,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win(),arena);
         let name_ptr = load::<*const u8>(option, OPTION_NAME);
         let key = api_option_string((!name_ptr.is_null()).then(|| bytes(name_ptr)));
-        dict.items.add(index).write(crate::script::api_object::ApiPair{key,value:crate::script::api_object::ApiObject{kind:6,data:crate::script::api_object::ApiData{dict:value}}});
+        *slot = crate::script::api_object::ApiPair{key,value:crate::script::api_object::ApiObject{kind:6,data:crate::script::api_object::ApiData{dict:value}}};
     }
     dict.size = OPTION_COUNT;
     dict
@@ -3486,13 +3718,14 @@ export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, c
         if *load::<*const u8>(context,crate::options::EXPAND_PATTERN) != 0 { return 0; }
         let value_bytes = bytes(value);
         if value_bytes.is_empty() { return 0; }
-        let output = crate::allocation::xmalloc((value_bytes.len() + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
-        *matches = output;
-        *output = duplicate_option_text(value_bytes);
+        let output_ptr = crate::allocation::xmalloc((value_bytes.len() + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
+        let output = core::slice::from_raw_parts_mut(output_ptr, value_bytes.len() + 1);
+        *matches = output_ptr;
+        output[0] = duplicate_option_text(value_bytes);
         let mut written = 1usize;
         if value_bytes.len() > 1 {
             for &ch in value_bytes {
-                *output.add(written) = duplicate_option_text(&[ch]);
+                output[written] = duplicate_option_text(&[ch]);
                 written += 1;
             }
         }
@@ -3865,13 +4098,32 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
         }
     }
 });
+fn advance_set_operator_tail(text: &[u8]) -> (usize, bool) {
+    let advance = if text.starts_with(b"&vim") {
+        3
+    } else if text.starts_with(b"&vi") {
+        2
+    } else {
+        0
+    };
+    let trailing_error = matches!(text.first(), Some(b'?' | b'!' | b'&' | b'<'))
+        && !matches!(text.get(advance + 1), None | Some(b' ' | b'\t'));
+    (advance, trailing_error)
+}
+
+fn is_set_all_keyword(arg: &[u8], flags: i32) -> bool {
+    flags & 4 == 0
+        && arg.starts_with(b"all")
+        && !arg.get(3).is_some_and(u8::is_ascii_alphabetic)
+}
+
 export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bool,error_buffer:*mut u8,capacity:usize,error:*mut *const u8) -> (), {
     let prefix = reovim_get_option_prefix(argument);
     let initial = *argument;
     let mut index = -1;
     let end = reovim_find_option_end(initial,&mut index);
     if index == -1 {
-        if !!reovim_find_tty_option_end(initial).is_null() { *error = crate::options::host::unknown_option_error(); }
+        if reovim_find_tty_option_end(initial).is_null() { *error = crate::options::host::unknown_option_error(); }
         return;
     }
     let after = *end;
@@ -3884,12 +4136,9 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
     let variable = reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win());
     if reovim_validate_opt_idx(*crate::value::window::host::current_win(),index,flags,option_flags,prefix,error) == 0 { return; }
     if matches!(next,b'?' | b'=' | b':' | b'!' | b'&' | b'<') {
-        *argument = text;
-        if next == b'&' && bytes(text).get(1..3) == Some(b"vi") {
-            *argument = text.add(if *text.add(3) == b'm' { 3 } else { 2 });
-        }
-        if matches!(next,b'?' | b'!' | b'&' | b'<') && *(*argument).add(1) != 0
-            && !matches!(*(*argument).add(1),b' ' | b'\t') { *error = crate::options::host::option_trailing_error(); return; }
+        let (advance, trailing_error) = advance_set_operator_tail(bytes(text));
+        *argument = text.add(advance);
+        if trailing_error { *error = crate::options::host::option_trailing_error(); return; }
     }
     let boolean = load::<i32>(option,OPTION_TYPE) == 0;
     if next == b'?' || (prefix == 1 && !matches!(next,b'=' | b':' | b'&' | b'<') && !boolean) {
@@ -3945,7 +4194,7 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     if *argument == 0 { reovim_showoptions(false,flags); shown = true; }
     else {
         while *argument != 0 {
-            if bytes(argument).starts_with(b"all") && !(*argument.add(3)).is_ascii_alphabetic() && flags & 4 == 0 {
+            if is_set_all_keyword(bytes(argument), flags) {
                 argument = argument.add(3);
                 if *argument == b'&' {
                     argument = argument.add(1);
@@ -4274,17 +4523,21 @@ pub mod host {
 #[cfg(test)]
 mod optval_tests {
     use super::{
-        DiffoptSuboption, OP_ADD, OP_PREPEND, OP_REMOVE, OPTION_COMMA, OPTION_FLAG_LIST,
-        OPTION_ONE_COMMA, OptionString, OptionValue, ShadaError, ZERO_KEY, api_option_string,
-        api_option_string_object, append_item_bytes, copy_option_value_with, cstr_prefix_equal,
-        diffopt_suboption_kind, display_width_with, every_cluster_single_cell_with,
-        find_key_item_range, find_tty_option_end_offset, for_each_escaped_comma_item,
-        format_set_error_into, format_spelllang_runtime_glob, has_shortmess_flag,
-        optval_bytes_equal, parse_ctrl_or_single_key, parse_encoded_hex_escape, parse_option_op,
-        parse_option_prefix, parse_rulerformat_width, parse_string_flags, prepend_item_bytes,
-        remove_comma_item_bytes, remove_dup_ascii_flags, remove_dup_flags_vec,
-        remove_key_item_bytes, stropt_concat_with_comma_bytes, stropt_handle_keymatch_bytes,
-        stropt_remove_val_bytes, update_breakat_flags, validate_matchpairs_with, validate_shada,
+        DiffoptSuboption, LocalOptionCondition, LocalOptionOwner, NumberRule, NumberRuleContext,
+        NumberRuleError, OP_ADD, OP_PREPEND, OP_REMOVE, OPTION_COMMA, OPTION_FLAG_LIST,
+        OPTION_ONE_COMMA, OptionString, OptionValue, ShadaError, ZERO_KEY,
+        advance_set_operator_tail, api_option_string, api_option_string_object, append_item_bytes,
+        apply_number_option_op, copy_option_value_with, cstr_prefix_equal, diffopt_suboption_kind,
+        display_width_with, every_cluster_single_cell_with, find_key_item_range,
+        find_tty_option_end_offset, for_each_escaped_comma_item, format_set_error_into,
+        format_spelllang_runtime_glob, has_shortmess_flag, is_set_all_keyword,
+        is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
+        parse_encoded_hex_escape, parse_option_op, parse_option_prefix, parse_rulerformat_width,
+        parse_string_flags, parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes,
+        remove_dup_ascii_flags, remove_dup_flags_vec, remove_key_item_bytes,
+        resolve_boolean_option_value, stropt_concat_with_comma_bytes,
+        stropt_handle_keymatch_bytes, stropt_remove_val_bytes, update_breakat_flags,
+        validate_matchpairs_with, validate_number_rule, validate_shada, values_option_index,
     };
 
     fn expected_bytes_equal(a: &[u8], b: &[u8]) -> bool {
@@ -4545,5 +4798,76 @@ mod optval_tests {
         format_set_error_into(&mut err_buf, b"E518: Unknown option", b"foo");
         let end = err_buf.iter().position(|&b| b == 0).unwrap();
         assert_eq!(&err_buf[..end], b"E518: Unknown option: foo");
+    }
+
+    #[test]
+    fn safe_domain_enums_validation_and_set_parsing() {
+        assert_eq!(values_option_index(super::VIEW_INDEX), super::SESSION_INDEX);
+        assert_eq!(values_option_index(super::FILEFORMATS_INDEX), super::FILEFORMAT_INDEX);
+        assert_eq!(values_option_index(0), 0);
+
+        assert_eq!(LocalOptionOwner::from_raw(1), Some(LocalOptionOwner::Buffer));
+        assert_eq!(LocalOptionOwner::from_raw(2), Some(LocalOptionOwner::Window));
+        assert_eq!(LocalOptionOwner::from_raw(3), Some(LocalOptionOwner::WindowSyntax));
+        assert_eq!(LocalOptionOwner::from_raw(0), None);
+
+        assert_eq!(LocalOptionCondition::from_raw(0), LocalOptionCondition::Always);
+        assert_eq!(LocalOptionCondition::from_raw(4), LocalOptionCondition::NotUnsetUndoLevels);
+
+        let ctx = NumberRuleContext {
+            full_screen: true,
+            min_height: 2,
+            desired_height: 10,
+            min_width: 3,
+            desired_width: 20,
+        };
+        let range_rule = NumberRule { kind: 1, minimum: 1, maximum: 5 };
+        assert_eq!(validate_number_rule(3, &range_rule, ctx), Ok(3));
+        assert_eq!(validate_number_rule(0, &range_rule, ctx), Err(NumberRuleError::Positive));
+        assert_eq!(validate_number_rule(6, &range_rule, ctx), Err(NumberRuleError::InvalidArgument));
+        assert_eq!(
+            validate_number_rule(i64::MAX, &NumberRule { kind: 0, minimum: 0, maximum: 0 }, ctx),
+            Err(NumberRuleError::InvalidArgument)
+        );
+        assert_eq!(
+            validate_number_rule(0, &NumberRule { kind: 5, minimum: 0, maximum: 0 }, ctx),
+            Ok(3)
+        );
+        assert_eq!(
+            validate_number_rule(1, &NumberRule { kind: 8, minimum: 0, maximum: 0 }, ctx),
+            Err(NumberRuleError::Height)
+        );
+        assert_eq!(
+            validate_number_rule(25, &NumberRule { kind: 11, minimum: 0, maximum: 0 }, ctx),
+            Err(NumberRuleError::Width)
+        );
+
+        assert_eq!(parse_termcode_key(b"t_kl>", true), Some(-(i32::from(b'k') + (i32::from(b'l') << 8))));
+        assert_eq!(parse_termcode_key(b"t_klx", true), Some(0));
+        assert_eq!(parse_termcode_key(b"t_kl", false), Some(-(i32::from(b'k') + (i32::from(b'l') << 8))));
+        assert_eq!(parse_termcode_key(b"Esc>", true), None);
+
+        assert_eq!(resolve_boolean_option_value(1, 1, i32::from(b'!'), 1), 0);
+        assert_eq!(resolve_boolean_option_value(-1, -1, i32::from(b'!'), 1), -1);
+        assert_eq!(resolve_boolean_option_value(0, 1, 0, 2), 0);
+        assert!(is_wildchar_key_literal(b"<Tab>"));
+        assert!(is_wildchar_key_literal(b"^I"));
+        assert!(is_wildchar_key_literal(b"x "));
+        assert!(!is_wildchar_key_literal(b"9"));
+        assert_eq!(apply_number_option_op(10, 3, OP_ADD), 13);
+        assert_eq!(apply_number_option_op(10, 3, OP_PREPEND), 30);
+        assert_eq!(apply_number_option_op(10, 3, OP_REMOVE), 7);
+        assert_eq!(apply_number_option_op(10, 3, 0), 3);
+
+        assert_eq!(advance_set_operator_tail(b"&vim"), (3, false));
+        assert_eq!(advance_set_operator_tail(b"&vi "), (2, false));
+        assert_eq!(advance_set_operator_tail(b"&vimx"), (3, true));
+        assert_eq!(advance_set_operator_tail(b"=foo"), (0, false));
+        assert_eq!(advance_set_operator_tail(b"?x"), (0, true));
+
+        assert!(is_set_all_keyword(b"all", 0));
+        assert!(is_set_all_keyword(b"all&", 0));
+        assert!(!is_set_all_keyword(b"all", 4));
+        assert!(!is_set_all_keyword(b"allcaps", 0));
     }
 }
