@@ -825,13 +825,57 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
     (*entry).next= *link;*link=entry;
     entry
 });
+/// Pure Safe Rust encoder for Lua callback reference RHS (`<Cmd>lua ...` internal key protocol:
+/// `[128, 253, 103]` + signed decimal `lua_reference` + `\r`).
+fn encode_lua_ref_rhs(lua_reference: i32) -> ([u8; 64], usize) {
+    let mut bytes = [0u8; 64];
+    bytes[..3].copy_from_slice(&[128, 253, 103]);
+    let mut digits = [0u8; 10];
+    let mut count = 0usize;
+    let mut number = lua_reference.unsigned_abs();
+    loop {
+        digits[count] = b'0' + (number % 10) as u8;
+        count += 1;
+        number /= 10;
+        if number == 0 {
+            break;
+        }
+    }
+    let mut end = 3usize;
+    if lua_reference < 0 {
+        bytes[end] = b'-';
+        end += 1;
+    }
+    for &digit in digits[..count].iter().rev() {
+        bytes[end] = digit;
+        end += 1;
+    }
+    bytes[end] = 13;
+    end += 1;
+    (bytes, end)
+}
+
+/// Pure Safe Rust bounded C-string copy into a fixed-size destination array (at most `max_bytes`
+/// followed by a trailing NUL).
+fn copy_bounded_cstr(dst: &mut [u8], src: &[u8], max_bytes: usize) -> usize {
+    let count = src.len().min(max_bytes).min(dst.len().saturating_sub(1));
+    dst[..count].copy_from_slice(&src[..count]);
+    if count < dst.len() {
+        dst[count] = 0;
+    }
+    count
+}
+
 export!(reovim_set_maparg_rhs,(original:*const u8,length:usize,lua_reference:i32,script:i32,compatibility:*const u8,args:*mut MapArguments)->(),h,{
     (*args).lua_reference=lua_reference;
     if lua_reference == -2 {
         (*args).original_length=length;
-        let copy=crate::input::allocate(length+1).cast::<u8>();
-        ptr::copy_nonoverlapping(original,copy,length);*copy.add(length)=0;
-        (*args).original_rhs=copy;
+        let orig_slice = if length > 0 {
+            core::slice::from_raw_parts(original, length)
+        } else {
+            &[][..]
+        };
+        (*args).original_rhs=crate::value::operators::XmallocLineBuf::from_slice(orig_slice).into_xmalloc_cstr();
         if CStr::from_ptr(original.cast()).to_bytes().eq_ignore_ascii_case(b"<nop>") {
             (*args).rhs=crate::input::save_string(c"".as_ptr().cast(),0);
             (*args).rhs_length=0;(*args).noop=true;
@@ -845,14 +889,7 @@ export!(reovim_set_maparg_rhs,(original:*const u8,length:usize,lua_reference:i32
     } else {
         (*args).original_rhs=crate::input::save_string(c"".as_ptr().cast(),0);
         (*args).original_length=0;
-        // Lua references are decimal signed integers in the native key protocol.
-        let mut bytes=[0u8;64];bytes[..3].copy_from_slice(&[128,253,103]);
-        let mut digits=[0u8;10];let mut count=0;let mut number=lua_reference.unsigned_abs();
-        loop { digits[count]=b'0'+(number%10) as u8;count+=1;number/=10;if number==0 {break;} }
-        let mut end=3;
-        if lua_reference<0 {bytes[end]=b'-';end+=1;}
-        for digit in digits[..count].iter().rev() {bytes[end]= *digit;end+=1;}
-        bytes[end]=13;end+=1;
+        let (bytes, end) = encode_lua_ref_rhs(lua_reference);
         (*args).rhs_length=end;
         (*args).rhs=crate::input::save_string(bytes.as_ptr(),end);
     }
@@ -862,17 +899,15 @@ export!(reovim_set_maparg_lhs_rhs,(lhs:*const u8,lhs_length:usize,rhs:*const u8,
     let mut buffer=[0u8;128];let mut allocation=buffer.as_mut_ptr();let mut simplified=false;
     let replaced=crate::keycodes::reovim_replace_termcodes(lhs,lhs_length,&mut allocation,0,3,&mut simplified,compatibility);
     if replaced.is_null() {return false;}
-    (*args).lhs_length=CStr::from_ptr(replaced.cast()).count_bytes();
-    let count=(*args).lhs_length.min(50);
-    ptr::copy_nonoverlapping(replaced,ptr::addr_of_mut!((*args).lhs).cast(),count);
-    (*args).lhs[count]=0;
+    let replaced_bytes = CStr::from_ptr(replaced.cast()).to_bytes();
+    (*args).lhs_length = replaced_bytes.len();
+    copy_bounded_cstr(&mut (*args).lhs, replaced_bytes, 50);
     if simplified {
         let replaced=crate::keycodes::reovim_replace_termcodes(lhs,lhs_length,&mut allocation,0,11,ptr::null_mut(),compatibility);
         if replaced.is_null() {return false;}
-        (*args).alternate_length=CStr::from_ptr(replaced.cast()).count_bytes();
-        let count=(*args).alternate_length.min(50);
-        ptr::copy_nonoverlapping(replaced,ptr::addr_of_mut!((*args).alternate_lhs).cast(),count);
-        (*args).alternate_lhs[count]=0;
+        let alt_bytes = CStr::from_ptr(replaced.cast()).to_bytes();
+        (*args).alternate_length = alt_bytes.len();
+        copy_bounded_cstr(&mut (*args).alternate_lhs, alt_bytes, 50);
     } else {(*args).alternate_length=0;}
     reovim_set_maparg_rhs(rhs,rhs_length,lua_reference,0,compatibility,args);
     true
@@ -1965,7 +2000,12 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
             character = normalized;
             let encoded=crate::unicode::reovim_utf_char2bytes(character,typed.as_mut_ptr().add(size));typed[size+encoded as usize]=0;
             let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),128,254,88,crate::options::retired::xmalloc);
-            if !escaped.is_null() {let length=CStr::from_ptr(escaped.cast()).count_bytes();ptr::copy(escaped,typed.as_mut_ptr().add(size),length);size+=length;crate::input::free(escaped.cast());}
+            if !escaped.is_null() {
+                let escaped_bytes = CStr::from_ptr(escaped.cast()).to_bytes();
+                typed[size..size + escaped_bytes.len()].copy_from_slice(escaped_bytes);
+                size += escaped_bytes.len();
+                crate::input::free(escaped.cast());
+            }
         }
         typed[size]=0;super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,(*entry).silent!=0);
     }
@@ -2362,5 +2402,15 @@ mod tests {
         assert_eq!(super::prepare_abbr_trigger_char(b' ' as i32), (false, 32));
         assert_eq!(super::prepare_abbr_trigger_char(b'\t' as i32), (true, 9));
         assert_eq!(super::prepare_abbr_trigger_char(300), (false, 44));
+
+        let (pos_buf, pos_len) = super::encode_lua_ref_rhs(42);
+        assert_eq!(&pos_buf[..pos_len], &[128, 253, 103, b'4', b'2', 13]);
+        let (neg_buf, neg_len) = super::encode_lua_ref_rhs(-7);
+        assert_eq!(&neg_buf[..neg_len], &[128, 253, 103, b'-', b'7', 13]);
+
+        let mut dst = [0xFFu8; 8];
+        let n = super::copy_bounded_cstr(&mut dst, b"abcdefghij", 5);
+        assert_eq!(n, 5);
+        assert_eq!(&dst[..6], b"abcde\0");
     }
 }
