@@ -146,9 +146,7 @@ use crate::runtime_rs::uv::error::UvError;
 use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_bufref_valid as bufref_valid, reovim_upcall_l2s_set_bufref as set_bufref,
 };
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_alist_add as alist_add, reovim_upcall_l4e_alist_name as alist_name,
-};
+use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_add as alist_add;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
@@ -483,13 +481,7 @@ pub(super) fn scan_reserve_argument() {
 }
 
 pub(super) fn scan_first_argument() -> *const c_char {
-    super::params::with_global_alist(|alist| {
-        let Some(first) = alist.entries().first() else {
-            return ptr::null();
-        };
-        // SAFETY: `first` points to an initialized `ArgEntry` in `global_alist` on the main thread.
-        unsafe { alist_name(ptr::from_ref(first).cast_mut().cast()).cast() }
-    })
+    super::early::get_fname().cast_const()
 }
 
 pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {

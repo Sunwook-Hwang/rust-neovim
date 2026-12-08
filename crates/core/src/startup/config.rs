@@ -5,11 +5,12 @@ use super::{commands, diagnostics, globals_retired, main_retired as host};
 use crate::{
     allocation::xfree,
     environment::stdpaths::{get_appname, stdpaths_user_conf_subpath},
-    filesystem::os_path_exists,
     upcalls_runtime::reovim_upcall_rt_do_source as do_source,
 };
 use core::ffi::{CStr, c_char};
-use core::{ptr, slice};
+use core::ptr;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 
 struct OwnedPath(*mut c_char);
 
@@ -72,26 +73,23 @@ fn config_name(dir: &[u8], app: &[u8], separator: u8, file: &CStr, system: bool)
 }
 
 // vim_env_iter(':', ...) and the startup callers stop at the first empty entry.
-// get_appname returns shared NameBuff. Preserve the native cached length and
-// obtain a fresh view of its contents after each invocation of editor code.
+// get_appname returns shared NameBuff, so copy it once into an owned Vec<u8>
+// before invoking editor code that may overwrite NameBuff.
 fn visit_config_dirs<T>(
     dirs: Option<Vec<u8>>,
     mut visit: impl FnMut(&[u8], &[u8]) -> Option<T>,
 ) -> Option<T> {
     let dirs_bytes = dirs?;
     // SAFETY: Main-thread startup `get_appname(false)` returns valid NUL-terminated `NameBuff`.
-    let (app, app_len) = unsafe {
-        let app = get_appname(false);
-        (app, CStr::from_ptr(app.cast()).to_bytes().len())
+    let app_bytes = unsafe {
+        CStr::from_ptr(get_appname(false).cast())
+            .to_bytes()
+            .to_vec()
     };
     dirs_bytes
         .split(|&byte| byte == b':')
         .take_while(|dir| !dir.is_empty())
-        .find_map(|dir| {
-            // SAFETY: `app` points to static `NameBuff` which stays valid for at least `app_len` bytes.
-            let app_slice = unsafe { slice::from_raw_parts(app, app_len) };
-            visit(dir, app_slice)
-        })
+        .find_map(|dir| visit(dir, &app_bytes))
 }
 
 fn do_system_initialization() {
@@ -129,9 +127,15 @@ struct InitCandidate {
     path: ConfigPath,
 }
 
+#[cfg(unix)]
+fn path_exists(path: &CStr) -> bool {
+    std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes())).exists()
+}
+
+#[cfg(not(unix))]
 fn path_exists(path: &CStr) -> bool {
     // SAFETY: `path` is a valid NUL-terminated path string.
-    unsafe { os_path_exists(path.as_ptr().cast()) }
+    unsafe { crate::filesystem::os_path_exists(path.as_ptr().cast()) }
 }
 
 fn exrc_enabled() -> bool {
@@ -186,7 +190,7 @@ fn maybe_emit_rvim_migration_hint() {
         let Some(rvim_cstr) = rvim_dir.as_cstr() else {
             return;
         };
-        if os_path_exists(rvim_cstr.as_ptr().cast()) {
+        if path_exists(rvim_cstr) {
             return;
         }
         let xdg = OwnedPath(crate::environment::stdpaths::reovim_stdpaths_get_xdg_var(0).cast());
@@ -198,7 +202,9 @@ fn maybe_emit_rvim_migration_hint() {
         }
         let has_nvim_init = InitKind::ORDER.iter().any(|kind| {
             let path = config_name(xdg_bytes, b"nvim", host::PATHSEP, kind.filename(), false);
-            os_path_exists(path.as_ptr())
+            CStr::from_bytes_until_nul(&path)
+                .ok()
+                .is_some_and(path_exists)
         });
         if !has_nvim_init {
             return;
