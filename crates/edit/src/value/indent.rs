@@ -1938,7 +1938,8 @@ mod tests {
 
         assert_eq!(super::lisp_paren_delta(b"(defun foo (x) (+ x 1))"), 0);
         assert_eq!(super::lisp_paren_delta(b"(let ([a 1] ; ) ignored"), 2);
-        assert_eq!(super::lisp_paren_delta(b"(str \"(\\\"(\") )"), 0);
+        assert_eq!(super::lisp_paren_delta(b"(str \"(\\\"(\")"), 0);
+        assert_eq!(super::lisp_paren_delta(b"(str \"(\\\"(\") )"), -1);
         assert_eq!(super::lisp_paren_delta(b"\\( )"), -1);
     }
 

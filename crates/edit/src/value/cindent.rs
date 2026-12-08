@@ -314,32 +314,49 @@ pub unsafe extern "C-unwind" fn is_pos_in_string(line: *const u8, col: i32) -> i
 }
 pub use self::is_pos_in_string as reovim_is_pos_in_string;
 
+/// Calls `pred` on each comma-separated option part in `option` (unescaping `\,` and
+/// skipping `, ` via `reovim_base::text::copy_option_part_bytes`), returning `true` on the
+/// first match.
+fn any_comma_option_part(option: &[u8], mut pred: impl FnMut(&[u8]) -> bool) -> bool {
+    let mut stack_buf = [0u8; 128];
+    let mut heap_buf = Vec::new();
+    let out: &mut [u8] = if option.len() < stack_buf.len() {
+        &mut stack_buf[..=option.len()]
+    } else {
+        heap_buf.resize(option.len() + 1, 0);
+        &mut heap_buf
+    };
+    let mut rest = option;
+    while !rest.is_empty() {
+        let (len, consumed) = reovim_base::text::copy_option_part_bytes(rest, b",", out);
+        if pred(&out[..len]) {
+            return true;
+        }
+        let skip = reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
+        let advance = consumed + skip;
+        if advance == 0 {
+            break;
+        }
+        rest = &rest[advance..];
+    }
+    false
+}
+
+fn cin_is_cinword_bytes(line: &[u8], cinwords: &[u8], is_word: impl Fn(u8) -> bool) -> bool {
+    let line_bytes = skipwhite_bytes(line);
+    any_comma_option_part(cinwords, |word| {
+        cin_is_cinword_match(line_bytes, word, &is_word)
+    })
+}
+
 /// Check that "line" starts with a word from 'cinwords'.
 unsafe fn cin_is_cinword(line: *const u8) -> bool {
     // SAFETY: `line` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let mut retval = false;
-        let mut cinw = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINW);
-        let cinw_len = strlen(cinw) + 1;
-        let mut cinw_buf = vec![0u8; cinw_len];
-
-        let line_bytes = skipwhite_bytes(cstr_bytes(line));
-
-        while *cinw != 0 {
-            let len = retired::copy_option_part(
-                &raw mut cinw,
-                cinw_buf.as_mut_ptr(),
-                cinw_len,
-                c",".as_ptr().cast_mut().cast(),
-            );
-            if cin_is_cinword_match(line_bytes, &cinw_buf[..len], |b| {
-                retired::vim_iswordc(i32::from(b))
-            }) {
-                retval = true;
-                break;
-            }
-        }
-        retval
+        let cinw = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINW);
+        cin_is_cinword_bytes(cstr_bytes(line), cstr_bytes(cinw), |b| {
+            retired::vim_iswordc(i32::from(b))
+        })
     }
 }
 export!(reovim_cin_is_cinword,cin_is_cinword,(line:*const u8) -> bool);
@@ -793,33 +810,19 @@ fn cin_isdefault_bytes(bytes: &[u8], hash_comment: bool) -> bool {
     rest.first() == Some(&b':') && rest.get(1) != Some(&b':')
 }
 
+fn cin_isscopedecl_bytes(bytes: &[u8], cinscopedecls: &[u8], hash_comment: bool) -> bool {
+    let s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
+    any_comma_option_part(cinscopedecls, |decl| {
+        cin_isscopedecl_match(s, decl, hash_comment)
+    })
+}
+
 /// Recognize a scope declaration label from the 'cinscopedecls' option.
 unsafe fn cin_isscopedecl(p: *const u8) -> bool {
     // SAFETY: `p` is a valid NUL-terminated line and `curbuf` is initialized.
     unsafe {
-        let hash_comment = curbuf_hash_comment();
-        let bytes = cstr_bytes(p);
-        let s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
-
-        let mut cinsd = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINSD);
-        let cinsd_len = strlen(cinsd) + 1;
-        let mut cinsd_buf = vec![0u8; cinsd_len];
-
-        let mut found = false;
-
-        while *cinsd != 0 {
-            let len = retired::copy_option_part(
-                &raw mut cinsd,
-                cinsd_buf.as_mut_ptr(),
-                cinsd_len,
-                c",".as_ptr().cast_mut().cast(),
-            );
-            if cin_isscopedecl_match(s, &cinsd_buf[..len], hash_comment) {
-                found = true;
-                break;
-            }
-        }
-        found
+        let cinsd = load::<*mut u8>(*retired::curbuf(), retired::B_P_CINSD);
+        cin_isscopedecl_bytes(cstr_bytes(p), cstr_bytes(cinsd), curbuf_hash_comment())
     }
 }
 
@@ -2077,11 +2080,193 @@ unsafe fn set_ind(buf: *mut c_void, offset: usize, value: i32) {
     unsafe { *field::<i32>(buf, offset) = value }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CinoOption {
+    Level,
+    OpenImag,
+    NoBrace,
+    FirstOpen,
+    OpenExtra,
+    CloseExtra,
+    OpenLeftImag,
+    JumpLabel,
+    Case,
+    CaseCode,
+    CaseBreak,
+    Param,
+    FuncType,
+    Comment,
+    InComment,
+    InComment2,
+    CppBaseclass,
+    Continuation,
+    Unclosed,
+    Unclosed2,
+    UnclosedNoignore,
+    UnclosedWrapped,
+    UnclosedWhiteok,
+    MatchingParen,
+    ParenPrev,
+    Maxparen,
+    Maxcomment,
+    Scopedecl,
+    ScopedeclCode,
+    Java,
+    Js,
+    KeepCaseLabel,
+    HashComment,
+    CppNamespace,
+    IfForWhile,
+    CppExternC,
+    Pragma,
+}
+
+impl CinoOption {
+    // When adding an entry here, also update the default 'cinoptions' in
+    // doc/indent.txt, and add explanation for it!
+    fn from_byte(b: u8) -> Option<Self> {
+        Some(match b {
+            b'>' => Self::Level,
+            b'e' => Self::OpenImag,
+            b'n' => Self::NoBrace,
+            b'f' => Self::FirstOpen,
+            b'{' => Self::OpenExtra,
+            b'}' => Self::CloseExtra,
+            b'^' => Self::OpenLeftImag,
+            b'L' => Self::JumpLabel,
+            b':' => Self::Case,
+            b'=' => Self::CaseCode,
+            b'b' => Self::CaseBreak,
+            b'p' => Self::Param,
+            b't' => Self::FuncType,
+            b'/' => Self::Comment,
+            b'c' => Self::InComment,
+            b'C' => Self::InComment2,
+            b'i' => Self::CppBaseclass,
+            b'+' => Self::Continuation,
+            b'(' => Self::Unclosed,
+            b'u' => Self::Unclosed2,
+            b'U' => Self::UnclosedNoignore,
+            b'W' => Self::UnclosedWrapped,
+            b'w' => Self::UnclosedWhiteok,
+            b'm' => Self::MatchingParen,
+            b'M' => Self::ParenPrev,
+            b')' => Self::Maxparen,
+            b'*' => Self::Maxcomment,
+            b'g' => Self::Scopedecl,
+            b'h' => Self::ScopedeclCode,
+            b'j' => Self::Java,
+            b'J' => Self::Js,
+            b'l' => Self::KeepCaseLabel,
+            b'#' => Self::HashComment,
+            b'N' => Self::CppNamespace,
+            b'k' => Self::IfForWhile,
+            b'E' => Self::CppExternC,
+            b'P' => Self::Pragma,
+            _ => return None,
+        })
+    }
+
+    fn buf_offset(self) -> usize {
+        match self {
+            Self::Level => retired::B_IND_LEVEL,
+            Self::OpenImag => retired::B_IND_OPEN_IMAG,
+            Self::NoBrace => retired::B_IND_NO_BRACE,
+            Self::FirstOpen => retired::B_IND_FIRST_OPEN,
+            Self::OpenExtra => retired::B_IND_OPEN_EXTRA,
+            Self::CloseExtra => retired::B_IND_CLOSE_EXTRA,
+            Self::OpenLeftImag => retired::B_IND_OPEN_LEFT_IMAG,
+            Self::JumpLabel => retired::B_IND_JUMP_LABEL,
+            Self::Case => retired::B_IND_CASE,
+            Self::CaseCode => retired::B_IND_CASE_CODE,
+            Self::CaseBreak => retired::B_IND_CASE_BREAK,
+            Self::Param => retired::B_IND_PARAM,
+            Self::FuncType => retired::B_IND_FUNC_TYPE,
+            Self::Comment => retired::B_IND_COMMENT,
+            Self::InComment => retired::B_IND_IN_COMMENT,
+            Self::InComment2 => retired::B_IND_IN_COMMENT2,
+            Self::CppBaseclass => retired::B_IND_CPP_BASECLASS,
+            Self::Continuation => retired::B_IND_CONTINUATION,
+            Self::Unclosed => retired::B_IND_UNCLOSED,
+            Self::Unclosed2 => retired::B_IND_UNCLOSED2,
+            Self::UnclosedNoignore => retired::B_IND_UNCLOSED_NOIGNORE,
+            Self::UnclosedWrapped => retired::B_IND_UNCLOSED_WRAPPED,
+            Self::UnclosedWhiteok => retired::B_IND_UNCLOSED_WHITEOK,
+            Self::MatchingParen => retired::B_IND_MATCHING_PAREN,
+            Self::ParenPrev => retired::B_IND_PAREN_PREV,
+            Self::Maxparen => retired::B_IND_MAXPAREN,
+            Self::Maxcomment => retired::B_IND_MAXCOMMENT,
+            Self::Scopedecl => retired::B_IND_SCOPEDECL,
+            Self::ScopedeclCode => retired::B_IND_SCOPEDECL_CODE,
+            Self::Java => retired::B_IND_JAVA,
+            Self::Js => retired::B_IND_JS,
+            Self::KeepCaseLabel => retired::B_IND_KEEP_CASE_LABEL,
+            Self::HashComment => retired::B_IND_HASH_COMMENT,
+            Self::CppNamespace => retired::B_IND_CPP_NAMESPACE,
+            Self::IfForWhile => retired::B_IND_IF_FOR_WHILE,
+            Self::CppExternC => retired::B_IND_CPP_EXTERN_C,
+            Self::Pragma => retired::B_IND_PRAGMA,
+        }
+    }
+}
+
+/// Pure Safe Rust parser for `'cinoptions'`, invoking `on_option` for each recognized option.
+fn parse_cino_bytes(bytes: &[u8], sw: i32, mut on_option: impl FnMut(CinoOption, i32)) {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let opt_byte = bytes[i];
+        i += 1;
+        let negative = bytes.get(i) == Some(&b'-');
+        if negative {
+            i += 1;
+        }
+        let digits_start = i;
+        let (digits_val, digits_consumed) =
+            reovim_base::text::getdigits_i32_bytes(&bytes[i..], true, 0);
+        let mut n = i64::from(digits_val);
+        i += digits_consumed;
+
+        let mut fraction = 0i32;
+        let mut divider = 0i32;
+        if bytes.get(i) == Some(&b'.') {
+            // ".5s" means a fraction.
+            let (frac, div, consumed) = parse_cino_fraction(&bytes[i + 1..]);
+            fraction = frac;
+            divider = div;
+            i += 1 + consumed;
+        }
+        if bytes.get(i) == Some(&b's') {
+            // "2s" means two times 'shiftwidth'.
+            if i == digits_start {
+                n = i64::from(sw); // just "s" is one 'shiftwidth'.
+            } else {
+                n *= i64::from(sw);
+                if divider != 0 {
+                    n += (i64::from(sw) * i64::from(fraction) + i64::from(divider / 2))
+                        / i64::from(divider);
+                }
+            }
+            i += 1;
+        }
+        if negative {
+            n = -n;
+        }
+
+        let n = n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        if let Some(opt) = CinoOption::from_byte(opt_byte) {
+            on_option(opt, n);
+        }
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+}
+
 /// Parse 'cinoptions' and set the values in "buf".
 /// Must be called when 'cinoptions', 'shiftwidth' and/or 'tabstop' changes.
 unsafe fn parse_cino(buf: *mut c_void) {
+    // SAFETY: `buf` is a valid initialized buffer pointer and `B_P_CINO` is NUL-terminated.
     unsafe {
-        let mut fraction = 0;
         let sw = retired::get_sw_value(buf);
 
         // Set the default values.
@@ -2127,91 +2312,10 @@ unsafe fn parse_cino(buf: *mut c_void) {
             set_ind(buf, offset, value);
         }
 
-        let mut p = load::<*mut u8>(buf, retired::B_P_CINO);
-        while *p != 0 {
-            let l = p;
-            p = p.add(1);
-            if *p == b'-' {
-                p = p.add(1);
-            }
-            let digits_start = p; // remember where the digits start
-            let mut n = i64::from(retired::getdigits_int(&raw mut p, true, 0));
-            let mut divider = 0i32;
-            if *p == b'.' {
-                // ".5s" means a fraction.
-                let (frac, div, consumed) = parse_cino_fraction(cstr_bytes(p.add(1)));
-                fraction = frac;
-                divider = div;
-                p = p.add(1 + consumed);
-            }
-            if *p == b's' {
-                // "2s" means two times 'shiftwidth'.
-                if p == digits_start {
-                    n = i64::from(sw); // just "s" is one 'shiftwidth'.
-                } else {
-                    n *= i64::from(sw);
-                    if divider != 0 {
-                        n += (i64::from(sw) * i64::from(fraction) + i64::from(divider / 2))
-                            / i64::from(divider);
-                    }
-                }
-                p = p.add(1);
-            }
-            if *l.add(1) == b'-' {
-                n = -n;
-            }
-
-            let n = n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-
-            // When adding an entry here, also update the default 'cinoptions' in
-            // doc/indent.txt, and add explanation for it!
-            let offset = match *l {
-                b'>' => retired::B_IND_LEVEL,
-                b'e' => retired::B_IND_OPEN_IMAG,
-                b'n' => retired::B_IND_NO_BRACE,
-                b'f' => retired::B_IND_FIRST_OPEN,
-                b'{' => retired::B_IND_OPEN_EXTRA,
-                b'}' => retired::B_IND_CLOSE_EXTRA,
-                b'^' => retired::B_IND_OPEN_LEFT_IMAG,
-                b'L' => retired::B_IND_JUMP_LABEL,
-                b':' => retired::B_IND_CASE,
-                b'=' => retired::B_IND_CASE_CODE,
-                b'b' => retired::B_IND_CASE_BREAK,
-                b'p' => retired::B_IND_PARAM,
-                b't' => retired::B_IND_FUNC_TYPE,
-                b'/' => retired::B_IND_COMMENT,
-                b'c' => retired::B_IND_IN_COMMENT,
-                b'C' => retired::B_IND_IN_COMMENT2,
-                b'i' => retired::B_IND_CPP_BASECLASS,
-                b'+' => retired::B_IND_CONTINUATION,
-                b'(' => retired::B_IND_UNCLOSED,
-                b'u' => retired::B_IND_UNCLOSED2,
-                b'U' => retired::B_IND_UNCLOSED_NOIGNORE,
-                b'W' => retired::B_IND_UNCLOSED_WRAPPED,
-                b'w' => retired::B_IND_UNCLOSED_WHITEOK,
-                b'm' => retired::B_IND_MATCHING_PAREN,
-                b'M' => retired::B_IND_PAREN_PREV,
-                b')' => retired::B_IND_MAXPAREN,
-                b'*' => retired::B_IND_MAXCOMMENT,
-                b'g' => retired::B_IND_SCOPEDECL,
-                b'h' => retired::B_IND_SCOPEDECL_CODE,
-                b'j' => retired::B_IND_JAVA,
-                b'J' => retired::B_IND_JS,
-                b'l' => retired::B_IND_KEEP_CASE_LABEL,
-                b'#' => retired::B_IND_HASH_COMMENT,
-                b'N' => retired::B_IND_CPP_NAMESPACE,
-                b'k' => retired::B_IND_IF_FOR_WHILE,
-                b'E' => retired::B_IND_CPP_EXTERN_C,
-                b'P' => retired::B_IND_PRAGMA,
-                _ => usize::MAX,
-            };
-            if offset != usize::MAX {
-                set_ind(buf, offset, n);
-            }
-            if *p == b',' {
-                p = p.add(1);
-            }
-        }
+        let cino = load::<*mut u8>(buf, retired::B_P_CINO);
+        parse_cino_bytes(cstr_bytes(cino), sw, |opt, value| {
+            set_ind(buf, opt.buf_offset(), value);
+        });
     }
 }
 export!(reovim_parse_cino,parse_cino,(buf:*mut c_void) -> ());
@@ -5204,5 +5308,52 @@ mod tests {
         assert_eq!(super::parse_cino_fraction(b"5s"), (5, 10, 1));
         assert_eq!(super::parse_cino_fraction(b"25s"), (25, 100, 2));
         assert_eq!(super::parse_cino_fraction(b"s"), (0, 0, 0));
+    }
+
+    #[test]
+    fn parse_cino_bytes_handles_shiftwidth_fractions_signs_and_unknowns() {
+        use super::CinoOption;
+
+        let mut parsed = Vec::new();
+        super::parse_cino_bytes(b">2s,e-s,{.5s,g0,:1.5s,L-1,z99,N-s", 4, |opt, val| {
+            parsed.push((opt, val));
+        });
+        assert_eq!(
+            parsed,
+            vec![
+                (CinoOption::Level, 8),
+                (CinoOption::OpenImag, -4),
+                (CinoOption::OpenExtra, 2),
+                (CinoOption::Scopedecl, 0),
+                (CinoOption::Case, 6),
+                (CinoOption::JumpLabel, -1),
+                (CinoOption::CppNamespace, -4),
+            ]
+        );
+    }
+
+    #[test]
+    fn cin_is_cinword_and_scopedecl_bytes_split_comma_options() {
+        let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+        assert!(super::cin_is_cinword_bytes(
+            b"   while (x)",
+            b"if,else,while,do,for,switch",
+            is_word
+        ));
+        assert!(!super::cin_is_cinword_bytes(
+            b"   while_loop()",
+            b"if,else,while",
+            is_word
+        ));
+        assert!(super::cin_isscopedecl_bytes(
+            b"  protected:",
+            b"public,protected,private",
+            false
+        ));
+        assert!(!super::cin_isscopedecl_bytes(
+            b"  protected::x",
+            b"public,protected,private",
+            false
+        ));
     }
 }
