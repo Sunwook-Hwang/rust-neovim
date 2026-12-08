@@ -2,9 +2,11 @@
 use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
     K_ERROR_TYPE_VALIDATION, KeyTypeError, grid_line_buf_attr, grid_line_buf_char,
-    grid_line_buf_size, is_grid_line_handler, is_redraw_handler, key_error, mpack_read,
-    mpack_rtoken, mpack_tokbuf_init, parse as mpack_parse, parser_init as mpack_parser_init,
-    ui_client_get_redraw_handler,
+    grid_line_buf_size, is_grid_line_handler, is_redraw_handler, key_error, parse as mpack_parse,
+    parser_init as mpack_parser_init, ui_client_get_redraw_handler,
+};
+use crate::mpack::{
+    Token, TokenData, UnpackerReader as Reader, Value, read_slice, rtoken_slice, skip_value_slice,
 };
 use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_dispatch_native as reovim_api_dispatch_native,
@@ -33,48 +35,6 @@ const MAP: i32 = 8;
 const BIN: i32 = 9;
 const STR: i32 = 10;
 const EXT: i32 = 11;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Value {
-    pub low: u32,
-    pub high: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union TokenData {
-    pub value: Value,
-    pub chunk: *const u8,
-    pub extension: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Token {
-    pub kind: i32,
-    pub len: u32,
-    pub data: TokenData,
-}
-
-impl Default for Token {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            kind: 0,
-            len: 0,
-            data: TokenData {
-                value: Value { low: 0, high: 0 },
-            },
-        }
-    }
-}
-#[repr(C)]
-#[derive(Default)]
-pub struct Reader {
-    pub pending: [u8; 9],
-    pub token: Token,
-    pub position: usize,
-    pub length: usize,
-    pub passthrough: u32,
-}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union Data {
@@ -253,29 +213,29 @@ fn nil() -> Object {
     }
 }
 fn decode_unsigned(v: Value) -> u64 {
-    ((v.high as u64) << 32) | v.low as u64
+    ((v.hi as u64) << 32) | v.lo as u64
 }
 fn decode_signed(v: Value, len: u32) -> i64 {
     let bits = if len == 8 {
         decode_unsigned(v)
     } else {
-        v.low as u64
+        v.lo as u64
     };
     let shift = 64u32.saturating_sub(len.saturating_mul(8)).min(63);
     ((bits << shift) as i64) >> shift
 }
 fn decode_boolean(v: Value) -> bool {
-    v.low != 0 || v.high != 0
+    v.lo != 0 || v.hi != 0
 }
 fn decode_floating(v: Value, len: u32) -> f64 {
     if len == 4 {
-        f32::from_bits(v.low) as f64
+        f32::from_bits(v.lo) as f64
     } else {
         f64::from_bits(decode_unsigned(v))
     }
 }
 fn decode_short_token_parts(byte: u8) -> Option<(i32, u32, Value)> {
-    let (kind, len, low) = match byte {
+    let (kind, len, lo) = match byte {
         0x00..=0x7f => (UINT, 1, byte as u32),
         0x80..=0x8f => (MAP, (byte & 15) as u32, 0),
         0x90..=0x9f => (ARRAY, (byte & 15) as u32, 0),
@@ -285,10 +245,19 @@ fn decode_short_token_parts(byte: u8) -> Option<(i32, u32, Value)> {
         0xe0..=0xff => (SINT, 1, byte as u32),
         _ => return None,
     };
-    Some((kind, len, Value { low, high: 0 }))
+    Some((kind, len, Value { lo, hi: 0 }))
 }
 
-impl Token {
+trait TokenExt {
+    fn scalar_value(&self) -> Option<Value>;
+    fn as_u64(&self) -> Option<u64>;
+    fn as_i64(&self) -> Option<i64>;
+    fn as_bool(&self) -> Option<bool>;
+    fn as_low_i32(&self) -> Option<i32>;
+    fn decode_scalar_object(&self) -> Option<Object>;
+}
+
+impl TokenExt for Token {
     #[inline]
     fn scalar_value(&self) -> Option<Value> {
         if matches!(self.kind, BOOL | UINT | SINT | FLOAT) {
@@ -308,7 +277,7 @@ impl Token {
     fn as_i64(&self) -> Option<i64> {
         match self.kind {
             UINT => Some(decode_unsigned(self.scalar_value()?) as i64),
-            SINT => Some(decode_signed(self.scalar_value()?, self.len)),
+            SINT => Some(decode_signed(self.scalar_value()?, self.length)),
             _ => None,
         }
     }
@@ -320,7 +289,7 @@ impl Token {
 
     #[inline]
     fn as_low_i32(&self) -> Option<i32> {
-        Some(self.scalar_value()?.low as i32)
+        Some(self.scalar_value()?.lo as i32)
     }
 
     #[inline]
@@ -336,7 +305,7 @@ impl Token {
             SINT => Some(Object {
                 kind: 2,
                 data: ApiData {
-                    integer: decode_signed(self.scalar_value()?, self.len),
+                    integer: decode_signed(self.scalar_value()?, self.length),
                 },
             }),
             UINT => Some(Object {
@@ -348,7 +317,7 @@ impl Token {
             FLOAT => Some(Object {
                 kind: 3,
                 data: ApiData {
-                    floating: decode_floating(self.scalar_value()?, self.len),
+                    floating: decode_floating(self.scalar_value()?, self.length),
                 },
             }),
             _ => None,
@@ -435,41 +404,31 @@ impl<'a> InputCursor<'a> {
         self.advance(1);
         Some(Token {
             kind,
-            len,
+            length: len,
             data: TokenData { value },
         })
     }
 
     #[inline]
     fn read_token(&mut self) -> Result<Token, i32> {
-        let mut ptr = self.bytes.as_ptr();
-        let mut len = self.bytes.len();
-        let mut t = Token::default();
-        // SAFETY: `ptr` and `len` describe `self.bytes` for `mpack_rtoken`.
-        let status = unsafe { mpack_rtoken(&mut ptr, &mut len, &mut t) };
-        let consumed = self.bytes.len() - len;
+        let (status, consumed, t) = rtoken_slice(self.bytes);
         self.advance(consumed);
         if status == 0 { Ok(t) } else { Err(status) }
     }
 
     #[inline]
     fn next_token(&mut self, reader: &mut Reader) -> Result<Token, i32> {
-        if reader.length == 0
-            && reader.position == 0
+        if reader.plen == 0
+            && reader.ppos == 0
             && reader.passthrough == 0
             && let Some(t) = self.take_short_token()
         {
             if t.kind > MAP {
-                reader.passthrough = t.len;
+                reader.passthrough = t.length;
             }
             return Ok(t);
         }
-        let mut ptr = self.bytes.as_ptr();
-        let mut len = self.bytes.len();
-        let mut t = Token::default();
-        // SAFETY: `reader` is initialized and `ptr`/`len` describe `self.bytes`.
-        let status = unsafe { mpack_read(reader, &mut ptr, &mut len, &mut t) };
-        let consumed = self.bytes.len() - len;
+        let (status, consumed, t) = read_slice(reader, self.bytes);
         self.advance(consumed);
         if status == 0 { Ok(t) } else { Err(status) }
     }
@@ -488,14 +447,14 @@ impl<'a> InputCursor<'a> {
         let mut probe = InputCursor::new(self.bytes);
         if let Ok(t) = probe.read_token()
             && matches!(t.kind, STR | BIN)
-            && probe.remaining() >= t.len as usize
+            && probe.remaining() >= t.length as usize
         {
             let start = probe.as_ptr();
-            probe.advance(t.len as usize);
+            probe.advance(t.length as usize);
             self.bytes = probe.bytes;
             return String {
                 data: start.cast_mut(),
-                size: t.len as usize,
+                size: t.length as usize,
             };
         }
         String {
@@ -506,7 +465,7 @@ impl<'a> InputCursor<'a> {
 
     fn read_array_len(&mut self) -> isize {
         match self.read_token() {
-            Ok(t) if t.kind == ARRAY => t.len as isize,
+            Ok(t) if t.kind == ARRAY => t.length as isize,
             _ => -1,
         }
     }
@@ -525,13 +484,7 @@ impl<'a> InputCursor<'a> {
     }
 
     fn skip_value(&mut self) -> i32 {
-        let mut ptr = self.bytes.as_ptr();
-        let mut len = self.bytes.len();
-        let mut parser = Parser::default();
-        mpack_parser_init(&mut parser, 0);
-        // SAFETY: `parser` is initialized and `ptr`/`len` point to `self.bytes`.
-        let status = unsafe { mpack_parse(&mut parser, &mut ptr, &mut len, nop, nop) };
-        let consumed = self.bytes.len() - len;
+        let (status, consumed) = skip_value_slice(self.bytes);
         self.advance(consumed);
         status
     }
@@ -581,12 +534,12 @@ unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
         match t.kind {
             STR | BIN => {
                 let data =
-                    reovim_arena_alloc(ptr::addr_of_mut!((*p).arena), t.len as usize + 1, false)
+                    reovim_arena_alloc(ptr::addr_of_mut!((*p).arena), t.length as usize + 1, false)
                         .cast::<u8>();
-                *data.add(t.len as usize) = 0;
+                *data.add(t.length as usize) = 0;
                 let s = String {
                     data,
-                    size: t.len as usize,
+                    size: t.length as usize,
                 };
                 if !key.is_null() {
                     key.write(s);
@@ -607,37 +560,37 @@ unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
                 let pt = (*parent).token;
                 if matches!(pt.kind, STR | BIN) {
                     ptr::copy_nonoverlapping(
-                        t.data.chunk,
+                        t.data.chunk_ptr,
                         (*parent).data[0]
                             .pointer
                             .cast::<u8>()
                             .add((*parent).position),
-                        t.len as usize,
+                        t.length as usize,
                     );
                 } else {
                     let res = (*parent).data[0].pointer.cast::<Object>();
-                    let end = (*parent).position + t.len as usize;
+                    let end = (*parent).position + t.length as usize;
                     if end > 9 {
                         res.write(nil());
                         return;
                     }
                     ptr::copy_nonoverlapping(
-                        t.data.chunk,
+                        t.data.chunk_ptr,
                         (*p).extension.as_mut_ptr().add((*parent).position),
-                        t.len as usize,
+                        t.length as usize,
                     );
-                    if end < pt.len as usize {
+                    if end < pt.length as usize {
                         return;
                     }
                     let ext_bytes = core::slice::from_raw_parts(
                         ptr::addr_of!((*p).extension).cast::<u8>(),
-                        pt.len as usize,
+                        pt.length as usize,
                     );
                     let mut ext_cursor = InputCursor::new(ext_bytes);
                     if let Ok(ext) = ext_cursor.read_token()
                         && let Some(handle_id) = ext.as_u64()
                     {
-                        let kind = pt.data.extension;
+                        let kind = pt.data.ext_type;
                         if (0..=EXT_OBJECT_TYPE_MAX).contains(&kind) {
                             res.write(Object {
                                 kind: kind + EXT_OBJECT_TYPE_SHIFT,
@@ -652,7 +605,7 @@ unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
                 }
             }
             ARRAY => {
-                let count = t.len as usize;
+                let count = t.length as usize;
                 let data = reovim_arena_alloc(
                     ptr::addr_of_mut!((*p).arena),
                     count * mem::size_of::<Object>(),
@@ -672,7 +625,7 @@ unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
                 (*node).data[0].pointer = result.cast();
             }
             MAP => {
-                let count = t.len as usize;
+                let count = t.length as usize;
                 let data = reovim_arena_alloc(
                     ptr::addr_of_mut!((*p).arena),
                     count * mem::size_of::<ApiPair>(),
@@ -704,7 +657,7 @@ pub unsafe extern "C" fn reovim_unpacker_init(p: *mut Unpacker) {
         let u = &mut *p;
         mpack_parser_init(&mut u.parser, 0);
         u.parser.data.pointer = p.cast();
-        mpack_tokbuf_init(&mut u.reader);
+        u.reader.reset();
         u
     };
     u.unpack_error = Error {
@@ -892,10 +845,10 @@ fn header(u: &mut Unpacker) -> bool {
     unsafe {
         let parsed = InputCursor::with_raw(&mut data, &mut size, |cursor| -> Result<(), i32> {
             let t = cursor.next_token(&mut u.reader)?;
-            if t.kind != ARRAY || !(3..=4).contains(&t.len) {
+            if t.kind != ARRAY || !(3..=4).contains(&t.length) {
                 return Err(0);
             }
-            let count = t.len;
+            let count = t.length;
             let t = cursor.next_token(&mut u.reader)?;
             let kind = t.as_u64().ok_or(0)? as u32;
             if if count == 3 { kind != 2 } else { kind >= 2 } {
@@ -909,24 +862,24 @@ fn header(u: &mut Unpacker) -> bool {
             }
             if kind != 1 {
                 let mut t = cursor.next_token(&mut u.reader)?;
-                if !matches!(t.kind, STR | BIN) || t.len > 100 {
+                if !matches!(t.kind, STR | BIN) || t.length > 100 {
                     return Err(0);
                 }
-                u.method_len = t.len as usize;
+                u.method_len = t.length as usize;
                 if u.method_len > 0 {
                     t = cursor.next_token(&mut u.reader)?;
                     assert_eq!(t.kind, CHUNK);
                 }
-                if (t.len as usize) < u.method_len {
+                if (t.length as usize) < u.method_len {
                     return Err(1);
                 }
                 u.handler = reovim_api_dispatch_native(
-                    if t.len == 0 {
+                    if t.length == 0 {
                         c"".as_ptr().cast()
                     } else {
-                        t.data.chunk
+                        t.data.chunk_ptr
                     },
-                    t.len as usize,
+                    t.length as usize,
                     &mut u.unpack_error,
                 );
             }
@@ -939,7 +892,7 @@ fn header(u: &mut Unpacker) -> bool {
                 true
             }
             Err(1) => {
-                mpack_tokbuf_init(&mut u.reader);
+                u.reader.reset();
                 false
             }
             Err(_) => {
@@ -962,17 +915,17 @@ fn redraw(u: &mut Unpacker) -> bool {
     unsafe {
         let parsed = InputCursor::with_raw(&mut data, &mut size, |cursor| -> Result<(), i32> {
             if u.state == 10 {
-                u.events = cursor.read_typed(ARRAY)?.len as i32;
+                u.events = cursor.read_typed(ARRAY)?.length as i32;
             }
             if matches!(u.state, 10 | 11) {
-                u.calls = cursor.read_typed(ARRAY)?.len as i32;
+                u.calls = cursor.read_typed(ARRAY)?.length as i32;
                 let old = u.calls;
                 u.calls = old.wrapping_sub(1);
                 if old == 0 {
                     return Err(2);
                 }
                 let t = cursor.read_typed(STR)?;
-                let len = t.len as usize;
+                let len = t.length as usize;
                 if len > cursor.remaining() {
                     return Err(1);
                 }
@@ -1000,7 +953,7 @@ fn redraw(u: &mut Unpacker) -> bool {
                 };
             }
             if u.state == 14 {
-                if cursor.read_typed(ARRAY)?.len as i32 != 5 {
+                if cursor.read_typed(ARRAY)?.length as i32 != 5 {
                     return Err(2);
                 }
                 for arg in &mut g.args {
@@ -1008,7 +961,7 @@ fn redraw(u: &mut Unpacker) -> bool {
                 }
                 // Upstream casts to int and only asserts in debug builds; a count past
                 // i32::MAX can never be satisfied, so reject it as a decode error.
-                g.count = i32::try_from(cursor.read_typed(ARRAY)?.len).map_err(|_| 2)?;
+                g.count = i32::try_from(cursor.read_typed(ARRAY)?.length).map_err(|_| 2)?;
                 g.cell = 0;
                 g.column = 0;
                 g.attr = -1;
@@ -1019,12 +972,12 @@ fn redraw(u: &mut Unpacker) -> bool {
             if u.state == 15 {
                 while g.cell != g.count {
                     assert!(g.cell < g.count);
-                    let count = cursor.read_typed(ARRAY)?.len as i32;
+                    let count = cursor.read_typed(ARRAY)?.length as i32;
                     if !(1..=3).contains(&count) {
                         return Err(2);
                     }
                     let t = cursor.read_typed(STR)?;
-                    let len = t.len as usize;
+                    let len = t.length as usize;
                     if len > cursor.remaining() {
                         return Err(1);
                     }
@@ -1291,7 +1244,7 @@ pub unsafe extern "C" fn reovim_unpack_keydict(
     unsafe {
         InputCursor::with_raw(data, size, |cursor| {
             let count = match cursor.read_token() {
-                Ok(t) if t.kind == MAP => t.len as usize,
+                Ok(t) if t.kind == MAP => t.length as usize,
                 _ => {
                     *error = reovim_xstrdup(c"is not a dict".as_ptr().cast());
                     return false;
@@ -1500,27 +1453,18 @@ mod tests {
     fn decode_scalar_values_handles_widths_and_floats() {
         assert_eq!(
             decode_unsigned(Value {
-                low: 0x5678_9abc,
-                high: 0x0000_1234,
+                lo: 0x5678_9abc,
+                hi: 0x0000_1234,
             }),
             0x0000_1234_5678_9abc
         );
-        assert_eq!(decode_signed(Value { low: 0x80, high: 0 }, 1), -128);
+        assert_eq!(decode_signed(Value { lo: 0x80, hi: 0 }, 1), -128);
+        assert_eq!(decode_signed(Value { lo: 0x8000, hi: 0 }, 2), -32768);
         assert_eq!(
             decode_signed(
                 Value {
-                    low: 0x8000,
-                    high: 0
-                },
-                2
-            ),
-            -32768
-        );
-        assert_eq!(
-            decode_signed(
-                Value {
-                    low: 0xffff_ffff,
-                    high: 0xffff_ffff,
+                    lo: 0xffff_ffff,
+                    hi: 0xffff_ffff,
                 },
                 8
             ),
@@ -1529,8 +1473,8 @@ mod tests {
         assert_eq!(
             decode_floating(
                 Value {
-                    low: 2.5f32.to_bits(),
-                    high: 0,
+                    lo: 2.5f32.to_bits(),
+                    hi: 0,
                 },
                 4
             ),
@@ -1540,8 +1484,8 @@ mod tests {
         assert_eq!(
             decode_floating(
                 Value {
-                    low: f64_bits as u32,
-                    high: (f64_bits >> 32) as u32,
+                    lo: f64_bits as u32,
+                    hi: (f64_bits >> 32) as u32,
                 },
                 8
             ),
@@ -1553,9 +1497,9 @@ mod tests {
     fn token_typed_decoders_handle_scalars_and_reject_mismatched_kinds() {
         let uint_tok = Token {
             kind: UINT,
-            len: 4,
+            length: 4,
             data: TokenData {
-                value: Value { low: 42, high: 0 },
+                value: Value { lo: 42, hi: 0 },
             },
         };
         assert_eq!(uint_tok.as_u64(), Some(42));
@@ -1566,9 +1510,9 @@ mod tests {
 
         let sint_tok = Token {
             kind: SINT,
-            len: 1,
+            length: 1,
             data: TokenData {
-                value: Value { low: 0xff, high: 0 },
+                value: Value { lo: 0xff, hi: 0 },
             },
         };
         assert_eq!(sint_tok.as_u64(), None);
@@ -1576,9 +1520,9 @@ mod tests {
 
         let bool_tok = Token {
             kind: BOOL,
-            len: 1,
+            length: 1,
             data: TokenData {
-                value: Value { low: 1, high: 0 },
+                value: Value { lo: 1, hi: 0 },
             },
         };
         assert_eq!(bool_tok.as_bool(), Some(true));
@@ -1586,9 +1530,9 @@ mod tests {
 
         let arr_tok = Token {
             kind: ARRAY,
-            len: 3,
+            length: 3,
             data: TokenData {
-                value: Value { low: 0, high: 0 },
+                value: Value { lo: 0, hi: 0 },
             },
         };
         assert!(arr_tok.scalar_value().is_none());
@@ -1686,7 +1630,7 @@ mod tests {
     fn token_default_and_key_field_kind_decode() {
         let t = Token::default();
         assert_eq!(t.kind, 0);
-        assert_eq!(t.len, 0);
+        assert_eq!(t.length, 0);
         assert_eq!(t.as_u64(), None);
 
         assert_eq!(KeyFieldKind::from_raw(1), Some(KeyFieldKind::Boolean));

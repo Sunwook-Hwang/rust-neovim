@@ -1098,62 +1098,73 @@ pub fn parser_pop_in_slice(items: &mut [Node], size: &mut u32) -> Option<usize> 
     Some(top_idx)
 }
 
+/// Pure Safe Rust msgpack value skipper matching `mpack_parse(..., nop, nop)`.
+pub fn skip_value_slice(buf: &[u8]) -> (i32, usize) {
+    let mut reader = UnpackerReader::default();
+    let mut stack = [0usize; MPACK_MAX_OBJECT_DEPTH as usize + 1];
+    stack[0] = 1;
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+
+    while pos < buf.len() {
+        let (status, n, tok) = read_slice(&mut reader, &buf[pos..]);
+        if status == MPACK_EOF {
+            pos += n;
+            continue;
+        }
+        if status == MPACK_ERROR {
+            return (MPACK_ERROR, pos);
+        }
+        pos += n;
+
+        match tok.kind {
+            MPACK_TOKEN_ARRAY if tok.length > 0 => {
+                if depth + 1 > MPACK_MAX_OBJECT_DEPTH as usize {
+                    return (MPACK_NOMEM, pos);
+                }
+                stack[depth] -= 1;
+                depth += 1;
+                stack[depth] = tok.length as usize;
+                continue;
+            }
+            MPACK_TOKEN_MAP if tok.length > 0 => {
+                if depth + 1 > MPACK_MAX_OBJECT_DEPTH as usize {
+                    return (MPACK_NOMEM, pos);
+                }
+                stack[depth] -= 1;
+                depth += 1;
+                stack[depth] = (tok.length as usize).saturating_mul(2);
+                continue;
+            }
+            MPACK_TOKEN_STR | MPACK_TOKEN_BIN | MPACK_TOKEN_EXT if tok.length > 0 => {
+                // `read_slice` has set `reader.passthrough = tok.length`; wait for chunks.
+                continue;
+            }
+            MPACK_TOKEN_CHUNK => {
+                if reader.passthrough > 0 {
+                    continue;
+                }
+                stack[depth] -= 1;
+            }
+            _ => {
+                stack[depth] -= 1;
+            }
+        }
+
+        while stack[depth] == 0 {
+            if depth == 0 {
+                return (MPACK_OK, pos);
+            }
+            depth -= 1;
+        }
+    }
+
+    (MPACK_EOF, pos)
+}
+
 // ---------------------------------------------------------------------------
 // Thin C-ABI-compatible adapters for existing #[repr(C)] call sites
 // ---------------------------------------------------------------------------
-
-/// # Safety
-/// `reader` must be a valid writable pointer to an `UnpackerReader`.
-#[inline]
-pub unsafe fn tokbuf_init(reader: *mut UnpackerReader) {
-    // SAFETY: Caller guarantees `reader` points to a valid writable `UnpackerReader`.
-    unsafe { (*reader).reset() };
-}
-
-/// # Safety
-/// `data`, `size`, and `token` must be valid non-null pointers, and `*data` must
-/// be readable for `*size` bytes.
-#[inline]
-pub unsafe fn rtoken(data: *mut *const u8, size: *mut usize, token: *mut Token) -> i32 {
-    // SAFETY: Caller guarantees valid pointers and `*size` readable bytes at `*data`.
-    unsafe {
-        let slice = if *size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*data, *size)
-        };
-        let (st, n, tok) = rtoken_slice(slice);
-        *data = (*data).add(n);
-        *size -= n;
-        *token = tok;
-        st
-    }
-}
-
-/// # Safety
-/// `reader`, `data`, `size`, and `token` must be valid non-null pointers, and
-/// `*data` must be readable for `*size` bytes.
-#[inline]
-pub unsafe fn read(
-    reader: *mut UnpackerReader,
-    data: *mut *const u8,
-    size: *mut usize,
-    token: *mut Token,
-) -> i32 {
-    // SAFETY: Caller guarantees valid pointers and `*size` readable bytes at `*data`.
-    unsafe {
-        let slice = if *size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*data, *size)
-        };
-        let (st, n, tok) = read_slice(&mut *reader, slice);
-        *data = (*data).add(n);
-        *size -= n;
-        *token = tok;
-        st
-    }
-}
 
 /// # Safety
 /// `parser` must point to a `Parser` struct with at least `capacity + 1` nodes
@@ -1161,7 +1172,7 @@ pub unsafe fn read(
 pub unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
     // SAFETY: Caller guarantees `parser` has storage for `capacity + 1` (or `MPACK_MAX_OBJECT_DEPTH + 1`) nodes.
     unsafe {
-        tokbuf_init(&raw mut (*parser).tokbuf);
+        (*parser).tokbuf.reset();
         (*parser).data.pointer = ptr::null_mut();
         (*parser).capacity = if capacity != 0 {
             capacity
@@ -1247,10 +1258,13 @@ pub unsafe fn parse(
             return MPACK_EXCEPTION;
         }
         while *size != 0 && status != 0 {
-            let mut tok = Token::default();
             let buf_save = *data;
             let len_save = *size;
-            status = read(&raw mut (*parser).tokbuf, data, size, &raw mut tok);
+            let slice = core::slice::from_raw_parts(*data, *size);
+            let (st, n, tok) = read_slice(&mut (*parser).tokbuf, slice);
+            *data = (*data).add(n);
+            *size -= n;
+            status = st;
             if status == MPACK_EOF {
                 continue;
             }

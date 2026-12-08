@@ -49,30 +49,6 @@ pub(super) fn ui_client_get_redraw_handler(name: &[u8], error: Option<&mut Error
     }
 }
 
-pub(super) fn mpack_tokbuf_init(reader: &mut super::unpacker::Reader) {
-    // SAFETY: `Reader` is layout-compatible with `mpack::TokBuf`.
-    unsafe { crate::mpack::tokbuf_init((reader as *mut super::unpacker::Reader).cast()) }
-}
-
-pub(super) unsafe fn mpack_read(
-    reader: *mut super::unpacker::Reader,
-    data: *mut *const u8,
-    size: *mut usize,
-    token: *mut super::unpacker::Token,
-) -> i32 {
-    // SAFETY: `Reader` and `Token` are layout-compatible with `crate::mpack` types; caller upholds pointer validity.
-    unsafe { crate::mpack::read(reader.cast(), data, size, token.cast()) }
-}
-
-pub(super) unsafe fn mpack_rtoken(
-    data: *mut *const u8,
-    size: *mut usize,
-    token: *mut super::unpacker::Token,
-) -> i32 {
-    // SAFETY: `Token` is layout-compatible with `crate::mpack::Token`; caller upholds pointer validity.
-    unsafe { crate::mpack::rtoken(data, size, token.cast()) }
-}
-
 pub(super) fn parser_init(parser: &mut Parser, capacity: u32) {
     // SAFETY: `Parser` is layout-compatible with `crate::mpack::Parser`.
     unsafe { crate::mpack::parser_init((parser as *mut Parser).cast(), capacity) }
