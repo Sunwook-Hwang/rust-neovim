@@ -18,7 +18,7 @@ pub(crate) fn set_mark(name: i32, position: &mut Position, number: i32) -> i32 {
     }
 }
 
-funcs_retired::builtin_wrappers!(@nohost;
+funcs_retired::builtin_wrappers!(@typed;
     f_byte2line => super::reovim_f_byte2line,
     f_charcol => super::reovim_f_charcol,
     f_col => super::reovim_f_col,
