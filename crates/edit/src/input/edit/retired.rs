@@ -36,12 +36,6 @@ pub(super) static ins_need_undo: SyncCell<bool> = SyncCell::new(false);
 /// `TriState dont_sync_undo = kFalse`.
 pub(crate) static dont_sync_undo: SyncCell<i32> = SyncCell::new(0);
 pub(crate) static o_lnum: SyncCell<i32> = SyncCell::new(0);
-pub(super) static replace_stack: SyncCell<crate::storage::updates::Vector<u8>> =
-    SyncCell::new(crate::storage::updates::Vector {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    });
 pub(crate) static pc_status: SyncCell<i32> = SyncCell::new(0);
 pub(crate) static pc_schar: SyncCell<u32> = SyncCell::new(0);
 pub(crate) static pc_attr: SyncCell<i32> = SyncCell::new(0);
@@ -157,8 +151,14 @@ entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,t
 entry!("get_last_insert",entry_get_last_insert,()->ApiString,super::reovim_get_last_insert());
 entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save());
 entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
-entry!("replace_push_nul",entry_replace_push_nul,()->(),super::reovim_replace_push_nul());
-entry!("replace_join",entry_replace_join,(off:i32)->(),super::reovim_replace_join(off));
+#[unsafe(export_name = "replace_push_nul")]
+pub extern "C" fn entry_replace_push_nul() {
+    super::reovim_replace_push_nul();
+}
+#[unsafe(export_name = "replace_join")]
+pub extern "C" fn entry_replace_join(off: i32) {
+    super::reovim_replace_join(off);
+}
 entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c));
 entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,text::reovim_ins_copychar(lnum));
 entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,ui::reovim_get_nolist_virtcol());

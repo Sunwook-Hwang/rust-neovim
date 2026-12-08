@@ -76,12 +76,7 @@ fn white(character: i32) -> bool {
 pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_move: i32) {
     unsafe {
         super::super::buffer::reovim_stop_redo_ins();
-        crate::allocation::reovim_xfree((*crate::input::edit::edit_hf::stack()).items.cast());
-        *crate::input::edit::edit_hf::stack() = crate::storage::updates::Vector {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
+        super::replace_stack_clear();
         let inserted = super::super::buffer::reovim_get_inserted();
         let added = if inserted.data.is_null() {
             0
