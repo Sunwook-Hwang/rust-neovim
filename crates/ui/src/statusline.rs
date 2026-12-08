@@ -1181,6 +1181,31 @@ fn find_stl_items_past_cutoff(active_items: &[StatusItem], cutoff: *mut u8) -> O
     active_items.iter().position(|item| item.start > cutoff)
 }
 
+/// Pure Safe Rust in-place statusline truncation: replaces `buf[..removed]` with a single `'<'`
+/// marker and shifts `buf[removed..]` left to index `1`.
+fn truncate_stl_slice_with_marker(buf: &mut [u8], removed: usize) {
+    debug_assert!(removed >= 1 && removed <= buf.len());
+    buf.copy_within(removed.., 1);
+    buf[0] = b'<';
+}
+
+/// Pure Safe Rust in-place right shift for statusline separator expansion and right-alignment.
+fn shift_stl_slice_right(buf: &mut [u8], live_len: usize, shift_bytes: usize) {
+    debug_assert!(live_len + shift_bytes <= buf.len());
+    buf.copy_within(..live_len, shift_bytes);
+}
+
+/// Pure Safe Rust builder for re-evaluated `%{%...%}` statusline formats:
+/// concatenates `prefix`, `evaluated`, `"%}"`, and `suffix`.
+fn build_stl_reeval_format(prefix: &[u8], evaluated: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(prefix.len() + evaluated.len() + suffix.len() + 2);
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(evaluated);
+    out.extend_from_slice(b"%}");
+    out.extend_from_slice(suffix);
+    out
+}
+
 /// Adjusts item `start` pointers in `items` after removing `removed` bytes at `truncation`
 /// and inserting the 1-byte `<` marker.
 fn shift_stl_items_after_truncation(
@@ -1413,13 +1438,10 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     ) as usize;
                 }
                 let truncation_end = truncation.add(removed);
-                ptr::copy(
-                    truncation_end,
-                    truncation.add(1),
-                    end.offset_from(truncation_end) as usize + 1,
-                );
+                let tail_len = end.offset_from(truncation_end) as usize + 1;
+                let trunc_slice = core::slice::from_raw_parts_mut(truncation, removed + tail_len);
+                truncate_stl_slice_with_marker(trunc_slice, removed);
                 end = end.sub(removed - 1);
-                *truncation = b'<';
                 let tail_offset = (item_index - start).max(0) as usize;
                 if tail_offset < active_items.len() {
                     shift_stl_items_after_truncation(
@@ -1473,7 +1495,10 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     let rel = (item_index - start) as usize;
                     let begin = active_items[rel].start;
                     let end = begin.add(displacement);
-                    ptr::copy(begin, end, byte_length(begin) + 1);
+                    let live_with_nul = byte_length(begin) + 1;
+                    let sep_slice_buf =
+                        core::slice::from_raw_parts_mut(begin, live_with_nul + displacement);
+                    shift_stl_slice_right(sep_slice_buf, live_with_nul, displacement);
                     let mut pointer = begin;
                     while pointer < end {
                         pointer = pointer.add(write_cell(pointer, fill));
@@ -1542,12 +1567,9 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                     crate::value::mbyte::retired::utf_composinglike,
                 ) as usize;
             }
-            *begin = b'<';
-            ptr::copy(
-                begin.add(removed),
-                begin.add(1),
-                (*output).offset_from(begin.add(removed)) as usize,
-            );
+            let live_len = (*output).offset_from(begin) as usize;
+            let group_slice = core::slice::from_raw_parts_mut(begin, live_len);
+            truncate_stl_slice_with_marker(group_slice, removed);
             *output = (*output).sub(removed).add(1);
             minimum = minimum.min(maximum);
             loop {
@@ -1579,11 +1601,9 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                     cells = output_end.offset_from(*output) / cell_bytes as isize;
                     bytes = cells as usize * cell_bytes;
                 }
-                ptr::copy(
-                    begin,
-                    begin.add(bytes),
-                    (*output).offset_from(begin) as usize,
-                );
+                let live_len = (*output).offset_from(begin) as usize;
+                let group_slice = core::slice::from_raw_parts_mut(begin, live_len + bytes);
+                shift_stl_slice_right(group_slice, live_len, bytes);
                 *output = (*output).add(bytes);
                 for item in &mut items_slice[group_idx + 1..] {
                     item.start = item.start.add(bytes);
@@ -2093,13 +2113,12 @@ unsafe fn stl_expression(
         let block_start = (*format).sub(1);
         *flag = true;
         let max_len = output_end.offset_from(*output).max(0) as usize;
-        let scan = scan_stl_expression_body(
-            core::ffi::CStr::from_ptr((*format).cast()).to_bytes(),
-            max_len,
-        );
+        let fmt_bytes = core::ffi::CStr::from_ptr((*format).cast()).to_bytes();
+        let scan = scan_stl_expression_body(fmt_bytes, max_len);
         let reevaluate = scan.reevaluate;
         let begin = *output;
-        ptr::copy_nonoverlapping((*format).add(scan.body_start), begin, scan.copy_len);
+        core::slice::from_raw_parts_mut(begin, scan.copy_len)
+            .copy_from_slice(&fmt_bytes[scan.body_start..scan.body_start + scan.copy_len]);
         *output = begin.add(scan.copy_len);
         *format = (*format).add(scan.body_start + scan.copy_len);
         if !scan.closed {
@@ -2195,18 +2214,12 @@ unsafe fn stl_expression(
         };
         if contains_percent {
             let parsed = block_start.offset_from(*used_format) as usize;
-            let text_length = byte_length(*text);
-            let format_length = byte_length(*format);
+            let prefix = core::slice::from_raw_parts(*used_format, parsed);
+            let evaluated = core::ffi::CStr::from_ptr((*text).cast()).to_bytes();
+            let suffix = core::ffi::CStr::from_ptr((*format).cast()).to_bytes();
+            let built = build_stl_reeval_format(prefix, evaluated, suffix);
             let new_format =
-                crate::allocation::reovim_xmalloc(parsed + text_length + format_length + 3)
-                    .cast::<u8>();
-            ptr::copy_nonoverlapping(*used_format, new_format, parsed);
-            ptr::copy_nonoverlapping(*text, new_format.add(parsed), text_length);
-            let end = new_format.add(parsed + text_length);
-            *end = b'%';
-            *end.add(1) = b'}';
-            ptr::copy_nonoverlapping(*format, end.add(2), format_length);
-            *end.add(2 + format_length) = 0;
+                crate::allocation::reovim_xmemdupz(built.as_ptr().cast(), built.len()).cast::<u8>();
             if *used_format != original_format {
                 crate::allocation::reovim_xfree((*used_format).cast());
             }
@@ -3452,5 +3465,19 @@ mod layout_tests {
         assert_eq!(copy_stl_literal_run(b"0123456789", &mut out), 8);
         assert_eq!(&out, b"01234567");
         assert_eq!(copy_stl_literal_run(b"%f", &mut out), 0);
+    }
+
+    #[test]
+    fn stl_truncate_shift_and_reeval_format_builders_are_pure_safe_rust() {
+        let mut trunc = *b"abcdef\0";
+        truncate_stl_slice_with_marker(&mut trunc, 3);
+        assert_eq!(&trunc[..5], b"<def\0");
+
+        let mut shift = *b"hi\0....";
+        shift_stl_slice_right(&mut shift, 3, 2);
+        assert_eq!(&shift[2..5], b"hi\0");
+
+        let reeval = build_stl_reeval_format(b"pre:", b"%f", b":post");
+        assert_eq!(reeval, b"pre:%f%}:post");
     }
 }
