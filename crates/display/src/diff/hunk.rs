@@ -179,6 +179,7 @@ unsafe fn reovim_extract_hunk_internal(array: &GArray, index: &mut i32) -> Optio
     if *index >= array.len {
         return None;
     }
+    // SAFETY: `*index < array.len` and `array.data` points to `array.len` initialized `Hunk`s.
     let hunk = unsafe { *array.data.cast::<Hunk>().add(*index as usize) };
     *index += 1;
     Some(hunk)

@@ -1384,10 +1384,10 @@ fn no_write_message_buf(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
     let Some(b) = live_buf else {
         return;
     };
-    // SAFETY: `ch` is a live terminal channel ID belonging to `b` on the main thread.
-    let running = b
-        .terminal_channel()
-        .is_some_and(|ch| unsafe { super::host::job_running(ch) });
+    let running = b.terminal_channel().is_some_and(|ch| {
+        // SAFETY: `ch` is a live terminal channel ID belonging to `b` on the main thread.
+        unsafe { super::host::job_running(ch) }
+    });
     super::host::modified_buffer_error(running, Some(b.number()));
 }
 export!(live_buf reovim_no_write_message_buf,no_write_message_buf,()->());
