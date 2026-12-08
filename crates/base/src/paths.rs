@@ -393,7 +393,9 @@ pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
     // SAFETY: `p` is non-null and NUL-terminated; `alpha` obeys the host predicate contract.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        p.add(tail_start_offset(bytes, flags, |b| alpha(i32::from(b)) != 0))
+        p.add(tail_start_offset(bytes, flags, |b| {
+            alpha(i32::from(b)) != 0
+        }))
     }
 }
 /// # Safety
@@ -786,8 +788,14 @@ mod tests {
         );
         assert_eq!(&buf[..new_len], "a/e\u{0301}/file.rs".as_bytes());
 
-        assert_eq!(past_head_bytes(b"///foo", UNIX, |b| b.is_ascii_alphabetic()), b"foo");
-        assert_eq!(tail_start_offset(b"/a/b/c", UNIX, |b| b.is_ascii_alphabetic()), 5);
+        assert_eq!(
+            past_head_bytes(b"///foo", UNIX, |b| b.is_ascii_alphabetic()),
+            b"foo"
+        );
+        assert_eq!(
+            tail_start_offset(b"/a/b/c", UNIX, |b| b.is_ascii_alphabetic()),
+            5
+        );
         assert!(ends_with_separator(b"/dir/", UNIX));
         assert!(!ends_with_separator(b"/dir", UNIX));
         assert!(!ends_with_separator(b"", UNIX));

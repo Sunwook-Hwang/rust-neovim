@@ -186,11 +186,7 @@ fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWin
                 tab.first_win_mut()
             };
             while let Some(mut win) = win_opt {
-                if win
-                    .as_ref()
-                    .buffer()
-                    .is_some_and(|wb| wb.raw() == b.raw())
-                {
+                if win.as_ref().buffer().is_some_and(|wb| wb.raw() == b.raw()) {
                     f(&mut win);
                 }
                 win_opt = win.into_next();
@@ -494,15 +490,7 @@ pub(crate) fn get_lines(
     };
     let mut sink = LineSink::for_output(state, &mut out);
     init_lines(&mut sink, size, arena);
-    collect_into(
-        b,
-        size,
-        start,
-        0,
-        c != (1u64 << 63),
-        Some(&mut sink),
-        arena,
-    );
+    collect_into(b, size, start, 0, c != (1u64 << 63), Some(&mut sink), arena);
     out
 }
 
@@ -1105,13 +1093,7 @@ fn set_text(
                 let pos = win.read(win_fields::CURSOR);
                 if pos.line >= sr as i32 && pos.line <= er as i32 {
                     fix_columns(
-                        win,
-                        sr as i32,
-                        sc as i32,
-                        er as i32,
-                        ec as i32,
-                        n as i32,
-                        last_cols,
+                        win, sr as i32, sc as i32, er as i32, ec as i32, n as i32, last_cols,
                     );
                 } else {
                     fix_cursor(win, sr as i32, er as i32, extra);
@@ -1290,7 +1272,10 @@ fn find_mark(b: BufferRef, name: String, e: &mut Error) -> Option<value::marks::
             *name.data as i32,
         );
         if mark.is_null() {
-            (None, (!name.data.is_null()).then(|| helpers::bytes(name.data)))
+            (
+                None,
+                (!name.data.is_null()).then(|| helpers::bytes(name.data)),
+            )
         } else {
             (Some(*mark), None)
         }

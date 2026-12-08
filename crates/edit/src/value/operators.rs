@@ -99,9 +99,7 @@ fn global_rw_at<T: Copy, const N: usize>(
             .checked_add(core::mem::size_of::<T>())
             .is_some_and(|end| end <= N)
     );
-    assert!(
-        core::mem::align_of::<T>() <= 8 && offset.is_multiple_of(core::mem::align_of::<T>())
-    );
+    assert!(core::mem::align_of::<T>() <= 8 && offset.is_multiple_of(core::mem::align_of::<T>()));
     // SAFETY: Single-threaded editor runtime; `slot` is 8-byte aligned `Align8<N>` and bounds/alignment were checked.
     unsafe {
         let ptr = slot.get().cast::<u8>().add(offset).cast::<T>();
@@ -272,7 +270,10 @@ fn curwin_ve_flags() -> u32 {
 #[inline]
 fn is_dos_fileformat(b: LiveBuffer<'_>) -> bool {
     b.read(buf::BINARY) == 0
-        && !matches!(b.read_cstr_bytes(buf::FORMAT).first().copied(), Some(b'u' | b'm'))
+        && !matches!(
+            b.read_cstr_bytes(buf::FORMAT).first().copied(),
+            Some(b'u' | b'm')
+        )
 }
 
 #[inline]
@@ -336,12 +337,7 @@ fn pos_line_tail_len(pos: Position) -> i32 {
     crate::cursor::buf_line_len(crate::cursor::curbuf(), pos.line) - pos.col
 }
 
-fn inc_pos_on_slice(
-    pos: &mut Position,
-    line: &[u8],
-    line_count: i32,
-    arabic_shaping: bool,
-) -> i32 {
+fn inc_pos_on_slice(pos: &mut Position, line: &[u8], line_count: i32, arabic_shaping: bool) -> i32 {
     if pos.col != i32::MAX
         && let Ok(col) = usize::try_from(pos.col)
         && col < line.len()
@@ -1074,9 +1070,8 @@ fn shift_line(left: bool, round: bool, amount: i32, call_changed_bytes: i32) {
     let sw_val = b.read(buf::SHIFTWIDTH);
     let ts_val = b.read(buf::TABSTOP_VALUE);
     let vts_array = b.read(buf::TABSTOPS);
-    let vreplace = (read_global::<i32, _>(&crate::startup::globals_retired::State)
-        & VREPLACE_FLAG)
-        != 0;
+    let vreplace =
+        (read_global::<i32, _>(&crate::startup::globals_retired::State) & VREPLACE_FLAG) != 0;
 
     // SAFETY: Single-threaded editor runtime; `vts_array` (if non-null) and indent state are live.
     unsafe {
@@ -1875,7 +1870,8 @@ fn charwise_block_prep(
         if end_vcol_checked {
             let end_idx = usize::try_from(endcol).ok();
             let at_end = end_idx.and_then(|i| p.get(i).copied()).unwrap_or(0) == 0;
-            let on_lead = end_idx.is_some_and(|i| crate::value::mbyte::utf_head_off_slice(p, i) == 0);
+            let on_lead =
+                end_idx.is_some_and(|i| crate::value::mbyte::utf_head_off_slice(p, i) == 0);
             if at_end || (cs + end.extra < ce && on_lead) {
                 if start.line == end.line && start.col == end.col {
                     // Special case: inside a single char
@@ -2005,8 +2001,8 @@ fn op_colon(oap: &mut OperatorArguments) {
 
         // When using !! on a closed fold the range ".!" works best to operate
         // on, it will be made the whole closed fold later.
-        let end_of_start_fold = crate::fold::finish::closed_fold(start.line)
-            .map_or(start.line, |(_, last)| last);
+        let end_of_start_fold =
+            crate::fold::finish::closed_fold(start.line).map_or(start.line, |(_, last)| last);
         if end.line != start.line && end.line != end_of_start_fold {
             // Make it a range with the end line.
             crate::input::buffer::reovim_stuffcharReadbuff(i32::from(b','));
@@ -2058,9 +2054,7 @@ fn get_op_vcol(oap: &mut OperatorArguments, redo_visual_vcol: i32, initial: bool
     let mut start = 0;
     let mut end = 0;
 
-    if reovim_base::editor_globals::visual_mode() != 22
-        || (!initial && oap.end.col < view_width)
-    {
+    if reovim_base::editor_globals::visual_mode() != 22 || (!initial && oap.end.col < view_width) {
         return;
     }
 
@@ -2391,15 +2385,18 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
                             oap.start_column,
                         );
                     }
-                    let built =
-                        crate::cursor::with_buf_line(crate::cursor::curbuf(), linenr, |old_slice| {
+                    let built = crate::cursor::with_buf_line(
+                        crate::cursor::curbuf(),
+                        linenr,
+                        |old_slice| {
                             build_block_change_line(
                                 old_slice,
                                 bd.textcol as usize,
                                 vpos.extra as usize,
                                 &ins_text,
                             )
-                        });
+                        },
+                    );
                     ml_replace_line(linenr, built);
                     ops_hf::splice_cols(linenr - 1, bd.textcol, 0, vpos.extra + ins_len);
                 }
@@ -2647,10 +2644,7 @@ fn find_addsub_target(line: &[u8], cfg: AddsubScanConfig) -> AddsubScanOutcome {
             {
                 col += 1;
             }
-            while col > 0
-                && at(col - 1).is_ascii_digit()
-                && !(cfg.do_alpha && is_alpha(at(col)))
-            {
+            while col > 0 && at(col - 1).is_ascii_digit() && !(cfg.do_alpha && is_alpha(at(col))) {
                 col -= 1;
             }
         }
@@ -3278,7 +3272,11 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
         } else {
             let mut last_check = 100000i64;
             let mut line_count_selected = 0;
-            let eol_size = if is_dos_fileformat(curbuf_live()) { 2 } else { 1 };
+            let eol_size = if is_dos_fileformat(curbuf_live()) {
+                2
+            } else {
+                1
+            };
             let cur = cursor_pos();
 
             if l_visual_active {
@@ -3618,11 +3616,11 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                         if cur_line == oap.end.line {
                             // oap->end has to be recalculated when
                             // the tab breaks
-                            end_vcol =
-                                crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra);
+                            end_vcol = crate::cursor::reovim_getviscol2(oap.end.col, oap.end.extra);
                         }
-                        let _ =
-                            crate::cursor::reovim_coladvance_force(crate::cursor::reovim_getviscol());
+                        let _ = crate::cursor::reovim_coladvance_force(
+                            crate::cursor::reovim_getviscol(),
+                        );
                         if cursor_pos().line == oap.end.line {
                             let _ = crate::cursor::reovim_getvpos(
                                 crate::cursor::curwin(),
@@ -3829,7 +3827,8 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         if oap.start.line == orig.line && bd.is_max == 0 && !did_indent {
             let t = crate::cursor::reovim_getviscol2(orig.col, orig.extra);
 
-            if oap.operation == OP_INSERT && oap.start.col + oap.start.extra != orig.col + orig.extra
+            if oap.operation == OP_INSERT
+                && oap.start.col + oap.start.extra != orig.col + orig.extra
             {
                 oap.start.col = orig.col;
                 pre_textlen -= t - oap.start_column;
@@ -3901,7 +3900,9 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
                 let ins_len = rem - pre_textlen - offset;
                 if pre_textlen >= 0 && ins_len > 0 {
                     let start_idx = add_clamped.max(0) as usize;
-                    let end_idx = start_idx.saturating_add(ins_len as usize).min(firstline.len());
+                    let end_idx = start_idx
+                        .saturating_add(ins_len as usize)
+                        .min(firstline.len());
                     Some(firstline[start_idx..end_idx].to_vec())
                 } else {
                     None
@@ -4092,8 +4093,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     ); // cancel 'U' command
                 }
             } else {
-                let virt =
-                    read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0;
+                let virt = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0;
                 if virt {
                     // For virtualedit: break the tabs that are partly included.
                     if gchar_at_pos(oap.start) == i32::from(TAB) {
@@ -4111,10 +4111,8 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                         );
                         oap.start = cursor_pos();
                         if oap.line_count == 1 {
-                            let _ = crate::cursor::reovim_coladvance(
-                                crate::cursor::curwin(),
-                                endcol,
-                            );
+                            let _ =
+                                crate::cursor::reovim_coladvance(crate::cursor::curwin(), endcol);
                             let cpos = cursor_pos();
                             oap.end.col = cpos.col;
                             oap.end.extra = cpos.extra;
@@ -4398,7 +4396,13 @@ fn finish_pending_visual_selection(
         } else {
             let w = crate::cursor::curwin();
             if vis_mode != CTRL_V {
-                crate::cursor::plines::vvcol(w, &mut oap.end, None, None, Some(&mut oap.end_column));
+                crate::cursor::plines::vvcol(
+                    w,
+                    &mut oap.end,
+                    None,
+                    None,
+                    Some(&mut oap.end_column),
+                );
             }
             if vis_mode == CTRL_V || oap.line_count <= 1 {
                 if vis_mode != CTRL_V {
@@ -4503,14 +4507,13 @@ fn finish_pending_visual_selection(
         oap.motion = MT_LINE_WISE;
     } else if vis_mode == i32::from(b'v') {
         oap.motion = MT_CHAR_WISE;
-        let end_on_nul =
-            crate::cursor::with_buf_line(crate::cursor::curbuf(), oap.end.line, |s| {
-                usize::try_from(oap.end.col)
-                    .ok()
-                    .and_then(|i| s.get(i).copied())
-                    .unwrap_or(0)
-                    == 0
-            });
+        let end_on_nul = crate::cursor::with_buf_line(crate::cursor::curbuf(), oap.end.line, |s| {
+            usize::try_from(oap.end.col)
+                .ok()
+                .and_then(|i| s.get(i).copied())
+                .unwrap_or(0)
+                == 0
+        });
         let virt_zero = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) == 0;
         if end_on_nul && (include_line_break || virt_zero) {
             oap.inclusive = false;
@@ -4640,7 +4643,8 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 if rv.rv_vcol == i32::MAX
                     || reovim_base::editor_globals::visual_mode() == i32::from(b'v')
                 {
-                    let curswant = if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
+                    let curswant = if reovim_base::editor_globals::visual_mode() == i32::from(b'v')
+                    {
                         if rv.rv_line_count <= 1 {
                             let w = crate::cursor::curwin();
                             crate::cursor::viewport::validate_vcol(w);
@@ -4675,13 +4679,11 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                         let mut v = vis;
                         v.col = 0;
                         write_global(&crate::startup::globals_retired::VIsual, v);
-                        let clen =
-                            crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line);
+                        let clen = crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line);
                         with_cursor_mut(|c| c.col = clen);
                     } else {
                         with_cursor_mut(|c| c.col = 0);
-                        let vlen =
-                            crate::cursor::buf_line_len(crate::cursor::curbuf(), vis.line);
+                        let vlen = crate::cursor::buf_line_len(crate::cursor::curbuf(), vis.line);
                         let mut v = vis;
                         v.col = vlen;
                         write_global(&crate::startup::globals_retired::VIsual, v);
@@ -4737,8 +4739,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
             // oap->empty is set when start and end are the same.  The inclusive
             // flag affects this too, unless yanking and the end is on a NUL.
             oap.empty = oap.motion != MT_LINE_WISE
-                && (!oap.inclusive
-                    || (oap.operation == OP_YANK && gchar_at_pos(oap.end) == 0))
+                && (!oap.inclusive || (oap.operation == OP_YANK && gchar_at_pos(oap.end) == 0))
                 && (oap.start.line, oap.start.col, oap.start.extra)
                     == (oap.end.line, oap.end.col, oap.end.extra)
                 && !(read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0
@@ -5538,7 +5539,15 @@ mod tests {
             2
         );
         assert_eq!(
-            compute_join_spaces(b"next", 5, i32::from(b' '), i32::from(b'.'), false, false, true),
+            compute_join_spaces(
+                b"next",
+                5,
+                i32::from(b' '),
+                i32::from(b'.'),
+                false,
+                false,
+                true
+            ),
             1
         );
         assert_eq!(

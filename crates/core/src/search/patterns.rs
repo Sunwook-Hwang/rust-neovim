@@ -966,22 +966,24 @@ fn run_char_search(
     } else {
         0
     };
-    let Some(new_col) = crate::storage::memline::native::with_buf_line(curbuf, pos.line, |line_slice| {
-        retired::with_last_char_bytes(cluster_len_bytes, |target_cluster| {
-            find_char_in_line(
-                line_slice,
-                CharSearchQuery {
-                    start_col: pos.col,
-                    dir,
-                    count,
-                    stop,
-                    until,
-                    target_byte: c,
-                    target_cluster,
-                },
-            )
+    let Some(new_col) =
+        crate::storage::memline::native::with_buf_line(curbuf, pos.line, |line_slice| {
+            retired::with_last_char_bytes(cluster_len_bytes, |target_cluster| {
+                find_char_in_line(
+                    line_slice,
+                    CharSearchQuery {
+                        start_col: pos.col,
+                        dir,
+                        count,
+                        stop,
+                        until,
+                        target_byte: c,
+                        target_cluster,
+                    },
+                )
+            })
         })
-    }) else {
+    else {
         return false;
     };
     pos.col = new_col;
@@ -2605,10 +2607,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                     }
                                     if end.col == matchpos.col {
                                         advance_buf_cluster_col(
-                                            live_buf,
-                                            match_lnum,
-                                            line_count,
-                                            end.col,
+                                            live_buf, match_lnum, line_count, end.col,
                                         )
                                     } else {
                                         end.col
@@ -3535,9 +3534,7 @@ fn findmatchlimit_pos(
                         match directive {
                             Some(PreprocDirective::If) if count == 0 => break 'hash true,
                             Some(PreprocDirective::If) => count -= 1,
-                            Some(PreprocDirective::ElseOrElif)
-                                if init_in == 35 && count == 0 =>
-                            {
+                            Some(PreprocDirective::ElseOrElif) if init_in == 35 && count == 0 => {
                                 break 'hash true;
                             }
                             Some(PreprocDirective::Endif) => count += 1,

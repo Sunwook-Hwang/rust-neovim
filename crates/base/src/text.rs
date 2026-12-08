@@ -728,8 +728,8 @@ pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) 
         }
         let dst_addr = dst.addr();
         let src_addr = src.addr();
-        let disjoint = src_addr.saturating_add(len + 1) <= dst_addr
-            || dst_addr.saturating_add(n) <= src_addr;
+        let disjoint =
+            src_addr.saturating_add(len + 1) <= dst_addr || dst_addr.saturating_add(n) <= src_addr;
         if disjoint {
             let dst_buf = core::slice::from_raw_parts_mut(dst, n);
             let src_buf = if len == 0 {

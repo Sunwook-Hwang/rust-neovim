@@ -796,9 +796,7 @@ pub(crate) unsafe fn pop_object(
                         let index = (*container).size;
                         (*container).size += 1;
                         let pairs = core::slice::from_raw_parts_mut(
-                            (*container)
-                                .items
-                                .cast::<core::mem::MaybeUninit<ApiPair>>(),
+                            (*container).items.cast::<core::mem::MaybeUninit<ApiPair>>(),
                             (*container).capacity,
                         );
                         let pair = pairs[index].as_mut_ptr();
@@ -1256,7 +1254,8 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                         } else {
                             match props.kind {
                                 ARRAY_OBJECT => {
-                                    let list = value::reovim_tv_list_alloc(props.max_index as isize);
+                                    let list =
+                                        value::reovim_tv_list_alloc(props.max_index as isize);
                                     (*list).lua_ref = reference;
                                     (*list).refs += 1;
                                     *current.value = Value {
@@ -1408,9 +1407,7 @@ fn pop_keydict_integer(lua: LuaStack, highlight: bool) -> Result<i64, ConvError>
             0
         } else {
             // SAFETY: `bytes` is a valid non-empty slice from `LuaStack::bytes_at`.
-            i64::from(unsafe {
-                converter_retired::syn_check_group(bytes.as_ptr(), bytes.len())
-            })
+            i64::from(unsafe { converter_retired::syn_check_group(bytes.as_ptr(), bytes.len()) })
         };
         lua.pop(1);
         return Ok(group);
@@ -1516,10 +1513,9 @@ pub(crate) unsafe fn pop_keydict(
                         destination.cast::<ApiString>(),
                         pop_string(lua, arena, error),
                     ),
-                    ApiKind::Array => ptr::write(
-                        destination.cast::<ApiArray>(),
-                        pop_array(lua, arena, error),
-                    ),
+                    ApiKind::Array => {
+                        ptr::write(destination.cast::<ApiArray>(), pop_array(lua, arena, error))
+                    }
                     ApiKind::Dict => ptr::write(
                         destination.cast::<ApiDict>(),
                         pop_dict(lua, false, arena, error),
@@ -1799,10 +1795,7 @@ mod tests {
         lua.pop(1);
 
         lua.push_bool(true);
-        assert_eq!(
-            pop_scalar_api_object(lua, BOOLEAN).map(|o| o.kind),
-            Some(1)
-        );
+        assert_eq!(pop_scalar_api_object(lua, BOOLEAN).map(|o| o.kind), Some(1));
         assert_eq!(pop_scalar_value(lua, BOOLEAN).map(|v| v.kind), Some(7));
         lua.pop(1);
 

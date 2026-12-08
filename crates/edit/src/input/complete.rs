@@ -1509,8 +1509,8 @@ pub(crate) mod host {
             let mut heap = Vec::with_capacity(trimmed.len() + 1);
             heap.extend_from_slice(trimmed);
             heap.push(0);
-            let cstr = CStr::from_bytes_with_nul(&heap)
-                .expect("nul_trimmed guarantees no interior NUL");
+            let cstr =
+                CStr::from_bytes_with_nul(&heap).expect("nul_trimmed guarantees no interior NUL");
             f(cstr)
         }
     }
@@ -4009,7 +4009,11 @@ fn get_insert_callback(kind: i32) -> *mut Callback {
         13 => 1,
         _ => 2,
     };
-    if index == 2 && host::live_curbuf().read_cstr_bytes(host::buf_func_str(index)).is_empty() {
+    if index == 2
+        && host::live_curbuf()
+            .read_cstr_bytes(host::buf_func_str(index))
+            .is_empty()
+    {
         host::global_callbacks()[2]
     } else {
         host::live_curbuf_mut().field_ptr(host::buf_func_cb(index))
@@ -5125,7 +5129,11 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
             let next_win = cur_scan
                 .and_then(|w| host::live_ref(w).next())
                 .map(|w| w.raw())
-                .or_else(|| crate::value::window::host::windows_live_iter().next().map(|w| w.raw()));
+                .or_else(|| {
+                    crate::value::window::host::windows_live_iter()
+                        .next()
+                        .map(|w| w.raw())
+                });
             compl_state(|s| s.scan_window.set(next_win));
             let Some(next_win) = next_win else {
                 break;

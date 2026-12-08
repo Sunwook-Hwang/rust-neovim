@@ -1766,11 +1766,7 @@ export!(reovim_prepend_item, (source:*mut u8, item:*mut u8, item_length:isize) -
     }
 });
 
-fn stropt_handle_keymatch_bytes(
-    original: &[u8],
-    value: &[u8],
-    operation: i32,
-) -> Option<Vec<u8>> {
+fn stropt_handle_keymatch_bytes(original: &[u8], value: &[u8], operation: i32) -> Option<Vec<u8>> {
     if !value.iter().any(|&c| matches!(c, b':' | b',')) {
         return None;
     }
@@ -4408,9 +4404,18 @@ mod optval_tests {
             b"c,a,b"
         );
 
-        assert_eq!(stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(0), 1), b"b,c");
-        assert_eq!(stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(2), 1), b"a,c");
-        assert_eq!(stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(4), 1), b"a,b");
+        assert_eq!(
+            stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(0), 1),
+            b"b,c"
+        );
+        assert_eq!(
+            stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(2), 1),
+            b"a,c"
+        );
+        assert_eq!(
+            stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(4), 1),
+            b"a,b"
+        );
 
         assert_eq!(find_key_item_range(b"foo:1,bar:2", b"bar:"), Some((6, 5)));
         assert_eq!(find_key_item_range(b"foo:1,bar:2", b"baz:"), None);
@@ -4449,10 +4454,24 @@ mod optval_tests {
         assert_eq!(breakat[usize::from(b'@')], 1);
         assert_eq!(breakat[usize::from(b'a')], 0);
 
-        let utf8_len = |s: &[u8]| core::str::from_utf8(s).ok().and_then(|u| u.chars().next()).map_or(1, char::len_utf8);
-        let utf8_ch = |s: &[u8]| core::str::from_utf8(s).ok().and_then(|u| u.chars().next()).map_or(-1, |c| c as i32);
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|u| u.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let utf8_ch = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|u| u.chars().next())
+                .map_or(-1, |c| c as i32)
+        };
         assert!(validate_matchpairs_with(b"(:),{:},[:]", utf8_len, utf8_ch));
-        assert!(validate_matchpairs_with("«:»".as_bytes(), utf8_len, utf8_ch));
+        assert!(validate_matchpairs_with(
+            "«:»".as_bytes(),
+            utf8_len,
+            utf8_ch
+        ));
         assert!(!validate_matchpairs_with(b"(:", utf8_len, utf8_ch));
         assert!(!validate_matchpairs_with(b"a:b:c", utf8_len, utf8_ch));
 
@@ -4462,7 +4481,10 @@ mod optval_tests {
 
         assert_eq!(parse_encoded_hex_escape(b"\\x41z"), Some((Ok(0x41), 4)));
         assert_eq!(parse_encoded_hex_escape(b"\\u00e9"), Some((Ok(0xe9), 6)));
-        assert_eq!(parse_encoded_hex_escape(b"\\U0001f600"), Some((Ok(0x1f600), 10)));
+        assert_eq!(
+            parse_encoded_hex_escape(b"\\U0001f600"),
+            Some((Ok(0x1f600), 10))
+        );
         assert_eq!(parse_encoded_hex_escape(b"\\xzz"), Some((Err(()), 2)));
         assert_eq!(parse_encoded_hex_escape(b"plain"), None);
 
@@ -4480,10 +4502,19 @@ mod optval_tests {
         assert_eq!(find_tty_option_end_offset(b"t_Co"), Some(4));
         assert_eq!(find_tty_option_end_offset(b"textwidth"), None);
 
-        assert_eq!(diffopt_suboption_kind(b"algorithm:"), DiffoptSuboption::Algorithm);
+        assert_eq!(
+            diffopt_suboption_kind(b"algorithm:"),
+            DiffoptSuboption::Algorithm
+        );
         assert_eq!(diffopt_suboption_kind(b"inline:"), DiffoptSuboption::Inline);
-        assert_eq!(diffopt_suboption_kind(b"other:"), DiffoptSuboption::UnknownColon);
-        assert_eq!(diffopt_suboption_kind(b"internal"), DiffoptSuboption::Generic);
+        assert_eq!(
+            diffopt_suboption_kind(b"other:"),
+            DiffoptSuboption::UnknownColon
+        );
+        assert_eq!(
+            diffopt_suboption_kind(b"internal"),
+            DiffoptSuboption::Generic
+        );
 
         assert_eq!(parse_rulerformat_width(b"%15(%l,%c%)"), Some(15));
         assert_eq!(parse_rulerformat_width(b"%-20(%f%)"), Some(20));
@@ -4502,7 +4533,11 @@ mod optval_tests {
         for_each_escaped_comma_item(b"a\\,b,c,", |item| items.push(item.to_vec()));
         assert_eq!(items, vec![b"a\\,b".to_vec(), b"c".to_vec()]);
 
-        assert!(has_shortmess_flag(b"filnxtToOF", b"filnxt", i32::from(b'T')));
+        assert!(has_shortmess_flag(
+            b"filnxtToOF",
+            b"filnxt",
+            i32::from(b'T')
+        ));
         assert!(has_shortmess_flag(b"a", b"filnxt", i32::from(b'f')));
         assert!(!has_shortmess_flag(b"f", b"filnxt", i32::from(b'T')));
 

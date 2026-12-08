@@ -224,7 +224,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
                 const FILEFORMAT_EQ: &[u8] = b"fileformat=";
                 *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
                 *count = 1;
-                **matches = reovim_xmemdupz(FILEFORMAT_EQ.as_ptr().cast(), FILEFORMAT_EQ.len()).cast();
+                **matches =
+                    reovim_xmemdupz(FILEFORMAT_EQ.as_ptr().cast(), FILEFORMAT_EQ.len()).cast();
                 1
             }
             ArgoptAction::DefaultArgopt => {
@@ -744,8 +745,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
 
 fn skip_grep_pattern(e: &Exarg, arg_nonempty: bool) -> *mut u8 {
     let mut p = e.arg;
-    if arg_nonempty
-        && ((15..19).any(|i| e.cmdidx == id(i)) || native::grep_internal(e.cmdidx) != 0)
+    if arg_nonempty && ((15..19).any(|i| e.cmdidx == id(i)) || native::grep_internal(e.cmdidx) != 0)
     {
         p = reovim_vimgrep_pattern(p, ptr::null_mut(), ptr::null_mut());
         if p.is_null() {
@@ -1008,9 +1008,7 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete:
 }
 
 fn collect_list_strings<'a>(list: ListRef<'a>) -> Vec<&'a [u8]> {
-    list.iter()
-        .filter_map(|item| item.as_str_bytes())
-        .collect()
+    list.iter().filter_map(|item| item.as_str_bytes()).collect()
 }
 
 /// # Safety
@@ -1245,10 +1243,7 @@ mod tests {
             format_makeprg_command(b"rg --vimgrep $* --json", b"needle"),
             b"rg --vimgrep needle --json"
         );
-        assert_eq!(
-            format_makeprg_command(b"make", b"-j4"),
-            b"make -j4"
-        );
+        assert_eq!(format_makeprg_command(b"make", b"-j4"), b"make -j4");
     }
 
     #[test]
@@ -1326,7 +1321,11 @@ mod tests {
         let collected = collect_list_strings(ListRef::from_ref(&list));
         assert_eq!(
             collected,
-            vec![b"alpha.rs".as_slice(), b"beta.rs".as_slice(), b"".as_slice()]
+            vec![
+                b"alpha.rs".as_slice(),
+                b"beta.rs".as_slice(),
+                b"".as_slice()
+            ]
         );
     }
 
