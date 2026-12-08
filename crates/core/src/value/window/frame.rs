@@ -7565,10 +7565,10 @@ fn compute_float_comp_pos(input: FloatCompInput) -> (i32, i32) {
 mod frame_geometry_tests {
     use super::{
         FloatCompInput, clamp_win_height, clamp_win_width, compute_available_rows,
-        compute_float_comp_pos, compute_float_relative_row_offset, compute_max_wincount,
-        compute_overflow_skipcol, compute_status_drag_down_base_room, default_scroll_amount,
-        format_cmd_with_count_into, frame_outer_height, frame_outer_width, parse_colorcolumns,
-        parse_foldcolumn_width,
+        compute_fix_cursor_target, compute_float_comp_pos, compute_float_relative_row_offset,
+        compute_max_wincount, compute_overflow_skipcol, compute_status_drag_down_base_room,
+        default_scroll_amount, format_cmd_with_count_into, frame_outer_height, frame_outer_width,
+        leaf_frame_needs_resize, parse_colorcolumns, parse_foldcolumn_width,
     };
 
     #[test]
