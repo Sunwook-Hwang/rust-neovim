@@ -57,7 +57,6 @@ pub(super) fn next_lastmark() -> i32 {
 }
 
 pub(super) const FDO_FLAG_UNDO: u32 = 512;
-pub(super) const IOSIZE: usize = 1025;
 pub(super) const READ_FLAGS: i32 = 0;
 #[cfg(target_os = "macos")]
 pub(super) const WRITE_FLAGS: i32 = 0x200 | 0x1 | 0x800 | 0x100;
@@ -122,12 +121,7 @@ fn format_into_cstr_buf(out: &mut [u8], args: core::fmt::Arguments<'_>) {
     out[pos] = 0;
 }
 
-pub(super) unsafe fn reovim_undo_native_seconds(out: *mut u8, capacity: usize, seconds: i64) {
-    if capacity == 0 {
-        return;
-    }
-    // SAFETY: Caller passes writable `out[..capacity]`.
-    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
+pub(super) fn format_seconds(dst: &mut [u8], seconds: i64) {
     if seconds as u32 == 1 {
         format_into_cstr_buf(dst, format_args!("{seconds} second ago"));
     } else {
@@ -135,27 +129,15 @@ pub(super) unsafe fn reovim_undo_native_seconds(out: *mut u8, capacity: usize, s
     }
 }
 
-pub(super) unsafe fn reovim_undo_native_leaf_prefix(
-    out: *mut u8,
-    capacity: usize,
-    sequence: i32,
-    changes: i32,
-) {
-    if capacity == 0 {
-        return;
-    }
-    // SAFETY: Caller passes writable `out[..capacity]`.
-    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
+pub(super) fn format_leaf_prefix(dst: &mut [u8], sequence: i32, changes: i32) {
     format_into_cstr_buf(dst, format_args!("{sequence:6} {changes:7}  "));
 }
 
-pub(super) unsafe fn reovim_undo_native_leaf_saved(out: *mut u8, capacity: usize, saved: i32) {
-    if capacity == 0 {
+pub(super) fn format_leaf_saved(dst: &mut [u8], saved: i32) {
+    if dst.is_empty() {
         return;
     }
-    // SAFETY: Caller passes writable NUL-terminated `out[..capacity]`.
-    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
-    let used = dst.iter().position(|&b| b == 0).unwrap_or(capacity - 1);
+    let used = dst.iter().position(|&b| b == 0).unwrap_or(dst.len() - 1);
     format_into_cstr_buf(&mut dst[used..], format_args!("  {saved:3}"));
 }
 

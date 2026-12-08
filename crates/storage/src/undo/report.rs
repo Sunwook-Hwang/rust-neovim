@@ -48,41 +48,52 @@ fn pad_cstr_with_spaces(buf: &mut [u8], target_len: usize) {
     }
 }
 
-/// # Safety
-/// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
-pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
-    // SAFETY: Caller guarantees `out` points to `capacity > 0` writable bytes and Native time
-    // providers are initialized.
+fn format_time_slice(dst: &mut [u8], stamp: i64) {
+    if dst.is_empty() {
+        return;
+    }
+    // SAFETY: `time(null)` is thread-safe; `reovim_undo_native_calendar` writes a NUL-terminated string within `dst.len()`.
     unsafe {
         let now = reovim_base::libc_ext::time(ptr::null_mut());
         match classify_time_delta(now, stamp) {
             TimeFormat::SecondsAgo(delta) => {
-                retired::reovim_undo_native_seconds(out, capacity, delta);
+                retired::format_seconds(dst, delta);
             }
             TimeFormat::TimeOfDay => {
                 if retired::reovim_undo_native_calendar(
-                    out,
-                    capacity,
+                    dst.as_mut_ptr(),
+                    dst.len(),
                     stamp,
                     c"%H:%M:%S".as_ptr().cast(),
                 ) == 0
                 {
-                    *out = 0;
+                    dst[0] = 0;
                 }
             }
             TimeFormat::FullDateTime => {
                 if retired::reovim_undo_native_calendar(
-                    out,
-                    capacity,
+                    dst.as_mut_ptr(),
+                    dst.len(),
                     stamp,
                     c"%Y/%m/%d %H:%M:%S".as_ptr().cast(),
                 ) == 0
                 {
-                    *out = 0;
+                    dst[0] = 0;
                 }
             }
         }
     }
+}
+
+/// # Safety
+/// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
+pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
+    if capacity == 0 {
+        return;
+    }
+    // SAFETY: Caller guarantees `out` points to `capacity > 0` writable bytes.
+    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
+    format_time_slice(dst, stamp);
 }
 
 /// # Safety
@@ -119,7 +130,7 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         };
         let mut text = [0u8; 80];
         if !header.is_null() {
-            format_time(text.as_mut_ptr(), text.len(), (*header).time);
+            format_time_slice(&mut text, (*header).time);
         }
         for win in
             WindowIter::from_raw(*crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast())
@@ -146,13 +157,11 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
 }
 
 /// # Safety
-/// Undo tree is well formed; IO buffer and array allocator remain live during list rendering.
+/// Undo tree is well formed and Native messaging services are live during list rendering.
 pub unsafe fn undo_list() {
-    // SAFETY: Caller guarantees current buffer's undo tree is well formed and `IObuff` has
-    // `IOSIZE` writable bytes.
+    // SAFETY: Caller guarantees current buffer's undo tree is well formed on the main thread.
     unsafe {
-        let io_buffer: *mut u8 = super::retired::global_ptr::<u8>(9);
-        let io_capacity = retired::IOSIZE;
+        let mut line_buf = [0u8; 256];
         let mut changes = 1;
         let mark = retired::next_lastmark();
         let no_mark = retired::next_lastmark();
@@ -163,26 +172,22 @@ pub unsafe fn undo_list() {
                 && (*header).walk != mark
                 && (*header).walk != no_mark
             {
-                retired::reovim_undo_native_leaf_prefix(
-                    io_buffer,
-                    io_capacity,
-                    (*header).sequence,
-                    changes,
-                );
-                let len = string_len(io_buffer);
-                format_time(io_buffer.add(len), io_capacity - len, (*header).time);
+                retired::format_leaf_prefix(&mut line_buf, (*header).sequence, changes);
+                let len = line_buf
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(line_buf.len() - 1);
+                format_time_slice(&mut line_buf[len..], (*header).time);
                 if (*header).save_number > 0 {
-                    let io_slice = core::slice::from_raw_parts_mut(io_buffer, io_capacity);
-                    pad_cstr_with_spaces(io_slice, 33);
-                    retired::reovim_undo_native_leaf_saved(
-                        io_buffer,
-                        io_capacity,
-                        (*header).save_number,
-                    );
+                    pad_cstr_with_spaces(&mut line_buf, 33);
+                    retired::format_leaf_saved(&mut line_buf, (*header).save_number);
                 }
-                let final_len = string_len(io_buffer);
+                let final_len = line_buf
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(line_buf.len() - 1);
                 let mut line = Vec::with_capacity(final_len + 1);
-                line.extend_from_slice(core::slice::from_raw_parts(io_buffer, final_len));
+                line.extend_from_slice(&line_buf[..final_len]);
                 line.push(0);
                 entries.push(line);
             }
@@ -271,5 +276,20 @@ mod tests {
         small[..2].copy_from_slice(b"hi");
         pad_cstr_with_spaces(&mut small, 33);
         assert_eq!(&small, b"hi  \0");
+    }
+
+    #[test]
+    fn safe_undo_formatters_render_seconds_prefix_and_saved() {
+        let mut buf = [0u8; 64];
+        retired::format_seconds(&mut buf, 1);
+        assert_eq!(&buf[..13], b"1 second ago\0");
+        retired::format_seconds(&mut buf, 42);
+        assert_eq!(&buf[..15], b"42 seconds ago\0");
+
+        retired::format_leaf_prefix(&mut buf, 3, 12);
+        assert_eq!(&buf[..17], b"     3      12  \0");
+        pad_cstr_with_spaces(&mut buf, 20);
+        retired::format_leaf_saved(&mut buf, 7);
+        assert_eq!(&buf[..26], b"     3      12          7\0");
     }
 }

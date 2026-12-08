@@ -86,27 +86,23 @@ pub unsafe fn visit_entry(
     // SAFETY: Caller supplies a valid NUL-terminated `name` of `len` bytes and live `StateCfg`.
     unsafe {
         let url = reovim_path_with_url(name) != 0;
-        let scratch = h.scratch;
         let mut id = FileId::default();
-        if url {
+        let stored_name = if url {
             if len >= h.maxpath {
                 return false;
             }
-            ptr::copy(name, (*scratch).data, len);
-            *(*scratch).data.add(len) = 0;
-            (*scratch).size = len;
+            CBytes::from_bytes(slice::from_raw_parts(name, len))
         } else {
-            *(*scratch).data = 0;
-            (*scratch).size = 0;
             if !(h.stat)(name, &mut id) {
                 return false;
             }
-        }
+            CBytes::empty()
+        };
         let wild_cbytes = wild.map(CBytes::from_bytes);
         let wild_ptr = wild_cbytes.as_ref().map_or(ptr::null(), |w| w.as_ptr());
         for entry in visited.iter() {
             let same = if url {
-                (h.compare)(entry.name.as_ptr(), (*scratch).data) == 0
+                (h.compare)(entry.name.as_ptr(), stored_name.as_ptr()) == 0
             } else {
                 entry.valid && entry.id == id
             };
@@ -115,8 +111,6 @@ pub unsafe fn visit_entry(
                 return false;
             }
         }
-        let stored_name =
-            CBytes::from_bytes(slice::from_raw_parts((*scratch).data, (*scratch).size));
         visited.push(VisitedEntry {
             wild: wild_cbytes,
             valid: !url,
@@ -127,25 +121,34 @@ pub unsafe fn visit_entry(
     }
 }
 
+fn trim_trailing_separators(path: &[u8], platform: u32) -> usize {
+    let mut len = path.len();
+    while len > 1 && reovim_path_separator(i32::from(path[len - 1]), platform, false) {
+        len -= 1;
+    }
+    len
+}
+
+fn stop_boundary_matches(stop: &[u8], path_len: usize, platform: u32) -> bool {
+    stop.len() <= path_len || reovim_path_separator(i32::from(stop[path_len]), platform, false)
+}
+
 pub unsafe fn in_stoplist(
     path: *const u8,
-    mut len: usize,
+    len: usize,
     stops: &[CBytes],
     platform: u32,
     h: &StateCfg,
 ) -> bool {
     // SAFETY: Caller supplies a readable `path` of at least `len` bytes and live `StateCfg`.
     unsafe {
-        while len > 1 && reovim_path_separator((*path.add(len - 1)).into(), platform, false) {
-            len -= 1;
-        }
-        if len == 0 {
+        let trimmed = trim_trailing_separators(slice::from_raw_parts(path, len), platform);
+        if trimmed == 0 {
             return true;
         }
         for s in stops {
-            if (h.compare_n)(s.as_ptr(), path, len) == 0
-                && (s.len() <= len
-                    || reovim_path_separator(i32::from(s.as_bytes()[len]), platform, false))
+            if (h.compare_n)(s.as_ptr(), path, trimmed) == 0
+                && stop_boundary_matches(s.as_bytes(), trimmed, platform)
             {
                 return true;
             }
@@ -236,5 +239,15 @@ mod tests {
         ctx.clear_visited();
         assert!(ctx.file_lists.is_empty());
         assert!(ctx.files.is_none());
+    }
+
+    #[test]
+    fn stoplist_helpers_trim_separators_and_check_boundary() {
+        assert_eq!(super::trim_trailing_separators(b"", 1), 0);
+        assert_eq!(super::trim_trailing_separators(b"/", 1), 1);
+        assert_eq!(super::trim_trailing_separators(b"/tmp/foo///", 1), 8);
+        assert!(super::stop_boundary_matches(b"/tmp/foo", 8, 1));
+        assert!(super::stop_boundary_matches(b"/tmp/foo/bar", 8, 1));
+        assert!(!super::stop_boundary_matches(b"/tmp/foobar", 8, 1));
     }
 }
