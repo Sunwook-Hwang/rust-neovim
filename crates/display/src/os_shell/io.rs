@@ -104,7 +104,7 @@ pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
     }
     start
 }
-pub(super) unsafe fn reovim_shell_write_cb(stream: *mut c_void, status: i32, error: *const u8) {
+pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32, error: *const u8) {
     // SAFETY: Caller passes a valid libuv `stream` pointer and NUL-terminated `error` format string.
     unsafe {
         if status != 0 {

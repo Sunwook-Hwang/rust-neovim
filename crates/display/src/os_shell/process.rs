@@ -73,12 +73,7 @@ unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32
     }
 }
 
-unsafe fn start_streams(
-    proc: *mut c_void,
-    r: &Request,
-    buf: *mut Vec<u8>,
-    has_input: bool,
-) -> bool {
+fn start_streams(proc: *mut c_void, r: &Request, buf: *mut Vec<u8>, has_input: bool) -> bool {
     // SAFETY: `proc` points to a live spawned child process struct and `buf` outlives stream callbacks until `wait` completes.
     unsafe {
         let _h = proc_host::native_host();
@@ -115,7 +110,7 @@ unsafe fn start_streams(
     }
 }
 
-unsafe fn wait(proc: *mut c_void, r: &Request) -> i32 {
+fn wait(proc: *mut c_void, r: &Request) -> i32 {
     // SAFETY: `proc` is a live running child process.
     unsafe {
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
@@ -153,7 +148,7 @@ unsafe fn wait(proc: *mut c_void, r: &Request) -> i32 {
         code
     }
 }
-unsafe fn run(r: &Request, proc: *mut c_void) -> i32 {
+fn run(r: &Request, proc: *mut c_void) -> i32 {
     // SAFETY: `proc` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv`/`r.input` follow `Request` contract.
     unsafe {
         let _h = proc_host::native_host();
@@ -220,7 +215,8 @@ mod windows {
         fn SetConsoleCP(cp: u32) -> i32;
     }
     const NAME: &core::ffi::CStr = c"NoDefaultCurrentDirectoryInExePath";
-    pub(super) unsafe fn prepare() -> (*mut u8, u32, u32) {
+    pub(super) fn prepare() -> (*mut u8, u32, u32) {
+        // SAFETY: Queries/updates Windows console codepage and env var on the main thread.
         unsafe {
             let key = NAME.as_ptr().cast();
             let old = reovim_os_getenv(key);
@@ -232,7 +228,8 @@ mod windows {
             (old, output, input)
         }
     }
-    pub(super) unsafe fn restore((old, output, input): (*mut u8, u32, u32)) {
+    pub(super) fn restore((old, output, input): (*mut u8, u32, u32)) {
+        // SAFETY: Restores Windows console codepage and env var saved by `prepare`.
         unsafe {
             reovim_restore_env_var(NAME.as_ptr().cast(), old, true);
             SetConsoleOutputCP(output);
@@ -240,7 +237,7 @@ mod windows {
         }
     }
 }
-pub(super) unsafe fn reovim_do_os_system(
+pub(super) fn reovim_do_os_system(
     argv: *mut *mut u8,
     input: *const u8,
     len: usize,
@@ -281,7 +278,7 @@ pub unsafe extern "C" fn reovim_os_system(
     output: *mut *mut u8,
     nread: *mut usize,
 ) -> i32 {
-    unsafe { reovim_do_os_system(argv, input, len, output, nread, true, false) }
+    reovim_do_os_system(argv, input, len, output, nread, true, false)
 }
 
 /// # Safety

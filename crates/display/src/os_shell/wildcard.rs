@@ -30,10 +30,15 @@ unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
     i32::from((0..=0x7f).contains(&c) && (c as u8).is_ascii_alphabetic())
 }
 
-unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
-    unsafe { CStr::from_ptr(p.cast()).to_bytes() }
+fn bytes<'a>(p: *const u8) -> &'a [u8] {
+    if p.is_null() {
+        &[]
+    } else {
+        // SAFETY: Non-null `p` is a valid NUL-terminated C string live for `'a`.
+        unsafe { CStr::from_ptr(p.cast()).to_bytes() }
+    }
 }
-unsafe fn patterns<'a>(count: i32, list: *mut *mut u8) -> Vec<&'a CStr> {
+fn patterns<'a>(count: i32, list: *mut *mut u8) -> Vec<&'a CStr> {
     if count <= 0 {
         Vec::new()
     } else {

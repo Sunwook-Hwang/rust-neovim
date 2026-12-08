@@ -59,7 +59,8 @@ pub(super) use crate::filesystem::tempdir::tempname as vim_tempname;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 
 pub use crate::os_shell::reovim_text_gettext;
-pub(super) unsafe fn free(p: *mut u8) {
+pub(super) fn free(p: *mut u8) {
+    // SAFETY: `p` is null or an `xmalloc`-owned shell string buffer.
     unsafe {
         xfree(p.cast());
     }

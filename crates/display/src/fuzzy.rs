@@ -82,11 +82,8 @@ struct EditorFuzzyEnv {
 }
 
 impl EditorFuzzyEnv {
-    /// # Safety
-    /// Editor globals `curbuf` and `cmp_flags` must be initialized and live for the
-    /// duration of the returned `EditorFuzzyEnv`.
-    unsafe fn capture() -> Self {
-        // SAFETY: Caller guarantees `curbuf` and `cmp_flags` are initialized editor globals.
+    fn capture() -> Self {
+        // SAFETY: Main-thread editor globals `curbuf` and `cmp_flags` are initialized and live.
         let (ascii_cmp, chartab) = unsafe {
             let cmp_flags = *crate::startup::globals_retired::cmp_flags
                 .get()
@@ -801,9 +798,8 @@ fn compare_fuzzy_items(
     exact_b.cmp(&exact_a).then_with(|| index_a.cmp(&index_b))
 }
 
-unsafe fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Ordering {
-    // SAFETY: `a.pattern` has `length` readable bytes, and when `start >= 0`, `text.add(start)`
-    // points within a live NUL-terminated string.
+pub(super) fn item_order(a: &Item, b: &Item, length: usize) -> core::cmp::Ordering {
+    // SAFETY: `a.pattern` has `length` readable bytes and non-negative `start` points within NUL-terminated `text`.
     let (exact_a, exact_b) = unsafe {
         let pattern = core::slice::from_raw_parts(a.pattern, length);
         let exact_a = a.start >= 0
