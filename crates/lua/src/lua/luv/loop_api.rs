@@ -39,7 +39,7 @@ fn luv_loop_close(s: LuvStack) -> i32 {
     let l = s.raw();
     // SAFETY: `l` is a valid Lua state; `context(l)` returns its `LuvCtx`.
     let status = unsafe {
-        let ctx = context(l);
+        let ctx = context(s);
         let status = libuv::uv_loop_close((*ctx).loop_);
         if status >= 0 {
             super::set_loop(l, ptr::null_mut());
@@ -62,10 +62,10 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
         }
         let signal = super::process::parse_signal(s, 2);
         // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
-        unsafe { libuv::uv_loop_configure((*context(s.raw())).loop_, UV_LOOP_BLOCK_SIGNAL, signal) }
+        unsafe { libuv::uv_loop_configure((*context(s)).loop_, UV_LOOP_BLOCK_SIGNAL, signal) }
     } else {
         // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
-        unsafe { libuv::uv_loop_configure((*context(s.raw())).loop_, UV_METRICS_IDLE_TIME) }
+        unsafe { libuv::uv_loop_configure((*context(s)).loop_, UV_METRICS_IDLE_TIME) }
     };
     s.push_result(ret)
 }
@@ -73,7 +73,7 @@ fn luv_loop_configure(s: LuvStack) -> i32 {
 fn loop_print_handles(s: LuvStack, op: unsafe extern "C" fn(*mut c_void, *mut c_void)) -> i32 {
     // SAFETY: `s.raw()` is a valid Lua state; `op` writes to stderr.
     unsafe {
-        let ctx = context(s.raw());
+        let ctx = context(s);
         op((*ctx).loop_, libc_ext::stderr);
     }
     0
@@ -95,7 +95,7 @@ fn luv_run(s: LuvStack) -> i32 {
     };
     // SAFETY: `s.raw()` is a valid Lua state; `context` owns its `loop_` and `mode`.
     let ret = unsafe {
-        let ctx = context(s.raw());
+        let ctx = context(s);
         if (*ctx).mode != -1 {
             s.push_nil();
             s.push_cstr(c"loop already running");
@@ -125,7 +125,7 @@ pub const fn loop_mode_name(mode: i32) -> Option<&'static CStr> {
 
 fn luv_loop_mode(s: LuvStack) -> i32 {
     // SAFETY: `s.raw()` is a valid Lua state.
-    let mode = unsafe { (*context(s.raw())).mode };
+    let mode = unsafe { (*context(s)).mode };
     match loop_mode_name(mode) {
         Some(name) => s.push_cstr(name),
         None => s.push_nil(),
@@ -135,7 +135,7 @@ fn luv_loop_mode(s: LuvStack) -> i32 {
 
 fn loop_i32_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
     // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
-    unsafe { op((*context(s.raw())).loop_) }
+    unsafe { op((*context(s)).loop_) }
 }
 
 #[derive(Clone, Copy)]
@@ -147,7 +147,7 @@ enum LoopU64Metric {
 fn loop_u64_query(s: LuvStack, metric: LoopU64Metric) -> i32 {
     // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
     let val = unsafe {
-        let loop_ = (*context(s.raw())).loop_;
+        let loop_ = (*context(s)).loop_;
         match metric {
             LoopU64Metric::Now => libuv::uv_now(loop_),
             LoopU64Metric::MetricsIdleTime => libuv::uv_metrics_idle_time(loop_),
@@ -168,7 +168,7 @@ fn luv_loop_alive(s: LuvStack) -> i32 {
 
 fn loop_void_op(s: LuvStack, op: unsafe extern "C" fn(*mut c_void)) -> i32 {
     // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
-    unsafe { op((*context(s.raw())).loop_) };
+    unsafe { op((*context(s)).loop_) };
     0
 }
 
@@ -234,7 +234,7 @@ fn luv_walk(s: LuvStack) -> i32 {
     let l = s.raw();
     // SAFETY: libuv calls walk_cb synchronously. The caller stack roots both
     // the function at index 1 and the handle registry table at index 2.
-    unsafe { luv_loop::walk((*context(l)).loop_, walk_cb, l.cast()) };
+    unsafe { luv_loop::walk((*context(s)).loop_, walk_cb, l.cast()) };
     0
 }
 
@@ -257,7 +257,7 @@ fn luv_metrics_info(s: LuvStack) -> i32 {
         reserved: [core::ptr::null_mut(); 13],
     };
     // SAFETY: `UvMetrics` matches libuv's `uv_metrics_t` layout (3 u64 + 13 ptrs).
-    let ret = unsafe { libuv::uv_metrics_info((*context(s.raw())).loop_, (&raw mut m).cast()) };
+    let ret = unsafe { libuv::uv_metrics_info((*context(s)).loop_, (&raw mut m).cast()) };
     if ret < 0 {
         return s.push_error(ret);
     }

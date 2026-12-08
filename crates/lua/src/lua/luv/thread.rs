@@ -237,7 +237,7 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
             ) == 0
             {
                 let (nargs, cloned) = push_args(s, &start.args);
-                let ctx = context(l);
+                let ctx = context(s);
                 if let Some(pcall) = (*ctx).thread_pcall {
                     pcall(l, nargs, 0, 0);
                 }
@@ -287,7 +287,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
                 raise_arg_error(s, ty, pos);
             }
         };
-        let ctx = context(s.raw());
+        let ctx = context(s);
         let thread = new_thread_userdata(s, 0);
         let notify_raw = libc_ext::malloc(libuv::uv_handle_size(HandleKind::Async as i32));
         if notify_raw.is_null() {

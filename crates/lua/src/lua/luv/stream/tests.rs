@@ -23,7 +23,7 @@ fn binary_pipe_write_roots_bytes_and_exposes_request_during_callback() {
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
         set_loop(l, loop_);
-        let ctx = context(l);
+        let ctx = context(s);
         (*ctx).event_pcall = Some(event_pcall);
 
         for key in [c"uv_handle", c"uv_stream"] {

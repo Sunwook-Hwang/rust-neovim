@@ -211,7 +211,7 @@ unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
         }
 
         let (nargs, cloned) = push_args(s, &payload.args);
-        let vm_ctx = context(l);
+        let vm_ctx = context(s);
         let completed = (*vm_ctx)
             .thread_pcall
             .is_some_and(|pcall| pcall(l, nargs, -1, NO_EXIT) >= 0);
@@ -236,7 +236,7 @@ unsafe extern "C" fn work_worker_cb(raw_req: *mut c_void) {
             return;
         }
         if let Some(l) = (*payload).pool.state() {
-            let ctx = context(l);
+            let ctx = context(LuvStack::from_raw(l));
             if let Some(pcall) = (*ctx).thread_cpcall {
                 pcall(l, work_call, raw_req, NO_EXIT);
             }
@@ -286,10 +286,9 @@ fn luv_queue_work(s: LuvStack) -> i32 {
         release_parent_refs(s, &captured.parent_refs);
         return s.push_error(-libc::EINVAL);
     };
-    let l = s.raw();
-    // SAFETY: `l` is a live Lua state; `uv_queue_work` owns `raw_req` + `payload` until `after_work_cb`.
+    // SAFETY: `s` is a live Lua state; `uv_queue_work` owns `raw_req` + `payload` until `after_work_cb`.
     unsafe {
-        let ctx = context(l);
+        let ctx = context(s);
         let raw_req = libc_ext::malloc(libuv::uv_req_size(ReqKind::Work as i32));
         if raw_req.is_null() {
             release_parent_refs(s, &captured.parent_refs);

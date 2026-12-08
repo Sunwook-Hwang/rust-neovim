@@ -95,17 +95,17 @@ unsafe extern "C-unwind" fn acquire_default_vm() -> *mut State {
 
 pub(in crate::lua) unsafe fn set_callback(l: *mut State, pcall: Option<CfPcall>) {
     // SAFETY: The caller supplies a live Lua state; its registry owns the context.
-    unsafe { (*context(l)).event_pcall = pcall };
+    unsafe { (*context(super::LuvStack::from_raw(l))).event_pcall = pcall };
 }
 
 pub(in crate::lua) unsafe fn set_thread(l: *mut State, pcall: Option<CfPcall>) {
     // SAFETY: The caller supplies a live Lua state; its registry owns the context.
-    unsafe { (*context(l)).thread_pcall = pcall };
+    unsafe { (*context(super::LuvStack::from_raw(l))).thread_pcall = pcall };
 }
 
 pub(in crate::lua) unsafe fn set_cthread(l: *mut State, pcall: Option<CfCpcall>) {
     // SAFETY: The caller supplies a live Lua state; its registry owns the context.
-    unsafe { (*context(l)).thread_cpcall = pcall };
+    unsafe { (*context(super::LuvStack::from_raw(l))).thread_cpcall = pcall };
 }
 
 pub(super) unsafe fn install_defaults(ctx: *mut LuvCtx) {

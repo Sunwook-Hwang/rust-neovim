@@ -25,14 +25,7 @@ struct Directory {
 #[inline(never)]
 unsafe fn allocate(s: LuvStack, callback: i32) -> RawReq {
     // SAFETY: the VM is live, callback is an optional argument, and the request metatable is set up.
-    unsafe {
-        req::alloc(
-            s,
-            context(s.raw()),
-            ReqKind::Fs,
-            req::continuation(s, callback),
-        )
-    }
+    unsafe { req::alloc(s, context(s), ReqKind::Fs, req::continuation(s, callback)) }
 }
 
 unsafe fn submit(
@@ -626,7 +619,7 @@ fn write(s: LuvStack) -> i32 {
         let raw = if has_callback {
             allocate(s, callback)
         } else {
-            req::alloc(s, context(s.raw()), ReqKind::Fs, NOREF)
+            req::alloc(s, context(s), ReqKind::Fs, NOREF)
         };
         buffers.retain(s, &mut *req::data(raw));
         submit(s, raw, |loop_, raw, cb| {
@@ -815,7 +808,7 @@ fn directory_gc(s: LuvStack) -> i32 {
         if (*dir).reading {
             (*dir).close_on_read = true;
         } else if !(*dir).handle.is_null() {
-            uv::close_directory((*context(s.raw())).loop_, take_directory(s, &mut *dir));
+            uv::close_directory((*context(s)).loop_, take_directory(s, &mut *dir));
         }
     }
     0

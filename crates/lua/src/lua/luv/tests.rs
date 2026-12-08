@@ -25,8 +25,7 @@ fn context_has_the_pinned_c_layout() {
 }
 
 fn push_context(s: LuvStack) -> i32 {
-    // SAFETY: `s` wraps a live Lua state; the registry owns the context.
-    let ctx = unsafe { context(s.raw()) };
+    let ctx = context(s);
     s.inner().push_lightuserdata(ctx.cast());
     1
 }
@@ -41,9 +40,9 @@ fn context_is_stack_neutral_and_shared_by_coroutines() {
     // SAFETY: `vm` owns a live Lua state whose registry holds `LuvCtx`.
     unsafe {
         let l = s.raw();
-        let ctx = context(l);
+        let ctx = context(s);
         assert!(!ctx.is_null());
-        assert!(ptr::eq(context(l), ctx));
+        assert!(ptr::eq(context(s), ctx));
         assert_eq!(s.get_top(), initial_height);
         assert!((*ctx).loop_.is_null());
         assert!((*ctx).event_pcall.is_none());
@@ -85,7 +84,7 @@ fn isolated_module_drains_its_loop_and_does_not_own_a_borrowed_loop() {
         let borrower_s = LuvStack::from_lua(borrower.stack());
         // SAFETY: `owner` outlives `borrower`, which is dropped at the end of this block.
         unsafe {
-            let loop_ = (*context(owner_s.raw())).loop_;
+            let loop_ = (*context(owner_s)).loop_;
             assert!(!loop_.is_null());
             set_loop(borrower_s.raw(), loop_);
         }

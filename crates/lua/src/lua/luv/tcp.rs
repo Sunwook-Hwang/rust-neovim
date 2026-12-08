@@ -223,7 +223,7 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     let addr = check_address(s, 2, port);
     // SAFETY: `check_kind` validated `raw`; `req::alloc` roots the request.
     unsafe {
-        let ctx = context(s.raw());
+        let ctx = context(s);
         let cb_ref = req::continuation(s, 4);
         let raw_req = req::alloc(s, ctx, ReqKind::Connect, cb_ref);
         let ret =

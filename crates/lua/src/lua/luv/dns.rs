@@ -235,7 +235,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
     };
     // SAFETY: `s.raw()` is a live Lua state; `node`/`service` are rooted on the stack.
     unsafe {
-        let ctx = context(s.raw());
+        let ctx = context(s);
         let node: *const u8 = if s.type_at(1) <= 0 {
             ptr::null()
         } else {
@@ -339,7 +339,7 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
 
     // SAFETY: `s.raw()` is a live Lua state; arg 1 is a validated table.
     unsafe {
-        let ctx = context(s.raw());
+        let ctx = context(s);
         let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed().assume_init();
         let mut len = 0usize;
 

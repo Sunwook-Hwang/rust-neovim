@@ -455,7 +455,7 @@ where
 {
     // SAFETY: `s.raw()` is a live Lua state; `alloc` creates userdata and `setup` roots it on success.
     unsafe {
-        let ctx = super::context(s.raw());
+        let ctx = super::context(s);
         let raw = alloc(s, kind);
         let ret = init((*ctx).loop_, raw);
         if ret < 0 {

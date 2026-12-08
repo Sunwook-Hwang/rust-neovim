@@ -41,7 +41,7 @@ fn close_keeps_callback_and_userdata_alive_until_dispatch() {
         let loop_ = storage.as_mut_ptr().cast();
         assert_eq!(legacy::init_loop(loop_), 0);
         set_loop(l, loop_);
-        let ctx = context(l);
+        let ctx = context(s);
         (*ctx).event_pcall = Some(event_pcall);
 
         s.create_table(0, 3);

@@ -207,7 +207,7 @@ fn spawn(s: LuvStack) -> i32 {
     // SAFETY: options use Lua-owned POD storage. The handle has its metatable, callback and
     // registry root before uv_spawn; synchronous failure retains them until libuv's close callback.
     unsafe {
-        let ctx = context(s.raw());
+        let ctx = context(s);
         let file = lua::luaL_checklstring(s.raw(), 1, ptr::null_mut()).cast();
         let opts = options(s.raw(), file);
         if has_cb {

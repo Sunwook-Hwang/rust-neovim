@@ -775,7 +775,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
     let l = s.raw();
     // SAFETY: `l` is a valid Lua state; `luv_random` roots `buf` and `raw_req` for async requests.
     unsafe {
-        let ctx = super::context(l);
+        let ctx = super::context(s);
         let cb_ref = super::req::continuation(s, 3);
         let buf = luajit::lua_newuserdata(l, buflen.max(1));
         if cb_ref == super::NOREF {

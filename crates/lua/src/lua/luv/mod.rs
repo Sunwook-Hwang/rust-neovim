@@ -130,19 +130,16 @@ pub(super) struct LuvCtx {
 }
 
 /// Find or initialize the context without changing the caller's stack height.
-///
-/// # Safety
-/// `l` is live and its luv registry entries, if present, have the luv ABI layout.
 #[inline(never)]
-pub(super) unsafe fn context(l: *mut State) -> *mut LuvCtx {
-    // SAFETY: The live registry owns any existing context and accepts these stack operations.
-    unsafe {
-        lua::lua_pushstring(l, c"luv_context".as_ptr().cast());
-        lua::lua_rawget(l, REGISTRY);
-        let context = if lua::lua_type(l, -1) == NIL {
-            lua::lua_pushstring(l, c"luv_context".as_ptr().cast());
-            let context = lua::lua_newuserdata(l, size_of::<LuvCtx>()).cast::<LuvCtx>();
-            context.write(LuvCtx {
+fn context(s: LuvStack) -> *mut LuvCtx {
+    s.push_cstr(c"luv_context");
+    s.raw_get(REGISTRY);
+    let ctx = if s.type_at(-1) == NIL {
+        s.push_cstr(c"luv_context");
+        let ctx = s.inner().new_userdata(size_of::<LuvCtx>()).cast::<LuvCtx>();
+        // SAFETY: `new_userdata` allocated `size_of::<LuvCtx>()` writable bytes.
+        unsafe {
+            ctx.write(LuvCtx {
                 loop_: ptr::null_mut(),
                 state: ptr::null_mut(),
                 event_pcall: None,
@@ -151,16 +148,16 @@ pub(super) unsafe fn context(l: *mut State) -> *mut LuvCtx {
                 mode: 0,
                 extra: ptr::null_mut(),
             });
-            lua::lua_rawset(l, REGISTRY);
-            lua::lua_createtable(l, 0, 0);
-            lua::lua_setfield(l, REGISTRY, c"LUV_HANDLES".as_ptr().cast());
-            context
-        } else {
-            lua::lua_touserdata(l, -1).cast::<LuvCtx>()
-        };
-        lua::lua_settop(l, -2);
-        context
-    }
+        }
+        s.raw_set(REGISTRY);
+        s.create_table(0, 0);
+        s.set_field(REGISTRY, c"LUV_HANDLES");
+        ctx
+    } else {
+        s.inner().to_userdata(-1).cast::<LuvCtx>()
+    };
+    s.pop(1);
+    ctx
 }
 
 /// Set the editor's borrowed loop before opening the module.
@@ -170,7 +167,7 @@ pub(super) unsafe fn context(l: *mut State) -> *mut LuvCtx {
 pub(super) unsafe fn set_loop(l: *mut State, loop_: *mut c_void) {
     // SAFETY: The registry owns a live context for this VM.
     unsafe {
-        let context = context(l);
+        let context = context(LuvStack::from_raw(l));
         (*context).loop_ = loop_;
         (*context).state = l;
         (*context).mode = -1;

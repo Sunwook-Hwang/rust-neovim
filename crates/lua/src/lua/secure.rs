@@ -1,6 +1,5 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
 use super::*;
-use crate::ffi::luajit::{lua_getfield, lua_settable};
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
 
@@ -56,39 +55,39 @@ impl TrustAction {
 /// # Safety
 /// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
 pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const u8) -> bool {
+    // SAFETY: `action` (and non-null `path`) are valid NUL-terminated C strings;
+    // `reovim_lua_get_global` returns the live main Lua state.
     unsafe {
         let state = executor::reovim_lua_get_global();
-        let top = lua_gettop(state);
-        lua_getfield(state, -10002, c"vim".as_ptr().cast());
-        lua_getfield(state, -1, c"secure".as_ptr().cast());
-        lua_getfield(state, -1, c"trust".as_ptr().cast());
-        lua_createtable(state, 0, 0);
-        lua_pushstring(state, c"action".as_ptr().cast());
-        lua_pushstring(state, action);
-        lua_settable(state, -3);
+        let lua = LuaStack::from_raw(state);
+        let top = lua.get_top();
+        lua.get_field(-10002, c"vim");
+        lua.get_field(-1, c"secure");
+        lua.get_field(-1, c"trust");
+        lua.create_table(0, 2);
+        let action_cstr = CStr::from_ptr(action.cast());
+        lua.push_cstr(action_cstr);
+        lua.set_field(-2, c"action");
         if path.is_null() {
-            lua_pushstring(state, c"bufnr".as_ptr().cast());
-            lua_pushnumber(state, 0.0);
+            lua.push_number(0.0);
+            lua.set_field(-2, c"bufnr");
         } else {
-            lua_pushstring(state, c"path".as_ptr().cast());
-            lua_pushstring(state, path);
+            lua.push_cstr(CStr::from_ptr(path.cast()));
+            lua.set_field(-2, c"path");
         }
-        lua_settable(state, -3);
         if executor::reovim_lua_pcall(state, 1, 2) != 0 {
             executor::reovim_lua_error(
                 state,
                 crate::os_shell::reovim_text_gettext(c"vim.secure.trust: %.*s".as_ptr().cast()),
             );
-            lua_settop(state, top);
+            lua.set_top(top);
             return false;
         }
-        let success = lua_toboolean(state, -2) != 0;
+        let success = lua.to_bool(-2);
         let message = lua_tolstring(state, -1, ptr::null_mut());
         if !message.is_null() {
             if success {
-                if let Some(parsed) =
-                    TrustAction::parse_name(CStr::from_ptr(action.cast()).to_bytes())
-                {
+                if let Some(parsed) = TrustAction::parse_name(action_cstr.to_bytes()) {
                     crate::message::smsg_fmt(
                         0,
                         parsed.success_message_fmt().as_ptr().cast(),
@@ -99,7 +98,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
                 crate::message::semsg_fmt(TRUST_ERROR, &[crate::message::FormatArg::Str(message)]);
             }
         }
-        lua_settop(state, top);
+        lua.set_top(top);
         success
     }
 }

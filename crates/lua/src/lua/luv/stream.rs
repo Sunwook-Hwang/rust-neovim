@@ -71,7 +71,7 @@ fn shutdown(s: LuvStack) -> i32 {
     let (r, status) = unsafe {
         let h = check(s, 1);
         let cb = req::continuation(s, 2);
-        let r = req::alloc(s, context(s.raw()), ReqKind::Shutdown, cb);
+        let r = req::alloc(s, context(s), ReqKind::Shutdown, cb);
         (r, uv::shutdown(r, h, complete))
     };
     submitted(s, r, status)
@@ -269,7 +269,7 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         } else {
             NOREF
         };
-        let r = req::alloc(s, context(s.raw()), ReqKind::Write, reference);
+        let r = req::alloc(s, context(s), ReqKind::Write, reference);
         bufs.retain(s, &mut *req::data(r));
         submitted(
             s,
