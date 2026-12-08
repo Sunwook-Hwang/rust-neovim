@@ -221,11 +221,13 @@ export!(reovim_is_ident,is_ident,(line:*const u8,offset:i32) -> bool);
 
 unsafe fn do_nv_ident(first: i32, second: i32) {
     unsafe {
-        let mut operator: OperatorArguments = core::mem::zeroed();
-        let mut cmd: Command = core::mem::zeroed();
-        cmd.operator = &mut operator;
-        cmd.character = first;
-        cmd.next = second;
+        let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
+        let mut cmd = Command {
+            operator: &mut operator,
+            character: first,
+            next: second,
+            ..Command::default()
+        };
         nv_ident(&mut cmd);
     }
 }

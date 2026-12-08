@@ -4,8 +4,10 @@ use super::*;
 /// Strings and mapping state remain live through keycode expansion and table insertion.
 pub unsafe extern "C" fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
     unsafe {
-        let mut args: MapArguments = core::mem::zeroed();
-        args.lua_reference = -2;
+        let mut args = MapArguments {
+            lua_reference: -2,
+            ..MapArguments::default()
+        };
         reovim_set_maparg_lhs_rhs(
             lhs,
             CStr::from_ptr(lhs.cast()).to_bytes().len(),

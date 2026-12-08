@@ -233,6 +233,14 @@ fn concat_cstr_bytes_into(out: &mut [u8], prefix: &[u8], suffix: &[u8]) {
     out[p_len + suffix.len()] = 0;
 }
 
+const EMPTY_BLOCK_DEF: BlockDefinition = BlockDefinition {
+    start_spaces: 0,
+    end_spaces: 0,
+    text_length: 0,
+    text: ptr::null_mut(),
+    remaining_fields: [0; 10],
+};
+
 /// # Safety
 /// Operator/register state and current buffer/window obey Native yank ownership.
 pub unsafe extern "C" fn reovim_op_yank_reg(
@@ -242,7 +250,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
     append: bool,
 ) {
     unsafe {
-        let mut temporary: YankRegister = core::mem::zeroed();
+        let mut temporary = super::retired::EMPTY;
         let reg = if append && !(*target).lines.is_null() {
             ptr::addr_of_mut!(temporary)
         } else {
@@ -289,7 +297,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
                 (*reg).width -= 1;
             }
         }
-        let mut block: BlockDefinition = core::mem::zeroed();
+        let mut block = EMPTY_BLOCK_DEF;
         for (index, line) in ((*o).start.line..=last).enumerate() {
             match motion {
                 2 => {

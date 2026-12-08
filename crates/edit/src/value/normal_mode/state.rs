@@ -1,9 +1,9 @@
 //! Normal-state entry, command preparation and checks before waiting for input.
 pub(super) mod commands;
 use super::*;
-use crate::cursor::mouse::control::Command;
+use crate::cursor::mouse::control::{Command, empty_operator_arguments};
 use crate::input::{buffer, buffer::OperatorArguments, state::VimState};
-use core::mem::{MaybeUninit, offset_of, size_of};
+use core::mem::{offset_of, size_of};
 
 #[repr(C)]
 pub struct NormalState {
@@ -32,26 +32,46 @@ const _: () = {
     assert!(offset_of!(NormalState, mapped_len) == 200 && offset_of!(NormalState, old_pos) == 220);
 };
 
-unsafe fn normal_state_init(s: *mut NormalState) {
-    unsafe {
-        ptr::write_bytes(s, 0, 1);
-        (&raw mut (*s).state).write(VimState {
-            check: Some(crate::value::normal_mode::retired::normal_check),
-            execute: crate::value::normal_mode::retired::normal_execute,
-        });
+impl NormalState {
+    fn new() -> Self {
+        Self {
+            state: VimState {
+                check: Some(crate::value::normal_mode::retired::normal_check),
+                execute: crate::value::normal_mode::retired::normal_execute,
+            },
+            command_finished: false,
+            ctrl_w: false,
+            need_flushbuf: false,
+            set_prevcount: false,
+            previous_got_int: false,
+            cmdwin: false,
+            noexmode: false,
+            toplevel: false,
+            oa: empty_operator_arguments(),
+            ca: Command::empty(),
+            mapped_len: 0,
+            old_mapped_len: 0,
+            idx: 0,
+            c: 0,
+            old_col: 0,
+            old_pos: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+        }
     }
 }
 
 unsafe fn normal_enter(cmdwin: bool, noexmode: bool) {
     unsafe {
-        let mut storage = MaybeUninit::uninit();
-        let s = storage.as_mut_ptr();
-        normal_state_init(s);
-        let _oap_guard = super::CurrentOapGuard::push((&raw mut (*s).oa).cast());
-        (*s).cmdwin = cmdwin;
-        (*s).noexmode = noexmode;
-        (*s).toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
-        crate::input::state::reovim_state_enter(&raw mut (*s).state);
+        let mut storage = NormalState::new();
+        storage.cmdwin = cmdwin;
+        storage.noexmode = noexmode;
+        storage.toplevel =
+            (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
+        let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.oa).cast());
+        crate::input::state::reovim_state_enter(&raw mut storage.state);
     }
 }
 export!(reovim_normal_enter,normal_enter,(cmdwin:bool,noexmode:bool) -> ());
@@ -88,10 +108,9 @@ unsafe fn normal_prepare(s: *mut NormalState) {
 
 unsafe fn normal_cmd(oap: *mut OperatorArguments, toplevel: bool) {
     unsafe {
-        let mut storage = MaybeUninit::uninit();
-        let s = storage.as_mut_ptr();
-        normal_state_init(s);
-        (*s).toplevel = toplevel;
+        let mut storage = NormalState::new();
+        storage.toplevel = toplevel;
+        let s = &raw mut storage;
         let oa = &raw mut (*s).oa;
         ptr::copy_nonoverlapping(oap, oa, 1);
         normal_prepare(s);

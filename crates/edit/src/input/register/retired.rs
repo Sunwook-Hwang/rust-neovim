@@ -60,7 +60,7 @@ pub(crate) const YANK_FORMATS: [*const u8; 4] = [
     concat!("%", prid64!(), " lines yanked%s\0").as_ptr(),
 ];
 
-const EMPTY: YankRegister = YankRegister {
+pub(super) const EMPTY: YankRegister = YankRegister {
     lines: ptr::null_mut(),
     count: 0,
     motion: 0,
