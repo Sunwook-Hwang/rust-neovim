@@ -99,18 +99,6 @@ fn format_preview_line_into(out: &mut [u8], width: i32, number: i32, line: &[u8]
     written
 }
 
-unsafe fn format_preview_line(out: *mut u8, size: usize, width: i32, number: i32, line: *const u8) {
-    if size == 0 {
-        return;
-    }
-    // SAFETY: Caller provides writable `out[..size]` and NUL-terminated `line`.
-    unsafe {
-        let out_slice = core::slice::from_raw_parts_mut(out, size);
-        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        format_preview_line_into(out_slice, width, number, line_bytes);
-    }
-}
-
 /// # Safety
 /// Result storage is borrowed for the synchronous preview; buffer pointers and callbacks obey Native contracts.
 pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
@@ -208,7 +196,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                         }
                         line
                     };
-                    format_preview_line(text, line_size as usize, column_width - 3, next, line);
+                    if line_size > 0 {
+                        let out_slice = core::slice::from_raw_parts_mut(text, line_size as usize);
+                        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+                        format_preview_line_into(out_slice, column_width - 3, next, line_bytes);
+                    }
                     if preview_line == 0 {
                         crate::storage::memline::ml_replace_buf(buffer, 1, text, true, false);
                     } else {

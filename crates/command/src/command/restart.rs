@@ -56,12 +56,10 @@ unsafe fn restart_error(kind: i32, text: *const u8) {
 fn id(i: usize) -> i32 {
     reovim_command_restart_ids[i]
 }
-unsafe fn string(text: *const u8) -> ApiString {
-    unsafe {
-        ApiString {
-            data: text.cast_mut(),
-            size: string_len(text),
-        }
+fn string_cstr(text: &CStr) -> ApiString {
+    ApiString {
+        data: text.as_ptr().cast_mut().cast(),
+        size: text.to_bytes().len(),
     }
 }
 fn object_from_str(s: ApiString) -> ApiObject {
@@ -83,10 +81,8 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
         items: items.as_mut_ptr(),
     }
 }
-unsafe fn equal(text: *const u8, target: &[u8]) -> bool {
-    unsafe { CStr::from_ptr(text.cast()).to_bytes() == target }
-}
 unsafe fn channel_id(channel: *mut c_void) -> u64 {
+    // SAFETY: Caller supplies a live `Channel*` on the editor main thread.
     unsafe {
         *channel
             .cast::<u8>()
@@ -107,11 +103,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
         let mut err = error();
         if (*e).forceit == 0 {
             let mut args = [
-                object_from_str(string((*e).arg)),
-                object_from_str(string(if (*e).do_ecmd_cmd.is_null() {
-                    c"".as_ptr().cast()
+                object_from_str(string_cstr(CStr::from_ptr((*e).arg.cast()))),
+                object_from_str(string_cstr(if (*e).do_ecmd_cmd.is_null() {
+                    c""
                 } else {
-                    (*e).do_ecmd_cmd
+                    CStr::from_ptr((*e).do_ecmd_cmd.cast())
                 })),
             ];
             super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
@@ -128,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
             (*e).do_ecmd_cmd
         };
         let mut after = (*e).arg;
-        if equal(quit, b":::") {
+        if CStr::from_ptr(quit.cast()).to_bytes() == b":::" {
             reason = c"restart".as_ptr().cast();
             if (*e).argc > 1 {
                 *(*(*e).args.add(1)).add(*(*e).arglens.add(1)) = 0;
@@ -282,20 +278,20 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 if *after != 0 {
                     let mut options = [
                         ApiPair {
-                            key: string(c"once".as_ptr().cast()),
+                            key: string_cstr(c"once"),
                             value: boolean(true),
                         },
                         ApiPair {
-                            key: string(c"nested".as_ptr().cast()),
+                            key: string_cstr(c"nested"),
                             value: boolean(true),
                         },
                         ApiPair {
-                            key: string(c"command".as_ptr().cast()),
-                            value: object_from_str(string(after)),
+                            key: string_cstr(c"command"),
+                            value: object_from_str(string_cstr(CStr::from_ptr(after.cast()))),
                         },
                     ];
                     let mut args = [
-                        object_from_str(string(c"UIEnter".as_ptr().cast())),
+                        object_from_str(string_cstr(c"UIEnter")),
                         ApiObject {
                             kind: id(2),
                             data: ApiData {
@@ -320,7 +316,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                     super::ex_docmd_retired::arena_mem_free(arena);
                     arena = ptr::null_mut();
                 }
-                let mut args = [object_from_str(string(c"servername".as_ptr().cast()))];
+                let mut args = [object_from_str(string_cstr(c"servername"))];
                 let result = super::ex_docmd_retired::rpc_send_call(
                     channel_id(channel),
                     c"nvim_get_vvar".as_ptr().cast(),
@@ -342,7 +338,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 arena = ptr::null_mut();
                 if cfg!(windows) && !listen.is_null() {
                     let mut params = [
-                        object_from_str(string(listen)),
+                        object_from_str(string_cstr(CStr::from_ptr(listen.cast()))),
                         ApiObject {
                             kind: id(4),
                             data: ApiData {
@@ -351,10 +347,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                         },
                     ];
                     let mut args = [
-                        object_from_str(string(
-                            c"return require('vim._core.server').rebind_after_restart(...)"
-                                .as_ptr()
-                                .cast(),
+                        object_from_str(string_cstr(
+                            c"return require('vim._core.server').rebind_after_restart(...)",
                         )),
                         ApiObject {
                             kind: id(3),
@@ -376,7 +370,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                     super::ex_docmd_retired::arena_mem_free(arena);
                     arena = ptr::null_mut();
                 }
-                super::ex_docmd_retired::ui_call_restart(string(address));
+                super::ex_docmd_retired::ui_call_restart(string_cstr(CStr::from_ptr(
+                    address.cast(),
+                )));
                 ui_flush();
                 reovim_xfree(address.cast());
                 set_vim_var_string(id(6), reason, -1);
@@ -392,7 +388,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                     ptr::copy_nonoverlapping(quit, quit_copy.add(8), len + 1);
                     quit = quit_copy;
                 }
-                super::ex_docmd_retired::reovim_api_direct_nvim_command(string(quit), &mut err);
+                super::ex_docmd_retired::reovim_api_direct_nvim_command(
+                    string_cstr(CStr::from_ptr(quit.cast())),
+                    &mut err,
+                );
                 if err.kind != -1 {
                     restart_error(5, err.message);
                     api_clear_error((&mut err as *mut ApiError).cast());
@@ -409,9 +408,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
             super::ex_docmd_retired::arena_mem_free(arena);
             arena = ptr::null_mut();
             if !cfg!(windows) {
-                let mut args = [object_from_str(string(
-                    c"chanclose(v:stderr)".as_ptr().cast(),
-                ))];
+                let mut args = [object_from_str(string_cstr(c"chanclose(v:stderr)"))];
                 super::ex_docmd_retired::rpc_send_call(
                     channel_id(channel),
                     c"nvim_eval".as_ptr().cast(),

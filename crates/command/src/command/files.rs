@@ -50,17 +50,6 @@ use crate::storage::memline::native::ml_recover as recover;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_file_ids[i]
 }
-unsafe fn contains(mut p: *const u8, b: u8) -> bool {
-    unsafe {
-        while *p != 0 {
-            if *p == b {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
-}
 /// # Safety
 /// Shada option is restored after Native read/write callbacks using original snapshot semantics.
 pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
@@ -129,7 +118,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
                 false,
             )
         } else {
-            if contains(*cpoptions(), ALTERNATE_READ) {
+            if core::ffi::CStr::from_ptr((*cpoptions()).cast())
+                .to_bytes()
+                .contains(&ALTERNATE_READ)
+            {
                 super::ex_docmd_retired::setaltfname((*e).arg, (*e).arg, 1);
             }
             crate::fileio::read::readfile(

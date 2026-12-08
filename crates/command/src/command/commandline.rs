@@ -36,11 +36,12 @@ fn commandline_error_text(kind: i32) -> *const u8 {
         _ => c"End of function".as_ptr().cast(),
     }
 }
-unsafe fn clear_lines(lines: *mut GArray) {
+fn clear_lines(lines: &mut GArray) {
+    // SAFETY: `lines` owns `StoredLine` items allocated via `xmalloc` on the editor main thread.
     unsafe {
-        for i in 0..(*lines).len {
+        for i in 0..lines.len {
             reovim_xfree(
-                (*(*lines).data.cast::<StoredLine>().add(i as usize))
+                (*lines.data.cast::<StoredLine>().add(i as usize))
                     .line
                     .cast(),
             );
@@ -118,7 +119,7 @@ pub unsafe fn reovim_do_cmdline(
                         crate::ex_eval::reovim_free_global_msglist();
                     }
                     *ex_exc::messages() = self.saved_messages;
-                    clear_lines(self.lines);
+                    clear_lines(&mut *self.lines);
                     if !self.copy.is_null() {
                         reovim_xfree((*self.copy).cast());
                     }

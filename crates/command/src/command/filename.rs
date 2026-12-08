@@ -865,8 +865,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
         1
     }
 }
-unsafe fn list_len(list: *const List) -> i32 {
-    unsafe { if list.is_null() { 0 } else { (*list).len } }
+fn list_len(list: Option<&List>) -> i32 {
+    list.map_or(0, |l| l.len)
 }
 /// # Safety
 /// Callback selection borrows current buffer/global option storage.
@@ -932,7 +932,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
         if list.is_null() {
             return 0;
         }
-        let len = list_len(list);
+        let len = list_len(list.as_ref());
         if len == 0 {
             reovim_tv_list_free(list);
             return 0;
@@ -963,7 +963,7 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
         let old = *arg.add(len);
         *arg.add(len) = 0;
         let list = reovim_call_findfunc(arg, 0);
-        let n = list_len(list);
+        let n = list_len(list.as_ref());
         let mut result = ptr::null_mut();
         if n == 0 {
             semsg_fmt(

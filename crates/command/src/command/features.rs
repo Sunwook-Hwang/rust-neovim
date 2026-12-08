@@ -50,9 +50,9 @@ fn findpat_action(command: &[u8]) -> i32 {
     }
 }
 
-unsafe fn name(e: *mut Exarg) -> *mut u8 {
-    // SAFETY: `(*e).cmdidx` indexes the static Ex command table.
-    unsafe { (*super::lookup::commands().add((*e).cmdidx as usize)).name }
+fn name(e: &Exarg) -> *mut u8 {
+    // SAFETY: `e.cmdidx` indexes the static Ex command table.
+    unsafe { (*super::lookup::commands().add(e.cmdidx as usize)).name }
 }
 /// # Safety
 /// Exarg and secure/autocmd state preserve Native dispatch/reentry contracts.
@@ -177,7 +177,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tag_command(e: *mut Exarg, name: *cons
 /// Exarg command index addresses the Native table and tag services remain live.
 pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
     unsafe {
-        reovim_ex_tag_command(e, name(e));
+        reovim_ex_tag_command(e, name(&*e));
     }
 }
 /// # Safety
@@ -187,7 +187,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
         reovim_base::editor_globals::set_postponed_split(-1);
         *native::postponed_flags() = *super::navigation::split();
         reovim_base::editor_globals::set_postponed_split_tab(*native::split_tab());
-        reovim_ex_tag_command(e, name(e).add(1));
+        reovim_ex_tag_command(e, name(&*e).add(1));
         *native::postponed_flags() = 0;
         reovim_base::editor_globals::set_postponed_split_tab(0);
     }
@@ -199,7 +199,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
         reovim_base::editor_globals::set_g_do_tagpreview(
             *super::navigation::preview_height() as i32
         );
-        reovim_ex_tag_command(e, name(e).add(1));
+        reovim_ex_tag_command(e, name(&*e).add(1));
     }
 }
 /// # Safety
@@ -208,7 +208,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
     // SAFETY: `e` is a valid writable `Exarg` on the editor main thread.
     unsafe {
         let mut whole = true;
-        let command = name(e);
+        let command = name(&*e);
         let action = findpat_action(CStr::from_ptr(command.cast()).to_bytes());
         let mut count = 1;
         if (*(*e).arg).is_ascii_digit() {

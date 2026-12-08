@@ -230,8 +230,9 @@ pub(crate) fn format_help_tag_output_line(entry: &[u8]) -> Vec<u8> {
     out.extend_from_slice(b"*\n");
     out
 }
-unsafe fn is_help_buffer(b: *mut c_void) -> bool {
-    unsafe { crate::storage::buffer::reovim_buffer_type(b, 0) }
+fn is_help_buffer(b: reovim_state::typed_refs::LiveBuffer<'_>) -> bool {
+    // SAFETY: `LiveBuffer` guarantees `b` is a live `buf_T*` on the editor main thread.
+    unsafe { crate::storage::buffer::reovim_buffer_type(b.as_ptr(), 0) }
 }
 fn id(i: usize) -> i32 {
     self::retired::reovim_help_ids[i]
@@ -537,11 +538,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
     unsafe {
         let mut w = *super::ranges::first_window();
         while !w.is_null() {
-            if is_help_buffer(super::read_at(w, offsets(), 0)) {
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+            if reovim_state::typed_refs::LiveBuffer::from_raw(
+                win_ref.read(reovim_state::typed_refs::win::BUFFER),
+            )
+            .is_some_and(is_help_buffer)
+            {
                 crate::value::window::frame::direct::win_close(w, false, (*e).forceit != 0);
                 return;
             }
-            w = super::ranges::read(w, 5);
+            w = win_ref.read(reovim_state::typed_refs::win::NEXT);
         }
     }
 }
@@ -632,19 +638,29 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
         let mut empty = 0;
         let mut alt = 0;
         let mut proceed = true;
-        if !is_help_buffer(super::read_at(window(), offsets(), 0)) || *modifier_tab() != 0 {
+        if !reovim_state::typed_refs::LiveBuffer::from_raw(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                .read(reovim_state::typed_refs::win::BUFFER),
+        )
+        .is_some_and(is_help_buffer)
+            || *modifier_tab() != 0
+        {
             let mut target = ptr::null_mut();
             if *modifier_tab() == 0 {
                 let mut w = *super::ranges::first_window();
                 while !w.is_null() {
-                    if is_help_buffer(super::read_at(w, offsets(), 0))
+                    let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+                    if reovim_state::typed_refs::LiveBuffer::from_raw(
+                        win_ref.read(reovim_state::typed_refs::win::BUFFER),
+                    )
+                    .is_some_and(is_help_buffer)
                         && !super::read_at::<bool>(w, offsets(), 1)
                         && super::read_at::<bool>(w, offsets(), 2)
                     {
                         target = w;
                         break;
                     }
-                    w = super::ranges::read(w, 5);
+                    w = win_ref.read(reovim_state::typed_refs::win::NEXT);
                 }
             }
             if !target.is_null()

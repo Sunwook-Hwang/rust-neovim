@@ -56,12 +56,14 @@ fn exiting() -> *const bool {
         .cast::<bool>()
 }
 const TERMINAL_OFFSET: usize = 12480;
-unsafe fn copy_error(source: *const u8, io: *mut u8, size: usize) {
-    unsafe {
-        let count = string_len(source).min(size - 1);
-        ptr::copy_nonoverlapping(source, io, count);
-        *io.add(count) = 0;
+/// Copy `source` bytes into NUL-terminated `dst`, truncating to `dst.len() - 1`.
+fn copy_error_bytes(source: &[u8], dst: &mut [u8]) {
+    if dst.is_empty() {
+        return;
     }
+    let count = source.len().min(dst.len() - 1);
+    dst[..count].copy_from_slice(&source[..count]);
+    dst[count] = 0;
 }
 /// # Safety
 /// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
@@ -174,10 +176,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             if e.cmdidx == super::lookup::count() {
                 if e.skip == 0 {
-                    copy_error(
-                        error_text(1),
+                    let io_buf = core::slice::from_raw_parts_mut(
                         crate::command::ex_docmd_retired::filename_native::io(),
                         crate::command::ex_docmd_retired::filename_native::IO_SIZE,
+                    );
+                    copy_error_bytes(
+                        core::ffi::CStr::from_ptr(error_text(1).cast()).to_bytes(),
+                        io_buf,
                     );
                     let name = if after_modifier.is_null() {
                         *cmdline
@@ -412,11 +417,11 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         if !error.is_null() && *error != 0 && *ex_exc::errors() == 0 {
             if flags & id(0) != 0 {
                 if error != crate::command::ex_docmd_retired::filename_native::io() {
-                    copy_error(
-                        error,
+                    let io_buf = core::slice::from_raw_parts_mut(
                         crate::command::ex_docmd_retired::filename_native::io(),
                         crate::command::ex_docmd_retired::filename_native::IO_SIZE,
                     );
+                    copy_error_bytes(core::ffi::CStr::from_ptr(error.cast()).to_bytes(), io_buf);
                     error = crate::command::ex_docmd_retired::filename_native::io();
                 }
                 reovim_append_command(*e.cmdlinep);
