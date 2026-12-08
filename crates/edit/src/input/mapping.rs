@@ -1822,55 +1822,147 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     if !first.is_null() && !second.is_null() {(*first).alternate=second;(*second).alternate=first;}
 });
 
-unsafe fn previous_character(line: *mut u8, text: *mut u8) -> *mut u8 {
-    unsafe {
-        if text <= line {
-            return text;
-        }
-        let previous = text.sub(1);
-        previous.sub(crate::value::mbyte::reovim_utf_head_off(line, previous) as usize)
+/// Returns the prefix of `bytes` before the first embedded NUL byte (if any).
+fn cstr_prefix_bytes(bytes: &[u8]) -> &[u8] {
+    match bytes.iter().position(|&b| b == 0) {
+        Some(pos) => &bytes[..pos],
+        None => bytes,
     }
 }
-export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->bool,h,{
 
-    if (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation!=0 || (super::buffer::reovim_noremap_keys() && character!=29) || column==0 {return false;}
-    let mut previous=previous_character(line,line.add(column as usize));let mut identifier=true;
-    let vim_abbreviation=if !host::word_character(previous) {true} else {
-        if previous>line {identifier=host::word_character(previous_character(line,previous));}false
-    };
-    let mut characters=1;
-    while previous>line.add(minimum as usize) {
-        previous=previous_character(line,previous);
-        if matches!(*previous,9..=13|32) || (!vim_abbreviation && identifier!=host::word_character(previous)) {
-            previous=previous.add(crate::grapheme::reovim_cluster_len(previous,0,false,host::grapheme_break(),*host::arabic_shape()!=0 && *host::terminal_bidi()==0) as usize);break;
-        }
-        characters+=1;
+/// Scans backward from `column` (down to `minimum`) to locate the abbreviation word start
+/// byte offset and character count, or `None` if no valid abbreviation word precedes `column`.
+fn scan_abbr_word_bounds(
+    line: &[u8],
+    column: usize,
+    minimum: usize,
+    mut prev_char: impl FnMut(usize) -> usize,
+    mut is_word: impl FnMut(usize) -> bool,
+    mut cluster_len: impl FnMut(usize) -> usize,
+) -> Option<(usize, usize)> {
+    if column == 0 || column > line.len() {
+        return None;
     }
-    let start=(previous.offset_from(line) as i32).max(minimum);if start>=column {return false;}
-    let word=line.add(start as usize);let length=column-start;
+    let mut previous = prev_char(column);
+    let mut identifier = true;
+    let vim_abbreviation = if !is_word(previous) {
+        true
+    } else {
+        if previous > 0 {
+            identifier = is_word(prev_char(previous));
+        }
+        false
+    };
+    let mut characters = 1usize;
+    while previous > minimum {
+        previous = prev_char(previous);
+        if matches!(line[previous], 9..=13 | 32)
+            || (!vim_abbreviation && identifier != is_word(previous))
+        {
+            previous += cluster_len(previous);
+            break;
+        }
+        characters += 1;
+    }
+    let start = previous.max(minimum);
+    if start >= column {
+        None
+    } else {
+        Some((start, characters))
+    }
+}
+
+/// Encodes a special or `K_SPECIAL` (`128`) abbreviation trigger key into `out`, returning
+/// `Some(3)` if encoded as a 3-byte key sequence, or `None` for ordinary characters.
+fn encode_abbr_trigger_special(character: i32, out: &mut [u8; 32]) -> Option<usize> {
+    if character < 0 || character == 128 {
+        out[0] = 128;
+        out[1] = if character == 128 {
+            254
+        } else {
+            character.wrapping_neg() as u8
+        };
+        out[2] = if character == 128 {
+            88
+        } else {
+            (character.wrapping_neg() as u32 >> 8) as u8
+        };
+        Some(3)
+    } else {
+        None
+    }
+}
+
+/// Normalizes an ordinary abbreviation trigger character, returning `(needs_ctrl_v, codepoint)`.
+fn prepare_abbr_trigger_char(character: i32) -> (bool, i32) {
+    let needs_ctrl_v = character < 256 && !(32..=126).contains(&character);
+    let normalized = if character >= 256 {
+        character - 256
+    } else {
+        character
+    };
+    (needs_ctrl_v, normalized)
+}
+
+export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->bool,h,{
+    if (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation!=0 || (super::buffer::reovim_noremap_keys() && character!=29) || column<=0 {return false;}
+    let col_usize = column as usize;
+    let min_usize = minimum.max(0) as usize;
+    let line_slice = core::slice::from_raw_parts(line, col_usize);
+    let Some((start, characters)) = scan_abbr_word_bounds(
+        line_slice,
+        col_usize,
+        min_usize,
+        |idx| {
+            if idx == 0 {
+                0
+            } else {
+                let prev = idx - 1;
+                prev - crate::value::mbyte::reovim_utf_head_off(line, line.add(prev)) as usize
+            }
+        },
+        |idx| host::word_character(line.add(idx)),
+        |idx| {
+            crate::grapheme::reovim_cluster_len(
+                line.add(idx),
+                0,
+                false,
+                host::grapheme_break(),
+                *host::arabic_shape() != 0 && *host::terminal_bidi() == 0,
+            ) as usize
+        },
+    ) else {
+        return false;
+    };
+    let word_slice = &line_slice[start..col_usize];
     let mut entry= *(*host::current_buffer()).cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>();let mut global= *host::global_abbreviation();
     if entry.is_null() {entry=global;global=ptr::null_mut();}
+    let mut unescaped_buf: Vec<u8> = Vec::new();
     while !entry.is_null() {
-        let mut key=(*entry).keys;let mut key_length=(*entry).key_length;
-        if CStr::from_ptr(key.cast()).to_bytes().contains(&128) {
-            key=crate::input::save_string(key,CStr::from_ptr(key.cast()).count_bytes());
-            crate::text_unicode::reovim_text_unescape_keys(key,128,254,88);key_length=CStr::from_ptr(key.cast()).count_bytes() as i32;
-        }
-        let key_slice = core::slice::from_raw_parts(key, key_length.max(0) as usize);
-        let word_slice = core::slice::from_raw_parts(word, length.max(0) as usize);
+        let raw_key = CStr::from_ptr((*entry).keys.cast()).to_bytes();
+        let key_slice = if raw_key.contains(&128) {
+            unescaped_buf.clear();
+            unescaped_buf.extend_from_slice(raw_key);
+            unescaped_buf.push(0);
+            crate::text_unicode::reovim_text_unescape_keys(unescaped_buf.as_mut_ptr(),128,254,88);
+            let len = CStr::from_ptr(unescaped_buf.as_ptr().cast()).count_bytes();
+            &unescaped_buf[..len]
+        } else {
+            core::slice::from_raw_parts((*entry).keys, (*entry).key_length.max(0) as usize)
+        };
         let matched = abbrev_key_matches((*entry).mode, *crate::options::host::state(), key_slice, word_slice);
-        if key!=(*entry).keys {crate::input::free(key.cast());}
         if matched {break;}
         if (*entry).next.is_null() {entry=global;global=ptr::null_mut();} else {entry=(*entry).next;}
     }
     if entry.is_null() {return false;}
     let mut character=character;let mut typed=[0u8;32];let mut size=0;
     if character!=29 {
-        if character<0 || character==128 {
-            typed[0]=128;typed[1]=if character==128 {254} else {character.wrapping_neg() as u8};typed[2]=if character==128 {88} else {(character.wrapping_neg() as u32>>8) as u8};size=3;
+        if let Some(special_len) = encode_abbr_trigger_special(character, &mut typed) {
+            size = special_len;
         } else {
-            if character<256 && !(32..=126).contains(&character) {typed[0]=22;size=1;}
-            if character>=256 {character-=256;}
+            let (needs_ctrl_v, normalized) = prepare_abbr_trigger_char(character);
+            if needs_ctrl_v { typed[0] = 22; size = 1; }
+            character = normalized;
             let encoded=crate::unicode::reovim_utf_char2bytes(character,typed.as_mut_ptr().add(size));typed[size+encoded as usize]=0;
             let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),128,254,88,crate::options::retired::xmalloc);
             if !escaped.is_null() {let length=CStr::from_ptr(escaped.cast()).count_bytes();ptr::copy(escaped,typed.as_mut_ptr().add(size),length);size+=length;crate::input::free(escaped.cast());}
@@ -1891,10 +1983,11 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
 });
 
 export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
-    let mut expression=ptr::null_mut();
+    let mut expression_buf: Vec<u8> = Vec::new();
     if (*entry).lua_reference== -2 {
-        expression=crate::input::save_string((*entry).text,CStr::from_ptr((*entry).text.cast()).count_bytes());
-        crate::text_unicode::reovim_text_unescape_keys(expression,128,254,88);
+        expression_buf.extend_from_slice(CStr::from_ptr((*entry).text.cast()).to_bytes());
+        expression_buf.push(0);
+        crate::text_unicode::reovim_text_unescape_keys(expression_buf.as_mut_ptr(),128,254,88);
     }
     let replace=(*entry).replace_keycodes;
     reovim_base::editor_globals::add_expr_map_lock(1);host::set_character(character);
@@ -1905,13 +1998,18 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     if reference!= -2 {
         let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};let result=host::call_lua(reference,&mut error);
         if result.kind==4 {
-            let string=result.data.string;let mut length=0;
-            while length<string.size && *string.data.add(length)!=0 {length+=1;}
-            text=crate::input::allocate(length+1).cast();if length>0 {ptr::copy_nonoverlapping(string.data,text,length);}*text.add(length)=0;
+            let string=result.data.string;
+            let raw = if string.size == 0 || string.data.is_null() {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(string.data, string.size)
+            };
+            text = crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(raw))
+                .into_xmalloc_cstr();
         }
         host::free_object(result);
         if error.kind!= -1 {host::report_lua_error(error.message);host::clear_error(&mut error);}
-    } else {text=host::eval_string(expression,false,false);crate::input::free(expression.cast());}
+    } else {text=host::eval_string(expression_buf.as_mut_ptr(),false,false);}
     reovim_base::editor_globals::add_expr_map_lock(-1);
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();cursor.write(saved_cursor);
     reovim_base::editor_globals::set_msg_col(saved_column);*host::message_row()=saved_row;
@@ -1934,8 +2032,15 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
         args.nowait=(*options).nowait;args.noremap=(*options).noremap;args.silent=(*options).silent;args.script=(*options).script;
         args.expression=(*options).expression;args.unique=(*options).unique;args.replace_keycodes=(*options).replace_keycodes;
         if (*options).present & host::description_present()!=0 {
-            let text=(*options).description;let mut length=0;while length<text.size && *text.data.add(length)!=0 {length+=1;}
-            args.description=crate::input::allocate(length+1).cast();if length>0 {ptr::copy_nonoverlapping(text.data,args.description,length);}*args.description.add(length)=0;
+            let text=(*options).description;
+            let raw = if text.size == 0 || text.data.is_null() {
+                &[][..]
+            } else {
+                core::slice::from_raw_parts(text.data, text.size)
+            };
+            args.description =
+                crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(raw))
+                    .into_xmalloc_cstr();
         }
     }
     args.buffer= !global;
@@ -2206,5 +2311,56 @@ mod tests {
             super::skip_map_cmd_args(b"<nowait>\t<special> <unique> bar"),
             (28, false)
         );
+    }
+
+    #[test]
+    fn abbr_word_bounds_trigger_encoding_and_cstr_prefix() {
+        assert_eq!(super::cstr_prefix_bytes(b"hello\0world"), b"hello");
+        assert_eq!(super::cstr_prefix_bytes(b"plain"), b"plain");
+        assert_eq!(super::cstr_prefix_bytes(b"\0"), b"");
+
+        fn is_ascii_word(line: &[u8]) -> impl Fn(usize) -> bool + '_ {
+            move |idx: usize| line[idx].is_ascii_alphanumeric()
+        }
+        // Full-id abbreviation: `foo bar` at col 7 -> `bar` (start=4, chars=3).
+        let line1 = b"foo bar";
+        assert_eq!(
+            super::scan_abbr_word_bounds(line1, 7, 0, |i| i - 1, is_ascii_word(line1), |_| 1,),
+            Some((4, 3))
+        );
+        // Mixed non-word + word boundary: `a+bc` at col 4 -> `bc` (start=2, chars=2).
+        let line2 = b"a+bc";
+        assert_eq!(
+            super::scan_abbr_word_bounds(line2, 4, 0, |i| i - 1, is_ascii_word(line2), |_| 1,),
+            Some((2, 2))
+        );
+        // Non-id end (Vim abbreviation): `a+#` at col 3 -> `a+#` (start=0, chars=3).
+        let line3 = b"a+#";
+        assert_eq!(
+            super::scan_abbr_word_bounds(line3, 3, 0, |i| i - 1, is_ascii_word(line3), |_| 1,),
+            Some((0, 3))
+        );
+        // Respects minimum column clamp.
+        assert_eq!(
+            super::scan_abbr_word_bounds(line1, 7, 7, |i| i - 1, is_ascii_word(line1), |_| 1,),
+            None
+        );
+
+        let mut out = [0u8; 32];
+        assert_eq!(super::encode_abbr_trigger_special(128, &mut out), Some(3));
+        assert_eq!(&out[..3], &[128, 254, 88]);
+        assert_eq!(
+            super::encode_abbr_trigger_special(-(0x1234), &mut out),
+            Some(3)
+        );
+        assert_eq!(&out[..3], &[128, 0x34, 0x12]);
+        assert_eq!(
+            super::encode_abbr_trigger_special(b' ' as i32, &mut out),
+            None
+        );
+
+        assert_eq!(super::prepare_abbr_trigger_char(b' ' as i32), (false, 32));
+        assert_eq!(super::prepare_abbr_trigger_char(b'\t' as i32), (true, 9));
+        assert_eq!(super::prepare_abbr_trigger_char(300), (false, 44));
     }
 }
