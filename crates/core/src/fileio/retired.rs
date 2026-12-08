@@ -7,8 +7,7 @@ use crate::{
             reovim_os_copy, reovim_os_remove, reovim_os_rename as os_rename,
             reovim_os_rmdir as os_rmdir,
         },
-        reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
-        reovim_os_fileinfo_link,
+        reovim_fileio_read_eintr,
     },
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     startup::globals_retired,
@@ -73,7 +72,6 @@ const S_IFIFO: u64 = 0o010000;
 const S_IFSOCK: u64 = 0o140000;
 const S_IFCHR: u64 = 0o020000;
 const S_IFDIR: u64 = 0o040000;
-const S_IFLNK: u64 = 0o120000;
 
 pub(super) const EVENT_BUFADD: i32 = 0;
 pub(super) const EVENT_BUFDELETE: i32 = 2;
@@ -542,15 +540,6 @@ impl FileReadEvent {
     }
 }
 
-fn is_mode_dir(mode: u64) -> bool {
-    mode & S_IFMT == S_IFDIR
-}
-
-#[cfg(unix)]
-fn is_mode_symlink(mode: u64) -> bool {
-    mode & S_IFMT == S_IFLNK
-}
-
 fn join_child_path_nul(base: &[u8], child: &[u8]) -> Vec<u8> {
     let mut full = Vec::with_capacity(base.len() + 1 + child.len() + 1);
     full.extend_from_slice(base);
@@ -622,25 +611,28 @@ pub fn read_dir_entries_filtered(
     Ok(entries)
 }
 
-fn stat_path(path: *const u8) -> Option<Stat> {
-    let mut st = Stat::default();
-    // SAFETY: Caller passes a valid NUL-terminated path pointer.
-    unsafe { reovim_os_fileinfo(path, &mut st) }.then_some(st)
+#[cfg(unix)]
+fn cstr_to_path(path: &CStr) -> &std::path::Path {
+    use std::os::unix::ffi::OsStrExt;
+    std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()))
 }
 
-fn stat_link(path: *const u8) -> Option<Stat> {
-    let mut st = Stat::default();
-    // SAFETY: Caller passes a valid NUL-terminated path pointer.
-    unsafe { reovim_os_fileinfo_link(path, &mut st) }.then_some(st)
+fn stat_path(path: &CStr) -> Option<std::fs::Metadata> {
+    std::fs::metadata(cstr_to_path(path)).ok()
+}
+
+fn stat_link(path: &CStr) -> Option<std::fs::Metadata> {
+    std::fs::symlink_metadata(cstr_to_path(path)).ok()
 }
 
 pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated path pointer.
     unsafe {
-        if !stat_link(name).is_some_and(|st| is_mode_dir(st.mode)) {
+        let name_cstr = CStr::from_ptr(name.cast());
+        if !stat_link(name_cstr).is_some_and(|st| st.is_dir()) {
             return if reovim_os_remove(name) == 0 { 0 } else { -1 };
         }
-        let base = CStr::from_ptr(name.cast()).to_bytes();
+        let base = name_cstr.to_bytes();
         let Ok(entries) = read_dir_entries_filtered(base, |_| 1) else {
             directory_error(name);
             return -1;
@@ -732,7 +724,8 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
     unsafe {
         #[cfg(unix)]
         {
-            if stat_link(from).is_some_and(|st| is_mode_symlink(st.mode)) {
+            let from_cstr = CStr::from_ptr(from.cast());
+            if stat_link(from_cstr).is_some_and(|st| st.file_type().is_symlink()) {
                 let mut link = vec![0u8; MAXPATHL + 1];
                 let n = readlink(from, link.as_mut_ptr(), MAXPATHL);
                 let Some(n) = valid_symlink_len(n, link.len()) else {
@@ -784,22 +777,27 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
             }
             use_tmp = true;
         }
-        let Some(src) = stat_path(from) else {
+        let from_cstr = CStr::from_ptr(from.cast());
+        let to_cstr = CStr::from_ptr(to.cast());
+        let Some(src) = stat_path(from_cstr) else {
             return -1;
         };
-        if let Some(dst) = stat_path(to)
-            && reovim_os_fileinfo_id_equal(&raw const src, &raw const dst)
+        #[cfg(unix)]
         {
-            use_tmp = true;
+            use std::os::unix::fs::MetadataExt;
+            if let Some(dst) = stat_path(to_cstr)
+                && src.dev() == dst.dev()
+                && src.ino() == dst.ino()
+            {
+                use_tmp = true;
+            }
         }
         if use_tmp {
-            let from_cstr = CStr::from_ptr(from.cast());
-            let to_cstr = CStr::from_ptr(to.cast());
             let from_bytes = from_cstr.to_bytes();
             for n in 0u8..10 {
                 let tmp = rename_temp_candidate(from_bytes, n);
                 let tmp_cstr = CStr::from_ptr(tmp.as_ptr().cast());
-                if stat_path(tmp.as_ptr()).is_none() && os_rename(from_cstr, tmp_cstr) != 0 {
+                if stat_path(tmp_cstr).is_none() && os_rename(from_cstr, tmp_cstr) != 0 {
                     if os_rename(tmp_cstr, to_cstr) != 0 {
                         return 0;
                     }
@@ -810,13 +808,13 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
             return -1;
         }
         reovim_os_remove(to);
-        if os_rename(CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) != 0 {
+        if os_rename(from_cstr, to_cstr) != 0 {
             return 0;
         }
         if c_vim_copyfile(from, to) == 0 {
             return -1;
         }
-        if stat_path(from).is_some() {
+        if stat_path(from_cstr).is_some() {
             reovim_os_remove(from);
         }
         0
@@ -835,17 +833,6 @@ pub extern "C" fn c_write_lnum_adjust(offset: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mode_predicates_classify_dir_and_symlink() {
-        assert!(is_mode_dir(S_IFDIR | 0o755));
-        assert!(!is_mode_dir(S_IFREG | 0o644));
-        #[cfg(unix)]
-        {
-            assert!(is_mode_symlink(S_IFLNK | 0o777));
-            assert!(!is_mode_symlink(S_IFDIR | 0o755));
-        }
-    }
 
     #[test]
     fn path_builders_append_nul_and_suffix() {

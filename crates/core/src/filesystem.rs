@@ -131,13 +131,6 @@ pub unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool 
     unsafe { fileinfo(Query::Fd(fd), &mut *out) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(
-    a: *const Stat,
-    b: *const Stat,
-) -> bool {
-    // SAFETY: Caller passes valid readable `Stat` pointers `a` and `b`.
-    unsafe { (*a).id() == (*b).id() }
-}
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
     // SAFETY: Caller passes a valid readable `Stat` pointer.
     unsafe { (*info).block_size }
