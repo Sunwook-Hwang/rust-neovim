@@ -499,8 +499,11 @@ pub(super) unsafe extern "C" fn reovim_term_settermprop(
                     write(term, h.title, xrealloc(read(term, h.title), next));
                 }
                 let title = read::<*mut u8>(term, h.title);
+                let cap = read::<usize>(term, h.capacity);
                 if len != 0 {
-                    ptr::copy_nonoverlapping(p, title.add(used), len);
+                    let chunk = core::slice::from_raw_parts(p, len);
+                    core::slice::from_raw_parts_mut(title, cap)[used..required]
+                        .copy_from_slice(chunk);
                 }
                 write(term, h.len, required);
                 if last {

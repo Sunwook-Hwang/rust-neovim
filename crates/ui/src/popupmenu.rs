@@ -1554,63 +1554,87 @@ unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
         )
     }
 }
+/// Owned Safe Rust container for popup preview buffer lines, replacing per-line `malloc` +
+/// manual `realloc` doubling + `reovim_api_direct_api_free_array` in `preview_text`.
+struct PreviewLinesBuf {
+    lines: Vec<Vec<u8>>,
+    items: Vec<crate::decoration::ApiObject>,
+}
+
+impl PreviewLinesBuf {
+    fn from_info(info_bytes: &[u8]) -> Self {
+        use crate::decoration::{ApiData, ApiObject, ApiString};
+        let mut lines: Vec<Vec<u8>> = split_preview_lines(info_bytes)
+            .map(|line_bytes| {
+                let mut owned = Vec::with_capacity(line_bytes.len() + 1);
+                owned.extend_from_slice(line_bytes);
+                owned.push(0);
+                owned
+            })
+            .collect();
+        let items = lines
+            .iter_mut()
+            .map(|owned| ApiObject {
+                kind: 4,
+                data: ApiData {
+                    string: ApiString {
+                        data: owned.as_mut_ptr(),
+                        size: owned.len() - 1,
+                    },
+                },
+            })
+            .collect();
+        Self { lines, items }
+    }
+
+    fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    fn line_cstrs(&self) -> impl Iterator<Item = *const u8> + '_ {
+        self.lines.iter().map(|owned| owned.as_ptr())
+    }
+
+    fn as_api_array(&mut self) -> crate::decoration::ApiArray {
+        crate::decoration::ApiArray {
+            size: self.items.len(),
+            capacity: self.items.capacity(),
+            items: if self.items.is_empty() {
+                ptr::null_mut()
+            } else {
+                self.items.as_mut_ptr()
+            },
+        }
+    }
+}
+
 unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_width: *mut i32) {
-    use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+    use crate::decoration::ApiError;
+    // SAFETY: Caller guarantees valid preview `window`, optional NUL-terminated `info`, and out pointers.
     unsafe {
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .read(reovim_state::typed_refs::win::BUFFER);
         let modifiable = buffer.cast::<u8>().add(PREVIEW_BUFFER[0]).cast::<i32>();
         modifiable.write(1);
-        let mut replacement = ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
         let info_bytes = if info.is_null() {
             &[][..]
         } else {
             core::ffi::CStr::from_ptr(info.cast()).to_bytes()
         };
-        for line_bytes in split_preview_lines(info_bytes) {
-            let length = line_bytes.len();
-            let copy = reovim_base::allocation::ops::malloc(length + 1).cast::<u8>();
-            if length > 0 {
-                ptr::copy_nonoverlapping(line_bytes.as_ptr(), copy, length);
-            }
-            *copy.add(length) = 0;
-            let wrap = window
-                .cast::<u8>()
-                .add(crate::value::window::WIN_WRAP)
-                .cast::<i32>();
-            let saved_wrap = wrap.read();
-            wrap.write(0);
-            let width = preview_line_width(window, copy);
-            wrap.write(saved_wrap);
+        let mut preview_buf = PreviewLinesBuf::from_info(info_bytes);
+        let wrap = window
+            .cast::<u8>()
+            .add(crate::value::window::WIN_WRAP)
+            .cast::<i32>();
+        let saved_wrap = wrap.read();
+        wrap.write(0);
+        for line_ptr in preview_buf.line_cstrs() {
+            let width = preview_line_width(window, line_ptr.cast_mut());
             *max_width = (*max_width).max(width);
-            if replacement.size == replacement.capacity {
-                replacement.capacity = if replacement.capacity == 0 {
-                    4
-                } else {
-                    replacement.capacity * 2
-                };
-                replacement.items = reovim_base::allocation::ops::realloc(
-                    replacement.items.cast(),
-                    replacement.capacity * core::mem::size_of::<ApiObject>(),
-                )
-                .cast();
-            }
-            replacement.items.add(replacement.size).write(ApiObject {
-                kind: 4,
-                data: ApiData {
-                    string: ApiString {
-                        data: copy,
-                        size: length,
-                    },
-                },
-            });
-            replacement.size += 1;
-            *line += 1;
         }
+        wrap.write(saved_wrap);
+        *line += preview_buf.len() as i32;
+        let replacement = preview_buf.as_api_array();
         let mut arena = crate::ui::Arena {
             current_block: ptr::null_mut(),
             position: 0,
@@ -1639,7 +1663,6 @@ unsafe fn preview_text(window: *mut c_void, info: *mut u8, line: *mut i32, max_w
         }
         let memory = crate::options::host::cmdline_arena_finish(&mut arena);
         crate::options::host::cmdline_arena_free(memory);
-        crate::api::incoming::reovim_api_direct_api_free_array(replacement);
         modifiable.write(0);
     }
 }
@@ -2040,11 +2063,14 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                     .add(crate::value::window::CONFIG_HIDE)
                     .cast::<bool>()
                     .write(true);
-                ptr::copy_nonoverlapping(
-                    config,
+                core::slice::from_raw_parts_mut(
                     scratch.cast::<u8>(),
                     crate::value::window::CONFIG_SIZE,
-                );
+                )
+                .copy_from_slice(core::slice::from_raw_parts(
+                    config,
+                    crate::value::window::CONFIG_SIZE,
+                ));
                 crate::value::window::reovim_win_config_float(window, scratch);
             }
         }
@@ -2877,11 +2903,11 @@ unsafe fn adjust_info(window: *mut c_void, width: i32, scratch: *mut c_void) -> 
             .add(crate::value::window::CONFIG_HIDE)
             .cast::<bool>()
             .write(false);
-        ptr::copy_nonoverlapping(
-            config,
-            scratch.cast::<u8>(),
-            crate::value::window::CONFIG_SIZE,
-        );
+        core::slice::from_raw_parts_mut(scratch.cast::<u8>(), crate::value::window::CONFIG_SIZE)
+            .copy_from_slice(core::slice::from_raw_parts(
+                config,
+                crate::value::window::CONFIG_SIZE,
+            ));
         crate::value::window::reovim_win_config_float(window, scratch);
         true
     }
@@ -2927,7 +2953,11 @@ export!(reovim_pum_compute_text_attrs, (text:*mut u8,kind:i32,user:i32) -> *mut 
     let attrs=text_attrs(text,kind,user);if attrs.is_null() {return ptr::null_mut();}
     let length=string_width(text) as usize;
     let owned=crate::allocation::reovim_xmalloc(core::mem::size_of::<i32>()*length).cast::<i32>();
-    ptr::copy_nonoverlapping(attrs,owned,length);owned
+    if length > 0 {
+        core::slice::from_raw_parts_mut(owned, length)
+            .copy_from_slice(core::slice::from_raw_parts(attrs, length));
+    }
+    owned
 });
 
 export!(reovim_pum_execute_menu, (menu:*mut crate::menu::ownership::Menu,mode:i32,eap:*mut c_void,saved:*mut c_void) -> (), {execute_menu(menu,mode,eap,saved)});
@@ -3314,5 +3344,23 @@ mod tests {
             Some((23, 36))
         );
         assert_eq!(compute_info_popup_placement(5, 20, 1, 30, 15), None);
+    }
+
+    #[test]
+    fn preview_lines_buf_builds_nul_terminated_lines_and_api_array() {
+        let mut buf = PreviewLinesBuf::from_info(b"alpha\nbeta\ngamma");
+        assert_eq!(buf.len(), 3);
+        assert_eq!(buf.lines[0], b"alpha\0");
+        assert_eq!(buf.lines[1], b"beta\0");
+        assert_eq!(buf.lines[2], b"gamma\0");
+        let arr = buf.as_api_array();
+        assert_eq!(arr.size, 3);
+        assert!(!arr.items.is_null());
+
+        let mut empty = PreviewLinesBuf::from_info(b"");
+        assert_eq!(empty.len(), 0);
+        let empty_arr = empty.as_api_array();
+        assert_eq!(empty_arr.size, 0);
+        assert!(empty_arr.items.is_null());
     }
 }
