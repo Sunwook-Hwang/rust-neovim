@@ -19,27 +19,39 @@ const ATTRIBUTES: [i32; 15] = [
 ];
 const CONCEAL: i32 = 0x20000;
 
-unsafe fn location(args: *mut Value) -> (i32, i32) {
-    // SAFETY: Caller supplies a valid 2-slot Vimscript argument array on the editor thread.
-    unsafe {
-        (
-            crate::value::expression::reovim_tv_get_lnum(args),
-            (TypvalRef::from_ref(&*args.add(1)).get_number_or_minus_one() as i32).wrapping_sub(1),
-        )
-    }
+fn location(args: &[Value; 2]) -> (i32, i32) {
+    // SAFETY: `&args[0]` is a valid `Value` reference on the editor main thread.
+    let line = unsafe { crate::value::expression::reovim_tv_get_lnum(&raw const args[0]) };
+    let col = (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1);
+    (line, col)
 }
 
-unsafe fn in_lines(line: i32) -> bool {
+fn in_lines(line: i32) -> bool {
     // SAFETY: `curbuf` is live on the editor main thread.
     unsafe { line >= 1 && line <= *(*BUFFER).add(OFF_BUF_LINES).cast::<i32>() }
 }
 
-/// # Safety
-/// Native syntax state, option offsets and builtin values remain live across callbacks.
-pub unsafe extern "C" fn reovim_f_synID(args: *mut Value, ret: *mut Value) {
+/// Pure Safe Rust resolver for `synIDattr()`'s optional `{mode}` argument.
+#[inline]
+pub(crate) fn resolve_syn_attr_mode(mode_byte: Option<u8>, ui_rgb: bool) -> i32 {
+    if let Some(raw) = mode_byte {
+        let ch = raw.to_ascii_lowercase();
+        if matches!(ch, b'c' | b'g') {
+            i32::from(ch)
+        } else {
+            0
+        }
+    } else if ui_rgb {
+        i32::from(b'g')
+    } else {
+        i32::from(b'c')
+    }
+}
+
+pub(crate) unsafe fn reovim_f_synID(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
-        let (line, col) = location(args);
+        let (line, col) = location(&*args.cast::<[Value; 2]>());
         let id = if let Some(trans) = TypvalRef::from_ref(&*args.add(2)).get_number_checked()
             && in_lines(line)
             && col >= 0
@@ -124,32 +136,24 @@ pub fn classify_syn_attr_query(what: &[u8]) -> SynAttrQuery {
     }
 }
 
-/// # Safety
-/// Native syntax state, option offsets and builtin values remain live across callbacks.
-pub unsafe extern "C" fn reovim_f_synIDattr(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_synIDattr(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one() as i32;
         let mut whatbuf = [0u8; 65];
         let what = string(args.add(1), whatbuf.as_mut_ptr());
-        let mode = if (*args.add(2)).kind != UNKNOWN {
+        let mode_byte = if (*args.add(2)).kind != UNKNOWN {
             let mut buf = [0u8; 65];
-            let ch = (*string(args.add(2), buf.as_mut_ptr())).to_ascii_lowercase();
-            if matches!(ch, b'c' | b'g') {
-                i32::from(ch)
-            } else {
-                0
-            }
-        } else if funcs_retired::native::ui_rgb_attached() {
-            i32::from(b'g')
+            Some(*string(args.add(2), buf.as_mut_ptr()))
         } else {
-            i32::from(b'c')
+            None
         };
+        let mode = resolve_syn_attr_mode(mode_byte, funcs_retired::native::ui_rgb_attached());
         let what_bytes = CStr::from_ptr(what.cast()).to_bytes();
         let result = match classify_syn_attr_query(what_bytes) {
             SynAttrQuery::Color => funcs_retired::native::highlight_color(id, what, mode),
             SynAttrQuery::Name => {
-                syntax_builtins_funcs_retired::reovim_syntax_builtin_name(id.wrapping_sub(1))
+                syntax_builtins_funcs_retired::syntax_builtin_name(id.wrapping_sub(1))
             }
             SynAttrQuery::AttrFlag(flag) => {
                 funcs_retired::native::highlight_has_attr(id, ATTRIBUTES[flag], mode)
@@ -166,9 +170,7 @@ pub unsafe extern "C" fn reovim_f_synIDattr(args: *mut Value, ret: *mut Value) {
     }
 }
 
-/// # Safety
-/// Native syntax state, option offsets and builtin values remain live across callbacks.
-pub unsafe extern "C" fn reovim_f_synIDtrans(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_synIDtrans(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one() as i32;
@@ -180,16 +182,14 @@ pub unsafe extern "C" fn reovim_f_synIDtrans(args: *mut Value, ret: *mut Value) 
     }
 }
 
-/// # Safety
-/// Native syntax state, option offsets and builtin values remain live across callbacks.
-pub unsafe extern "C" fn reovim_f_synconcealed(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_synconcealed(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         let mut flags = 0;
         let mut matchid = 0;
         (*ret).kind = LIST;
         (*ret).data.list = ptr::null_mut();
-        let (line, col) = location(args);
+        let (line, col) = location(&*args.cast::<[Value; 2]>());
         let mut text = [0u8; 65];
         let conceallevel = *(*WINDOW).add(OFF_WIN_CONCEALLEVEL).cast::<i64>();
         if in_lines(line)
@@ -224,14 +224,12 @@ pub unsafe extern "C" fn reovim_f_synconcealed(args: *mut Value, ret: *mut Value
     }
 }
 
-/// # Safety
-/// Native syntax state, option offsets and builtin values remain live across callbacks.
-pub unsafe extern "C" fn reovim_f_synstack(args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_synstack(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
     unsafe {
         (*ret).kind = LIST;
         (*ret).data.list = ptr::null_mut();
-        let (line, col) = location(args);
+        let (line, col) = location(&*args.cast::<[Value; 2]>());
         if in_lines(line) && col >= 0 && col <= funcs_retired::native::ml_get_len(line) {
             crate::value::reovim_tv_list_alloc_ret(ret, -3);
             funcs_retired::native::syn_get_id((*WINDOW).cast(), line, col, 0, ptr::null_mut(), 1);
@@ -304,5 +302,14 @@ mod tests {
         );
         assert_eq!(classify_syn_attr_query(b"ul"), SynAttrQuery::Color);
         assert_eq!(classify_syn_attr_query(b""), SynAttrQuery::Unknown);
+    }
+
+    #[test]
+    fn resolve_syn_attr_mode_selects_explicit_or_ui_default() {
+        assert_eq!(resolve_syn_attr_mode(Some(b'c'), true), i32::from(b'c'));
+        assert_eq!(resolve_syn_attr_mode(Some(b'G'), false), i32::from(b'g'));
+        assert_eq!(resolve_syn_attr_mode(Some(b'x'), true), 0);
+        assert_eq!(resolve_syn_attr_mode(None, true), i32::from(b'g'));
+        assert_eq!(resolve_syn_attr_mode(None, false), i32::from(b'c'));
     }
 }

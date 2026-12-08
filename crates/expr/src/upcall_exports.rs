@@ -20,8 +20,6 @@ type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 
-const ITH: *const ei::IterationHost = &raw const er::hosts::reovim_iteration_host;
-
 macro_rules! e {
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
@@ -47,9 +45,9 @@ e!(reovim_upcall_l4e_x_fill_evalarg_from_eap, (_h: CV, arg: *mut EvalArg, cmd: V
 e!(reovim_upcall_l4e_x_clear_evalarg, (_h: CV, arg: *mut EvalArg, cmd: V), ee::reovim_clear_evalarg(arg, cmd));
 e!(reovim_upcall_l4e_x_eval0, (_h: CV, arg: *mut u8, ret: *mut Tv, cmd: V, ctx: *mut EvalArg) -> N, ee::reovim_eval0(arg, ret, cmd, ctx));
 e!(reovim_upcall_l4e_x_eval_to_string_skip, (_h: CV, arg: *mut u8, cmd: V, skip: B) -> *mut u8, ee::reovim_eval_to_string_skip(arg, cmd, skip));
-e!(reovim_upcall_l4e_x_iteration_eval, (_h: CV, arg: U, error: *mut B, cmd: V, ctx: *mut EvalArg) -> V, ei::reovim_iteration_eval(ITH, arg, error, cmd, ctx));
-e!(reovim_upcall_l4e_x_iteration_next, (_h: CV, state: V, arg: *mut u8) -> B, ei::reovim_iteration_next(ITH, state, arg));
-e!(reovim_upcall_l4e_x_iteration_free, (_h: CV, state: V), ei::reovim_iteration_free(ITH, state));
+e!(reovim_upcall_l4e_x_iteration_eval, (_h: CV, arg: U, error: *mut B, cmd: V, ctx: *mut EvalArg) -> V, ei::reovim_iteration_eval(arg, error, cmd, ctx));
+e!(reovim_upcall_l4e_x_iteration_next, (_h: CV, state: V, arg: *mut u8) -> B, ei::reovim_iteration_next(state, arg));
+e!(reovim_upcall_l4e_x_iteration_free, (_h: CV, state: V), ei::reovim_iteration_free(state));
 e!(reovim_upcall_l4e_x_free_for_info, (state: V), er::free_for_info(state));
 e!(reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
 e!(reovim_upcall_l4e_x_user_get_funccal_local_ht, () -> *mut HashTable, eu::reovim_user_get_funccal_local_ht());

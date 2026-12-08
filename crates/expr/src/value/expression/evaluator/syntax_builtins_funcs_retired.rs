@@ -6,7 +6,8 @@ pub(super) use super::*;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `get_highlight_name_ext(NULL, id, false)`.
-pub unsafe extern "C" fn reovim_syntax_builtin_name(id: i32) -> *const u8 {
+pub(super) fn syntax_builtin_name(id: i32) -> *const u8 {
+    // SAFETY: `get_highlight_name_ext` looks up highlight group `id` on the editor main thread.
     unsafe { get_highlight_name_ext(ptr::null_mut(), id, false) }
 }
 

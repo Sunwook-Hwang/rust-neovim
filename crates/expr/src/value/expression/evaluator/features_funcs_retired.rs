@@ -135,20 +135,15 @@ pub(super) const FEATURES: &[&CStr] = &[
     c"nvim",
 ];
 
-// `kNone` until the first `has("wsl")`.
+// `None` until the first `has("wsl")`.
 thread_local! {
-    static REOVIM_FEATURE_WSL_CACHE: core::cell::UnsafeCell<i32> =
-        const { core::cell::UnsafeCell::new(-1) };
-}
-
-#[inline]
-pub fn wsl_cache_ptr() -> *mut i32 {
-    REOVIM_FEATURE_WSL_CACHE.with(core::cell::UnsafeCell::get)
+    static REOVIM_FEATURE_WSL_CACHE: core::cell::Cell<Option<bool>> =
+        const { core::cell::Cell::new(None) };
 }
 
 /// Whether the kernel release names Microsoft (WSL): upstream's
 /// `vim.uv.os_uname()['release']:lower():match('microsoft')`, on the same `uv_os_uname`.
-pub unsafe extern "C" fn reovim_feature_wsl_probe() -> bool {
+pub(super) fn wsl_probe() -> bool {
     crate::runtime_rs::uv::os::uname().is_ok_and(|uname| {
         uname
             .release
@@ -156,6 +151,17 @@ pub unsafe extern "C" fn reovim_feature_wsl_probe() -> bool {
             .to_ascii_lowercase()
             .windows(9)
             .any(|w| w == b"microsoft")
+    })
+}
+
+pub(super) fn has_wsl_cached() -> bool {
+    REOVIM_FEATURE_WSL_CACHE.with(|cache| {
+        if let Some(value) = cache.get() {
+            return value;
+        }
+        let value = wsl_probe();
+        cache.set(Some(value));
+        value
     })
 }
 

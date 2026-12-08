@@ -25,7 +25,7 @@ pub(super) fn empty() -> *mut u8 {
     empty_string_option.get().cast()
 }
 
-pub use super::{
+pub(crate) use super::{
     reovim_get_buf_arg as get_buf_arg, reovim_tv_get_buf as tv_get_buf,
     reovim_tv_get_buf_from_arg as tv_get_buf_from_arg,
 };

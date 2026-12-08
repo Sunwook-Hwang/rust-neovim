@@ -4,14 +4,11 @@ use crate::value::abi_types::ScreenGrid as Grid;
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 
-unsafe fn coordinates(args: *mut Value) -> (i32, i32) {
-    // SAFETY: Caller passes a valid 2-slot Vimscript argument array.
-    unsafe {
-        (
-            (TypvalRef::from_ref(&*args).get_number_or_minus_one() as i32).wrapping_sub(1),
-            (TypvalRef::from_ref(&*args.add(1)).get_number_or_minus_one() as i32).wrapping_sub(1),
-        )
-    }
+fn coordinates(args: &[Value; 2]) -> (i32, i32) {
+    (
+        (TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32).wrapping_sub(1),
+        (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1),
+    )
 }
 
 #[inline]
@@ -42,30 +39,20 @@ fn decode_cell_codepoints(bytes: &[u8]) -> Vec<i64> {
     out
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_screenchar_adjust(
-    grid: *mut *mut Grid,
-    row: *mut i32,
-    col: *mut i32,
-) {
-    // SAFETY: Caller passes writable `grid`, `row`, and `col` pointers on the editor main thread.
+fn screenchar_adjust(row: i32, col: i32) -> (*mut Grid, i32, i32) {
+    // SAFETY: Flushes scroll state and resolves the screen grid at `(row, col)` on the editor main thread.
     unsafe {
         funcs_retired::native::msg_scroll_flush();
-        *grid = funcs_retired::native::ui_comp_get_grid_at_coord(*row, *col);
-        *row -= (**grid).comp_row;
-        *col -= (**grid).comp_col;
+        let grid = funcs_retired::native::ui_comp_get_grid_at_coord(row, col);
+        (grid, row - (*grid).comp_row, col - (*grid).comp_col)
     }
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_f_screenattr(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) unsafe fn reovim_f_screenattr(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
     unsafe {
-        let (mut row, mut col) = coordinates(args);
-        let mut grid = ptr::null_mut();
-        reovim_screenchar_adjust(&mut grid, &mut row, &mut col);
+        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
+        let (grid, row, col) = screenchar_adjust(row, col);
         (*ret).data.number = if !grid_in_bounds(&*grid, row, col) {
             -1
         } else {
@@ -78,14 +65,11 @@ pub unsafe extern "C" fn reovim_f_screenattr(args: *mut Value, ret: *mut Value) 
     }
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_f_screenchar(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) unsafe fn reovim_f_screenchar(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
     unsafe {
-        let (mut row, mut col) = coordinates(args);
-        let mut grid = ptr::null_mut();
-        reovim_screenchar_adjust(&mut grid, &mut row, &mut col);
+        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
+        let (grid, row, col) = screenchar_adjust(row, col);
         (*ret).data.number = if !grid_in_bounds(&*grid, row, col) {
             -1
         } else {
@@ -99,14 +83,11 @@ pub unsafe extern "C" fn reovim_f_screenchar(args: *mut Value, ret: *mut Value) 
     }
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_f_screenchars(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) unsafe fn reovim_f_screenchars(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
     unsafe {
-        let (mut row, mut col) = coordinates(args);
-        let mut grid = ptr::null_mut();
-        reovim_screenchar_adjust(&mut grid, &mut row, &mut col);
+        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
+        let (grid, row, col) = screenchar_adjust(row, col);
         crate::value::reovim_tv_list_alloc_ret(ret, -3);
         if !grid_in_bounds(&*grid, row, col) {
             return;
@@ -123,16 +104,13 @@ pub unsafe extern "C" fn reovim_f_screenchars(args: *mut Value, ret: *mut Value)
     }
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_f_screenstring(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) unsafe fn reovim_f_screenstring(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` (2 slots) and `ret` pointers on the editor thread.
     unsafe {
         (*ret).data.string = ptr::null_mut();
         (*ret).kind = STRING;
-        let (mut row, mut col) = coordinates(args);
-        let mut grid = ptr::null_mut();
-        reovim_screenchar_adjust(&mut grid, &mut row, &mut col);
+        let (row, col) = coordinates(&*args.cast::<[Value; 2]>());
+        let (grid, row, col) = screenchar_adjust(row, col);
         if !grid_in_bounds(&*grid, row, col) {
             return;
         }
@@ -145,18 +123,14 @@ pub unsafe extern "C" fn reovim_f_screenstring(args: *mut Value, ret: *mut Value
     }
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_f_screencol(_args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_screencol(_args: *mut Value, ret: *mut Value) {
     // SAFETY: `ret` is writable and UI state is live on the editor thread.
     unsafe {
         (*ret).data.number = i64::from(funcs_retired::native::ui_current_col() + 1);
     }
 }
 
-/// # Safety
-/// Native grids and decoded cells follow the screen builtin contracts.
-pub unsafe extern "C" fn reovim_f_screenrow(_args: *mut Value, ret: *mut Value) {
+pub(crate) unsafe fn reovim_f_screenrow(_args: *mut Value, ret: *mut Value) {
     // SAFETY: `ret` is writable and UI state is live on the editor thread.
     unsafe {
         (*ret).data.number = i64::from(funcs_retired::native::ui_current_row() + 1);

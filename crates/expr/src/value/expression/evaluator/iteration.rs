@@ -44,10 +44,7 @@ fn has_in_keyword(bytes: &[u8]) -> bool {
         && matches!(bytes.get(2).copied().unwrap_or(0), 0 | b' ' | b'\t')
 }
 
-/// # Safety
-/// Host services and arguments obey the pinned native `:for` loop contract.
-pub unsafe extern "C" fn reovim_iteration_eval(
-    _host: *const IterationHost,
+pub(crate) unsafe fn reovim_iteration_eval(
     arg: *const u8,
     error: *mut bool,
     command: *mut c_void,
@@ -129,13 +126,7 @@ pub unsafe extern "C" fn reovim_iteration_eval(
     }
 }
 
-/// # Safety
-/// `state` must be a live `ForInfo` returned by `reovim_iteration_eval`, and `arg` a valid target var list.
-pub unsafe extern "C" fn reovim_iteration_next(
-    _host: *const IterationHost,
-    state: *mut c_void,
-    arg: *mut u8,
-) -> bool {
+pub(crate) unsafe fn reovim_iteration_next(state: *mut c_void, arg: *mut u8) -> bool {
     // SAFETY: `state` is an active `ForInfo` owned by the enclosing `:for` loop.
     unsafe {
         let fi = &mut *state.cast::<ForInfo>();
@@ -223,9 +214,7 @@ pub unsafe extern "C" fn reovim_iteration_next(
     }
 }
 
-/// # Safety
-/// `state` must be null or a `ForInfo` returned by `reovim_iteration_eval`, freed at most once.
-pub unsafe extern "C" fn reovim_iteration_free(_host: *const IterationHost, state: *mut c_void) {
+pub(crate) unsafe fn reovim_iteration_free(state: *mut c_void) {
     // SAFETY: Reclaims the `Box<ForInfo>` allocated in `reovim_iteration_eval` after detaching list watch.
     unsafe {
         let fi = state.cast::<ForInfo>();

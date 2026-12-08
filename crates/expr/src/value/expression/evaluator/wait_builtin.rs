@@ -8,7 +8,7 @@ const EVENTS: *const *mut c_void = main_loop
     .cast_const()
     .wrapping_byte_add(LOOP_EVENTS)
     .cast();
-const CLOSING: *const bool = main_loop
+pub(super) const CLOSING: *const bool = main_loop
     .get()
     .cast_const()
     .wrapping_byte_add(LOOP_CLOSING)
@@ -16,49 +16,39 @@ const CLOSING: *const bool = main_loop
 const WATCHER_SIZE: usize = 192;
 const WATCHER_EVENTS: usize = 176;
 const GOT_INT: *mut bool = got_int.get().cast();
-/// # Safety
-/// Watcher uses Native allocation and may outlive this call until its close callback runs.
-pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void) {
-    unsafe {
-        crate::allocation::xfree(watcher);
+
+/// Pure Safe Rust interval resolver for `wait({time}, {expr}[, {interval}])`.
+#[inline]
+pub(crate) fn resolve_wait_interval(kind: i32, value: i64) -> Option<i32> {
+    match kind {
+        UNKNOWN => Some(200),
+        NUMBER if value > 0 => Some(value as i32),
+        _ => None,
     }
 }
-/// # Safety
-/// Native loop close state and watcher lifetime are read on the event loop thread.
-pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void) {
-    unsafe {
-        if *CLOSING {
-            funcs_retired::native::time_watcher_stop(watcher);
-            funcs_retired::native::time_watcher_close(
-                watcher,
-                wait_builtin_funcs_retired::reovim_wait_timer_closed,
-            );
-        }
-    }
+
+/// Pure Safe Rust elapsed-time decrement for `wait()` timeout accounting.
+#[inline]
+pub(crate) fn remaining_after_elapsed(remaining_ms: i64, before_ns: u64, now_ns: u64) -> i64 {
+    remaining_ms.wrapping_sub((now_ns.wrapping_sub(before_ns) / 1_000_000) as i64)
 }
-/// # Safety
-/// Arguments have the Native wait contract; callbacks may reenter the evaluator and mutate error state.
-pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Value) {
+
+pub(crate) unsafe fn reovim_wait_builtin(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
         (*result).kind = NUMBER;
         (*result).data.number = -1;
         if (*args).kind != NUMBER {
-            wait_builtin_funcs_retired::reovim_wait_invalid(c"1".as_ptr().cast());
+            wait_builtin_funcs_retired::wait_invalid(c"1");
             return;
         }
-        if !matches!((*args.add(2)).kind, NUMBER | UNKNOWN)
-            || ((*args.add(2)).kind == NUMBER && (*args.add(2)).data.number <= 0)
-        {
-            wait_builtin_funcs_retired::reovim_wait_invalid(c"3".as_ptr().cast());
+        let Some(interval) = resolve_wait_interval((*args.add(2)).kind, (*args.add(2)).data.number)
+        else {
+            wait_builtin_funcs_retired::wait_invalid(c"3");
             return;
-        }
+        };
         let timeout = (*args).data.number as i32;
         let expression = *args.add(1);
-        let interval = if (*args.add(2)).kind == NUMBER {
-            (*args.add(2)).data.number as i32
-        } else {
-            200
-        };
         let watcher = crate::allocation::xmalloc(WATCHER_SIZE);
         funcs_retired::native::time_watcher_init(LOOP_POINTER, watcher, ptr::null_mut());
         *watcher.byte_add(WATCHER_EVENTS).cast::<*mut c_void>() = ptr::null_mut();
@@ -102,7 +92,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
                 break;
             } else if remaining > 0 {
                 let now = funcs_retired::native::os_hrtime();
-                remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
+                remaining = remaining_after_elapsed(remaining, before, now);
                 before = now;
                 if remaining <= 0 {
                     break;
@@ -129,3 +119,23 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
 
 #[path = "wait_builtin_funcs_retired.rs"]
 pub(crate) mod wait_builtin_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{NUMBER, UNKNOWN, remaining_after_elapsed, resolve_wait_interval};
+
+    #[test]
+    fn resolve_wait_interval_validates_default_and_positive_numbers() {
+        assert_eq!(resolve_wait_interval(UNKNOWN, 0), Some(200));
+        assert_eq!(resolve_wait_interval(NUMBER, 50), Some(50));
+        assert_eq!(resolve_wait_interval(NUMBER, 0), None);
+        assert_eq!(resolve_wait_interval(NUMBER, -10), None);
+        assert_eq!(resolve_wait_interval(crate::value::STRING, 100), None);
+    }
+
+    #[test]
+    fn remaining_after_elapsed_subtracts_whole_milliseconds() {
+        assert_eq!(remaining_after_elapsed(100, 1_000_000, 26_500_000), 75);
+        assert_eq!(remaining_after_elapsed(10, 5_000_000, 25_000_000), -10);
+    }
+}

@@ -5,11 +5,15 @@ use super::*;
 const POSITION: *const position::PositionHost = &raw const reovim_position_host;
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER_NUMBER_OFFSET: usize = 0;
-/// # Safety
-/// Host offsets, window lookup and persistent position storage match Native layouts.
-pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mut Value) {
+/// Pure Safe Rust column clamp for `virtcol()` line bounds.
+#[inline]
+pub(crate) fn clamp_column(col: i32, line_len: i32) -> i32 {
+    if col < 0 { 0 } else { col.min(line_len) }
+}
+
+pub(crate) unsafe fn reovim_viewport_virtcol(args: *const Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
-        let _v = ();
         let mut first: i32 = 0;
         let mut last: i32 = 0;
         let mut window = *WINDOW;
@@ -32,15 +36,12 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mu
                 && (*pos).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>()
                 && number == *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>()
             {
-                if (*pos).column < 0 {
-                    (*pos).column = 0;
+                let len = if (*pos).column < 0 {
+                    0
                 } else {
-                    let len =
-                        crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line);
-                    if (*pos).column > len {
-                        (*pos).column = len;
-                    }
-                }
+                    crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line)
+                };
+                (*pos).column = clamp_column((*pos).column, len);
                 funcs_retired::native::getvvcol(
                     window.cast(),
                     pos.cast(),
@@ -63,18 +64,18 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mu
         }
     }
 }
-/// # Safety
-/// Native string conversion retains its shared buffer until highlight lookup returns.
-pub unsafe extern "C" fn reovim_viewport_highlight_id(args: *const Value, result: *mut Value) {
+
+pub(crate) unsafe fn reovim_viewport_highlight_id(args: *const Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid `args` and `result` pointers on the editor thread.
     unsafe {
         (*result).data.number = i64::from(funcs_retired::native::syn_name2id(
             funcs_retired::native::tv_get_string(args),
         ));
     }
 }
-/// # Safety
-/// Native string conversion retains its shared buffer until highlight lookup returns.
-pub unsafe extern "C" fn reovim_viewport_highlight_exists(args: *const Value, result: *mut Value) {
+
+pub(crate) unsafe fn reovim_viewport_highlight_exists(args: *const Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid `args` and `result` pointers on the editor thread.
     unsafe {
         (*result).data.number = i64::from(funcs_retired::native::highlight_exists(
             funcs_retired::native::tv_get_string(args),
@@ -84,3 +85,16 @@ pub unsafe extern "C" fn reovim_viewport_highlight_exists(args: *const Value, re
 
 #[path = "viewport_builtins_funcs_retired.rs"]
 pub(crate) mod viewport_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_column;
+
+    #[test]
+    fn clamp_column_bounds_negative_and_overflow_indices() {
+        assert_eq!(clamp_column(-5, 20), 0);
+        assert_eq!(clamp_column(0, 20), 0);
+        assert_eq!(clamp_column(7, 20), 7);
+        assert_eq!(clamp_column(25, 20), 20);
+    }
+}

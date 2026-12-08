@@ -8,16 +8,8 @@ const STARTING: *const i32 = starting.get().cast_const().cast();
 const WINDOW: *const *mut c_void = curwin.get().cast_const().cast();
 const SHELL_ERROR: i32 = 6;
 
-/// # Safety
-/// The cache and Lua service are live native main-thread state.
-pub unsafe extern "C" fn reovim_has_wsl() -> bool {
-    let cache = features_funcs_retired::wsl_cache_ptr();
-    unsafe {
-        if *cache == -1 {
-            *cache = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
-        }
-        *cache == 1
-    }
+pub(crate) fn has_wsl() -> bool {
+    features_funcs_retired::has_wsl_cached()
 }
 
 /// Pure Safe Rust `atol`-compatible ASCII decimal parser (leading whitespace, optional sign, digits).
@@ -151,6 +143,7 @@ pub fn provider_feature_alias(name: &[u8], is_unix: bool) -> Option<&'static cor
 /// # Safety
 /// Native feature data, values and provider services follow the has() builtin contract.
 pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
+    // SAFETY: Builtin caller supplies valid `args` array and mutable `ret` Value on the main thread.
     unsafe {
         let mut buf = [0u8; 65];
         let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
@@ -177,7 +170,7 @@ pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
             FeatureQuery::MultiByteEncoding => true,
             FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
             FeatureQuery::SyntaxItems => funcs_retired::native::syntax_present(*WINDOW),
-            FeatureQuery::Wsl => reovim_has_wsl(),
+            FeatureQuery::Wsl => has_wsl(),
             FeatureQuery::LookupTableOrProvider => {
                 if has_static_feature_bytes(name_bytes) {
                     true
