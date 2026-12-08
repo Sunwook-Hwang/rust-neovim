@@ -223,25 +223,32 @@ fn command_error(kind: i32, text: Option<&core::ffi::CStr>) {
         }
     }
 }
-pub unsafe extern "C" fn lookup(name: *const u8, len: usize) -> i32 {
-    unsafe {
-        if len == 0 || len > 200 {
-            return 0;
-        }
-        // Group names are almost always short: zero a 32-byte buffer instead of 201 bytes.
-        let mut short = [0u8; 32];
-        let mut long;
-        let upper: &mut [u8] = if len < short.len() {
-            &mut short
-        } else {
-            long = [0u8; 201];
-            &mut long
-        };
-        for (i, c) in upper.iter_mut().take(len).enumerate() {
-            *c = (*name.add(i)).to_ascii_uppercase();
-        }
-        host::lookup_name(&upper[..len])
+fn lookup_slice(name: &[u8]) -> i32 {
+    if name.is_empty() || name.len() > 200 {
+        return 0;
     }
+    // Group names are almost always short: zero a 32-byte buffer instead of 201 bytes.
+    let mut short = [0u8; 32];
+    let mut long;
+    let upper: &mut [u8] = if name.len() < short.len() {
+        &mut short
+    } else {
+        long = [0u8; 201];
+        &mut long
+    };
+    for (dst, &src) in upper.iter_mut().zip(name) {
+        *dst = src.to_ascii_uppercase();
+    }
+    host::lookup_name(&upper[..name.len()])
+}
+
+pub unsafe extern "C" fn lookup(name: *const u8, len: usize) -> i32 {
+    if len == 0 || len > 200 {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `name` has `len` readable bytes when `len` is in `1..=200`.
+    let bytes = unsafe { core::slice::from_raw_parts(name, len) };
+    lookup_slice(bytes)
 }
 /// # Safety
 /// Name has len readable bytes, host points to the native highlight map.
@@ -271,8 +278,12 @@ pub unsafe extern "C" fn reovim_highlight_clear(index: i32) {
 pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
     // SAFETY: Caller provides `name[..len]` readable bytes; highlight name arena is live.
     unsafe {
-        for i in 0..len {
-            let c = *name.add(i);
+        let bytes = if len == 0 {
+            b"".as_slice()
+        } else {
+            core::slice::from_raw_parts(name, len)
+        };
+        for &c in bytes {
             if !crate::unicode::reovim_isprint(
                 c as i32,
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
@@ -285,9 +296,9 @@ pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
             }
         }
         let mut parent = 0;
-        if len > 1
-            && *name == b'@'
-            && let Some(i) = (0..len).rev().find(|&i| *name.add(i) == b'.')
+        if bytes.len() > 1
+            && bytes[0] == b'@'
+            && let Some(i) = bytes.iter().rposition(|&b| b == b'.')
         {
             parent = check_group(name, i);
         }
@@ -318,11 +329,12 @@ pub unsafe extern "C" fn add_group(name: *const u8, len: usize) -> i32 {
 /// Name has len readable bytes and host points to native highlight storage.
 pub use self::add_group as reovim_syn_add_group;
 pub unsafe extern "C" fn check_group(name: *const u8, len: usize) -> i32 {
+    if len > 200 {
+        group_error(3);
+        return 0;
+    }
+    // SAFETY: Caller provides `name[..len]` readable bytes and live highlight tables.
     unsafe {
-        if len > 200 {
-            group_error(3);
-            return 0;
-        }
         let id = lookup(name, len);
         if id == 0 { add_group(name, len) } else { id }
     }
@@ -496,17 +508,17 @@ pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) 
             return color;
         }
         let mut low = 0;
-        let mut high = COLORS_COUNT - 1;
+        let mut high = retired::color_name_table.len() - 1;
         while low < high {
             let mid = (low + high) / 2;
-            let color = host::colors().add(mid);
-            let table_name = core::ffi::CStr::from_ptr((*color).name.cast()).to_bytes();
+            let entry = &retired::color_name_table[mid];
+            let table_name = core::ffi::CStr::from_ptr(entry.name.cast()).to_bytes();
             match cmp_ascii_ignore_case(name_bytes, table_name) {
                 core::cmp::Ordering::Less => high = mid,
                 core::cmp::Ordering::Greater => low = mid + 1,
                 core::cmp::Ordering::Equal => {
                     *index = mid as i32;
-                    return (*color).color;
+                    return entry.color;
                 }
             }
         }
@@ -548,7 +560,7 @@ pub unsafe extern "C" fn reovim_coloridx_to_name(
     // SAFETY: Nonnegative `index` is within `host::colors()`; `hex` has 8 writable bytes for `-2`.
     unsafe {
         match classify_color_index(index) {
-            ColorIndexTarget::TableIndex(i) => (*host::colors().add(i)).name,
+            ColorIndexTarget::TableIndex(i) => retired::color_name_table[i].name,
             ColorIndexTarget::None => ptr::null(),
             ColorIndexTarget::Fg => c"fg".as_ptr().cast(),
             ColorIndexTarget::Bg => c"bg".as_ptr().cast(),
@@ -910,11 +922,7 @@ fn update_script(context: &mut ScriptContext) {
     // SAFETY: `host::script_context()` is initialized on the main editor thread and `context` is exclusively borrowed.
     unsafe {
         *context = *host::script_context();
-        let line = core::ptr::from_mut(context)
-            .cast::<u8>()
-            .add(host::script_line())
-            .cast::<i32>();
-        *line = (*line).wrapping_add(host::source_line());
+        context.line = context.line.wrapping_add(host::source_line());
         crate::upcalls::reovim_lua_set_sctx(context);
     }
 }
@@ -929,6 +937,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
     dict: *const u8,
     link: i32,
 ) {
+    // SAFETY: `dict` follows the native highlight keyset layout and highlight globals remain live.
     unsafe {
         let index = id - 1;
         let default = attrs.rgb_ae_attr & 0x2000 != 0;
@@ -1030,6 +1039,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
 }
 
 pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
+    // SAFETY: `name` is a valid NUL-terminated colorscheme name and `current_buf()` points to a live buffer.
     unsafe {
         if host::loading_colors() {
             return 1;
@@ -1145,7 +1155,7 @@ fn apply_init_gui_color(
                 *color_index = -3;
             }
             idx => {
-                *color = (*host::colors().add(idx as usize)).color;
+                *color = retired::color_name_table[idx as usize].color;
                 *color_index = idx as i32;
             }
         }
@@ -1348,6 +1358,7 @@ pub unsafe extern "C-unwind" fn apply_init_cmdline(reset: bool, init: bool) {
 /// # Safety
 /// Host owns live highlight state, initialization tables and synchronous callbacks.
 pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
+    // SAFETY: Main-thread highlight initialization with live editor globals and static `init_tables`.
     unsafe {
         let name = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(
             c"g:colors_name".as_ptr().cast(),
@@ -1399,6 +1410,7 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
 /// # Safety
 /// Host references live built-in group tables, UI attributes and provider caches.
 pub unsafe extern "C" fn reovim_highlight_changed() {
+    // SAFETY: Highlight globals, built-in name tables, and UI attribute arrays are live on the main thread.
     unsafe {
         let mut status = -1;
         let mut inactive_status = 0;
@@ -1454,8 +1466,8 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
             status = count + 10;
         }
         for i in 0..9 {
-            let name = [b'U', b's', b'e', b'r', b'1' + i as u8, 0];
-            let id = lookup(name.as_ptr(), 5);
+            let name = [b'U', b's', b'e', b'r', b'1' + i as u8];
+            let id = lookup_slice(&name);
             if id == 0 {
                 *host::user_attributes().add(i) = 0;
                 *host::inactive_attributes().add(i) = 0;
@@ -1478,6 +1490,7 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
     }
 }
 pub unsafe extern "C-unwind" fn list_highlight() {
+    // SAFETY: Native message and UI flush callbacks remain live during highlight listing.
     unsafe {
         for i in (0..10).rev() {
             boundary::reovim_group_highlight_list_two(i, host::display_highlight());
@@ -1797,6 +1810,7 @@ pub unsafe extern "C" fn list_header(
     id: i32,
     force_newline: bool,
 ) -> bool {
+    // SAFETY: `id` names a valid highlight group and message globals/callbacks are live on the main thread.
     unsafe {
         let mut endcol = 19;
         let mut newline = true;
@@ -1905,6 +1919,7 @@ pub unsafe extern "C" fn list_argument(
     text: *const u8,
     name: *const u8,
 ) -> bool {
+    // SAFETY: `name` and optional `text` are valid NUL-terminated strings; message globals are live.
     unsafe {
         if *host::interrupted() {
             return false;
@@ -1953,6 +1968,7 @@ pub use self::list_header as reovim_syn_list_header;
 /// # Safety
 /// ID names a live native group; message callbacks obey native listing lifetime rules.
 pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
+    // SAFETY: `id` names a live highlight group and message/eval callbacks are safe on the main thread.
     unsafe {
         let g = host::get_group(id - 1);
         if crate::message::reovim_message_filtered(g.name) {
@@ -2068,6 +2084,7 @@ pub unsafe extern "C" fn group_dict(
     id: i32,
     arena: *mut crate::script::api_object::UiArena,
 ) -> bool {
+    // SAFETY: `dict` is writable, `arena` outlives the returned dictionary, and `id` names a valid group.
     unsafe {
         let g = host::get_group(id - 1);
         let mut ns = namespace;
@@ -2131,6 +2148,7 @@ pub unsafe extern "C" fn group_dict(
     }
 }
 pub unsafe extern "C" fn current_final_id(mut id: i32) -> i32 {
+    // SAFETY: `current_win()` points to a live window whose active highlight namespace field is initialized.
     unsafe {
         let mut ns = *(*crate::value::window::host::current_win())
             .cast::<u8>()
@@ -2151,6 +2169,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
     arena: *mut crate::script::api_object::UiArena,
     error: *mut crate::decoration::ApiError,
 ) -> crate::decoration::ApiDict {
+    // SAFETY: `options` follows the native get_highlight keyset, and `arena`/`error` are valid native pointers.
     unsafe {
         let keys = *options.add(host::get_keys()).cast::<u64>();
         let link =
@@ -2214,6 +2233,7 @@ fn ends_command(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
 }
 pub unsafe extern "C" fn restore_terminal_colors() {
+    // SAFETY: Normal foreground/background globals are writable on the main editor thread.
     unsafe {
         *host::normal_fg_mut() = -1;
         *host::normal_bg_mut() = -1;

@@ -15,19 +15,25 @@ pub(crate) fn write_file(path: *const c_char, nomerge: bool) -> i32 {
     let mut part = vec![0u8; retired::io().maxpath + 1];
     write_file::reovim_shada_write_file(name, nomerge, &mut part)
 }
-use crate::value::mbyte::retired::mb_strnicmp;
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,
     environment::{expand::expand_env, home::home_replace, stdpaths::stdpaths_user_state_subpath},
     event::loop_state::{read, write},
     filesystem::buffered::file_open,
+    unicode::char2bytes_slice,
+    utf8::{decode_slice, lead_length},
+    utf8proc::fold_single,
+    value::window::host::{curbuf_live, curbuf_live_mut},
 };
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
 };
-use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use reovim_base::{
+    text::{copy_option_part_bytes, skip_to_option_part_offset},
+    typed_refs::{BufferTag, FieldOffset, buf},
+};
 
 type Native = *mut c_void;
 #[repr(C)]
@@ -426,12 +432,66 @@ fn home_replace_into(src: &CStr, dst: &mut [u8]) -> usize {
     }
 }
 
+#[inline]
+fn read_utf_adv(bytes: &mut &[u8]) -> i32 {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first < 128 {
+        *bytes = &bytes[1..];
+        return i32::from(first);
+    }
+    let k = lead_length(first);
+    if k == 1 || k > bytes.len() {
+        return -1;
+    }
+    let c = decode_slice(bytes, k);
+    if c < 0 {
+        return -1;
+    }
+    // Preserve Neovim's U+00C3 (`0xc3 0x83`) decoding exception.
+    if c != i32::from(first) || (c == 0xc3 && bytes[1] == 0x83) {
+        *bytes = &bytes[k..];
+        c
+    } else {
+        -1
+    }
+}
+
+/// Case-folded UTF-8 prefix match equivalent to `mb_strnicmp(left, right, left.len()) == 0`.
 fn mb_strnicmp_prefix(left: &[u8], right: &CStr) -> bool {
-    if left.is_empty() {
+    let orig_len = left.len();
+    if orig_len == 0 {
         return true;
     }
-    // SAFETY: `left` is readable for `left.len()` bytes and `right` is a valid NUL-terminated C string.
-    unsafe { mb_strnicmp(left.as_ptr(), right.as_ptr().cast(), left.len()) == 0 }
+    let right_bytes = right.to_bytes();
+    let mut a = left;
+    let mut b = &right_bytes[..right_bytes.len().min(orig_len)];
+    let (ca, cb) = loop {
+        let ca = read_utf_adv(&mut a);
+        let cb = read_utf_adv(&mut b);
+        if ca <= 0 || cb <= 0 {
+            break (ca, cb);
+        }
+        if ca != cb && fold_single(ca) != fold_single(cb) {
+            return false;
+        }
+    };
+    if ca == 0 || cb == 0 {
+        return ca == cb;
+    }
+    let mut folded = [0u8; 6];
+    if ca != -1 {
+        let len = char2bytes_slice(fold_single(ca), &mut folded);
+        a = &folded[..len];
+    } else if cb != -1 {
+        let len = char2bytes_slice(fold_single(cb), &mut folded);
+        b = &folded[..len];
+    }
+    fn trim_nul(s: &[u8]) -> &[u8] {
+        s.split(|&byte| byte == 0).next().unwrap_or(s)
+    }
+    trim_nul(a) == trim_nul(b)
 }
 
 fn find_shada_parameter_cstr(shada: &CStr, kind: u8) -> Option<&CStr> {
@@ -591,16 +651,17 @@ pub(crate) fn reovim_shada_read_everything(path: *const u8, force: bool, missing
     )
 }
 pub(crate) fn reovim_check_marks_read() {
-    let h = retired::io();
-    // SAFETY: Main-thread read/write of `curbuf` marks-read flag.
-    unsafe {
-        if !read::<bool>(*CURBUF, h.marks_read)
+    let marks_read = FieldOffset::<BufferTag, bool>::new(retired::io().marks_read);
+    let should_read = curbuf_live().is_some_and(|buf| {
+        !buf.read(marks_read)
             && reovim_get_shada_parameter(i32::from(b'\'')) > 0
-            && !read::<Native>(*CURBUF, h.fullname).is_null()
-        {
-            reovim_shada_read_file(None, 2);
-        }
-        write(*CURBUF, h.marks_read, true);
+            && !buf.read(buf::FULL_NAME).is_null()
+    });
+    if should_read {
+        reovim_shada_read_file(None, 2);
+    }
+    if let Some(mut buf) = curbuf_live_mut() {
+        buf.write(marks_read, true);
     }
 }
 pub(crate) fn reovim_shada_read_string(data: ApiString, flags: i32) {
@@ -814,5 +875,19 @@ mod tests {
         assert!(!msg(Message::ReadFile).to_bytes().is_empty());
         assert!(!retired::write_message(0).to_bytes().is_empty());
         assert!(!retired::parser_message(0).to_bytes().is_empty());
+    }
+
+    #[test]
+    fn mb_strnicmp_prefix_matches_casefold_and_boundaries() {
+        assert!(mb_strnicmp_prefix(b"", c"/mnt/usb"));
+        assert!(mb_strnicmp_prefix(b"/MNT/USB", c"/mnt/usb/file"));
+        assert!(!mb_strnicmp_prefix(b"/mnt/usb/extra", c"/mnt/usb"));
+        assert!(mb_strnicmp_prefix("Ü/dir".as_bytes(), c"ü/dir/file"));
+        // U+00DF (`ß`) and U+0130 (`İ`) do not fold to ASCII in Neovim's casefold.
+        assert!(!mb_strnicmp_prefix("ß".as_bytes(), c"ss"));
+        assert!(!mb_strnicmp_prefix("İ".as_bytes(), c"i"));
+        // Raw invalid UTF-8 byte sequences compare by exact trailing bytes.
+        assert!(mb_strnicmp_prefix(b"a\xff", c"A\xff"));
+        assert!(!mb_strnicmp_prefix(b"a\xff", c"A\xfe"));
     }
 }

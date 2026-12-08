@@ -5,18 +5,15 @@ use crate::upcalls::{
 };
 use core::ffi::{CStr, c_void};
 use reovim_base::SyncCell;
-use reovim_base::text::{copy_option_part_cstr as copy_option_part, valid_name_cstr as valid_name};
+use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
 use reovim_base::unicode::utf_class_with_chartab as utf_class;
-use reovim_base::upcalls::emsg_cstr as emsg;
+use reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
 use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},
-    render,
-    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
-    unicode, utf8, utf8proc,
+    render, text_unicode, unicode, utf8, utf8proc,
 };
 
-const UTF8PROC_CASEFOLD: i32 = 1024;
 const MAXWLEN: usize = 254;
 
 #[allow(non_upper_case_globals)]
@@ -146,10 +143,17 @@ pub fn upper(c: i32) -> bool {
     }
 }
 
+#[inline]
+fn fold_non_ascii(c: i32) -> i32 {
+    text_unicode::fold_with(c, |ch| {
+        let mut out = 0i32;
+        (utf8proc::casefold_into(ch, core::slice::from_mut(&mut out)) == 1).then_some(out)
+    })
+}
+
 fn fold(c: i32) -> i32 {
     if c >= 128 {
-        // SAFETY: `reovim_text_fold` accepts any non-ASCII codepoint.
-        unsafe { text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char) }
+        fold_non_ascii(c)
     } else if let Ok(idx) = usize::try_from(c) {
         // SAFETY: `spelltab` is initialized on the main thread and `idx < 128`.
         unsafe { (*spelltab.get()).fold[idx].into() }
@@ -219,36 +223,41 @@ pub(crate) fn is_word_char_curwin(c: i32) -> bool {
     is_word_codepoint(c, table, cjk, class)
 }
 
-/// Safe main-thread check for whether `bytes` starts with a spell word character in the
-/// current window (including midword handling).
-pub(crate) fn is_word_slice_curwin(bytes: &[u8]) -> bool {
-    let Some(&first) = bytes.first() else {
-        return false;
-    };
-    // SAFETY: Main-thread read of current window's syntax midword tables and `spelltab`.
-    unsafe {
-        let curwin =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
-        let s = syntax(curwin);
-        let mid_ascii = &*field::<[bool; 256]>(s, OFF_B_SPELL_ISMW);
-        let table = &*spelltab.get();
-        if first.is_ascii() && !mid_ascii[first as usize] {
-            return table.word[first as usize];
+struct WindowWordTable<'a> {
+    table: &'a Table,
+    mid_ascii: &'a [bool; 256],
+    mid_mb: Option<&'a [u8]>,
+    cjk: bool,
+    arabic: bool,
+}
+
+impl<'a> WindowWordTable<'a> {
+    /// # Safety
+    /// `w` must be a live window pointer on the main thread, and the returned
+    /// borrows must not outlive the current main-thread call.
+    unsafe fn from_window(w: *const c_void) -> Self {
+        // SAFETY: Caller guarantees `w` is a live window pointer on the main thread.
+        unsafe {
+            let s = syntax(w);
+            let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
+            Self {
+                table: &*spelltab.get(),
+                mid_ascii: &*field::<[bool; 256]>(s, OFF_B_SPELL_ISMW),
+                mid_mb: (!m.is_null()).then(|| CStr::from_ptr(m.cast()).to_bytes()),
+                cjk: *field::<i32>(s, OFF_B_CJK) != 0,
+                arabic: arabic_shaping(),
+            }
         }
-        let cjk = *field::<i32>(s, OFF_B_CJK) != 0;
-        let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
-        let mid_mb = if m.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(m.cast()).to_bytes())
-        };
+    }
+
+    fn is_word(&self, bytes: &[u8]) -> bool {
         is_word_slice(
             bytes,
-            table,
-            mid_ascii,
-            mid_mb,
-            cjk,
-            arabic_shaping(),
+            self.table,
+            self.mid_ascii,
+            self.mid_mb,
+            self.cjk,
+            self.arabic,
             class,
         )
     }
@@ -259,16 +268,15 @@ pub(crate) fn casefold_curwin(input: &[u8], out: &mut [u8]) -> i32 {
     if out.is_empty() {
         return 0;
     }
-    // SAFETY: `spelltab` is initialized on the main thread; `reovim_text_fold` handles any codepoint.
-    let ok = unsafe {
-        casefold_bytes(
-            input,
-            out,
-            &*spelltab.get(),
-            |c| text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char),
-            is_word_slice_curwin,
-        )
+    // SAFETY: `curwin` and `spelltab` are initialized on the main thread.
+    let wt = unsafe {
+        let curwin =
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
+        WindowWordTable::from_window(curwin)
     };
+    let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
+        wt.is_word(rest)
+    });
     i32::from(ok)
 }
 
@@ -284,10 +292,9 @@ pub(crate) fn caps_slice(bytes: &[u8]) -> i32 {
 
 /// Safe main-thread all-caps conversion of `src` into NUL-terminated `out`.
 pub(crate) fn allcap_slice(src: &[u8], out: &mut [u8]) {
-    // SAFETY: `spelltab` is initialized on the main thread; `mb_toupper` handles any codepoint.
-    unsafe {
-        all_cap_bytes(src, out, &*spelltab.get(), |c| mb_toupper(c));
-    }
+    // SAFETY: `spelltab` is initialized on the main thread.
+    let table = unsafe { &*spelltab.get() };
+    all_cap_bytes(src, out, table, capital);
 }
 
 /// Safe main-thread case formatting of `src` into NUL-terminated `out` according to `flags`.
@@ -405,9 +412,10 @@ pub fn valid_case(word: i32, tree: i32) -> bool {
 }
 
 pub unsafe extern "C-unwind" fn no_spell_error() {
-    // SAFETY: static NUL-terminated error message literal.
+    let msg = b"E756: Spell checking is not possible";
+    // SAFETY: `msg` is a valid static byte slice for the duration of the upcall.
     unsafe {
-        emsg(c"E756: Spell checking is not possible".as_ptr().cast());
+        reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
     }
 }
 
@@ -665,6 +673,20 @@ pub(crate) fn is_valid_spellfile_entry(name: &[u8], is_fname: impl Fn(u8) -> boo
     (4..4092).contains(&name.len()) && name.ends_with(b".add") && name.iter().all(|&b| is_fname(b))
 }
 
+/// Pure Safe validator for a comma-separated `'spellfile'` option value.
+pub(crate) fn is_valid_spellfile_list(mut value: &[u8], is_fname: impl Fn(u8) -> bool) -> bool {
+    let mut name = [0u8; 4096];
+    while !value.is_empty() {
+        let (n, consumed) = copy_option_part_bytes(value, b",", &mut name);
+        let skip = skip_to_option_part_offset(&value[consumed..]);
+        value = &value[consumed + skip..];
+        if !is_valid_spellfile_entry(&name[..n], &is_fname) {
+            return false;
+        }
+    }
+    true
+}
+
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_character_type(c: i32) -> i32 {
@@ -681,12 +703,9 @@ pub unsafe extern "C-unwind" fn reovim_spell_camel(
     // SAFETY: Caller passes NUL-terminated `start`, live window `w`, and writable `result`.
     unsafe {
         let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let (offset, split) = camel_split_offset(
-            bytes,
-            arabic_shaping(),
-            |slice| reovim_spell_isword(start.add(bytes.len() - slice.len()), w),
-            upper,
-        );
+        let wt = WindowWordTable::from_window(w);
+        let (offset, split) =
+            camel_split_offset(bytes, wt.arabic, |slice| wt.is_word(slice), upper);
         *result = split;
         start.add(offset)
     }
@@ -740,11 +759,13 @@ pub unsafe extern "C-unwind" fn reovim_spell_cat_line(buf: *mut u8, line: *mut u
         return;
     }
     // SAFETY: Caller passes writable `buf` of `max` bytes and NUL-terminated `line`.
-    unsafe {
-        let out = core::slice::from_raw_parts_mut(buf, max as usize);
-        let src = CStr::from_ptr(line.cast()).to_bytes();
-        cat_line_bytes(out, src);
-    }
+    let (out, src) = unsafe {
+        (
+            core::slice::from_raw_parts_mut(buf, max as usize),
+            CStr::from_ptr(line.cast()).to_bytes(),
+        )
+    };
+    cat_line_bytes(out, src);
 }
 
 pub use reovim_spell_encoding as encoding;
@@ -801,29 +822,15 @@ pub unsafe extern "C-unwind" fn reovim_spell_table_init() {
 pub unsafe extern "C-unwind" fn reovim_spell_isword(p: *const u8, w: *const c_void) -> bool {
     // SAFETY: Caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe {
+        let first = *p;
         let s = syntax(w);
         let mid_ascii = &*field::<[bool; 256]>(s, OFF_B_SPELL_ISMW);
         let table = &*spelltab.get();
-        if (*p).is_ascii() && !mid_ascii[*p as usize] {
-            return table.word[*p as usize];
+        if first.is_ascii() && !mid_ascii[first as usize] {
+            return table.word[first as usize];
         }
-        let cjk = *field::<i32>(s, OFF_B_CJK) != 0;
-        let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
-        let mid_mb = if m.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(m.cast()).to_bytes())
-        };
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        is_word_slice(
-            bytes,
-            table,
-            mid_ascii,
-            mid_mb,
-            cjk,
-            arabic_shaping(),
-            class,
-        )
+        let wt = WindowWordTable::from_window(w);
+        wt.is_word(CStr::from_ptr(p.cast()).to_bytes())
     }
 }
 
@@ -850,23 +857,16 @@ pub unsafe extern "C-unwind" fn reovim_spell_word_class(class: i32, w: *const c_
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_isword_wide(p: *const i32, w: *const c_void) -> bool {
     // SAFETY: Caller passes a valid wide-character pointer `p` and live window `w`.
-    unsafe {
-        let s = syntax(w);
-        let mid_ascii = &*field::<[bool; 256]>(s, OFF_B_SPELL_ISMW);
-        let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
-        let mid_mb = if m.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(m.cast()).to_bytes())
-        };
-        let next = if is_midword_codepoint(*p, mid_ascii, mid_mb) {
+    let (next, wt) = unsafe {
+        let wt = WindowWordTable::from_window(w);
+        let next = if is_midword_codepoint(*p, wt.mid_ascii, wt.mid_mb) {
             *p.add(1)
         } else {
             *p
         };
-        let cjk = *field::<i32>(s, OFF_B_CJK) != 0;
-        is_word_codepoint(next, &*spelltab.get(), cjk, class)
-    }
+        (next, wt)
+    };
+    is_word_codepoint(next, wt.table, wt.cjk, class)
 }
 
 /// # Safety
@@ -882,61 +882,57 @@ pub unsafe extern "C-unwind" fn reovim_spell_casefold(
         return 0;
     }
     // SAFETY: Caller provides `len` readable bytes at `str`, `capacity` writable bytes at `buf`, and live window `w`.
-    unsafe {
-        let input = core::slice::from_raw_parts(str, len.max(0) as usize);
-        let out = core::slice::from_raw_parts_mut(buf, capacity as usize);
-        let ok = casefold_bytes(
-            input,
-            out,
-            &*spelltab.get(),
-            |c| text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char),
-            |rest| reovim_spell_isword(str.add(input.len() - rest.len()), w),
-        );
-        i32::from(ok)
-    }
+    let (input, out, wt) = unsafe {
+        (
+            core::slice::from_raw_parts(str, len.max(0) as usize),
+            core::slice::from_raw_parts_mut(buf, capacity as usize),
+            WindowWordTable::from_window(w),
+        )
+    };
+    let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
+        wt.is_word(rest)
+    });
+    i32::from(ok)
 }
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_caps(word: *const u8, end: *const u8) -> i32 {
     // SAFETY: Caller passes valid `word` (bounded by `end` if non-null, else NUL-terminated).
-    unsafe {
-        let bytes = if end.is_null() {
+    let bytes = unsafe {
+        if end.is_null() {
             CStr::from_ptr(word.cast()).to_bytes()
         } else {
             core::slice::from_raw_parts(word, end.offset_from(word).max(0) as usize)
-        };
-        let curwin =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
-        caps_bytes(
-            bytes,
-            arabic_shaping(),
-            |rest| reovim_spell_isword_nmw(word.add(bytes.len() - rest.len()), curwin),
-            upper,
-        )
-    }
+        }
+    };
+    caps_slice(bytes)
 }
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_onecap(word: *const u8, output: *mut u8, up: bool) {
     // SAFETY: Caller passes NUL-terminated `word` and writable `output` of `MAXWLEN` bytes.
-    unsafe {
-        let src = CStr::from_ptr(word.cast()).to_bytes();
-        let out = core::slice::from_raw_parts_mut(output, MAXWLEN);
-        one_cap_bytes(src, out, |c| if up { capital(c) } else { fold(c) });
-    }
+    let (src, out) = unsafe {
+        (
+            CStr::from_ptr(word.cast()).to_bytes(),
+            core::slice::from_raw_parts_mut(output, MAXWLEN),
+        )
+    };
+    one_cap_bytes(src, out, |c| if up { capital(c) } else { fold(c) });
 }
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_allcap(word: *const u8, output: *mut u8) {
     // SAFETY: Caller passes NUL-terminated `word` and writable `output` of `MAXWLEN` bytes.
-    unsafe {
-        let src = CStr::from_ptr(word.cast()).to_bytes();
-        let out = core::slice::from_raw_parts_mut(output, MAXWLEN);
-        all_cap_bytes(src, out, &*spelltab.get(), |c| mb_toupper(c));
-    }
+    let (src, out) = unsafe {
+        (
+            CStr::from_ptr(word.cast()).to_bytes(),
+            core::slice::from_raw_parts_mut(output, MAXWLEN),
+        )
+    };
+    allcap_slice(src, out);
 }
 
 /// # Safety
@@ -950,30 +946,26 @@ pub unsafe extern "C-unwind" fn reovim_spell_nofold_length(
         return 0;
     }
     // SAFETY: Caller passes `len` readable bytes at `folded` and NUL-terminated `word`.
-    unsafe {
-        let folded_bytes = core::slice::from_raw_parts(folded, len as usize);
-        let word_bytes = CStr::from_ptr(word.cast()).to_bytes();
-        nofold_length_bytes(folded_bytes, word_bytes, arabic_shaping()) as i32
-    }
+    let (folded_bytes, word_bytes) = unsafe {
+        (
+            core::slice::from_raw_parts(folded, len as usize),
+            CStr::from_ptr(word.cast()).to_bytes(),
+        )
+    };
+    nofold_length_bytes(folded_bytes, word_bytes, arabic_shaping()) as i32
 }
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_make_case(word: *mut u8, out: *mut u8, flags: i32) {
     // SAFETY: Caller passes NUL-terminated `word` and writable `out` of `MAXWLEN` bytes.
-    unsafe {
-        let src = CStr::from_ptr(word.cast()).to_bytes();
-        let dst = core::slice::from_raw_parts_mut(out, MAXWLEN);
-        if flags & 4 != 0 {
-            all_cap_bytes(src, dst, &*spelltab.get(), |c| mb_toupper(c));
-        } else if flags & 2 != 0 {
-            one_cap_bytes(src, dst, capital);
-        } else {
-            let copy_len = src.len().min(MAXWLEN - 1);
-            dst[..copy_len].copy_from_slice(&src[..copy_len]);
-            dst[copy_len] = 0;
-        }
-    }
+    let (src, dst) = unsafe {
+        (
+            CStr::from_ptr(word.cast()).to_bytes(),
+            core::slice::from_raw_parts_mut(out, MAXWLEN),
+        )
+    };
+    make_case_slice(src, dst, flags);
 }
 
 /// # Safety
@@ -982,9 +974,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_word_end(start: *mut u8, w: *mut c_
     // SAFETY: Caller passes NUL-terminated `start` and live window `w`.
     unsafe {
         let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let offset = word_end_offset(bytes, arabic_shaping(), |rest| {
-            reovim_spell_isword(start.add(bytes.len() - rest.len()), w)
-        });
+        let wt = WindowWordTable::from_window(w);
+        let offset = word_end_offset(bytes, wt.arabic, |rest| wt.is_word(rest));
         start.add(offset)
     }
 }
@@ -993,28 +984,17 @@ pub unsafe extern "C-unwind" fn reovim_spell_word_end(start: *mut u8, w: *mut c_
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_valid_language(value: *const u8) -> bool {
     // SAFETY: caller guarantees `value` is NUL-terminated.
-    unsafe { valid_name(value, c".-_,@".as_ptr().cast()) }
+    let bytes = unsafe { CStr::from_ptr(value.cast()).to_bytes() };
+    is_valid_option_name(bytes, b".-_,@")
 }
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_valid_file(value: *const u8) -> bool {
-    // SAFETY: caller guarantees `value` is NUL-terminated.
+    // SAFETY: caller guarantees `value` is NUL-terminated and `text_fname` runs on the main thread.
     unsafe {
-        let mut name = [0; 4096];
-        let mut p = value.cast_mut();
-        while *p != 0 {
-            let n = copy_option_part(
-                &mut p,
-                name.as_mut_ptr(),
-                4096,
-                c",".as_ptr().cast_mut().cast(),
-            );
-            if !is_valid_spellfile_entry(&name[..n], |b| text_fname(b.into())) {
-                return false;
-            }
-        }
-        true
+        let bytes = CStr::from_ptr(value.cast()).to_bytes();
+        is_valid_spellfile_list(bytes, |b| text_fname(b.into()))
     }
 }
 
@@ -1201,5 +1181,27 @@ mod spell_characters_safe_tests {
             b"bad name.add",
             is_ascii_fname
         ));
+        assert!(super::is_valid_spellfile_list(b"", is_ascii_fname));
+        assert!(super::is_valid_spellfile_list(
+            b"en.utf8.add, fr.latin1.add",
+            is_ascii_fname
+        ));
+        assert!(super::is_valid_spellfile_list(
+            b"a\\,b.utf8.add",
+            |b| is_ascii_fname(b) || b == b','
+        ));
+        assert!(!super::is_valid_spellfile_list(
+            b"en.utf8.add,bad.txt",
+            is_ascii_fname
+        ));
+        assert!(!super::is_valid_spellfile_list(
+            b"en.utf8.add,,fr.utf8.add",
+            is_ascii_fname
+        ));
+
+        assert_eq!(super::fold_non_ascii('É' as i32), 'é' as i32);
+        assert_eq!(super::fold_non_ascii('ß' as i32), 'ß' as i32);
+        assert_eq!(super::fold_non_ascii('İ' as i32), 'İ' as i32);
+        assert_eq!(super::fold_non_ascii('Σ' as i32), 'σ' as i32);
     }
 }
