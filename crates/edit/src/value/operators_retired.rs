@@ -1292,12 +1292,8 @@ pub(crate) mod ops_hf {
             .cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub(crate) fn opchars() -> *const u8 {
-        super::opchars.as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn opchars_len() -> usize {
-        super::opchars.len()
+    pub(crate) fn opchars_table() -> &'static [[u8; 3]] {
+        &super::opchars
     }
     #[inline(always)]
     pub(crate) fn shiftround() -> *const i32 {

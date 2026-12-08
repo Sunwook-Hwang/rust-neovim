@@ -97,22 +97,6 @@ unsafe fn strlen(p: *const u8) -> usize {
     // SAFETY: `p` is a valid NUL-terminated string.
     unsafe { cstr_bytes(p).len() }
 }
-/// strncmp(a, b, n) == 0
-unsafe fn same_prefix(a: *const u8, b: *const u8, n: usize) -> bool {
-    // SAFETY: `a` and `b` are valid NUL-terminated strings (or valid for `n` bytes).
-    unsafe {
-        for i in 0..n {
-            if *a.add(i) != *b.add(i) {
-                return false;
-            }
-            if *a.add(i) == 0 {
-                break;
-            }
-        }
-        true
-    }
-}
-
 unsafe fn ind_find_start_comment() -> *mut Position {
     unsafe {
         find_start_comment(
@@ -2456,8 +2440,9 @@ unsafe fn get_c_indent() -> i32 {
                         } else if what == b'e' {
                             // If our line starts with the middle comment string, line it
                             // up with the comment opener per the 'comments' option.
-                            if same_prefix(theline, lead_middle.as_ptr(), lead_middle_len)
-                                && !same_prefix(theline, lead_end.as_ptr(), lead_end_len)
+                            let theline_bytes = cstr_bytes(theline);
+                            if theline_bytes.starts_with(&lead_middle[..lead_middle_len])
+                                && !theline_bytes.starts_with(&lead_end[..lead_end_len])
                             {
                                 done = true;
                                 if (*cur).line > 1 {
@@ -2466,20 +2451,19 @@ unsafe fn get_c_indent() -> i32 {
                                     // the middle comment string matches in the previous
                                     // line, use the indent of that line.  XXX
                                     look = skipwhite(gl((*cur).line - 1));
-                                    if same_prefix(look, lead_start.as_ptr(), lead_start_len) {
+                                    let look_bytes = cstr_bytes(look);
+                                    if look_bytes.starts_with(&lead_start[..lead_start_len]) {
                                         amount = retired::get_indent_lnum((*cur).line - 1);
-                                    } else if same_prefix(
-                                        look,
-                                        lead_middle.as_ptr(),
-                                        lead_middle_len,
-                                    ) {
+                                    } else if look_bytes
+                                        .starts_with(&lead_middle[..lead_middle_len])
+                                    {
                                         amount = retired::get_indent_lnum((*cur).line - 1);
                                         break;
-                                    } else if !same_prefix(
+                                    } else if !cstr_bytes(
                                         gl((*comment_pos).line).offset((*comment_pos).col as isize),
-                                        lead_start.as_ptr(),
-                                        lead_start_len,
-                                    ) {
+                                    )
+                                    .starts_with(&lead_start[..lead_start_len])
+                                    {
                                         // If the start comment string doesn't match with the
                                         // start of the comment, skip this entry. XXX
                                         continue;
@@ -2496,8 +2480,8 @@ unsafe fn get_c_indent() -> i32 {
 
                             // If our line starts with the end comment string, line it up
                             // with the middle comment
-                            if !same_prefix(theline, lead_middle.as_ptr(), lead_middle_len)
-                                && same_prefix(theline, lead_end.as_ptr(), lead_end_len)
+                            if !theline_bytes.starts_with(&lead_middle[..lead_middle_len])
+                                && theline_bytes.starts_with(&lead_end[..lead_end_len])
                             {
                                 amount = retired::get_indent_lnum((*cur).line - 1);
                                 // XXX
@@ -4592,7 +4576,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                                 if *icase {
                                     retired::mb_strnicmp(s, text.as_ptr(), text.len()) == 0
                                 } else {
-                                    same_prefix(s, text.as_ptr(), text.len())
+                                    cstr_bytes(s).starts_with(text)
                                 }
                             };
 

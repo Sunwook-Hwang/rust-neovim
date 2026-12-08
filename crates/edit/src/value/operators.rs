@@ -32,15 +32,17 @@ const CTRL_A: i32 = 1;
 const CTRL_X: i32 = 24;
 
 use crate::value::cindent::cursor;
-unsafe fn opchar(op: i32, index: usize) -> i32 {
-    unsafe { i32::from(*ops_hf::opchars().offset(op as isize * 3).add(index) as i8) }
+fn opchar(op: i32, index: usize) -> i32 {
+    ops_hf::opchars_table()
+        .get(op as usize)
+        .map_or(0, |row| i32::from(row[index] as i8))
 }
 fn trim_to_int(n: i64) -> i32 {
     n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// Resolve a 2-character operator sequence against the flat 3-byte-per-entry `opchars` table.
-fn resolve_op_type(table: &[u8], char1: i32, char2: i32) -> Option<i32> {
+/// Resolve a 2-character operator sequence against the 3-byte-per-entry `opchars` table.
+fn resolve_op_type(table: &[[u8; 3]], char1: i32, char2: i32) -> Option<i32> {
     if char1 == i32::from(b'r') {
         return Some(OP_REPLACE);
     }
@@ -56,7 +58,7 @@ fn resolve_op_type(table: &[u8], char1: i32, char2: i32) -> Option<i32> {
     if char1 == i32::from(b'z') && char2 == i32::from(b'y') {
         return Some(OP_YANK);
     }
-    for (idx, row) in table.as_chunks::<3>().0.iter().enumerate() {
+    for (idx, row) in table.iter().enumerate() {
         if i32::from(row[0] as i8) == char1 && i32::from(row[1] as i8) == char2 {
             return Some(idx as i32);
         }
@@ -67,43 +69,48 @@ fn resolve_op_type(table: &[u8], char1: i32, char2: i32) -> Option<i32> {
 /// Translate a command name into an operator type.
 /// Must only be called with a valid operator name!
 unsafe fn get_op_type(char1: i32, char2: i32) -> i32 {
-    // SAFETY: `ops_hf::opchars()` points to a static table of `ops_hf::opchars_len() * 3` bytes.
-    unsafe {
-        let len = ops_hf::opchars_len();
-        let table = core::slice::from_raw_parts(ops_hf::opchars(), len * 3);
-        if let Some(op) = resolve_op_type(table, char1, char2) {
-            op
-        } else {
-            ops_hf::internal_error(c"get_op_type()".as_ptr().cast());
-            len as i32 - 1
-        }
+    let table = ops_hf::opchars_table();
+    if let Some(op) = resolve_op_type(table, char1, char2) {
+        op
+    } else {
+        // SAFETY: Static NUL-terminated diagnostic string for `internal_error`.
+        unsafe { ops_hf::internal_error(c"get_op_type()".as_ptr().cast()) };
+        table.len() as i32 - 1
     }
 }
 export!(reovim_get_op_type,get_op_type,(char1:i32,char2:i32) -> i32);
 
 /// @return  true if operator "op" always works on whole lines.
-unsafe fn op_on_lines(op: i32) -> i32 {
-    unsafe { opchar(op, 2) & OPF_LINES }
+fn op_on_lines(op: i32) -> i32 {
+    opchar(op, 2) & OPF_LINES
 }
-export!(reovim_op_on_lines,op_on_lines,(op:i32) -> i32);
+pub extern "C-unwind" fn reovim_op_on_lines(op: i32) -> i32 {
+    op_on_lines(op)
+}
 
 /// @return  true if operator "op" changes text.
-unsafe fn op_is_change(op: i32) -> i32 {
-    unsafe { opchar(op, 2) & OPF_CHANGE }
+fn op_is_change(op: i32) -> i32 {
+    opchar(op, 2) & OPF_CHANGE
 }
-export!(reovim_op_is_change,op_is_change,(op:i32) -> i32);
+pub extern "C-unwind" fn reovim_op_is_change(op: i32) -> i32 {
+    op_is_change(op)
+}
 
 /// Get first operator command character.
-unsafe fn get_op_char(optype: i32) -> i32 {
-    unsafe { opchar(optype, 0) }
+fn get_op_char(optype: i32) -> i32 {
+    opchar(optype, 0)
 }
-export!(reovim_get_op_char,get_op_char,(optype:i32) -> i32);
+pub extern "C-unwind" fn reovim_get_op_char(optype: i32) -> i32 {
+    get_op_char(optype)
+}
 
 /// Get second operator command character.
-unsafe fn get_extra_op_char(optype: i32) -> i32 {
-    unsafe { opchar(optype, 1) }
+fn get_extra_op_char(optype: i32) -> i32 {
+    opchar(optype, 1)
 }
-export!(reovim_get_extra_op_char,get_extra_op_char,(optype:i32) -> i32);
+pub extern "C-unwind" fn reovim_get_extra_op_char(optype: i32) -> i32 {
+    get_extra_op_char(optype)
+}
 
 /// handle a shift operation
 unsafe fn op_shift(oap: *mut c_void, curs_top: bool, amount: i32) {
@@ -4933,11 +4940,11 @@ mod tests {
 
     #[test]
     fn resolve_op_type_specials_and_table_lookup() {
-        let table = [
-            0u8, 0, 0, // 0: OP_NOP
-            b'd', 0, 3, // 1: OP_DELETE
-            b'y', 0, 0, // 2: OP_YANK
-            b'g', b'u', 2, // 3: OP_LOWER
+        let table: [[u8; 3]; 4] = [
+            [0, 0, 0],       // 0: OP_NOP
+            [b'd', 0, 3],    // 1: OP_DELETE
+            [b'y', 0, 0],    // 2: OP_YANK
+            [b'g', b'u', 2], // 3: OP_LOWER
         ];
         assert_eq!(
             resolve_op_type(&table, i32::from(b'r'), 99),

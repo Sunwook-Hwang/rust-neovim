@@ -416,7 +416,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tildeop() -> bool 
     unsafe { *globals::p_to.get().cast_const().cast::<i32>() != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn is_change(op: i32) -> bool {
-    unsafe { op_is_change(op) != 0 }
+    op_is_change(op) != 0
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn set_op_string(
     s: *const c_char,
