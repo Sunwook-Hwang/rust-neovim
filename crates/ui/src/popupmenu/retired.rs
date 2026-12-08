@@ -1,7 +1,7 @@
 //! Retired `popupmenu.c` (REOVIM_RUST_CORE): its C entry points live here.
 #![allow(non_upper_case_globals)]
 use crate::{input::complete::PopupItem, menu::ownership::Menu};
-use core::{ffi::c_void, mem};
+use core::ffi::c_void;
 
 /// `sizeof(exarg_T)`: the `exarg_T ea;` scratch of the entry points and `exarg_size`.
 const EXARG_SIZE: usize = 192;
@@ -10,12 +10,12 @@ const SAVE_STATE_SIZE: usize = 224;
 /// `sizeof(WinConfig)`: the `WinConfig config;` scratch.
 const WIN_CONFIG_SIZE: usize = 480;
 
-/// Uninitialized stack storage with the size and alignment (8) of a C local.
+/// Zero-initialized stack storage with the size and alignment (8) of a C local.
 #[repr(C, align(8))]
-struct Scratch<const N: usize>(mem::MaybeUninit<[u8; N]>);
+struct Scratch<const N: usize>([u8; N]);
 impl<const N: usize> Scratch<N> {
-    fn new() -> Self {
-        Self(mem::MaybeUninit::uninit())
+    const fn new() -> Self {
+        Self([0u8; N])
     }
     fn as_ptr(&mut self) -> *mut c_void {
         self.0.as_mut_ptr().cast()

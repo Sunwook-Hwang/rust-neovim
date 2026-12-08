@@ -131,15 +131,7 @@ pub(crate) unsafe fn reovim_win_line(
             != 0
             && !folded;
         debug_assert!(start_row < end_row);
-        let mut vars: LineVars = mem::zeroed();
-        vars.line = n;
-        vars.fold = info;
-        vars.start_row = start_row;
-        vars.row = start_row;
-        vars.from_column = -10;
-        vars.to_column = i32::MAX;
-        vars.showbreak_column = -1;
-        vars.previous_number_attribute = -1;
+        let mut vars = LineVars::for_line(n, info, start_row);
         let line = ptr::addr_of_mut!(vars);
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::BUFFER);
@@ -163,7 +155,7 @@ pub(crate) unsafe fn reovim_win_line(
             reovim_winline_visual(w, line, current, foldtext, &mut visual);
         }
         let background = crate::highlight::core::abi::reovim_hlcore_win_bg_attr(w);
-        let mut changes: DiffLine = mem::zeroed();
+        let mut changes = DiffLine::default();
         let mut diff = DiffState {
             index: -1,
             start: i32::MAX,
@@ -172,8 +164,12 @@ pub(crate) unsafe fn reovim_win_line(
         };
         reovim_winline_diff_prepare(w, line, &mut changes, &mut diff);
         visual.area = diff.area;
-        let mut virtual_lines: NativeVec<VirtLine> = mem::zeroed();
-        let mut status: crate::statusline::StatusColumn = mem::zeroed();
+        let mut virtual_lines: NativeVec<VirtLine> = NativeVec {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+        let mut status = crate::statusline::StatusColumn::default();
         let mut highlights = Highlights {
             area: visual.area,
             cursorline_screen: false,
@@ -268,7 +264,7 @@ pub(crate) unsafe fn reovim_win_line(
         }
         let mut previous_start = -2;
         reovim_winline_inversion(w, line, visual.no_invert, &mut previous_start);
-        let mut area: AreaState = mem::zeroed();
+        let mut area = AreaState::default();
         if column_rows == 0 && draw_text && !foldtext {
             let offset = position.offset_from(text) as i32;
             visual.area |= crate::matches::prepare_search_hl_line(
@@ -342,7 +338,11 @@ pub(crate) unsafe fn reovim_win_line(
         let mut last_column = false;
         let mut eol_pending = true;
         let mut fold_scratch = [0u8; 51];
-        let mut fold_virtual: NativeVec<VirtChunk> = mem::zeroed();
+        let mut fold_virtual: NativeVec<VirtChunk> = NativeVec {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
         let mut fold_owned = ptr::null_mut();
         loop {
             let mut match_conceal = 0;

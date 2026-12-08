@@ -3,7 +3,7 @@
 use crate::allocation::xrealloc;
 use crate::screen::{FoldInfo, SpellVars};
 use crate::startup::globals_retired as globals;
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 
 /// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
 pub(super) unsafe fn linebuf_char() -> *mut u32 {
@@ -36,6 +36,12 @@ pub static reovim_line_host: super::LineDeps = super::LineDeps {};
 #[repr(C, align(8))]
 struct CharsizeScratch([u8; CHARSIZE_ARG_SIZE]);
 const CHARSIZE_ARG_SIZE: usize = 256;
+
+impl CharsizeScratch {
+    const fn new() -> Self {
+        Self([0u8; CHARSIZE_ARG_SIZE])
+    }
+}
 
 /// Pure-Rust line-number formatter matching `left ? "%-*d " : "%*d "` (`RS-004`).
 pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: i32) {
@@ -141,8 +147,9 @@ pub unsafe extern "C-unwind" fn win_line(
     spv: *mut SpellVars,
     foldinfo: FoldInfo,
 ) -> i32 {
-    let mut viewport_size = MaybeUninit::<CharsizeScratch>::uninit();
-    let mut check_size = MaybeUninit::<CharsizeScratch>::uninit();
+    let mut viewport_size = CharsizeScratch::new();
+    let mut check_size = CharsizeScratch::new();
+    // SAFETY: Stack scratch buffers match `CharsizeArg` layout (256 bytes, align 8); caller upholds C-unwind ABI.
     unsafe {
         super::winline::controller::reovim_win_line(
             wp,
@@ -153,8 +160,8 @@ pub unsafe extern "C-unwind" fn win_line(
             concealed,
             spv,
             foldinfo,
-            viewport_size.as_mut_ptr().cast(),
-            check_size.as_mut_ptr().cast(),
+            (&raw mut viewport_size).cast(),
+            (&raw mut check_size).cast(),
         )
     }
 }

@@ -1313,6 +1313,17 @@ pub struct DiffLine {
     pub buffer_index: i32,
     pub line_offset: i32,
 }
+
+impl Default for DiffLine {
+    fn default() -> Self {
+        Self {
+            changes: ptr::null_mut(),
+            count: 0,
+            buffer_index: 0,
+            line_offset: 0,
+        }
+    }
+}
 #[repr(C)]
 pub struct DiffState {
     pub index: i32,
@@ -1357,6 +1368,7 @@ pub(super) unsafe fn reovim_winline_diff_prepare(
     }
 }
 #[repr(C)]
+#[derive(Default)]
 pub struct AreaState {
     pub active: bool,
     pub recheck: bool,

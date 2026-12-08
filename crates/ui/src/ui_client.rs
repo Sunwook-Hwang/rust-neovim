@@ -183,31 +183,128 @@ unsafe fn text(n: *const u8) -> ApiObject {
         }
     }
 }
-unsafe fn put(pairs: &mut [ApiPair], size: &mut usize, key: &core::ffi::CStr, value: ApiObject) {
-    unsafe {
-        pairs[*size] = ApiPair {
-            key: string(key.as_ptr().cast()),
-            value,
-        };
-        *size += 1;
+const fn empty_api_string() -> ApiString {
+    ApiString {
+        data: ptr::null_mut(),
+        size: 0,
     }
 }
+
+const fn empty_api_object() -> ApiObject {
+    ApiObject {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    }
+}
+
+const fn empty_api_pair() -> ApiPair {
+    ApiPair {
+        key: empty_api_string(),
+        value: empty_api_object(),
+    }
+}
+
+const fn empty_key_highlight() -> KeyHighlight {
+    KeyHighlight {
+        present: 0,
+        altfont: false,
+        blink: false,
+        bold: false,
+        conceal: false,
+        dim: false,
+        italic: false,
+        nocombine: false,
+        overline: false,
+        reverse: false,
+        standout: false,
+        strikethrough: false,
+        undercurl: false,
+        underdashed: false,
+        underdotted: false,
+        underdouble: false,
+        underline: false,
+        default: false,
+        cterm: ApiDict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        },
+        foreground: empty_api_object(),
+        fg: empty_api_object(),
+        background: empty_api_object(),
+        bg: empty_api_object(),
+        ctermfg: empty_api_object(),
+        ctermbg: empty_api_object(),
+        special: empty_api_object(),
+        sp: empty_api_object(),
+        link: 0,
+        link_global: 0,
+        fallback: false,
+        blend: 0,
+        fg_indexed: false,
+        bg_indexed: false,
+        force: false,
+        update: false,
+        url: empty_api_string(),
+    }
+}
+
+const fn empty_callback_reader() -> crate::value::expression::evaluator::CallbackReader {
+    crate::value::expression::evaluator::CallbackReader {
+        callback: crate::value::Callback {
+            data: crate::value::CallbackPayload {
+                pointer: ptr::null_mut(),
+            },
+            kind: 0,
+        },
+        dict: ptr::null_mut(),
+        buffer: crate::garray::GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: 0,
+            growsize: 0,
+            data: ptr::null_mut(),
+        },
+        eof: false,
+        buffered: false,
+        forward_error: false,
+        kind: ptr::null(),
+    }
+}
+
+fn push_pair(
+    pairs: &mut [ApiPair],
+    size: &mut usize,
+    key: &'static core::ffi::CStr,
+    value: ApiObject,
+) {
+    pairs[*size] = ApiPair {
+        key: ApiString {
+            data: key.as_ptr().cast_mut().cast(),
+            size: key.to_bytes().len(),
+        },
+        value,
+    };
+    *size += 1;
+}
+
 unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
+    // SAFETY: Caller guarantees editor globals and RPC channel state are live on the main thread.
     unsafe {
-        let mut opts: [ApiPair; 9] = core::mem::zeroed();
+        let mut opts = [empty_api_pair(); 9];
         let mut size = 0;
-        put(&mut opts, &mut size, c"rgb", boolean(rgb));
-        put(&mut opts, &mut size, c"ext_linegrid", boolean(true));
-        put(&mut opts, &mut size, c"ext_termcolors", boolean(true));
+        push_pair(&mut opts, &mut size, c"rgb", boolean(rgb));
+        push_pair(&mut opts, &mut size, c"ext_linegrid", boolean(true));
+        push_pair(&mut opts, &mut size, c"ext_termcolors", boolean(true));
         let ascii_runs = OWN_SERVER.load(Relaxed);
         ASCII_RUNS.store(ascii_runs, Relaxed);
         if ascii_runs {
-            put(&mut opts, &mut size, c"rvi_ascii_runs", boolean(true));
+            push_pair(&mut opts, &mut size, c"rvi_ascii_runs", boolean(true));
         }
         if !term.is_null() {
-            put(&mut opts, &mut size, c"term_name", text(term));
+            push_pair(&mut opts, &mut size, c"term_name", text(term));
         }
-        put(
+        push_pair(
             &mut opts,
             &mut size,
             c"term_colors",
@@ -218,13 +315,13 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
                     .cast::<i32>(),
             )),
         );
-        put(
+        push_pair(
             &mut opts,
             &mut size,
             c"stdin_tty",
             boolean(reovim_base::editor_globals::stdin_isatty()),
         );
-        put(
+        push_pair(
             &mut opts,
             &mut size,
             c"stdout_tty",
@@ -234,7 +331,7 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
             .get()
             .cast::<bool>()
         {
-            put(&mut opts, &mut size, c"stdin_fd", integer(3));
+            push_pair(&mut opts, &mut size, c"stdin_fd", integer(3));
             *crate::startup::globals_retired::ui_client_forward_stdin
                 .get()
                 .cast::<bool>() = false;
@@ -264,35 +361,27 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
         let m = crate::api::incoming::reovim_api_direct_api_metadata();
         let metadata = m.data.dict;
         assert!(metadata.size > 0);
-        let mut version = ApiDict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        for i in 0..metadata.size {
-            let item = *metadata.items.add(i);
-            if core::ffi::CStr::from_ptr(item.key.data.cast()) == c"version" {
-                version = item.value.data.dict;
-                break;
-            } else if i + 1 == metadata.size {
-                std::process::abort();
-            }
-        }
-        let mut info: [ApiPair; 9] = core::mem::zeroed();
+        let metadata_items = core::slice::from_raw_parts(metadata.items, metadata.size);
+        let version = metadata_items
+            .iter()
+            .find(|item| core::ffi::CStr::from_ptr(item.key.data.cast()) == c"version")
+            .map(|item| item.value.data.dict)
+            .unwrap_or_else(|| std::process::abort());
+        let mut info = [empty_api_pair(); 9];
         let mut size = 0;
-        put(
+        push_pair(
             &mut info,
             &mut size,
             c"website",
             text(c"https://neovim.io".as_ptr().cast()),
         );
-        put(
+        push_pair(
             &mut info,
             &mut size,
             c"license",
             text(c"Apache 2".as_ptr().cast()),
         );
-        put(
+        push_pair(
             &mut info,
             &mut size,
             c"pid",
@@ -428,7 +517,7 @@ unsafe fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let mut key: KeyHighlight = core::mem::zeroed();
+        let mut key = empty_key_highlight();
         let mut url = false;
         if !retired::reovim_ui_client_parse_highlight(d, &mut key, &mut err, &mut url) {
             return HlAttrs {
@@ -464,7 +553,7 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
         let mut err = c"".as_ptr().cast();
         let tcp = !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
             .is_null();
-        let reader: crate::value::expression::evaluator::CallbackReader = core::mem::zeroed();
+        let reader = empty_callback_reader();
         let channel = crate::event::channel::reovim_channel_channel_connect(
             tcp,
             address,
@@ -503,7 +592,7 @@ unsafe fn restart() {
                 !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
                     .is_null();
             let mut err = c"".as_ptr().cast();
-            let reader: crate::value::expression::evaluator::CallbackReader = core::mem::zeroed();
+            let reader = empty_callback_reader();
             let channel = crate::event::channel::reovim_channel_channel_connect(
                 tcp,
                 address,
@@ -635,5 +724,28 @@ mod tests {
         assert!(validate_error_exit_kind(Some(2)));
         assert!(!validate_error_exit_kind(None));
         assert!(!validate_error_exit_kind(Some(4)));
+    }
+
+    #[test]
+    fn ui_client_safe_pair_and_empty_constructors() {
+        let mut pairs = [super::empty_api_pair(); 4];
+        let mut size = 0;
+        super::push_pair(&mut pairs, &mut size, c"rgb", super::boolean(true));
+        super::push_pair(&mut pairs, &mut size, c"pid", super::integer(123));
+        assert_eq!(size, 2);
+        assert_eq!(pairs[0].key.size, 3);
+        assert_eq!(pairs[0].value.kind, 1);
+        assert_eq!(pairs[1].key.size, 3);
+        assert_eq!(pairs[1].value.kind, 2);
+
+        let key = super::empty_key_highlight();
+        assert_eq!(key.present, 0);
+        assert!(!key.bold);
+        assert!(key.url.data.is_null());
+
+        let reader = super::empty_callback_reader();
+        assert_eq!(reader.callback.kind, 0);
+        assert!(reader.dict.is_null());
+        assert!(!reader.eof);
     }
 }

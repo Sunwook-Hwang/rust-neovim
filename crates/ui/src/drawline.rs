@@ -54,6 +54,79 @@ pub struct LineVars {
     pub skipped_cells: i32,
     pub color_columns: *mut i32,
 }
+
+impl Default for LineVars {
+    fn default() -> Self {
+        Self {
+            line: 0,
+            fold: FoldInfo::default(),
+            start_row: 0,
+            row: 0,
+            virtual_column: 0,
+            column: 0,
+            bogus_columns: 0,
+            old_bogus_columns: 0,
+            conceal_offset: 0,
+            offset: 0,
+            cursorline_attribute: 0,
+            line_attribute: 0,
+            low_priority_attribute: 0,
+            sign_number_attribute: 0,
+            previous_number_attribute: 0,
+            sign_cursorline_attribute: 0,
+            from_column: 0,
+            to_column: 0,
+            showbreak_column: 0,
+            need_showbreak: false,
+            character_attribute: 0,
+            extra_count: 0,
+            attribute_count: 0,
+            extra_pointer: ptr::null_mut(),
+            extra_attribute: 0,
+            extra_cell: 0,
+            final_cell: 0,
+            extra_for_extmark: false,
+            extra: [0; 11],
+            diff_highlight: 0,
+            virtual_line_count: 0,
+            virtual_below: 0,
+            filler_lines: 0,
+            filler_todo: 0,
+            sign_attributes: core::array::from_fn(|_| SignTextAttrs {
+                text: [0; 2],
+                highlight: 0,
+            }),
+            need_linebreak: false,
+            inline_text: NativeVec {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            },
+            inline_index: 0,
+            inline_highlight_mode: 0,
+            reset_extra_attribute: false,
+            skip_cells: 0,
+            skipped_cells: 0,
+            color_columns: ptr::null_mut(),
+        }
+    }
+}
+
+impl LineVars {
+    pub(crate) fn for_line(line: i32, fold: FoldInfo, start_row: i32) -> Self {
+        Self {
+            line,
+            fold,
+            start_row,
+            row: start_row,
+            from_column: -10,
+            to_column: i32::MAX,
+            showbreak_column: -1,
+            previous_number_attribute: -1,
+            ..Self::default()
+        }
+    }
+}
 /// Owned scratch buffer for `win_line` extra/tab expansion, replacing the raw
 /// `xmalloc`/`xfree` `extra_buf` + `extra_buf_size` globals.
 struct ExtraLineBuffer {
@@ -1900,5 +1973,38 @@ mod tests {
         assert_eq!(cache.resolve(1, 78, 40, 38), (78, 116));
         // Zero width2 falls back to (0, width1) without division by zero.
         assert_eq!(cache.resolve(2, 50, 40, 0), (0, 40));
+    }
+
+    #[test]
+    fn drawline_default_structs_initialize_safely_without_zeroed() {
+        let vars = super::LineVars::for_line(
+            7,
+            super::FoldInfo {
+                line: 1,
+                level: 2,
+                low_level: 1,
+                lines: 0,
+            },
+            3,
+        );
+        assert_eq!(vars.line, 7);
+        assert_eq!(vars.start_row, 3);
+        assert_eq!(vars.row, 3);
+        assert_eq!(vars.from_column, -10);
+        assert_eq!(vars.to_column, i32::MAX);
+        assert_eq!(vars.showbreak_column, -1);
+        assert_eq!(vars.previous_number_attribute, -1);
+        assert!(vars.extra_pointer.is_null());
+        assert!(vars.inline_text.items.is_null());
+        assert!(vars.color_columns.is_null());
+
+        let diff = super::winline::DiffLine::default();
+        assert!(diff.changes.is_null());
+        assert_eq!(diff.count, 0);
+
+        let area = super::winline::AreaState::default();
+        assert!(!area.active);
+        assert_eq!(area.search, 0);
+        assert_eq!(area.extmark, 0);
     }
 }
