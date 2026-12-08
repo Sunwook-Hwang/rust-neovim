@@ -1299,6 +1299,14 @@ unsafe fn syn_stack_cleanup() -> bool {
         removed
     }
 }
+/// Pure Safe Rust intrusive singly-linked chain builder over a `SynState` slice.
+fn link_syn_state_chain(mut chain: &mut [SynState]) {
+    while let Some((head, tail)) = chain.split_first_mut() {
+        head.next = tail.first_mut().map_or(ptr::null_mut(), ptr::from_mut);
+        chain = tail;
+    }
+}
+
 unsafe fn syn_stack_alloc() {
     // SAFETY: `syn_stack_alloc` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -1330,7 +1338,8 @@ unsafe fn syn_stack_alloc() {
         }
         let mut pool = Vec::with_capacity(len as usize);
         pool.resize_with(len as usize, SynState::default);
-        let array = Box::into_raw(pool.into_boxed_slice()).cast::<SynState>();
+        let raw_slice = Box::into_raw(pool.into_boxed_slice());
+        let slice = &mut *raw_slice;
         let mut count = 0usize;
         let mut source = (*(*syn_hf::runtime_state()).syn_block).first;
         if !(*(*syn_hf::runtime_state()).syn_block)
@@ -1339,35 +1348,30 @@ unsafe fn syn_stack_alloc() {
         {
             while !source.is_null() {
                 let next_source = (*source).next;
-                let to = array.add(count);
-                *to = mem::take(&mut *source);
-                (*to).next = array.add(count + 1);
+                slice[count] = mem::take(&mut *source);
                 count += 1;
                 source = next_source;
             }
         }
-        if count > 0 {
-            (*array.add(count - 1)).next = ptr::null_mut();
-            (*(*syn_hf::runtime_state()).syn_block).first = array;
-            (*(*syn_hf::runtime_state()).syn_block).free_count = len - count as i32;
-        } else {
-            (*(*syn_hf::runtime_state()).syn_block).first = ptr::null_mut();
-            (*(*syn_hf::runtime_state()).syn_block).free_count = len;
-        }
-        (*(*syn_hf::runtime_state()).syn_block).firstfree = array.add(count);
-        for i in count..len as usize {
-            (*array.add(i)).next = array.add(i + 1);
-        }
-        (*array.add(len as usize - 1)).next = ptr::null_mut();
-        let old_array = (*(*syn_hf::runtime_state()).syn_block).state_array;
-        let old_len = (*(*syn_hf::runtime_state()).syn_block).state_len as usize;
+        let (active, free) = slice.split_at_mut(count);
+        link_syn_state_chain(active);
+        link_syn_state_chain(free);
+        let first = active.first_mut().map_or(ptr::null_mut(), ptr::from_mut);
+        let firstfree = free.first_mut().map_or(ptr::null_mut(), ptr::from_mut);
+        let array = raw_slice.cast::<SynState>();
+        let block = (*syn_hf::runtime_state()).syn_block;
+        (*block).first = first;
+        (*block).free_count = len - count as i32;
+        (*block).firstfree = firstfree;
+        let old_array = (*block).state_array;
+        let old_len = (*block).state_len as usize;
         if !old_array.is_null() {
             drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
                 old_array, old_len,
             )));
         }
-        (*(*syn_hf::runtime_state()).syn_block).state_array = array;
-        (*(*syn_hf::runtime_state()).syn_block).state_len = len;
+        (*block).state_array = array;
+        (*block).state_len = len;
     }
 }
 unsafe fn store_current_state() -> *mut SynState {
@@ -3012,12 +3016,7 @@ fn decode_id_list_prefix(first: i16, inc_tag: i32, flags: i32) -> Option<bool> {
     };
     matches.then_some(false)
 }
-unsafe fn in_id_list(
-    mut si: *mut StateItem,
-    mut list: *mut i16,
-    syn: *mut SpSyn,
-    flags: i32,
-) -> i32 {
+unsafe fn in_id_list(mut si: *mut StateItem, list: *mut i16, syn: *mut SpSyn, flags: i32) -> i32 {
     // SAFETY: `in_id_list` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
         let id = (*syn).id;
@@ -3050,15 +3049,15 @@ unsafe fn in_id_list(
         if list == usize::MAX as *mut i16 {
             return i32::from(flags & 1 == 0);
         }
-        let mut value = *list;
-        let Some(positive) = decode_id_list_prefix(value, (*syn).inc_tag, flags) else {
+        let ids = id_list_slice(list);
+        let Some((&first, rest)) = ids.split_first() else {
             return 0;
         };
-        if !positive {
-            list = list.add(1);
-            value = *list;
-        }
-        while value != 0 {
+        let Some(positive) = decode_id_list_prefix(first, (*syn).inc_tag, flags) else {
+            return 0;
+        };
+        let search = if positive { ids } else { rest };
+        for &value in search {
             if value == id {
                 return i32::from(positive);
             }
@@ -3076,8 +3075,6 @@ unsafe fn in_id_list(
                     }
                 }
             }
-            list = list.add(1);
-            value = *list;
         }
         i32::from(!positive)
     }
@@ -4084,10 +4081,12 @@ pub struct KeyValue {
 unsafe fn syn_list_flags(list: *mut KeyValue, count: usize, flags: i32, hl_id: i32) {
     // SAFETY: `syn_list_flags` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        for i in 0..count {
-            let entry = list.add(i);
-            if flags & (*entry).key != 0 {
-                syn_hf::puts_hl((*entry).value, hl_id, false);
+        if list.is_null() || count == 0 {
+            return;
+        }
+        for entry in core::slice::from_raw_parts(list, count) {
+            if flags & entry.key != 0 {
+                syn_hf::puts_hl(entry.value, hl_id, false);
                 syn_hf::putchar(i32::from(b' '));
             }
         }
@@ -4405,6 +4404,44 @@ unsafe fn find_endpos(
         *crate::regex::ext_in() = ptr::null_mut();
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeywordListState {
+    contained: i32,
+    next: *const i16,
+    containedin: *const i16,
+    skipnl: i32,
+    skipwhite: i32,
+    skipempty: i32,
+}
+
+impl Default for KeywordListState {
+    fn default() -> Self {
+        Self {
+            contained: 0,
+            next: ptr::null(),
+            containedin: ptr::null(),
+            skipnl: 0,
+            skipwhite: 0,
+            skipempty: 0,
+        }
+    }
+}
+
+impl KeywordListState {
+    fn needs_newline(&self, flags: i32, cont_in: *const i16, next: *const i16) -> bool {
+        self.contained != flags & 1
+            || self.skipnl != flags & 0x80
+            || self.skipwhite != flags & 0x100
+            || self.skipempty != flags & 0x200
+            || self.containedin != cont_in
+            || self.next != next
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 unsafe fn syn_list_keywords(
     id: i32,
     table: *const HashTable,
@@ -4413,33 +4450,32 @@ unsafe fn syn_list_keywords(
 ) -> bool {
     // SAFETY: `syn_list_keywords` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        let mut previous_contained = 0;
-        let mut previous_next: *const i16 = ptr::null();
-        let mut previous_containedin: *const i16 = ptr::null();
-        let mut previous_skipnl = 0;
-        let mut previous_skipwhite = 0;
-        let mut previous_skipempty = 0;
+        if (*table).used == 0 || (*table).array.is_null() {
+            return did_header;
+        }
+        let mut prev = KeywordListState::default();
         let mut remaining = (*table).used;
-        let mut slot = (*table).array;
-        while remaining > 0 && !*syn_hf::got_int() {
-            if is_empty_hash_item(&*slot) {
-                slot = slot.add(1);
+        let buckets = core::slice::from_raw_parts((*table).array, (*table).mask + 1);
+        for slot in buckets {
+            if remaining == 0 || *syn_hf::got_int() {
+                break;
+            }
+            if is_empty_hash_item(slot) {
                 continue;
             }
             remaining -= 1;
-            let mut entry = (*slot)
+            let mut entry = slot
                 .key
                 .sub(mem::offset_of!(Keyword, name))
                 .cast_mut()
                 .cast::<Keyword>();
             while !entry.is_null() && !*syn_hf::got_int() {
                 if i32::from((*entry).syn.id) == id {
-                    let force_newline = previous_contained != (*entry).flags & 1
-                        || previous_skipnl != (*entry).flags & 0x80
-                        || previous_skipwhite != (*entry).flags & 0x100
-                        || previous_skipempty != (*entry).flags & 0x200
-                        || previous_containedin != (*entry).syn.cont_in_list
-                        || previous_next != (*entry).next_list;
+                    let force_newline = prev.needs_newline(
+                        (*entry).flags,
+                        (*entry).syn.cont_in_list,
+                        (*entry).next_list,
+                    );
                     let outlen = if force_newline {
                         0
                     } else {
@@ -4447,53 +4483,47 @@ unsafe fn syn_list_keywords(
                             as i32
                     };
                     if reovim_syntax_list_header(did_header, outlen, id, force_newline) {
-                        previous_contained = 0;
-                        previous_next = ptr::null();
-                        previous_containedin = ptr::null();
-                        previous_skipnl = 0;
-                        previous_skipwhite = 0;
-                        previous_skipempty = 0;
+                        prev.reset();
                     }
                     did_header = true;
-                    if previous_contained != (*entry).flags & 1 {
+                    if prev.contained != (*entry).flags & 1 {
                         syn_hf::puts_hl(c"contained".as_ptr().cast(), hl_id, false);
                         syn_hf::putchar(32);
-                        previous_contained = (*entry).flags & 1;
+                        prev.contained = (*entry).flags & 1;
                     }
-                    if (*entry).syn.cont_in_list != previous_containedin.cast_mut() {
+                    if (*entry).syn.cont_in_list != prev.containedin.cast_mut() {
                         put_id_list(
                             c"containedin".as_ptr().cast(),
                             (*entry).syn.cont_in_list,
                             hl_id,
                         );
                         syn_hf::putchar(32);
-                        previous_containedin = (*entry).syn.cont_in_list;
+                        prev.containedin = (*entry).syn.cont_in_list;
                     }
-                    if (*entry).next_list != previous_next.cast_mut() {
+                    if (*entry).next_list != prev.next.cast_mut() {
                         put_id_list(c"nextgroup".as_ptr().cast(), (*entry).next_list, hl_id);
                         syn_hf::putchar(32);
-                        previous_next = (*entry).next_list;
+                        prev.next = (*entry).next_list;
                         if (*entry).flags & 0x80 != 0 {
                             syn_hf::puts_hl(c"skipnl".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
-                            previous_skipnl = (*entry).flags & 0x80;
+                            prev.skipnl = (*entry).flags & 0x80;
                         }
                         if (*entry).flags & 0x100 != 0 {
                             syn_hf::puts_hl(c"skipwhite".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
-                            previous_skipwhite = (*entry).flags & 0x100;
+                            prev.skipwhite = (*entry).flags & 0x100;
                         }
                         if (*entry).flags & 0x200 != 0 {
                             syn_hf::puts_hl(c"skipempty".as_ptr().cast(), hl_id, false);
                             syn_hf::putchar(32);
-                            previous_skipempty = (*entry).flags & 0x200;
+                            prev.skipempty = (*entry).flags & 0x200;
                         }
                     }
                     syn_hf::msg_outtrans(ptr::addr_of!((*entry).name).cast(), 0, false);
                 }
                 entry = (*entry).next;
             }
-            slot = slot.add(1);
         }
         did_header
     }
@@ -7973,5 +8003,33 @@ mod tests {
         assert_eq!(ascii_alpha_prefix(b"clear"), b"clear");
         assert_eq!(ascii_alpha_prefix(b"123abc"), b"");
         assert_eq!(ascii_alpha_prefix(b""), b"");
+    }
+
+    #[test]
+    fn link_syn_state_chain_and_keyword_list_state_without_unsafe() {
+        let mut nodes = [
+            SynState::default(),
+            SynState::default(),
+            SynState::default(),
+        ];
+        let p1 = ptr::from_ref(&nodes[1]);
+        let p2 = ptr::from_ref(&nodes[2]);
+        link_syn_state_chain(&mut nodes);
+        assert_eq!(nodes[0].next.cast_const(), p1);
+        assert_eq!(nodes[1].next.cast_const(), p2);
+        assert!(nodes[2].next.is_null());
+
+        let mut empty: [SynState; 0] = [];
+        link_syn_state_chain(&mut empty);
+
+        let mut st = KeywordListState::default();
+        assert!(!st.needs_newline(0, ptr::null(), ptr::null()));
+        assert!(st.needs_newline(1, ptr::null(), ptr::null()));
+        assert!(st.needs_newline(0x80, ptr::null(), ptr::null()));
+        st.contained = 1;
+        st.skipwhite = 0x100;
+        assert!(!st.needs_newline(0x101, ptr::null(), ptr::null()));
+        st.reset();
+        assert_eq!(st, KeywordListState::default());
     }
 }
