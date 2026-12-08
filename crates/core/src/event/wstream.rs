@@ -123,14 +123,10 @@ unsafe fn release(buffer: *mut Buffer) {
         }
     }
 }
-/// # Safety
-/// Retains Neovim's C `wstream_write` entry point contract.
-#[unsafe(export_name = "wstream_write")]
-pub unsafe extern "C" fn entry_wstream_write(s: *mut c_void, buffer: *mut Buffer) -> i32 {
+unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer) -> i32 {
     // SAFETY: Caller passes a valid `Stream` and `Buffer` owned for this write.
     unsafe { write_buffer_inner(s, buffer, false) }
 }
-pub use entry_wstream_write as reovim_event_wstream_wstream_write;
 /// Fast-path `wstream_write` for RPC/UI channels that never register a `write_cb` after
 /// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
 /// callers such as `os_shell::process` register `wstream_set_write_cb(write_done)` right
@@ -279,6 +275,7 @@ export!(entry "wstream_init", entry_wstream_init, reovim_event_wstream_wstream_i
 export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_wstream_wstream_set_write_cb, set_callback, (s: *mut c_void, cb: WriteCallback, data: *mut c_void) -> ());
 export!(entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
 export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
+export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
 
 #[cfg(test)]
 mod tests {
