@@ -605,12 +605,22 @@ fn close_recursive_safe(folds: &mut [Fold], line: i32, level: i32) -> bool {
     }
     changed
 }
-unsafe fn method(window: *mut c_void, index: usize, character: u8) -> bool {
+fn method(window: *mut c_void, index: usize, character: u8) -> bool {
+    // SAFETY: `window` is a live `win_T` whose `w_p_fdm` points to a valid NUL-terminated foldmethod string.
     unsafe {
         let name = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::FOLDMETHOD)
             .cast::<*const u8>();
         *name != 0 && *name.add(index) == character
+    }
+}
+pub(super) fn fold_level_window(window: *mut c_void, line: i32) -> i32 {
+    // SAFETY: `window` is a live `win_T` with an initialized `w_folds` growarray.
+    unsafe {
+        let ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::FOLDS)
+            .cast::<GArray>();
+        level_safe(FoldList::from_ref(ga), line)
     }
 }
 macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -619,74 +629,51 @@ macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)
 pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 export!(reovim_fold_clone,(from:*mut GArray,to:*mut GArray)->(),{clone_tree_safe(FoldList::from_ref(&*from),&mut FoldListMut::from_mut(&mut *to))});
-export!(reovim_fold_find,(array:*const GArray,line:i32,result:*mut *mut Fold)->bool,{
-    let list = FoldList::from_ref(&*array);
-    if list.as_slice().is_empty() {
-        result.write(ptr::null_mut());
-        false
-    } else {
-        let base = (*array).data.cast::<Fold>();
-        match list.find(line) {
-            Ok(idx) => { result.write(base.add(idx)); true }
-            Err(idx) => { result.write(base.add(idx)); false }
-        }
-    }
-});
-export!(reovim_fold_level_window,(window:*mut c_void,line:i32)->i32,{
-    let ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-        .field(reovim_state::typed_refs::win::FOLDS)
-        .cast::<GArray>();
-    level_safe(FoldList::from_ref(ga), line)
-});
-export!(reovim_fold_open_nested,(fold:*mut Fold)->(),{open_nested_safe(&mut *fold)});
-export!(reovim_fold_delete_entry,(window:*mut c_void,array:*mut GArray,index:i32,recursive:bool)->(),{let _=window;delete_entry_safe(&mut FoldListMut::from_mut(&mut *array),index as usize,recursive)});
 export!(reovim_fold_delete_tree,(buffer:*mut c_void,array:*mut GArray)->(),{let _=buffer;delete_tree_safe(&mut FoldListMut::from_mut(&mut *array))});
-export!(reovim_fold_deepest_tree,(array:*mut GArray)->i32,{deepest_safe(FoldList::from_ref(&*array).as_slice())});
-export!(reovim_fold_small_maybe,(array:*mut GArray)->(),{small_maybe_safe(FoldListMut::from_mut(&mut *array).as_mut_slice())});
-export!(reovim_fold_insert,(array:*mut GArray,index:i32)->(),{FoldListMut::from_mut(&mut *array).insert_slot(index as usize)});
-export!(reovim_fold_split,(buffer:*mut c_void,array:*mut GArray,index:i32,top:i32,bottom:i32)->(),{let _=buffer;split_safe(&mut FoldListMut::from_mut(&mut *array),index as usize,top,bottom);retired::set_fold_changed(true);});
-export!(reovim_fold_remove,(window:*mut c_void,array:*mut GArray,top:i32,bottom:i32)->(),{let _=window;if remove_safe(&mut FoldListMut::from_mut(&mut *array),top,bottom,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
-export!(reovim_fold_reverse,(array:*mut GArray,start:i32,end:i32)->(),{
-    if start < end {
-        FoldListMut::from_mut(&mut *array).as_mut_slice()[start as usize..=end as usize].reverse();
-    }
-});
-export!(reovim_fold_truncate,(window:*mut c_void,fold:*mut Fold,end:i32)->(),{let _=window;if truncate_safe(&mut *fold,end,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
-export!(reovim_fold_merge,(window:*mut c_void,first:*mut Fold,array:*mut GArray,second:*mut Fold)->(),{
-    let _ = window;
-    let base = (*array).data.cast::<Fold>();
-    let len = (*array).len as usize;
-    let second_idx = second.offset_from(base) as usize;
-    let mut list = FoldListMut::from_mut(&mut *array);
-    if !base.is_null() && first >= base && first < base.add(len) {
-        let first_idx = first.offset_from(base) as usize;
-        merge_siblings_safe(&mut list, first_idx, second_idx);
-    } else {
-        merge_into_safe(&mut *first, &mut list, second_idx);
-    }
-    retired::set_fold_changed(true);
-});
-export!(reovim_fold_adjust_tree,(window:*mut c_void,array:*mut GArray,line1:i32,line2:i32,amount:i32,after:i32)->(),{let _=window;adjust_safe(&mut FoldListMut::from_mut(&mut *array),line1,line2,amount,after,*host::state()&MODE_INSERT!=0)});
 export!(reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);let insert_mode=*host::state()&MODE_INSERT!=0;if insert_mode&&amount==1&&line2==i32::MAX{line1-=1;}let ga=&mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();adjust_safe(&mut FoldListMut::from_mut(ga),line1,line2,amount,after,insert_mode)});
-export!(reovim_fold_close_tree,(array:*mut GArray,line:i32,level:i32)->bool,{close_recursive_safe(FoldListMut::from_mut(&mut *array).as_mut_slice(),line,level)});
 export!(reovim_fold_copy_state,(from:*mut c_void,to:*mut c_void)->(),{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLD_MANUAL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLD_MANUAL);*reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLDINVALID)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLDINVALID);let src=&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(from).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();let dst=&mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(to).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();clone_tree_safe(FoldList::from_ref(src),&mut FoldListMut::from_mut(dst));});
 export!(reovim_fold_clear,(window:*mut c_void)->(),{let ga=&mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();delete_tree_safe(&mut FoldListMut::from_mut(ga));*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDINVALID)=false;});
 export!(reovim_fold_init,(window:*mut c_void)->(),{reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>().write(new_garray(mem::size_of::<Fold>() as i32,10))});
 export!(reovim_fold_any,(window:*mut c_void)->i32,{let buffer= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::BUFFER);i32::from((*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer).field(reovim_state::typed_refs::buf::TERMINAL)).is_null()&&(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDENABLE)!=0)&&(!method(window,3,b'u')||(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>()).len!=0))});
-export!(reovim_fold_method_manual,(window:*mut c_void)->bool,{method(window,3,b'u')});
-export!(reovim_fold_method_indent,(window:*mut c_void)->bool,{method(window,0,b'i')});
-export!(reovim_fold_method_expr,(window:*mut c_void)->bool,{method(window,1,b'x')});
-export!(reovim_fold_method_marker,(window:*mut c_void)->bool,{method(window,2,b'r')});
-export!(reovim_fold_method_syntax,(window:*mut c_void)->bool,{method(window,0,b's')});
-export!(reovim_fold_method_diff,(window:*mut c_void)->bool,{method(window,0,b'd')});
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_method_manual(window: *mut c_void) -> bool {
+    method(window, 3, b'u')
+}
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_method_indent(window: *mut c_void) -> bool {
+    method(window, 0, b'i')
+}
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_method_expr(window: *mut c_void) -> bool {
+    method(window, 1, b'x')
+}
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_method_marker(window: *mut c_void) -> bool {
+    method(window, 2, b'r')
+}
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_method_syntax(window: *mut c_void) -> bool {
+    method(window, 0, b's')
+}
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_method_diff(window: *mut c_void) -> bool {
+    method(window, 0, b'd')
+}
 
 /// Native services surrounding the Rust fold state machine.
-unsafe fn check_update(window: *mut c_void) {
+fn check_update(window: *mut c_void) {
+    // SAFETY: `window` is a live `win_T` on the editor main thread.
     unsafe {
         if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::FOLDINVALID)
         {
-            boundary::reovim_fold_native_update(window, 1, i32::MAX);
+            update_folds(window, 1, i32::MAX);
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::FOLDINVALID) = false;
         }
@@ -753,13 +740,14 @@ fn check_closed_safe(
     }
     closed
 }
-unsafe fn manual_window(
+fn manual_window(
     window: *mut c_void,
     mut line: i32,
     opening: bool,
     recursive: bool,
-    done_out: *mut i32,
+    done_out: Option<&mut i32>,
 ) -> i32 {
+    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
     unsafe {
         let mut found = ptr::null_mut::<Fold>();
         let mut level = 0;
@@ -834,13 +822,52 @@ unsafe fn manual_window(
                 retired::changed_window_setting(window);
             }
             done |= 2;
-        } else if done_out.is_null() && window == *host::current() {
+        } else if done_out.is_none() && window == *host::current() {
             retired::reovim_fold_native_nofold_error();
         }
-        if !done_out.is_null() {
-            *done_out |= done;
+        if let Some(out) = done_out {
+            *out |= done;
         }
         next
+    }
+}
+fn new_level_window(window: *mut c_void) {
+    // SAFETY: `window` is a live `win_T` on the editor main thread.
+    unsafe {
+        check_update(window);
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::FOLD_MANUAL)
+        {
+            let array = &mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLDS)
+                .cast::<GArray>();
+            for f in FoldListMut::from_mut(array).as_mut_slice() {
+                f.flags = LEVEL;
+            }
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLD_MANUAL) = false;
+        }
+        retired::changed_window_setting(window);
+    }
+}
+pub(super) fn fold_level(line: i32) -> i32 {
+    // SAFETY: Runs on the editor main thread with active `curwin` and fold state.
+    unsafe {
+        let window = *host::current();
+        let (inv_top, inv_bot) = retired::invalid_range();
+        let (prev_line, prev_lvl) = retired::prev_level();
+        if inv_top == 0 {
+            check_update(window);
+        } else if line == prev_line && prev_lvl >= 0 {
+            return prev_lvl;
+        } else if line >= inv_top && line <= inv_bot {
+            return -1;
+        }
+        if reovim_fold_any(window) == 0 {
+            0
+        } else {
+            fold_level_window(window, line)
+        }
     }
 }
 macro_rules! control_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -848,30 +875,8 @@ macro_rules! control_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$bod
  /// Native storage, option widths and callbacks obey their original contracts.
 pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
-control_export!(reovim_fold_check_update,(window:*mut c_void)->(),{check_update(window)});
-control_export!(reovim_fold_check_small,(window:*mut c_void,fold:*mut Fold,offset:i32)->(),{
-    let minlines = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-        .field(reovim_state::typed_refs::win::FOLDMINLINES);
-    check_small_safe(&mut *fold, offset, minlines, |l| retired::plines_win_nofold(window, l));
-});
-control_export!(reovim_fold_check_closed,(window:*mut c_void,fold:*mut Fold,use_level:*mut bool,level:i32,maybe_small:*mut bool,offset:i32)->bool,{
-    let wref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
-    let ctx = ClosedCheckCtx {
-        level,
-        offset,
-        foldlevel: *wref.field(reovim_state::typed_refs::win::FOLDLEVEL),
-        foldminlines: *wref.field(reovim_state::typed_refs::win::FOLDMINLINES),
-    };
-    check_closed_safe(&mut *fold, &mut *use_level, &mut *maybe_small, ctx, |l| {
-        retired::plines_win_nofold(window, l)
-    })
-});
-control_export!(reovim_fold_manual_window,(window:*mut c_void,line:i32,opening:bool,recursive:bool,done:*mut i32)->i32,{manual_window(window,line,opening,recursive,done)});
-control_export!(reovim_fold_new_level_window,(window:*mut c_void)->(),{check_update(window);if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLD_MANUAL){let array=&mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();for f in FoldListMut::from_mut(array).as_mut_slice(){f.flags=LEVEL;}*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLD_MANUAL)=false;}retired::changed_window_setting(window);});
 control_export!(reovim_fold_deepest_window,(window:*mut c_void)->i32,{check_update(window);let ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();deepest_safe(FoldList::from_ref(ga).as_slice())});
 control_export!(reovim_fold_check_close,()->(),{if **host::foldclose()!=0{let window=*host::current();check_update(window);let ga = &mut *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();if close_recursive_safe(FoldListMut::from_mut(ga).as_mut_slice(),*field(window,retired::W_CURSOR),*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL) as i32){retired::changed_window_setting(window);}}});
-control_export!(reovim_fold_level,(line:i32)->i32,{let window=*host::current();let (inv_top,inv_bot)=retired::invalid_range();let (prev_line,prev_lvl)=retired::prev_level();if inv_top==0{check_update(window);}else if line==prev_line&&prev_lvl>=0{return prev_lvl;}else if line>=inv_top&&line<=inv_bot{return -1;}
-if reovim_fold_any(window)==0{0}else{let ga=&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();level_safe(FoldList::from_ref(ga),line)}});
 
 use crate::value::mbyte::Position;
 #[repr(C)]
@@ -907,41 +912,43 @@ fn cached_line_safe(entries: &[WindowLine], line: i32) -> i32 {
 /// Most windows have no folds. When the fold tree is up to date and the window has no
 /// folds, answer here without entering the general search below.
 #[inline]
-unsafe fn has_fold(
+fn has_fold(
     window: *mut c_void,
     line: i32,
-    first_out: *mut i32,
-    last_out: *mut i32,
+    first_out: Option<&mut i32>,
+    last_out: Option<&mut i32>,
     cache: bool,
-    info: *mut FoldInfo,
+    info: Option<&mut FoldInfo>,
 ) -> bool {
-    unsafe {
-        if !*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+    // SAFETY: `window` is a live `win_T` on the editor main thread.
+    let no_folds = unsafe {
+        !*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::FOLDINVALID)
             && reovim_fold_any(window) == 0
-        {
-            if !info.is_null() {
-                (*info).level = 0;
-            }
-            return false;
+    };
+    if no_folds {
+        if let Some(info) = info {
+            info.level = 0;
         }
-        find_fold(window, line, first_out, last_out, cache, info)
+        return false;
     }
+    find_fold(window, line, first_out, last_out, cache, info)
 }
 #[inline(never)]
-unsafe fn find_fold(
+fn find_fold(
     window: *mut c_void,
     line: i32,
-    first_out: *mut i32,
-    last_out: *mut i32,
+    first_out: Option<&mut i32>,
+    last_out: Option<&mut i32>,
     cache: bool,
-    info: *mut FoldInfo,
+    info: Option<&mut FoldInfo>,
 ) -> bool {
+    // SAFETY: `window` is a live `win_T` with a live buffer and fold tree on the main thread.
     unsafe {
         check_update(window);
         if reovim_fold_any(window) == 0 {
-            if !info.is_null() {
-                (*info).level = 0;
+            if let Some(info) = info {
+                info.level = 0;
             }
             return false;
         }
@@ -1008,10 +1015,10 @@ unsafe fn find_fold(
             }
         }
         if !folded {
-            if !info.is_null() {
-                (*info).level = level;
-                (*info).line = line - relative;
-                (*info).low_level = if low_level == 0 { level } else { low_level };
+            if let Some(info) = info {
+                info.level = level;
+                info.line = line - relative;
+                info.low_level = if low_level == 0 { level } else { low_level };
             }
             return false;
         }
@@ -1021,31 +1028,30 @@ unsafe fn find_fold(
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .field(reovim_state::typed_refs::buf::LINES),
         );
-        if !last_out.is_null() {
-            *last_out = last;
+        if let Some(out) = last_out {
+            *out = last;
         }
-        if !first_out.is_null() {
-            *first_out = first;
+        if let Some(out) = first_out {
+            *out = first;
         }
-        if !info.is_null() {
-            (*info).level = level + 1;
-            (*info).line = first;
-            (*info).low_level = if low_level == 0 { level + 1 } else { low_level };
+        if let Some(info) = info {
+            info.level = level + 1;
+            info.line = first;
+            info.low_level = if low_level == 0 { level + 1 } else { low_level };
         }
         true
     }
 }
-unsafe fn fold_info(window: *mut c_void, line: i32) -> FoldInfo {
-    unsafe {
-        let mut info = FoldInfo::default();
-        let mut last = 0;
-        if has_fold(window, line, ptr::null_mut(), &mut last, false, &mut info) {
-            info.lines = last - line + 1;
-        }
-        info
+fn fold_info(window: *mut c_void, line: i32) -> FoldInfo {
+    let mut info = FoldInfo::default();
+    let mut last = 0;
+    if has_fold(window, line, None, Some(&mut last), false, Some(&mut info)) {
+        info.lines = last - line + 1;
     }
+    info
 }
-unsafe fn manual(position: Position, opening: bool, recursive: bool, done: *mut i32) -> i32 {
+fn manual(position: Position, opening: bool, recursive: bool, done: Option<&mut i32>) -> i32 {
+    // SAFETY: Runs on the editor main thread with active `curwin` and `firstwin` list.
     unsafe {
         let current = *host::current();
         if method(current, 0, b'd')
@@ -1064,7 +1070,7 @@ unsafe fn manual(position: Position, opening: bool, recursive: bool, done: *mut 
                 {
                     let line = retired::diff_lnum_win(*field(current, retired::W_CURSOR), window);
                     if line != 0 {
-                        manual_window(window, line, opening, recursive, ptr::null_mut());
+                        manual_window(window, line, opening, recursive, None);
                     }
                 }
                 window = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -1075,17 +1081,14 @@ unsafe fn manual(position: Position, opening: bool, recursive: bool, done: *mut 
     }
 }
 fn repeat(position: Position, count: i32, opening: bool) {
-    // SAFETY: Main-thread fold state and current window are initialized.
-    unsafe {
-        for n in 0..count {
-            let mut done = 0;
-            manual(position, opening, false, &mut done);
-            if done & 1 == 0 {
-                if n == 0 && done & 2 == 0 {
-                    retired::reovim_fold_native_nofold_error();
-                }
-                break;
+    for n in 0..count {
+        let mut done = 0;
+        manual(position, opening, false, Some(&mut done));
+        if done & 1 == 0 {
+            if n == 0 && done & 2 == 0 {
+                retired::reovim_fold_native_nofold_error();
             }
+            break;
         }
     }
 }
@@ -1113,15 +1116,17 @@ query_export!(reovim_fold_cache_entry,(window:*mut c_void,line:i32)->i32,{
     };
     cached_line_safe(entries, line)
 });
-query_export!(reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(window,line,first,last,cache,info)});
-query_export!(reovim_fold_has,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32)->bool,{has_fold(window,line,first,last,true,ptr::null_mut())});
-query_export!(reovim_fold_info,(window:*mut c_void,line:i32)->FoldInfo,{fold_info(window,line)});
-query_export!(reovim_fold_line_folded,(window:*mut c_void,line:i32)->bool,{fold_info(window,line).lines!=0});
-query_export!(reovim_fold_adjust_cursor,(window:*mut c_void)->(),{let line=field::<i32>(window,retired::W_CURSOR);has_fold(window,*line,line,ptr::null_mut(),true,ptr::null_mut());});
-query_export!(reovim_fold_manual,(position:Position,opening:bool,recursive:bool,done:*mut i32)->i32,{manual(position,opening,recursive,done)});
-pub fn reovim_fold_repeat(position: Position, count: i32, opening: i32) {
-    repeat(position, count, opening != 0);
+query_export!(reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),cache,info.as_mut())});
+query_export!(reovim_fold_has,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32)->bool,{has_fold(window,line,first.as_mut(),last.as_mut(),true,None)});
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_info(window: *mut c_void, line: i32) -> FoldInfo {
+    fold_info(window, line)
 }
+pub fn reovim_fold_line_folded(window: *mut c_void, line: i32) -> bool {
+    fold_info(window, line).lines != 0
+}
+query_export!(reovim_fold_adjust_cursor,(window:*mut c_void)->(),{let line=&mut *field::<i32>(window,retired::W_CURSOR);let cur=*line;has_fold(window,cur,Some(line),None,true,None);});
 /// # Safety
 /// Editor-thread fold operation; retained as `unsafe fn` for existing `crates/edit` callers.
 pub unsafe fn reovim_fold_open(position: Position, count: i32) {
@@ -1132,10 +1137,18 @@ pub unsafe fn reovim_fold_open(position: Position, count: i32) {
 pub unsafe fn reovim_fold_close(position: Position, count: i32) {
     repeat(position, count, false);
 }
-query_export!(reovim_fold_open_recursive,(position:Position)->(),{manual(position,true,true,ptr::null_mut());});
-query_export!(reovim_fold_close_recursive,(position:Position)->(),{manual(position,false,true,ptr::null_mut());});
-safe_query_export!(reovim_fold_open_cursor,()->(),{check_update(*host::current());if reovim_fold_any(*host::current())!=0{loop{let mut done=0;let pos=*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current()).field(reovim_state::typed_refs::win::CURSOR);manual(pos,true,false,&mut done);if done&1==0{break;}}}});
-safe_query_export!(reovim_fold_new_level,()->(),{reovim_fold_new_level_window(*host::current());let current=*host::current();if method(current,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{let mut window=*host::first_window();while !window.is_null(){let current=*host::current();if window!=current&&method(window,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::FOLDLEVEL);reovim_fold_new_level_window(window);}window= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::NEXT);}}});
+/// # Safety
+/// Editor-thread fold operation; retained as `unsafe fn` for existing `crates/edit` callers.
+pub unsafe fn reovim_fold_open_recursive(position: Position) {
+    manual(position, true, true, None);
+}
+/// # Safety
+/// Editor-thread fold operation; retained as `unsafe fn` for existing `crates/edit` callers.
+pub unsafe fn reovim_fold_close_recursive(position: Position) {
+    manual(position, false, true, None);
+}
+safe_query_export!(reovim_fold_open_cursor,()->(),{check_update(*host::current());if reovim_fold_any(*host::current())!=0{loop{let mut done=0;let pos=*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current()).field(reovim_state::typed_refs::win::CURSOR);manual(pos,true,false,Some(&mut done));if done&1==0{break;}}}});
+safe_query_export!(reovim_fold_new_level,()->(),{new_level_window(*host::current());let current=*host::current();if method(current,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{let mut window=*host::first_window();while !window.is_null(){let current=*host::current();if window!=current&&method(window,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::FOLDLEVEL);new_level_window(window);}window= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::NEXT);}}});
 query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recursive:i32,visual:bool)->(),{
     let mut done=0;
     let mut line=first.line;
@@ -1143,11 +1156,11 @@ query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recurs
         let mut next=line;
         let pos=Position{line,col:0,extra:0};
         if opening!=0&&recursive==0 {
-            has_fold(*host::current(),line,ptr::null_mut(),&mut next,true,ptr::null_mut());
+            has_fold(*host::current(),line,None,Some(&mut next),true,None);
         }
-        manual(pos,opening!=0,recursive!=0,&mut done);
+        manual(pos,opening!=0,recursive!=0,Some(&mut done));
         if opening==0&&recursive==0 {
-            has_fold(*host::current(),line,ptr::null_mut(),&mut next,true,ptr::null_mut());
+            has_fold(*host::current(),line,None,Some(&mut next),true,None);
         }
         line=next+1;
     }
@@ -1155,13 +1168,14 @@ query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recurs
     if visual { retired::redraw_curbuf_later(UPD_INVERTED); }
 });
 
-unsafe fn create_fold(window: *mut c_void, mut start: Position, mut end: Position) {
+fn create_fold(window: *mut c_void, mut start: Position, mut end: Position) {
+    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
     unsafe {
         if start.line > end.line {
             mem::swap(&mut start, &mut end);
         }
         if method(window, 2, b'r') {
-            boundary::reovim_fold_native_create_markers(window, start, end);
+            create_markers(window, start, end);
             return;
         }
         let mut first = start.line;
@@ -1260,7 +1274,8 @@ unsafe fn create_fold(window: *mut c_void, mut start: Position, mut end: Positio
         retired::changed_window_setting(window);
     }
 }
-unsafe fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visual: bool) {
+fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool, visual: bool) {
+    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
     unsafe {
         let mut maybe_small = false;
         let mut depth = 0;
@@ -1319,14 +1334,9 @@ unsafe fn delete_fold(window: *mut c_void, start: i32, end: i32, recursive: bool
                     first_line = first_line.min((*found).top + found_offset);
                     last_line = last_line.max(line);
                     if !did_one {
-                        boundary::reovim_fold_native_parse_markers(window);
+                        parse_markers(window);
                     }
-                    boundary::reovim_fold_native_delete_markers(
-                        window,
-                        found,
-                        recursive,
-                        found_offset,
-                    );
+                    delete_markers(window, &mut *found, recursive, found_offset);
                 }
                 did_one = true;
                 retired::changed_window_setting(window);
@@ -1602,7 +1612,8 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
         result
     }
 }
-unsafe fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
+fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
+    // SAFETY: `window` is a live `win_T` with an initialized fold tree on the main thread.
     unsafe {
         if reovim_base::editor_globals::disable_fold_update() != 0
             || (*host::state() & MODE_INSERT != 0 && !method(window, 0, b'i'))
@@ -1634,7 +1645,7 @@ unsafe fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
         {
             let previous = *host::interrupted();
             *host::interrupted() = false;
-            boundary::reovim_fold_native_engine(window, top, bottom);
+            engine::update(window, top, bottom);
             *host::interrupted() |= previous;
         }
     }
@@ -1644,13 +1655,21 @@ macro_rules! mutation_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$bo
  /// Native fold storage, live window ownership and callback state follow the original contracts.
 pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
-mutation_export!(reovim_fold_create,(window:*mut c_void,start:Position,end:Position)->(),{create_fold(window,start,end)});
-mutation_export!(reovim_fold_delete,(window:*mut c_void,start:i32,end:i32,recursive:i32,visual:bool)->(),{delete_fold(window,start,end,recursive!=0,visual)});
+pub fn reovim_fold_create(window: *mut c_void, start: Position, end: Position) {
+    create_fold(window, start, end);
+}
+pub fn reovim_fold_delete(window: *mut c_void, start: i32, end: i32, recursive: i32, visual: bool) {
+    delete_fold(window, start, end, recursive != 0, visual);
+}
 mutation_export!(reovim_fold_move_range,(window:*mut c_void,array:*mut GArray,first:i32,last:i32,destination:i32)->(),{let _=window;if move_range_safe(&mut FoldListMut::from_mut(&mut *array),first,last,destination,*host::state()&MODE_INSERT!=0){retired::set_fold_changed(true);}});
 pub fn reovim_fold_move_to(updown: bool, direction: i32, count: i32) -> i32 {
     move_to(updown, direction, count)
 }
-mutation_export!(reovim_fold_update,(window:*mut c_void,top:i32,bottom:i32)->(),{update_folds(window,top,bottom)});
+/// # Safety
+/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for existing callers.
+pub unsafe fn reovim_fold_update(window: *mut c_void, top: i32, bottom: i32) {
+    update_folds(window, top, bottom);
+}
 mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDINVALID)=true;retired::redraw_later(window,retired::UPD_NOT_VALID);});
 mutation_export!(reovim_fold_update_after_insert,()->(),{let window=*host::current();if method(window,3,b'u')||method(window,0,b's')||method(window,1,b'x'){return;}reovim_fold_update_all(*host::current());reovim_fold_open_cursor();});
 mutation_export!(reovim_fold_manual_allowed,(create:bool)->i32,{let window=*host::current();if method(window,3,b'u')||method(window,2,b'r'){1}else{self::retired::reovim_fold_native_manual_error(create);0}});
@@ -1778,7 +1797,7 @@ fn scan_fold_marker_level(
     }
 }
 
-unsafe fn parse_markers(window: *mut c_void) {
+fn parse_markers(window: *mut c_void) {
     // SAFETY: `window` is a live `win_T` whose `w_p_fmr` points to a NUL-terminated option string.
     unsafe {
         let start = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
@@ -1813,9 +1832,8 @@ fn build_line_with_marker(
     (out, added)
 }
 
-unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8, length: usize) {
-    // SAFETY: `buffer` is a live `buf_T`, `marker` points to `length` readable bytes, and
-    // `commentstring` / line storage are NUL-terminated C strings.
+fn add_marker(buffer: *mut c_void, position: Position, marker_bytes: &[u8]) {
+    // SAFETY: `buffer` is a live `buf_T`, and `commentstring` / line storage are NUL-terminated C strings.
     unsafe {
         let comment = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .field(reovim_state::typed_refs::buf::COMMENTSTRING);
@@ -1828,7 +1846,6 @@ unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8,
         }
         retired::skip_comment(line, false, false, &mut is_comment);
         let line_bytes = core::slice::from_raw_parts(line, line_length);
-        let marker_bytes = core::slice::from_raw_parts(marker, length);
         let (built, added) =
             build_line_with_marker(line_bytes, marker_bytes, comment_bytes, is_comment);
         let newline = reovim_base::array_host::alloc(built.len() + 1).cast::<u8>();
@@ -1847,14 +1864,8 @@ unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8,
         }
     }
 }
-unsafe fn delete_marker(
-    buffer: *mut c_void,
-    line_number: i32,
-    marker: *const u8,
-    marker_length: usize,
-) {
-    // SAFETY: `buffer` is a live `buf_T`, `marker` points to `marker_length` readable bytes,
-    // and `commentstring` / line storage are NUL-terminated C strings.
+fn delete_marker(buffer: *mut c_void, line_number: i32, marker_bytes: &[u8]) {
+    // SAFETY: `buffer` is a live `buf_T`, and `commentstring` / line storage are NUL-terminated C strings.
     unsafe {
         if line_number
             > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
@@ -1866,7 +1877,6 @@ unsafe fn delete_marker(
             .field(reovim_state::typed_refs::buf::COMMENTSTRING);
         let line = retired::ml_get_buf(buffer, line_number);
         let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        let marker_bytes = core::slice::from_raw_parts(marker, marker_length);
         let comment_bytes = core::ffi::CStr::from_ptr(comment.cast()).to_bytes();
         if let Some((column, length)) =
             find_fold_marker_span(line_bytes, marker_bytes, comment_bytes)
@@ -1894,7 +1904,8 @@ unsafe fn delete_marker(
         }
     }
 }
-unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
+fn create_markers(window: *mut c_void, start: Position, end: Position) {
+    // SAFETY: `window` is a live `win_T` with a live buffer and parsed `foldmarker` option.
     unsafe {
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::BUFFER);
@@ -1906,79 +1917,65 @@ unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
             return;
         }
         parse_markers(window);
+        let start_ptr = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::FOLDMARKER)
+            .cast::<*const u8>();
+        let start_marker = core::slice::from_raw_parts(start_ptr, retired::start_marker_len());
         let (end_ptr, end_len) = retired::end_marker();
-        add_marker(
-            buffer,
-            start,
-            *field(window, retired::W_P_FMR),
-            retired::start_marker_len(),
-        );
-        add_marker(buffer, end, end_ptr, end_len);
+        let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
+        add_marker(buffer, start, start_marker);
+        add_marker(buffer, end, end_marker);
         retired::changed_lines(buffer, start.line, 0, end.line, 0, false);
         let count = i64::from(1 + end.line - start.line);
         self::retired::buf_updates_send_changes(buffer, start.line, count, count);
     }
 }
-unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, offset: i32) {
-    // SAFETY: `window` and `fold` are valid live structures on the editor main thread.
-    unsafe {
-        if recursive {
-            let child_offset = offset + (*fold).top;
-            for child in (*fold).children_mut() {
-                delete_markers(window, child, true, child_offset);
-            }
+fn delete_markers(window: *mut c_void, fold: &mut Fold, recursive: bool, offset: i32) {
+    if recursive {
+        let child_offset = offset + fold.top;
+        for child in fold.children_mut() {
+            delete_markers(window, child, true, child_offset);
         }
+    }
+    // SAFETY: `window` is a live `win_T` with a live buffer and parsed `foldmarker` option.
+    unsafe {
+        let wref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
+        let buffer = *wref.field(reovim_state::typed_refs::win::BUFFER);
+        let start_ptr = *wref
+            .field(reovim_state::typed_refs::win::FOLDMARKER)
+            .cast::<*const u8>();
+        let start_marker = core::slice::from_raw_parts(start_ptr, retired::start_marker_len());
         let (end_ptr, end_len) = retired::end_marker();
-        delete_marker(
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-            (*fold).top + offset,
-            *field(window, retired::W_P_FMR),
-            retired::start_marker_len(),
-        );
-        delete_marker(
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-            (*fold).top + offset + (*fold).len - 1,
-            end_ptr,
-            end_len,
-        );
+        let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
+        delete_marker(buffer, fold.top + offset, start_marker);
+        delete_marker(buffer, fold.top + offset + fold.len - 1, end_marker);
     }
 }
-unsafe fn marker_level(info: *mut FoldLine) {
-    // SAFETY: `info` is a live `FoldLine` with a live window/buffer, parsed marker globals,
-    // and a NUL-terminated line from `ml_get_buf`.
+pub(super) fn marker_level(info: &mut FoldLine) {
+    // SAFETY: `info.window` is a live `win_T` with a live buffer, parsed markers, and NUL-terminated line.
     unsafe {
-        let initial = (*info).level;
+        let initial = info.level;
         let start_marker_ptr =
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(info.window)
                 .field(reovim_state::typed_refs::win::FOLDMARKER)
                 .cast::<*const u8>();
         let start_marker =
             core::slice::from_raw_parts(start_marker_ptr, retired::start_marker_len());
         let (end_ptr, end_len) = retired::end_marker();
         let end_marker = core::slice::from_raw_parts(end_ptr, end_len);
-        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(info.window)
             .field(reovim_state::typed_refs::win::BUFFER);
-        let line_ptr = retired::ml_get_buf(buffer, (*info).line + (*info).offset);
+        let line_ptr = retired::ml_get_buf(buffer, info.line + info.offset);
         let line_bytes = core::ffi::CStr::from_ptr(line_ptr.cast()).to_bytes();
         let scan =
             scan_fold_marker_level(line_bytes, start_marker, end_marker, initial, |offset| {
                 retired::utfc_ptr2len(line_ptr.add(offset)) as usize
             });
-        (*info).level = scan.level;
-        (*info).next_level = scan.next_level;
-        (*info).start = scan.start;
+        info.level = scan.level;
+        info.next_level = scan.next_level;
+        info.start = scan.start;
     }
 }
-macro_rules! marker_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Native marker option, line storage, undo and extmark services obey their original contracts.
- pub(super) unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
-marker_export!(reovim_fold_marker_level,(info:*mut FoldLine)->(),{marker_level(info)});
 
 #[cfg(test)]
 mod tests {
@@ -2190,7 +2187,5 @@ pub mod engine;
 pub mod finish;
 
 pub mod text;
-
-pub mod boundary;
 
 pub mod retired;

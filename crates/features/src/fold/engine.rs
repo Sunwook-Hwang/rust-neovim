@@ -13,10 +13,11 @@ impl Getter {
         matches!(self, Self::Expr | Self::Marker | Self::Syntax)
     }
 }
-unsafe fn indent_level(info: *mut FoldLine) {
+pub(super) fn indent_level(info: &mut FoldLine) {
+    // SAFETY: `info.window` is a live `win_T` whose buffer and `foldignore` option are initialized.
     unsafe {
-        let line = (*info).line + (*info).offset;
-        let window = (*info).window;
+        let line = info.line + info.offset;
+        let window = info.window;
         let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .field(reovim_state::typed_refs::win::BUFFER);
         let mut text = retired::ml_get_buf(buffer, line);
@@ -26,7 +27,7 @@ unsafe fn indent_level(info: *mut FoldLine) {
         if *text == 0
             || !retired::vim_strchr(*field(window, retired::W_P_FDI), i32::from(*text)).is_null()
         {
-            (*info).level = if line == 1
+            info.level = if line == 1
                 || line
                     == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                         .field(reovim_state::typed_refs::buf::LINES)
@@ -36,82 +37,83 @@ unsafe fn indent_level(info: *mut FoldLine) {
                 -1
             };
         } else {
-            (*info).level = retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer);
+            info.level = retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer);
         }
-        (*info).level = (*info).level.min(
+        info.level = info.level.min(
             (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                 .field(reovim_state::typed_refs::win::FOLDNESTMAX))
             .max(0) as i32,
         );
     }
 }
-unsafe fn expr_level(info: *mut FoldLine) {
+pub(super) fn expr_level(info: &mut FoldLine) {
+    // SAFETY: `info.window` and main-thread editor globals (`curwin`, `curbuf`, `KeyTyped`) are live.
     unsafe {
-        let line = (*info).line + (*info).offset;
+        let line = info.line + info.offset;
         let previous = *super::host::current();
         let current = super::host::current().cast_mut();
-        *current = (*info).window;
+        *current = info.window;
         *crate::startup::globals_retired::curbuf
             .get()
             .cast::<*mut c_void>() =
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(info.window)
                 .field(reovim_state::typed_refs::win::BUFFER)
                 .cast();
         retired::reovim_fold_native_set_number(retired::VV_LNUM, i64::from(line));
-        (*info).start = 0;
-        (*info).previous_end = (*info).end;
-        (*info).end = 21;
+        info.start = 0;
+        info.previous_end = info.end;
+        info.end = 21;
         if line <= 1 {
-            (*info).level = 0;
+            info.level = 0;
         }
         let key = *crate::startup::globals_retired::KeyTyped
             .get()
             .cast_const()
             .cast::<bool>();
         let mut character = 0;
-        let number = retired::eval_foldexpr((*info).window, (&raw mut character).cast());
+        let number = retired::eval_foldexpr(info.window, (&raw mut character).cast());
         *crate::startup::globals_retired::KeyTyped
             .get()
             .cast::<bool>() = key;
         match character as u8 {
             b'a' => {
-                if (*info).level >= 0 {
-                    (*info).level += number;
-                    (*info).next_level = (*info).level;
+                if info.level >= 0 {
+                    info.level += number;
+                    info.next_level = info.level;
                 }
-                (*info).start = number;
+                info.start = number;
             }
             b's' => {
-                if (*info).level >= 0 {
-                    (*info).next_level = if number > (*info).level {
+                if info.level >= 0 {
+                    info.next_level = if number > info.level {
                         0
                     } else {
-                        (*info).level - number
+                        info.level - number
                     };
-                    (*info).end = (*info).next_level + 1;
+                    info.end = info.next_level + 1;
                 }
             }
             b'>' => {
-                (*info).level = number;
-                (*info).next_level = number;
-                (*info).start = 1;
+                info.level = number;
+                info.next_level = number;
+                info.start = 1;
             }
             b'<' => {
-                (*info).next_level = (*info).level.min(number - 1);
-                (*info).end = number;
+                info.next_level = info.level.min(number - 1);
+                info.end = number;
             }
             b'=' => {
-                (*info).next_level = (*info).level;
+                info.next_level = info.level;
             }
             _ => {
-                (*info).next_level = if number < 0 { (*info).level } else { number };
-                (*info).level = number;
+                info.next_level = if number < 0 { info.level } else { number };
+                info.level = number;
             }
         }
-        if (*info).level < 0 {
+        if info.level < 0 {
             if line <= 1 {
-                (*info).level = 0;
-                (*info).next_level = 0;
+                info.level = 0;
+                info.next_level = 0;
             }
             if line
                 == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -122,7 +124,7 @@ unsafe fn expr_level(info: *mut FoldLine) {
                 )
                 .field(reovim_state::typed_refs::buf::LINES)
             {
-                (*info).next_level = 0;
+                info.next_level = 0;
             }
         }
         *current = previous;
@@ -134,40 +136,39 @@ unsafe fn expr_level(info: *mut FoldLine) {
                 .cast();
     }
 }
-unsafe fn syntax_level(info: *mut FoldLine) {
+pub(super) fn syntax_level(info: &mut FoldLine) {
+    // SAFETY: `info.window` is a live `win_T` with a live buffer on the editor main thread.
     unsafe {
-        let line = (*info).line + (*info).offset;
-        (*info).level = retired::syn_get_foldlevel((*info).window, line);
-        (*info).start = 0;
+        let line = info.line + info.offset;
+        info.level = retired::syn_get_foldlevel(info.window, line);
+        info.start = 0;
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(info.window)
+            .field(reovim_state::typed_refs::win::BUFFER);
         if line
-            < *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                (*info).window,
-                W_BUFFER,
-            ))
-            .field(reovim_state::typed_refs::buf::LINES)
+            < *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::LINES)
         {
-            let next = retired::syn_get_foldlevel((*info).window, line + 1);
-            if next > (*info).level {
-                (*info).start = next - (*info).level;
-                (*info).level = next;
+            let next = retired::syn_get_foldlevel(info.window, line + 1);
+            if next > info.level {
+                info.start = next - info.level;
+                info.level = next;
             }
         }
     }
 }
-unsafe fn get_level(getter: Getter, info: *mut FoldLine) {
+pub(super) fn diff_level(info: &mut FoldLine) {
+    // SAFETY: `info.window` is a live `win_T` on the editor main thread.
     unsafe {
-        match getter {
-            Getter::Indent => indent_level(info),
-            Getter::Expr => expr_level(info),
-            Getter::Marker => marker_level(info),
-            Getter::Syntax => syntax_level(info),
-            Getter::Diff => {
-                (*info).level = i32::from(retired::diff_infold(
-                    (*info).window,
-                    (*info).line + (*info).offset,
-                ));
-            }
-        }
+        info.level = i32::from(retired::diff_infold(info.window, info.line + info.offset));
+    }
+}
+fn get_level(getter: Getter, info: &mut FoldLine) {
+    match getter {
+        Getter::Indent => indent_level(info),
+        Getter::Expr => expr_level(info),
+        Getter::Marker => marker_level(info),
+        Getter::Syntax => syntax_level(info),
+        Getter::Diff => diff_level(info),
     }
 }
 /// Pure Safe Rust lookup for an existing fold slot reusable at `start_line`/`first_line`.
@@ -207,25 +208,22 @@ fn find_reusable_fold(
 
 // Native ABI has seven inputs plus its service host; callbacks mutate the interrupt flag.
 #[allow(clippy::too_many_arguments, clippy::while_immutable_condition)]
-unsafe fn recurse(
-    array: *mut GArray,
+fn recurse(
+    array: &mut GArray,
     depth: i32,
     start_line: i32,
-    info: *mut FoldLine,
+    info: &mut FoldLine,
     getter: Getter,
     mut bottom: i32,
     outer_flags: i8,
 ) -> i32 {
-    // SAFETY: `array` and `info` are valid main-thread fold pointers; all slot accesses are bounds-checked via `FoldList`/`FoldListMut`.
+    // SAFETY: `info.window` is a live main-thread `win_T`; all fold slot accesses are bounds-checked via `FoldList`/`FoldListMut`.
     unsafe {
         let interrupted = super::host::interrupted();
-        let window = (*info).window;
+        let window = info.window;
         let mut fold_idx: Option<usize> = None;
-        if matches!(getter, Getter::Marker)
-            && (*info).start <= (*info).level - depth
-            && (*info).level > 0
-        {
-            let slice = FoldList::from_ref(&*array).as_slice();
+        if matches!(getter, Getter::Marker) && info.start <= info.level - depth && info.level > 0 {
+            let slice = FoldList::from_ref(array).as_slice();
             let candidate = match find_fold_index(slice, start_line - 1) {
                 Ok(i) | Err(i) => i,
             };
@@ -235,34 +233,32 @@ unsafe fn recurse(
         }
         let mut level = depth;
         let mut nested_start = start_line;
-        let first_line = (*info).line;
+        let first_line = info.line;
         let mut finish = false;
-        let line_count =
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                window, W_BUFFER,
-            ))
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::BUFFER);
+        let line_count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
             .field(reovim_state::typed_refs::buf::LINES)
-                - (*info).offset;
-        (*info).saved_line = (*info).line;
+            - info.offset;
+        info.saved_line = info.line;
         while !*interrupted {
             retired::line_breakcheck();
-            level = (*info).level.min(20);
-            if (*info).line > first_line
-                && (depth > level - (*info).start || depth >= (*info).previous_end)
+            level = info.level.min(20);
+            if info.line > first_line && (depth > level - info.start || depth >= info.previous_end)
             {
                 level = 0;
             }
-            if (*info).line > bottom
+            if info.line > bottom
                 && !finish
                 && let Some(idx) = fold_idx
             {
                 if !getter.extends() {
                     break;
                 }
-                let fold_ref = &FoldList::from_ref(&*array).as_slice()[idx];
+                let fold_ref = &FoldList::from_ref(array).as_slice()[idx];
                 let mut count = 0;
                 if level >= depth {
-                    let mut relative = (*info).line - fold_ref.top;
+                    let mut relative = info.line - fold_ref.top;
                     let mut cur = fold_ref;
                     while let Ok(child_idx) = FoldList::from_ref(&cur.nested).find(relative) {
                         count += 1;
@@ -272,14 +268,13 @@ unsafe fn recurse(
                 }
                 if level < depth + count {
                     let nested_slice = FoldList::from_ref(&fold_ref.nested).as_slice();
-                    let found_idx = match find_fold_index(nested_slice, (*info).line - fold_ref.top)
-                    {
+                    let found_idx = match find_fold_index(nested_slice, info.line - fold_ref.top) {
                         Ok(i) | Err(i) => i,
                     };
                     if let Some(next) = nested_slice.get(found_idx) {
                         bottom = next.top + next.len - 1 + fold_ref.top;
                     }
-                } else if fold_ref.top + fold_ref.len <= (*info).line && level >= depth {
+                } else if fold_ref.top + fold_ref.len <= info.line && level >= depth {
                     finish = true;
                 } else {
                     break;
@@ -287,35 +282,34 @@ unsafe fn recurse(
             }
             if fold_idx.is_none()
                 && (level != depth
-                    || (*info).saved_line >= bottom
-                    || (*info).start != 0
-                    || (*info).previous_end <= 20
-                    || (*info).line == line_count)
+                    || info.saved_line >= bottom
+                    || info.start != 0
+                    || info.previous_end <= 20
+                    || info.line == line_count)
             {
                 while !*interrupted {
-                    let concatenate = i32::from((*info).start == 0 && (*info).previous_end > 20);
+                    let concatenate = i32::from(info.start == 0 && info.previous_end > 20);
                     let lookup = find_reusable_fold(
-                        FoldList::from_ref(&*array).as_slice(),
+                        FoldList::from_ref(array).as_slice(),
                         start_line,
                         first_line,
                         concatenate,
                         level,
                         depth,
-                        (*info).line,
-                        (*info).saved_line,
+                        info.line,
+                        info.saved_line,
                     );
                     match lookup {
                         Ok(mut idx) => {
                             let insert_mode = *super::host::state() & MODE_INSERT != 0;
                             let (fold_top, fold_len) = {
-                                let f = &FoldList::from_ref(&*array).as_slice()[idx];
+                                let f = &FoldList::from_ref(array).as_slice()[idx];
                                 (f.top, f.len)
                             };
                             if fold_top + fold_len + concatenate > first_line {
                                 if fold_top == first_line {
                                 } else if fold_top >= start_line {
-                                    let f = &mut FoldListMut::from_mut(&mut *array)
-                                        .into_mut_slice()[idx];
+                                    let f = &mut FoldListMut::from_mut(array).into_mut_slice()[idx];
                                     if fold_top > first_line {
                                         adjust_safe(
                                             &mut FoldListMut::from_mut(&mut f.nested),
@@ -339,17 +333,17 @@ unsafe fn recurse(
                                     f.top = first_line;
                                     f.small = NONE;
                                     retired::set_fold_changed(true);
-                                } else if ((*info).start != 0 && level == depth)
+                                } else if (info.start != 0 && level == depth)
                                     || first_line != start_line
                                 {
                                     let (first, last) = if first_line != start_line {
                                         (start_line, first_line)
                                     } else {
-                                        ((*info).line, (*info).line)
+                                        (info.line, info.line)
                                     };
                                     let removed = {
-                                        let f = &mut FoldListMut::from_mut(&mut *array)
-                                            .into_mut_slice()[idx];
+                                        let f =
+                                            &mut FoldListMut::from_mut(array).into_mut_slice()[idx];
                                         remove_safe(
                                             &mut FoldListMut::from_mut(&mut f.nested),
                                             first - f.top,
@@ -361,7 +355,7 @@ unsafe fn recurse(
                                         retired::set_fold_changed(true);
                                     }
                                     split_safe(
-                                        &mut FoldListMut::from_mut(&mut *array),
+                                        &mut FoldListMut::from_mut(array),
                                         idx,
                                         first,
                                         last - 1,
@@ -374,14 +368,14 @@ unsafe fn recurse(
                                 }
                                 if concatenate != 0 && idx > 0 {
                                     let should_merge = {
-                                        let slice = FoldList::from_ref(&*array).as_slice();
+                                        let slice = FoldList::from_ref(array).as_slice();
                                         slice[idx].top == start_line
                                             && slice[idx - 1].top + slice[idx - 1].len
                                                 == slice[idx].top
                                     };
                                     if should_merge {
                                         merge_siblings_safe(
-                                            &mut FoldListMut::from_mut(&mut *array),
+                                            &mut FoldListMut::from_mut(array),
                                             idx - 1,
                                             idx,
                                         );
@@ -393,14 +387,9 @@ unsafe fn recurse(
                                 break;
                             }
                             if fold_top >= start_line {
-                                delete_entry_safe(
-                                    &mut FoldListMut::from_mut(&mut *array),
-                                    idx,
-                                    true,
-                                );
+                                delete_entry_safe(&mut FoldListMut::from_mut(array), idx, true);
                             } else {
-                                let f =
-                                    &mut FoldListMut::from_mut(&mut *array).into_mut_slice()[idx];
+                                let f = &mut FoldListMut::from_mut(array).into_mut_slice()[idx];
                                 f.len = start_line - f.top;
                                 adjust_safe(
                                     &mut FoldListMut::from_mut(&mut f.nested),
@@ -414,13 +403,13 @@ unsafe fn recurse(
                             }
                         }
                         Err(index) => {
-                            FoldListMut::from_mut(&mut *array).insert_slot(index);
+                            FoldListMut::from_mut(array).insert_slot(index);
                             let prev_flags = if index > 0 {
-                                FoldList::from_ref(&*array).as_slice()[index - 1].flags
+                                FoldList::from_ref(array).as_slice()[index - 1].flags
                             } else {
                                 outer_flags
                             };
-                            let f = &mut FoldListMut::from_mut(&mut *array).into_mut_slice()[index];
+                            let f = &mut FoldListMut::from_mut(array).into_mut_slice()[index];
                             f.top = first_line;
                             f.len = bottom - first_line + 1;
                             if outer_flags == OPEN {
@@ -449,21 +438,20 @@ unsafe fn recurse(
                     }
                 }
             }
-            if level < depth || (*info).line > line_count {
+            if level < depth || info.line > line_count {
                 break;
             }
             if level > depth
                 && let Some(idx) = fold_idx
             {
-                bottom = bottom.max((*info).line);
-                let (fold_top, fold_flags, nested_ptr) = {
-                    let f = &mut FoldListMut::from_mut(&mut *array).into_mut_slice()[idx];
-                    (f.top, f.flags, &raw mut f.nested)
-                };
-                (*info).line = (*info).saved_line - fold_top;
-                (*info).offset += fold_top;
+                bottom = bottom.max(info.line);
+                let f = &mut FoldListMut::from_mut(array).into_mut_slice()[idx];
+                let fold_top = f.top;
+                let fold_flags = f.flags;
+                info.line = info.saved_line - fold_top;
+                info.offset += fold_top;
                 bottom = recurse(
-                    nested_ptr,
+                    &mut f.nested,
                     depth + 1,
                     nested_start - fold_top,
                     info,
@@ -471,33 +459,33 @@ unsafe fn recurse(
                     bottom - fold_top,
                     fold_flags,
                 );
-                let fold_top = FoldList::from_ref(&*array).as_slice()[idx].top;
-                (*info).line += fold_top;
-                (*info).saved_line += fold_top;
-                (*info).offset -= fold_top;
+                let fold_top = FoldList::from_ref(array).as_slice()[idx].top;
+                info.line += fold_top;
+                info.saved_line += fold_top;
+                info.offset -= fold_top;
                 bottom += fold_top;
-                nested_start = (*info).line;
+                nested_start = info.line;
             } else {
-                (*info).line = (*info).saved_line;
-                let next_line = (*info).line + 1;
+                info.line = info.saved_line;
+                let next_line = info.line + 1;
                 while !*interrupted {
-                    retired::set_prev_level((*info).line, (*info).level);
-                    (*info).line += 1;
-                    if (*info).line > line_count {
+                    retired::set_prev_level(info.line, info.level);
+                    info.line += 1;
+                    if info.line > line_count {
                         break;
                     }
-                    (*info).level = (*info).next_level;
+                    info.level = info.next_level;
                     get_level(getter, info);
-                    if (*info).level >= 0 || (*info).previous_end <= 20 {
+                    if info.level >= 0 || info.previous_end <= 20 {
                         break;
                     }
                 }
                 retired::clear_prev_level();
-                if (*info).line > line_count {
+                if info.line > line_count {
                     break;
                 }
-                (*info).saved_line = (*info).line;
-                (*info).line = next_line;
+                info.saved_line = info.line;
+                info.line = next_line;
             }
         }
         let Some(idx) = fold_idx else {
@@ -505,9 +493,9 @@ unsafe fn recurse(
         };
         let insert_mode = *super::host::state() & MODE_INSERT != 0;
         {
-            let f = &mut FoldListMut::from_mut(&mut *array).into_mut_slice()[idx];
-            if f.len < (*info).line - f.top {
-                f.len = (*info).line - f.top;
+            let f = &mut FoldListMut::from_mut(array).into_mut_slice()[idx];
+            if f.len < info.line - f.top {
+                f.len = info.line - f.top;
                 f.small = NONE;
                 retired::set_fold_changed(true);
             } else if f.top + f.len > line_count {
@@ -516,85 +504,83 @@ unsafe fn recurse(
             if remove_safe(
                 &mut FoldListMut::from_mut(&mut f.nested),
                 nested_start - f.top,
-                (*info).line - 1 - f.top,
+                info.line - 1 - f.top,
                 insert_mode,
             ) {
                 retired::set_fold_changed(true);
             }
-            if level < depth && f.len != (*info).line - f.top {
+            if level < depth && f.len != info.line - f.top {
                 if f.top + f.len - 1 > bottom {
                     if getter.extends() {
                         bottom = f.top + f.len - 1;
-                        f.len = (*info).line - f.top;
+                        f.len = info.line - f.top;
                     } else {
-                        split_safe(
-                            &mut FoldListMut::from_mut(&mut *array),
-                            idx,
-                            (*info).line,
-                            bottom,
-                        );
+                        split_safe(&mut FoldListMut::from_mut(array), idx, info.line, bottom);
                     }
                 } else {
-                    f.len = (*info).line - f.top;
+                    f.len = info.line - f.top;
                 }
                 retired::set_fold_changed(true);
             }
         }
         loop {
             let next_idx = idx + 1;
-            let slice = FoldListMut::from_mut(&mut *array).into_mut_slice();
-            if next_idx >= slice.len() || slice[next_idx].top > (*info).line {
+            let slice = FoldListMut::from_mut(array).into_mut_slice();
+            if next_idx >= slice.len() || slice[next_idx].top > info.line {
                 break;
             }
-            if slice[next_idx].top + slice[next_idx].len > (*info).line {
-                if slice[next_idx].top < (*info).line {
+            if slice[next_idx].top + slice[next_idx].len > info.line {
+                if slice[next_idx].top < info.line {
                     let next_top = slice[next_idx].top;
                     adjust_safe(
                         &mut FoldListMut::from_mut(&mut slice[next_idx].nested),
                         0,
-                        (*info).line - next_top - 1,
+                        info.line - next_top - 1,
                         i32::MAX,
-                        next_top - (*info).line,
+                        next_top - info.line,
                         insert_mode,
                     );
-                    slice[next_idx].len -= (*info).line - next_top;
-                    slice[next_idx].top = (*info).line;
+                    slice[next_idx].len -= info.line - next_top;
+                    slice[next_idx].top = info.line;
                     retired::set_fold_changed(true);
                 }
                 if level >= depth {
-                    merge_siblings_safe(&mut FoldListMut::from_mut(&mut *array), idx, next_idx);
+                    merge_siblings_safe(&mut FoldListMut::from_mut(array), idx, next_idx);
                     retired::set_fold_changed(true);
                 }
                 break;
             }
             retired::set_fold_changed(true);
-            delete_entry_safe(&mut FoldListMut::from_mut(&mut *array), next_idx, true);
+            delete_entry_safe(&mut FoldListMut::from_mut(array), next_idx, true);
         }
-        bottom.max((*info).line - 1)
+        bottom.max(info.line - 1)
     }
 }
 // Breakcheck/evaluation callbacks can change the shared Native interrupt flag.
 #[allow(clippy::while_immutable_condition)]
-unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
+pub(super) fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
+    // SAFETY: `window` is a live `win_T` with a live buffer and fold tree on the main thread.
     unsafe {
         if retired::invalid_top() != 0 {
             return;
         }
-        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::BUFFER);
-        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::FOLDINVALID)
-        {
+        let wref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window);
+        let buffer = *wref.field(reovim_state::typed_refs::win::BUFFER);
+        let buf_lines = || {
+            let b = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::BUFFER);
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::LINES)
+        };
+        if *wref.field(reovim_state::typed_refs::win::FOLDINVALID) {
             top = 1;
             bottom = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .field(reovim_state::typed_refs::buf::LINES);
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::FOLDINVALID) = false;
-            reovim_fold_small_maybe(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .field(reovim_state::typed_refs::win::FOLDS)
-                    .cast(),
-            );
+            *wref.field(reovim_state::typed_refs::win::FOLDINVALID) = false;
+            let folds = &mut *wref
+                .field(reovim_state::typed_refs::win::FOLDS)
+                .cast::<GArray>();
+            small_maybe_safe(FoldListMut::from_mut(folds).as_mut_slice());
         }
         if method(window, 0, b'd') {
             let diff_context = reovim_base::editor_globals::diff_context();
@@ -605,12 +591,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             };
             bottom += diff_context;
         }
-        top = top.min(
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                window, W_BUFFER,
-            ))
-            .field(reovim_state::typed_refs::buf::LINES),
-        );
+        top = top.min(buf_lines());
         retired::set_fold_changed(false);
         let mut info = FoldLine {
             window,
@@ -629,7 +610,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             getter = Getter::Marker;
             parse_markers(window);
             if top > 1 {
-                let previous = reovim_fold_level_window(window, top - 1);
+                let previous = fold_level_window(window, top - 1);
                 info.line = top - 1;
                 info.level = previous;
                 get_level(getter, &mut info);
@@ -669,64 +650,72 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             }
         }
         if matches!(getter, Getter::Syntax) {
-            let mut array = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::FOLDS)
-                .cast::<GArray>();
-            let mut fold = ptr::null_mut::<Fold>();
+            let mut list = FoldList::from_ref(
+                &*wref
+                    .field(reovim_state::typed_refs::win::FOLDS)
+                    .cast::<GArray>(),
+            );
+            let mut found_len = None;
             let mut depth = 0;
             let mut start = 0;
             let mut relative = info.line;
             while depth < info.level {
-                if !reovim_fold_find(array, relative, &mut fold) {
+                let Ok(idx) = list.find(relative) else {
                     break;
-                }
+                };
+                let fold = &list.as_slice()[idx];
                 depth += 1;
-                start += (*fold).top;
-                array = ptr::addr_of_mut!((*fold).nested);
-                relative -= (*fold).top;
+                start += fold.top;
+                found_len = Some(fold.len);
+                relative -= fold.top;
+                list = FoldList::from_ref(&fold.nested);
             }
-            if !fold.is_null() && depth == info.level {
-                bottom = bottom.max(start + (*fold).len);
+            if let Some(len) = found_len
+                && depth == info.level
+            {
+                bottom = bottom.max(start + len);
             }
         }
         let mut start = info.line;
         let mut end = bottom;
-        if start > end
-            && end
-                < *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                    window, W_BUFFER,
-                ))
-                .field(reovim_state::typed_refs::buf::LINES)
-        {
+        if start > end && end < buf_lines() {
             end = start;
         }
         while !*super::host::interrupted() {
-            if info.line
-                > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                    window, W_BUFFER,
-                ))
-                .field(reovim_state::typed_refs::buf::LINES)
-            {
+            if info.line > buf_lines() {
                 break;
             }
             if info.line > end {
                 if !getter.extends() {
                     break;
                 }
-                let array = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                    .field(reovim_state::typed_refs::win::FOLDS)
-                    .cast::<GArray>();
-                let mut fold = ptr::null_mut();
-                if (start <= end
-                    && reovim_fold_find(array, end, &mut fold)
-                    && (*fold).top + (*fold).len - 1 > end)
-                    || (info.level == 0
-                        && reovim_fold_find(array, info.line, &mut fold)
-                        && (*fold).top < info.line)
+                let list = FoldList::from_ref(
+                    &*wref
+                        .field(reovim_state::typed_refs::win::FOLDS)
+                        .cast::<GArray>(),
+                );
+                let mut extended = None;
+                if start <= end
+                    && let Ok(idx) = list.find(end)
                 {
-                    end = (*fold).top + (*fold).len - 1;
+                    let f = &list.as_slice()[idx];
+                    if f.top + f.len - 1 > end {
+                        extended = Some(f.top + f.len - 1);
+                    }
+                }
+                if extended.is_none()
+                    && info.level == 0
+                    && let Ok(idx) = list.find(info.line)
+                {
+                    let f = &list.as_slice()[idx];
+                    if f.top < info.line {
+                        extended = Some(f.top + f.len - 1);
+                    }
+                }
+                if let Some(new_end) = extended {
+                    end = new_end;
                 } else if matches!(getter, Getter::Syntax)
-                    && reovim_fold_level_window(window, info.line) != info.level
+                    && fold_level_window(window, info.line) != info.level
                 {
                     end = info.line;
                 } else {
@@ -735,25 +724,13 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             }
             if info.level > 0 {
                 retired::set_invalid_range(info.line, end);
-                end = recurse(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                        .field(reovim_state::typed_refs::win::FOLDS)
-                        .cast(),
-                    1,
-                    start,
-                    &mut info,
-                    getter,
-                    end,
-                    LEVEL,
-                );
+                let folds = &mut *wref
+                    .field(reovim_state::typed_refs::win::FOLDS)
+                    .cast::<GArray>();
+                end = recurse(folds, 1, start, &mut info, getter, end, LEVEL);
                 start = info.line;
             } else {
-                if info.line
-                    == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        *field::<*mut c_void>(window, W_BUFFER),
-                    )
-                    .field(reovim_state::typed_refs::buf::LINES)
-                {
+                if info.line == buf_lines() {
                     break;
                 }
                 info.line += 1;
@@ -761,19 +738,14 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 get_level(getter, &mut info);
             }
         }
-        reovim_fold_remove(
-            window,
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::FOLDS)
-                .cast(),
-            start,
-            end,
-        );
-        if retired::fold_changed()
-            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::FOLDENABLE)
-                != 0
-        {
+        let folds = &mut *wref
+            .field(reovim_state::typed_refs::win::FOLDS)
+            .cast::<GArray>();
+        let insert_mode = *super::host::state() & MODE_INSERT != 0;
+        if remove_safe(&mut FoldListMut::from_mut(folds), start, end, insert_mode) {
+            retired::set_fold_changed(true);
+        }
+        if retired::fold_changed() && *wref.field(reovim_state::typed_refs::win::FOLDENABLE) != 0 {
             super::retired::changed_window_setting(window);
         }
         if end != bottom {
@@ -782,14 +754,6 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         retired::clear_invalid_range();
     }
 }
-macro_rules! engine_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
- pub(super) unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
-engine_export!(reovim_fold_engine_update,(window:*mut c_void,top:i32,bottom:i32)->(),h,{update(window,top,bottom)});
-engine_export!(reovim_fold_indent_level,(info:*mut FoldLine)->(),h,{indent_level(info)});
-engine_export!(reovim_fold_expr_level,(info:*mut FoldLine)->(),h,{expr_level(info)});
-engine_export!(reovim_fold_syntax_level,(info:*mut FoldLine)->(),h,{syntax_level(info)});
-engine_export!(reovim_fold_diff_level,(info:*mut FoldLine)->(),h,{get_level(Getter::Diff,info)});
 
 #[cfg(test)]
 mod fold_engine_tests {

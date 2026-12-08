@@ -200,7 +200,7 @@ fn cleanup(buf: &mut [u8]) {
         });
     }
 }
-pub(super) unsafe fn get_text(
+pub(super) fn get_text(
     w: *mut c_void,
     first: i32,
     last: i32,
@@ -375,7 +375,7 @@ pub(super) unsafe fn get_text(
         result
     }
 }
-pub(super) unsafe fn builtin(result: *mut Value) {
+pub(super) fn builtin(result: *mut Value) {
     // SAFETY: Caller guarantees `result` is writable and `curbuf` and fold v: variables are valid.
     unsafe {
         (*result).kind = 2;
@@ -424,7 +424,8 @@ pub(super) unsafe fn builtin(result: *mut Value) {
         }
     }
 }
-pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
+pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller guarantees `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
     unsafe {
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();

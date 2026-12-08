@@ -26,40 +26,36 @@ fn visual() {
         } else {
             (cursor, visual)
         };
+        let start_ref = &mut *start;
         if has_fold(
             w,
-            (*start).line,
-            ptr::addr_of_mut!((*start).line),
-            ptr::null_mut(),
+            start_ref.line,
+            Some(&mut start_ref.line),
+            None,
             true,
-            ptr::null_mut(),
+            None,
         ) {
-            (*start).col = 0;
+            start_ref.col = 0;
         }
-        if !has_fold(
-            w,
-            (*end).line,
-            ptr::null_mut(),
-            ptr::addr_of_mut!((*end).line),
-            true,
-            ptr::null_mut(),
-        ) {
+        let end_ref = &mut *end;
+        if !has_fold(w, end_ref.line, None, Some(&mut end_ref.line), true, None) {
             return;
         }
-        (*end).col = retired::ml_get_len((*end).line);
-        if (*end).col > 0
+        end_ref.col = retired::ml_get_len(end_ref.line);
+        if end_ref.col > 0
             && **crate::startup::globals_retired::p_sel
                 .get()
                 .cast_const()
                 .cast::<*const u8>()
                 == b'o'
         {
-            (*end).col -= 1;
+            end_ref.col -= 1;
         }
         retired::mb_adjust_cursor();
     }
 }
-unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
+pub(super) fn reovim_fold_script_closed(args: *mut c_void, result: *mut c_void, end: bool) {
+    // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
         let value = closed_fold(line).map_or(-1, |(first, last)| if end { last } else { first });
@@ -73,31 +69,32 @@ pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
     // SAFETY: Main-thread current window and fold tree are initialized.
     unsafe {
         let w = *super::host::current();
+        let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::BUFFER);
         if line < 1
             || line
-                > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                    w, W_BUFFER,
-                ))
-                .field(reovim_state::typed_refs::buf::LINES)
+                > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                    .field(reovim_state::typed_refs::buf::LINES)
         {
             return None;
         }
         let (mut first, mut last) = (0, 0);
-        has_fold(w, line, &mut first, &mut last, false, ptr::null_mut()).then_some((first, last))
+        has_fold(w, line, Some(&mut first), Some(&mut last), false, None).then_some((first, last))
     }
 }
-unsafe fn script_level(args: *mut c_void, result: *mut c_void) {
+pub(super) fn reovim_fold_script_level(args: *mut c_void, result: *mut c_void) {
+    // SAFETY: `args`, `result`, and the current window/buffer are live on the main thread.
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
         let w = *super::host::current();
+        let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::BUFFER);
         if line >= 1
             && line
-                <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
-                    w, W_BUFFER,
-                ))
-                .field(reovim_state::typed_refs::buf::LINES)
+                <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                    .field(reovim_state::typed_refs::buf::LINES)
         {
-            field::<i64>(result, retired::TV_NUMBER).write(reovim_fold_level(line) as i64);
+            field::<i64>(result, retired::TV_NUMBER).write(fold_level(line) as i64);
         }
     }
 }
@@ -163,7 +160,7 @@ fn collect_open_tree_lines(
     }
 }
 
-unsafe fn write_session_lines(file: *mut c_void, lines: &[String]) -> i32 {
+fn write_session_lines(file: *mut c_void, lines: &[String]) -> i32 {
     // SAFETY: Each `line` in `lines` is NUL-terminated and `file` is a valid session `FILE*`.
     unsafe {
         for line in lines {
@@ -175,7 +172,7 @@ unsafe fn write_session_lines(file: *mut c_void, lines: &[String]) -> i32 {
     }
 }
 
-unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
+pub(super) fn reovim_fold_put(file: *mut c_void, w: *mut c_void) -> i32 {
     // SAFETY: `file` is a valid session `FILE*` and `w` is a live `win_T*` on the main thread.
     unsafe {
         let folds_ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -199,7 +196,7 @@ unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
             let limit = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::FOLDLEVEL);
             let mut open_lines = Vec::new();
-            let mut level_at = |lnum: i32| reovim_fold_level_window(w, lnum);
+            let mut level_at = |lnum: i32| fold_level_window(w, lnum);
             collect_open_tree_lines(
                 FoldList::from_ref(folds_ga),
                 0,
@@ -213,15 +210,9 @@ unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
         }
     }
 }
-macro_rules! finish_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
- pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
 pub fn reovim_fold_visual() {
     visual();
 }
-finish_export!(reovim_fold_script_closed,(args:*mut c_void,result:*mut c_void,end:bool)->(),h,{closed(args,result,end)});
-finish_export!(reovim_fold_script_level,(args:*mut c_void,result:*mut c_void)->(),h,{script_level(args,result)});
-finish_export!(reovim_fold_put,(file:*mut c_void,window:*mut c_void)->i32,h,{put(file,window)});
 
 #[cfg(test)]
 mod fold_session_tests {

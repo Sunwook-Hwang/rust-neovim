@@ -266,11 +266,11 @@ pub(super) fn reovim_fold_native_nofold_error() {
 }
 // The `foldlevel*` level getters: `foldUpdateIEMSRecurse` callers identify the method by
 // these addresses.
-pub(super) use super::reovim_fold_marker_level as reovim_fold_native_marker_getter;
-pub(super) use engine::reovim_fold_diff_level as reovim_fold_native_diff_getter;
-pub(super) use engine::reovim_fold_expr_level as reovim_fold_native_expr_getter;
-pub(super) use engine::reovim_fold_indent_level as reovim_fold_native_indent_getter;
-pub(super) use engine::reovim_fold_syntax_level as reovim_fold_native_syntax_getter;
+pub(super) use super::marker_level as reovim_fold_native_marker_getter;
+pub(super) use engine::diff_level as reovim_fold_native_diff_getter;
+pub(super) use engine::expr_level as reovim_fold_native_expr_getter;
+pub(super) use engine::indent_level as reovim_fold_native_indent_getter;
+pub(super) use engine::syntax_level as reovim_fold_native_syntax_getter;
 
 /// A callback address; immutable and process-lifetime.
 #[repr(transparent)]
@@ -310,7 +310,7 @@ entry!("hasAnyFolding",entry_hasAnyFolding,(w:Window)->i32,reovim_fold_any(w));
 entry!("hasFolding",entry_hasFolding,(w:Window,line:i32,first:*mut i32,last:*mut i32)->bool,reovim_fold_has(w,line,first,last));
 entry!("hasFoldingWin",entry_hasFoldingWin,(w:Window,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,
     reovim_fold_has_window(w,line,first,last,cache,info));
-entry!("lineFolded",entry_lineFolded,(w:Window,line:i32)->bool,reovim_fold_line_folded(w,line));
+safe_entry!("lineFolded",entry_lineFolded,(w:Window,line:i32)->bool,reovim_fold_line_folded(w,line));
 entry!("fold_info",entry_fold_info,(w:Window,line:i32)->FoldInfo,reovim_fold_info(w,line));
 entry!("foldmethodIsManual",entry_foldmethodIsManual,(w:Window)->bool,reovim_fold_method_manual(w));
 entry!("foldmethodIsIndent",entry_foldmethodIsIndent,(w:Window)->bool,reovim_fold_method_indent(w));
@@ -328,8 +328,8 @@ safe_entry!("foldOpenCursor",entry_foldOpenCursor,()->(),reovim_fold_open_cursor
 safe_entry!("newFoldLevel",entry_newFoldLevel,()->(),reovim_fold_new_level());
 entry!("foldCheckClose",entry_foldCheckClose,()->(),reovim_fold_check_close());
 entry!("foldManualAllowed",entry_foldManualAllowed,(create:bool)->i32,reovim_fold_manual_allowed(create));
-entry!("foldCreate",entry_foldCreate,(w:Window,start:Position,end:Position)->(),reovim_fold_create(w,start,end));
-entry!("deleteFold",entry_deleteFold,(w:Window,start:i32,end:i32,recursive:i32,had_visual:bool)->(),
+safe_entry!("foldCreate",entry_foldCreate,(w:Window,start:Position,end:Position)->(),reovim_fold_create(w,start,end));
+safe_entry!("deleteFold",entry_deleteFold,(w:Window,start:i32,end:i32,recursive:i32,had_visual:bool)->(),
     reovim_fold_delete(w,start,end,recursive,had_visual));
 entry!("clearFolding",entry_clearFolding,(w:Window)->(),reovim_fold_clear(w));
 entry!("foldUpdate",entry_foldUpdate,(w:Window,top:i32,bottom:i32)->(),reovim_fold_update(w,top,bottom));
@@ -345,20 +345,20 @@ entry!("deleteFoldRecurse",entry_deleteFoldRecurse,(buffer:*mut c_void,array:*mu
 entry!("foldMarkAdjust",entry_foldMarkAdjust,(w:Window,line1:i32,line2:i32,amount:i32,after:i32)->(),
     reovim_fold_adjust(w,line1,line2,amount,after));
 entry!("getDeepestNesting",entry_getDeepestNesting,(w:Window)->i32,reovim_fold_deepest_window(w));
-entry!("get_foldtext",entry_get_foldtext,(w:Window,line:i32,last:i32,info:FoldInfo,buf:*mut u8,vt:*mut NativeVec<VirtChunk>)->*mut u8,
+safe_entry!("get_foldtext",entry_get_foldtext,(w:Window,line:i32,last:i32,info:FoldInfo,buf:*mut u8,vt:*mut NativeVec<VirtChunk>)->*mut u8,
     text::get_text(w,line,last,info,buf,vt));
 entry!("foldMoveRange",entry_foldMoveRange,(w:Window,array:*mut GArray,line1:i32,line2:i32,dest:i32)->(),
     reovim_fold_move_range(w,array,line1,line2,dest));
-entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w));
-entry!("f_foldclosed",entry_f_foldclosed,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
+safe_entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w));
+safe_entry!("f_foldclosed",entry_f_foldclosed,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
     finish::reovim_fold_script_closed(args,result,false));
-entry!("f_foldclosedend",entry_f_foldclosedend,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
+safe_entry!("f_foldclosedend",entry_f_foldclosedend,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
     finish::reovim_fold_script_closed(args,result,true));
-entry!("f_foldlevel",entry_f_foldlevel,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
+safe_entry!("f_foldlevel",entry_f_foldlevel,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
     finish::reovim_fold_script_level(args,result));
-entry!("f_foldtext",entry_f_foldtext,(_args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
+safe_entry!("f_foldtext",entry_f_foldtext,(_args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
     text::builtin(result));
-entry!("f_foldtextresult",entry_f_foldtextresult,(args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
+safe_entry!("f_foldtextresult",entry_f_foldtextresult,(args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
     text::builtin_result(args,result));
 
 #[cfg(test)]
