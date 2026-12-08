@@ -234,8 +234,7 @@ fn place_location_extmarks(
         return true;
     }
     let mut ids = Vec::with_capacity(diags.len());
-    // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-    if !unsafe { set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) } {
+    if !set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) {
         return false;
     }
     for (d, &id) in diags.iter_mut().zip(ids.iter()) {
@@ -252,10 +251,7 @@ fn resolve_lsp_cols(
     raw_ranges: &[(i32, i32, i32, i32)],
 ) -> Option<Vec<(i32, i32)>> {
     let mut cols = Vec::with_capacity(raw_ranges.len());
-    if !raw_ranges.is_empty()
-        // SAFETY: called on the Neovim main loop with a valid buffer.
-        && !unsafe { resolve_lsp_ranges(bufnr, encoding, raw_ranges, &mut cols) }
-    {
+    if !raw_ranges.is_empty() && !resolve_lsp_ranges(bufnr, encoding, raw_ranges, &mut cols) {
         return None;
     }
     Some(cols)
@@ -1534,8 +1530,7 @@ fn parse_hl_name_array(lua: LuaStack, tbl_idx: i32, field: &std::ffi::CStr) -> O
         if lua.type_at(-1) == LUA_TSTRING {
             let s = String::from_utf8_lossy(lua.bytes_at(-1));
             if !s.is_empty() {
-                // SAFETY: `s` is a valid UTF-8 highlight group name string.
-                let Some(id) = (unsafe { resolve_hl_group_by_name(&s) }) else {
+                let Some(id) = resolve_hl_group_by_name(&s) else {
                     lua.set_top(arr - 1);
                     return None;
                 };
@@ -1744,10 +1739,8 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
             };
             let priorities = parse_u16_array(lua, 3, c"ul_prio", 200);
             let [deprecated_hl_id, unnecessary_hl_id] =
-                ["DiagnosticDeprecated", "DiagnosticUnnecessary"].map(|name| {
-                    // SAFETY: called on the Neovim main loop to resolve highlight group IDs.
-                    unsafe { resolve_hl_group_by_name(name) }.unwrap_or(0)
-                });
+                ["DiagnosticDeprecated", "DiagnosticUnnecessary"]
+                    .map(|name| resolve_hl_group_by_name(name).unwrap_or(0));
             Some(DiagUnderlineSpec {
                 ns: ul_ns,
                 sev_mask,
@@ -1825,8 +1818,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
         return 4;
     }
 
-    // SAFETY: called on the Neovim main loop with a valid buffer handle.
-    let Some(line_count) = (unsafe { buf_loaded_line_count(bufnr) }) else {
+    let Some(line_count) = buf_loaded_line_count(bufnr) else {
         lua.push_bool(false);
         lua.push_bool(true);
         lua.push_integer(0);
@@ -1859,8 +1851,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
         let mut live_pos: Vec<Option<LiveDiagPos>> = Vec::new();
         let has_live = if sync_extmarks && let Some(loc_ns) = location_ns {
             let ids: Vec<u32> = diags.iter().map(|d| d.extmark_id).collect();
-            // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-            unsafe { resolve_diag_location_extmarks(bufnr, loc_ns, &ids, &mut live_pos) }
+            resolve_diag_location_extmarks(bufnr, loc_ns, &ids, &mut live_pos)
         } else {
             false
         };
@@ -1899,8 +1890,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
             .into_iter()
             .flatten()
             {
-                // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-                unsafe { clear_diag_ns_range(bufnr, ns, slo, shi) };
+                clear_diag_ns_range(bufnr, ns, slo, shi);
             }
         };
 
@@ -1920,8 +1910,7 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
 
         let apply_items = |items: &mut [DiagShowItem]| -> bool {
             sort_items(items);
-            // SAFETY: called on the Neovim main loop with a valid buffer and specs.
-            unsafe { apply_diag_show_batch(bufnr, items, ul_spec.as_ref(), sign_spec.as_ref()) }
+            apply_diag_show_batch(bufnr, items, ul_spec.as_ref(), sign_spec.as_ref())
         };
 
         match mode {
@@ -3027,8 +3016,7 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
             let clamp_max_line = if clamp {
                 *clamp_cache
                     .entry(b)
-                    // SAFETY: called on the Neovim main loop with a valid buffer handle.
-                    .or_insert_with(|| unsafe { buf_loaded_line_count(b) }.map(|n| n - 1))
+                    .or_insert_with(|| buf_loaded_line_count(b).map(|n| n - 1))
             } else {
                 None
             };
@@ -3432,8 +3420,7 @@ extern "C-unwind" fn exec_diag_changed(lua: LuaStack) -> i32 {
         lua: Some(lua),
         owned_ref: mat_fn_ref,
     };
-    // SAFETY: called on the Neovim main loop with a valid buffer handle.
-    let ok = unsafe { exec_diagnostic_changed_lua_only(bufnr) };
+    let ok = exec_diagnostic_changed_lua_only(bufnr);
     lua.push_bool(ok);
     1
 }
@@ -3653,23 +3640,20 @@ extern "C-unwind" fn apply_semantic_tokens(lua: LuaStack) -> i32 {
         None
     };
 
-    // SAFETY: called on the Neovim main loop with a valid buffer and namespace.
-    let ok = unsafe {
-        apply_semantic_tokens_batch(
-            bufnr,
-            ns,
-            &data,
-            &token_types,
-            &token_mods,
-            encoding,
-            &ft,
-            base_priority,
-            eol_offset,
-            topline,
-            botline,
-            is_line_marked,
-        )
-    };
+    let ok = apply_semantic_tokens_batch(
+        bufnr,
+        ns,
+        &data,
+        &token_types,
+        &token_mods,
+        encoding,
+        &ft,
+        base_priority,
+        eol_offset,
+        topline,
+        botline,
+        is_line_marked,
+    );
     lua.push_bool(ok);
     1
 }
@@ -3764,8 +3748,7 @@ extern "C-unwind" fn diag_commit_parsed(lua: LuaStack) -> i32 {
 
     // Ensure buffer is loaded so `resolve_lsp_ranges` can read memline directly;
     // unloaded buffers fall back cleanly to Lua file-read path.
-    // SAFETY: called on the Neovim main loop with a valid buffer handle.
-    if !parsed_job.items.is_empty() && unsafe { buf_loaded_line_count(bufnr) }.is_none() {
+    if !parsed_job.items.is_empty() && buf_loaded_line_count(bufnr).is_none() {
         lua.push_bool(false);
         lua.push_bool(false);
         return 2;

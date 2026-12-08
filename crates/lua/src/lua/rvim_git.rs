@@ -92,10 +92,7 @@ extern "C-unwind" fn set_diag_extmarks(lua: LuaStack) -> i32 {
     }
 
     let mut ids = Vec::with_capacity(count);
-    // SAFETY: `set_diag_location_extmarks` is called on the main editor thread with valid slices.
-    let ok = unsafe {
-        reovim_ui::api::extmark::set_diag_location_extmarks(bufnr, ns_id, &items, &mut ids)
-    };
+    let ok = reovim_ui::api::extmark::set_diag_location_extmarks(bufnr, ns_id, &items, &mut ids);
     if !ok {
         lua.push_bool(false);
         return 1;

@@ -1638,9 +1638,8 @@ const SET_BITS: [u64; 35] = [
 /// Returns `false` (leaving no API error leaked) if any coordinate or buffer state requires the
 /// Lua fallback path.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn set_diag_location_extmarks(
+pub fn set_diag_location_extmarks(
     buf: i32,
     ns: i64,
     items: &[(i32, i32, Option<i32>, Option<i32>)],
@@ -1836,9 +1835,8 @@ pub struct LiveDiagPos {
 /// For any entry with `id == 0` or whose extmark is missing, pushes `None` so callers keep the
 /// stored diagnostic coordinates with `valid = true`.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn resolve_diag_location_extmarks(
+pub fn resolve_diag_location_extmarks(
     buf: i32,
     location_ns: i64,
     extmark_ids: &[u32],
@@ -1892,9 +1890,8 @@ pub unsafe fn resolve_diag_location_extmarks(
 
 /// Returns the line count of `buf` if it exists and is loaded, or `None` otherwise.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn buf_loaded_line_count(buf: i32) -> Option<i32> {
+pub fn buf_loaded_line_count(buf: i32) -> Option<i32> {
     // SAFETY: Caller runs on the main editor thread with live host/buffer state.
     unsafe {
         let mut err = Error {
@@ -1926,9 +1923,8 @@ pub unsafe fn buf_loaded_line_count(buf: i32) -> Option<i32> {
 ///
 /// Returns `false` if the buffer does not exist or is not loaded.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn resolve_lsp_ranges(
+pub fn resolve_lsp_ranges(
     buf: i32,
     encoding: OffsetEncoding,
     ranges: &[(i32, i32, i32, i32)],
@@ -2018,9 +2014,8 @@ unsafe fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
 ///
 /// Returns `false` if any argument or buffer state requires the Lua fallback path.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn apply_semantic_tokens_batch(
+pub fn apply_semantic_tokens_batch(
     buf: i32,
     ns: i64,
     data: &[i32],
@@ -2391,9 +2386,8 @@ pub struct DiagSignSpec {
 
 /// Resolve a highlight group name to its Neovim highlight ID on the main editor thread.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
+pub fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
     unsafe {
         let mut err = Error {
             kind: -1,
@@ -2406,9 +2400,8 @@ pub unsafe fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
 /// Clear extmarks in namespace `ns` for inclusive 0-based line range `[start_row, end_row]`
 /// (pass `end_row < 0` to clear through the end of the buffer).
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i32) -> bool {
+pub fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i32) -> bool {
     unsafe {
         let mut err = Error {
             kind: -1,
@@ -2443,9 +2436,8 @@ pub unsafe fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i3
 /// `vim.hl.range` fallback (multi-line, empty line, or non-ASCII boundary), leaving the
 /// caller free to fall back to Lua with 100% parity.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn apply_diag_show_batch(
+pub fn apply_diag_show_batch(
     buf: i32,
     items: &[DiagShowItem],
     ul: Option<&DiagUnderlineSpec>,

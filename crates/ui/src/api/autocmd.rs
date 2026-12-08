@@ -989,9 +989,8 @@ entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,execute,(ev:Object,o:*mut E
 /// registered on `DiagnosticChanged`, or if `buf` is invalid, so the caller can fall back to
 /// `nvim_exec_autocmds` with full C `Object` `data` marshaling.
 ///
-/// # Safety
 /// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
+pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
     // SAFETY: Caller runs on the main editor thread with live autocmd/buffer state.
     unsafe {
         let diag_ev = event_name2nr_str(String {
