@@ -5,7 +5,7 @@
 //! (checked by `tests/render_retired_highlight_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs, Map, Set,
+    ApiArray, ApiDict, ApiError, ApiObject, ApiString, Arena, HlAttrs, Set,
     dictionary::{self, KeyHighlight, KeyTerm},
     namespace,
 };
@@ -40,27 +40,9 @@ pub(super) const WINDOW_OFFSETS: [usize; 13] = [
 /// fallback.
 pub use reovim_state::highlight::core::retired::MASKS;
 
-// File-scope state of the retired C file (`SET_INIT`/`MAP_INIT` are all zero).
-pub(super) static hlstate_active: SyncCell<bool> = SyncCell::new(false);
-// SAFETY: `Set`/`Map` are C-layout POD structs whose all-zero bit pattern is `SET_INIT`/`MAP_INIT`.
-pub(super) static attr_entries: SyncCell<Set> = SyncCell::new(unsafe { ::core::mem::zeroed() });
-// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
-pub(super) static combine_attr_entries: SyncCell<Map> =
-    SyncCell::new(unsafe { ::core::mem::zeroed() });
-// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
-pub(super) static blend_attr_entries: SyncCell<Map> =
-    SyncCell::new(unsafe { ::core::mem::zeroed() });
-// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
-pub(super) static blendthrough_attr_entries: SyncCell<Map> =
-    SyncCell::new(unsafe { ::core::mem::zeroed() });
+// File-scope URL set shared with `crates/ui/src/tui/` (`SET_INIT` is all zero).
 // SAFETY: `Set` is a C-layout POD struct whose all-zero bit pattern is `SET_INIT`.
 pub(super) static urls: SyncCell<Set> = SyncCell::new(unsafe { ::core::mem::zeroed() });
-// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
-pub(super) static ns_hls: SyncCell<Map> = SyncCell::new(unsafe { ::core::mem::zeroed() });
-// SAFETY: `Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
-pub(super) static ns_hl_attr: SyncCell<Map> = SyncCell::new(unsafe { ::core::mem::zeroed() });
-pub(super) static reovim_attribute_recursive: SyncCell<bool> = SyncCell::new(false);
-pub(super) static reovim_namespace_recursive: SyncCell<i32> = SyncCell::new(0);
 
 /// The static C callbacks `reovim_hl_cterm_definition`, `reovim_hl_define`,
 /// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three

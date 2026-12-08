@@ -92,21 +92,7 @@ pub unsafe extern "C" fn ns_hl_def(
             crate::highlight_group::retired::set_hl_group(id, attrs, dict.cast(), link);
             return;
         }
-        let key = ColorKey {
-            namespace: ns,
-            group: id,
-        };
-        if attrs.rgb_ae_attr & 0x2000 != 0
-            && !maps::reovim_map_ref(
-                super::namespace_colors(),
-                ptr::addr_of!(key).cast(),
-                8,
-                4,
-                mem::size_of::<ColorItem>(),
-                ptr::null_mut(),
-            )
-            .is_null()
-        {
+        if attrs.rgb_ae_attr & 0x2000 != 0 && super::ns_contains_color(ns, id) {
             return;
         }
         provider(ns);
@@ -124,13 +110,7 @@ pub unsafe extern "C" fn ns_hl_def(
             default: attrs.rgb_ae_attr & 0x2000 != 0,
             global: attrs.rgb_ae_attr & 0x4000 != 0,
         };
-        map_put(
-            super::namespace_colors(),
-            ptr::addr_of!(key).cast(),
-            8,
-            4,
-            item,
-        );
+        super::ns_put_color(ns, id, item);
         (*p).hl_cached = false;
     }
 }
@@ -149,21 +129,11 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
         }
         let namespace = *ns;
         let p = provider(namespace);
-        let key = ColorKey {
-            namespace,
-            group: id,
-        };
-        let mut item = map_get(
-            super::namespace_colors(),
-            ptr::addr_of!(key).cast(),
-            8,
-            4,
-            empty_color(),
-        );
+        let mut item = super::ns_get_color(namespace, id, empty_color());
         let mut valid = item.version >= (*p).hl_valid;
         if !valid
             && (*p).highlight != crate::decoration::NO_REF
-            && *super::namespace_recursive() == 0
+            && super::namespace_recursive_load() == 0
         {
             let mut arguments = [
                 integer(namespace as i64),
@@ -182,9 +152,9 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
                 message: ptr::null_mut(),
             };
             let reference = (*p).highlight;
-            *super::namespace_recursive() += 1;
+            super::namespace_recursive_enter();
             let ret = call_definition(reference, array, &mut error);
-            *super::namespace_recursive() -= 1;
+            super::namespace_recursive_leave();
             let mut fallback = true;
             let mut temporary = false;
             let mut attrs = empty_attrs();
@@ -224,13 +194,7 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
             item.version = (*p).hl_valid - i32::from(temporary);
             item.default = attrs.rgb_ae_attr & 0x2000 != 0;
             item.global = attrs.rgb_ae_attr & 0x4000 != 0;
-            map_put(
-                super::namespace_colors(),
-                ptr::addr_of!(key).cast(),
-                8,
-                4,
-                item,
-            );
+            super::ns_put_color(namespace, id, item);
             valid = true;
         }
         let (result, reset_global) = resolve_ns_get_hl(item, valid, link, nodefault);
@@ -257,13 +221,7 @@ pub unsafe extern "C" fn hl_check_ns() -> bool {
         *super::active_attributes() = super::attributes();
         if ns > 0 {
             update_ns_hl(ns);
-            let attrs = map_get(
-                super::namespace_attrs(),
-                ptr::addr_of!(ns).cast(),
-                4,
-                0,
-                ptr::null_mut::<i32>(),
-            );
+            let attrs = super::ns_get_attrs_ptr(ns);
             if !attrs.is_null() {
                 *super::active_attributes() = attrs;
             }
@@ -317,25 +275,7 @@ pub unsafe extern "C" fn update_ns_hl(ns: i32) {
         if (*p).hl_cached {
             return;
         }
-        let initial = ptr::null_mut::<i32>();
-        let slot = maps::reovim_map_put_ref(
-            super::namespace_attrs(),
-            ptr::addr_of!(ns).cast(),
-            4,
-            0,
-            mem::size_of::<*mut i32>(),
-            ptr::addr_of!(initial).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-        .cast::<*mut i32>();
-        if (*slot).is_null() {
-            *slot = allocation::reovim_xmalloc(
-                super::retired::HLF_COUNT as usize * mem::size_of::<i32>(),
-            )
-            .cast();
-        }
-        let attrs = *slot;
+        let attrs = super::ns_get_or_alloc_attrs_ptr(ns, super::retired::HLF_COUNT as usize);
         for index in 1..super::retired::HLF_COUNT {
             let name = *super::names().add(index as usize);
             let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
@@ -362,13 +302,7 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
         update_ns_hl(ns);
         if ns != *field::<i32>(window, o[1]) || (*field::<*mut i32>(window, o[2])).is_null() {
             *field::<i32>(window, o[1]) = ns;
-            let attrs = map_get(
-                super::namespace_attrs(),
-                ptr::addr_of!(ns).cast(),
-                4,
-                0,
-                ptr::null_mut::<i32>(),
-            );
+            let attrs = super::ns_get_attrs_ptr(ns);
             *field::<*mut i32>(window, o[2]) = if attrs.is_null() {
                 super::attributes()
             } else {
