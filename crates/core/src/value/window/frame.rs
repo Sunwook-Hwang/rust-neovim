@@ -1204,28 +1204,30 @@ fn win_altframe_from_live<'a>(
     )
 }
 
-unsafe fn winframe_find_altwin(
-    win: *mut c_void,
-    direction: *mut i32,
-    tab: *mut c_void,
-    alternate: *mut *mut c_void,
+fn winframe_find_altwin(
+    live_win: Option<LiveWindow<'_>>,
+    direction: Option<&mut i32>,
+    live_tab: Option<LiveTabpage<'_>>,
+    alternate: Option<&mut *mut c_void>,
 ) -> *mut c_void {
-    use reovim_base::typed_refs::{LiveTabpage, frame, win as wf};
-    // SAFETY: Caller passes a live `win_T*` and writable `direction`/`alternate` on the main thread.
+    use reovim_base::typed_refs::{frame, win as wf};
+    let Some(live_win) = live_win else {
+        return ptr::null_mut();
+    };
+    let win = live_win.as_ptr();
+    let tab = live_tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+    // SAFETY: `live_win` and `live_tab` are live pointers on the editor main thread.
     unsafe {
         if one_window(win, tab) {
             return ptr::null_mut();
         }
-        let Some(live_win) = LiveWindow::from_raw(win) else {
-            return ptr::null_mut();
-        };
         let Some(closed) = live_win.frame() else {
             return ptr::null_mut();
         };
         let parent = closed.parent().expect("frame parent");
         let height = parent.read(frame::LAYOUT) == 2;
         let fixed = if height { wf::FIXHEIGHT } else { wf::FIXWIDTH };
-        let mut target = win_altframe_from_live(live_win, LiveTabpage::from_raw(tab));
+        let mut target = win_altframe_from_live(live_win, live_tab);
         let mut window = target.and_then(frame2win_live);
         if target
             .and_then(LiveFrame::win)
@@ -1259,34 +1261,43 @@ unsafe fn winframe_find_altwin(
                 }
             }
         }
-        *direction = if height {
-            i32::from(b'v')
-        } else {
-            i32::from(b'h')
-        };
-        if !alternate.is_null() {
-            *alternate = target.map_or(ptr::null_mut(), LiveFrame::as_ptr);
+        if let Some(dir) = direction {
+            *dir = if height {
+                i32::from(b'v')
+            } else {
+                i32::from(b'h')
+            };
+        }
+        if let Some(alt) = alternate {
+            *alt = target.map_or(ptr::null_mut(), LiveFrame::as_ptr);
         }
         window.map_or(ptr::null_mut(), LiveWindow::as_ptr)
     }
 }
-export!(reovim_winframe_find_altwin,winframe_find_altwin,(win:*mut c_void,direction:*mut i32,tab:*mut c_void,alternate:*mut *mut c_void)->*mut c_void);
+export!(live_win_dir_tab reovim_winframe_find_altwin, winframe_find_altwin, out alternate);
 
-unsafe fn winframe_remove(
-    win: *mut c_void,
-    direction: *mut i32,
-    tab: *mut c_void,
-    unflattened: *mut *mut c_void,
+fn winframe_remove(
+    live_win: Option<LiveWindow<'_>>,
+    mut direction: Option<&mut i32>,
+    live_tab: Option<LiveTabpage<'_>>,
+    unflattened: Option<&mut *mut c_void>,
 ) -> *mut c_void {
     use reovim_base::typed_refs::{LiveFrameMut, frame, win as wf};
-    // SAFETY: Caller passes a live `win_T*` and writable out pointers on the editor main thread.
+    let Some(live_win) = live_win else {
+        return ptr::null_mut();
+    };
+    let mut alternate = ptr::null_mut();
+    let window = winframe_find_altwin(
+        Some(live_win),
+        direction.as_deref_mut(),
+        live_tab,
+        Some(&mut alternate),
+    );
+    if window.is_null() {
+        return window;
+    }
+    // SAFETY: `live_win` and `alternate` are live frame-tree nodes on the editor main thread.
     unsafe {
-        let mut alternate = ptr::null_mut();
-        let window = winframe_find_altwin(win, direction, tab, &mut alternate);
-        if window.is_null() {
-            return window;
-        }
-        let live_win = LiveWindow::from_raw(win).expect("live win");
         let closed = live_win.frame().expect("win frame");
         let parent = closed.parent().expect("frame parent");
         let lock = retired::reovim_window_frame_lock();
@@ -1304,7 +1315,7 @@ unsafe fn winframe_remove(
         frame_remove(closed.as_ptr());
         let next = closed.next().map_or(ptr::null_mut(), LiveFrame::as_ptr);
         let alt_fr = LiveFrame::from_raw(alternate).expect("alternate frame");
-        if *direction == i32::from(b'v') {
+        if direction.as_deref() == Some(&i32::from(b'v')) {
             frame_new_height(
                 alternate,
                 alt_fr.read(frame::HEIGHT) + closed.read(frame::HEIGHT),
@@ -1325,16 +1336,16 @@ unsafe fn winframe_remove(
         {
             frame_comp_pos_live(&mut live_parent, &mut row, &mut col);
         }
-        if unflattened.is_null() {
-            frame_flatten(LiveFrame::from_raw(alternate));
+        if let Some(out) = unflattened {
+            *out = alternate;
         } else {
-            *unflattened = alternate;
+            frame_flatten(LiveFrame::from_raw(alternate));
         }
         lock.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
         window
     }
 }
-export!(reovim_winframe_remove,winframe_remove,(win:*mut c_void,direction:*mut i32,tab:*mut c_void,unflattened:*mut *mut c_void)->*mut c_void);
+export!(live_win_dir_tab reovim_winframe_remove, winframe_remove, out unflattened);
 
 unsafe fn winframe_restore(win: *mut c_void, direction: i32, alternate: *mut c_void) {
     use reovim_base::typed_refs::{LiveFrameMut, frame, win as wf};
@@ -1815,33 +1826,40 @@ unsafe fn check_window_scroll_resize(
 }
 export!(reovim_check_window_scroll_resize,check_window_scroll_resize,(size_count:*mut i32,first_scroll:*mut *mut c_void,first_size:*mut *mut c_void,windows:*mut List,event:*mut Dict)->());
 
-unsafe fn win_size_save(array: *mut GArray) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn win_size_save(array: Option<&mut GArray>) {
+    let Some(array) = array else {
+        return;
+    };
+    let array_ptr: *mut GArray = array;
+    // SAFETY: `array` is a valid writable `GArray` and editor globals are accessed on the main thread.
     unsafe {
         let count = win_count().max(0) as usize;
         let slots = count * 2 + 1;
-        garray::reovim_ga_init(array, core::mem::size_of::<i32>() as i32, 1);
-        garray::grow(array, slots as i32);
-        let out = core::slice::from_raw_parts_mut((*array).data.cast::<i32>(), slots);
+        garray::reovim_ga_init(array_ptr, core::mem::size_of::<i32>() as i32, 1);
+        garray::grow(array_ptr, slots as i32);
+        let out = core::slice::from_raw_parts_mut(array.data.cast::<i32>(), slots);
         let header_rows = (rows_available() as i32) + global_stl_height() - last_stl_height(false);
         let dims = WindowIter::from_raw(*super::host::first_win()).map(|window| {
             let live_w = window.as_live();
             (live_w.outer_width(), live_w.height())
         });
-        (*array).len = encode_win_sizes(header_rows, dims, out) as i32;
+        array.len = encode_win_sizes(header_rows, dims, out) as i32;
     }
 }
-export!(reovim_win_size_save,win_size_save,(array:*mut GArray)->());
-unsafe fn win_size_restore(array: *mut GArray) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+export!(garray_mut reovim_win_size_save, win_size_save);
+fn win_size_restore(array: Option<&mut GArray>) {
+    let Some(array) = array else {
+        return;
+    };
+    let data_ptr = array.data.cast::<i32>();
+    let Ok(len) = usize::try_from(array.len) else {
+        return;
+    };
+    if data_ptr.is_null() || len == 0 {
+        return;
+    }
+    // SAFETY: `array.data` holds `len` `i32` entries and editor globals are accessed on the main thread.
     unsafe {
-        let data_ptr = (*array).data.cast::<i32>();
-        let Ok(len) = usize::try_from((*array).len) else {
-            return;
-        };
-        if data_ptr.is_null() || len == 0 {
-            return;
-        }
         let data = core::slice::from_raw_parts(data_ptr, len);
         let expected_windows = win_count().max(0) as usize;
         let expected_rows =
@@ -1867,7 +1885,7 @@ unsafe fn win_size_restore(array: *mut GArray) {
         win_comp_pos();
     }
 }
-export!(reovim_win_size_restore,win_size_restore,(array:*mut GArray)->());
+export!(garray_mut reovim_win_size_restore, win_size_restore);
 
 pub(super) fn valid_tabpage(target: *mut c_void) -> bool {
     let Some(target_tp) = TabpageRef::from_raw(target) else {
@@ -2958,29 +2976,32 @@ fn close_tabpage(live_tab: Option<LiveTabpage<'_>>) {
     }
 }
 export!(live_tab reovim_close_tabpage,close_tabpage,()->());
-unsafe fn win_free_mem(window: *mut c_void, direction: *mut i32, tab: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn win_free_mem(
+    live_win: Option<LiveWindow<'_>>,
+    direction: Option<&mut i32>,
+    live_tab: Option<LiveTabpage<'_>>,
+) -> *mut c_void {
+    let Some(live_win) = live_win else {
+        return ptr::null_mut();
+    };
+    let window = live_win.as_ptr();
+    // SAFETY: `live_win` and `live_tab` are live pointers on the editor main thread.
     unsafe {
-        let owner = if tab.is_null() {
-            *super::host::current_tab()
-        } else {
-            tab
-        };
+        let owner = live_tab.map_or(*super::host::current_tab(), LiveTabpage::as_ptr);
         let alternate;
-        let is_floating = LiveWindow::from_raw(window).is_some_and(LiveWindow::is_floating);
+        let is_floating = live_win.is_floating();
         if !is_floating {
-            let frame = LiveWindow::from_raw(window)
-                .and_then(LiveWindow::frame)
-                .map_or(ptr::null_mut(), LiveFrame::as_ptr);
-            alternate = winframe_remove(window, direction, tab, ptr::null_mut());
+            let frame = live_win.frame().map_or(ptr::null_mut(), LiveFrame::as_ptr);
+            alternate = winframe_remove(Some(live_win), direction, live_tab, None);
             crate::allocation::xfree(frame);
         } else {
-            *direction = i32::from(b'h');
-            alternate =
-                win_float_find_altwin_live(WindowRef::from_raw(window), LiveTabpage::from_raw(tab))
-                    .map_or(ptr::null_mut(), WindowRef::as_ptr);
+            if let Some(dir) = direction {
+                *dir = i32::from(b'h');
+            }
+            alternate = win_float_find_altwin_live(WindowRef::from_raw(window), live_tab)
+                .map_or(ptr::null_mut(), WindowRef::as_ptr);
         }
-        win_free(LiveWindowMut::from_raw(window), LiveTabpage::from_raw(tab));
+        win_free(LiveWindowMut::from_raw(window), live_tab);
         if let Some(mut live_owner) = LiveTabpageMut::from_raw(owner)
             && live_owner.as_ref().current_win().map(LiveWindow::as_ptr) == Some(window)
         {
@@ -2992,7 +3013,7 @@ unsafe fn win_free_mem(window: *mut c_void, direction: *mut i32, tab: *mut c_voi
         alternate
     }
 }
-export!(reovim_win_free_mem,win_free_mem,(window:*mut c_void,direction:*mut i32,tab:*mut c_void)->*mut c_void);
+export!(live_win_dir_tab reovim_win_free_mem, win_free_mem);
 unsafe fn free_wininfo(info: *mut c_void, buffer: *mut c_void) {
     use reovim_base::typed_refs::{LiveWinInfoMut, wininfo};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -3529,7 +3550,12 @@ pub(super) fn win_splitmove(live_win: Option<LiveWindow<'_>>, size: i32, flags: 
         if live_win.read(win::FLOATING_WIN) {
             win_remove(LiveWindowMut::from_raw(window).as_mut(), None);
         } else {
-            winframe_remove(window, &mut direction, ptr::null_mut(), &mut alternate);
+            winframe_remove(
+                Some(live_win),
+                Some(&mut direction),
+                None,
+                Some(&mut alternate),
+            );
             win_remove(LiveWindowMut::from_raw(window).as_mut(), None);
             last_status(false);
             win_comp_pos();
@@ -4581,7 +4607,7 @@ fn win_free_all() {
             let window = lw.as_ptr();
             win_remove(LiveWindowMut::from_raw(window).as_mut(), None);
             let mut direction = 0;
-            win_free_mem(window, &mut direction, ptr::null_mut());
+            win_free_mem(Some(lw), Some(&mut direction), None);
             let mut index = 0;
             while index < *super::AUCMD_COUNT {
                 let slot = aucmd_window_slot(index);
@@ -4596,15 +4622,15 @@ fn win_free_all() {
             let window = *aucmd_window_slot(index);
             if !window.is_null() {
                 let mut direction = 0;
-                win_free_mem(window, &mut direction, ptr::null_mut());
+                win_free_mem(LiveWindow::from_raw(window), Some(&mut direction), None);
                 *aucmd_window_slot(index) = ptr::null_mut();
             }
             index += 1;
         }
         eval_retired::reovim_window_destroy_aucmd_vec();
-        while !(*super::host::first_win()).is_null() {
+        while let Some(first) = super::host::firstwin_live() {
             let mut direction = 0;
-            win_free_mem(*super::host::first_win(), &mut direction, ptr::null_mut());
+            win_free_mem(Some(first), Some(&mut direction), None);
         }
         *super::host::current_win() = ptr::null_mut();
     }
@@ -5931,7 +5957,11 @@ fn win_close_othertab(
                 live_win.read(win::BUFFER),
             );
             let mut direction = 0;
-            win_free_mem(window, &mut direction, tab);
+            win_free_mem(
+                LiveWindow::from_raw(window),
+                Some(&mut direction),
+                LiveTabpage::from_raw(tab),
+            );
             if let Some(ref_buf) = LiveBuffer::from_raw(reference.buffer)
                 && bufref_valid(&reference)
             {
@@ -6196,7 +6226,7 @@ fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -
             && window == *super::host::current_win()
             && live_win.read(win::STATUS_HEIGHT) == 0;
         let mut direction = 0;
-        let mut alternate = win_free_mem(window, &mut direction, ptr::null_mut());
+        let mut alternate = win_free_mem(LiveWindow::from_raw(window), Some(&mut direction), None);
         if help || quickfix {
             let previous = get_snapshot_curwin_live(if help {
                 super::SNAPSHOT_HELP
@@ -6593,7 +6623,12 @@ pub unsafe fn reovim_win_new_float(
                 owner
             };
             let mut direction = 0;
-            winframe_remove(window, &mut direction, tab, ptr::null_mut());
+            winframe_remove(
+                Some(live_win.as_ref()),
+                Some(&mut direction),
+                LiveTabpage::from_raw(tab),
+                None,
+            );
             crate::allocation::xfree(live_win.read(win::FRAME));
             live_win.write(win::FRAME, ptr::null_mut());
             win_remove(Some(&mut live_win), LiveTabpageMut::from_raw(tab));

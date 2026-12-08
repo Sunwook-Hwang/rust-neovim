@@ -399,20 +399,23 @@ fn clear_wininfo(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
     live_buf.write(buf::INFOS_SIZE, 0);
 }
 export!(live_buf_mut reovim_clear_wininfo,clear_wininfo,()->());
-unsafe fn buflist_setfpos(
-    buffer: *mut c_void,
-    window: *mut c_void,
+fn buflist_setfpos(
+    live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
+    live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>,
     mut line: i32,
     col: i32,
     copy_options: bool,
 ) {
-    use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
-    use reovim_base::typed_refs::{LiveFMarkMut, LiveWinInfo, LiveWinInfoMut, fmark, wininfo};
-    // SAFETY: Caller passes a live writable `buf_T*` and nullable `win_T*` on the main thread.
+    use reovim_base::typed_refs::{
+        LiveFMarkMut, LiveWinInfo, LiveWinInfoMut, buf, fmark, win, wininfo,
+    };
+    let Some(mut live_buf) = live_buf else {
+        return;
+    };
+    let live_win_ref = live_win.as_ref().map(|w| w.as_ref());
+    let window = live_win_ref.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr);
+    // SAFETY: `live_buf` and optional `live_win` are live pointers on the editor main thread.
     unsafe {
-        let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
-            return;
-        };
         let count = live_buf.read(buf::INFOS_SIZE);
         let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
         let found = if count > 0 && !items.is_null() {
@@ -451,11 +454,11 @@ unsafe fn buflist_setfpos(
             pos.line = line;
             pos.col = col;
             mark.write(fmark::POSITION, pos);
-            if let Some(lw) = LiveWindow::from_raw(window) {
+            if let Some(lw) = live_win_ref {
                 eval_retired::reovim_buffer_history_view(&mut info, lw);
             }
         }
-        if let Some(live_win) = LiveWindow::from_raw(window) {
+        if let Some(live_win) = live_win_ref {
             info.write(wininfo::CHANGE, live_win.read(win::CHANGELIST_INDEX));
             if copy_options {
                 super::host::copy_options_raw(
@@ -475,7 +478,7 @@ unsafe fn buflist_setfpos(
         infos[0] = info.as_ptr();
     }
 }
-export!(reovim_buflist_setfpos,buflist_setfpos,(buffer:*mut c_void,window:*mut c_void,line:i32,col:i32,copy_options:bool)->());
+export!(live_buf_mut_win reovim_buflist_setfpos, buflist_setfpos, (line: i32, col: i32, copy_options: bool) -> ());
 fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     use reovim_base::typed_refs::{LiveWinInfo, wininfo};
     use reovim_base::typed_refs::{LiveWindow, win};
@@ -895,33 +898,33 @@ fn encode_buffer_line_bytes(input: &[u8], output: &mut [u8], append_nl: bool) {
     }
 }
 
-unsafe fn trigger_undo_ftplugin(buffer: *mut c_void, window: *mut c_void) {
-    use reovim_base::typed_refs::{LiveBufferMut, LiveWindowMut, buf, win};
-    // SAFETY: Caller passes live writable `buf_T*` and `win_T*` on the editor main thread.
+fn trigger_undo_ftplugin(
+    live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
+    live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>,
+) {
+    use reovim_base::typed_refs::{buf, win};
+    let (Some(mut b), Some(mut w)) = (live_buf, live_win) else {
+        return;
+    };
+    let was_locked = w.read(win::LOCKED);
+    retired::reovim_window_split_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    retired::reovim_window_close_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
+    w.write(win::LOCKED, true);
+    // SAFETY: Executes `b:undo_ftplugin` Ex command on the editor main thread while buffer/window are locked.
     unsafe {
-        let (Some(mut b), Some(mut w)) = (
-            LiveBufferMut::from_raw(buffer),
-            LiveWindowMut::from_raw(window),
-        ) else {
-            return;
-        };
-        let was_locked = w.read(win::LOCKED);
-        retired::reovim_window_split_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        retired::reovim_window_close_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        b.write(buf::LOCKED, b.read(buf::LOCKED) + 1);
-        w.write(win::LOCKED, true);
         super::host::command(
             c"if exists('b:undo_ftplugin') | exe b:undo_ftplugin | endif"
                 .as_ptr()
                 .cast(),
         );
-        b.write(buf::LOCKED, b.read(buf::LOCKED) - 1);
-        w.write(win::LOCKED, was_locked);
-        retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
-        retired::reovim_window_close_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     }
+    b.write(buf::LOCKED, b.read(buf::LOCKED) - 1);
+    w.write(win::LOCKED, was_locked);
+    retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    retired::reovim_window_close_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
 }
-export!(reovim_trigger_undo_ftplugin,trigger_undo_ftplugin,(buffer:*mut c_void,window:*mut c_void)->());
+export!(live_buf_mut_win reovim_trigger_undo_ftplugin, trigger_undo_ftplugin, () -> ());
 fn buf_ensure_loaded(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
     let Some(live_buf) = live_buf else {
         return false;
@@ -2496,8 +2499,8 @@ fn set_curbuf(
             .expect("live curwin")
             .read(win::CURSOR);
         buflist_setfpos(
-            *super::host::current_buf(),
-            *super::host::current_win(),
+            reovim_base::typed_refs::LiveBufferMut::from_raw(*super::host::current_buf()),
+            reovim_base::typed_refs::LiveWindowMut::from_raw(*super::host::current_win()),
             cursor.line,
             cursor.col,
             true,
@@ -3127,13 +3130,14 @@ pub(super) fn buflist_new(
         {
             crate::allocation::xfree(full.cast());
             if line != 0 {
+                let win_mut = if flags & super::NO_WINDOW_CREATION_FLAG != 0 {
+                    None
+                } else {
+                    LiveWindowMut::from_raw(*super::host::current_win())
+                };
                 buflist_setfpos(
-                    existing.as_ptr(),
-                    if flags & super::NO_WINDOW_CREATION_FLAG != 0 {
-                        ptr::null_mut()
-                    } else {
-                        *super::host::current_win()
-                    },
+                    LiveBufferMut::from_raw(existing.as_ptr()),
+                    win_mut,
                     line,
                     0,
                     false,
@@ -3171,7 +3175,10 @@ pub(super) fn buflist_new(
                 number: cur_buf.number(),
                 free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
-            trigger_undo_ftplugin(buffer, *super::host::current_win());
+            trigger_undo_ftplugin(
+                LiveBufferMut::from_raw(buffer),
+                LiveWindowMut::from_raw(*super::host::current_win()),
+            );
             buf_freeall(LiveBufferMut::from_raw(buffer), 3);
             if super::host::script_aborting() {
                 crate::allocation::xfree(full.cast());
@@ -3400,8 +3407,8 @@ unsafe fn close_buffer(
             }
             let cursor = live_win.read(win::CURSOR);
             buflist_setfpos(
-                live_buf.as_ptr(),
-                window,
+                LiveBufferMut::from_raw(live_buf.as_ptr()),
+                LiveWindowMut::from_raw(window),
                 if cursor.line == 1 { 0 } else { cursor.line },
                 cursor.col,
                 true,

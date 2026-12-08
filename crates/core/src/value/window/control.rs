@@ -154,17 +154,17 @@ fn log_frame_live(frame: reovim_base::typed_refs::LiveFrame<'_>) {
     }
 }
 
-pub unsafe extern "C" fn log_frame(frame: *mut c_void) {
+fn log_frame_opt(frame: Option<reovim_base::typed_refs::LiveFrame<'_>>) {
     // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
     // field was NULL otherwise).
     if !cfg!(debug_assertions) {
         return;
     }
-    // SAFETY: Caller guarantees `frame` is a live `frame_T*` for the duration of this call.
-    if let Some(live_frame) = unsafe { reovim_base::typed_refs::LiveFrame::from_raw(frame) } {
+    if let Some(live_frame) = frame {
         log_frame_live(live_frame);
     }
 }
+export!(live_frame log_frame, log_frame_opt, () -> ());
 /// # Safety
 /// The borrowed frame tree is live and trace is a non-mutating Native logging sink.
 pub use log_frame as reovim_log_frame_layout;

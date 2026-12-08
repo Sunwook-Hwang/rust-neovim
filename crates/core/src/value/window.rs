@@ -204,6 +204,49 @@ macro_rules! export {
             $kernel(live_new, live_old, $($arg),*)
         }
     };
+    (live_win_dir_tab $symbol:ident, $kernel:ident $(, out $out:ident)?) => {
+        /// # Safety
+        /// `window` and `tab` are null or live pointers, `direction` is null or writable, and any out-slot is null or writable.
+        pub unsafe extern "C" fn $symbol(
+            window: *mut c_void,
+            direction: *mut i32,
+            tab: *mut c_void
+            $(, $out: *mut *mut c_void)?
+        ) -> *mut c_void {
+            // SAFETY: Caller guarantees `window`/`tab` are null or live and out-pointers are null or writable on the main thread.
+            let (live_win, dir_ref, live_tab $(, $out)?) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(window),
+                    direction.as_mut(),
+                    reovim_base::typed_refs::LiveTabpage::from_raw(tab)
+                    $(, $out.as_mut())?
+                )
+            };
+            $kernel(live_win, dir_ref, live_tab $(, $out)?)
+        }
+    };
+    (garray_mut $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `array` is null or a live writable `garray_T*` on the editor main thread.
+        pub unsafe extern "C" fn $symbol(array: *mut GArray) {
+            // SAFETY: Caller guarantees `array` is null or a live writable `garray_T*`.
+            $kernel(unsafe { array.as_mut() })
+        }
+    };
+    (live_buf_mut_win $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `buffer` and `window` are null or live writable pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(buffer: *mut c_void, window: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `buffer` and `window` are null or live writable pointers on the main thread.
+            let (live_buf, live_win) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
+                    reovim_base::typed_refs::LiveWindowMut::from_raw(window),
+                )
+            };
+            $kernel(live_buf, live_win, $($arg),*)
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -1634,18 +1677,16 @@ fn f_getwinposy(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(-1);
 }
 export!(eval reovim_f_getwinposy, f_getwinposy);
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_tabpage_win_valid(tp: *mut c_void, win: *mut c_void) -> bool {
-    let Some(target_win) = WindowRef::from_raw(win) else {
-        return false;
-    };
-    // SAFETY: Caller guarantees `tp` is a live `tabpage_T` on the main thread.
-    let Some(live_tp) = (unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp) }) else {
+fn tabpage_win_valid_raw(
+    live_tp: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+    win: *mut c_void,
+) -> bool {
+    let (Some(live_tp), Some(target_win)) = (live_tp, WindowRef::from_raw(win)) else {
         return false;
     };
     tabpage_win_valid_live(live_tp, target_win)
 }
+export!(live_tab reovim_tabpage_win_valid, tabpage_win_valid_raw, (win: *mut c_void) -> bool);
 use reovim_tabpage_win_valid as tabpage_win_valid;
 fn win_find_by_handle(id: i32) -> *mut c_void {
     let mut cur = host::firstwin_live();
@@ -2102,14 +2143,7 @@ fn clear_snapshot_rec_live(fr: Option<LiveFrame<'_>>) {
     }
 }
 
-/// # Safety
-/// `fr` must be null or an owned snapshot `frame_T` root allocated by `reovim_make_snapshot_rec`.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_clear_snapshot_rec(fr: *mut c_void) {
-    // SAFETY: Caller passes null or an owned snapshot `frame_T` tree on the editor main thread.
-    let live_fr = unsafe { LiveFrame::from_raw(fr) };
-    clear_snapshot_rec_live(live_fr);
-}
+export!(live_frame reovim_clear_snapshot_rec, clear_snapshot_rec_live, () -> ());
 
 /// Pure Safe Rust lookup of `target` in `tab`'s live window list.
 pub(super) fn find_tabpage_win_live<'a>(
