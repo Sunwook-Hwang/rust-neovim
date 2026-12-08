@@ -28,7 +28,8 @@ const MAX_STACK_LIMIT: i64 = 21_474_836;
 const MAX_INDEX: i64 = 32767;
 
 /// Number of values above which a match reports a Lua stack overflow.
-pub(crate) const MAX_RESULTS: usize = 999_000;
+/// Kept below mlua's ~7,996 auxiliary stack slot limit so LuaJIT never panics.
+pub(crate) const MAX_RESULTS: usize = 7_500;
 
 /// A pattern userdata.
 pub(crate) struct Pattern {
@@ -634,7 +635,7 @@ fn lp_match(lua: &Lua, st: &State, args: MultiValue) -> Result<MultiValue, LpErr
                         Ok(a)
                     }
                     Ok(()) if ev.out.len() > MAX_RESULTS => Err(LpErr::Raw(Value::String(
-                        lua.create_string("stack overflow")?,
+                        lua.create_string("stack overflow (too many captures)")?,
                     ))),
                     Ok(()) => {
                         a.extend(ev.out.drain(..));

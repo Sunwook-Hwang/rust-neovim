@@ -47,6 +47,7 @@ const LUA_TTABLE: i32 = 5;
 const LUA_TFUNCTION: i32 = 6;
 const LUA_TUSERDATA: i32 = 7;
 const LUA_TTHREAD: i32 = 8;
+const LUA_TCDATA: i32 = 10;
 
 fn lua_type_name(kind: i32) -> &'static str {
     match kind {
@@ -59,6 +60,7 @@ fn lua_type_name(kind: i32) -> &'static str {
         LUA_TFUNCTION => "function",
         LUA_TUSERDATA => "userdata",
         LUA_TTHREAD => "thread",
+        LUA_TCDATA => "cdata",
         _ => "no value",
     }
 }
@@ -498,29 +500,71 @@ fn parse_c_strtod(rest: &[u8]) -> Option<(f64, usize)> {
         ));
     }
 
-    // nan (case-insensitive)
+    // nan (case-insensitive) with optional C99 `(n-char-sequence)` payload
     if rest[i..].len() >= 3 && rest[i..i + 3].eq_ignore_ascii_case(b"nan") {
         i += 3;
+        if i < rest.len() && rest[i] == b'(' {
+            let mut k = i + 1;
+            while k < rest.len() && (rest[k].is_ascii_alphanumeric() || rest[k] == b'_') {
+                k += 1;
+            }
+            if k < rest.len() && rest[k] == b')' {
+                i = k + 1;
+            }
+        }
         return Some((f64::NAN, i));
     }
 
-    // Hexadecimal integer / hex-float (0x...)
+    // Hexadecimal integer / hex-float (0x[digits][.digits][p±exp]) with exact IEEE-754 scaling
     if rest[i..].len() >= 2 && rest[i] == b'0' && (rest[i + 1] == b'x' || rest[i + 1] == b'X') {
-        let hex_start = i + 2;
-        let mut j = hex_start;
-        let mut val = 0.0f64;
-        while j < rest.len() && rest[j].is_ascii_hexdigit() {
-            let d = match rest[j] {
-                b'0'..=b'9' => (rest[j] - b'0') as f64,
-                b'a'..=b'f' => (rest[j] - b'a' + 10) as f64,
-                b'A'..=b'F' => (rest[j] - b'A' + 10) as f64,
-                _ => unreachable!(),
+        let mut j = i + 2;
+        let mut mantissa: u64 = 0;
+        let mut sig_nibbles: i32 = 0;
+        let mut sticky = false;
+        let mut int_digits: i64 = 0;
+        let mut frac_digits: i64 = 0;
+        let mut seen_dot = false;
+        let mut any_digit = false;
+        let mut leading_zeros_after_dot: i64 = 0;
+
+        while j < rest.len() {
+            let b = rest[j];
+            if b == b'.' && !seen_dot {
+                seen_dot = true;
+                j += 1;
+                continue;
+            }
+            let d = match b {
+                b'0'..=b'9' => (b - b'0') as u64,
+                b'a'..=b'f' => (b - b'a' + 10) as u64,
+                b'A'..=b'F' => (b - b'A' + 10) as u64,
+                _ => break,
             };
-            val = val * 16.0 + d;
+            any_digit = true;
+            if sig_nibbles == 0 && d == 0 {
+                if seen_dot {
+                    leading_zeros_after_dot += 1;
+                }
+            } else if sig_nibbles < 15 {
+                mantissa = (mantissa << 4) | d;
+                sig_nibbles += 1;
+                if !seen_dot {
+                    int_digits += 1;
+                } else {
+                    frac_digits += 1;
+                }
+            } else {
+                if d != 0 {
+                    sticky = true;
+                }
+                if !seen_dot {
+                    int_digits += 1;
+                }
+            }
             j += 1;
         }
-        if j > hex_start {
-            // Optional binary exponent `p±exp`
+        if any_digit {
+            let mut p_exp: i64 = 0;
             if j < rest.len() && (rest[j] == b'p' || rest[j] == b'P') {
                 let p_pos = j;
                 j += 1;
@@ -530,19 +574,56 @@ fn parse_c_strtod(rest: &[u8]) -> Option<(f64, usize)> {
                     j += 1;
                 }
                 let exp_start = j;
-                let mut exp: i32 = 0;
+                let mut exp: i64 = 0;
                 while j < rest.len() && rest[j].is_ascii_digit() {
                     exp = exp
                         .saturating_mul(10)
-                        .saturating_add((rest[j] - b'0') as i32);
+                        .saturating_add((rest[j] - b'0') as i64);
                     j += 1;
                 }
                 if j > exp_start {
-                    val *= 2.0f64.powi(if eneg { -exp } else { exp });
+                    p_exp = if eneg { -exp } else { exp };
                 } else {
                     j = p_pos;
                 }
             }
+            let val = if mantissa == 0 {
+                0.0f64
+            } else {
+                // Value = mantissa * 2^(4 * ((int_digits - sig_nibbles) or (-leading_zeros_after_dot - frac_digits)) + p_exp)
+                let nibble_shift = if int_digits > 0 {
+                    int_digits - sig_nibbles as i64
+                } else {
+                    -(leading_zeros_after_dot + frac_digits)
+                };
+                let mut bin_exp = nibble_shift.saturating_mul(4).saturating_add(p_exp);
+                let mut m = if sticky && (mantissa & 1) == 0 {
+                    mantissa | 1
+                } else {
+                    mantissa
+                };
+                // Normalize to f64 with split power-of-two scaling to avoid intermediate overflow/underflow.
+                let mut f = m as f64;
+                while bin_exp > 1000 {
+                    f *= 2.0f64.powi(1000);
+                    bin_exp -= 1000;
+                    if f.is_infinite() {
+                        break;
+                    }
+                }
+                while bin_exp < -1000 {
+                    f *= 2.0f64.powi(-1000);
+                    bin_exp += 1000;
+                    if f == 0.0 {
+                        break;
+                    }
+                }
+                if !f.is_infinite() && f != 0.0 {
+                    f *= 2.0f64.powi(bin_exp as i32);
+                }
+                let _ = &mut m;
+                f
+            };
             return Some((if neg { -val } else { val }, j));
         }
         // Just `0` before `x` with no hex digits
@@ -994,10 +1075,14 @@ fn append_newline_and_indent(out: &mut Vec<u8>, indent: &[u8], depth: usize) {
     }
 }
 
-/// Pure Safe Rust validator for 1-based JSON array keys (`1..=i32::MAX`, integral).
+/// Pure Safe Rust validator for 1-based JSON array keys (matches cjson `k && floor(k) == k && 1 <= k`).
 pub fn json_array_key(k: f64) -> Option<usize> {
-    if k != 0.0 && k.floor() == k && k >= 1.0 && k <= (i32::MAX as f64) {
-        Some(k as usize)
+    if k.is_finite() && k >= 1.0 && k.floor() == k {
+        if k >= (usize::MAX as f64) {
+            Some(usize::MAX)
+        } else {
+            Some(k as usize)
+        }
     } else {
         None
     }
@@ -1324,8 +1409,9 @@ extern "C-unwind" fn json_encode(lua: LuaStack) -> i32 {
             lua.get_field(2, c"indent");
             if lua.type_at(-1) != LUA_TNIL {
                 let s = lua.check_lstring(-1);
-                if !s.is_empty() && s[0] != 0 {
-                    indent_bytes = Some(s.to_vec());
+                let c_s = s.split(|&b| b == 0).next().unwrap_or(s);
+                if !c_s.is_empty() {
+                    indent_bytes = Some(c_s.to_vec());
                 }
             }
             lua.pop(1);

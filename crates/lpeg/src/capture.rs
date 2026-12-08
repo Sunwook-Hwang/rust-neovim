@@ -196,7 +196,8 @@ impl<'a> Eval<'a> {
         // panic past about 10^6): the Lua stack would overflow anyway.
         if self.out.len() > super::api::MAX_RESULTS {
             return Err(LpErr::Raw(Value::String(
-                self.lua.create_string("stack overflow")?,
+                self.lua
+                    .create_string("stack overflow (too many captures)")?,
             )));
         }
         self.depth += 1;
