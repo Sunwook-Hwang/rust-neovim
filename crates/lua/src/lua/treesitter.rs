@@ -1303,28 +1303,6 @@ pub fn format_ts_query_error_bytes(source: &[u8], error_offset: i32, kind: i32) 
     out
 }
 
-/// # Safety
-/// Source is a NUL-terminated query with a valid API error offset; output is writable.
-pub unsafe extern "C" fn reovim_ts_query_error_string(
-    source: *const u8,
-    error_offset: i32,
-    kind: i32,
-    output: *mut u8,
-    capacity: usize,
-) {
-    // SAFETY: Caller supplies a valid NUL-terminated `source` and writable `output[..capacity]`.
-    unsafe {
-        if capacity == 0 || output.is_null() {
-            return;
-        }
-        let source_bytes = CStr::from_ptr(source.cast()).to_bytes();
-        let formatted = format_ts_query_error_bytes(source_bytes, error_offset, kind);
-        let copy_len = formatted.len().min(capacity - 1);
-        ptr::copy_nonoverlapping(formatted.as_ptr(), output, copy_len);
-        *output.add(copy_len) = 0;
-    }
-}
-
 #[path = "treesitter_language.rs"]
 pub(crate) mod language;
 

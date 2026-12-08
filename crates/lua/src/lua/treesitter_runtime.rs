@@ -60,20 +60,8 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
         )
     };
     if query.is_null() {
-        let mut error = [0u8; 1025];
-        // SAFETY: `source` is rooted on the Lua stack; `error` has length `IOSIZE` (1025).
-        let msg = unsafe {
-            reovim_ts_query_error_string(
-                source.as_ptr(),
-                offset as i32,
-                kind,
-                error.as_mut_ptr(),
-                retired::IOSIZE,
-            );
-            CStr::from_ptr(error.as_ptr().cast())
-                .to_string_lossy()
-                .into_owned()
-        };
+        let formatted = format_ts_query_error_bytes(source, offset as i32, kind);
+        let msg = String::from_utf8_lossy(&formatted);
         lua.raise_error(&msg);
     }
     push_ts_ptr(lua, query, TsMeta::Query);

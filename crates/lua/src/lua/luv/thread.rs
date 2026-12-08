@@ -236,7 +236,7 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
                 c"=thread".as_ptr().cast(),
             ) == 0
             {
-                let (nargs, cloned) = push_args(l, &start.args);
+                let (nargs, cloned) = push_args(s, &start.args);
                 let ctx = context(l);
                 if let Some(pcall) = (*ctx).thread_pcall {
                     pcall(l, nargs, 0, 0);
@@ -280,7 +280,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
         let Ok(code) = dump_lua_function(s, cbidx) else {
             s.raise_error("Error: unable to dump given function");
         };
-        let captured = match capture_args(s.raw(), cbidx + 1, top, true) {
+        let captured = match capture_args(s, cbidx + 1, top, true) {
             Ok(c) => c,
             Err((ty, pos)) => {
                 drop(code);

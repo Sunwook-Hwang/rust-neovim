@@ -38,8 +38,7 @@ pub(super) use crate::ffi::treesitter::{
     BUF_ML_LINE_COUNT, BUF_NO_EOL_LNUM, BUF_P_BIN, BUF_P_EOL, BUF_P_FIXEOL, input_cb,
 };
 
-/// Verified `IOSIZE` / `sizeof(IObuff)` and Tree-sitter language ABI bounds.
-pub(super) const IOSIZE: usize = 1025;
+/// Verified Tree-sitter language ABI bounds.
 pub(super) const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
 pub(super) const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
 

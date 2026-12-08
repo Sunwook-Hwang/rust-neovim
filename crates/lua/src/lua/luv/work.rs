@@ -2,7 +2,6 @@
 
 use super::posix as libc;
 use core::ffi::c_void;
-use core::ptr;
 use std::sync::{Arc, Mutex};
 
 use crate::ffi::{libc_ext, libuv, luajit};
@@ -190,41 +189,38 @@ unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
     // SAFETY: The protected wrapper supplies the still-owned request, and Lua
     // executes in the VM assigned exclusively to this libuv worker thread.
     unsafe {
-        let request = luajit::lua_touserdata(l, 1);
+        let s = LuvStack::from_raw(l);
+        let request = s.inner().to_userdata(1);
         let payload = &mut *libuv::uv_req_get_data(request).cast::<WorkPayload>();
-        luajit::lua_settop(l, 0);
+        s.set_top(0);
 
         let code = &payload.code;
-        luajit::lua_pushlstring(l, code.as_ptr(), code.len());
-        luajit::lua_rawget(l, REGISTRY);
-        if luajit::lua_type(l, -1) != FUNCTION {
-            luajit::lua_settop(l, -2);
+        s.push_bytes(code);
+        s.raw_get(REGISTRY);
+        if s.type_at(-1) != FUNCTION {
+            s.pop(1);
             if luajit::luaL_loadbuffer(l, code.as_ptr(), code.len(), c"=pool".as_ptr().cast()) != 0
             {
-                let message = luajit::lua_tolstring(l, -1, ptr::null_mut());
-                libc_ext::fprintf(
-                    libc_ext::stderr,
-                    c"Uncaught Error in work callback: %s\n".as_ptr().cast(),
-                    message,
-                );
+                let message = String::from_utf8_lossy(s.bytes_at(-1));
+                eprintln!("Uncaught Error in work callback: {message}");
                 return luajit::lua_error(l);
             }
-            luajit::lua_pushlstring(l, code.as_ptr(), code.len());
-            luajit::lua_pushvalue(l, -2);
-            luajit::lua_rawset(l, REGISTRY);
+            s.push_bytes(code);
+            s.push_value(-2);
+            s.raw_set(REGISTRY);
         }
 
-        let (nargs, cloned) = push_args(l, &payload.args);
+        let (nargs, cloned) = push_args(s, &payload.args);
         let vm_ctx = context(l);
         let completed = (*vm_ctx)
             .thread_pcall
             .is_some_and(|pcall| pcall(l, nargs, -1, NO_EXIT) >= 0);
-        let captured = completed.then(|| capture_args(l, 1, luajit::lua_gettop(l), false));
-        clear_pushed_userdata(LuvStack::from_raw(l), &cloned);
+        let captured = completed.then(|| capture_args(s, 1, s.get_top(), false));
+        clear_pushed_userdata(s, &cloned);
         drop(cloned);
         match captured {
             Some(Ok(values)) => payload.rets = values.args,
-            Some(Err((kind, position))) => raise_arg_error(LuvStack::from_raw(l), kind, position),
+            Some(Err((kind, position))) => raise_arg_error(s, kind, position),
             None => {}
         }
     }
@@ -258,17 +254,18 @@ unsafe extern "C" fn after_work_cb(raw_req: *mut c_void, _status: i32) {
         }
         let payload = Box::from_raw(payload_ptr);
         let l = (*payload.owner_ctx).state;
+        let s = LuvStack::from_raw(l);
         if payload.after_cb != NOREF {
-            luajit::lua_rawgeti(l, REGISTRY, payload.after_cb);
-            let (nrets, cloned) = push_args(l, &payload.rets);
+            s.raw_geti(REGISTRY, payload.after_cb);
+            let (nrets, cloned) = push_args(s, &payload.rets);
             if let Some(pcall) = (*payload.owner_ctx).event_pcall {
                 pcall(l, nrets, 0, 0);
             }
-            clear_pushed_userdata(LuvStack::from_raw(l), &cloned);
+            clear_pushed_userdata(s, &cloned);
         }
-        release_parent_refs(LuvStack::from_raw(l), &payload.arg_refs);
+        release_parent_refs(s, &payload.arg_refs);
         if payload.work_ctx_ref != NOREF {
-            luajit::luaL_unref(l, REGISTRY, payload.work_ctx_ref);
+            s.inner().unref_registry(REGISTRY, payload.work_ctx_ref);
         }
     }
 }
@@ -281,19 +278,18 @@ fn luv_queue_work(s: LuvStack) -> i32 {
         return s.push_error(-libc::EINVAL);
     };
     let top = s.get_top();
+    let captured = match capture_args(s, 2, top, true) {
+        Ok(values) => values,
+        Err((kind, position)) => raise_arg_error(s, kind, position),
+    };
+    let Some(pool) = pool_for(s) else {
+        release_parent_refs(s, &captured.parent_refs);
+        return s.push_error(-libc::EINVAL);
+    };
     let l = s.raw();
-    // SAFETY: `l` is a live Lua state; `capture_args` reads args `2..=top` and `uv_queue_work`
-    // owns `raw_req` + `payload` until `after_work_cb`.
+    // SAFETY: `l` is a live Lua state; `uv_queue_work` owns `raw_req` + `payload` until `after_work_cb`.
     unsafe {
         let ctx = context(l);
-        let captured = match capture_args(l, 2, top, true) {
-            Ok(values) => values,
-            Err((kind, position)) => raise_arg_error(s, kind, position),
-        };
-        let Some(pool) = pool_for(s) else {
-            release_parent_refs(s, &captured.parent_refs);
-            return s.push_error(-libc::EINVAL);
-        };
         let raw_req = libc_ext::malloc(libuv::uv_req_size(ReqKind::Work as i32));
         if raw_req.is_null() {
             release_parent_refs(s, &captured.parent_refs);

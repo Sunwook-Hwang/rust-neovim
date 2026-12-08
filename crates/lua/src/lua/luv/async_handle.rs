@@ -31,10 +31,10 @@ unsafe extern "C" fn async_cb(raw: *mut c_void) {
             ),
             _ => Vec::new(),
         };
-        let l = (*(*data).ctx).state;
-        let (nargs, ud_refs) = push_args(l, &args);
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        let (nargs, ud_refs) = push_args(s, &args);
         handle::call_callback(data, CallbackSlot::Event, nargs);
-        clear_pushed_userdata(LuvStack::from_raw(l), &ud_refs);
+        clear_pushed_userdata(s, &ud_refs);
     }
 }
 
@@ -54,14 +54,14 @@ fn luv_new_async(s: LuvStack) -> i32 {
 
 fn luv_async_send(s: LuvStack) -> i32 {
     let top = s.get_top();
-    // SAFETY: `handle::check_kind` validates `uv_async`; `capture_args` reads args 2..=top.
+    let raw = handle::check_kind(s, 1, HandleKind::Async);
+    let args = match capture_args(s, 2, top, false) {
+        Ok(captured) => captured.args,
+        Err((_, position)) => capture_args(s, 2, position, false)
+            .map_or_else(|_| Vec::new(), |captured| captured.args),
+    };
+    // SAFETY: `handle::check_kind` validated `raw` as a live `uv_async_t` handle.
     let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Async);
-        let args = match capture_args(s.raw(), 2, top, false) {
-            Ok(captured) => captured.args,
-            Err((_, position)) => capture_args(s.raw(), 2, position, false)
-                .map_or_else(|_| Vec::new(), |captured| captured.args),
-        };
         let data = handle::data(raw);
         if let HandleExtra::AsyncArgs(payload) = &(*data).extra {
             *payload
