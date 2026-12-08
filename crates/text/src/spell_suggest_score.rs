@@ -272,16 +272,14 @@ pub const fn cmp_suggestion_scores(score1: i32, alt1: i32, score2: i32, alt2: i3
     }
 }
 /// Order suggestions by score, then alternate score, then word ignoring case.
-pub unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
-    // SAFETY: Caller passes two live `Suggest` pointers with valid NUL-terminated `word` fields.
-    unsafe {
-        let n = cmp_suggestion_scores((*s1).score, (*s1).altscore, (*s2).score, (*s2).altscore);
-        if n != 0 {
-            n
-        } else {
-            case_compare::strcasecmp((*s1).word, (*s2).word)
-        }
-    }
+pub fn sug_compare(s1: &Suggest, s2: &Suggest) -> core::cmp::Ordering {
+    let n = cmp_suggestion_scores(s1.score, s1.altscore, s2.score, s2.altscore);
+    let ord = if n != 0 {
+        n
+    } else {
+        case_compare::strcasecmp_bytes(s1.word_bytes(), s2.word_bytes())
+    };
+    ord.cmp(&0)
 }
 
 #[inline]

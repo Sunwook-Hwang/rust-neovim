@@ -6,27 +6,28 @@ use crate::spell_models::{Language, Slang};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
-use reovim_base::{
-    garray::{self, GArray},
-    hash::reovim_hash_hash,
-    hashtab::{self, HashTable},
-    utf8,
-};
+use core::{ffi::CStr, mem, ptr};
+use reovim_base::{garray::GArray, utf8};
+use std::collections::HashSet;
 
 const HLF_COUNT: i32 = 82;
-use core::{ffi::CStr, mem, ptr};
-use reovim_base::allocation;
-
 const MAXWLEN: usize = 254;
 const SCORE_INS: i32 = 96;
 const SCORE_BIG: i32 = SCORE_INS * 3;
 const SCORE_MAXMAX: i32 = 999999;
 const STATE_START: i32 = 0;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Which suggestion list inside [`SugInfo`] to operate on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SugTarget {
+    Main,
+    Sound,
+}
+
+#[derive(Clone, Debug)]
 pub struct Suggest {
-    pub word: *mut u8,
+    /// NUL-terminated UTF-8 byte buffer for zero-copy FFI interop.
+    word: Vec<u8>,
     pub wordlen: i32,
     pub orglen: i32,
     pub score: i32,
@@ -35,35 +36,107 @@ pub struct Suggest {
     pub had_bonus: bool,
     pub slang: *mut Slang,
 }
-#[repr(C)]
+
+impl Suggest {
+    pub fn new(
+        word: &[u8],
+        wordlen: i32,
+        orglen: i32,
+        score: i32,
+        altscore: i32,
+        had_bonus: bool,
+        slang: *mut Slang,
+    ) -> Self {
+        let mut buf = Vec::with_capacity(word.len() + 1);
+        buf.extend_from_slice(word);
+        buf.push(0);
+        Self {
+            word: buf,
+            wordlen,
+            orglen,
+            score,
+            altscore,
+            salscore: false,
+            had_bonus,
+            slang,
+        }
+    }
+
+    #[inline]
+    pub fn word_bytes(&self) -> &[u8] {
+        match self.word.last() {
+            Some(&0) => &self.word[..self.word.len() - 1],
+            _ => &self.word,
+        }
+    }
+
+    #[inline]
+    pub fn word_cstr_ptr(&self) -> *const u8 {
+        self.word.as_ptr()
+    }
+}
+
 pub struct SugInfo {
-    pub ga: GArray,
+    pub ga: Vec<Suggest>,
     pub maxcount: i32,
     pub maxscore: i32,
     pub sfmaxscore: i32,
-    pub sga: GArray,
+    pub sga: Vec<Suggest>,
     pub badptr: *mut u8,
     pub badlen: i32,
     pub badflags: i32,
     pub badword: [u8; MAXWLEN],
     pub fbadword: [u8; MAXWLEN],
     pub sal_badword: [u8; MAXWLEN],
-    pub banned: HashTable,
+    pub banned: HashSet<Vec<u8>>,
     pub sallang: *mut Slang,
 }
-const _: () = assert!(
-    mem::size_of::<Suggest>() == 40
-        && mem::offset_of!(Suggest, slang) == 32
-        && mem::offset_of!(SugInfo, sga) == 40
-        && mem::offset_of!(SugInfo, badptr) == 64
-        && mem::offset_of!(SugInfo, badword) == 80
-        && mem::offset_of!(SugInfo, sal_badword) == 588
-        && mem::offset_of!(SugInfo, banned) == 848
-        && mem::offset_of!(SugInfo, sallang) == 848 + mem::size_of::<HashTable>()
-);
+
+impl Default for SugInfo {
+    fn default() -> Self {
+        Self {
+            ga: Vec::new(),
+            maxcount: 0,
+            maxscore: 0,
+            sfmaxscore: 0,
+            sga: Vec::new(),
+            badptr: ptr::null_mut(),
+            badlen: 0,
+            badflags: 0,
+            badword: [0u8; MAXWLEN],
+            fbadword: [0u8; MAXWLEN],
+            sal_badword: [0u8; MAXWLEN],
+            banned: HashSet::new(),
+            sallang: ptr::null_mut(),
+        }
+    }
+}
+
+impl SugInfo {
+    #[inline]
+    pub fn is_banned(&self, word: &[u8]) -> bool {
+        self.banned.contains(word)
+    }
+
+    #[inline]
+    pub fn add_banned_bytes(&mut self, word: &[u8]) {
+        if !self.banned.contains(word) {
+            self.banned.insert(word.to_vec());
+        }
+    }
+}
+
+struct BadWordView<'a> {
+    badptr: *mut u8,
+    badlen: i32,
+    sallang: *mut Slang,
+    fbadword: &'a [u8; MAXWLEN],
+    sal_badword: &'a [u8; MAXWLEN],
+}
 
 #[inline]
 pub unsafe fn win_langs() -> *mut GArray {
+    // SAFETY: Upcall slot 19 returns the current window pointer whose syntax buffer holds `b_langp`.
     unsafe {
         characters::syntax(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
@@ -73,15 +146,7 @@ pub unsafe fn win_langs() -> *mut GArray {
         .cast::<GArray>()
     }
 }
-use crate::spell_affix::strlen;
-unsafe fn items<'a>(gap: *const GArray) -> &'a mut [Suggest] {
-    unsafe {
-        if (*gap).len <= 0 {
-            return &mut [];
-        }
-        core::slice::from_raw_parts_mut((*gap).data.cast(), (*gap).len as usize)
-    }
-}
+
 pub fn clean_count(su: &SugInfo) -> i32 {
     if su.maxcount < 130 {
         150
@@ -89,6 +154,7 @@ pub fn clean_count(su: &SugInfo) -> i32 {
         su.maxcount + 20
     }
 }
+
 /// Pure Safe Rust length of leading non-whitespace bytes (stopping before `' '` or `'\t'`).
 pub fn skip_non_whitespace_len(bytes: &[u8]) -> usize {
     bytes
@@ -96,6 +162,7 @@ pub fn skip_non_whitespace_len(bytes: &[u8]) -> usize {
         .position(|&b| b == b' ' || b == b'\t')
         .unwrap_or(bytes.len())
 }
+
 /// Pure Safe Rust in-place removal of ASCII spaces and tabs (`' '`, `'\t'`) from a NUL-terminated buffer.
 pub fn strip_ascii_spaces_in_place(buf: &mut [u8]) {
     let mut read = 0;
@@ -118,8 +185,10 @@ pub fn strip_ascii_spaces_in_place(buf: &mut [u8]) {
 pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b == b' ' || b == b'\t')
 }
+
 /// The first language of the current window that has sound folding.
 unsafe fn first_sal_lang() -> *mut Slang {
+    // SAFETY: `win_langs()` returns the current window's valid `b_langp` `GArray` of `Language`.
     unsafe {
         let langs = win_langs();
         for lpi in 0..(*langs).len {
@@ -131,23 +200,25 @@ unsafe fn first_sal_lang() -> *mut Slang {
         ptr::null_mut()
     }
 }
+
 /// Sound-alike score of suggestion `stp` against the bad word, whose sound-folded form for
 /// the default length is `badsound`.
 unsafe fn sal_score(
-    stp: *const Suggest,
-    su: *mut SugInfo,
+    stp: &Suggest,
+    bad: &BadWordView<'_>,
     slang: *mut Slang,
     badsound: *const u8,
 ) -> i32 {
+    // SAFETY: `bad.badptr`, `slang`, and `badsound` are live for the duration of the scoring call.
     unsafe {
         let mut badsound2 = [0u8; MAXWLEN];
         let mut fword = [0u8; MAXWLEN];
         let mut goodsound = [0u8; MAXWLEN];
         let mut goodword = [0u8; MAXWLEN];
-        let badptr = (*su).badptr;
-        let badlen = (*su).badlen;
+        let badptr = bad.badptr;
+        let badlen = bad.badlen;
 
-        let lendiff = badlen - (*stp).orglen;
+        let lendiff = badlen - stp.orglen;
         let pbad = if lendiff >= 0 {
             badsound
         } else {
@@ -156,7 +227,7 @@ unsafe fn sal_score(
                 *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
                     .cast::<*mut core::ffi::c_void>(),
                 badptr,
-                (*stp).orglen,
+                stp.orglen,
                 fword.as_mut_ptr(),
                 MAXWLEN as i32,
             );
@@ -164,8 +235,7 @@ unsafe fn sal_score(
             // "t h" while "the" sounds like "@". Avoid that by removing the space. Don't do
             // it when the good word also contains a space.
             let after = *badptr.add(badlen as usize);
-            let good_word = CStr::from_ptr((*stp).word.cast()).to_bytes();
-            if (after == b' ' || after == b'\t') && !has_ascii_whitespace(good_word) {
+            if (after == b' ' || after == b'\t') && !has_ascii_whitespace(stp.word_bytes()) {
                 strip_ascii_spaces_in_place(&mut fword);
             }
             phonetic::reovim_spell_phonetic_fold(
@@ -177,21 +247,22 @@ unsafe fn sal_score(
             badsound2.as_ptr()
         };
 
-        let pgood = if lendiff > 0 && (*stp).wordlen + lendiff < MAXWLEN as i32 {
+        let pgood = if lendiff > 0 && stp.wordlen + lendiff < MAXWLEN as i32 {
             // Add part of the bad word to the good word, so that we soundfold what replaces
             // the bad word.
-            let wordlen = strlen((*stp).word);
-            ptr::copy_nonoverlapping((*stp).word, goodword.as_mut_ptr(), wordlen + 1);
-            let at = (*stp).wordlen as usize;
-            ptr::copy_nonoverlapping(
+            let word = stp.word_bytes();
+            let tail = core::slice::from_raw_parts(
                 badptr.add((badlen - lendiff) as usize),
-                goodword.as_mut_ptr().add(at),
                 lendiff as usize,
             );
-            goodword[at + lendiff as usize] = 0;
+            let at = stp.wordlen as usize;
+            let copy_len = word.len().min(MAXWLEN - 1);
+            goodword[..copy_len].copy_from_slice(&word[..copy_len]);
+            goodword[at..at + tail.len()].copy_from_slice(tail);
+            goodword[at + tail.len()] = 0;
             goodword.as_ptr()
         } else {
-            (*stp).word.cast_const()
+            stp.word_cstr_ptr()
         };
 
         // Sound-fold the word and compute the score for the difference.
@@ -204,76 +275,73 @@ unsafe fn sal_score(
         suggest_score::soundalike_score(goodsound.as_ptr(), pbad)
     }
 }
+
 /// Recompute the score of one suggestion using its sound-alike score.
-unsafe fn rescore_one(su: *mut SugInfo, stp: *mut Suggest) {
+unsafe fn rescore_one(bad: &BadWordView<'_>, stp: &mut Suggest) {
+    // SAFETY: `stp.slang` (when non-null) and `bad` pointers are live for the duration of rescoring.
     unsafe {
-        let slang = (*stp).slang;
+        let slang = stp.slang;
         let mut sal_badword = [0u8; MAXWLEN];
         // Only rescore suggestions that have no sal score yet and do have a language.
-        if !slang.is_null() && (*slang).sl_sal.len > 0 && !(*stp).had_bonus {
-            let p = if slang == (*su).sallang {
-                (*su).sal_badword.as_ptr()
+        if !slang.is_null() && (*slang).sl_sal.len > 0 && !stp.had_bonus {
+            let p = if slang == bad.sallang {
+                bad.sal_badword.as_ptr()
             } else {
+                let mut fbad = *bad.fbadword;
                 phonetic::reovim_spell_phonetic_fold(
                     slang,
-                    (*su).fbadword.as_mut_ptr(),
+                    fbad.as_mut_ptr(),
                     true,
                     sal_badword.as_mut_ptr(),
                 );
                 sal_badword.as_ptr()
             };
-            (*stp).altscore = sal_score(stp, su, slang, p);
-            if (*stp).altscore == SCORE_MAXMAX {
-                (*stp).altscore = SCORE_BIG;
+            stp.altscore = sal_score(stp, bad, slang, p);
+            if stp.altscore == SCORE_MAXMAX {
+                stp.altscore = SCORE_BIG;
             }
-            (*stp).score = (3 * (*stp).score + (*stp).altscore) / 4;
-            (*stp).had_bonus = true;
+            stp.score = (3 * stp.score + stp.altscore) / 4;
+            stp.had_bonus = true;
         }
     }
 }
+
 /// Recompute the score for all suggestions if sound-folding is possible.
 pub unsafe fn rescore(su: *mut SugInfo) {
+    // SAFETY: Caller passes a live `SugInfo`.
     unsafe {
-        if !(*su).sallang.is_null() {
-            for i in 0..(*su).ga.len.max(0) as usize {
-                rescore_one(su, (*su).ga.data.cast::<Suggest>().add(i));
+        let su = &mut *su;
+        if !su.sallang.is_null() {
+            let bad = BadWordView {
+                badptr: su.badptr,
+                badlen: su.badlen,
+                sallang: su.sallang,
+                fbadword: &su.fbadword,
+                sal_badword: &su.sal_badword,
+            };
+            for stp in &mut su.ga {
+                rescore_one(&bad, stp);
             }
         }
     }
 }
+
 /// Sort the suggestions and keep the best `keep`; returns the new maximum score.
-pub unsafe fn cleanup(gap: *mut GArray, maxscore: i32, keep: i32) -> i32 {
-    unsafe {
-        if (*gap).len <= 0 {
-            return maxscore;
-        }
-        // Sort the list using libc qsort to preserve exact C tie-breaking before truncation.
-        unsafe extern "C" fn sug_qsort_cmp(
-            a: *const core::ffi::c_void,
-            b: *const core::ffi::c_void,
-        ) -> i32 {
-            unsafe { suggest_score::sug_compare(a.cast(), b.cast()) }
-        }
-        reovim_base::libc_ext::qsort(
-            (*gap).data.cast(),
-            (*gap).len as usize,
-            size_of::<Suggest>(),
-            sug_qsort_cmp,
-        );
-        // Truncate the list to the number of suggestions that will be displayed.
-        if (*gap).len > keep {
-            let stp: *mut Suggest = (*gap).data.cast();
-            for i in keep..(*gap).len {
-                allocation::xfree((*stp.add(i as usize)).word.cast());
-            }
-            (*gap).len = keep;
-            if keep >= 1 {
-                return (*stp.add(keep as usize - 1)).score;
-            }
-        }
-        maxscore
+pub fn cleanup(list: &mut Vec<Suggest>, maxscore: i32, keep: i32) -> i32 {
+    if list.is_empty() {
+        return maxscore;
     }
+    list.sort_by(suggest_score::sug_compare);
+    let keep_usize = keep.max(0) as usize;
+    if list.len() > keep_usize {
+        list.truncate(keep_usize);
+        if let Some(last) = list.last() {
+            return last.score;
+        }
+    }
+    maxscore
 }
+
 /// Trim any matching UTF-8 codepoint suffix shared by `good` and `bad`, returning the
 /// remaining `(good_len, bad_len)`.
 pub fn trim_common_utf8_suffix(good: &[u8], bad: &[u8]) -> (usize, usize) {
@@ -317,7 +385,7 @@ pub fn concat_cstr_truncated(out: &mut [u8], prefix: &[u8], tail: &[u8]) {
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn add(
     su: *mut SugInfo,
-    gap: *mut GArray,
+    target: SugTarget,
     goodword: *const u8,
     badlenarg: i32,
     score: i32,
@@ -326,13 +394,13 @@ pub unsafe fn add(
     slang: *mut Slang,
     maxsf: bool,
 ) {
-    // SAFETY: Caller passes live `SugInfo`, `GArray`, NUL-terminated `goodword`, and `badlenarg` bytes in `su.badptr`.
+    // SAFETY: Caller passes live `SugInfo`, NUL-terminated `goodword`, and `badlenarg` bytes in `su.badptr`.
     unsafe {
-        let badptr = (*su).badptr;
-        // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
-        // added next to changing the first "the" the "thee".
+        let su = &mut *su;
         let good_bytes = CStr::from_ptr(goodword.cast()).to_bytes();
-        let bad_bytes = core::slice::from_raw_parts(badptr, badlenarg.max(0) as usize);
+        let bad_bytes = core::slice::from_raw_parts(su.badptr, badlenarg.max(0) as usize);
+        // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
+        // added next to changing the first "the" to "thee".
         let (good_u, bad_u) = trim_common_utf8_suffix(good_bytes, bad_bytes);
         let (goodlen, badlen) = (good_u as i32, bad_u as i32);
         if badlen == 0 && goodlen == 0 {
@@ -341,25 +409,33 @@ pub unsafe fn add(
             return;
         }
 
+        let clean = clean_count(su);
+        let bad = BadWordView {
+            badptr: su.badptr,
+            badlen: su.badlen,
+            sallang: su.sallang,
+            fbadword: &su.fbadword,
+            sal_badword: &su.sal_badword,
+        };
+        let list = match target {
+            SugTarget::Main => &mut su.ga,
+            SugTarget::Sound => &mut su.sga,
+        };
+
         // Check if the word is already there. Also check the length that is being replaced.
         // "thes," -> "these" is a different suggestion from "thes" -> "these".
         let mut found = false;
-        for i in 0..(*gap).len.max(0) as usize {
-            let stp = (*gap).data.cast::<Suggest>().add(i);
-            if (*stp).wordlen == goodlen
-                && (*stp).orglen == badlen
-                && bytes_prefix_eq(
-                    CStr::from_ptr((*stp).word.cast()).to_bytes(),
-                    CStr::from_ptr(goodword.cast()).to_bytes(),
-                    goodlen as usize,
-                )
+        for stp in list.iter_mut() {
+            if stp.wordlen == goodlen
+                && stp.orglen == badlen
+                && bytes_prefix_eq(stp.word_bytes(), good_bytes, good_u)
             {
                 // Found it. Remember the word with the lowest score.
-                if (*stp).slang.is_null() {
-                    (*stp).slang = slang;
+                if stp.slang.is_null() {
+                    stp.slang = slang;
                 }
                 let mut new_sug = Suggest {
-                    word: ptr::null_mut(),
+                    word: Vec::new(),
                     wordlen: 0,
                     orglen: 0,
                     score,
@@ -368,21 +444,21 @@ pub unsafe fn add(
                     had_bonus,
                     slang: ptr::null_mut(),
                 };
-                if (*stp).had_bonus != had_bonus {
+                if stp.had_bonus != had_bonus {
                     if had_bonus {
-                        rescore_one(su, stp);
+                        rescore_one(&bad, stp);
                     } else {
-                        new_sug.word = (*stp).word;
-                        new_sug.wordlen = (*stp).wordlen;
-                        new_sug.slang = (*stp).slang;
+                        new_sug.word = stp.word.clone();
+                        new_sug.wordlen = stp.wordlen;
+                        new_sug.slang = stp.slang;
                         new_sug.orglen = badlen;
-                        rescore_one(su, &mut new_sug);
+                        rescore_one(&bad, &mut new_sug);
                     }
                 }
-                if (*stp).score > new_sug.score {
-                    (*stp).score = new_sug.score;
-                    (*stp).altscore = new_sug.altscore;
-                    (*stp).had_bonus = new_sug.had_bonus;
+                if stp.score > new_sug.score {
+                    stp.score = new_sug.score;
+                    stp.altscore = new_sug.altscore;
+                    stp.had_bonus = new_sug.had_bonus;
                 }
                 found = true;
                 break;
@@ -390,31 +466,29 @@ pub unsafe fn add(
         }
 
         if !found {
-            // Add a suggestion.
-            garray::ga_grow(gap, 1);
-            let stp = (*gap).data.cast::<Suggest>().add((*gap).len as usize);
-            (*gap).len += 1;
-            (*stp).word = allocation::xmemdupz(goodword.cast(), goodlen as usize);
-            (*stp).wordlen = goodlen;
-            (*stp).score = score;
-            (*stp).altscore = altscore;
-            (*stp).had_bonus = had_bonus;
-            (*stp).orglen = badlen;
-            (*stp).slang = slang;
+            list.push(Suggest::new(
+                &good_bytes[..good_u],
+                goodlen,
+                badlen,
+                score,
+                altscore,
+                had_bonus,
+                slang,
+            ));
 
             // If we have too many suggestions now, sort the list and keep the best
             // suggestions.
-            let clean = clean_count(&*su);
-            if (*gap).len > clean + 50 {
+            if list.len() > (clean + 50).max(0) as usize {
                 if maxsf {
-                    (*su).sfmaxscore = cleanup(gap, (*su).sfmaxscore, clean);
+                    su.sfmaxscore = cleanup(list, su.sfmaxscore, clean);
                 } else {
-                    (*su).maxscore = cleanup(gap, (*su).maxscore, clean);
+                    su.maxscore = cleanup(list, su.maxscore, clean);
                 }
             }
         }
     }
 }
+
 /// Pure Safe Rust check for whether two NUL-stripped byte slices match across up to `n` bytes
 /// (matching C `strncmp(a, b, n) == 0`).
 pub fn bytes_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
@@ -422,22 +496,26 @@ pub fn bytes_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
     let b = &b[..b.len().min(n)];
     a == b
 }
+
 /// Remove suggestions that, with the text after the bad word, are still flagged.
-pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
-    // SAFETY: Caller passes live `SugInfo` and `GArray` of owned `Suggest` entries.
+pub unsafe fn check(su: *mut SugInfo, target: SugTarget) {
+    // SAFETY: Caller passes live `SugInfo` with valid `badptr`.
     unsafe {
-        if (*gap).len == 0 {
+        let su = &mut *su;
+        let badptr = su.badptr;
+        let list = match target {
+            SugTarget::Main => &mut su.ga,
+            SugTarget::Sound => &mut su.sga,
+        };
+        if list.is_empty() {
             return;
         }
-        let stp: *mut Suggest = (*gap).data.cast();
         let mut longword = [0u8; MAXWLEN + 1];
-        let mut i = (*gap).len - 1;
-        while i >= 0 {
-            let item = stp.add(i as usize);
+        list.retain(|item| {
             // Need to append what follows to check for "the the".
-            let word_bytes = CStr::from_ptr((*item).word.cast()).to_bytes();
-            let prefix = &word_bytes[..((*item).wordlen.max(0) as usize).min(word_bytes.len())];
-            let tail = CStr::from_ptr((*su).badptr.add((*item).orglen as usize).cast()).to_bytes();
+            let word_bytes = item.word_bytes();
+            let prefix = &word_bytes[..(item.wordlen.max(0) as usize).min(word_bytes.len())];
+            let tail = CStr::from_ptr(badptr.add(item.orglen as usize).cast()).to_bytes();
             concat_cstr_truncated(&mut longword, prefix, tail);
             let mut attr = HLF_COUNT;
             lookup::reovim_spell_lookup_check(
@@ -448,56 +526,35 @@ pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
                 ptr::null_mut(),
                 false,
             );
-            if attr != HLF_COUNT {
-                // Remove this entry.
-                allocation::xfree((*item).word.cast());
-                (*gap).len -= 1;
-                if i < (*gap).len {
-                    ptr::copy(item.add(1), item, ((*gap).len - i) as usize);
-                }
-            }
-            i -= 1;
-        }
+            attr == HLF_COUNT
+        });
     }
 }
+
 /// Add a word to the table of banned words.
 pub unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
+    // SAFETY: Caller passes live `SugInfo` and NUL-terminated `word`.
     unsafe {
-        let hash = reovim_hash_hash(word);
-        let word_len = strlen(word);
-        let table = ptr::addr_of_mut!((*su).banned);
-        let hi =
-            hashtab::reovim_hash_lookup_host((*table).array, (*table).mask, word, word_len, hash);
-        if !(*hi).key.is_null() && (*hi).key != hashtab::removed() {
-            // already present
-            return;
-        }
-        let s = allocation::xmemdupz(word.cast(), word_len);
-        hashtab::reovim_hash_add_item_full(table, hi, s, hash);
+        let bytes = CStr::from_ptr(word.cast()).to_bytes();
+        (*su).add_banned_bytes(bytes);
     }
 }
+
 /// Free the info put in `su` by the search.
-pub unsafe fn find_cleanup(su: *mut SugInfo) {
-    unsafe {
-        for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
-            if !(*gap).data.is_null() {
-                for item in items(gap) {
-                    allocation::xfree(item.word.cast());
-                }
-            }
-            garray::ga_clear(gap);
-        }
-        // Free the banned words.
-        hashtab::reovim_hash_clear_all(ptr::addr_of_mut!((*su).banned), 0);
-    }
+pub fn find_cleanup(su: &mut SugInfo) {
+    su.ga.clear();
+    su.sga.clear();
+    su.banned.clear();
 }
+
 /// For the 'spellsuggest' "double" method: add sound-alike scores for the suggestions
 /// found by changing the word.
 pub unsafe fn score_comp_sal(su: *mut SugInfo) {
+    // SAFETY: Caller passes a live `SugInfo` with valid `badptr` and `fbadword`.
     unsafe {
+        let su = &mut *su;
         let mut badsound = [0u8; MAXWLEN];
-        let sga = ptr::addr_of_mut!((*su).sga);
-        garray::ga_grow(sga, (*su).ga.len);
+        su.sga.reserve(su.ga.len());
         // Use the sound-folding of the first language that supports it.
         let slang = first_sal_lang();
         if slang.is_null() {
@@ -506,63 +563,105 @@ pub unsafe fn score_comp_sal(su: *mut SugInfo) {
         // soundfold the bad word
         phonetic::reovim_spell_phonetic_fold(
             slang,
-            (*su).fbadword.as_mut_ptr(),
+            su.fbadword.as_mut_ptr(),
             true,
             badsound.as_mut_ptr(),
         );
-        for i in 0..(*su).ga.len.max(0) as usize {
-            let stp = (*su).ga.data.cast::<Suggest>().add(i);
+        let bad = BadWordView {
+            badptr: su.badptr,
+            badlen: su.badlen,
+            sallang: su.sallang,
+            fbadword: &su.fbadword,
+            sal_badword: &su.sal_badword,
+        };
+        for stp in &su.ga {
             // Case-fold the suggested word, sound-fold it and compute the sound-alike score.
-            let score = sal_score(stp, su, slang, badsound.as_ptr());
+            let score = sal_score(stp, &bad, slang, badsound.as_ptr());
             if score < SCORE_MAXMAX {
-                // Add the suggestion.
-                let sstp = (*sga).data.cast::<Suggest>().add((*sga).len as usize);
-                (*sstp).word = allocation::xmemdupz((*stp).word.cast(), strlen((*stp).word));
-                (*sstp).wordlen = (*stp).wordlen;
-                (*sstp).score = score;
-                (*sstp).altscore = 0;
-                (*sstp).orglen = (*stp).orglen;
-                (*sga).len += 1;
+                su.sga.push(Suggest {
+                    word: stp.word.clone(),
+                    wordlen: stp.wordlen,
+                    orglen: stp.orglen,
+                    score,
+                    altscore: 0,
+                    salscore: false,
+                    had_bonus: false,
+                    slang: ptr::null_mut(),
+                });
             }
         }
     }
 }
+
+/// Pure Safe Rust helper for `score_combine`: interleave `primary` and `secondary`,
+/// deduplicating by word text, and truncate to `maxcount`.
+pub fn interleave_dedup_truncate(
+    primary: Vec<Suggest>,
+    secondary: Vec<Suggest>,
+    maxcount: usize,
+) -> Vec<Suggest> {
+    let mut combined: Vec<Suggest> = Vec::with_capacity(primary.len() + secondary.len());
+    let mut p_iter = primary.into_iter();
+    let mut s_iter = secondary.into_iter();
+    loop {
+        let p_item = p_iter.next();
+        let s_item = s_iter.next();
+        if p_item.is_none() && s_item.is_none() {
+            break;
+        }
+        for item in [p_item, s_item].into_iter().flatten() {
+            if !combined.iter().any(|k| k.word_bytes() == item.word_bytes()) {
+                combined.push(item);
+            }
+        }
+    }
+    combined.truncate(maxcount);
+    combined
+}
+
 /// For the 'spellsuggest' "double" method: combine the results of the two methods into one
 /// list, alternating between them.
 pub unsafe fn score_combine(su: *mut SugInfo) {
+    // SAFETY: Caller passes a live `SugInfo` with valid `badptr`, `badword`, and `fbadword`.
     unsafe {
+        let su = &mut *su;
         let mut badsound = [0u8; MAXWLEN];
-        let ga_p = ptr::addr_of_mut!((*su).ga);
-        let sga_p = ptr::addr_of_mut!((*su).sga);
 
         // Add the alternate score to su_ga.
         let slang = first_sal_lang();
         if slang.is_null() {
             // Using "double" without sound folding.
-            cleanup(ga_p, (*su).maxscore, (*su).maxcount);
+            cleanup(&mut su.ga, su.maxscore, su.maxcount);
             return;
         }
         // soundfold the bad word
         phonetic::reovim_spell_phonetic_fold(
             slang,
-            (*su).fbadword.as_mut_ptr(),
+            su.fbadword.as_mut_ptr(),
             true,
             badsound.as_mut_ptr(),
         );
-        for i in 0..(*ga_p).len.max(0) as usize {
-            let stp = (*ga_p).data.cast::<Suggest>().add(i);
-            (*stp).altscore = sal_score(stp, su, slang, badsound.as_ptr());
-            (*stp).score = if (*stp).altscore == SCORE_MAXMAX {
-                ((*stp).score * 3 + SCORE_BIG) / 4
+        let bad = BadWordView {
+            badptr: su.badptr,
+            badlen: su.badlen,
+            sallang: su.sallang,
+            fbadword: &su.fbadword,
+            sal_badword: &su.sal_badword,
+        };
+        for stp in &mut su.ga {
+            stp.altscore = sal_score(stp, &bad, slang, badsound.as_ptr());
+            stp.score = if stp.altscore == SCORE_MAXMAX {
+                (stp.score * 3 + SCORE_BIG) / 4
             } else {
-                ((*stp).score * 3 + (*stp).altscore) / 4
+                (stp.score * 3 + stp.altscore) / 4
             };
-            (*stp).salscore = false;
+            stp.salscore = false;
         }
 
         // Add the alternate score to su_sga.
-        for stp in items(sga_p) {
-            stp.altscore = suggest_score::edit_score(slang, (*su).badword.as_ptr(), stp.word);
+        for stp in &mut su.sga {
+            stp.altscore =
+                suggest_score::edit_score(slang, su.badword.as_ptr(), stp.word_cstr_ptr());
             stp.score = if stp.score == SCORE_MAXMAX {
                 (SCORE_BIG * 7 + stp.altscore) / 8
             } else {
@@ -573,52 +672,20 @@ pub unsafe fn score_combine(su: *mut SugInfo) {
 
         // Remove bad suggestions, sort the suggestions and truncate at "maxcount" for both
         // lists.
-        check(su, ga_p);
-        cleanup(ga_p, (*su).maxscore, (*su).maxcount);
-        check(su, sga_p);
-        cleanup(sga_p, (*su).maxscore, (*su).maxcount);
+        check(su, SugTarget::Main);
+        cleanup(&mut su.ga, su.maxscore, su.maxcount);
+        check(su, SugTarget::Sound);
+        cleanup(&mut su.sga, su.maxscore, su.maxcount);
 
-        let mut ga = mem::zeroed::<GArray>();
-        garray::ga_init(&mut ga, mem::size_of::<SugInfo>() as i32, 1);
-        garray::ga_grow(&mut ga, (*ga_p).len + (*sga_p).len);
-        let stp: *mut Suggest = ga.data.cast();
-        let mut i = 0;
-        while i < (*ga_p).len || i < (*sga_p).len {
-            // round 1: get a suggestion from su_ga
-            // round 2: get a suggestion from su_sga
-            for gap in [ga_p, sga_p] {
-                if i < (*gap).len {
-                    // Don't add a word if it's already there.
-                    let item = *(*gap).data.cast::<Suggest>().add(i as usize);
-                    let known = (0..ga.len as usize).any(|j| {
-                        CStr::from_ptr((*stp.add(j)).word.cast())
-                            == CStr::from_ptr(item.word.cast())
-                    });
-                    if known {
-                        allocation::xfree(item.word.cast());
-                    } else {
-                        *stp.add(ga.len as usize) = item;
-                        ga.len += 1;
-                    }
-                }
-            }
-            i += 1;
-        }
-        garray::ga_clear(ga_p);
-        garray::ga_clear(sga_p);
-
-        // Truncate the list to the number of suggestions that will be displayed.
-        if ga.len > (*su).maxcount {
-            for i in (*su).maxcount..ga.len {
-                allocation::xfree((*stp.add(i as usize)).word.cast());
-            }
-            ga.len = (*su).maxcount;
-        }
-        (*su).ga = ga;
+        let primary = mem::take(&mut su.ga);
+        let secondary = mem::take(&mut su.sga);
+        su.ga = interleave_dedup_truncate(primary, secondary, su.maxcount.max(0) as usize);
     }
 }
+
 /// Push a copy of the search state one level deeper, starting over at the first byte.
 pub unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
+    // SAFETY: Caller passes a `TryState` stack with room for `depth + 1`.
     unsafe {
         let from = stack.cast::<TryState>().add(depth as usize);
         let to = from.add(1);
@@ -633,8 +700,22 @@ pub unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
 #[cfg(test)]
 mod spell_suggest_list_safe_tests {
     use super::{
-        bytes_prefix_eq, has_ascii_whitespace, skip_non_whitespace_len, strip_ascii_spaces_in_place,
+        SugInfo, Suggest, bytes_prefix_eq, cleanup, find_cleanup, has_ascii_whitespace,
+        interleave_dedup_truncate, skip_non_whitespace_len, strip_ascii_spaces_in_place,
     };
+    use core::ptr;
+
+    fn make_sug(word: &[u8], score: i32, altscore: i32) -> Suggest {
+        Suggest::new(
+            word,
+            word.len() as i32,
+            word.len() as i32,
+            score,
+            altscore,
+            false,
+            ptr::null_mut(),
+        )
+    }
 
     #[test]
     fn bytes_prefix_eq_matches_c_strncmp_semantics() {
@@ -671,5 +752,63 @@ mod spell_suggest_list_safe_tests {
         let mut dst = [0u8; 8];
         super::concat_cstr_truncated(&mut dst, b"hello", b" world");
         assert_eq!(&dst, b"hello w\0");
+    }
+
+    #[test]
+    fn cleanup_sorts_by_score_altscore_and_case_insensitive_word_then_truncates() {
+        let mut list = vec![
+            make_sug(b"zeta", 20, 5),
+            make_sug(b"Beta", 10, 5),
+            make_sug(b"alpha", 10, 5),
+            make_sug(b"gamma", 10, 2),
+        ];
+        let new_max = cleanup(&mut list, 999, 3);
+        assert_eq!(new_max, 10);
+        let words: Vec<&[u8]> = list.iter().map(Suggest::word_bytes).collect();
+        assert_eq!(
+            words,
+            vec![b"gamma".as_slice(), b"alpha".as_slice(), b"Beta".as_slice()]
+        );
+    }
+
+    #[test]
+    fn interleave_dedup_truncate_alternates_and_removes_duplicates() {
+        let primary = vec![
+            make_sug(b"one", 10, 0),
+            make_sug(b"two", 20, 0),
+            make_sug(b"three", 30, 0),
+        ];
+        let secondary = vec![
+            make_sug(b"two", 15, 0),
+            make_sug(b"four", 25, 0),
+            make_sug(b"five", 35, 0),
+        ];
+        let out = interleave_dedup_truncate(primary, secondary, 4);
+        let words: Vec<&[u8]> = out.iter().map(Suggest::word_bytes).collect();
+        assert_eq!(
+            words,
+            vec![
+                b"one".as_slice(),
+                b"two".as_slice(),
+                b"four".as_slice(),
+                b"three".as_slice()
+            ]
+        );
+    }
+
+    #[test]
+    fn suginfo_banned_and_find_cleanup_round_trip() {
+        let mut su = SugInfo::default();
+        assert!(!su.is_banned(b"typo"));
+        su.add_banned_bytes(b"typo");
+        su.add_banned_bytes(b"typo");
+        assert!(su.is_banned(b"typo"));
+        assert_eq!(su.banned.len(), 1);
+        su.ga.push(make_sug(b"type", 10, 0));
+        su.sga.push(make_sug(b"tape", 20, 0));
+        find_cleanup(&mut su);
+        assert!(su.ga.is_empty());
+        assert!(su.sga.is_empty());
+        assert!(su.banned.is_empty());
     }
 }

@@ -4,7 +4,7 @@ use crate::spell_characters as characters;
 use crate::spell_dictionary::OFF_BUF_LANGP;
 use crate::spell_lookup as lookup;
 use crate::spell_phonetic as phonetic;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
@@ -22,7 +22,6 @@ use reovim_base::allocation;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::{
     garray::{self, GArray},
-    hashtab,
     libc_ext::fclose,
     text, utf8,
 };
@@ -131,20 +130,21 @@ pub unsafe fn check_sps() -> i32 {
     }
 }
 unsafe fn finish_list(su: *mut SugInfo) {
+    // SAFETY: Caller passes a live `SugInfo`.
     unsafe {
         // Remove bogus suggestions, sort and truncate at "maxcount".
-        let ga = ptr::addr_of_mut!((*su).ga);
-        suggest_list::check(su, ga);
-        suggest_list::cleanup(ga, (*su).maxscore, (*su).maxcount);
+        suggest_list::check(su, SugTarget::Main);
+        suggest_list::cleanup(&mut (*su).ga, (*su).maxscore, (*su).maxcount);
     }
 }
 unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32) {
+    // SAFETY: `ctx` is a live `*mut SugInfo` and `word` is NUL-terminated.
     unsafe {
         let su = ctx.cast::<SugInfo>();
         if score >= 0 && score <= (*su).maxscore {
             suggest_list::add(
                 su,
-                ptr::addr_of_mut!((*su).ga),
+                SugTarget::Main,
                 word,
                 (*su).badlen,
                 score,
@@ -199,7 +199,7 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
                 }
                 suggest_list::add(
                     su,
-                    ptr::addr_of_mut!((*su).ga),
+                    SugTarget::Main,
                     p,
                     (*su).badlen,
                     SCORE_FILE,
@@ -240,7 +240,7 @@ unsafe fn try_special(su: *mut SugInfo) {
             // Give a soundalike score of 0, compute the score as if deleting one character.
             suggest_list::add(
                 su,
-                ptr::addr_of_mut!((*su).ga),
+                SugTarget::Main,
                 word.as_ptr(),
                 (*su).badlen,
                 (3 * SCORE_REP) / 4,
@@ -310,7 +310,7 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
             suggest_sound::prep();
             (*su).sfmaxscore = SCORE_MAXINIT * 3;
             for (round, max) in SCORE_SFMAX.iter().enumerate() {
-                if round > 0 && (*su).ga.len >= suggest_list::clean_count(&*su) {
+                if round > 0 && (*su).ga.len() >= suggest_list::clean_count(&*su).max(0) as usize {
                     break;
                 }
                 (*su).maxscore = *max;
@@ -328,7 +328,7 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() = false;
         }
 
-        if flags & SPS_DOUBLE == 0 && (*su).ga.len != 0 {
+        if flags & SPS_DOUBLE == 0 && !(*su).ga.is_empty() {
             if flags & SPS_BEST != 0 {
                 // Adjust the word score for how it sounds like.
                 suggest_list::rescore(su);
@@ -389,14 +389,10 @@ pub unsafe fn find_suggest(
         let mut did_intern = false;
 
         // Set the info in "*su".
-        ptr::write_bytes(su, 0, 1);
-        for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
-            garray::ga_init(gap, mem::size_of::<Suggest>() as i32, 10);
-        }
+        *su = SugInfo::default();
         if *badptr == 0 {
             return;
         }
-        hashtab::reovim_hash_init(ptr::addr_of_mut!((*su).banned));
 
         (*su).badptr = badptr;
         (*su).badlen = if badlen != 0 {
@@ -469,7 +465,7 @@ pub unsafe fn find_suggest(
             );
             suggest_list::add(
                 su,
-                ptr::addr_of_mut!((*su).ga),
+                SugTarget::Main,
                 buf.as_ptr(),
                 (*su).badlen,
                 SCORE_ICASE,
@@ -541,20 +537,21 @@ unsafe fn suggest_list_of(
     interactive: bool,
 ) {
     unsafe {
-        let mut sug = mem::zeroed::<SugInfo>();
+        let mut sug = SugInfo::default();
         find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
 
         // Make room in "gap".
-        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, sug.ga.len + 1);
-        garray::ga_grow(gap, sug.ga.len);
-        for i in 0..sug.ga.len.max(0) as usize {
-            let stp = &*sug.ga.data.cast::<Suggest>().add(i);
+        let count = sug.ga.len() as i32;
+        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, count + 1);
+        garray::ga_grow(gap, count);
+        for stp in &sug.ga {
             // The suggested word may replace only part of "word", add the not replaced part.
-            let head = bytes(stp.word);
+            let head = stp.word_bytes();
             let tail = bytes(sug.badptr.add(stp.orglen as usize));
             let wlen = stp.wordlen as usize;
             let wcopy = allocation::xmalloc(wlen + tail.len() + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len() + 1);
+            ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len());
+            *wcopy.add(head.len()) = 0;
             ptr::copy_nonoverlapping(tail.as_ptr(), wcopy.add(wlen), tail.len() + 1);
             *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = wcopy;
             (*gap).len += 1;

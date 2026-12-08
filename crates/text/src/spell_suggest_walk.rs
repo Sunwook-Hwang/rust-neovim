@@ -3,7 +3,7 @@
 use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
 use crate::spell_models::FromTo;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP};
 use crate::upcalls::{
@@ -21,8 +21,7 @@ use reovim_base::grapheme::utf_iscomposing_legacy as utf_iscomposing;
 use reovim_base::{
     garray::GArray,
     grapheme::{self, utf8proc_grapheme_break_stateful},
-    hash::reovim_hash_hash,
-    hashtab, text_unicode, unicode, utf8,
+    text_unicode, unicode, utf8,
 };
 use std::time::{Duration, Instant};
 
@@ -279,16 +278,9 @@ unsafe fn trie_walk(
             p.offset(-((utf_head_off(s, p.sub(1)) + 1) as isize))
         };
         // True if a word appears in the list of banned words.
-        let table = ptr::addr_of_mut!((*su).banned);
+        let su_banned: *const SugInfo = su;
         let was_banned = |word: *const u8| -> bool {
-            let hi = hashtab::reovim_hash_lookup_host(
-                (*table).array,
-                (*table).mask,
-                word,
-                strlen(word),
-                reovim_hash_hash(word),
-            );
-            !(*hi).key.is_null() && (*hi).key != hashtab::removed()
+            (*su_banned).is_banned(CStr::from_ptr(word.cast()).to_bytes())
         };
 
         let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far
@@ -562,7 +554,7 @@ unsafe fn trie_walk(
                                     if newscore <= (*su).maxscore {
                                         suggest_list::add(
                                             su,
-                                            ptr::addr_of_mut!((*su).ga),
+                                            SugTarget::Main,
                                             preword,
                                             i32::from((*sp).splitfidx) - repextra,
                                             newscore,
@@ -728,7 +720,7 @@ unsafe fn trie_walk(
                                 if score <= (*su).maxscore {
                                     suggest_list::add(
                                         su,
-                                        ptr::addr_of_mut!((*su).ga),
+                                        SugTarget::Main,
                                         preword,
                                         i32::from((*sp).fidx) - repextra,
                                         score,
@@ -751,7 +743,7 @@ unsafe fn trie_walk(
 
                                             suggest_list::add(
                                                 su,
-                                                ptr::addr_of_mut!((*su).ga),
+                                                SugTarget::Main,
                                                 preword,
                                                 i32::from((*sp).fidx) - repextra,
                                                 score + SCORE_ICASE,

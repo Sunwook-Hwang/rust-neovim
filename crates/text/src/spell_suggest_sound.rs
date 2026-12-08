@@ -3,7 +3,7 @@
 use crate::spell_characters as characters;
 use crate::spell_models::Slang;
 use crate::spell_phonetic as phonetic;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
 use crate::upcalls::{
@@ -395,7 +395,7 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
                     if score <= (*su).maxscore {
                         suggest_list::add(
                             su,
-                            ptr::addr_of_mut!((*su).sga),
+                            SugTarget::Sound,
                             p,
                             (*su).badlen,
                             score,
@@ -439,7 +439,7 @@ pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32,
                         if goodscore <= (*su).sfmaxscore {
                             suggest_list::add(
                                 su,
-                                ptr::addr_of_mut!((*su).ga),
+                                SugTarget::Main,
                                 p,
                                 (*su).badlen,
                                 goodscore,
