@@ -323,8 +323,7 @@ fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let mut flags = [false; 3];
     if let Some(arg0) = args.get(0) {
         if arg0.kind() == DICT {
-            // SAFETY: `arg0` has `kind == DICT` on the editor main thread.
-            if let Some(dict) = unsafe { DictRef::from_raw((*arg0.as_ptr()).data.dict) } {
+            if let Some(dict) = arg0.as_dict() {
                 for (i, key) in [b"buflisted".as_slice(), b"bufloaded", b"bufmodified"]
                     .iter()
                     .enumerate()

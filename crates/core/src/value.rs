@@ -217,6 +217,16 @@ impl<'a> ValueRef<'a> {
         self.0.scalar_snapshot()
     }
 
+    /// Returns a borrowed [`DictRef`] if this value is a non-null Vimscript `Dict`.
+    #[inline]
+    pub fn as_dict(self) -> Option<DictRef<'a>> {
+        if self.0.kind != DICT {
+            return None;
+        }
+        // SAFETY: `self.0.kind == DICT` guarantees `self.0.data.dict` is the active union member.
+        unsafe { DictRef::from_raw(self.0.data.dict) }
+    }
+
     #[inline]
     fn number_with_error(self, error: Option<&mut bool>) -> i64 {
         let err_ptr = error.map_or(ptr::null_mut(), |e| e as *mut bool);
