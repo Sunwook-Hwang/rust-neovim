@@ -5,7 +5,7 @@ use crate::spell_dictionary;
 use crate::spell_language as language;
 use crate::spell_navigation as navigation;
 use crate::spell_suggest_drive::{self as suggest_drive, sps_limit};
-use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::sps_flags;
 use crate::spell_suggest_walk::spell_suggest_timeout;
@@ -24,7 +24,7 @@ use crate::upcalls::{
     reovim_upcall_l3_utf_head_off as utf_head_off,
     reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush, reovim_upcall_l6u_has as ui_has,
 };
-use core::ptr;
+use core::{mem, ptr};
 use reovim_base::{allocation, text};
 
 unsafe fn reovim_spell_sugcommand_message(kind: i32, n: i32, text: *const u8) {
@@ -121,7 +121,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
     unsafe {
         let flags = sps_flags.load(core::sync::atomic::Ordering::Relaxed);
         let rl = sugcmd_choose_begin(sug.badlen, sug.badptr);
-        let count = sug.ga.len() as i32;
+        let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
         let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
             text.truncate(IOSIZE - 1);
@@ -132,9 +132,9 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32
             sugcmd_msg_puts(text.as_ptr());
             text.clear();
         };
-        for (i, stp) in sug.ga.iter().enumerate() {
-            let i = i as i32;
-            let word = stp.word_bytes();
+        for i in 0..count {
+            let stp = &*sug.ga.data.cast::<Suggest>().add(i as usize);
+            let word = bytes(stp.word);
             let mut wcopy = word[..word.len().min(MAXWLEN)].to_vec();
             let el = sug.badlen - stp.orglen;
             if el > 0 && stp.wordlen + el <= MAXWLEN as i32 {
@@ -281,13 +281,12 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
 
             let mut len = 0usize;
             let curline = sugcmd_cursor_line(&mut len);
-            let mut line_buf = Vec::with_capacity(len + 1);
-            line_buf.extend_from_slice(core::slice::from_raw_parts(curline, len));
-            line_buf.push(0);
-            let line = line_buf.as_mut_ptr();
+            let line = allocation::xmalloc(len + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(curline, line, len);
+            *line.add(len) = 0;
             spell_suggest_timeout.store(5000, core::sync::atomic::Ordering::Relaxed);
 
-            let mut sug = SugInfo::default();
+            let mut sug = mem::zeroed::<SugInfo>();
             let limit = sps_limit
                 .load(core::sync::atomic::Ordering::Relaxed)
                 .min(rows - 2);
@@ -303,20 +302,19 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
 
             let mut selected = count;
             msg_ext_set_kind(c"confirm".as_ptr().cast());
-            let sug_count = sug.ga.len() as i32;
-            if sug_count <= 0 {
+            if sug.ga.len <= 0 {
                 reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
             } else if count > 0 {
-                if count > sug_count {
-                    reovim_spell_sugcommand_message(M_ONLY, sug_count, ptr::null());
+                if count > sug.ga.len {
+                    reovim_spell_sugcommand_message(M_ONLY, sug.ga.len, ptr::null());
                 }
             } else {
                 selected = choose(&sug, msg_scroll_save, verbose_level);
             }
 
-            if selected > 0 && selected <= sug_count && sugcmd_undo_save_cursor() {
-                let stp = &sug.ga[selected as usize - 1];
-                let word = stp.word_bytes();
+            if selected > 0 && selected <= sug.ga.len && sugcmd_undo_save_cursor() {
+                let stp = *sug.ga.data.cast::<Suggest>().add(selected as usize - 1);
+                let word = bytes(stp.word);
                 let after = sug.badptr.add(stp.orglen as usize);
                 spell_dictionary::clear_repl_pair();
                 if sug.badlen > stp.orglen {
@@ -337,8 +335,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                         .cast::<u8>();
                 let col = sug.badptr.offset_from(line) as usize;
                 ptr::copy(line, p, col);
-                ptr::copy_nonoverlapping(word.as_ptr(), p.add(col), word.len());
-                *p.add(col + word.len()) = 0;
+                ptr::copy_nonoverlapping(word.as_ptr(), p.add(col), word.len() + 1);
                 let tail = bytes(after);
                 ptr::copy_nonoverlapping(tail.as_ptr(), p.add(col + word.len()), tail.len() + 1);
 
@@ -356,6 +353,7 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             }
 
             suggest_list::find_cleanup(&mut sug);
+            allocation::xfree(line.cast());
         }
         *spell_slot() = wo_spell_save;
     }
