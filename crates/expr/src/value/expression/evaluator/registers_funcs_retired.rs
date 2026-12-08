@@ -24,11 +24,14 @@ fn register_name(num: i32) -> i32 {
 }
 
 /// `get_register_name(get_unname_register())`.
-pub unsafe extern "C" fn reovim_register_unnamed_name() -> i32 {
-    register_name(unsafe { get_unname_register() })
+pub(super) fn unnamed_name() -> i32 {
+    // SAFETY: L5 register lookup on the main thread.
+    let raw = unsafe { get_unname_register() };
+    register_name(raw)
 }
 /// `get_yank_register(name, YREG_YANK)`.
-pub unsafe extern "C" fn reovim_register_select_yank(name: i32) {
+pub(super) fn select_yank(name: i32) {
+    // SAFETY: L5 register selection on the main thread.
     unsafe {
         get_yank_register(name, YREG_YANK);
     }

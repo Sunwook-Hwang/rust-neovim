@@ -588,7 +588,7 @@ builtin_wrappers_no_host!(
 
 builtin_wrappers!(&raw const reovim_gc_host; f_garbagecollect => gc::reovim_f_garbagecollect);
 builtin_wrappers!(&raw const reovim_lvalue_host; f_islocked => lvalue::reovim_f_islocked);
-builtin_wrappers!(&raw const reovim_provider_host;
+builtin_wrappers!(@nohost;
     f_py3eval => provider::reovim_f_py3eval,
     f_perleval => provider::reovim_f_perleval,
     f_rubyeval => provider::reovim_f_rubyeval,
@@ -600,7 +600,7 @@ builtin_wrappers!(&raw const reovim_timer_host;
     f_timer_stop => timer::reovim_f_timer_stop,
     f_timer_stopall => timer::reovim_f_timer_stopall,
 );
-builtin_wrappers!(&raw const reovim_prompt_host;
+builtin_wrappers!(@nohost;
     f_prompt_getprompt => prompt::reovim_f_prompt_getprompt,
     f_prompt_getinput => prompt::reovim_f_prompt_getinput,
 );
