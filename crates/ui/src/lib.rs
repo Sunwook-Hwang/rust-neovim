@@ -173,8 +173,7 @@ pub mod upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
-        // SAFETY: Caller invokes during editor startup after compositor init.
-        unsafe { crate::compositor::ui_comp_syn_init() }
+        crate::compositor::ui_comp_syn_init();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_init")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {

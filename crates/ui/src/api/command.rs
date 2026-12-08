@@ -95,11 +95,11 @@ unsafe fn parse_map(arg: *const u8, arena: *mut Arena) -> Array {
 fn is_ascii_blank(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| matches!(b, b' ' | b'\t'))
 }
-unsafe fn iswhite(s: String) -> bool {
+fn iswhite(s: String) -> bool {
     if s.size == 0 || s.data.is_null() {
         return true;
     }
-    // SAFETY: Caller supplies a valid `ApiString` with `s.size` readable bytes.
+    // SAFETY: `s` is a valid `ApiString` with `s.size` readable bytes.
     let raw = unsafe { slice::from_raw_parts(s.data, s.size) };
     is_ascii_blank(raw)
 }
@@ -531,13 +531,17 @@ fn boolean(b: bool) -> Object {
         data: ApiData { boolean: b },
     }
 }
-unsafe fn push(a: &mut Array, v: Object) {
+fn push(a: &mut Array, v: Object) {
+    assert!(!a.items.is_null() && a.size < a.capacity);
+    // SAFETY: `a.items` is non-null and `a.size < a.capacity` is checked above.
     unsafe {
         a.items.add(a.size).write(v);
         a.size += 1;
     }
 }
-unsafe fn put(d: &mut Dict, key: &CStr, v: Object) {
+fn put(d: &mut Dict, key: &CStr, v: Object) {
+    assert!(!d.items.is_null() && d.size < d.capacity);
+    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
     unsafe {
         d.items.add(d.size).write(crate::decoration::ApiPair {
             key: String {

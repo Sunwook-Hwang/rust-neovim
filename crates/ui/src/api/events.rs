@@ -8,13 +8,14 @@ const VV_TERMRESPONSE: i32 = 11;
 
 use crate::autocmd::retired::do_termresponse_autocmd;
 
-unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
+fn log_error(channel: u64, _kind: i64, message: String) {
     // ELOG(...) from the retired api/events.c helper (LOGLVL_ERR == 4).
     let text: *const u8 = if message.size != 0 {
         message.data
     } else {
         c"".as_ptr().cast()
     };
+    // SAFETY: `text` is either a valid `ApiString` data pointer or a static empty C string.
     unsafe {
         let msg = crate::logging::cstr_lossy(text);
         crate::logging::log_fmt(
@@ -31,7 +32,7 @@ unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
 /// # Safety
 /// Retains the Neovim `nvim_error_event` entry point contract.
 pub unsafe extern "C" fn nvim_error_event(channel: u64, kind: i64, message: String) {
-    unsafe { log_error(channel, kind, message) }
+    log_error(channel, kind, message);
 }
 
 /// # Safety

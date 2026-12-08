@@ -68,8 +68,9 @@ fn borrowed(key: &CStr) -> String {
     }
 }
 
-unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
-    // SAFETY: Caller allocated `d` with capacity exceeding `d.size`.
+fn put(d: &mut Dict, key: &CStr, value: Object) {
+    assert!(!d.items.is_null() && d.size < d.capacity);
+    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
     unsafe {
         d.items.add(d.size).write(Pair {
             key: borrowed(key),
@@ -79,8 +80,9 @@ unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
     }
 }
 
-unsafe fn add(a: &mut Array, value: Object) {
-    // SAFETY: Caller allocated `a` with capacity exceeding `a.size`.
+fn add(a: &mut Array, value: Object) {
+    assert!(!a.items.is_null() && a.size < a.capacity);
+    // SAFETY: `a.items` is non-null and `a.size < a.capacity` is checked above.
     unsafe {
         a.items.add(a.size).write(value);
         a.size += 1;
@@ -147,8 +149,8 @@ fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
     guard
 }
 
-pub(crate) unsafe fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> String {
-    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `src` on the main editor thread.
+pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> String {
+    // SAFETY: Main-thread Vimscript execution with valid `ApiString` `src` and live `Error` `e`.
     unsafe {
         let output = o.output;
         let (silent, redirect, capture, column) = (
@@ -268,16 +270,16 @@ pub(crate) unsafe fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Er
     }
 }
 
-unsafe fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
-    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `src` on the main editor thread.
-    unsafe {
-        let text = exec_impl(id, src, o, e);
-        let mut d = Dict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        if e.kind == -1 && o.output {
+fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
+    let text = exec_impl(id, src, o, e);
+    let mut d = Dict {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    if e.kind == -1 && o.output {
+        // SAFETY: Allocates a 1-entry heap `Dict` and writes its single `"output"` pair.
+        unsafe {
             d.items = allocation::reovim_xmalloc(mem::size_of::<Pair>()).cast();
             d.capacity = 1;
             // This result is heap-owned and api_free_dict frees its keys too.
@@ -289,12 +291,12 @@ unsafe fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
             });
             d.size = 1;
         }
-        d
     }
+    d
 }
 
-pub(crate) unsafe fn command(cmd: String, e: &mut Error) {
-    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `cmd` on the main editor thread.
+pub(crate) fn command(cmd: String, e: &mut Error) {
+    // SAFETY: Main-thread command execution with valid `ApiString` `cmd` and live `Error` `e`.
     unsafe {
         let mut s = helpers::TryState::default();
         begin(&mut s);

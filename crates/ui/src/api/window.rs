@@ -596,8 +596,9 @@ fn set_hl_ns(id: i32, ns: i64, e: &mut Error) {
         screen::reovim_redraw_later(p, 40i32);
     }
 }
-unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
-    // SAFETY: Caller pre-allocated `d.items` with `d.size < d.capacity`.
+fn put(d: &mut Dict, key: &CStr, value: Object) {
+    assert!(!d.items.is_null() && d.size < d.capacity);
+    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
     unsafe {
         d.items.add(d.size).write(Pair {
             key: String {

@@ -180,17 +180,18 @@ unsafe fn array_slice<'a>(arr: Array) -> &'a [Object] {
     }
 }
 
-unsafe fn commands_slice(cmds: &Commands) -> &[Command] {
+fn commands_slice(cmds: &Commands) -> &[Command] {
     if cmds.items.is_null() || cmds.size == 0 {
         &[]
     } else {
-        // SAFETY: Caller guarantees `cmds.items` points to `cmds.size` initialized `Command`s.
+        // SAFETY: `cmds` is a valid `Commands` buffer returned by `aucmd_get` for `cmds.size` entries.
         unsafe { core::slice::from_raw_parts(cmds.items, cmds.size) }
     }
 }
 
-unsafe fn put(d: &mut Dict, k: &CStr, v: Object) {
-    // SAFETY: Caller allocated `d` with sufficient arena capacity for this key/value pair.
+fn put(d: &mut Dict, k: &CStr, v: Object) {
+    assert!(!d.items.is_null() && d.size < d.capacity);
+    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
     unsafe {
         d.items.add(d.size).write(Pair {
             key: String {
@@ -237,8 +238,8 @@ unsafe fn unpack(v: Object, k: &CStr, required_value: bool, a: *mut Arena, e: &m
     }
 }
 
-unsafe fn group(v: Object, e: &mut Error) -> i32 {
-    // SAFETY: Caller passes a valid API `Object` `v` and live `Error` `e` on the main thread.
+fn group(v: Object, e: &mut Error) -> i32 {
+    // SAFETY: Main-thread augroup lookup with valid API `Object` `v` and live `Error` `e`.
     unsafe {
         match v.kind {
             0 => AUGROUP_DEFAULT,
@@ -271,8 +272,8 @@ unsafe fn group(v: Object, e: &mut Error) -> i32 {
     }
 }
 
-unsafe fn event(v: Object, e: &mut Error) -> i32 {
-    // SAFETY: Caller passes a string API `Object` `v` and live `Error` `e` on the main thread.
+fn event(v: Object, e: &mut Error) -> i32 {
+    // SAFETY: Main-thread event lookup with valid API string `Object` `v` and live `Error` `e`.
     unsafe {
         let id = event_name2nr_str(v.data.string);
         if id >= NUM_EVENTS {
@@ -407,8 +408,8 @@ fn del(id: i64, e: &mut Error) {
     }
 }
 
-unsafe fn group_del_name(name: String, e: &mut Error) {
-    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `name` and live `Error` `e`.
+fn group_del_name(name: String, e: &mut Error) {
+    // SAFETY: Main-thread augroup deletion with valid `ApiString` `name` and live `Error` `e`.
     unsafe {
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
@@ -432,8 +433,8 @@ fn group_del_id(id: i64, e: &mut Error) {
     }
 }
 
-unsafe fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> i64 {
-    // SAFETY: Caller passes a valid NUL-terminated `ApiString` `name` and live `Error` `e`.
+fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> i64 {
+    // SAFETY: Main-thread augroup creation with valid `ApiString` `name` and live `Error` `e`.
     unsafe {
         let clear = o.present & GROUP_CLEAR == 0 || o.clear;
         let old = helpers::sctx(channel);

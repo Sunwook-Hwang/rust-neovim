@@ -80,8 +80,9 @@ fn expect(e: &mut Error, key: &CStr, want: *const u8, kind: i32) {
     // SAFETY: `key` and `want` are valid NUL-terminated C strings.
     unsafe { helpers::expected(e, key.as_ptr().cast(), want, helpers::typename(kind)) }
 }
-unsafe fn add(a: &mut Array, o: Object) {
-    // SAFETY: Caller pre-allocated `a.items` with `a.size < a.capacity`.
+fn add(a: &mut Array, o: Object) {
+    assert!(!a.items.is_null() && a.size < a.capacity);
+    // SAFETY: `a.items` is non-null and `a.size < a.capacity` is checked above.
     unsafe {
         a.items.add(a.size).write(o);
         a.size += 1;
@@ -90,8 +91,7 @@ unsafe fn add(a: &mut Array, o: Object) {
 use super::helpers::reovim_api_find_buffer_by_handle as buffer;
 use super::helpers::reovim_api_find_window_by_handle as window;
 fn exec(id: u64, src: String, output: bool, e: &mut Error) -> String {
-    // SAFETY: Caller supplies a valid API `src` string and `e` out-param on the main thread.
-    unsafe { vimscript::exec_impl(id, src, &vimscript::ExecOptions { output }, e) }
+    vimscript::exec_impl(id, src, &vimscript::ExecOptions { output }, e)
 }
 fn command_output(id: u64, src: String, e: &mut Error) -> String {
     exec(id, src, true, e)
