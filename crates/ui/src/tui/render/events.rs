@@ -4,10 +4,7 @@ use crate::{
     allocation::xrealloc,
     decoration::ApiString,
     event::{loop_state, runtime},
-    grid::{
-        controller::abi::reovim_grid_schar_cache_clear_if_full,
-        tui::{ugrid_clear, ugrid_clear_chunk, ugrid_resize, ugrid_scroll},
-    },
+    grid::controller::abi::reovim_grid_schar_cache_clear_if_full,
     highlight::HlAttrs,
     storage::updates::Vector,
     ui_client::reovim_ui_client_set_size,
@@ -197,7 +194,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, hei
         let h = super::super::retired::grid_events_host();
         let g = grid(tui);
         clear_pending_wraps();
-        ugrid_resize(g, width as i32, height as i32);
+        (*g).resize(width as i32, height as i32);
         let v = regions(tui);
         for i in 0..(*v).size {
             let r = &mut *(*v).items.add(i);
@@ -223,7 +220,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, hei
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
     unsafe {
         let h = super::super::retired::render_host();
-        ugrid_clear(grid(tui));
+        (*grid(tui)).clear();
         reovim_grid_schar_cache_clear_if_full();
         (*regions(tui)).size = 0;
         clear_pending_wraps();
@@ -272,12 +269,12 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
         let full = fullwidth && top == 0 && bot == read::<i32>(tui, r.height) - 1;
         if (*regions(tui)).size > 0 {
             if region_covered_by_invalid(tui, top, bot + 1, left, right + 1) {
-                ugrid_scroll(grid(tui), top, bot, left, right, rows as i32);
+                (*grid(tui)).scroll(top, bot, left, right, rows as i32);
                 return;
             }
             flush_invalid_regions(tui);
         }
-        ugrid_scroll(grid(tui), top, bot, left, right, rows as i32);
+        (*grid(tui)).scroll(top, bot, left, right, rows as i32);
         let lr = read::<bool>(tui, super::super::retired::modes().margins)
             && read::<bool>(tui, h.can_set_lr_margin);
         if !read::<bool>(tui, h.can_scroll)
@@ -405,7 +402,7 @@ unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
     unsafe {
         let g = grid(tui);
         let h = super::super::retired::render_host();
-        let line = *(*g).cells.add(row as usize);
+        let line = (*g).row_slice(row as usize).as_ptr();
         let width = read::<i32>(tui, h.width);
         let safe_right = right.min(width - 1);
         let mut run_buf = [0u8; 256];
@@ -462,7 +459,7 @@ unsafe fn flush_invalid_regions(tui: Tui) {
                 continue;
             }
             for row in top..bot {
-                let line = *(*g).cells.add(row as usize);
+                let line = (*g).row_slice(row as usize).as_ptr();
                 let attr = (*line.add((right - 1) as usize)).attr;
                 let mut col = right;
                 while col > left {
@@ -510,16 +507,16 @@ pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
     unsafe {
         let g = grid(tui);
         let row = row as i32;
-        let line = *(*g).cells.add(row as usize);
+        let line = (*g).row_slice_mut(row as usize);
         for i in start..end {
             let off = (i - start) as usize;
-            line.add(i as usize).write(Cell {
+            line[i as usize] = Cell {
                 data: *chunk.add(off),
                 attr: *attrs.add(off),
-            });
+            };
         }
         if clear > end {
-            ugrid_clear_chunk(g, row, end as i32, clear as i32, attr as i32);
+            (*g).clear_chunk(row, end as i32, clear as i32, attr as i32);
         }
         let span_right = clear.max(end) as i32;
         reovim_tui_invalidate(tui, row, row + 1, start as i32, span_right);

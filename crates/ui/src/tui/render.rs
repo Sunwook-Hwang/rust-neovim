@@ -97,9 +97,8 @@ pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, 
 unsafe extern "C" fn reovim_tui_cheap_to_print(tui: Tui, row: i32, col: i32, next: i32) -> bool {
     unsafe {
         let h = super::retired::render_host();
-        let line = *(*grid(tui)).cells.add(row as usize);
-        for c in col..col + next {
-            let cell = *line.add(c as usize);
+        let line = (*grid(tui)).row_slice(row as usize);
+        for &cell in &line[col as usize..(col + next) as usize] {
             if (h.differ)(
                 tui,
                 cell.attr,

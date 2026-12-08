@@ -136,7 +136,7 @@ struct TuiData {
     attrs: [u64; 3], // kvec_t(HlAttrs)
     print_attr_id: i32,
     input: TermInput,
-    grid: [u64; 4], // UGrid
+    grid: crate::grid::tui::Grid,
     term: *mut u8,
     ti: [u64; TERMINFO_ENTRY_SIZE / 8],
     ti_arena: [u64; 4], // Arena

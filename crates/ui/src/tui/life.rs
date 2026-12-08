@@ -12,7 +12,7 @@ use crate::{
     },
     decoration::ApiString,
     event::{loop_state as lp, multiqueue as q, runtime, watchers},
-    grid::tui::{ugrid_free, ugrid_init},
+    grid::tui::Grid,
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
     maps::reovim_set_destroy,
@@ -96,7 +96,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
             device::reovim_tui_tk_ti_getstr
                 as unsafe extern "C" fn(*const u8, *const u8, Tui) -> *const u8,
         );
-        ugrid_init(tui.byte_add(h.grid).cast());
+        tui.byte_add(h.grid).cast::<Grid>().write(Grid::new());
         reovim_tui_terminal_start(tui);
         let timer = tui.byte_add(h.startup_delay_timer);
         legacy::init_timer(legacy::raw_loop(loop_), timer);
@@ -324,7 +324,7 @@ unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
 pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
     unsafe {
         let h = super::retired::life_host();
-        ugrid_free(tui.byte_add(h.grid).cast());
+        ptr::drop_in_place(tui.byte_add(h.grid).cast::<Grid>());
         xfree(
             (*tui.byte_add(h.invalid_regions).cast::<Vector<u8>>())
                 .items

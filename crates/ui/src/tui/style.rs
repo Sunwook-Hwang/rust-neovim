@@ -255,9 +255,9 @@ pub unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
         output::reovim_tui_terminfo_out(tui, h.clear_screen);
         for row in 0..(*g).height {
             render::reovim_tui_cursor_goto(tui, row, 0);
-            let line = *(*g).cells.add(row as usize);
-            for col in 0..(*g).width {
-                let cell = *line.add(col as usize);
+            let width = (*g).width as usize;
+            for col in 0..width {
+                let cell = (*g).row_slice(row as usize)[col];
                 let mut buf = [0u8; 32];
                 reovim_grid_schar_get(buf.as_mut_ptr(), cell.data);
                 render::reovim_tui_print_cell(tui, buf.as_ptr(), cell.attr);
