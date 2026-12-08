@@ -14,11 +14,11 @@ pub use legacy::stdio as reovim_event_libuv_proc_libuv_proc_stdio;
 
 /// # Safety
 /// The editor owns the `LibuvProc` across spawn and the exit callback.
-pub unsafe fn spawn(p: *mut c_void) -> i32 {
+pub unsafe fn reovim_event_libuv_proc_libuv_proc_spawn(p: *mut c_void) -> i32 {
     // SAFETY: The editor still owns the LibuvProc across spawn and the exit callback.
     unsafe { legacy::spawn(p, legacy::process_exited) }
 }
-pub use self::spawn as reovim_event_libuv_proc_libuv_proc_spawn;
+pub use self::reovim_event_libuv_proc_libuv_proc_spawn as spawn;
 
 fn compute_exit_status(status: i64, signal: i32, win_exit_signal: u8, windows: bool) -> i32 {
     let effective_signal = if windows {
