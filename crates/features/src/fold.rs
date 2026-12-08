@@ -49,6 +49,11 @@ pub mod host {
             .cast()
     }
     #[inline(always)]
+    pub(crate) fn current_window() -> *mut c_void {
+        // SAFETY: Runs on the editor main thread where `curwin` is initialized.
+        unsafe { *current() }
+    }
+    #[inline(always)]
     pub(crate) fn foldclose() -> *const *const u8 {
         crate::startup::globals_retired::p_fcl
             .get()
@@ -605,14 +610,26 @@ fn close_recursive_safe(folds: &mut [Fold], line: i32, level: i32) -> bool {
     }
     changed
 }
+#[inline]
+fn live_window(window: *mut c_void) -> reovim_state::typed_refs::LiveWindow<'static> {
+    // SAFETY: Caller passes a live `win_T` pointer on the editor main thread.
+    unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).as_live() }
+}
+
+#[inline]
+fn live_window_mut(window: *mut c_void) -> reovim_state::typed_refs::LiveWindowMut<'static> {
+    // SAFETY: Caller passes a live `win_T` pointer on the editor main thread.
+    unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).as_live_mut() }
+}
+
+#[inline]
+fn method_matches(foldmethod: &[u8], index: usize, character: u8) -> bool {
+    !foldmethod.is_empty() && foldmethod.get(index) == Some(&character)
+}
+
 pub(crate) fn method(window: *mut c_void, index: usize, character: u8) -> bool {
-    // SAFETY: `window` is a live `win_T` whose `w_p_fdm` points to a valid NUL-terminated foldmethod string.
-    unsafe {
-        let name = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::FOLDMETHOD)
-            .cast::<*const u8>();
-        *name != 0 && *name.add(index) == character
-    }
+    let foldmethod = live_window(window).read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
+    method_matches(foldmethod, index, character)
 }
 pub(super) fn fold_level_window(window: *mut c_void, line: i32) -> i32 {
     // SAFETY: `window` is a live `win_T` with an initialized `w_folds` growarray.
@@ -668,15 +685,10 @@ pub fn reovim_fold_method_diff(window: *mut c_void) -> bool {
 
 /// Native services surrounding the Rust fold state machine.
 fn check_update(window: *mut c_void) {
-    // SAFETY: `window` is a live `win_T` on the editor main thread.
-    unsafe {
-        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::FOLDINVALID)
-        {
-            update_folds(window, 1, i32::MAX);
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .field(reovim_state::typed_refs::win::FOLDINVALID) = false;
-        }
+    let mut w = live_window_mut(window);
+    if w.read(reovim_state::typed_refs::win::FOLDINVALID) {
+        update_folds(window, 1, i32::MAX);
+        w.write(reovim_state::typed_refs::win::FOLDINVALID, false);
     }
 }
 fn check_small_safe(
@@ -851,23 +863,20 @@ fn new_level_window(window: *mut c_void) {
     }
 }
 pub(super) fn fold_level(line: i32) -> i32 {
-    // SAFETY: Runs on the editor main thread with active `curwin` and fold state.
-    unsafe {
-        let window = *host::current();
-        let (inv_top, inv_bot) = retired::invalid_range();
-        let (prev_line, prev_lvl) = retired::prev_level();
-        if inv_top == 0 {
-            check_update(window);
-        } else if line == prev_line && prev_lvl >= 0 {
-            return prev_lvl;
-        } else if line >= inv_top && line <= inv_bot {
-            return -1;
-        }
-        if reovim_fold_any(window) == 0 {
-            0
-        } else {
-            fold_level_window(window, line)
-        }
+    let window = host::current_window();
+    let (inv_top, inv_bot) = retired::invalid_range();
+    let (prev_line, prev_lvl) = retired::prev_level();
+    if inv_top == 0 {
+        check_update(window);
+    } else if line == prev_line && prev_lvl >= 0 {
+        return prev_lvl;
+    } else if line >= inv_top && line <= inv_bot {
+        return -1;
+    }
+    if fold_any_internal(window) == 0 {
+        0
+    } else {
+        fold_level_window(window, line)
     }
 }
 export!(fold_deepest_window_internal,reovim_fold_deepest_window,(window:*mut c_void)->i32,{check_update(window);let ga = &*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();deepest_safe(FoldList::from_ref(ga).as_slice())});
@@ -915,12 +924,8 @@ fn has_fold(
     cache: bool,
     info: Option<&mut FoldInfo>,
 ) -> bool {
-    // SAFETY: `window` is a live `win_T` on the editor main thread.
-    let no_folds = unsafe {
-        !*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::FOLDINVALID)
-            && reovim_fold_any(window) == 0
-    };
+    let no_folds = !live_window(window).read(reovim_state::typed_refs::win::FOLDINVALID)
+        && fold_any_internal(window) == 0;
     if no_folds {
         if let Some(info) = info {
             info.level = 0;
@@ -1767,15 +1772,14 @@ fn scan_fold_marker_level(
 }
 
 fn parse_markers(window: *mut c_void) {
-    // SAFETY: `window` is a live `win_T` whose `w_p_fmr` points to a NUL-terminated option string.
-    unsafe {
-        let start = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .field(reovim_state::typed_refs::win::FOLDMARKER);
-        let fmr = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
-        let (start_len, end_offset, end_len) =
-            parse_foldmarker_option(fmr).unwrap_or((fmr.len(), fmr.len(), 0));
-        retired::set_markers(start_len, start.add(end_offset), end_len);
-    }
+    let fmr = live_window(window).read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
+    let (start_len, end_offset, end_len) =
+        parse_foldmarker_option(fmr).unwrap_or((fmr.len(), fmr.len(), 0));
+    retired::set_markers(
+        start_len,
+        fmr.as_ptr().wrapping_add(end_offset).cast_mut(),
+        end_len,
+    );
 }
 /// Pure Safe Rust builder for appending a fold marker (wrapped in `commentstring` when
 /// not already inside a comment) to a line slice. Returns `(new_line, added_bytes)`.
@@ -2148,6 +2152,26 @@ mod tests {
         ];
         assert_eq!(cached_line_safe(&lines, 4), 1);
         assert_eq!(cached_line_safe(&lines, 6), -1);
+    }
+
+    #[test]
+    fn foldmethod_matching_and_marker_building_are_safe() {
+        assert!(super::method_matches(b"manual", 3, b'u'));
+        assert!(super::method_matches(b"indent", 0, b'i'));
+        assert!(super::method_matches(b"expr", 1, b'x'));
+        assert!(super::method_matches(b"marker", 2, b'r'));
+        assert!(super::method_matches(b"syntax", 0, b's'));
+        assert!(super::method_matches(b"diff", 0, b'd'));
+        assert!(!super::method_matches(b"", 0, b'd'));
+        assert!(!super::method_matches(b"ab", 3, b'u'));
+
+        let (built, added) = super::build_line_with_marker(b"hello", b"{{{", b"/* %s */", false);
+        assert_eq!(built, b"hello/* {{{ */");
+        assert_eq!(added, 9);
+        let (built_in_comment, added_in_comment) =
+            super::build_line_with_marker(b"// hello", b"{{{", b"// %s", true);
+        assert_eq!(built_in_comment, b"// hello{{{");
+        assert_eq!(added_in_comment, 3);
     }
 }
 
