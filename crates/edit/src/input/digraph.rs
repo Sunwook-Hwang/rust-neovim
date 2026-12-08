@@ -337,8 +337,7 @@ impl Drop for DigraphKeyGuard {
 
 fn read_key() -> i32 {
     let _guard = DigraphKeyGuard::enter();
-    // SAFETY: Single-threaded editor runtime; `reovim_plain_vgetc` reads the next key.
-    unsafe { super::buffer::reovim_plain_vgetc() }
+    super::buffer::reovim_plain_vgetc()
 }
 pub fn reovim_get_digraph(command_line: bool) -> i32 {
     let first = read_key();

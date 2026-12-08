@@ -472,8 +472,7 @@ pub(in crate::value::normal_mode) fn suspend() {
     }
 }
 pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { start_redo(count, old_redo) != 0 }
+    start_redo(count, old_redo) != 0
 }
 pub(in crate::value::normal_mode) fn read_select_register() {
     // SAFETY: Single-threaded editor runtime; `globals` and `langmap_mapchar` are initialized.
@@ -779,8 +778,7 @@ pub(in crate::value::normal_mode) fn end_visual_save() {
 pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;
 pub(in crate::value::normal_mode) use crate::input::buffer::retired::stuff_empty as stuff_is_empty;
 pub(in crate::value::normal_mode) fn typed() -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { typebuf_typed() != 0 }
+    typebuf_typed() != 0
 }
 pub(in crate::value::normal_mode) fn selectmode_has(c: i32) -> bool {
     // SAFETY: `p_slm` points to a NUL-terminated option string (or null before init).

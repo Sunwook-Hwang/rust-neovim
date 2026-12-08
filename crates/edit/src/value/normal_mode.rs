@@ -146,35 +146,32 @@ pub fn reovim_prep_redo_num2(
     cmd4: i32,
     cmd5: i32,
 ) {
-    // SAFETY: Single-threaded editor runtime; redo buffer globals are initialized.
-    unsafe {
-        crate::value::normal_mode::retired::ResetRedobuff();
-        if regname != 0 {
-            // yank from specified buffer
-            crate::value::normal_mode::retired::AppendCharToRedobuff(i32::from(b'"'));
-            crate::value::normal_mode::retired::AppendCharToRedobuff(regname);
-        }
-        if num1 != 0 {
-            crate::value::normal_mode::retired::callbacks::redo_number(num1);
-        }
-        if cmd1 != 0 {
-            crate::value::normal_mode::retired::AppendCharToRedobuff(cmd1);
-        }
-        if cmd2 != 0 {
-            crate::value::normal_mode::retired::AppendCharToRedobuff(cmd2);
-        }
-        if num2 != 0 {
-            crate::value::normal_mode::retired::callbacks::redo_number(num2);
-        }
-        if cmd3 != 0 {
-            crate::value::normal_mode::retired::AppendCharToRedobuff(cmd3);
-        }
-        if cmd4 != 0 {
-            crate::value::normal_mode::retired::AppendCharToRedobuff(cmd4);
-        }
-        if cmd5 != 0 {
-            crate::value::normal_mode::retired::AppendCharToRedobuff(cmd5);
-        }
+    crate::value::normal_mode::retired::ResetRedobuff();
+    if regname != 0 {
+        // yank from specified buffer
+        crate::value::normal_mode::retired::AppendCharToRedobuff(i32::from(b'"'));
+        crate::value::normal_mode::retired::AppendCharToRedobuff(regname);
+    }
+    if num1 != 0 {
+        crate::value::normal_mode::retired::callbacks::redo_number(num1);
+    }
+    if cmd1 != 0 {
+        crate::value::normal_mode::retired::AppendCharToRedobuff(cmd1);
+    }
+    if cmd2 != 0 {
+        crate::value::normal_mode::retired::AppendCharToRedobuff(cmd2);
+    }
+    if num2 != 0 {
+        crate::value::normal_mode::retired::callbacks::redo_number(num2);
+    }
+    if cmd3 != 0 {
+        crate::value::normal_mode::retired::AppendCharToRedobuff(cmd3);
+    }
+    if cmd4 != 0 {
+        crate::value::normal_mode::retired::AppendCharToRedobuff(cmd4);
+    }
+    if cmd5 != 0 {
+        crate::value::normal_mode::retired::AppendCharToRedobuff(cmd5);
     }
 }
 use reovim_prep_redo_num2 as prep_redo_num2;
@@ -2285,8 +2282,7 @@ use reovim_nv_open as nv_open;
 
 /// Handle an arbitrary event in normal mode
 pub fn reovim_nv_paste(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `Command::operator` and editor globals are live.
-    unsafe { crate::value::normal_mode::retired::paste_repeat(cap.count_one) }
+    crate::value::normal_mode::retired::paste_repeat(cap.count_one)
 }
 use reovim_nv_paste as nv_paste;
 

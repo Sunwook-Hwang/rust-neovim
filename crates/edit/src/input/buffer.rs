@@ -77,7 +77,8 @@ pub(crate) mod host {
     pub(crate) use crate::storage::memline::lifecycle::reovim_storage_sync_all as file_sync;
     pub(crate) use crate::storage::undo::reovim_undo_sync as undo_sync;
     #[inline]
-    pub(crate) unsafe fn collect(testing: bool) -> bool {
+    pub(crate) fn collect(testing: bool) -> bool {
+        // SAFETY: Single-threaded editor runtime; GC state is live.
         unsafe {
             crate::value::expression::evaluator::gc::reovim_gc_collect(
                 crate::value::expression::evaluator::eval_host::gc(),
@@ -98,7 +99,8 @@ pub(crate) mod host {
     }
     pub(crate) use crate::command::display::reovim_update_topline_cursor as update_topline;
     #[inline]
-    pub(crate) unsafe fn invalid_number_option() {
+    pub(crate) fn invalid_number_option() {
+        // SAFETY: Single-threaded editor runtime; error format global is live.
         unsafe {
             crate::message::typed_error(
                 buffer_hf::invalid_number_format(),
@@ -129,7 +131,8 @@ pub(crate) mod host {
     }
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
     #[inline]
-    pub(crate) unsafe fn call_lua(reference: i32, error: *mut crate::decoration::ApiError) {
+    pub(crate) fn call_lua(reference: i32, error: &mut crate::decoration::ApiError) {
+        // SAFETY: Single-threaded editor runtime; `error` is a valid mutable `ApiError`.
         unsafe {
             {
                 crate::upcalls::reovim_lua_call_ref(
@@ -157,7 +160,8 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush_ui;
     pub(crate) use crate::value::control::reovim_value_check_optional_dict as check_dictionary_argument;
     #[inline]
-    pub(crate) unsafe fn busy(busy: bool) {
+    pub(crate) fn busy(busy: bool) {
+        // SAFETY: Single-threaded editor runtime; UI busy upcalls are live.
         unsafe {
             if busy {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
@@ -201,11 +205,18 @@ unsafe fn format_error(fmt: *const u8, args: *mut crate::value::Value) {
 }
 use crate::ffi::libc_ext::fputc;
 macro_rules! export {
+    (safe $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
+        export!(@emit [unsafe] $name, ($($arg:$typ),*) -> $ret, $body);
+    };
+    (@emit [$($uns:tt)*] $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Native buffers, ownership and arguments satisfy the original getchar contract.
-        #[allow(non_snake_case, unused_unsafe)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
+        #[allow(non_snake_case)]
+        pub $($uns)* fn $name($($arg:$typ),*) -> $ret {
+            // SAFETY: Caller / single-threaded editor runtime upholds the getchar contract.
             unsafe { $body }
         }
     };
@@ -253,7 +264,7 @@ unsafe fn contents(buffer: *mut Buffer, zero: i32, length: *mut usize) -> *mut u
     }
 }
 export!(reovim_get_buffcont,(buffer:*mut Buffer,zero:i32,length:*mut usize)->*mut u8,h,{contents(buffer,zero,length)});
-export!(reovim_get_recorded,()->*mut u8,h,{
+export!(safe reovim_get_recorded,()->*mut u8,h,{
     let mut length=0;
     let output=contents(buffer_hf::recorded(),1,&mut length);
     if output.is_null() { return output; }
@@ -266,7 +277,7 @@ export!(reovim_get_recorded,()->*mut u8,h,{
     *output.add(trimmed) = 0;
     output
 });
-export!(reovim_get_inserted,()->OptionString,h,{
+export!(safe reovim_get_inserted,()->OptionString,h,{
     let mut length=0;
     let data=contents(buffer_hf::redo(),0,&mut length);
     OptionString {data,size:length}
@@ -403,7 +414,8 @@ unsafe fn read(buffer: *mut Buffer, advance: bool) -> i32 {
     }
 }
 export!(reovim_read_readbuf,(buffer:*mut Buffer,advance:bool)->i32,h,{read(buffer,advance)});
-unsafe fn read_buffers(advance: bool) -> i32 {
+fn read_buffers(advance: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; readbuf globals are live.
     unsafe {
         let first = read(buffer_hf::read_one(), advance);
         if first == 0 {
@@ -413,8 +425,11 @@ unsafe fn read_buffers(advance: bool) -> i32 {
         }
     }
 }
-export!(reovim_read_readbuffers,(advance:bool)->i32,h,{read_buffers(advance)});
-unsafe fn start() {
+pub fn reovim_read_readbuffers(advance: bool) -> i32 {
+    read_buffers(advance)
+}
+fn start() {
+    // SAFETY: Single-threaded editor runtime; readbuf globals are live.
     unsafe {
         for buffer in [buffer_hf::read_one(), buffer_hf::read_two()] {
             if !(*buffer).first.next.is_null() {
@@ -424,18 +439,20 @@ unsafe fn start() {
         }
     }
 }
-export!(reovim_start_stuff,()->(),h,{start();});
-export!(reovim_stuff_empty,()->bool,h,{(*buffer_hf::read_one()).first.next.is_null() && (*buffer_hf::read_two()).first.next.is_null()});
-export!(reovim_readbuf1_empty,()->bool,h,{(*buffer_hf::read_one()).first.next.is_null()});
+pub fn reovim_start_stuff() {
+    start();
+}
+export!(safe reovim_stuff_empty,()->bool,h,{(*buffer_hf::read_one()).first.next.is_null() && (*buffer_hf::read_two()).first.next.is_null()});
+export!(safe reovim_readbuf1_empty,()->bool,h,{(*buffer_hf::read_one()).first.next.is_null()});
 pub fn reovim_typeahead_noflush(character: i32) {
     retired::with_getchar_state(|s| s.typeahead_char = character);
 }
-export!(reovim_ResetRedobuff,()->(),h,{
+export!(safe reovim_ResetRedobuff,()->(),h,{
     if retired::with_getchar_state(|s| s.block_redo) { return; }
     unshare_redo_pending();
     free(buffer_hf::old_redo());*buffer_hf::old_redo()= *buffer_hf::redo();(*buffer_hf::redo()).first.next=ptr::null_mut();
 });
-export!(reovim_CancelRedo,()->(),h,{
+export!(safe reovim_CancelRedo,()->(),h,{
     if retired::with_getchar_state(|s| s.block_redo) { return; }
     unshare_redo_pending();
     free(buffer_hf::redo());*buffer_hf::redo()= *buffer_hf::old_redo();(*buffer_hf::old_redo()).first.next=ptr::null_mut();
@@ -456,22 +473,20 @@ fn set_shared_top(ptr: *mut SavedRedo) {
     SHARED_TOP.with(|c| c.set(ptr));
 }
 #[inline(always)]
-unsafe fn unshare_redo_if(buffer: *mut Buffer) {
+fn unshare_redo_if(buffer: *mut Buffer) {
     if !shared_top().is_null() && (buffer == buffer_hf::redo() || buffer == buffer_hf::old_redo()) {
-        // SAFETY: pending-save list is live on the main editor thread.
-        unsafe { unshare_redo() };
+        unshare_redo();
     }
 }
 #[inline(always)]
-unsafe fn unshare_redo_pending() {
+fn unshare_redo_pending() {
     if !shared_top().is_null() {
-        // SAFETY: pending-save list is live on the main editor thread.
-        unsafe { unshare_redo() };
+        unshare_redo();
     }
 }
 /// Gives every pending save its own snapshot, outermost first, exactly as an eager save would.
 #[inline(never)]
-unsafe fn unshare_redo() {
+fn unshare_redo() {
     // SAFETY: single-threaded editor state; the list is detached before the nested `append`
     // below can re-enter, and each slot is a live stack slot awaiting its LIFO restore.
     unsafe {
@@ -510,8 +525,8 @@ export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
     free(buffer_hf::redo());*buffer_hf::redo()=(*saved).redo;free(buffer_hf::old_redo());*buffer_hf::old_redo()=(*saved).old;
 });
 export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append(buffer_hf::redo(),text,-1); }});
-export!(reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_char(buffer_hf::redo(),character); }});
-export!(reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_number(buffer_hf::redo(),number); }});
+export!(safe reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_char(buffer_hf::redo(),character); }});
+export!(safe reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_number(buffer_hf::redo(),number); }});
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StuffChunk<'a> {
     Slice(&'a [u8]),
@@ -660,8 +675,8 @@ export!(reovim_stuffReadbuffSpec,(text:*const u8)->(),h,{stuff_special(text,fals
 export!(reovim_stuffReadbuff,(text:*const u8)->(),h,{append(buffer_hf::read_one(),text,-1);});
 export!(reovim_stuffRedoReadbuff,(text:*const u8)->(),h,{append(buffer_hf::read_two(),text,-1);});
 export!(reovim_stuffReadbuffLen,(text:*const u8,length:isize)->(),h,{append(buffer_hf::read_one(),text,length);});
-export!(reovim_stuffcharReadbuff,(character:i32)->(),h,{append_char(buffer_hf::read_one(),character);});
-export!(reovim_stuffnumReadbuff,(number:i32)->(),h,{append_number(buffer_hf::read_one(),number);});
+export!(safe reovim_stuffcharReadbuff,(character:i32)->(),h,{append_char(buffer_hf::read_one(),character);});
+export!(safe reovim_stuffnumReadbuff,(number:i32)->(),h,{append_number(buffer_hf::read_one(),number);});
 export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
     let read_one = buffer_hf::read_one();
     let bytes = CStr::from_ptr(text.cast()).to_bytes();
@@ -679,7 +694,8 @@ export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
         },
     );
 });
-unsafe fn read_redo(initialize: bool, old: bool) -> i32 {
+fn read_redo(initialize: bool, old: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; redo buffers are live.
     unsafe {
         if initialize && old {
             unshare_redo_pending();
@@ -751,8 +767,11 @@ unsafe fn read_redo(initialize: bool, old: bool) -> i32 {
         character
     }
 }
-export!(reovim_read_redo,(initialize:bool,old:bool)->i32,h,{read_redo(initialize,old)});
-unsafe fn copy_redo(old: bool) {
+pub fn reovim_read_redo(initialize: bool, old: bool) -> i32 {
+    read_redo(initialize, old)
+}
+fn copy_redo(old: bool) {
+    // SAFETY: Single-threaded editor runtime; redo/readbuf globals are live.
     unsafe {
         loop {
             let character = read_redo(false, old);
@@ -763,8 +782,10 @@ unsafe fn copy_redo(old: bool) {
         }
     }
 }
-export!(reovim_copy_redo,(old:bool)->(),h,{copy_redo(old);});
-export!(reovim_start_redo,(count:i32,old:bool)->i32,h,{
+pub fn reovim_copy_redo(old: bool) {
+    copy_redo(old);
+}
+export!(safe reovim_start_redo,(count:i32,old:bool)->i32,h,{
     if read_redo(true,old)==0 { return 0; }
     let mut character=read_redo(false,old);
     if character==34 {
@@ -786,7 +807,7 @@ export!(reovim_start_redo,(count:i32,old:bool)->i32,h,{
     }
     append_char(buffer_hf::read_two(),character);copy_redo(old);1
 });
-export!(reovim_start_redo_ins,()->i32,h,{
+export!(safe reovim_start_redo_ins,()->i32,h,{
     if read_redo(true,false)==0 { return 0; }
     start();
     loop {
@@ -802,7 +823,8 @@ export!(reovim_start_redo_ins,()->i32,h,{
 pub fn reovim_stop_redo_ins() {
     retired::with_getchar_state(|s| s.block_redo = false);
 }
-unsafe fn initialize_type() {
+fn initialize_type() {
+    // SAFETY: Single-threaded editor runtime; typebuf globals are live.
     unsafe {
         let buffer = buffer_hf::type_buffer();
         if !(*buffer).bytes.is_null() {
@@ -816,8 +838,11 @@ unsafe fn initialize_type() {
         (*buffer).changed = 1;
     }
 }
-export!(reovim_init_typebuf,()->(),h,{initialize_type();});
-unsafe fn change_type() {
+pub fn reovim_init_typebuf() {
+    initialize_type();
+}
+fn change_type() {
+    // SAFETY: Single-threaded editor runtime; typebuf globals are live.
     unsafe {
         (*buffer_hf::type_buffer()).changed = (*buffer_hf::type_buffer()).changed.wrapping_add(1);
         if (*buffer_hf::type_buffer()).changed == 0 {
@@ -825,13 +850,14 @@ unsafe fn change_type() {
         }
     }
 }
-export!(reovim_typebuf_changed,(changed:i32)->bool,h,{changed!=0 && ((*buffer_hf::type_buffer()).changed!=changed || *buffer_hf::filled())});
-export!(reovim_typebuf_typed,()->i32,h,{i32::from((*buffer_hf::type_buffer()).mapped==0)});
-export!(reovim_typebuf_maplen,()->i32,h,{(*buffer_hf::type_buffer()).mapped});
+export!(safe reovim_typebuf_changed,(changed:i32)->bool,h,{changed!=0 && ((*buffer_hf::type_buffer()).changed!=changed || *buffer_hf::filled())});
+export!(safe reovim_typebuf_typed,()->i32,h,{i32::from((*buffer_hf::type_buffer()).mapped==0)});
+export!(safe reovim_typebuf_maplen,()->i32,h,{(*buffer_hf::type_buffer()).mapped});
 pub fn reovim_noremap_keys() -> bool {
     retired::with_getchar_state(|s| s.key_noremap & 3 != 0)
 }
-unsafe fn allocate_type() {
+fn allocate_type() {
+    // SAFETY: Single-threaded editor runtime; typebuf globals are live.
     unsafe {
         let buffer = buffer_hf::type_buffer();
         (*buffer).bytes = crate::input::allocate(INITIAL_LENGTH as usize).cast();
@@ -846,8 +872,11 @@ unsafe fn allocate_type() {
         *buffer_hf::filled() = false;
     }
 }
-export!(reovim_alloc_typebuf,()->(),h,{allocate_type();});
-unsafe fn free_type() {
+pub fn reovim_alloc_typebuf() {
+    allocate_type();
+}
+fn free_type() {
+    // SAFETY: Single-threaded editor runtime; typebuf globals are live.
     unsafe {
         let buffer = buffer_hf::type_buffer();
         if (*buffer).bytes == buffer_hf::initial_bytes() {
@@ -864,13 +893,15 @@ unsafe fn free_type() {
         }
     }
 }
-export!(reovim_free_typebuf,()->(),h,{free_type();});
-export!(reovim_save_typebuf,()->(),h,{
+pub fn reovim_free_typebuf() {
+    free_type();
+}
+export!(safe reovim_save_typebuf,()->(),h,{
     let script = retired::with_getchar_state(|s| s.curscript);
     debug_assert!(script >= 0);
     initialize_type();*buffer_hf::saved_typebuffers().add(script as usize)= *buffer_hf::type_buffer();allocate_type();
 });
-export!(reovim_can_get_old_char,()->bool,h,{
+export!(safe reovim_can_get_old_char,()->bool,h,{
     let readbufs_empty = (*buffer_hf::read_one()).first.next.is_null() && (*buffer_hf::read_two()).first.next.is_null();
     retired::with_getchar_state(|s| s.unget.can_get(readbufs_empty))
 });
@@ -1054,7 +1085,7 @@ unsafe fn insert_type(
 export!(reovim_ins_typebuf,(string:*mut u8,noremap:i32,offset:i32,not_typed:bool,silent:bool)->i32,h,{
     insert_type(string,noremap,offset,not_typed,silent)
 });
-export!(reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->i32,h,{
+export!(safe reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->i32,h,{
     let mut bytes=[0u8;22];
     let length=crate::keycodes::reovim_special_to_buf(character,modifiers,true,bytes.as_mut_ptr());
     debug_assert!((length as usize)<bytes.len());
@@ -1064,7 +1095,7 @@ export!(reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->i32,h
     if *buffer_hf::key_typed() && ignore { retired::with_getchar_state(|s| s.on_key_ignore_len += length as usize); }
     length as i32
 });
-export!(reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
+export!(safe reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
     if length==0 { return; }
     let buffer=buffer_hf::type_buffer();
     (*buffer).length-=length;
@@ -1083,7 +1114,7 @@ export!(reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
     (*buffer).no_abbreviation = adjust_typebuf_counter((*buffer).no_abbreviation, offset, length);
     *buffer_hf::filled()=false;change_type();
 });
-export!(reovim_flush_buffers,(flush:i32)->(),h,{
+export!(safe reovim_flush_buffers,(flush:i32)->(),h,{
     initialize_type();start();while read_buffers(true)!=0 {}
     let buffer=buffer_hf::type_buffer();
     if flush==0 {
@@ -1298,7 +1329,8 @@ fn parse_getchar_cursor_option(text: &[u8]) -> Option<u8> {
 }
 
 export!(reovim_gotchars_add_byte,(state:*mut RecordingState,byte:u8)->bool,_h,{recording_byte(&mut *state,byte)});
-unsafe fn update_script(character: i32) {
+fn update_script(character: i32) {
+    // SAFETY: Single-threaded editor runtime; scriptout file handle is live.
     unsafe {
         if character != 0 && !(*buffer_hf::script_output()).is_null() {
             fputc(character, *buffer_hf::script_output());
@@ -1316,8 +1348,11 @@ unsafe fn update_script(character: i32) {
         }
     }
 }
-export!(reovim_updatescript,(character:i32)->(),h,{update_script(character);});
-unsafe fn sync_undo() {
+pub fn reovim_updatescript(character: i32) {
+    update_script(character);
+}
+fn sync_undo() {
+    // SAFETY: Single-threaded editor runtime; undo/typebuf globals are live.
     unsafe {
         if (*crate::input::state::state_hf::mode() & (16 | 8) == 0
             || reovim_base::editor_globals::arrow_used())
@@ -1327,7 +1362,9 @@ unsafe fn sync_undo() {
         }
     }
 }
-export!(reovim_may_sync_undo,()->(),h,{sync_undo();});
+pub fn reovim_may_sync_undo() {
+    sync_undo();
+}
 unsafe fn record(characters: *const u8, length: usize) {
     unsafe {
         for index in 0..length {
@@ -1365,19 +1402,20 @@ unsafe fn record(characters: *const u8, length: usize) {
     }
 }
 export!(reovim_gotchars,(characters:*const u8,length:usize)->(),h,{record(characters,length);});
-export!(reovim_gotchars_ignore,()->(),h,{
+export!(safe reovim_gotchars_ignore,()->(),h,{
     let key=buffer_hf::ignored_keys()[0];
     let bytes=[128,(-key & 255) as u8,((-key as u32>>8)&255) as u8];
     retired::with_getchar_state(|s| s.on_key_ignore_len += 3);record(bytes.as_ptr(),bytes.len());
 });
-export!(reovim_ungetchars,(length:i32)->(),h,{
+export!(safe reovim_ungetchars,(length:i32)->(),h,{
     if reovim_base::editor_globals::reg_recording()==0 { return; }
     reovim_delete_buff_tail(buffer_hf::recorded(),length);retired::with_getchar_state(|s| s.last_recorded_len -= length as usize);
 });
 export!(reovim_merge_modifiers,(character:i32,modifiers:*mut i32)->i32,_h,{
     merge_ctrl_modifiers(character,&mut *modifiers)
 });
-unsafe fn safe_get() -> i32 {
+fn safe_get() -> i32 {
+    // SAFETY: Single-threaded editor runtime; getchar state is live.
     unsafe {
         let character = reovim_vgetc();
         if character == 0 {
@@ -1387,13 +1425,21 @@ unsafe fn safe_get() -> i32 {
         }
     }
 }
-export!(reovim_safe_vgetc,()->i32,h,{safe_get()});
-export!(reovim_plain_vgetc,()->i32,h,{
-    loop { let character=safe_get();if !buffer_hf::ignored_keys().contains(&character) { return character; } }
-});
+pub fn reovim_safe_vgetc() -> i32 {
+    safe_get()
+}
+pub fn reovim_plain_vgetc() -> i32 {
+    loop {
+        let character = safe_get();
+        if !buffer_hf::ignored_keys().contains(&character) {
+            return character;
+        }
+    }
+}
 
 pub(crate) use reovim_plain_vgetc as plain_vgetc;
-unsafe fn peek() -> i32 {
+fn peek() -> i32 {
+    // SAFETY: Single-threaded editor runtime; typebuf/readbuf globals are live.
     unsafe {
         let readbufs_empty = (*buffer_hf::read_one()).first.next.is_null()
             && (*buffer_hf::read_two()).first.next.is_null();
@@ -1404,11 +1450,13 @@ unsafe fn peek() -> i32 {
         }
     }
 }
-export!(reovim_vpeekc,()->i32,h,{peek()});
-export!(reovim_vpeekc_any,()->i32,h,{
+pub fn reovim_vpeekc() -> i32 {
+    peek()
+}
+export!(safe reovim_vpeekc_any,()->i32,h,{
     let character=peek();if character==0 && (*buffer_hf::type_buffer()).length>0 { 27 } else { character }
 });
-export!(reovim_char_avail,()->bool,h,{
+export!(safe reovim_char_avail,()->bool,h,{
     if *buffer_hf::disable_available() { return false; }
     *buffer_hf::no_mapping()+=1;let character=peek();*buffer_hf::no_mapping()-=1;character!=0
 });
@@ -1424,15 +1472,18 @@ pub fn reovim_vungetc(character: i32) {
         );
     });
 }
-export!(reovim_check_end_reg_executing,(advance:bool)->(),h,{
+export!(safe reovim_check_end_reg_executing,(advance:bool)->(),h,{
     if reovim_base::editor_globals::reg_executing()!=0 && ((*buffer_hf::type_buffer()).mapped==0 || reovim_base::editor_globals::pending_end_reg_executing()!=0) {
         if advance { reovim_base::editor_globals::set_reg_executing(0);reovim_base::editor_globals::set_pending_end_reg_executing(0); }
         else { reovim_base::editor_globals::set_pending_end_reg_executing(1); }
     }
 });
-export!(reovim_before_blocking,()->(),h,{
-    update_script(0);if reovim_base::editor_globals::may_garbage_collect() { host::collect(false); }
-});
+pub fn reovim_before_blocking() {
+    update_script(0);
+    if reovim_base::editor_globals::may_garbage_collect() {
+        host::collect(false);
+    }
+}
 
 export!(reovim_fix_input_buffer,(buffer:*mut u8,length:i32)->i32,h,{
     if length<=0 || retired::with_getchar_state(|s| s.curscript < 0) {
@@ -1456,7 +1507,7 @@ export!(reovim_put_string_in_typebuf,(offset:i32,old_length:i32,string:*mut u8,n
     planes.write_bytes_at(((*buffer).offset + offset) as usize, src);
     1
 });
-export!(reovim_at_ins_compl_key,()->bool,h,{
+export!(safe reovim_at_ins_compl_key,()->bool,h,{
     let buffer=buffer_hf::type_buffer();
     let len=(*buffer).length.max(0) as usize;
     let slice=core::slice::from_raw_parts((*buffer).bytes.add((*buffer).offset as usize),len.max(1));
@@ -1464,7 +1515,7 @@ export!(reovim_at_ins_compl_key,()->bool,h,{
     (super::complete::reovim_ctrl_x_mode_not_default() && super::complete::reovim_vim_is_ctrl_x_key(key)) || (super::complete::reovim_compl_status_local() && matches!(key,14|16))
 });
 
-unsafe fn script_file() -> *mut c_void {
+fn script_file() -> *mut c_void {
     let idx = retired::with_getchar_state(|s| s.curscript) as usize;
     // SAFETY: Caller invokes only when `0 <= curscript < NSCRIPT`.
     unsafe {
@@ -1474,14 +1525,16 @@ unsafe fn script_file() -> *mut c_void {
             .cast()
     }
 }
-export!(reovim_closescript,()->(),h,{
+export!(safe reovim_closescript,()->(),h,{
     let script = retired::with_getchar_state(|s| s.curscript);
     assert!(script >= 0);reovim_free_typebuf();*buffer_hf::type_buffer()= *buffer_hf::saved_typebuffers().add(script as usize);
     crate::filesystem::buffered::entry_file_close(script_file().cast(),false);retired::with_getchar_state(|s| s.curscript -= 1);
 });
-export!(reovim_close_all_scripts,()->(),h,{
-    while retired::with_getchar_state(|s| s.curscript >= 0) {reovim_closescript();}
-});
+pub fn reovim_close_all_scripts() {
+    while retired::with_getchar_state(|s| s.curscript >= 0) {
+        reovim_closescript();
+    }
+}
 export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
     assert_eq!(retired::with_getchar_state(|s| s.curscript), -1);retired::with_getchar_state(|s| s.curscript += 1);
     let error=if CStr::from_ptr(name.cast()).to_bytes()==b"-" {crate::filesystem::buffered::entry_file_open_stdin(buffer_hf::script_files().cast())} else {host::open_file(buffer_hf::script_files(),name,READ_ONLY|NONBLOCKING,0)};
@@ -1552,7 +1605,7 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
     }
 });
 
-export!(reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
+export!(safe reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
     if *crate::input::state::state_hf::mode() & 128!=0 || retired::with_getchar_state(|s| s.no_reduce_keys > 0) {return 0;}
     for offset in 0..maximum {
         if offset+3>=(*buffer_hf::type_buffer()).length {break;}
@@ -1569,7 +1622,7 @@ export!(reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
     }
     0
 });
-export!(reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
+export!(safe reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
     if *buffer_hf::show_commands()==0 || reovim_base::editor_globals::msg_silent()!=0 {return;}
     let completed = retired::with_getchar_state(|s| {
         if !recording_byte(&mut s.showcmd, byte) {
@@ -1593,7 +1646,7 @@ export!(reovim_add_byte_to_showcmd,(byte:u8)->(),h,{
     if character!=0 {host::show_character(character);}
     while *text!=0 {host::show_character(*text as i32);text=text.add(1);}
 });
-export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
+export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     let mut buf=[0u8;32];let mut len=0usize;
     let mut character= -1;let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while character!=0 && !aborted {
@@ -1632,7 +1685,7 @@ export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiStr
         }
     }
 });
-export!(reovim_paste_repeat,(count:i32)->(),h,{
+export!(safe reovim_paste_repeat,(count:i32)->(),h,{
     let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while !aborted {
@@ -1679,7 +1732,7 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     reovim_fix_input_buffer(buffer,length)
 });
 
-export!(reovim_vgetc,()->i32,h,{
+export!(safe reovim_vgetc,()->i32,h,{
     if reovim_base::editor_globals::may_garbage_collect() && reovim_base::editor_globals::want_garbage_collect() {host::collect(false);}
     let mut character;
     if reovim_can_get_old_char() {

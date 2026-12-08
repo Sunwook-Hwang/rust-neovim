@@ -601,9 +601,8 @@ pub use crate::input::reader::{
 
 // Exported for plugin `ffi.cdef` callers (mini.nvim).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn CancelRedo() {
-    // SAFETY: Caller obeys the `CancelRedo` C-ABI contract.
-    unsafe { reovim_CancelRedo() }
+pub extern "C" fn CancelRedo() {
+    reovim_CancelRedo()
 }
 
 #[unsafe(no_mangle)]
