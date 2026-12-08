@@ -70,9 +70,8 @@ pub(crate) fn reorder_leaf_key(keys: &mut [Key], old_idx: usize, new_pos: Pos) {
     }
 }
 
-/// # Safety
-/// Iterators delimit a valid ordered range and reference live tree nodes.
-pub unsafe fn marktree_intersect_pair(id: u64, itr: &mut Iter, end: &Iter, delete: bool) {
+/// Inserts or removes `id` from the intersection sets spanned by `itr..end`.
+pub(crate) fn marktree_intersect_pair(id: u64, itr: &mut Iter, end: &Iter, delete: bool) {
     fn at(itr: &Iter, level: i32, offset: i32) -> i32 {
         if level == itr.level {
             itr.index + offset
@@ -123,9 +122,8 @@ pub unsafe fn marktree_intersect_pair(id: u64, itr: &mut Iter, end: &Iter, delet
         }
     }
 }
-/// # Safety
-/// Parent is internal and nonfull; child at index is full.
-pub unsafe fn split_node(tree: &mut Tree, parent: *mut Node, index: i32, next: Key) {
+/// Splits the full child `index` of `parent` into two half-full nodes.
+pub(crate) fn split_node(tree: &mut Tree, parent: *mut Node, index: i32, next: Key) {
     // SAFETY: Caller guarantees `parent` is a live nonfull internal node and child `index` is full.
     unsafe {
         let i = index as usize;
@@ -210,7 +208,7 @@ pub unsafe fn split_node(tree: &mut Tree, parent: *mut Node, index: i32, next: K
         }
     }
 }
-unsafe fn marktree_putp_aux_pos(
+fn marktree_putp_aux_pos(
     tree: &mut Tree,
     mut node: *mut Node,
     mut key: Key,
@@ -290,7 +288,7 @@ struct IntersectPath {
 
 impl IntersectPath {
     #[inline(always)]
-    unsafe fn from_node(tree: &Tree, node: *mut Node, index: i32) -> Self {
+    fn from_node(tree: &Tree, node: *mut Node, index: i32) -> Self {
         // SAFETY: `tree` and `node` are live nodes in the same marktree.
         unsafe {
             let root_level = (*tree.root).level;
@@ -321,7 +319,7 @@ impl IntersectPath {
     }
 }
 
-unsafe fn marktree_intersect_pair_nodes(
+fn marktree_intersect_pair_nodes(
     tree: &Tree,
     id: u64,
     start_node: *mut Node,
@@ -429,10 +427,7 @@ pub fn marktree_put(tree: &mut Tree, mut key: Key, end_row: i32, end_col: i32, e
             };
             start_idx = find_key_index_by_id(keys, id).unwrap_or(keys.len()) as i32;
         }
-        // SAFETY: `start_node` and `end_node` are live nodes in `tree` for the newly inserted pair.
-        unsafe {
-            marktree_intersect_pair_nodes(tree, id, start_node, start_idx, end_node, end_idx);
-        }
+        marktree_intersect_pair_nodes(tree, id, start_node, start_idx, end_node, end_idx);
     }
 }
 /// # Safety
@@ -458,9 +453,8 @@ pub unsafe fn marktree_revise_meta(tree: &mut Tree, itr: &Iter, old: Key) {
         meta_apply_delta(&mut tree.meta, &previous, &current);
     }
 }
-/// # Safety
-/// Adjacent children are mergeable and exclusively owned by parent/tree.
-pub unsafe fn merge_node(tree: &mut Tree, parent: *mut Node, index: i32) -> *mut Node {
+/// Merges children `index` and `index + 1` of `parent` into the left child.
+pub(crate) fn merge_node(tree: &mut Tree, parent: *mut Node, index: i32) -> *mut Node {
     // SAFETY: Caller guarantees `parent` and its children `index` and `index + 1` are live and mergeable.
     unsafe {
         let i = index as usize;
@@ -521,9 +515,8 @@ pub unsafe fn merge_node(tree: &mut Tree, parent: *mut Node, index: i32) -> *mut
         x
     }
 }
-/// # Safety
-/// Both adjacent child nodes are live; left child has a spare key.
-pub unsafe fn pivot_right(tree: &mut Tree, parent: *mut Node, index: i32) {
+/// Rotates a spare key from child `index` through `parent` into child `index + 1`.
+pub(crate) fn pivot_right(tree: &mut Tree, parent: *mut Node, index: i32) {
     // SAFETY: Caller guarantees `parent` and its children `index` and `index + 1` are live.
     unsafe {
         let i = index as usize;
@@ -599,9 +592,8 @@ pub unsafe fn pivot_right(tree: &mut Tree, parent: *mut Node, index: i32) {
         }
     }
 }
-/// # Safety
-/// Both adjacent child nodes are live; right child has a spare key.
-pub unsafe fn pivot_left(tree: &mut Tree, parent: *mut Node, index: i32) {
+/// Rotates a spare key from child `index + 1` through `parent` into child `index`.
+pub(crate) fn pivot_left(tree: &mut Tree, parent: *mut Node, index: i32) {
     // SAFETY: Caller guarantees `parent` and its children `index` and `index + 1` are live.
     unsafe {
         let i = index as usize;
@@ -921,9 +913,8 @@ fn check_damage(damage: &mut HashMap<u64, DamagePair>, key: Key, from: &Iter, to
         new_index: to.index,
     };
 }
-/// # Safety
-/// Iterators select distinct live keys and metadata/map may be exclusively mutated.
-pub unsafe fn swap_keys(
+/// Swaps the keys at `a` and `b` and records any paired-mark intersection damage.
+pub(crate) fn swap_keys(
     tree: &mut Tree,
     a: &Iter,
     b: &Iter,

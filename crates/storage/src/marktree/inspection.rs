@@ -92,9 +92,8 @@ pub(crate) fn format_dot_node_header(
     }
 }
 
-unsafe fn inspect_node_into(out: &mut Vec<u8>, keys: bool, node: *const Node, offset: Pos) {
-    // SAFETY: Caller guarantees `node` is a live marktree node with valid keys, intersection
-    // slice, and (when `level != 0`) `count + 1` valid child pointers.
+fn inspect_node_into(out: &mut Vec<u8>, keys: bool, node: *const Node, offset: Pos) {
+    // SAFETY: Caller guarantees `node` is a live marktree node with valid keys, intersections, and children.
     unsafe {
         let n = &*node;
         let count = n.count as usize;
@@ -120,14 +119,13 @@ unsafe fn inspect_node_into(out: &mut Vec<u8>, keys: bool, node: *const Node, of
     }
 }
 
-unsafe fn inspect_dotfile_node_into(
+fn inspect_dotfile_node_into(
     out: &mut Vec<u8>,
     node: *const Node,
     offset: Pos,
     parent: Option<&str>,
 ) {
-    // SAFETY: Caller guarantees `node` is a live marktree node with valid keys, intersection
-    // slice, and (when `level != 0`) `count + 1` valid child pointers.
+    // SAFETY: Caller guarantees `node` is a live marktree node with valid keys, intersections, and children.
     unsafe {
         let n = &*node;
         let count = n.count as usize;

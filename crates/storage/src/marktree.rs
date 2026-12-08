@@ -760,9 +760,8 @@ pub(crate) fn marktree_getp_aux_ref(node: &Node, key: &Key) -> i32 {
     search_keys(&node.keys[..node.count as usize], key).0
 }
 
-/// # Safety
-/// Only internal nodes have allocated trailing `Inner` storage.
-pub unsafe fn inner(node: *mut Node) -> *mut Inner {
+/// Returns the trailing `Inner` pointer of an internal node.
+pub(crate) fn inner(node: *mut Node) -> *mut Inner {
     // SAFETY: Caller guarantees `node` is an internal node allocated with trailing `Inner`.
     unsafe { ptr::addr_of_mut!((*node).inner).cast() }
 }
@@ -816,9 +815,8 @@ pub(crate) fn marktree_alloc_node(tree: &mut Tree, internal: bool) -> *mut Node 
     tree.node_count += 1;
     node
 }
-/// # Safety
-/// Node is live; internal child metadata counts have been maintained.
-pub unsafe fn meta_describe_node(node: *const Node) -> [u32; META_COUNT] {
+/// Summarizes the metadata counts of `node` and its children.
+pub(crate) fn meta_describe_node(node: *const Node) -> [u32; META_COUNT] {
     // SAFETY: Caller guarantees `node` is live with `count` keys and (if internal) `count + 1` child metas.
     unsafe {
         let n = &*node;
@@ -832,9 +830,8 @@ pub unsafe fn meta_describe_node(node: *const Node) -> [u32; META_COUNT] {
         meta_accumulate_node(keys, child_metas)
     }
 }
-/// # Safety
-/// Internal node owns its child intersections exclusively.
-pub unsafe fn bubble_up(node: *mut Node) {
+/// Promotes intersections shared by all children of `node` up to `node`.
+pub(crate) fn bubble_up(node: *mut Node) {
     // SAFETY: Caller guarantees `node` is an internal node owning its child intersections.
     unsafe {
         let first = (*inner(node)).children[0];
@@ -854,9 +851,8 @@ pub unsafe fn bubble_up(node: *mut Node) {
         }
     }
 }
-/// # Safety
-/// Node is unlinked and its heap intersection belongs to this tree.
-pub unsafe fn marktree_free_node(tree: &mut Tree, node: *mut Node) {
+/// Releases an unlinked node and its intersection buffer.
+pub(crate) fn marktree_free_node(tree: &mut Tree, node: *mut Node) {
     // SAFETY: Caller guarantees `node` is unlinked and exclusively owned by `tree`.
     unsafe {
         ptr::drop_in_place(ptr::addr_of_mut!((*node).intersect));
@@ -864,9 +860,8 @@ pub unsafe fn marktree_free_node(tree: &mut Tree, node: *mut Node) {
     }
     tree.node_count -= 1;
 }
-/// # Safety
-/// Subtree ownership is exclusive and child pointers form a valid finite tree.
-pub unsafe fn marktree_free_subtree(tree: &mut Tree, node: *mut Node) {
+/// Recursively frees `node` and all of its descendants.
+pub(crate) fn marktree_free_subtree(tree: &mut Tree, node: *mut Node) {
     // SAFETY: Caller guarantees `node` subtree is exclusively owned and acyclic.
     unsafe {
         if (*node).level != 0 {

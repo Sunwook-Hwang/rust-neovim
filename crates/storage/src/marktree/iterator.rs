@@ -134,9 +134,8 @@ pub unsafe fn marktree_itr_get(tree: *mut Tree, row: i32, col: i32, itr: *mut It
         )
     }
 }
-/// # Safety
-/// Iterator stack describes a valid traversal.
-pub unsafe fn marktree_itr_next_skip(
+/// Advances `itr` to the next key, optionally skipping subtrees or applying a metadata filter.
+pub(crate) fn marktree_itr_next_skip(
     itr: &mut Iter,
     mut skip: bool,
     preload: bool,
@@ -262,9 +261,8 @@ pub unsafe fn marktree_itr_prev(itr: &mut Iter) -> bool {
         true
     }
 }
-/// # Safety
-/// Iterator belongs to a live tree.
-pub unsafe fn marktree_itr_check_filter(
+/// Advances `itr` until a non-end key matching `filter` is found before `(stop_row, stop_col)`.
+pub(crate) fn marktree_itr_check_filter(
     itr: &mut Iter,
     stop_row: i32,
     stop_col: i32,
@@ -341,9 +339,8 @@ pub unsafe fn marktree_itr_next_filter(
             && marktree_itr_check_filter(itr_ref, stop_row, stop_col, filter_ref)
     }
 }
-/// # Safety
-/// Iterator is initialized for overlap/ordinary traversal in this tree.
-pub unsafe fn marktree_itr_step_out_filter(
+/// Steps `itr` out of subtrees whose metadata does not match `filter`.
+pub fn marktree_itr_step_out_filter(
     tree: &Tree,
     itr: &mut Iter,
     filter: &[u32; META_COUNT],
@@ -369,9 +366,8 @@ pub unsafe fn marktree_itr_step_out_filter(
     }
     !itr.node.is_null()
 }
-/// # Safety
-/// Node and its parent chain satisfy Native depth/index bounds.
-pub unsafe fn pseudo_index(mut node: *mut Node, mut index: i32) -> u64 {
+/// Computes the order-preserving pseudo-index for `(node, index)`.
+pub(crate) fn pseudo_index(mut node: *mut Node, mut index: i32) -> u64 {
     // SAFETY: Caller guarantees `node` and its parent chain are live marktree nodes.
     unsafe {
         let mut off = 5 * (*node).level as i32;
@@ -406,9 +402,8 @@ pub(crate) fn pseudo_index_for_id(tree: &mut Tree, id: u64, sloppy: bool) -> u64
         pseudo_index(node, index)
     }
 }
-/// # Safety
-/// Iterator stack indexes a path to its current node.
-pub unsafe fn marktree_itr_fix_pos(tree: &Tree, itr: &mut Iter) {
+/// Recomputes `itr.pos` and `old_col` along the iterator path from `tree.root`.
+pub(crate) fn marktree_itr_fix_pos(tree: &Tree, itr: &mut Iter) {
     itr.pos = Pos::default();
     let mut node = tree.root;
     // SAFETY: Caller guarantees `itr.steps[..itr.level]` indexes a valid path from `tree.root`.
@@ -425,9 +420,8 @@ pub unsafe fn marktree_itr_fix_pos(tree: &Tree, itr: &mut Iter) {
     }
     debug_assert!(node == itr.node);
 }
-/// # Safety
-/// Node/key belong to tree.
-pub unsafe fn marktree_itr_set_node(
+/// Resolves the absolute key at `(node, index)` and optionally positions `itr` there.
+pub(crate) fn marktree_itr_set_node(
     tree: &Tree,
     mut itr: Option<&mut Iter>,
     mut node: *mut Node,
