@@ -1,6 +1,10 @@
 //! MessagePack token assembly uses Native traversal with Rust value ownership.
 use super::*;
 
+pub use crate::mpack::{
+    Node, NodeData, Parser, Token, TokenData, UnpackerReader as TokenBuffer, Value as Parts,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MpackTokenKind {
     Nil,
@@ -11,8 +15,8 @@ enum MpackTokenKind {
     Chunk,
     Array,
     Map,
-    Str,
     Bin,
+    Str,
     Ext,
 }
 
@@ -20,17 +24,17 @@ impl MpackTokenKind {
     #[inline]
     fn from_raw(kind: i32) -> Option<Self> {
         match kind {
-            1 => Some(Self::Nil),
-            2 => Some(Self::Boolean),
-            3 => Some(Self::Uint),
-            4 => Some(Self::Sint),
-            5 => Some(Self::Float),
-            6 => Some(Self::Chunk),
-            7 => Some(Self::Array),
-            8 => Some(Self::Map),
-            9 => Some(Self::Str),
-            10 => Some(Self::Bin),
-            11 => Some(Self::Ext),
+            crate::mpack::MPACK_TOKEN_NIL => Some(Self::Nil),
+            crate::mpack::MPACK_TOKEN_BOOLEAN => Some(Self::Boolean),
+            crate::mpack::MPACK_TOKEN_UINT => Some(Self::Uint),
+            crate::mpack::MPACK_TOKEN_SINT => Some(Self::Sint),
+            crate::mpack::MPACK_TOKEN_FLOAT => Some(Self::Float),
+            crate::mpack::MPACK_TOKEN_CHUNK => Some(Self::Chunk),
+            crate::mpack::MPACK_TOKEN_ARRAY => Some(Self::Array),
+            crate::mpack::MPACK_TOKEN_MAP => Some(Self::Map),
+            crate::mpack::MPACK_TOKEN_BIN => Some(Self::Bin),
+            crate::mpack::MPACK_TOKEN_STR => Some(Self::Str),
+            crate::mpack::MPACK_TOKEN_EXT => Some(Self::Ext),
             _ => None,
         }
     }
@@ -41,89 +45,16 @@ impl MpackTokenKind {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Parts {
-    low: u32,
-    high: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union TokenData {
-    parts: Parts,
-    chunk: *const u8,
-    extension: i32,
-}
-impl Default for TokenData {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            parts: Parts::default(),
-        }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Token {
-    kind: i32,
-    length: u32,
-    data: TokenData,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union NodeData {
-    pointer: *mut c_void,
-    unsigned: u64,
-    signed: i64,
-    float: f64,
-}
-impl Default for NodeData {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            pointer: ptr::null_mut(),
-        }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Node {
-    token: Token,
-    position: usize,
-    key: i32,
-    pub data: [NodeData; 2],
-}
-#[repr(C)]
-#[derive(Default)]
-pub struct TokenBuffer {
-    pending: [u8; 9],
-    token: Token,
-    position: usize,
-    length: usize,
-    passthrough: u32,
-}
-#[repr(C)]
-pub struct Parser {
-    data: NodeData,
-    size: u32,
-    capacity: u32,
-    status: i32,
-    exiting: i32,
-    tokens: TokenBuffer,
-    items: [Node; 33],
-}
-impl Default for Parser {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            data: NodeData::default(),
-            size: 0,
-            capacity: 0,
-            status: 0,
-            exiting: 0,
-            tokens: TokenBuffer::default(),
-            items: [Node::default(); 33],
-        }
+#[inline]
+fn empty_parser() -> Parser {
+    Parser {
+        data: NodeData::default(),
+        size: 0,
+        capacity: 0,
+        status: 0,
+        exiting: 0,
+        tokbuf: TokenBuffer::default(),
+        items: [Node::default(); crate::mpack::MPACK_MAX_OBJECT_DEPTH as usize + 1],
     }
 }
 
@@ -143,21 +74,12 @@ fn is_valid_dict_key_str(kind: i32, first_byte: Option<u8>) -> bool {
     kind == STRING && first_byte.is_some_and(|b| b != 0)
 }
 
-fn allocate_zero_end(size: usize) -> *mut u8 {
-    // SAFETY: `xmalloc` returns a valid allocation of `size + 1` bytes; zeroing the trailing sentinel is in bounds.
-    unsafe {
-        let bytes = crate::allocation::xmalloc(size + 1).cast::<u8>();
-        core::slice::from_raw_parts_mut(bytes, size + 1)[size] = 0;
-        bytes
-    }
-}
-
 fn mpack_enter(
     kind: Option<MpackTokenKind>,
     length: u32,
     mpack_token: crate::mpack::Token,
     result: Option<&mut Value>,
-    chunk_dst: Option<&mut [u8]>,
+    chunk_dst: Option<&mut Vec<u8>>,
     chunk_src: Option<&[u8]>,
 ) -> (*mut c_void, *mut c_void) {
     let mut data1 = ptr::null_mut();
@@ -189,7 +111,7 @@ fn mpack_enter(
                     );
                 }
                 Some(MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext) => {
-                    data1 = allocate_zero_end(length as usize).cast();
+                    data1 = Box::into_raw(Box::new(Vec::<u8>::with_capacity(length as usize))).cast();
                 }
                 Some(MpackTokenKind::Array) => {
                     if let Some(mut list) = ValueMut::from_value(out).alloc_list(length as isize) {
@@ -208,7 +130,7 @@ fn mpack_enter(
             if kind == Some(MpackTokenKind::Chunk)
                 && let (Some(dst), Some(src)) = (chunk_dst, chunk_src)
             {
-                dst[..src.len()].copy_from_slice(src);
+                dst.extend_from_slice(src);
             }
             ptr::null_mut()
         }
@@ -219,8 +141,8 @@ fn mpack_enter(
 /// # Safety
 /// Node has the Native sentinel parent and writable token data slots.
 pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node) {
-    // SAFETY: `parser` holds the root `Value` pointer in `data.pointer`, `node` has a valid sentinel/parent slot at `node.sub(1)`, and `Token` matches `crate::mpack::Token`.
-    let (node, result, chunk_dst, chunk_src, mpack_token) = unsafe {
+    // SAFETY: `parser` holds the root `Value` pointer in `data.pointer`, and `node` has a valid sentinel/parent slot at `node.sub(1)`.
+    let (node, result, chunk_dst, chunk_src) = unsafe {
         let root = (*parser).data.pointer.cast::<Value>();
         let candidate = node.sub(1);
         let parent = if (*candidate).position == usize::MAX {
@@ -230,7 +152,7 @@ pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node
         };
         let node = &mut *node;
         let mut result: Option<&mut Value> = None;
-        let mut chunk_dst: Option<&mut [u8]> = None;
+        let mut chunk_dst: Option<&mut Vec<u8>> = None;
         let mut chunk_src: Option<&[u8]> = None;
         match parent {
             None => result = root.as_mut(),
@@ -241,7 +163,7 @@ pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node
                     }
                 }
                 Some(MpackTokenKind::Map) => {
-                    let slot = mpack_map_slot_index(parent.position, parent.key);
+                    let slot = mpack_map_slot_index(parent.position, parent.key_visited);
                     let slots = &mut *parent.data[1].pointer.cast::<Vec<Value>>();
                     result = slots.get_mut(slot);
                 }
@@ -250,29 +172,24 @@ pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node
                         MpackTokenKind::from_raw(node.token.kind),
                         Some(MpackTokenKind::Chunk)
                     );
-                    let total = parent.token.length as usize;
-                    let buf =
-                        core::slice::from_raw_parts_mut(parent.data[1].pointer.cast::<u8>(), total);
-                    chunk_dst = buf.get_mut(parent.position..);
+                    chunk_dst = parent.data[1].pointer.cast::<Vec<u8>>().as_mut();
                     let len = node.token.length as usize;
                     chunk_src = Some(if len == 0 {
                         &[]
                     } else {
-                        core::slice::from_raw_parts(node.token.data.chunk, len)
+                        core::slice::from_raw_parts(node.token.data.chunk_ptr, len)
                     });
                 }
                 _ => std::process::abort(),
             },
         }
         node.data[1].pointer = ptr::null_mut();
-        // `Token` and `crate::mpack::Token` have identical `#[repr(C)]` layouts.
-        let mpack_token = core::mem::transmute::<Token, crate::mpack::Token>(node.token);
-        (node, result, chunk_dst, chunk_src, mpack_token)
+        (node, result, chunk_dst, chunk_src)
     };
     let (result_ptr, data1) = mpack_enter(
         MpackTokenKind::from_raw(node.token.kind),
         node.token.length,
-        mpack_token,
+        node.token,
         result,
         chunk_dst,
         chunk_src,
@@ -284,7 +201,7 @@ pub unsafe extern "C" fn reovim_mpack_enter(parser: *mut Parser, node: *mut Node
 /// # Safety
 /// Active Native parser nodes contain initialized temporary-storage pointers.
 pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
-    // SAFETY: `parser` is valid and `items[..size]` are initialized parser stack nodes.
+    // SAFETY: `parser` is valid and `items[..size]` are initialized parser stack nodes owning `Box<Vec<_>>` buffers in `data[1].pointer`.
     unsafe {
         let parser = &mut *parser;
         let count = (parser.size as usize).min(parser.items.len());
@@ -297,8 +214,8 @@ pub unsafe extern "C" fn reovim_mpack_error_free(parser: *mut Parser) {
                     }
                     node.data[1].pointer = ptr::null_mut();
                 }
-                Some(kind) if kind.is_temp_buffer() => {
-                    crate::allocation::xfree(node.data[1].pointer);
+                Some(kind) if kind.is_temp_buffer() && !node.data[1].pointer.is_null() => {
+                    drop(Box::from_raw(node.data[1].pointer.cast::<Vec<u8>>()));
                     node.data[1].pointer = ptr::null_mut();
                 }
                 _ => {}
@@ -346,39 +263,40 @@ fn can_build_dict(pairs: &[[Value; 2]]) -> bool {
     true
 }
 
-fn mpack_exit_bytes(result: &mut Value, raw_buf: *mut u8, bytes_slice: &[u8]) {
-    *result = decode_allocated_bytes(raw_buf, Some(bytes_slice), false);
-}
-
-fn mpack_exit_ext(result: &mut Value, ext_type: i32, raw_buf: *mut c_void, length: usize) {
-    let mut pending_buf = Some(raw_buf);
-    decode_special_list_with(result, MP_EXT, 2, |list| {
-        list.append_number(i64::from(ext_type));
-        let bytes = list.append_new_list(-3);
-        if let Some(buf) = pending_buf.take() {
-            finish_ext_bytes(bytes, buf, length);
+fn decode_ext_line(line: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if line.contains(&0) {
+        let mut decoded = line.to_vec();
+        for b in &mut decoded {
+            if *b == 0 {
+                *b = b'\n';
+            }
         }
-    });
-    if let Some(buf) = pending_buf {
-        finish_ext_bytes(None, buf, length);
+        std::borrow::Cow::Owned(decoded)
+    } else {
+        std::borrow::Cow::Borrowed(line)
     }
 }
 
-fn finish_ext_bytes(bytes: Option<&mut List>, raw_buf: *mut c_void, length: usize) {
-    if raw_buf.is_null() {
+fn append_ext_bytes(list: &mut List, bytes: &[u8]) {
+    if bytes.is_empty() {
         return;
     }
-    // SAFETY: `raw_buf` was allocated by `allocate_zero_end` for `length` bytes, and `bytes` (when `Some`) is a freshly allocated `List`.
-    unsafe {
-        if let Some(list) = bytes {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(
-                ptr::from_mut(list).cast(),
-                raw_buf.cast(),
-                length,
-            );
+    for line in bytes.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            list.append_allocated_string(ptr::null_mut());
+        } else {
+            list.append_bytes(&decode_ext_line(line));
         }
-        crate::allocation::xfree(raw_buf);
     }
+}
+
+fn mpack_exit_ext(result: &mut Value, ext_type: i32, bytes: &[u8]) {
+    decode_special_list_with(result, MP_EXT, 2, |list| {
+        list.append_number(i64::from(ext_type));
+        if let Some(ext_list) = list.append_new_list(-3) {
+            append_ext_bytes(ext_list, bytes);
+        }
+    });
 }
 
 fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
@@ -419,13 +337,12 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
 /// # Safety
 /// Completed node owns its temporary arrays and bytes.
 pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node) {
-    // SAFETY: `node` is a completed parser node whose `data[0]` points to the target `Value` and `data[1]` owns its temporary buffer.
-    let (kind, length, ext_type, result, raw_buf, bytes_slice, map_entries) = unsafe {
+    // SAFETY: `node` is a completed parser node whose `data[0]` points to the target `Value` and `data[1]` owns its `Box<Vec<_>>` buffer.
+    let (kind, ext_type, result, bytes_buf, map_entries) = unsafe {
         let node = &mut *node;
         let result = node.data[0].pointer.cast::<Value>().as_mut();
         let token = node.token;
         let kind = MpackTokenKind::from_raw(token.kind);
-        let length = token.length as usize;
         let raw_buf = if kind.is_some_and(MpackTokenKind::is_temp_buffer) {
             let p = node.data[1].pointer;
             node.data[1].pointer = ptr::null_mut();
@@ -434,17 +351,16 @@ pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node
             ptr::null_mut()
         };
         let ext_type = if kind == Some(MpackTokenKind::Ext) {
-            token.data.extension
+            crate::mpack::token_ext_type(token)
         } else {
             0
         };
-        let bytes_slice = if matches!(kind, Some(MpackTokenKind::Str | MpackTokenKind::Bin))
-            && !raw_buf.is_null()
-            && length > 0
+        let bytes_buf = if matches!(
+            kind,
+            Some(MpackTokenKind::Str | MpackTokenKind::Bin | MpackTokenKind::Ext)
+        ) && !raw_buf.is_null()
         {
-            Some(core::slice::from_raw_parts(raw_buf.cast::<u8>(), length))
-        } else if matches!(kind, Some(MpackTokenKind::Str | MpackTokenKind::Bin)) {
-            Some(&[][..])
+            Some(Box::from_raw(raw_buf.cast::<Vec<u8>>()))
         } else {
             None
         };
@@ -453,25 +369,19 @@ pub unsafe extern "C" fn reovim_mpack_exit(_parser: *mut Parser, node: *mut Node
         } else {
             None
         };
-        (
-            kind,
-            length,
-            ext_type,
-            result,
-            raw_buf,
-            bytes_slice,
-            map_entries,
-        )
+        (kind, ext_type, result, bytes_buf, map_entries)
     };
     let Some(result) = result else {
         return;
     };
     match kind {
         Some(MpackTokenKind::Str | MpackTokenKind::Bin) => {
-            mpack_exit_bytes(result, raw_buf.cast(), bytes_slice.unwrap_or(&[]));
+            let bytes = bytes_buf.as_deref().map_or(&[][..], Vec::as_slice);
+            *result = decode_bytes(Some(bytes), false);
         }
         Some(MpackTokenKind::Ext) => {
-            mpack_exit_ext(result, ext_type, raw_buf, length);
+            let bytes = bytes_buf.as_deref().map_or(&[][..], Vec::as_slice);
+            mpack_exit_ext(result, ext_type, bytes);
         }
         Some(MpackTokenKind::Map) => {
             let mut entries = map_entries.unwrap_or_default();
@@ -487,20 +397,8 @@ pub unsafe extern "C" fn reovim_mpack_parse(
     data: *mut *const u8,
     size: *mut usize,
 ) -> i32 {
-    // SAFETY: `Parser` and `Node` match `crate::mpack`'s `#[repr(C)]` parser/node layouts, and `data`/`size` satisfy `mpack::parse`.
-    unsafe {
-        crate::mpack::parse(
-            parser.cast(),
-            data,
-            size,
-            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
-                reovim_mpack_enter,
-            ),
-            core::mem::transmute::<unsafe extern "C" fn(*mut Parser, *mut Node), crate::mpack::Walk>(
-                reovim_mpack_exit,
-            ),
-        )
-    }
+    // SAFETY: `parser`, `data`, and `size` satisfy `crate::mpack::parse`, and `reovim_mpack_enter`/`reovim_mpack_exit` match `crate::mpack::Walk`.
+    unsafe { crate::mpack::parse(parser, data, size, reovim_mpack_enter, reovim_mpack_exit) }
 }
 /// # Safety
 /// Cursor, remaining byte count and result follow unpack_typval's Native contract.
@@ -509,15 +407,15 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
     size: *mut usize,
     result: *mut Value,
 ) -> i32 {
-    // SAFETY: `result` is writable, `parser` is initialized by `Parser::default()` and `parser_init`, and `data`/`size` describe readable input.
+    // SAFETY: `result` is writable, `parser` is initialized by `parser_init`, and `data`/`size` describe readable input.
     unsafe {
         *result = Value::unknown();
-        let mut parser = Parser::default();
-        crate::mpack::parser_init((&raw mut parser).cast(), 0);
+        let mut parser = empty_parser();
+        crate::mpack::parser_init(&raw mut parser, 0);
         parser.data.pointer = result.cast();
-        let status = reovim_mpack_parse(&mut parser, data, size);
+        let status = reovim_mpack_parse(&raw mut parser, data, size);
         if status != 0 {
-            reovim_mpack_error_free(&mut parser);
+            reovim_mpack_error_free(&raw mut parser);
             (*result).clear();
         }
         status
@@ -525,11 +423,11 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
 }
 crate::foundations::layout!(
     reovim_msgpack_layout,
-    Parts { low, high },
+    Parts { lo, hi },
     TokenData {
-        parts,
-        chunk,
-        extension
+        value,
+        chunk_ptr,
+        ext_type
     },
     Token { kind, length, data },
     NodeData {
@@ -541,14 +439,14 @@ crate::foundations::layout!(
     Node {
         token,
         position,
-        key,
+        key_visited,
         data
     },
     TokenBuffer {
         pending,
-        token,
-        position,
-        length,
+        pending_tok,
+        ppos,
+        plen,
         passthrough
     },
     Parser {
@@ -557,15 +455,12 @@ crate::foundations::layout!(
         capacity,
         status,
         exiting,
-        tokens,
+        tokbuf,
         items
     }
 );
 
-pub unsafe fn unpack_typval(data: *mut *const u8, size: *mut usize, result: *mut Value) -> i32 {
-    // SAFETY: Caller guarantees `data`, `size`, and `result` satisfy `reovim_mpack_unpack`'s contract.
-    unsafe { reovim_mpack_unpack(data, size, result) }
-}
+pub use reovim_mpack_unpack as unpack_typval;
 
 #[cfg(test)]
 mod tests {
@@ -610,10 +505,16 @@ mod tests {
         assert!(MpackTokenKind::Ext.is_temp_buffer());
         assert!(!MpackTokenKind::Array.is_temp_buffer());
 
-        let parser = Parser::default();
+        let parser = empty_parser();
         assert_eq!(parser.size, 0);
         assert_eq!(parser.capacity, 0);
         assert_eq!(parser.status, 0);
         assert_eq!(parser.items.len(), 33);
+    }
+
+    #[test]
+    fn decode_ext_line_replaces_embedded_nuls_with_newlines() {
+        assert_eq!(decode_ext_line(b"plain").as_ref(), b"plain");
+        assert_eq!(decode_ext_line(b"a\0b\0c").as_ref(), b"a\nb\nc");
     }
 }

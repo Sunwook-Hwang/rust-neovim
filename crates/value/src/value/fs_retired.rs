@@ -26,55 +26,10 @@ pub(super) use crate::upcalls_l4_eval::{
 
 pub(super) use crate::environment::expand::expand_env_save;
 
-#[cfg(windows)]
-pub(super) use crate::ffi::libc_ext::_fseeki64;
-pub(super) use crate::ffi::libc_ext::fileno;
-#[cfg(unix)]
-pub(super) use crate::ffi::libc_ext::fseeko;
-pub(super) use crate::filesystem::reovim_os_fileinfo_fd as os_fileinfo_fd;
-
-use crate::options::ids::{K_OPT_PATH, K_OPT_WILDIGNORECASE};
-
-#[repr(C)]
-struct OptionVarHeader {
-    _head: [u8; crate::options::OPTION_VAR],
-    var: *mut c_void,
-}
-
-const _: () = assert!(core::mem::offset_of!(OptionVarHeader, var) == crate::options::OPTION_VAR);
-
-fn option_var_ptr(opt_idx: i32) -> *mut c_void {
-    // SAFETY: `opt_idx` is a valid option ID on the editor main thread; `OptionVarHeader` matches the `vimoption_T::var` ABI offset.
-    unsafe { (*crate::options::retired::get_option(opt_idx).cast::<OptionVarHeader>()).var }
-}
-
 pub(super) fn fs_lstat(path: &core::ffi::CStr) -> Option<FileData> {
     crate::runtime_rs::uv::fs::lstat(path)
         .ok()
         .map(|info| FileData::from_stat(&info))
-}
-
-pub(super) unsafe fn fs_stream_info(stream: *mut c_void) -> Option<FileData> {
-    let mut info = crate::filesystem::Stat::default();
-    // SAFETY: Caller passes a valid `FILE*` stream.
-    unsafe { os_fileinfo_fd(fileno(stream), &mut info) }.then(|| FileData::from_stat(&info))
-}
-
-pub(super) unsafe extern "C" fn fs_stream_seek(
-    stream: *mut c_void,
-    offset: i64,
-    whence: i32,
-) -> i32 {
-    #[cfg(unix)]
-    {
-        // SAFETY: Caller passes a valid `FILE*` stream on the editor main thread.
-        unsafe { fseeko(stream, offset, whence) }
-    }
-    #[cfg(windows)]
-    {
-        // SAFETY: Caller passes a valid `FILE*` stream on the editor main thread.
-        unsafe { _fseeki64(stream, offset, whence) }
-    }
 }
 
 pub(super) fn fs_scope_error(scope: &core::ffi::CStr) {
@@ -121,27 +76,30 @@ pub(super) fn fs_global_directory() -> Option<&'static [u8]> {
     }
 }
 
-pub(super) extern "C" fn fs_search_path() -> *const u8 {
+pub(super) fn fs_search_path() -> *const u8 {
     let bp = crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
         b.read(reovim_base::typed_refs::buf::PATH).cast_const()
     });
-    // SAFETY: `bp` is null or a valid NUL-terminated `b_p_path`; `K_OPT_PATH` is a valid string option.
+    // SAFETY: `bp` is null or a valid NUL-terminated `b_p_path`; `p_path` is the main-thread global `'path'` string pointer.
     unsafe {
         if !bp.is_null() && *bp != 0 {
             bp
         } else {
-            *(option_var_ptr(K_OPT_PATH).cast::<*const u8>())
+            *crate::startup::globals_retired::p_path
+                .get()
+                .cast_const()
+                .cast::<*const u8>()
         }
     }
 }
 
-pub(super) extern "C" fn fs_buffer_name() -> *const u8 {
+pub(super) fn fs_buffer_name() -> *const u8 {
     crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
         b.read(reovim_base::typed_refs::buf::FULL_NAME).cast_const()
     })
 }
 
-pub(super) extern "C" fn fs_lua_script() -> bool {
+pub(super) fn fs_lua_script() -> bool {
     // SAFETY: Reads main-thread `current_sctx` script context ID.
     unsafe {
         script_is_lua(
@@ -153,9 +111,15 @@ pub(super) extern "C" fn fs_lua_script() -> bool {
     }
 }
 
-pub(super) extern "C" fn fs_wild_ignorecase() -> bool {
-    // SAFETY: Reads main-thread `K_OPT_WILDIGNORECASE` boolean option.
-    unsafe { *(option_var_ptr(K_OPT_WILDIGNORECASE).cast::<i32>()) != 0 }
+pub(super) fn fs_wild_ignorecase() -> bool {
+    // SAFETY: Reads main-thread global `p_wic` (`'wildignorecase'`) boolean option.
+    unsafe {
+        *crate::startup::globals_retired::p_wic
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+    }
 }
 
 pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> *mut u8 {

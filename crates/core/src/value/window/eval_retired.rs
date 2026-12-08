@@ -25,8 +25,8 @@ use core::{
     ptr,
 };
 use reovim_base::typed_refs::{
-    LiveBufferMut, LiveFMarkMut, LiveWindow, ScreenGridTag, WindowRef, buf, fmark, screen_grid,
-    win, win_config, wininfo,
+    LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, WindowRef, buf, fmark, screen_grid, win,
+    win_config, wininfo,
 };
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
@@ -206,6 +206,17 @@ fn langmap_key_in_ascii_table(key: i32) -> Option<usize> {
     (0..256).contains(&key).then_some(key as usize)
 }
 
+#[inline]
+fn float_anchor_cstr(anchor_idx: i32) -> &'static core::ffi::CStr {
+    match anchor_idx {
+        0 => c"NW",
+        1 => c"NE",
+        2 => c"SW",
+        3 => c"SE",
+        _ => c"NW",
+    }
+}
+
 // The 74 static callbacks of eval/window.c, in source order.
 
 pub use crate::autocmd::retired::is_aucmd_win as reovim_window_aucmd;
@@ -365,15 +376,16 @@ pub(crate) extern "C" fn reovim_window_send_viewport(
 }
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as reovim_window_help_buffer;
 pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
-    let grid_handle = i64::from(live_win.read(win::GRID_HANDLE));
-    let win_handle = live_win.read(win::HANDLE);
-    let row = i64::from(live_win.read(win::ROW));
-    let col = i64::from(live_win.read(win::COL));
-    let width = i64::from(live_win.read(win::WIDTH));
-    let height = i64::from(live_win.read(win::HEIGHT));
-    // SAFETY: `ui_call_win_pos` emits the UI `win_pos` event on the editor main thread.
+    // SAFETY: `live_win` is a live `win_T` with valid geometry and handle fields.
     unsafe {
-        ui_call_win_pos(grid_handle, win_handle, row, col, width, height);
+        ui_call_win_pos(
+            i64::from(live_win.read(win::GRID_HANDLE)),
+            live_win.read(win::HANDLE),
+            i64::from(live_win.read(win::ROW)),
+            i64::from(live_win.read(win::COL)),
+            i64::from(live_win.read(win::WIDTH)),
+            i64::from(live_win.read(win::HEIGHT)),
+        );
     }
 }
 pub(crate) fn reovim_window_send_float_position(
@@ -383,20 +395,18 @@ pub(crate) fn reovim_window_send_float_position(
     row: f64,
     col: f64,
 ) {
-    let anchor_idx = config.read(win_config::ANCHOR);
+    let anchor = cstr_as_string(float_anchor_cstr(config.read(win_config::ANCHOR)));
     let mouse = config.read(win_config::MOUSE);
     let grid_handle = live_win.read(win::GRID_HANDLE);
     let win_handle = live_win.read(win::HANDLE);
     let win_row = live_win.read(win::ROW);
     let win_col = live_win.read(win::COL);
     let parent_grid_handle = grid_ref.read(screen_grid::HANDLE);
-    let win_grid = live_win.sub_ref::<ScreenGridTag, _>(win::GRID);
+    let win_grid: LiveScreenGrid<'_> = live_win.sub_ref(win::GRID);
     let zindex = i64::from(win_grid.read(screen_grid::ZINDEX));
     let comp_index = i64::from(win_grid.read(screen_grid::COMP_INDEX) as i32);
-    // SAFETY: `float_anchor_str` entries are static NUL-terminated C strings and `ui_call_win_float_pos` runs on the main thread.
+    // SAFETY: `live_win`, `config`, and `grid_ref` are live editor objects on the main thread.
     unsafe {
-        let anchor_ptr = float_anchor_str[anchor_idx as usize].0;
-        let anchor = cstr_as_string(core::ffi::CStr::from_ptr(anchor_ptr.cast()));
         ui_call_win_float_pos(
             i64::from(grid_handle),
             win_handle,
@@ -431,8 +441,7 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
             && key >= 0
         {
             key = if let Some(idx) = langmap_key_in_ascii_table(key) {
-                let mapchar = &*langmap_mapchar.get().cast_const().cast::<[u8; 256]>();
-                i32::from(mapchar[idx])
+                i32::from(*langmap_mapchar.get().cast_const().cast::<u8>().add(idx))
             } else {
                 langmap_adjust_mb(key)
             };
@@ -467,15 +476,14 @@ pub(crate) fn reovim_buffer_history_view(
     info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
     live_win: LiveWindow<'_>,
 ) {
-    let pos = info.as_ref().mark().read(fmark::POSITION);
-    // SAFETY: `info` and `live_win` are live editor objects on the main thread.
+    let mark: LiveFMark<'_> = info.as_ref().sub_ref(wininfo::MARK);
+    let pos = mark.read(fmark::POSITION);
+    let view_slot = mark
+        .field_ptr(fmark::VIEW)
+        .cast::<crate::value::abi_types::MarkView>();
+    // SAFETY: `info` and `live_win` are live editor objects on the main thread; `view_slot` is `info.w_mark.view`.
     unsafe {
-        let mark = LiveFMarkMut::from_raw(info.field_ptr(wininfo::MARK))
-            .expect("live wininfo embedded fmark");
-        let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win.as_ptr(), pos);
-        *mark
-            .field_ptr(fmark::VIEW)
-            .cast::<crate::value::abi_types::MarkView>() = view;
+        *view_slot = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win.as_ptr(), pos);
     }
 }
 pub use didset_window_options as reovim_buffer_didset_options;
@@ -656,31 +664,13 @@ pub(crate) extern "C" fn reovim_buffer_recover() {
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_open as reovim_buffer_open_memline;
 pub(crate) use prep_exarg as reovim_buffer_prepare_read_arguments;
 pub(crate) extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
-    // SAFETY: Emits translated allocation error message and exits on fatal OOM on main thread.
-    unsafe {
-        if fatal {
-            emsg(
-                crate::text::strings_retired::reovim_text_gettext(
-                    c"E82: Cannot allocate any buffer, exiting..."
-                        .as_ptr()
-                        .cast(),
-                )
-                .cast_const()
-                .cast(),
-            );
-            reovim_base::editor_globals::set_v_dying(2);
-            getout(2);
-        } else {
-            emsg(
-                crate::text::strings_retired::reovim_text_gettext(
-                    c"E83: Cannot allocate buffer, using other one..."
-                        .as_ptr()
-                        .cast(),
-                )
-                .cast_const()
-                .cast(),
-            );
-        }
+    if fatal {
+        crate::message::emsg_cstr(c"E82: Cannot allocate any buffer, exiting...");
+        reovim_base::editor_globals::set_v_dying(2);
+        // SAFETY: Exits on fatal buffer allocation OOM on the editor main thread.
+        unsafe { getout(2) }
+    } else {
+        crate::message::emsg_cstr(c"E83: Cannot allocate buffer, using other one...");
     }
 }
 pub unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
@@ -931,7 +921,6 @@ pub(crate) use crate::startup::globals_retired::exiting;
 use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
-use crate::startup::globals_retired::float_anchor_str;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::globaldir;
 use crate::startup::globals_retired::got_int;
@@ -1012,7 +1001,6 @@ pub use crate::autocmd::retired::{
 };
 #[cfg(windows)]
 use crate::filesystem::windows_links::os_resolve_shortcut;
-use crate::message::emsg;
 pub use crate::message::reovim_msg_puts as msg_puts;
 pub use crate::message::reovim_msg_start as msg_start;
 pub use crate::options::option_retired::c_didset_window_options as didset_window_options;
@@ -1085,11 +1073,11 @@ pub(crate) use crate::upcalls_l6_api::{
 };
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
 pub unsafe extern "C" fn aucmd_prepbuf(a0: *mut c_void, a1: *mut c_void) {
-    // SAFETY: Caller passes a valid `aco_save_T*` (`AutoCommandSave*`) and `buf_T*`.
+    // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*` pointers on the main thread.
     unsafe { crate::autocmd::retired::aucmd_prepbuf(a0.cast(), a1) }
 }
 pub unsafe extern "C" fn aucmd_restbuf(a0: *mut c_void) {
-    // SAFETY: Caller passes an `aco_save_T*` previously initialized by `aucmd_prepbuf`.
+    // SAFETY: Caller passes a live `aco_save_T*` initialized by `aucmd_prepbuf`.
     unsafe { crate::autocmd::retired::aucmd_restbuf(a0.cast()) }
 }
 pub unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
@@ -1338,5 +1326,15 @@ mod tests {
             assert_eq!(api.size, sample.to_bytes().len());
             assert_eq!(api.data.cast_const(), sample.as_ptr().cast());
         }
+    }
+
+    #[test]
+    fn float_anchor_cstr_maps_indices_and_clamps_unknown() {
+        assert_eq!(float_anchor_cstr(0), c"NW");
+        assert_eq!(float_anchor_cstr(1), c"NE");
+        assert_eq!(float_anchor_cstr(2), c"SW");
+        assert_eq!(float_anchor_cstr(3), c"SE");
+        assert_eq!(float_anchor_cstr(-1), c"NW");
+        assert_eq!(float_anchor_cstr(99), c"NW");
     }
 }

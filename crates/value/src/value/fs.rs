@@ -44,7 +44,10 @@ struct Fs;
 macro_rules! filesystem{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native argument slots, result storage and filesystem services obey the pinned builtin contract.
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{let $h=Fs;let _=$h;$body}}
+ pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{
+     // SAFETY: Caller satisfies the pinned builtin C ABI and main-thread invariants for `$symbol`.
+     unsafe{let $h=Fs;let _=$h;$body}
+ }
 };}
 fn is_mode(mode: u64, index: usize) -> bool {
     mode & FILE_MODES[0] == FILE_MODES[index]
@@ -110,13 +113,11 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
     if (*args).kind != STRING {
         return;
     }
-    let mut cwd_buf = vec![0u8; MAX_PATH];
-    let cwd = cwd_buf.as_mut_ptr();
-    if crate::filesystem::operations::reovim_os_dirname(cwd, MAX_PATH) != 0 {
+    if let Ok(mut cwd) = crate::runtime_rs::uv::os::cwd() {
         if BACKSLASH {
-            crate::paths::native::adjust_slashes(cwd);
+            reovim_base::paths::forward_slash_bytes(&mut cwd);
         }
-        (*result).data.string = crate::allocation::reovim_xstrdup(cwd);
+        (*result).data.string = duplicate_bytes(&cwd);
     }
     let mut scope = 2;
     if (*args.add(1)).kind != UNKNOWN {
@@ -351,6 +352,38 @@ fn select_haslocaldir_scope(scope: i32, has_win_dir: bool, has_tab_dir: bool) ->
     }
 }
 
+/// Pure Safe Rust lookup of a 1-based tabpage (0 returns current tabpage).
+fn find_tabpage_safe<'a>(
+    tab_nr: i32,
+) -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
+    if tab_nr == 0 {
+        crate::value::window::host::curtab_live()
+    } else if tab_nr > 0 {
+        crate::value::window::host::tabpages_live_iter().nth((tab_nr - 1) as usize)
+    } else {
+        None
+    }
+}
+
+/// Pure Safe Rust lookup of a window by 1-based number or window handle (`>= 1000`) within `tab`.
+fn find_window_safe<'a>(
+    win_nr: i32,
+    tab: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
+) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    if win_nr == 0 {
+        return crate::value::window::host::curwin_live();
+    }
+    let search_tab = tab.or_else(crate::value::window::host::curtab_live)?;
+    let mut wins = core::iter::successors(search_tab.first_win(), |w| w.next());
+    if win_nr >= 1000 {
+        wins.find(|w| w.handle() == win_nr)
+    } else if win_nr > 0 {
+        wins.nth((win_nr - 1) as usize)
+    } else {
+        None
+    }
+}
+
 // Scope parsing retains Native argument narrowing, lookup order and diagnostics.
 fn directory_scope(
     h: Fs,
@@ -378,51 +411,36 @@ fn directory_scope(
     } else {
         parse_dir_scope_args(&parsed_args)
     };
-    // SAFETY: Main-thread editor messages and tabpage/window lookups follow Neovim's evaluator invariants.
-    unsafe {
-        let req = match req_res {
-            Ok(req) => req,
-            Err(DirScopeError::InvalidArgument) => {
-                (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
-                return None;
-            }
-            Err(DirScopeError::HigherScopeInvalid) => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E5001: Higher scope cannot be -1 if lower scope is >= 0."
-                        .as_ptr()
-                        .cast(),
-                );
-                return None;
-            }
-        };
-        let mut tab = h.current_tab();
-        let mut window = h.current_window();
-        if req.tab_nr > 0 {
-            tab = reovim_base::typed_refs::LiveTabpage::from_raw(
-                crate::value::window::reovim_find_tabpage(req.tab_nr),
-            );
-            if tab.is_none() {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E5000: Cannot find tab number.".as_ptr().cast(),
-                );
-                return None;
-            }
+    let req = match req_res {
+        Ok(req) => req,
+        Err(DirScopeError::InvalidArgument) => {
+            crate::message::emsg_cstr(c"E474: Invalid argument");
+            return None;
         }
-        if req.win_nr > 0 {
-            let tab_ptr = tab.map_or(ptr::null_mut(), |t| t.as_ptr());
-            let arg0_ptr = args.get(0).map_or(ptr::null_mut(), |a| a.as_ptr());
-            window = reovim_base::typed_refs::LiveWindow::from_raw(
-                crate::value::window::reovim_find_win_by_nr(arg0_ptr, tab_ptr),
+        Err(DirScopeError::HigherScopeInvalid) => {
+            crate::message::emsg_cstr(
+                c"E5001: Higher scope cannot be -1 if lower scope is >= 0.",
             );
-            if window.is_none() {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E5002: Cannot find window number.".as_ptr().cast(),
-                );
-                return None;
-            }
+            return None;
         }
-        Some((req.scope, tab, window))
+    };
+    let mut tab = h.current_tab();
+    let mut window = h.current_window();
+    if req.tab_nr > 0 {
+        tab = find_tabpage_safe(req.tab_nr);
+        if tab.is_none() {
+            crate::message::emsg_cstr(c"E5000: Cannot find tab number.");
+            return None;
+        }
     }
+    if req.win_nr > 0 {
+        window = find_window_safe(req.win_nr, tab);
+        if window.is_none() {
+            crate::message::emsg_cstr(c"E5002: Cannot find window number.");
+            return None;
+        }
+    }
+    Some((req.scope, tab, window))
 }
 /// # Safety
 /// Resolves the process working directory (matching 0-arg `getcwd()`, `scope == -1`)
@@ -674,8 +692,7 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
             ok = false;
             break;
         }
-        let len = garray::string_len(text);
-        let slice = core::slice::from_raw_parts(text, len);
+        let slice = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         append_line_encoded(&mut stage, slice);
         if !binary || !(*item).next.is_null() {
             stage.push(b'\n');
@@ -745,12 +762,13 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     let (mut binary, mut append, mut defer, mut sync, mut mkdir) =
         (false, false, false, h.fsync_option(), false);
     if (*args.add(2)).kind != UNKNOWN {
-        let mut flags = control::reovim_value_string_checked(args.add(2));
+        let flags = control::reovim_value_string_checked(args.add(2));
         if flags.is_null() {
             return;
         }
-        while *flags != 0 {
-            match *flags {
+        let flag_bytes = core::ffi::CStr::from_ptr(flags.cast()).to_bytes();
+        for (idx, &flag) in flag_bytes.iter().enumerate() {
+            match flag {
                 b'b' => binary = true,
                 b'a' => append = true,
                 b'D' => defer = true,
@@ -758,11 +776,13 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
                 b'S' => sync = false,
                 b'p' => mkdir = true,
                 _ => {
-                    (crate::value::typval_retired::reovim_value_string_error)(c"E5060: Unknown flag: %s".as_ptr().cast(), flags);
+                    (crate::value::typval_retired::reovim_value_string_error)(
+                        c"E5060: Unknown flag: %s".as_ptr().cast(),
+                        flags.add(idx),
+                    );
                     return;
                 }
             }
-            flags = flags.add(1);
         }
     }
     let mut buffer = [0u8; 65];
@@ -945,37 +965,63 @@ fn resolve_blob_read_range(
     }
 }
 
-filesystem!(reovim_fs_read_blob,(h,file:*mut c_void,result:*mut Value,offset:i64,size:i64)->i32,{
-    let blob = (*result).data.pointer.cast::<Blob>();
-    let Some(data) = retired::fs_stream_info(file) else {
-        return 0;
-    };
-    let Some((seek_offset, read_len, whence)) =
-        resolve_blob_read_range(offset, size, data.size as i64, is_mode(data.mode, 5))
-    else {
-        return 1;
-    };
-    if seek_offset != 0 && retired::fs_stream_seek(file, seek_offset, whence) != 0 {
-        return 1;
-    }
-    garray::reovim_ga_grow(
-        ptr::addr_of_mut!((*blob).array),
-        read_len as i32,
-    );
-    (*blob).array.len = read_len as i32;
-    if control::fread(
-        (*blob).array.data.cast(),
-        1,
-        read_len,
-        file,
-    ) < read_len
+fn open_readable_file(path: &[u8]) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
     {
-        blob_free(blob);
-        (*result).data.pointer = ptr::null_mut();
-        return 0;
+        use std::os::unix::ffi::OsStrExt;
+        std::fs::File::open(std::ffi::OsStr::from_bytes(path))
     }
-    1
-});
+    #[cfg(not(unix))]
+    {
+        let text = core::str::from_utf8(path)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        std::fs::File::open(text)
+    }
+}
+
+fn read_chunk_eintr(file: &mut std::fs::File, buf: &mut [u8]) -> usize {
+    loop {
+        match std::io::Read::read(file, buf) {
+            Ok(n) => return n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return 0,
+        }
+    }
+}
+
+fn read_blob_vec(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Option<Vec<u8>>, ()> {
+    let Ok(meta) = file.metadata() else {
+        return Err(());
+    };
+    #[cfg(unix)]
+    let is_char_device = {
+        use std::os::unix::fs::MetadataExt;
+        is_mode(u64::from(meta.mode()), 5)
+    };
+    #[cfg(not(unix))]
+    let is_char_device = false;
+    let Some((seek_offset, read_len, whence)) =
+        resolve_blob_read_range(offset, size, meta.len() as i64, is_char_device)
+    else {
+        return Ok(None);
+    };
+    if seek_offset != 0 {
+        let pos = if whence == SEEK_SET {
+            std::io::SeekFrom::Start(seek_offset as u64)
+        } else {
+            std::io::SeekFrom::End(seek_offset)
+        };
+        if std::io::Seek::seek(file, pos).is_err() {
+            return Ok(None);
+        }
+    }
+    let mut bytes = vec![0u8; read_len];
+    if std::io::Read::read_exact(file, &mut bytes).is_err() {
+        return Err(());
+    }
+    Ok(Some(bytes))
+}
+
 filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,always_blob:bool)->(),{
     let mut binary = false;
     let mut blob = always_blob;
@@ -995,9 +1041,10 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
             }
         } else {
             let first = control::reovim_value_get_string(args.add(1));
-            if std::ffi::CStr::from_ptr(first.cast()).to_bytes() == b"b" {
+            let mode_bytes = core::ffi::CStr::from_ptr(first.cast()).to_bytes();
+            if mode_bytes == b"b" {
                 binary = true;
-            } else if std::ffi::CStr::from_ptr(control::reovim_value_get_string(args.add(1)).cast()).to_bytes() == b"B" {
+            } else if mode_bytes == b"B" {
                 blob = true;
             }
             if (*args.add(2)).kind != UNKNOWN {
@@ -1011,142 +1058,141 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         list_alloc_ret(result, -1);
     }
     let name = control::reovim_value_get_string(args);
-    if crate::filesystem::reovim_os_isdir(name) {
+    let name_cstr = core::ffi::CStr::from_ptr(name.cast());
+    let name_bytes = name_cstr.to_bytes();
+    if crate::runtime_rs::uv::fs::stat(name_cstr).is_ok_and(|st| is_mode(st.mode, 2)) {
         (crate::value::typval_retired::reovim_value_string_error)(DIRECTORY_ERROR, name);
-        FS_READ_BUF.with(|cell| {
-            *cell.borrow_mut() = buffer;
-        });
-        return;
-    }
-    let file = if *name == 0 {
-        ptr::null_mut()
-    } else {
-        crate::filesystem::reovim_os_fopen(name, c"rb".as_ptr().cast())
-    };
-    if file.is_null() {
+    } else if name_bytes.is_empty() {
         (crate::value::typval_retired::reovim_value_string_error)(
             OPEN_ERROR,
-            if *name == 0 {
-                crate::value::typval_retired::reovim_value_translate(c"<empty>".as_ptr().cast())
-            } else {
-                name
-            },
+            crate::value::typval_retired::reovim_value_translate(c"<empty>".as_ptr().cast()),
         );
-        FS_READ_BUF.with(|cell| {
-            *cell.borrow_mut() = buffer;
-        });
-        return;
-    }
-    if blob {
-        if reovim_fs_read_blob(file, result, offset, size) == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
-        }
-        control::fclose(file);
-        FS_READ_BUF.with(|cell| {
-            *cell.borrow_mut() = buffer;
-        });
-        return;
-    }
-    let list = (*result).data.list;
-    while maxline < 0 || i64::from((*list).len) < maxline {
-        let mut readlen = control::fread(buffer.as_mut_ptr().cast(), 1, FS_IO_CHUNK_SIZE, file) as isize;
-        let mut cursor = 0isize;
-        let mut start = 0isize;
-        while cursor < readlen || (readlen <= 0 && (!previous.is_empty() || binary)) {
-            if readlen > 0 {
-                if let Some(off) =
-                    find_readfile_special(&buffer[cursor as usize..readlen as usize], binary)
-                {
-                    cursor += off as isize;
-                } else {
-                    cursor = readlen;
-                    break;
+    } else if let Ok(mut file) = open_readable_file(name_bytes) {
+        if blob {
+            match read_blob_vec(&mut file, offset, size) {
+                Ok(None) => {}
+                Ok(Some(bytes)) => {
+                    let blob_ptr = (*result).data.pointer.cast::<Blob>();
+                    let read_len = bytes.len();
+                    garray::reovim_ga_grow(
+                        ptr::addr_of_mut!((*blob_ptr).array),
+                        read_len as i32,
+                    );
+                    (*blob_ptr).array.len = read_len as i32;
+                    core::slice::from_raw_parts_mut((*blob_ptr).array.data, read_len)
+                        .copy_from_slice(&bytes);
+                }
+                Err(()) => {
+                    let blob_ptr = (*result).data.pointer.cast::<Blob>();
+                    blob_free(blob_ptr);
+                    (*result).data.pointer = ptr::null_mut();
+                    (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
                 }
             }
-            if readlen <= 0 || buffer[cursor as usize] == b'\n' {
-                let mut len = (cursor - start) as usize;
-                if readlen > 0 && !binary {
-                    while len > 0 && buffer[start as usize + len - 1] == b'\r' {
-                        len -= 1;
-                    }
-                    if len == 0 {
-                        while previous.last() == Some(&b'\r') {
-                            previous.pop();
+        } else {
+            let list = (*result).data.list;
+            while maxline < 0 || i64::from((*list).len) < maxline {
+                let mut readlen = read_chunk_eintr(&mut file, &mut buffer[..FS_IO_CHUNK_SIZE]) as isize;
+                let mut cursor = 0isize;
+                let mut start = 0isize;
+                while cursor < readlen || (readlen <= 0 && (!previous.is_empty() || binary)) {
+                    if readlen > 0 {
+                        if let Some(off) =
+                            find_readfile_special(&buffer[cursor as usize..readlen as usize], binary)
+                        {
+                            cursor += off as isize;
+                        } else {
+                            cursor = readlen;
+                            break;
                         }
                     }
-                }
-                let text = if previous.is_empty() {
-                    crate::allocation::xmemdupz(buffer.as_ptr().add(start as usize).cast(), len)
-                        .cast::<u8>()
-                } else {
-                    previous.extend_from_slice(&buffer[start as usize..start as usize + len]);
-                    let out =
-                        crate::allocation::xmemdupz(previous.as_ptr().cast(), previous.len())
-                            .cast::<u8>();
-                    previous.clear();
-                    out
-                };
-                list_append_owned(list,
-                    Value {
-                        kind: STRING,
-                        lock: 0,
-                        data: Payload { string: text },
-                    },
-                );
-                start = cursor + 1;
-                if maxline < 0 {
-                    if i64::from((*list).len) > maxline.wrapping_neg() {
-                        list_item_remove(list, (*list).first);
-                    }
-                } else if i64::from((*list).len) >= maxline {
-                    break;
-                }
-                if readlen <= 0 {
-                    break;
-                }
-            } else if buffer[cursor as usize] == 0 {
-                buffer[cursor as usize] = b'\n';
-            } else if buffer[cursor as usize] == 0xbf && !binary {
-                let back1 = if cursor >= 1 {
-                    buffer[(cursor - 1) as usize]
-                } else {
-                    previous.last().copied().unwrap_or(0)
-                };
-                let back2 = if cursor >= 2 {
-                    buffer[(cursor - 2) as usize]
-                } else if cursor == 1 {
-                    previous.last().copied().unwrap_or(0)
-                } else if previous.len() >= 2 {
-                    previous[previous.len() - 2]
-                } else {
-                    0
-                };
-                if back2 == 0xef && back1 == 0xbb {
-                    let mut dest = cursor - 2;
-                    if start == dest {
+                    if readlen <= 0 || buffer[cursor as usize] == b'\n' {
+                        let mut len = (cursor - start) as usize;
+                        if readlen > 0 && !binary {
+                            while len > 0 && buffer[start as usize + len - 1] == b'\r' {
+                                len -= 1;
+                            }
+                            if len == 0 {
+                                while previous.last() == Some(&b'\r') {
+                                    previous.pop();
+                                }
+                            }
+                        }
+                        let text = if previous.is_empty() {
+                            crate::allocation::xmemdupz(buffer.as_ptr().add(start as usize).cast(), len)
+                                .cast::<u8>()
+                        } else {
+                            previous.extend_from_slice(&buffer[start as usize..start as usize + len]);
+                            let out =
+                                crate::allocation::xmemdupz(previous.as_ptr().cast(), previous.len())
+                                    .cast::<u8>();
+                            previous.clear();
+                            out
+                        };
+                        list_append_owned(list,
+                            Value {
+                                kind: STRING,
+                                lock: 0,
+                                data: Payload { string: text },
+                            },
+                        );
                         start = cursor + 1;
-                    } else {
-                        let adjust = if dest < 0 { (-dest) as usize } else { 0 };
-                        dest = dest.max(0);
-                        if readlen > cursor + 1 {
-                            buffer.copy_within((cursor + 1) as usize..readlen as usize, dest as usize);
+                        if maxline < 0 {
+                            if i64::from((*list).len) > maxline.wrapping_neg() {
+                                list_item_remove(list, (*list).first);
+                            }
+                        } else if i64::from((*list).len) >= maxline {
+                            break;
                         }
-                        readlen -= 3 - adjust as isize;
-                        previous.truncate(previous.len().saturating_sub(adjust));
-                        cursor = dest - 1;
+                        if readlen <= 0 {
+                            break;
+                        }
+                    } else if buffer[cursor as usize] == 0 {
+                        buffer[cursor as usize] = b'\n';
+                    } else if buffer[cursor as usize] == 0xbf && !binary {
+                        let back1 = if cursor >= 1 {
+                            buffer[(cursor - 1) as usize]
+                        } else {
+                            previous.last().copied().unwrap_or(0)
+                        };
+                        let back2 = if cursor >= 2 {
+                            buffer[(cursor - 2) as usize]
+                        } else if cursor == 1 {
+                            previous.last().copied().unwrap_or(0)
+                        } else if previous.len() >= 2 {
+                            previous[previous.len() - 2]
+                        } else {
+                            0
+                        };
+                        if back2 == 0xef && back1 == 0xbb {
+                            let mut dest = cursor - 2;
+                            if start == dest {
+                                start = cursor + 1;
+                            } else {
+                                let adjust = if dest < 0 { (-dest) as usize } else { 0 };
+                                dest = dest.max(0);
+                                if readlen > cursor + 1 {
+                                    buffer.copy_within((cursor + 1) as usize..readlen as usize, dest as usize);
+                                }
+                                readlen -= 3 - adjust as isize;
+                                previous.truncate(previous.len().saturating_sub(adjust));
+                                cursor = dest - 1;
+                            }
+                        }
                     }
+                    cursor += 1;
+                }
+                if (maxline >= 0 && i64::from((*list).len) >= maxline) || readlen <= 0 {
+                    break;
+                }
+                if start < cursor {
+                    previous.extend_from_slice(&buffer[start as usize..cursor as usize]);
                 }
             }
-            cursor += 1;
         }
-        if (maxline >= 0 && i64::from((*list).len) >= maxline) || readlen <= 0 {
-            break;
-        }
-        if start < cursor {
-            previous.extend_from_slice(&buffer[start as usize..cursor as usize]);
-        }
+    } else {
+        (crate::value::typval_retired::reovim_value_string_error)(OPEN_ERROR, name);
     }
-    control::fclose(file);
     FS_READ_BUF.with(|cell| {
         *cell.borrow_mut() = buffer;
     });
