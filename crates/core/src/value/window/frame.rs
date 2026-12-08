@@ -5,6 +5,54 @@ use reovim_base::typed_refs::{
     FrameLayout, FrameRef, LiveFrame, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageIter,
     TabpageRef, WindowIter, WindowRef,
 };
+
+/// Opaque ABI-aligned slot types for inline/heap C arrays (`taggy_T`, `frame_T`, `aucmd_win_T`).
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct RawTagEntry([u8; super::TAG_SIZE]);
+
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct RawFrame([u8; super::FRAME_SIZE]);
+
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct RawAucmdWin([u8; super::AUCMD_SIZE]);
+
+/// Pure Safe Rust encoder for `win_size_save` snapshots:
+/// writes `[header_rows, w0, h0, w1, h1, ...]` into `out` and returns the slot count written.
+fn encode_win_sizes(
+    header_rows: i32,
+    dims: impl IntoIterator<Item = (i32, i32)>,
+    out: &mut [i32],
+) -> usize {
+    let Some((header, rest)) = out.split_first_mut() else {
+        return 0;
+    };
+    *header = header_rows;
+    let mut written = 1usize;
+    let (pairs, _) = rest.as_chunks_mut::<2>();
+    for ((width, height), pair) in dims.into_iter().zip(pairs.iter_mut()) {
+        *pair = [width, height];
+        written += 2;
+    }
+    written
+}
+
+/// Pure Safe Rust validator & decoder for `win_size_restore` snapshots.
+/// Returns `(width, height)` pairs when both the window count and available row count match.
+fn decode_win_sizes(
+    data: &[i32],
+    expected_windows: usize,
+    expected_rows: i64,
+) -> Option<impl Iterator<Item = (i32, i32)> + '_> {
+    let (&header, rest) = data.split_first()?;
+    if rest.len() != expected_windows.checked_mul(2)? || i64::from(header) != expected_rows {
+        return None;
+    }
+    let (pairs, _) = rest.as_chunks::<2>();
+    Some(pairs.iter().map(|&[w, h]| (w, h)))
+}
 /// Pure Safe Rust calculation of available rows for window frames.
 #[inline]
 fn compute_available_rows(rows: i32, cmdheight: i64, tabline_h: i32, global_stl_h: i32) -> i64 {
@@ -1758,35 +1806,42 @@ export!(reovim_check_window_scroll_resize,check_window_scroll_resize,(size_count
 unsafe fn win_size_save(array: *mut GArray) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let count = win_count().max(0) as usize;
+        let slots = count * 2 + 1;
         garray::reovim_ga_init(array, core::mem::size_of::<i32>() as i32, 1);
-        garray::grow(array, win_count() * 2 + 1);
-        let data = (*array).data.cast::<i32>();
-        *data = (rows_available() as i32) + global_stl_height() - last_stl_height(false);
-        let mut index = 1;
-        for window in WindowIter::from_raw(*super::host::first_win()) {
+        garray::grow(array, slots as i32);
+        let out = core::slice::from_raw_parts_mut((*array).data.cast::<i32>(), slots);
+        let header_rows = (rows_available() as i32) + global_stl_height() - last_stl_height(false);
+        let dims = WindowIter::from_raw(*super::host::first_win()).map(|window| {
             let live_w = window.as_live();
-            *data.add(index) = live_w.outer_width();
-            *data.add(index + 1) = live_w.height();
-            index += 2;
-        }
-        (*array).len = index as i32;
+            (live_w.outer_width(), live_w.height())
+        });
+        (*array).len = encode_win_sizes(header_rows, dims, out) as i32;
     }
 }
 export!(reovim_win_size_save,win_size_save,(array:*mut GArray)->());
 unsafe fn win_size_restore(array: *mut GArray) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let data = (*array).data.cast::<i32>();
-        if win_count() * 2 + 1 == (*array).len
-            && i64::from(*data)
-                == rows_available() + i64::from(global_stl_height() - last_stl_height(false))
-        {
-            for _ in 0..2 {
-                let mut index = 1;
-                for window in WindowIter::from_raw(*super::host::first_win()) {
-                    let width = *data.add(index);
-                    let height = *data.add(index + 1);
-                    index += 2;
+        let data_ptr = (*array).data.cast::<i32>();
+        let Ok(len) = usize::try_from((*array).len) else {
+            return;
+        };
+        if data_ptr.is_null() || len == 0 {
+            return;
+        }
+        let data = core::slice::from_raw_parts(data_ptr, len);
+        let expected_windows = win_count().max(0) as usize;
+        let expected_rows =
+            rows_available() + i64::from(global_stl_height() - last_stl_height(false));
+        if decode_win_sizes(data, expected_windows, expected_rows).is_none() {
+            return;
+        }
+        for _ in 0..2 {
+            if let Some(pairs) = decode_win_sizes(data, expected_windows, expected_rows) {
+                for (window, (width, height)) in
+                    WindowIter::from_raw(*super::host::first_win()).zip(pairs)
+                {
                     let live_w = window.as_live();
                     if !live_w.is_floating() {
                         if let Some(fr) = live_w.frame() {
@@ -1796,8 +1851,8 @@ unsafe fn win_size_restore(array: *mut GArray) {
                     }
                 }
             }
-            win_comp_pos();
         }
+        win_comp_pos();
     }
 }
 export!(reovim_win_size_restore,win_size_restore,(array:*mut GArray)->());
@@ -2916,7 +2971,7 @@ unsafe fn win_free_grid(window: *mut c_void, reinit: bool) {
         let grid = live_win.field_ptr(win::GRID);
         super::host::free_grid(grid);
         if reinit {
-            ptr::write_bytes(grid.cast::<u8>(), 0, super::GRID_SIZE);
+            core::slice::from_raw_parts_mut(grid.cast::<u8>(), super::GRID_SIZE).fill(0);
         }
     }
 }
@@ -3031,7 +3086,7 @@ unsafe fn check_colorcolumn(setting: *const u8, window: *mut c_void) -> *const u
             let output =
                 crate::allocation::xmalloc((used + 1) * core::mem::size_of::<i32>()).cast::<i32>();
             live_win_mut.write(win::COLORCOLUMNS, output);
-            ptr::copy_nonoverlapping(columns.as_ptr(), output, used + 1);
+            core::slice::from_raw_parts_mut(output, used + 1).copy_from_slice(&columns[..=used]);
         }
         ptr::null()
     }
@@ -3595,15 +3650,22 @@ unsafe fn win_init(new: *mut c_void, old: *mut c_void, flags: i32) {
             new_win.write(win::PREV_HEIGHT, old_win.read(win::HEIGHT));
             new_win.write(win::PREV_ROW, old_win.read(win::ROW));
         }
-        let old_tags = old_win.field_ptr(win::TAGSTACK).cast::<u8>();
-        let new_tags = new_win.field_ptr(win::TAGSTACK).cast::<u8>();
-        for index in 0..old_win.read(win::TAGSTACK_LEN) {
-            let source = old_tags.add(index as usize * super::TAG_SIZE);
-            let target = new_tags.add(index as usize * super::TAG_SIZE);
-            ptr::copy_nonoverlapping(source, target, super::TAG_SIZE);
+        let tag_len = usize::try_from(old_win.read(win::TAGSTACK_LEN)).unwrap_or(0);
+        let old_tags = core::slice::from_raw_parts(
+            old_win.field_ptr(win::TAGSTACK).cast::<RawTagEntry>(),
+            tag_len,
+        );
+        let new_tags = core::slice::from_raw_parts_mut(
+            new_win.field_ptr(win::TAGSTACK).cast::<RawTagEntry>(),
+            tag_len,
+        );
+        new_tags.copy_from_slice(old_tags);
+        for (target, source) in new_tags.iter_mut().zip(old_tags.iter()) {
             if let (Some(mut dst), Some(src)) = (
-                reovim_base::typed_refs::LiveTagEntryMut::from_raw(target.cast()),
-                reovim_base::typed_refs::LiveTagEntry::from_raw(source.cast()),
+                reovim_base::typed_refs::LiveTagEntryMut::from_raw(ptr::from_mut(target).cast()),
+                reovim_base::typed_refs::LiveTagEntry::from_raw(
+                    ptr::from_ref(source).cast_mut().cast(),
+                ),
             ) {
                 for field_off in [
                     reovim_base::typed_refs::tag_entry::NAME,
@@ -4378,11 +4440,14 @@ unsafe fn aucmd_window_slot(index: usize) -> *mut *mut c_void {
     use reovim_base::typed_refs::{LiveAucmdWinMut, aucmd_win};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let entry = (*super::AUCMD_ITEMS)
-            .cast::<u8>()
-            .add(index * super::AUCMD_SIZE)
-            .cast::<c_void>();
-        LiveAucmdWinMut::from_raw(entry).map_or(ptr::null_mut(), |a| a.field_ptr(aucmd_win::WINDOW))
+        let items = (*super::AUCMD_ITEMS).cast::<RawAucmdWin>();
+        let count = *super::AUCMD_COUNT;
+        if items.is_null() || index >= count {
+            return ptr::null_mut();
+        }
+        let entries = core::slice::from_raw_parts_mut(items, count);
+        LiveAucmdWinMut::from_raw(ptr::from_mut(&mut entries[index]).cast())
+            .map_or(ptr::null_mut(), |a| a.field_ptr(aucmd_win::WINDOW))
     }
 }
 unsafe fn win_free_all() {
@@ -4446,7 +4511,9 @@ unsafe fn merge_win_config(destination: *mut c_void, source: *mut c_void) {
         if (*dst).footer_chunks.items != (*src).footer_chunks.items {
             super::host::clear_virttext(ptr::addr_of_mut!((*dst).footer_chunks).cast());
         }
-        ptr::copy(src, dst, 1);
+        if !ptr::eq(dst, src) {
+            *dst = *src;
+        }
     }
 }
 export!(reovim_merge_win_config,merge_win_config,(destination:*mut c_void,source:*mut c_void)->());
@@ -4660,11 +4727,13 @@ unsafe fn win_free(window: *mut c_void, tab: *mut c_void) {
             page = live_tab.into_linked_mut(tb::NEXT);
         }
         crate::allocation::xfree(live_win.read(win::LINES));
-        let tagstack = live_win.field_ptr(win::TAGSTACK).cast::<u8>();
-        for index in 0..live_win.read(win::TAGSTACK_LEN) {
-            eval_retired::reovim_window_clear_tag_entry(
-                tagstack.add(index as usize * super::TAG_SIZE).cast(),
-            );
+        let tag_len = usize::try_from(live_win.read(win::TAGSTACK_LEN)).unwrap_or(0);
+        let tagstack = core::slice::from_raw_parts_mut(
+            live_win.field_ptr(win::TAGSTACK).cast::<RawTagEntry>(),
+            tag_len,
+        );
+        for entry in tagstack {
+            eval_retired::reovim_window_clear_tag_entry(ptr::from_mut(entry).cast());
         }
         for dir_field in [win::LOCALDIR, win::PREVDIR] {
             crate::allocation::xfree(live_win.read(dir_field).cast());
@@ -4686,15 +4755,17 @@ unsafe fn win_free(window: *mut c_void, tab: *mut c_void) {
             let mut matched = ptr::null_mut();
             let mut matched_index = count;
             let mut null_index = count;
-            for index in 0..count {
-                let raw_info = *items.add(index);
-                if let Some(wi) = reovim_base::typed_refs::LiveWinInfo::from_raw(raw_info) {
-                    let owner = wi.read(wininfo::WINDOW);
-                    if owner == window {
-                        matched = raw_info;
-                        matched_index = index;
-                    } else if owner.is_null() {
-                        null_index = index;
+            if count > 0 && !items.is_null() {
+                let infos = core::slice::from_raw_parts(items, count);
+                for (index, &raw_info) in infos.iter().enumerate() {
+                    if let Some(wi) = reovim_base::typed_refs::LiveWinInfo::from_raw(raw_info) {
+                        let owner = wi.read(wininfo::WINDOW);
+                        if owner == window {
+                            matched = raw_info;
+                            matched_index = index;
+                        } else if owner.is_null() {
+                            null_index = index;
+                        }
                     }
                 }
             }
@@ -4709,26 +4780,26 @@ unsafe fn win_free(window: *mut c_void, tab: *mut c_void) {
                     wi.write(wininfo::OPTSET, false);
                 }
                 let cur_len = live_buf.read(buf::INFOS_SIZE);
-                if null_index < cur_len {
+                let cur_items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
+                if null_index < cur_len && !cur_items.is_null() {
                     let removed = null_index.max(matched_index);
-                    free_wininfo(*items.add(removed), live_buf.as_ptr());
+                    let victim = core::slice::from_raw_parts(cur_items, cur_len)[removed];
+                    free_wininfo(victim, live_buf.as_ptr());
                     let new_len = cur_len - 1;
                     live_buf.write(buf::INFOS_SIZE, new_len);
                     if removed < new_len {
-                        ptr::copy(
-                            items.add(removed + 1),
-                            items.add(removed),
-                            new_len - removed,
-                        );
+                        let infos_mut = core::slice::from_raw_parts_mut(cur_items, cur_len);
+                        infos_mut.copy_within((removed + 1)..cur_len, removed);
                     }
                 }
             }
             buffer = live_buf.into_linked_mut(buf::NEXT);
         }
-        let config = live_win.field_ptr(win::CONFIG).cast::<u8>();
-        for offset in [super::CONFIG_TITLE, super::CONFIG_FOOTER] {
-            super::host::clear_virttext(config.add(offset).cast());
-        }
+        let cfg = &mut *live_win
+            .field_ptr(win::CONFIG)
+            .cast::<crate::value::abi_types::Config>();
+        super::host::clear_virttext(ptr::addr_of_mut!(cfg.title_chunks).cast());
+        super::host::clear_virttext(ptr::addr_of_mut!(cfg.footer_chunks).cast());
         super::host::clear_matches(window);
         super::host::free_jumps(window);
         eval_retired::reovim_window_free_quickfix(window);
@@ -5147,7 +5218,7 @@ unsafe fn command_height() {
 export!(reovim_command_height,command_height,()->());
 
 unsafe fn win_alloc_aucmd_win(index: i32) {
-    use reovim_base::typed_refs::{LiveAucmdWinMut, LiveBufferMut, aucmd_win, buf, win};
+    use reovim_base::typed_refs::{LiveBufferMut, buf, win};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut cfg = crate::value::abi_types::Config {
@@ -5163,12 +5234,9 @@ unsafe fn win_alloc_aucmd_win(index: i32) {
             message: ptr::null_mut(),
         };
         let window = new_aucmd_float(config, &mut error);
-        let slot = (*super::AUCMD_ITEMS)
-            .cast::<u8>()
-            .add(index as usize * super::AUCMD_SIZE)
-            .cast::<c_void>();
-        if let Some(mut live_slot) = LiveAucmdWinMut::from_raw(slot) {
-            live_slot.write(aucmd_win::WINDOW, window);
+        let slot = aucmd_window_slot(index as usize);
+        if !slot.is_null() {
+            *slot = window;
         }
         if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
             if let Some(mut live_buf) = LiveBufferMut::from_raw(live_win.read(win::BUFFER)) {
@@ -6594,7 +6662,7 @@ unsafe fn win_split_ins(
         let cur_parent = LiveFrame::from_raw(current_frame).and_then(|f| f.parent());
         if cur_parent.is_none_or(|p| p.read(fr::LAYOUT) != layout) {
             let branch = crate::allocation::xcalloc(1, super::FRAME_SIZE).cast::<c_void>();
-            ptr::copy_nonoverlapping(current_frame.cast::<u8>(), branch.cast(), super::FRAME_SIZE);
+            *branch.cast::<RawFrame>() = *current_frame.cast::<RawFrame>();
             if let Some(mut cur_fr) = LiveFrameMut::from_raw(current_frame) {
                 cur_fr.write(fr::LAYOUT, layout);
                 cur_fr.write(fr::CHILD, branch);
@@ -7495,10 +7563,11 @@ fn compute_float_comp_pos(input: FloatCompInput) -> (i32, i32) {
 #[cfg(test)]
 mod frame_geometry_tests {
     use super::{
-        FloatCompInput, clamp_win_height, clamp_win_width, compute_available_rows,
-        compute_fix_cursor_target, compute_float_comp_pos, compute_float_relative_row_offset,
-        compute_max_wincount, compute_overflow_skipcol, compute_status_drag_down_base_room,
-        default_scroll_amount, format_cmd_with_count_into, frame_outer_height, frame_outer_width,
+        FloatCompInput, RawAucmdWin, RawFrame, RawTagEntry, clamp_win_height, clamp_win_width,
+        compute_available_rows, compute_fix_cursor_target, compute_float_comp_pos,
+        compute_float_relative_row_offset, compute_max_wincount, compute_overflow_skipcol,
+        compute_status_drag_down_base_room, decode_win_sizes, default_scroll_amount,
+        encode_win_sizes, format_cmd_with_count_into, frame_outer_height, frame_outer_width,
         leaf_frame_needs_resize, parse_colorcolumns, parse_foldcolumn_width,
     };
 
@@ -7780,5 +7849,50 @@ mod frame_geometry_tests {
         assert!(leaf_frame_needs_resize(24, 79, 0, 0, 24, 80, 0, 0));
         assert!(leaf_frame_needs_resize(24, 80, 1, 0, 24, 80, 0, 0));
         assert!(leaf_frame_needs_resize(24, 80, 0, 1, 24, 80, 0, 0));
+    }
+
+    #[test]
+    fn win_size_snapshot_encode_decode_and_abi_slot_invariants() {
+        let mut buf = [0i32; 7];
+        let written = encode_win_sizes(40, [(80, 20), (40, 19), (40, 19)], &mut buf);
+        assert_eq!(written, 7);
+        assert_eq!(buf, [40, 80, 20, 40, 19, 40, 19]);
+
+        let decoded: Vec<(i32, i32)> = decode_win_sizes(&buf[..written], 3, 40)
+            .expect("matching header and count should decode")
+            .collect();
+        assert_eq!(decoded, vec![(80, 20), (40, 19), (40, 19)]);
+
+        // Mismatched rows or window count or empty buffer must reject.
+        assert!(decode_win_sizes(&buf[..written], 3, 41).is_none());
+        assert!(decode_win_sizes(&buf[..written], 2, 40).is_none());
+        assert!(decode_win_sizes(&[], 0, 40).is_none());
+        assert_eq!(encode_win_sizes(40, [(80, 20)], &mut []), 0);
+
+        // Zero-window snapshot round-trip.
+        let mut single = [0i32; 1];
+        assert_eq!(encode_win_sizes(24, core::iter::empty(), &mut single), 1);
+        assert_eq!(
+            decode_win_sizes(&single, 0, 24)
+                .expect("zero-window snapshot")
+                .collect::<Vec<_>>(),
+            Vec::<(i32, i32)>::new()
+        );
+
+        // Verify typed opaque slot sizes and Config virttext field offsets match ABI constants.
+        assert_eq!(core::mem::size_of::<RawTagEntry>(), super::super::TAG_SIZE);
+        assert_eq!(core::mem::size_of::<RawFrame>(), super::super::FRAME_SIZE);
+        assert_eq!(
+            core::mem::size_of::<RawAucmdWin>(),
+            super::super::AUCMD_SIZE
+        );
+        assert_eq!(
+            core::mem::offset_of!(crate::value::abi_types::Config, title_chunks),
+            super::super::CONFIG_TITLE
+        );
+        assert_eq!(
+            core::mem::offset_of!(crate::value::abi_types::Config, footer_chunks),
+            super::super::CONFIG_FOOTER
+        );
     }
 }
