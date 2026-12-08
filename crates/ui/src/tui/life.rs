@@ -13,7 +13,6 @@ use crate::{
     grid::tui::Grid,
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
-    maps::reovim_set_destroy,
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
 use core::{ffi::c_void, ptr};
@@ -326,11 +325,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
             tui.byte_add(h.invalid_regions)
                 .cast::<Vec<super::render::events::Rect>>(),
         );
-        let urls = super::retired::urls();
-        for i in 0..(*urls).hash.keys as usize {
-            xfree(*(*urls).keys.cast::<*mut c_void>().add(i));
-        }
-        reovim_set_destroy(urls);
+        super::attrs::clear_urls();
         ptr::drop_in_place(tui.byte_add(h.attrs).cast::<Vec<HlAttrs>>());
         ptr::drop_in_place(tui.byte_add(h.urlbuf).cast::<Vec<u8>>());
         xfree(tui);

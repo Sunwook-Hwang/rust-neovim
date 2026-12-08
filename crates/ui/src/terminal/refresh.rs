@@ -14,7 +14,6 @@ use crate::{
         multiqueue as q,
         watchers::{time_watcher_close, time_watcher_init, time_watcher_start, time_watcher_stop},
     },
-    maps::{Set, reovim_set_destroy},
     screen::redraw_buf_line_later,
     ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
     value::mbyte::direct::mb_check_adjust_col,
@@ -50,7 +49,6 @@ pub(super) struct Refresh {
     pub(super) timer_events: *mut *mut Queue,
     pub(super) main_loop: Terminal,
     pub(super) waiting: *mut bool,
-    pub(super) dirty: *mut Set,
     pub(super) shape_entry: *mut Entry,
     pub(super) block: i32,
     pub(super) hor: i32,
@@ -149,8 +147,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_teardown() {
         time_watcher_stop(h.timer);
         q::reovim_multiqueue_free(*h.timer_events);
         time_watcher_close(h.timer, None);
-        reovim_set_destroy(h.dirty);
-        h.dirty.write(core::mem::zeroed());
+        retired::clear_dirty_terminals();
     }
 }
 pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
@@ -220,11 +217,10 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
         }
         block_autocmds();
         // Buffer callbacks may deliver new damage while this batch is refreshing.
-        let mut dirty = ptr::replace(h.dirty, core::mem::zeroed());
+        let dirty = retired::take_dirty_terminals();
         let t = retired::transport();
         let mut flushed_damage = false;
-        for i in 0..dirty.hash.keys as usize {
-            let term = *dirty.keys.cast::<Terminal>().add(i);
+        for term in dirty {
             if !read::<bool>(term, h.sync) {
                 if read::<i32>(term, t.start) < read::<i32>(term, t.end) {
                     flushed_damage = true;
@@ -241,7 +237,6 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
             LAST_DAMAGE_REFRESH_MS.store(next_ms, Ordering::Relaxed);
             LEADING_EDGE_BURST_COUNT.store(next_count, Ordering::Relaxed);
         }
-        reovim_set_destroy(&raw mut dirty);
         unblock_autocmds();
     }
 }

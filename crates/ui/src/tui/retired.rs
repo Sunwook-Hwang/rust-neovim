@@ -245,12 +245,6 @@ pub static REOVIM_TINPUT_LAYOUT: TInputLayout = TInputLayout {
     ttm_opt: P_TTM,
 };
 
-static TUI_URLS: SyncCell<MaybeUninit<Set>> = SyncCell::new(MaybeUninit::zeroed());
-
-pub(super) fn urls() -> *mut Set {
-    TUI_URLS.get().cast()
-}
-
 pub(super) unsafe fn read_erase(input: Tui) -> i32 {
     #[cfg(unix)]
     unsafe {

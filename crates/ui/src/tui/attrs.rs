@@ -4,7 +4,49 @@ use super::{
     output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
     read, write,
 };
-use crate::{allocation::xstrdup, highlight::HlAttrs, maps::reovim_mh_put, terminfo::Param};
+use crate::{highlight::HlAttrs, terminfo::Param};
+use core::cell::RefCell;
+use std::collections::HashMap;
+
+/// Safe Rust OSC 8 URL intern table, replacing the C `maps::Set` + `xstrdup`/`xfree` table.
+#[derive(Default)]
+struct UrlTable {
+    entries: Vec<String>,
+    index: HashMap<String, i32>,
+}
+
+impl UrlTable {
+    fn intern(&mut self, url: &str) -> i32 {
+        if let Some(&id) = self.index.get(url) {
+            return id;
+        }
+        let id = self.entries.len() as i32;
+        let owned = url.to_owned();
+        self.entries.push(owned.clone());
+        self.index.insert(owned, id);
+        id
+    }
+
+    fn get(&self, id: i32) -> Option<&str> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.entries.get(i))
+            .map(String::as_str)
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
+    }
+}
+
+thread_local! {
+    static URL_TABLE: RefCell<UrlTable> = RefCell::new(UrlTable::default());
+}
+
+pub(super) fn clear_urls() {
+    URL_TABLE.with(|t| t.borrow_mut().clear());
+}
 
 #[repr(C)]
 pub(super) struct Attrs {
@@ -35,28 +77,12 @@ pub(super) struct Attrs {
     pub(super) set_a_background: i32,
 }
 pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
-    unsafe {
-        if url.is_null() {
-            return -1;
-        }
-        let set = super::retired::urls();
-        let mut status = 0;
-        let idx = reovim_mh_put(
-            set,
-            (&raw const url).cast(),
-            size_of::<*const u8>(),
-            2,
-            &mut status,
-        );
-        if status != 0 {
-            (*set)
-                .keys
-                .cast::<*mut u8>()
-                .add(idx as usize)
-                .write(xstrdup(url));
-        }
-        idx as i32
+    if url.is_null() {
+        return -1;
     }
+    // SAFETY: Caller passes a valid NUL-terminated URL C string.
+    let url_s = unsafe { crate::logging::cstr_lossy(url) };
+    URL_TABLE.with(|t| t.borrow_mut().intern(&url_s))
 }
 unsafe fn attrs(tui: Tui, id: i32) -> HlAttrs {
     unsafe {
@@ -239,20 +265,19 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
         }
         if read::<i32>(tui, h.url) != a.url {
             if a.url >= 0 {
-                let url = *(*super::retired::urls())
-                    .keys
-                    .cast::<*const u8>()
-                    .add(a.url as usize);
                 let buf = &mut *tui.byte_add(h.urlbuf).cast::<Vec<u8>>();
                 buf.clear();
-                let url_s = crate::logging::cstr_lossy(url);
-                let _ = std::io::Write::write_fmt(
-                    buf,
-                    format_args!(
-                        "\x1b]8;id={};{url_s}\x1b\\",
-                        0xe1ea0000u32.wrapping_add(a.url as u32)
-                    ),
-                );
+                URL_TABLE.with(|t| {
+                    if let Some(url_s) = t.borrow().get(a.url) {
+                        let _ = std::io::Write::write_fmt(
+                            buf,
+                            format_args!(
+                                "\x1b]8;id={};{url_s}\x1b\\",
+                                0xe1ea0000u32.wrapping_add(a.url as u32)
+                            ),
+                        );
+                    }
+                });
                 output::reovim_tui_out(tui, buf.as_ptr(), buf.len());
             } else {
                 out(tui, b"\x1b]8;;\x1b\\");
@@ -271,5 +296,31 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
             h.can_clear_attr,
             clearable && (read::<bool>(tui, h.bce) || colors[1] == -1),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UrlTable;
+
+    #[test]
+    fn url_table_interns_deduplicates_looks_up_and_clears() {
+        let mut table = UrlTable::default();
+        assert_eq!(table.get(-1), None);
+        assert_eq!(table.get(0), None);
+
+        let a = table.intern("https://example.com");
+        let b = table.intern("https://neovim.io");
+        let a2 = table.intern("https://example.com");
+        assert_eq!(a, 0);
+        assert_eq!(b, 1);
+        assert_eq!(a2, 0);
+        assert_eq!(table.get(a), Some("https://example.com"));
+        assert_eq!(table.get(b), Some("https://neovim.io"));
+        assert_eq!(table.get(2), None);
+
+        table.clear();
+        assert_eq!(table.get(0), None);
+        assert_eq!(table.intern("https://neovim.io"), 0);
     }
 }

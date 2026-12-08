@@ -121,8 +121,6 @@ pub(super) struct Cells {
     pub(super) opt: usize,
     pub(super) lines: usize,
     pub(super) pause: usize,
-    pub(super) invalid_set: *mut c_void,
-    pub(super) insert: unsafe extern "C" fn(*mut c_void, Terminal, *mut *mut Terminal) -> bool,
     pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
     pub(super) max_scrollback: i64,
     pub(super) max_attrs: i32,
@@ -147,7 +145,7 @@ pub(super) unsafe fn mark_dirty(term: Terminal) {
     unsafe {
         let h = retired::cells();
         if !read::<bool>(term, h.sync) {
-            (h.insert)(h.invalid_set, term, ptr::null_mut());
+            retired::mark_dirty_terminal(term);
         }
     }
 }

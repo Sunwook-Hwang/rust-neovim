@@ -13,19 +13,19 @@ use super::{
 };
 use crate::{
     event::{multiqueue::Queue, runtime as event_runtime},
-    maps::{self, Set},
     options::option_variable,
 };
 use core::{
+    cell::RefCell,
     ffi::c_void,
-    mem::{MaybeUninit, offset_of, size_of},
+    mem::{offset_of, size_of},
     ptr,
 };
 use reovim_base::SyncCell;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 const TEXTBUF_SIZE: usize = 0x1fff;
-const POINTER_KIND: u32 = (size_of::<*mut c_void>() == 8) as u32;
 
 const UPD_NOT_VALID: i32 = 40;
 const UPD_VALID: i32 = 10;
@@ -183,7 +183,34 @@ unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
     unsafe { super::getcmdkeycmd(c, cookie, indent, do_concat) }
 }
 
-static INVALIDATED_TERMINALS: SyncCell<MaybeUninit<Set>> = SyncCell::new(MaybeUninit::zeroed());
+thread_local! {
+    static DIRTY_TERMINALS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+}
+
+pub(super) fn mark_dirty_terminal(term: Terminal) {
+    DIRTY_TERMINALS.with(|s| {
+        s.borrow_mut().insert(term as usize);
+    });
+}
+
+pub(super) fn has_dirty_terminal(term: Terminal) -> bool {
+    DIRTY_TERMINALS.with(|s| s.borrow().contains(&(term as usize)))
+}
+
+pub(super) fn remove_dirty_terminal(term: Terminal) {
+    DIRTY_TERMINALS.with(|s| {
+        s.borrow_mut().remove(&(term as usize));
+    });
+}
+
+pub(super) fn take_dirty_terminals() -> Vec<Terminal> {
+    DIRTY_TERMINALS.with(|s| s.borrow_mut().drain().map(|p| p as Terminal).collect())
+}
+
+pub(super) fn clear_dirty_terminals() {
+    DIRTY_TERMINALS.with(|s| s.borrow_mut().clear());
+}
+
 static REFRESH_TIMER: SyncCell<[u64; 32]> = SyncCell::new([0; 32]);
 static REFRESH_PENDING: SyncCell<bool> = SyncCell::new(false);
 
@@ -195,22 +222,6 @@ unsafe extern "C" fn run_command_key() {
             ptr::null_mut(),
             0,
         );
-    }
-}
-
-unsafe extern "C" fn set_put_ptr(
-    set: *mut c_void,
-    key: Terminal,
-    slot: *mut *mut Terminal,
-) -> bool {
-    unsafe {
-        maps::reovim_set_put(
-            set.cast(),
-            (&raw const key).cast(),
-            size_of::<Terminal>(),
-            POINTER_KIND,
-            slot.cast(),
-        )
     }
 }
 
@@ -315,8 +326,6 @@ pub(super) fn cells() -> &'static Cells {
             opt,
             lines: crate::value::window::BUF_LINES,
             pause: offset_of!(TermData, opts) + offset_of!(TerminalOptions, read_pause_cb),
-            invalid_set: INVALIDATED_TERMINALS.get().cast(),
-            insert: set_put_ptr,
             invalidate: refresh::reovim_terminal_invalidate_terminal,
             max_scrollback: SB_MAX,
             max_attrs: TERM_ATTRS_MAX,
@@ -383,7 +392,6 @@ pub(super) fn refresh_host() -> &'static Refresh {
             timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
             main_loop: MAIN_LOOP.cast(),
             waiting: REFRESH_PENDING.get(),
-            dirty: INVALIDATED_TERMINALS.get().cast(),
             shape_entry: shape_table
                 .get()
                 .cast::<crate::cursor::shape::Entry>()
@@ -422,8 +430,6 @@ pub(super) fn owner() -> &'static Owner {
                 .get()
                 .cast::<crate::cursor::shape::Entry>()
                 .add(SHAPE_IDX_TERM),
-            dirty: INVALIDATED_TERMINALS.get().cast(),
-            kind: POINTER_KIND,
             opt_idx: K_OPT_BUFTYPE,
             local: OPT_LOCAL,
             string_kind: K_OPT_VAL_TYPE_STRING,

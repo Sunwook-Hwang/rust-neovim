@@ -14,7 +14,6 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject},
     event::multiqueue as q,
     highlight_group::name_to_color,
-    maps,
     options::{OptionData, OptionString, OptionValue, set_option_value},
     storage::{change::deleted_lines_buf, memline::ml_delete_buf},
     value::{
@@ -25,7 +24,7 @@ use crate::{
         tv_dict_add_nr, tv_dict_find, tv_dict_set_keys_readonly,
     },
 };
-use core::{ffi::CStr, mem};
+use core::ffi::CStr;
 
 #[repr(C)]
 pub(super) struct Owner {
@@ -50,8 +49,6 @@ pub(super) struct Owner {
     pub(super) scb: usize,
     pub(super) crb: usize,
     pub(super) shape: *mut crate::cursor::shape::Entry,
-    pub(super) dirty: *mut maps::Set,
-    pub(super) kind: u32,
     pub(super) opt_idx: i32,
     pub(super) local: i32,
     pub(super) string_kind: i32,
@@ -239,13 +236,11 @@ pub unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         if read::<usize>(term, h.refcount) != 0 {
             return;
         }
-        let mut key = term;
-        let size = mem::size_of::<Terminal>();
-        if maps::reovim_set_has(h.dirty, (&raw const key).cast(), size, h.kind) {
+        if retired::has_dirty_terminal(term) {
             block_autocmds();
             refresh::reovim_terminal_refresh_terminal(term);
             unblock_autocmds();
-            maps::reovim_mh_delete(h.dirty, (&raw mut key).cast(), size, h.kind);
+            retired::remove_dirty_terminal(term);
         }
         emulator::free(term);
         q::reovim_multiqueue_free(read(term, h.pending));
