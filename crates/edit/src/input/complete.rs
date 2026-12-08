@@ -979,13 +979,18 @@ pub(crate) mod host {
     ) -> i32 {
         // SAFETY: `buffer` is a live `BufferRef`, `position` is a valid mutable ref, and `pattern` is bounded by `pattern.len()`.
         unsafe {
+            let pat_ptr = if pattern.is_empty() {
+                ptr::null_mut()
+            } else {
+                pattern.as_ptr().cast_mut()
+            };
             crate::search::patterns::reovim_searchit(
                 ptr::null_mut(),
                 buffer.as_ptr(),
                 position,
                 ptr::null_mut(),
                 direction,
-                pattern.as_ptr().cast_mut(),
+                pat_ptr,
                 pattern.len(),
                 1,
                 host::search_options(),
@@ -1030,8 +1035,13 @@ pub(crate) mod host {
     pub(crate) fn include_search(pattern: &[u8], direction: i32, kind: i32, silent: bool) {
         // SAFETY: `pattern` is bounded by `pattern.len()` on the main editor thread.
         unsafe {
+            let pat_ptr = if pattern.is_empty() {
+                ptr::null_mut()
+            } else {
+                pattern.as_ptr().cast_mut()
+            };
             crate::search::patterns::reovim_find_pattern_in_path(
-                pattern.as_ptr().cast_mut(),
+                pat_ptr,
                 direction,
                 pattern.len(),
                 false,

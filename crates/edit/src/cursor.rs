@@ -196,7 +196,7 @@ fn coladvance2(
                 &mut *ctx_ptr,
                 WindowRef::from_raw_unchecked(w_ptr),
                 pos.line,
-                core::ffi::CStr::from_ptr(line.cast()),
+                line,
             );
             let mut ci = crate::render::char_info(line);
             while col <= wcol && *ci.ptr != 0 {
@@ -602,13 +602,13 @@ pub unsafe fn init_size(
     line: i32,
     text: *mut u8,
 ) -> bool {
-    // SAFETY: Caller supplies valid `CharacterSizeContext`, `win_T`, and NUL-terminated line ptrs.
+    // SAFETY: Caller supplies valid `CharacterSizeContext`, `win_T`, and optional `text` pointer.
     unsafe {
         plines::init(
             &mut *context.cast(),
             WindowRef::from_raw_unchecked(window),
             line,
-            core::ffi::CStr::from_ptr(text.cast()),
+            text,
         )
     }
 }
@@ -620,15 +620,7 @@ pub unsafe fn char_size(
     context: *mut c_void,
 ) -> CharSize {
     // SAFETY: Caller supplies valid `CharacterSizeContext` and NUL-terminated line pointers.
-    unsafe {
-        plines::size(
-            &mut *context.cast(),
-            fast,
-            core::ffi::CStr::from_ptr(text.cast()),
-            column,
-            character,
-        )
-    }
+    unsafe { plines::size(&mut *context.cast(), fast, text, column, character) }
 }
 
 #[cfg(test)]
