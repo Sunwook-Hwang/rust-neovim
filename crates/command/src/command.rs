@@ -129,13 +129,6 @@ pub(super) fn read_at<T: Copy>(p: *mut core::ffi::c_void, offsets: *const usize,
     unsafe { *slot_at::<T>(p, offsets, i) }
 }
 
-/// Returns a typed pointer at byte `offset` within `p`.
-#[inline]
-pub(super) fn slot_offset<T>(p: *mut core::ffi::c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `p` is a live host object with a valid `T` at byte `offset`.
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
-
 pub mod arguments;
 
 pub mod lookup;

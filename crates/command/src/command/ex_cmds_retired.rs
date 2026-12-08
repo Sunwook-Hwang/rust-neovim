@@ -350,18 +350,10 @@ static reovim_write_controller_ids: [i32; 13] = [128, 2, 8, 16, 79, 64, 387, 65,
 static reovim_shell_controller_ids: [i32; 13] =
     [100, 101, 2048, 4, 16, 32, 10, 1, 2, 512, 82, 0, 5];
 
-static reovim_file_edit_offsets: [usize; 26] = [
-    160, 176, 136, 148, 144, 8, 768, 120, 16, 11264, 7742, 140, 7704, 7728, 364, 824, 1036, 152,
-    376, 7856, 4120, 0, 0, 1160, 12480, 4160,
-];
 static reovim_file_edit_ids: [i32; 21] = [
     256, 130, 1, 2, 7, 1, 2, 4, 32, 1, 128, 2, 8, 3, 16, 6, 5, 79, 70, 40, 49,
 ];
 
-pub(super) static reovim_buffer_command_offsets: [usize; 25] = [
-    10616, 160, 176, 136, 168, 12480, 10176, 8, 40, 984, 10417, 10894, 10473, 140, 784, 1096, 776,
-    0, 16, 8, 16, 10172, 10688, 10848, 40,
-];
 pub(super) static reovim_buffer_command_ids: [i32; 23] = [
     128, 26, 2, 0, 528, 455, 10, 40, 62, 228, 66, 234, 512, 1, 3, 4096, 1, 49, 1, 404, 161, 1, 110,
 ];
@@ -672,10 +664,6 @@ pub(crate) mod shell_native {
 pub(crate) mod file_edit_native {
     use super::*;
     pub(crate) const INSENSITIVE: bool = cfg!(any(target_os = "macos", windows));
-    #[inline]
-    pub(crate) fn offset(index: usize) -> usize {
-        reovim_file_edit_offsets[index]
-    }
     #[inline]
     pub(crate) fn id(index: usize) -> i32 {
         reovim_file_edit_ids[index]

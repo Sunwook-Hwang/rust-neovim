@@ -24,10 +24,6 @@ impl Default for BufferReference {
 }
 
 #[inline(always)]
-pub(crate) fn offsets() -> *const usize {
-    (&raw const super::ex_cmds_retired::reovim_buffer_command_offsets).cast()
-}
-#[inline(always)]
 pub(crate) fn ids() -> *const i32 {
     (&raw const super::ex_cmds_retired::reovim_buffer_command_ids).cast()
 }
@@ -196,11 +192,12 @@ fn confirmed() -> bool {
 /// Native buffer remains live until a write callback; buffer references track deletion.
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, force: bool) -> i32 {
     unsafe {
+        let buf_ref = BufferRef::from_raw_unchecked(b);
         if (*autowrite() == 0 && *autowrite_all() == 0)
             || *write() == 0
             || super::ex_cmds_retired::bt_dontwrite(b)
-            || (!force && super::read_at::<i32>(b, offsets(), 0) != 0)
-            || super::read_at::<*mut u8>(b, offsets(), 1).is_null()
+            || (!force && buf_ref.read(buf::READONLY) != 0)
+            || buf_ref.read(buf::FULL_NAME).is_null()
         {
             return 0;
         }
@@ -226,7 +223,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_autowrite_all() {
         let mut b = *super::ranges::first_buffer();
         while let Some(live_b) = LiveBuffer::from_raw(b) {
             if super::ex_cmds_retired::bufIsChanged(b)
-                && super::read_at::<i32>(b, offsets(), 0) == 0
+                && live_b.read(buf::READONLY) == 0
                 && !super::ex_cmds_retired::bt_dontwrite(b)
             {
                 let mut r = reference(live_b);
@@ -248,10 +245,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
     // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
     unsafe {
         let force = flags & 4 != 0;
-        let mut r = reference(LiveBuffer::from_raw(b).expect("check_changed buf non-null"));
+        let live_b = LiveBuffer::from_raw(b).expect("check_changed buf non-null");
+        let mut r = reference(live_b);
         if !force
             && super::ex_cmds_retired::bufIsChanged(b)
-            && (flags & 2 != 0 || super::read_at::<i32>(b, offsets(), 3) <= 1)
+            && (flags & 2 != 0 || live_b.read(buf::WINDOWS) <= 1)
             && (flags & 1 == 0 || reovim_cmd_autowrite(b, force) == 0)
         {
             if confirmed() && *write() != 0 {
@@ -260,7 +258,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
                     let mut p = *super::ranges::first_buffer();
                     while let Some(live_p) = LiveBuffer::from_raw(p) {
                         if super::ex_cmds_retired::bufIsChanged(p)
-                            && !super::read_at::<*mut u8>(p, offsets(), 1).is_null()
+                            && !live_p.read(buf::FULL_NAME).is_null()
                         {
                             count += 1;
                         }
@@ -292,24 +290,25 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
     unsafe {
         let mut text = [0u8; 1000];
         let mut e = super::ex_docmd_retired::empty_exarg();
-        let name_ptr = super::read_at::<*mut u8>(b, offsets(), 2);
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let name_ptr = buf_ref.read(buf::FNAME);
         let name =
             (!name_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(name_ptr.cast()).to_bytes());
         format_dialog_message_slice(&mut text, b"Save changes to \"", name, b"\"?");
         match buffer_dialog(all, text.as_mut_ptr()) {
             2 => {
-                let empty = super::read_at::<*mut u8>(b, offsets(), 2).is_null();
+                let empty = buf_ref.read(buf::FNAME).is_null();
                 if empty {
                     crate::value::window::reovim_buf_set_name(
-                        BufferRef::from_raw_unchecked(b).read(buf::NUMBER),
+                        buf_ref.read(buf::NUMBER),
                         c"Untitled".as_ptr().cast_mut().cast(),
                     );
                 }
                 if super::ex_cmds_retired::retired_check_overwrite(
                     &mut e,
                     b,
-                    super::read_at(b, offsets(), 2),
-                    super::read_at(b, offsets(), 1),
+                    buf_ref.read(buf::FNAME),
+                    buf_ref.read(buf::FULL_NAME),
                     false,
                 ) == 1
                     && reovim_cmd_write_all(b, false) == 1
@@ -317,13 +316,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
                     return;
                 }
                 if empty {
-                    *super::slot_at::<*mut u8>(b, offsets(), 2) = ptr::null_mut();
-                    let full = super::read_at::<*mut u8>(b, offsets(), 1);
+                    buf_ref.write(buf::FNAME, ptr::null_mut());
+                    let full = buf_ref.read(buf::FULL_NAME);
                     reovim_xfree(full.cast());
-                    *super::slot_at::<*mut u8>(b, offsets(), 1) = ptr::null_mut();
-                    let short = super::read_at::<*mut u8>(b, offsets(), 4);
+                    buf_ref.write(buf::FULL_NAME, ptr::null_mut());
+                    let short = buf_ref.read(buf::SFNAME);
                     reovim_xfree(short.cast());
-                    *super::slot_at::<*mut u8>(b, offsets(), 4) = ptr::null_mut();
+                    buf_ref.write(buf::SFNAME, ptr::null_mut());
                 }
             }
             3 => crate::storage::change::reovim_change_unchanged(b, true, false),
@@ -331,16 +330,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
                 let mut p = *super::ranges::first_buffer();
                 while let Some(live_p) = LiveBuffer::from_raw(p) {
                     if super::ex_cmds_retired::bufIsChanged(p)
-                        && !super::read_at::<*mut u8>(p, offsets(), 1).is_null()
-                        && super::read_at::<i32>(p, offsets(), 0) == 0
+                        && !live_p.read(buf::FULL_NAME).is_null()
+                        && live_p.read(buf::READONLY) == 0
                     {
                         let mut r = reference(live_p);
-                        if !super::read_at::<*mut u8>(p, offsets(), 2).is_null()
+                        if !live_p.read(buf::FNAME).is_null()
                             && super::ex_cmds_retired::retired_check_overwrite(
                                 &mut e,
                                 p,
-                                super::read_at(p, offsets(), 2),
-                                super::read_at(p, offsets(), 1),
+                                live_p.read(buf::FNAME),
+                                live_p.read(buf::FULL_NAME),
                                 false,
                             ) == 1
                         {
@@ -371,7 +370,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(b: *mut c_void) -> bool {
     unsafe {
         let mut text = [0u8; 1000];
-        let name = super::read_at::<*mut u8>(b, offsets(), 2);
+        let name = BufferRef::from_raw_unchecked(b).read(buf::FNAME);
         let label = if name.is_null() {
             b"?".as_slice()
         } else {
@@ -387,7 +386,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_can_abandon(b: *mut c_void, fo
     unsafe {
         super::ex_cmds_retired::buf_hide(b)
             || !super::ex_cmds_retired::bufIsChanged(b)
-            || super::read_at::<i32>(b, offsets(), 3) > 1
+            || BufferRef::from_raw_unchecked(b).read(buf::WINDOWS) > 1
             || reovim_cmd_autowrite(b, force) == 1
             || force
     }
@@ -403,12 +402,13 @@ fn push_unique_buf_nr(numbers: &mut Vec<i32>, number: i32) {
 pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, force: bool) -> i32 {
     unsafe {
         let old = current();
+        let buf_ref = BufferRef::from_raw_unchecked(b);
         let result = super::ex_cmds_retired::buf_write(
             b,
-            super::read_at(b, offsets(), 1),
-            super::read_at(b, offsets(), 2),
+            buf_ref.read(buf::FULL_NAME),
+            buf_ref.read(buf::FNAME),
             1,
-            BufferRef::from_raw_unchecked(b).read(buf::LINES),
+            buf_ref.read(buf::LINES),
             ptr::null_mut(),
             false,
             force,
@@ -423,7 +423,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(b: *mut c_void, forc
     }
 }
 pub fn reovim_cmd_check_filename() -> i32 {
-    if super::read_at::<*mut u8>(current(), offsets(), 1).is_null() {
+    // SAFETY: Main-thread `curbuf` is initialized.
+    let missing = unsafe {
+        BufferRef::from_raw_unchecked(current())
+            .read(buf::FULL_NAME)
+            .is_null()
+    };
+    if missing {
         buffer_message(1, ptr::null());
         0
     } else {
@@ -449,7 +455,7 @@ pub(crate) fn reovim_ex_checktime(e: *mut Exarg) {
     }
 }
 fn argument_count() -> i32 {
-    super::read_at(super::read_at(window(), offsets(), 16), offsets(), 17)
+    super::ranges::win_arglist_len(window())
 }
 fn tab_first(t: LiveTabpage<'_>) -> *mut c_void {
     // SAFETY: Main-thread `curtab`/`firstwin` globals are initialized; `LiveTabpage` guarantees `t` is live.
@@ -515,7 +521,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
             let Some(live_b) = LiveBuffer::from_raw(b) else {
                 continue;
             };
-            if (!hidden || super::read_at::<i32>(b, offsets(), 3) == 0)
+            if (!hidden || live_b.read(buf::WINDOWS) == 0)
                 && super::ex_cmds_retired::bufIsChanged(b)
             {
                 let mut r = reference(live_b);
@@ -537,22 +543,21 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
                 reovim_base::editor_globals::set_msg_col(0);
                 reovim_base::editor_globals::set_msg_didout(false);
             }
-            let emitted =
-                if !super::read_at::<*mut c_void>(found, offsets(), 5).is_null()
-                    && crate::event::channel::reovim_channel_job_running_native(
-                        super::read_at::<i64>(found, offsets(), 6) as u64,
-                    )
-                {
-                    buffer_message(2, super::read_at(found, offsets(), 2))
+            let found_ref = BufferRef::from_raw_unchecked(found);
+            let emitted = if !found_ref.read(buf::TERMINAL).is_null()
+                && crate::event::channel::reovim_channel_job_running_native(
+                    found_ref.read(buf::CHANNEL) as u64,
+                ) {
+                buffer_message(2, found_ref.read(buf::FNAME).cast_const())
+            } else {
+                let special = super::ex_cmds_retired::buf_spname(found);
+                let name = if !special.is_null() {
+                    super::ex_cmds_retired::buf_spname(found)
                 } else {
-                    let special = super::ex_cmds_retired::buf_spname(found);
-                    let name = if !special.is_null() {
-                        super::ex_cmds_retired::buf_spname(found)
-                    } else {
-                        super::read_at(found, offsets(), 2)
-                    };
-                    buffer_message(3, name)
+                    found_ref.read(buf::FNAME)
                 };
+                buffer_message(3, name)
+            };
             if emitted && reovim_base::editor_globals::msg_didany() {
                 let saved = *no_wait();
                 *no_wait() = 0;
@@ -770,23 +775,25 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
             super::ex_cmds_retired::ex_rewind(e);
             return;
         }
-        let alist = super::read_at::<*mut c_void>(window(), offsets(), 16);
-        let entries = super::read_at::<*mut c_void>(alist, offsets(), 18);
-        let b = super::ex_cmds_retired::buflist_findnr(super::read_at(entries, offsets(), 19));
+        let alist = WindowRef::from_raw_unchecked(window()).read(win::ALIST);
+        let entries = *alist.cast::<u8>().add(16).cast::<*mut c_void>();
+        let fnum = *entries.cast::<u8>().add(8).cast::<i32>();
+        let b = super::ex_cmds_retired::buflist_findnr(fnum);
         let mut t = *super::ranges::first_tab();
         while let Some(live_t) = LiveTabpage::from_raw(t) {
             let mut w = tab_first(live_t);
             while !w.is_null() {
                 if WindowRef::from_raw_unchecked(w).read(win::BUFFER) == b {
                     crate::value::window::reovim_goto_tabpage_win(t, w);
-                    *super::slot_at::<i32>(window(), offsets(), 14) = 0;
+                    WindowRef::from_raw_unchecked(window()).write(win::ARG_INDEX, 0);
                     if !super::ex_cmds_retired::bufIsChanged(current()) {
-                        let saved = super::read_at::<i32>(current(), offsets(), 23);
-                        *super::slot_at::<i32>(current(), offsets(), 23) = 1;
+                        let cur_ref = BufferRef::from_raw_unchecked(current());
+                        let saved = cur_ref.read(buf::AUTOREAD);
+                        cur_ref.write(buf::AUTOREAD, 1);
                         super::ex_cmds_retired::reovim_buffer_check_timestamp(current());
-                        *super::slot_at::<i32>(current(), offsets(), 23) = saved;
+                        BufferRef::from_raw_unchecked(current()).write(buf::AUTOREAD, saved);
                     }
-                    if super::read_at::<i32>(current(), offsets(), 24) & id(21) != 0 {
+                    if BufferRef::from_raw_unchecked(current()).read(buf::MLFLAGS) & id(21) != 0 {
                         super::ex_cmds_retired::ex_rewind(e);
                     }
                     if !(*e).do_ecmd_cmd.is_null() {
@@ -823,19 +830,19 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
 pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
     // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argdo`/`:bufdo`/`:windo`/`:tabdo`/`:cdo`/`:ldo`.
     unsafe {
-        if super::read_at::<i32>(window(), offsets(), 9) != 0 {
+        if WindowRef::from_raw_unchecked(window()).read(win::FIXBUF) != 0 {
             if ((*e).cmdidx == id(9) || (*e).cmdidx == id(11)) && (*e).forceit == 0 {
                 buffer_message(5, ptr::null());
                 return;
             }
             if crate::command::ex_docmd_retired::win_valid(*previous_window())
-                && super::read_at::<i32>(*previous_window(), offsets(), 9) == 0
+                && WindowRef::from_raw_unchecked(*previous_window()).read(win::FIXBUF) == 0
             {
                 crate::command::ex_docmd_retired::win_goto(*previous_window());
             }
-            if super::read_at::<i32>(window(), offsets(), 9) != 0 {
+            if WindowRef::from_raw_unchecked(window()).read(win::FIXBUF) != 0 {
                 crate::value::window::reovim_win_split(0, 0);
-                if super::read_at::<i32>(window(), offsets(), 9) != 0 {
+                if WindowRef::from_raw_unchecked(window()).read(win::FIXBUF) != 0 {
                     buffer_message(5, ptr::null());
                     return;
                 }
@@ -851,7 +858,9 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
             );
             let mut b = *super::ranges::first_buffer();
             while let Some(live_b) = LiveBuffer::from_raw(b) {
-                *super::slot_at::<i32>(b, offsets(), 13) &= !id(12);
+                let buf_ref = BufferRef::from_raw_unchecked(b);
+                let flags = buf_ref.read(buf::FLAGS);
+                buf_ref.write(buf::FLAGS, flags & !id(12));
                 b = next(live_b);
             }
         }
@@ -883,7 +892,7 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                 b = *super::ranges::first_buffer();
                 while let Some(live_b) = LiveBuffer::from_raw(b) {
                     let bnr = live_b.read(buf::NUMBER);
-                    if bnr >= (*e).line1 && super::read_at::<i32>(b, offsets(), 21) != 0 {
+                    if bnr >= (*e).line1 && live_b.read(buf::LISTED) != 0 {
                         break;
                     }
                     if bnr > (*e).line2 {
@@ -924,12 +933,12 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                     if i == argument_count() {
                         break;
                     }
-                    if super::read_at::<i32>(window(), offsets(), 14) != i
+                    if WindowRef::from_raw_unchecked(window()).read(win::ARG_INDEX) != i
                         || !super::ex_cmds_retired::editing_arg_idx(window())
                     {
                         super::ex_cmds_retired::do_argfile(e, i);
                     }
-                    if super::read_at::<i32>(window(), offsets(), 14) != i {
+                    if WindowRef::from_raw_unchecked(window()).read(win::ARG_INDEX) != i {
                         break;
                     }
                 } else if (*e).cmdidx == id(4) {
@@ -937,9 +946,9 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                         break;
                     }
                     assert!(!w.is_null());
-                    execute = !super::read_at::<bool>(w, offsets(), 10)
-                        || (!super::read_at::<bool>(w, offsets(), 11)
-                            && super::read_at::<bool>(w, offsets(), 12));
+                    let win_ref = WindowRef::from_raw_unchecked(w);
+                    execute = !win_ref.read(win::FLOATING)
+                        || (!win_ref.read(win::HIDE) && win_ref.read(win::FOCUSABLE));
                     if execute {
                         crate::command::ex_docmd_retired::win_goto(w);
                         if window() != w {
@@ -958,7 +967,7 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                     next_number = -1;
                     let mut p = LiveBuffer::from_raw(current()).map_or(ptr::null_mut(), next);
                     while let Some(live_p) = LiveBuffer::from_raw(p) {
-                        if super::read_at::<i32>(p, offsets(), 21) != 0 {
+                        if live_p.read(buf::LISTED) != 0 {
                             next_number = live_p.read(buf::NUMBER);
                             break;
                         }
@@ -1009,7 +1018,7 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                 }
                 if (*e).cmdidx == id(4) && execute {
                     crate::command::ex_docmd_retired::validate_cursor(window());
-                    if super::read_at::<i32>(window(), offsets(), 15) != 0 {
+                    if WindowRef::from_raw_unchecked(window()).read(win::SCROLLBIND) != 0 {
                         crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(true);
                     }
                 }
@@ -1030,15 +1039,16 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
             let mut b = *super::ranges::first_buffer();
             while let Some(live_b) = LiveBuffer::from_raw(b) {
                 let mut following = next(live_b);
-                if super::read_at::<i32>(b, offsets(), 3) > 0
-                    && super::read_at::<i32>(b, offsets(), 13) & id(12) != 0
-                {
-                    *super::slot_at::<i32>(b, offsets(), 13) &= !id(12);
+                if live_b.read(buf::WINDOWS) > 0 && live_b.read(buf::FLAGS) & id(12) != 0 {
+                    let buf_ref = BufferRef::from_raw_unchecked(b);
+                    let flags = buf_ref.read(buf::FLAGS);
+                    buf_ref.write(buf::FLAGS, flags & !id(12));
                     if b == current() {
+                        let cur_ref = BufferRef::from_raw_unchecked(current());
                         crate::autocmd::dispatch::reovim_autocmd_apply(
                             id(22),
-                            super::read_at(current(), offsets(), 22),
-                            super::read_at(current(), offsets(), 2),
+                            cur_ref.read(buf::SYNTAX_OPTION),
+                            cur_ref.read(buf::FNAME),
                             true,
                             current(),
                         );
@@ -1047,8 +1057,8 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                         crate::autocmd::context::reovim_autocmd_prepare(&raw mut aco, b);
                         crate::autocmd::dispatch::reovim_autocmd_apply(
                             id(22),
-                            super::read_at(b, offsets(), 22),
-                            super::read_at(b, offsets(), 2),
+                            buf_ref.read(buf::SYNTAX_OPTION),
+                            buf_ref.read(buf::FNAME),
                             true,
                             b,
                         );
