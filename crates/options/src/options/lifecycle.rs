@@ -28,7 +28,7 @@ pub extern "C" fn reovim_option_has_type(index: i32, kind: i32) -> bool {
 option_safe!(reovim_option_scope_idx,(index:i32,scope:i32)->isize,{*field::<isize>(reovim_get_option(index),super::OPTION_SCOPE_INDICES).add(scope as usize)});
 option_safe!(reovim_get_option_flags,(index:i32)->u32,{if index == -1 {0} else {load(reovim_get_option(index),super::OPTION_FLAGS)}});
 option_safe!(reovim_get_option_sctx,(index:i32)->*mut OptionContext,{field(reovim_get_option(index),super::OPTION_CONTEXT)});
-option_safe!(reovim_option_is_global_local,(index:i32)->bool,{global_local_option(index)});
+option_safe!(reovim_option_is_global_local,(index:i32)->bool,{index != -1 && !load::<u8>(reovim_get_option(index),super::OPTION_SCOPES).is_power_of_two()});
 pub extern "C" fn reovim_option_was_set(index: i32) -> bool {
     debug_assert_ne!(index, -1);
     reovim_get_option_flags(index) & 8 != 0
@@ -105,5 +105,5 @@ option_cb!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(
 option_safe!(reovim_set_init_tablocal,()->(),{*crate::startup::globals_retired::p_ch.get().cast::<i64>()=(*field::<OptionValue>(reovim_get_option(COMMAND_HEIGHT_INDEX),super::OPTION_DEFAULT)).data.number});
 option_cb!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),{*crate::options::host::insert_mode_global()=BufferRef::from_raw_unchecked(buffer).read(buf::INSERT_MODE)});
 option_cb!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),{*crate::options::host::search_mode_global()=BufferRef::from_raw_unchecked(buffer).read(buf::SEARCH_MODE)});
-option_safe!(reovim_reset_modifiable,()->(),{BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).write(buf::MODIFIABLE,0);*super::MODIFIABLE_GLOBAL.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
+option_safe!(reovim_reset_modifiable,()->(),{BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).write(buf::MODIFIABLE,0);*super::MODIFIABLE_GLOBAL.cast_mut()=0;let index=super::lookup::find(b"modifiable");reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}})});
 option_cb!(reovim_set_title_defaults,()->(),{for (index,variable) in [(TITLE_INDEX,crate::startup::globals_retired::p_title.get().cast::<i32>()),(ICON_INDEX,crate::startup::globals_retired::p_icon.get().cast::<i32>())] {if !reovim_option_was_set(index) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}});*variable=0;}}});

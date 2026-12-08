@@ -47,37 +47,37 @@ pub(super) mod host_fns {
 
     // ── Formatting & error string helpers ───────────────────────────────────
     #[inline]
-    pub unsafe fn preview_window_error() -> *const u8 {
+    pub fn preview_window_error() -> *const u8 {
         c"E590: A preview window already exists".as_ptr().cast()
     }
     #[inline]
-    pub unsafe fn modeline_error() -> *const u8 {
+    pub fn modeline_error() -> *const u8 {
         c"E520: Not allowed in a modeline".as_ptr().cast()
     }
     #[inline]
-    pub unsafe fn modeline_expression_error() -> *const u8 {
+    pub fn modeline_expression_error() -> *const u8 {
         c"E992: Not allowed in a modeline when 'modelineexpr' is off"
             .as_ptr()
             .cast()
     }
     #[inline]
-    pub unsafe fn quickfix_min_error() -> *const u8 {
+    pub fn quickfix_min_error() -> *const u8 {
         c"E1542: Cannot have a negative or zero number of quickfix/location lists"
             .as_ptr()
             .cast()
     }
     #[inline]
-    pub unsafe fn quickfix_max_error() -> *const u8 {
+    pub fn quickfix_max_error() -> *const u8 {
         c"E1543: Cannot have more than a hundred quickfix/location lists"
             .as_ptr()
             .cast()
     }
     #[inline]
-    pub unsafe fn number_required_error() -> *const u8 {
+    pub fn number_required_error() -> *const u8 {
         c"E521: Number required after =".as_ptr().cast()
     }
     #[inline]
-    pub unsafe fn cmdwin_changed_error() -> *const u8 {
+    pub fn cmdwin_changed_error() -> *const u8 {
         c"E199: Active window or buffer changed or deleted"
             .as_ptr()
             .cast()
@@ -99,27 +99,27 @@ pub(super) mod host_fns {
         )
     });
     #[inline]
-    pub unsafe fn completion_is_user_command(index: i32) -> bool {
+    pub fn completion_is_user_command(index: i32) -> bool {
         index < 0
     }
     #[inline]
-    pub unsafe fn cmdline_color_error_limit() -> i32 {
+    pub fn cmdline_color_error_limit() -> i32 {
         1
     }
     #[inline]
-    pub unsafe fn cmdline_color_previous_prompt() -> *mut u32 {
+    pub fn cmdline_color_previous_prompt() -> *mut u32 {
         CMDLINE_COLOR_PREVIOUS_PROMPT.get()
     }
     #[inline]
-    pub unsafe fn cmdline_color_previous_errors() -> *mut i32 {
+    pub fn cmdline_color_previous_errors() -> *mut i32 {
         CMDLINE_COLOR_PREVIOUS_ERRORS.get()
     }
     #[inline]
-    pub unsafe fn completion_first_match() -> *mut i32 {
+    pub fn completion_first_match() -> *mut i32 {
         COMPLETION_FIRST_MATCH.get()
     }
     #[inline]
-    pub unsafe fn cmdline_level() -> *mut i32 {
+    pub fn cmdline_level() -> *mut i32 {
         CMDLINE_LEVEL.get()
     }
 
@@ -285,8 +285,8 @@ pub(super) mod host_fns {
     host_forward!(cmdpreview_clear_marks(buf: *mut c_void, ns: u32, lr: i32, lc: i32, ur: i32, uc: i32) -> bool => crate::upcalls_l2::reovim_upcall_l2_extmark_clear);
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
-    host_forward!(call autocommands(event: i32, fname: *mut u8, io: *mut u8, force: bool, buf: *mut c_void) -> bool => crate::autocmd::dispatch::reovim_autocmd_apply( event, fname, io, force, buf, ));
-    host_forward!(call command_has_event(event: i32) -> bool => crate::autocmd::dispatch::reovim_autocmd_has_event( event, ));
+    host_forward!(call autocommands(event: i32, fname: *mut u8, io: *mut u8, force: bool, buf: *mut c_void) -> bool => crate::autocmd::dispatch::reovim_autocmd_apply(event, fname, io, force, buf));
+    host_forward!(call command_has_event(event: i32) -> bool => crate::autocmd::dispatch::reovim_autocmd_has_event(event));
     host_forward!(call cmdpreview_block_events() => crate::autocmd::dispatch::reovim_autocmd_block());
     host_forward!(call cmdpreview_unblock_events() => crate::autocmd::dispatch::reovim_autocmd_unblock());
     host_forward!(call cmdpreview_prepare_buffer(state: *mut c_void, buf: *mut c_void) => crate::autocmd::context::reovim_autocmd_prepare( state.cast(), buf, ));
