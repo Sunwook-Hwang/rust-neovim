@@ -98,7 +98,7 @@ impl Edit {
 unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTabs) {
     unsafe {
         let update = diff_update_host();
-        if reovim_diff_internal(*h.flags, *(*update.files).expr) {
+        if reovim_diff_internal(super::retired::diff_flags(), *(*update.files).expr) {
             *field::<i32>(tab, h.invalid) = 1;
             *field::<i32>(tab, h.update) = 1;
         }
@@ -112,7 +112,7 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
                 || (edit.last == i32::MAX && (*block).line[slot] > edit.first);
             let after_previous =
                 previous.is_null() || (*previous).line[slot] + (*previous).count[slot] < edit.first;
-            if before_next && after_previous && !*update.busy {
+            if before_next && after_previous && !super::retired::diff_busy() {
                 let new = reovim_diff_alloc_new(head, previous, block);
                 (*new).line[slot] = edit.first;
                 (*new).count[slot] = edit.inserted;
@@ -130,7 +130,7 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
             let start = (*block).line[slot];
             let last = start + (*block).count[slot] - 1;
             if last >= edit.first - 1 {
-                if *update.busy {
+                if super::retired::diff_busy() {
                     if start > edit.last {
                         (*block).line[slot] += edit.after;
                     }
@@ -160,7 +160,7 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
             }
             if !previous.is_null()
                 && !(*block).matched
-                && !*update.busy
+                && !super::retired::diff_busy()
                 && (*previous).line[slot] + (*previous).count[slot] == (*block).line[slot]
             {
                 for i in active_slots(slots) {

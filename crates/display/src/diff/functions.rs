@@ -70,8 +70,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
     simple: *mut Change,
 ) {
     unsafe {
-        let tabs = diff_tabs();
-        let cached = *tabs.flags & (0x8000 | 0x10000) == 0;
+        let cached = super::retired::diff_flags() & (0x8000 | 0x10000) == 0;
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let mut result: DiffLine = core::mem::zeroed();
         let c = CACHE.get();
@@ -83,7 +82,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
             )
             .read(reovim_state::typed_refs::buf::NUMBER)
                 != (*c).buffer
-            || *tabs.flags != (*c).flags
+            || super::retired::diff_flags() != (*c).flags
         {
             let mut status = 0;
             reovim_diff_check_with_linestatus(
@@ -120,7 +119,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
                     *crate::value::window::host::current_buf(),
                 )
                 .read(reovim_state::typed_refs::buf::NUMBER);
-                (*c).flags = *tabs.flags;
+                (*c).flags = super::retired::diff_flags();
             }
         }
         if (*c).id == hl.changed || (*c).id == hl.text {

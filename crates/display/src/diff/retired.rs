@@ -22,7 +22,7 @@ use crate::{
 use core::{
     ffi::c_void,
     mem::size_of,
-    sync::atomic::{AtomicI32, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 use reovim_base::SyncCell;
 use std::sync::OnceLock;
@@ -51,14 +51,14 @@ const HLF_CHD: i32 = 31;
 const HLF_TXD: i32 = 33;
 const HLF_TXA: i32 = 34;
 
-static DIFF_BUSY: SyncCell<bool> = SyncCell::new(false);
-static DIFF_NEED_UPDATE: SyncCell<bool> = SyncCell::new(false);
+static DIFF_BUSY: AtomicBool = AtomicBool::new(false);
+static DIFF_NEED_UPDATE: AtomicBool = AtomicBool::new(false);
 static DIFF_FLAGS: AtomicI32 = AtomicI32::new(
     DIFF_INTERNAL | DIFF_FILLER | DIFF_CLOSE_OFF | DIFF_LINEMATCH | DIFF_INLINE_CHAR,
 );
-static DIFF_ALGORITHM: SyncCell<i32> = SyncCell::new(XDF_INDENT_HEURISTIC);
-static LINEMATCH_LINES: SyncCell<i32> = SyncCell::new(40);
-static DIFF_A_WORKS: SyncCell<i32> = SyncCell::new(-1); // kNone
+static DIFF_ALGORITHM: AtomicI32 = AtomicI32::new(XDF_INDENT_HEURISTIC);
+static LINEMATCH_LINES: AtomicI32 = AtomicI32::new(40);
+static DIFF_A_WORKS: AtomicI32 = AtomicI32::new(-1); // kNone
 static SIMPLE_DIFFLINE_CHANGE: SyncCell<Change> = SyncCell::new(Change {
     start: [0; SLOTS],
     end: [0; SLOTS],
@@ -66,8 +66,66 @@ static SIMPLE_DIFFLINE_CHANGE: SyncCell<Change> = SyncCell::new(Change {
     end_line: [0; SLOTS],
 });
 
-unsafe impl Send for DiffTabs {}
-unsafe impl Sync for DiffTabs {}
+#[inline]
+pub(super) fn diff_flags() -> i32 {
+    DIFF_FLAGS.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_diff_flags(v: i32) {
+    DIFF_FLAGS.store(v, Ordering::Relaxed);
+}
+
+#[inline]
+pub(super) fn diff_busy() -> bool {
+    DIFF_BUSY.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_diff_busy(v: bool) {
+    DIFF_BUSY.store(v, Ordering::Relaxed);
+}
+
+#[inline]
+pub(super) fn diff_pending() -> bool {
+    DIFF_NEED_UPDATE.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_diff_pending(v: bool) {
+    DIFF_NEED_UPDATE.store(v, Ordering::Relaxed);
+}
+
+#[inline]
+pub(super) fn diff_algorithm() -> i32 {
+    DIFF_ALGORITHM.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_diff_algorithm(v: i32) {
+    DIFF_ALGORITHM.store(v, Ordering::Relaxed);
+}
+
+#[inline]
+pub(super) fn linematch_lines() -> i32 {
+    LINEMATCH_LINES.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_linematch_lines(v: i32) {
+    LINEMATCH_LINES.store(v, Ordering::Relaxed);
+}
+
+#[inline]
+pub(super) fn diff_a_works() -> i32 {
+    DIFF_A_WORKS.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_diff_a_works(v: i32) {
+    DIFF_A_WORKS.store(v, Ordering::Relaxed);
+}
+
 unsafe impl Send for Files {}
 unsafe impl Sync for Files {}
 unsafe impl Send for Anchors {}
@@ -183,7 +241,6 @@ unsafe extern "C" fn diff_command_error(code: i32, arg: *const u8) {
     }
 }
 
-static TABS: OnceLock<DiffTabs> = OnceLock::new();
 static FILES: OnceLock<Files> = OnceLock::new();
 static ANCHORS: OnceLock<Anchors> = OnceLock::new();
 static UPDATE: OnceLock<Update> = OnceLock::new();
@@ -195,64 +252,69 @@ static COMMANDS: Commands = Commands {
     error: diff_command_error,
 };
 
-pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
-    TABS.get_or_init(|| {
-        let update = 164_usize;
-        let invalid = update - size_of::<i32>();
-        let buffers = invalid - SLOTS * size_of::<*mut c_void>();
-        let first = buffers - size_of::<*mut c_void>();
-        DiffTabs {
-            buffers,
-            invalid,
-            update,
-            first,
-            flags: DIFF_FLAGS.as_ptr(),
-            match_limit: LINEMATCH_LINES.get().cast_const(),
-        }
-    })
+const DIFF_TABS: DiffTabs = {
+    let update = 164_usize;
+    let invalid = update - size_of::<i32>();
+    let buffers = invalid - SLOTS * size_of::<*mut c_void>();
+    let first = buffers - size_of::<*mut c_void>();
+    DiffTabs {
+        buffers,
+        invalid,
+        update,
+        first,
+    }
+};
+
+pub(crate) fn diff_tabs() -> &'static DiffTabs {
+    &DIFF_TABS
 }
 
 unsafe fn diff_files() -> &'static Files {
-    FILES.get_or_init(|| unsafe {
-        let expr = option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
-        let redirect = option_variable(K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
-        Files {
-            tabs: diff_tabs(),
-            format: crate::options::BUFFER_FORMAT,
-            mem_flags: 40_usize,
-            modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
-            expr,
-            redirect,
-            ascii_diff: DIFF_A_WORKS.get(),
-            algorithm: DIFF_ALGORITHM.get().cast_const(),
-            error: diff_file_error,
+    FILES.get_or_init(|| {
+        // SAFETY: Main-thread option lookup for `'diffexpr'` and `'shellredir'`.
+        unsafe {
+            let expr = option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
+            let redirect = option_variable(K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
+            Files {
+                tabs: diff_tabs(),
+                format: crate::options::BUFFER_FORMAT,
+                mem_flags: 40_usize,
+                modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
+                expr,
+                redirect,
+                error: diff_file_error,
+            }
         }
     })
 }
 
 unsafe fn diff_anchors() -> &'static Anchors {
-    ANCHORS.get_or_init(|| unsafe {
-        let curbuf = *crate::value::window::host::current_buf() as usize;
-        let dia_ptr = option_variable(K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
-        let global = option_variable(K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
-        Anchors {
-            tabs: diff_tabs(),
-            local: dia_ptr - curbuf,
-            global,
-            error: diff_anchor_error,
+    ANCHORS.get_or_init(|| {
+        // SAFETY: Main-thread option lookup for `'diffanchors'` against `curbuf`.
+        unsafe {
+            let curbuf = *crate::value::window::host::current_buf() as usize;
+            let dia_ptr = option_variable(K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
+            let global = option_variable(K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
+            Anchors {
+                tabs: diff_tabs(),
+                local: dia_ptr - curbuf,
+                global,
+                error: diff_anchor_error,
+            }
         }
     })
 }
 
 pub(super) unsafe fn diff_update_host() -> &'static Update {
-    UPDATE.get_or_init(|| unsafe {
-        Update {
-            files: diff_files(),
-            anchors: diff_anchors(),
-            busy: DIFF_BUSY.get(),
-            pending: DIFF_NEED_UPDATE.get(),
-            memfile: crate::storage::memfile::BUFFER_MEMFILE,
-            updated_event: EVENT_DIFFUPDATED,
+    UPDATE.get_or_init(|| {
+        // SAFETY: Main-thread initialization of static diff file/anchor host pointers.
+        unsafe {
+            Update {
+                files: diff_files(),
+                anchors: diff_anchors(),
+                memfile: crate::storage::memfile::BUFFER_MEMFILE,
+                updated_event: EVENT_DIFFUPDATED,
+            }
         }
     })
 }
@@ -356,18 +418,13 @@ pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
 }
 
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
+    // SAFETY: Main-thread option lookup for `'diffopt'`.
     unsafe {
         let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
         let mut ctx = reovim_base::editor_globals::diff_context();
         let mut foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
-        let changed = options::reovim_diffopt_changed(
-            dip,
-            diff_tabs(),
-            &raw mut ctx,
-            &raw mut foldcolumn,
-            LINEMATCH_LINES.get(),
-            DIFF_ALGORITHM.get(),
-        );
+        let changed =
+            options::reovim_diffopt_changed(dip, diff_tabs(), &raw mut ctx, &raw mut foldcolumn);
         reovim_base::editor_globals::set_diff_context(ctx);
         reovim_base::editor_globals::set_diff_foldcolumn(foldcolumn);
         i32::from(changed)
@@ -462,5 +519,49 @@ pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fp
     };
     unsafe {
         functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, SIMPLE_DIFFLINE_CHANGE.get())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_tabs_const_offsets_are_consistent() {
+        let t = diff_tabs();
+        assert_eq!(t.update, 164);
+        assert_eq!(t.invalid, t.update - size_of::<i32>());
+        assert_eq!(t.buffers, t.invalid - SLOTS * size_of::<*mut c_void>());
+        assert_eq!(t.first, t.buffers - size_of::<*mut c_void>());
+    }
+
+    #[test]
+    fn atomic_diff_state_round_trips() {
+        let saved_flags = diff_flags();
+        let saved_alg = diff_algorithm();
+        let saved_lm = linematch_lines();
+        let saved_busy = diff_busy();
+        let saved_pending = diff_pending();
+        let saved_ascii = diff_a_works();
+
+        set_diff_flags(DIFF_INTERNAL | DIFF_FILLER);
+        assert_eq!(diff_flags(), DIFF_INTERNAL | DIFF_FILLER);
+        set_diff_algorithm(1 << 14);
+        assert_eq!(diff_algorithm(), 1 << 14);
+        set_linematch_lines(80);
+        assert_eq!(linematch_lines(), 80);
+        set_diff_busy(true);
+        assert!(diff_busy());
+        set_diff_pending(true);
+        assert!(diff_pending());
+        set_diff_a_works(1);
+        assert_eq!(diff_a_works(), 1);
+
+        set_diff_flags(saved_flags);
+        set_diff_algorithm(saved_alg);
+        set_linematch_lines(saved_lm);
+        set_diff_busy(saved_busy);
+        set_diff_pending(saved_pending);
+        set_diff_a_works(saved_ascii);
     }
 }

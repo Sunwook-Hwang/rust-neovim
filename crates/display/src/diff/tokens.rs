@@ -282,10 +282,10 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
 pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
     unsafe {
         let tabs = diff_tabs();
-        let flags = *tabs.flags;
+        let flags = super::retired::diff_flags();
         let mut buffers = load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let update = diff_update_host();
-        let algorithm = *(*update.files).algorithm | 1 << 23;
+        let algorithm = super::retired::diff_algorithm() | 1 << 23;
         let mut maps: Maps = core::array::from_fn(|_| Vec::new());
         let mut original = Vec::new();
         let mut peer = Vec::new();

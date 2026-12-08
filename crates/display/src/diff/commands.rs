@@ -123,8 +123,8 @@ unsafe fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
 unsafe fn finish(tabs: &DiffTabs) {
     unsafe {
         let update = diff_update_host();
-        *update.busy = false;
-        if *update.pending {
+        super::retired::set_diff_busy(false);
+        if super::retired::diff_pending() {
             reovim_ex_diffupdate(false);
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
@@ -147,8 +147,8 @@ unsafe fn finish(tabs: &DiffTabs) {
                     .cast();
             }
         }
-        if *update.pending {
-            *update.pending = false;
+        if super::retired::diff_pending() {
+            super::retired::set_diff_pending(false);
         } else {
             diff_redraw(false);
             dispatch::reovim_autocmd_apply(
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
         let Some(other) = select_other(&*e, tabs) else {
             return;
         };
-        *diff_update_host().busy = true;
+        super::retired::set_diff_busy(true);
         if (*e).addr_count == 0 {
             include_neighbor(&mut *e, tabs);
         }

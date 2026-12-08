@@ -1548,28 +1548,112 @@ fn next_highlight_arg(
     )))
 }
 
-unsafe fn skip_white(mut p: *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer.
-    unsafe {
-        while matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
-        }
-        p
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HighlightCommandHead {
+    ListAll,
+    ShowGroup {
+        name_start: usize,
+        name_len: usize,
+    },
+    Link {
+        default: bool,
+        from_start: usize,
+        from_len: usize,
+        to_start: usize,
+        to_len: usize,
+        to_is_none: bool,
+    },
+    LinkError {
+        kind: i32,
+        from_start: usize,
+    },
+    ClearAll,
+    Define {
+        default: bool,
+        clear: bool,
+        name_start: usize,
+        name_len: usize,
+        rest_start: usize,
+    },
 }
-unsafe fn skip_to_white(mut p: *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer.
-    unsafe {
-        while *p != 0 && !matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
-        }
-        p
-    }
+
+#[inline]
+fn byte_at(bytes: &[u8], pos: usize) -> u8 {
+    bytes.get(pos).copied().unwrap_or(0)
 }
-unsafe fn is_prefix(word: &[u8], p: *const u8, end: *const u8) -> bool {
-    // SAFETY: `p..end` is a valid byte range within a single allocation.
-    let token = unsafe { core::slice::from_raw_parts(p, end.offset_from(p) as usize) };
-    is_ascii_prefix(word, token)
+
+#[inline]
+fn skip_to_ascii_ws(bytes: &[u8], mut pos: usize) -> usize {
+    while pos < bytes.len() && !matches!(bytes[pos], b' ' | b'\t') {
+        pos += 1;
+    }
+    pos
+}
+
+fn parse_highlight_command_header(line: &[u8], init: bool) -> HighlightCommandHead {
+    if !init && ends_command(byte_at(line, 0)) {
+        return HighlightCommandHead::ListAll;
+    }
+    let mut default = false;
+    let mut name_start = 0;
+    let mut name_end = skip_to_ascii_ws(line, name_start);
+    let mut rest_start = skip_ascii_ws(line, name_end);
+    if is_ascii_prefix(b"default", &line[name_start..name_end]) {
+        default = true;
+        name_start = rest_start;
+        name_end = skip_to_ascii_ws(line, name_start);
+        rest_start = skip_ascii_ws(line, name_end);
+    }
+    let clear = is_ascii_prefix(b"clear", &line[name_start..name_end]);
+    let link = !clear && is_ascii_prefix(b"link", &line[name_start..name_end]);
+    if !clear && !link && ends_command(byte_at(line, rest_start)) {
+        return HighlightCommandHead::ShowGroup {
+            name_start,
+            name_len: name_end - name_start,
+        };
+    }
+    if link {
+        let from_start = rest_start;
+        let from_end = skip_to_ascii_ws(line, from_start);
+        let to_start = skip_ascii_ws(line, from_end);
+        let to_end = skip_to_ascii_ws(line, to_start);
+        if ends_command(byte_at(line, from_start)) || ends_command(byte_at(line, to_start)) {
+            return HighlightCommandHead::LinkError {
+                kind: 1,
+                from_start,
+            };
+        }
+        if !ends_command(byte_at(line, skip_ascii_ws(line, to_end))) {
+            return HighlightCommandHead::LinkError {
+                kind: 2,
+                from_start,
+            };
+        }
+        let to_is_none = line[to_start..].starts_with(b"NONE");
+        return HighlightCommandHead::Link {
+            default,
+            from_start,
+            from_len: from_end - from_start,
+            to_start,
+            to_len: to_end - to_start,
+            to_is_none,
+        };
+    }
+    if clear {
+        name_start = rest_start;
+        if ends_command(byte_at(line, name_start)) {
+            return HighlightCommandHead::ClearAll;
+        }
+        name_end = skip_to_ascii_ws(line, name_start);
+        rest_start = skip_ascii_ws(line, name_end);
+    }
+    HighlightCommandHead::Define {
+        default,
+        clear,
+        name_start,
+        name_len: name_end - name_start,
+        rest_start,
+    }
 }
 /// # Safety
 /// Completion state follows native expand_T layout; arg is a terminated command string.
@@ -2025,119 +2109,121 @@ pub unsafe extern "C" fn restore_terminal_colors() {
         reovim_base::editor_globals::set_cterm_normal_bg_color(0);
     }
 }
-pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bool, init: bool) {
+pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, init: bool) {
+    // SAFETY: `line` is a valid NUL-terminated command string; editor highlight state is live.
     unsafe {
-        if !init && ends_command(*line) {
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-            let mut id = 1;
-            while id <= (*host::groups()).len && !*host::interrupted() {
-                reovim_highlight_list_one(id);
-                id += 1;
-            }
-            return;
-        }
-        let mut default = false;
-        let mut name_end = skip_to_white(line);
-        let mut rest = skip_white(name_end);
-        if is_prefix(b"default", line, name_end) {
-            default = true;
-            line = rest;
-            name_end = skip_to_white(line);
-            rest = skip_white(name_end);
-        }
-        let clear = is_prefix(b"clear", line, name_end);
-        let link = !clear && is_prefix(b"link", line, name_end);
-        if !clear && !link && ends_command(*rest) {
-            let id = lookup(line, name_end.offset_from(line) as usize);
-            if id == 0 {
-                command_error(0, line);
-            } else {
-                crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-                reovim_highlight_list_one(id);
-            }
-            return;
-        }
-        if link {
-            let from = rest;
-            let from_end = skip_to_white(from);
-            let to = skip_white(from_end);
-            let to_end = skip_to_white(to);
-            if ends_command(*from) || ends_command(*to) {
-                command_error(1, from);
-                return;
-            }
-            if !ends_command(*skip_white(to_end)) {
-                command_error(2, from);
-                return;
-            }
-            let from_id = check_group(from, from_end.offset_from(from) as usize);
-            let to_id = if core::ffi::CStr::from_ptr(to.cast())
-                .to_bytes()
-                .starts_with(b"NONE")
-            {
-                0
-            } else {
-                check_group(to, to_end.offset_from(to) as usize)
-            };
-            let mut g = ptr::null_mut();
-            if from_id > 0 {
-                g = group(from_id - 1);
-                if default && (force || (*g).default_link == 0) {
-                    (*g).default_link = to_id;
-                    update_script(ptr::addr_of_mut!((*g).default_context));
-                }
-            }
-            if from_id > 0 && (!init || (*g).set == 0) {
-                if to_id > 0 && !force && !init && has_settings(from_id - 1, default) {
-                    if !host::sourcing_named() && !default {
-                        command_error(3, ptr::null());
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let (default, clear, name_ptr, name_len, rest) =
+            match parse_highlight_command_header(line_bytes, init) {
+                HighlightCommandHead::ListAll => {
+                    crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+                    let mut id = 1;
+                    while id <= (*host::groups()).len && !*host::interrupted() {
+                        reovim_highlight_list_one(id);
+                        id += 1;
                     }
-                } else {
-                    let old_sid = *ptr::addr_of!((*g).script_context)
-                        .cast::<u8>()
-                        .add(host::script_id())
-                        .cast::<i32>();
-                    let current_sid = *host::script_context()
-                        .cast::<u8>()
-                        .add(host::script_id())
-                        .cast::<i32>();
-                    if (*g).link != to_id || old_sid != current_sid || (*g).cleared {
-                        if !init {
-                            (*g).set |= 8;
+                    return;
+                }
+                HighlightCommandHead::ShowGroup {
+                    name_start,
+                    name_len,
+                } => {
+                    let name_ptr = line.add(name_start);
+                    let id = lookup(name_ptr, name_len);
+                    if id == 0 {
+                        command_error(0, name_ptr);
+                    } else {
+                        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+                        reovim_highlight_list_one(id);
+                    }
+                    return;
+                }
+                HighlightCommandHead::LinkError { kind, from_start } => {
+                    command_error(kind, line.add(from_start));
+                    return;
+                }
+                HighlightCommandHead::Link {
+                    default,
+                    from_start,
+                    from_len,
+                    to_start,
+                    to_len,
+                    to_is_none,
+                } => {
+                    let from_id = check_group(line.add(from_start), from_len);
+                    let to_id = if to_is_none {
+                        0
+                    } else {
+                        check_group(line.add(to_start), to_len)
+                    };
+                    let mut g = ptr::null_mut();
+                    if from_id > 0 {
+                        g = group(from_id - 1);
+                        if default && (force || (*g).default_link == 0) {
+                            (*g).default_link = to_id;
+                            update_script(ptr::addr_of_mut!((*g).default_context));
                         }
-                        (*g).link = to_id;
-                        update_script(ptr::addr_of_mut!((*g).script_context));
-                        (*g).cleared = false;
-                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
-                        reovim_base::editor_globals::set_need_highlight_changed(true);
                     }
+                    if from_id > 0 && (!init || (*g).set == 0) {
+                        if to_id > 0 && !force && !init && has_settings(from_id - 1, default) {
+                            if !host::sourcing_named() && !default {
+                                command_error(3, ptr::null());
+                            }
+                        } else {
+                            let old_sid = *ptr::addr_of!((*g).script_context)
+                                .cast::<u8>()
+                                .add(host::script_id())
+                                .cast::<i32>();
+                            let current_sid = *host::script_context()
+                                .cast::<u8>()
+                                .add(host::script_id())
+                                .cast::<i32>();
+                            if (*g).link != to_id || old_sid != current_sid || (*g).cleared {
+                                if !init {
+                                    (*g).set |= 8;
+                                }
+                                (*g).link = to_id;
+                                update_script(ptr::addr_of_mut!((*g).script_context));
+                                (*g).cleared = false;
+                                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
+                                reovim_base::editor_globals::set_need_highlight_changed(true);
+                            }
+                        }
+                    }
+                    return;
                 }
-            }
-            return;
-        }
-        if clear {
-            line = rest;
-            if ends_command(*line) {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(
-                    c"g:colors_name".as_ptr().cast(),
-                    c"g:colors_name".to_bytes().len(),
-                    true,
-                );
-                restore_terminal_colors();
-                let mut i = 0;
-                while i < (*host::groups()).len {
-                    reovim_highlight_clear(i);
-                    i += 1;
+                HighlightCommandHead::ClearAll => {
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(
+                        c"g:colors_name".as_ptr().cast(),
+                        c"g:colors_name".to_bytes().len(),
+                        true,
+                    );
+                    restore_terminal_colors();
+                    let mut i = 0;
+                    while i < (*host::groups()).len {
+                        reovim_highlight_clear(i);
+                        i += 1;
+                    }
+                    reovim_init_highlight(true, true);
+                    reovim_highlight_changed();
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
+                    return;
                 }
-                reovim_init_highlight(true, true);
-                reovim_highlight_changed();
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
-                return;
-            }
-            name_end = skip_to_white(line);
-            rest = skip_white(name_end);
-        }
-        let id = check_group(line, name_end.offset_from(line) as usize);
+                HighlightCommandHead::Define {
+                    default,
+                    clear,
+                    name_start,
+                    name_len,
+                    rest_start,
+                } => (
+                    default,
+                    clear,
+                    line.add(name_start),
+                    name_len,
+                    line.add(rest_start),
+                ),
+            };
+        let id = check_group(name_ptr, name_len);
         if id == 0 {
             return;
         }
@@ -2775,6 +2861,74 @@ mod tests {
         assert_eq!(
             next_highlight_arg(&long_key, 0),
             Some(Err(HighlightArgError::TooLong))
+        );
+    }
+
+    #[test]
+    fn parse_highlight_command_header_covers_all_forms() {
+        assert_eq!(
+            parse_highlight_command_header(b"", false),
+            HighlightCommandHead::ListAll
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"| echo hi", false),
+            HighlightCommandHead::ListAll
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"Normal", false),
+            HighlightCommandHead::ShowGroup {
+                name_start: 0,
+                name_len: 6,
+            }
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"clear", false),
+            HighlightCommandHead::ClearAll
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"clear Normal", false),
+            HighlightCommandHead::Define {
+                default: false,
+                clear: true,
+                name_start: 6,
+                name_len: 6,
+                rest_start: 12,
+            }
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"default link Foo NONE", false),
+            HighlightCommandHead::Link {
+                default: true,
+                from_start: 13,
+                from_len: 3,
+                to_start: 17,
+                to_len: 4,
+                to_is_none: true,
+            }
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"link Foo", false),
+            HighlightCommandHead::LinkError {
+                kind: 1,
+                from_start: 5,
+            }
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"link Foo Bar Baz", false),
+            HighlightCommandHead::LinkError {
+                kind: 2,
+                from_start: 5,
+            }
+        );
+        assert_eq!(
+            parse_highlight_command_header(b"default Normal guifg=#ffffff", false),
+            HighlightCommandHead::Define {
+                default: true,
+                clear: false,
+                name_start: 8,
+                name_len: 6,
+                rest_start: 15,
+            }
         );
     }
 }

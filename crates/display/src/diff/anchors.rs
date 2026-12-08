@@ -118,7 +118,7 @@ pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32
             ptr::null_mut(),
             h,
         );
-        if result != 0 && *tabs.flags & ANCHOR != 0 {
+        if result != 0 && super::retired::diff_flags() & ANCHOR != 0 {
             let mut tab = *crate::value::window::host::first_tab();
             while !tab.is_null() {
                 if !local

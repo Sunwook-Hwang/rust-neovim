@@ -493,7 +493,7 @@ unsafe fn getnext(apc: *mut ActiveCommand) -> *mut u8 {
             reovim_base::array_host::free(text.cast());
             super::retired::reovim_autocmd_execution_verbose(5, ptr::null());
         }
-        *NESTED = (*ac).nested;
+        super::retired::set_nested((*ac).nested);
         *SCRIPT = (*ac).script;
         (*apc).script = *SCRIPT;
         let result = if !(*ac).command.is_null() {
@@ -586,8 +586,6 @@ pub(crate) const INTERRUPTED: *const bool = crate::startup::globals_retired::got
     .get()
     .cast_const()
     .cast();
-/// `&autocmd_nested`
-pub(crate) const NESTED: *mut bool = crate::autocmd::retired::autocmd_nested.get();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *mut ScriptContext =
     crate::startup::globals_retired::current_sctx.get().cast();

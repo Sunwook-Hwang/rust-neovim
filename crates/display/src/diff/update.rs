@@ -24,8 +24,6 @@ use core::{ffi::c_void, ptr};
 pub(super) struct Update {
     pub(super) files: *const Files,
     pub(super) anchors: *const Anchors,
-    pub(super) busy: *mut bool,
-    pub(super) pending: *mut bool,
     pub(super) memfile: usize,
     pub(super) updated_event: i32,
 }
@@ -50,7 +48,7 @@ impl Update {
     unsafe fn anchors(&self, lines: &mut Lines) -> usize {
         unsafe {
             let h = &*self.anchors;
-            if *(*h.tabs).flags & anchors::ANCHOR == 0 {
+            if super::retired::diff_flags() & anchors::ANCHOR == 0 {
                 return 0;
             }
             let mut shortest = None;
@@ -181,8 +179,8 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
 pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
     unsafe {
         let h = diff_update_host();
-        if *h.busy {
-            *h.pending = true;
+        if super::retired::diff_busy() {
+            super::retired::set_diff_pending(true);
             return;
         }
         let files = &*h.files;
@@ -196,7 +194,10 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
         if let (Some(src), Some(_)) = (active.next(), active.next()) {
             // All Io fields are C pointers or integers, with zero as their initial state.
             let mut io: Io = core::mem::zeroed();
-            io.internal = i32::from(reovim_diff_internal(*tabs.flags, *files.expr));
+            io.internal = i32::from(reovim_diff_internal(
+                super::retired::diff_flags(),
+                *files.expr,
+            ));
             diff_try_update(&mut io, src, force, h);
             for name in [io.original.filename, io.new.filename, io.output.filename] {
                 xfree(name.cast());

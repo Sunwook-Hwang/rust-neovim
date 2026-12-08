@@ -202,7 +202,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
         {
             return false;
         }
-        let flags = *tabs.flags;
+        let flags = super::retired::diff_flags();
         (0..block.count[a]).all(|off| {
             let line_a = CStr::from_ptr(reovim_ml_get_buf(buffers[a], block.line[a] + off).cast())
                 .to_bytes();
@@ -231,7 +231,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
         if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
             return;
         }
-        let flags = *tabs.flags;
+        let flags = super::retired::diff_flags();
         for at_end in [false, true] {
             while block.count[first] > 0 {
                 let off = |slot: usize| if at_end { block.count[slot] - 1 } else { 0 };

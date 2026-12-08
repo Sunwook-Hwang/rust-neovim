@@ -39,7 +39,7 @@ pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool 
 pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
     unsafe {
         let tabs = diff_tabs();
-        if *tabs.flags & (0x8000 | 0x10000) == 0 {
+        if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
             return;
         }
         if let Some(slot) = tabs.slot(
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
             return 0;
         }
         let slots = &*field::<Buffers>(tab, tabs.buffers);
-        let flags = *tabs.flags;
+        let flags = super::retired::diff_flags();
         if line
             >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::TOPLINE)
@@ -162,14 +162,19 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
                 < reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BOTLINE)
             && !(*block).matched
-            && reovim_diff_linematch(block, slots, flags & 0x1000 != 0, *tabs.match_limit)
+            && reovim_diff_linematch(
+                block,
+                slots,
+                flags & 0x1000 != 0,
+                super::retired::linematch_lines(),
+            )
             && reovim_diff_check_sanity(&*block, slots, crate::value::window::BUF_LINES)
         {
             reovim_run_linematch_algorithm(block, slots, flags & 0x18 != 0, first, flags & 4 != 0);
         }
         let mut fill = 0;
         while line == (*block).line[slot] + (*block).count[slot] {
-            if *tabs.flags & 1 != 0 {
+            if super::retired::diff_flags() & 1 != 0 {
                 fill += reovim_get_max_diff_length(&*block, slots) - (*block).count[slot];
             }
             let next = (*block).next;
@@ -193,7 +198,7 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
 
 pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
     unsafe {
-        if *diff_tabs().flags & 1 == 0 {
+        if super::retired::diff_flags() & 1 == 0 {
             0
         } else {
             reovim_diff_check_with_linestatus(win, line, ptr::null_mut()).max(0)

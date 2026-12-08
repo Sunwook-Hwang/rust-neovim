@@ -43,8 +43,6 @@ pub(super) struct Files {
     pub(super) modifiers: *mut i32,
     pub(super) expr: *const *const u8,
     pub(super) redirect: *const *const u8,
-    pub(super) ascii_diff: *mut i32,
-    pub(super) algorithm: *const i32,
     pub error: unsafe extern "C" fn(i32),
 }
 
@@ -103,14 +101,13 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
 ) -> i32 {
     // SAFETY: Caller provides a live buffer `buf`, valid `Input`, and initialized `Files` table.
     unsafe {
-        let tabs = &*h.tabs;
         if (*input).filename.is_null() {
             return i32::from(engine::reovim_diff_write_buffer(
                 buf,
                 &raw mut (*input).memory,
                 start,
                 end,
-                *tabs.flags & 4 != 0,
+                super::retired::diff_flags() & 4 != 0,
             ));
         }
         if frames_locked() {
@@ -164,13 +161,13 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_diff(a, b, out);
             return 1;
         }
-        let flags = *(*h.tabs).flags;
+        let flags = super::retired::diff_flags();
         if (*io).internal != 0 {
             let ok = engine::reovim_diff_file_internal(
                 &raw mut (*io).original.memory,
                 &raw mut (*io).new.memory,
                 &raw mut (*io).output.hunks,
-                *h.algorithm,
+                super::retired::diff_algorithm(),
                 flags,
             );
             if !ok {
@@ -188,7 +185,7 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
             path(out).len(),
             path(*h.redirect).len(),
             flags,
-            *h.ascii_diff != 0,
+            super::retired::diff_a_works() != 0,
         );
         let capacity = cmd.len();
         append_redir(cmd.as_mut_ptr(), capacity, *h.redirect, out);
@@ -247,8 +244,8 @@ pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &File
                 }
                 os_remove(a);
             }
-            if **h.expr == 0 && *h.ascii_diff == -1 {
-                *h.ascii_diff = i32::from(ok);
+            if **h.expr == 0 && super::retired::diff_a_works() == -1 {
+                super::retired::set_diff_a_works(i32::from(ok));
                 if !ok {
                     continue;
                 }
@@ -258,7 +255,7 @@ pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &File
                     (h.error)(1);
                 }
                 (h.error)(2);
-                *h.ascii_diff = -1;
+                super::retired::set_diff_a_works(-1);
             }
             return i32::from(ok);
         }

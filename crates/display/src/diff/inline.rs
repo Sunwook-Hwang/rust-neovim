@@ -86,7 +86,7 @@ unsafe fn diff_find_change_simple(
 ) -> bool {
     unsafe {
         let tabs = diff_tabs();
-        let flags = *tabs.flags;
+        let flags = super::retired::diff_flags();
         let text = if flags & 0x2000 == 0 {
             copy_line(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -140,7 +140,7 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
             return false;
         }
         let off = line - (*block).line[slot];
-        if *tabs.flags & (0x8000 | 0x10000) == 0 {
+        if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
             let (mut first, mut last) = (i32::MAX, -1);
             let added = diff_find_change_simple(win, line, &*block, slot, &mut first, &mut last);
             simple.write(core::mem::zeroed());

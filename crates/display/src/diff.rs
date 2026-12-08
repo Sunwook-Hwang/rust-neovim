@@ -533,7 +533,7 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
                         .read(reovim_state::typed_refs::win::TOPLINE),
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
                         .read(reovim_state::typed_refs::win::TOPFILL),
-                    *tabs.flags & 1 != 0,
+                    retired::diff_flags() & 1 != 0,
                 );
             }
         } else {
@@ -582,8 +582,6 @@ pub(crate) struct DiffTabs {
     pub(super) invalid: usize,
     pub(super) update: usize,
     pub(super) first: usize,
-    pub(super) flags: *mut i32,
-    pub(super) match_limit: *const i32,
 }
 
 use status::reovim_diff_redraw as diff_redraw;

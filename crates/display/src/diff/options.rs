@@ -116,14 +116,16 @@ pub(super) unsafe fn reovim_diffopt_changed(
     tabs: &DiffTabs,
     context: *mut i32,
     foldcolumn: *mut i32,
-    linematch: *mut i32,
-    algorithm: *mut i32,
 ) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated `'diffopt'` C string.
     let Some(values) = parse(unsafe { CStr::from_ptr(option.cast()) }.to_bytes()) else {
         return false;
     };
+    // SAFETY: Main-thread tabpage list traversal and valid `context`/`foldcolumn` out-pointers.
     unsafe {
-        if *tabs.flags != values.flags || *algorithm != values.algorithm {
+        if super::retired::diff_flags() != values.flags
+            || super::retired::diff_algorithm() != values.algorithm
+        {
             let mut tab = *crate::value::window::host::first_tab();
             while !tab.is_null() {
                 *field::<i32>(tab, tabs.invalid) = 1;
@@ -132,11 +134,11 @@ pub(super) unsafe fn reovim_diffopt_changed(
                     .cast();
             }
         }
-        *tabs.flags = values.flags;
+        super::retired::set_diff_flags(values.flags);
         *context = values.context;
         *foldcolumn = values.foldcolumn;
-        *linematch = values.linematch;
-        *algorithm = values.algorithm;
+        super::retired::set_linematch_lines(values.linematch);
+        super::retired::set_diff_algorithm(values.algorithm);
         diff_redraw(true);
         crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
     }

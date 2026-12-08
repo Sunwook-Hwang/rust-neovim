@@ -40,7 +40,7 @@ pub(super) unsafe fn release(ac: *mut Command) {
         if (*ac).id > 0 {
             DEAD_IDS.with_borrow_mut(|ids| ids.insert((*ac).id));
         }
-        *NEED_CLEAN = true;
+        super::retired::set_need_clean(true);
     }
 }
 thread_local! {
@@ -61,7 +61,7 @@ unsafe fn destroy(commands: *mut Commands) {
 }
 pub(super) unsafe fn cleanup() {
     unsafe {
-        if reovim_base::editor_globals::autocmd_busy() != 0 || !*NEED_CLEAN {
+        if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
             return;
         }
         for event in 0..COUNT {
@@ -85,7 +85,7 @@ pub(super) unsafe fn cleanup() {
             }
         }
         DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
-        *NEED_CLEAN = false;
+        super::retired::set_need_clean(false);
     }
 }
 macro_rules! export {
@@ -187,7 +187,7 @@ export!(reovim_autocmd_free_all, () -> (),|| {
         let mut i=0;
         while i<(*commands).size { release((*commands).items.add(i));i+=1; }
         destroy(commands);
-        *NEED_CLEAN=false;
+        super::retired::set_need_clean(false);
     }
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::groups::clear_all();
@@ -200,5 +200,3 @@ export!(reovim_autocmd_free_all, () -> (),|| {
 pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get().cast();
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
-/// `&au_need_clean`
-pub(crate) const NEED_CLEAN: *mut bool = crate::autocmd::retired::au_need_clean.get();

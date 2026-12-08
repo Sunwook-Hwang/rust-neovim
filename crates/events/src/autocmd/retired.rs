@@ -149,28 +149,82 @@ pub(crate) static autocmds: SyncCell<[Commands; NUM_EVENTS]> =
 /// `static AutoPatCmd *active_apc_list = NULL;`
 pub(crate) static active_apc_list: SyncCell<*mut ActiveCommand> = SyncCell::new(ptr::null_mut());
 /// `static bool au_need_clean = false;`
-pub(crate) static au_need_clean: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static au_need_clean: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 /// `static int autocmd_blocked = 0;`
 pub(crate) static autocmd_blocked: core::sync::atomic::AtomicI32 =
     core::sync::atomic::AtomicI32::new(0);
 /// `static bool autocmd_nested = false;`
-pub(crate) static autocmd_nested: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static autocmd_nested: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 /// `static bool termresponse_changed = false;`
 pub(crate) static termresponse_changed: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 /// `static int reovim_autocmd_nesting;`
-pub(crate) static reovim_autocmd_nesting: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static reovim_autocmd_nesting: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(0);
 /// `static bool reovim_autocmd_shell_busy;`
-pub(crate) static reovim_autocmd_shell_busy: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_autocmd_shell_busy: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 /// `static TriState pending_vimresume = kFalse;`
-pub(crate) static pending_vimresume: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static pending_vimresume: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(0);
 /// `static bool reovim_autocmd_ui_recursive, reovim_autocmd_focus_recursive;`
-pub(crate) static reovim_autocmd_ui_recursive: SyncCell<bool> = SyncCell::new(false);
-pub(crate) static reovim_autocmd_focus_recursive: SyncCell<bool> = SyncCell::new(false);
+pub(crate) static reovim_autocmd_ui_recursive: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+pub(crate) static reovim_autocmd_focus_recursive: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 /// `static Timestamp reovim_autocmd_focus_last_time;`
-pub(crate) static reovim_autocmd_focus_last_time: SyncCell<u64> = SyncCell::new(0);
+pub(crate) static reovim_autocmd_focus_last_time: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
 /// `static int reovim_autocmd_filetype_recursive;`
-pub(crate) static reovim_autocmd_filetype_recursive: SyncCell<i32> = SyncCell::new(0);
+pub(crate) static reovim_autocmd_filetype_recursive: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(0);
+
+#[inline]
+pub(crate) fn need_clean() -> bool {
+    au_need_clean.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn set_need_clean(v: bool) {
+    au_need_clean.store(v, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn nested() -> bool {
+    autocmd_nested.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn set_nested(v: bool) {
+    autocmd_nested.store(v, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn nesting() -> i32 {
+    reovim_autocmd_nesting.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn inc_nesting() -> i32 {
+    reovim_autocmd_nesting.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1
+}
+
+#[inline]
+pub(crate) fn dec_nesting() -> i32 {
+    reovim_autocmd_nesting.fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1
+}
+
+#[inline]
+pub(crate) fn shell_busy() -> bool {
+    reovim_autocmd_shell_busy.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn set_shell_busy(v: bool) {
+    reovim_autocmd_shell_busy.store(v, core::sync::atomic::Ordering::Relaxed);
+}
 
 /// `{len, name, event}` entry of `event_names`.
 const fn name(text: &'static core::ffi::CStr, event: i32) -> EventName {

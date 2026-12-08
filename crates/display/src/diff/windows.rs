@@ -154,7 +154,7 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
             }
             *field::<i32>(win, current) = 1;
         }
-        if *tabs.flags & FOLLOW_WRAP == 0 {
+        if super::retired::diff_flags() & FOLLOW_WRAP == 0 {
             if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::DIFF)
                 == 0
@@ -249,7 +249,6 @@ pub(super) unsafe fn reovim_ex_diffthis() {
 unsafe fn restore_options(win: *mut c_void) {
     // SAFETY: Caller passes a live window pointer `win` whose saved diff option fields are initialized.
     unsafe {
-        let tabs = diff_tabs();
         let h = diff_window_host();
         for (current, saved) in [
             (crate::value::window::WIN_SCROLLBIND, h.scroll),
@@ -261,7 +260,11 @@ unsafe fn restore_options(win: *mut c_void) {
         }
         let current_wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::WRAP);
-        if should_restore_wrap(*tabs.flags, current_wrap, load::<i32>(win, h.wrap)) {
+        if should_restore_wrap(
+            super::retired::diff_flags(),
+            current_wrap,
+            load::<i32>(win, h.wrap),
+        ) {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .field(reovim_state::typed_refs::win::WRAP) = 1;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -322,7 +325,7 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
             reovim_diff_buf_clear(tabs);
         }
         if !any {
-            *diff_update_host().pending = false;
+            super::retired::set_diff_pending(false);
             let tab = *crate::value::window::host::current_tab();
             *field::<i32>(tab, tabs.invalid) = 0;
             *field::<i32>(tab, tabs.update) = 0;
@@ -336,7 +339,7 @@ unsafe fn split_window() -> bool {
     // SAFETY: `diff_window_host` and `diff_tabs` are initialized editor globals.
     unsafe {
         *diff_window_host().tab_modifier = 0;
-        let flags = diff_split_flags(*diff_tabs().flags);
+        let flags = diff_split_flags(super::retired::diff_flags());
         window::reovim_win_split(0, flags) != 0
     }
 }

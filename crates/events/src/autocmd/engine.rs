@@ -53,14 +53,14 @@ pub(super) unsafe fn apply(
                 break 'run;
             }
             if reovim_base::editor_globals::autocmd_busy() != 0
-                && !(force || *crate::autocmd::execution::NESTED)
+                && !(force || super::retired::nested())
             {
                 break 'run;
             }
             if crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
                 break 'run;
             }
-            if *SHELL_BUSY && flags & (SHELL | SHELL_POST) != 0 {
+            if super::retired::shell_busy() && flags & (SHELL | SHELL_POST) != 0 {
                 break 'run;
             }
             if super::reovim_autocmd_event_ignored(event, *super::IGNORED, ptr::null()) {
@@ -104,7 +104,7 @@ pub(super) unsafe fn apply(
             if win_ignore {
                 break 'run;
             }
-            if *NESTING == 10 {
+            if super::retired::nesting() == 10 {
                 super::retired::reovim_autocmd_deep_error();
                 break 'run;
             }
@@ -136,7 +136,7 @@ pub(super) unsafe fn apply(
             if !has_candidate {
                 // Keep every observable side effect upstream `apply_autocmds_group` performs
                 // when `aucmd_next` finds no matching handler:
-                *SHELL_BUSY = false;
+                super::retired::set_shell_busy(false);
                 if reovim_base::editor_globals::autocmd_busy() != 0 {
                     if flags & FILETYPE != 0
                         && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0
@@ -166,7 +166,7 @@ pub(super) unsafe fn apply(
             let saved_number = reovim_base::editor_globals::autocmd_bufnr();
             let saved_match = *crate::autocmd::execution::MATCHED;
             let saved_busy = reovim_base::editor_globals::autocmd_busy();
-            let saved_nested = *crate::autocmd::execution::NESTED;
+            let saved_nested = super::retired::nested();
             let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0;
             let old_buffer = *super::CURRENT_BUFFER;
             *FILENAME = if !io.is_null() {
@@ -270,8 +270,8 @@ pub(super) unsafe fn apply(
                     *field::<bool>(*super::CURRENT_BUFFER, BUFFER[2]);
             }
             reovim_base::editor_globals::set_autocmd_busy(1);
-            *SHELL_BUSY = flags & SHELL != 0;
-            *NESTING += 1;
+            super::retired::set_shell_busy(flags & SHELL != 0);
+            super::retired::inc_nesting();
             // FileType counts for did_filetype() / :setf only if 'filetype' is set (Neovim #41711).
             if flags & FILETYPE != 0 && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0 {
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = true;
@@ -306,7 +306,7 @@ pub(super) unsafe fn apply(
                     ptr::null_mut()
                 };
                 result = true;
-                if *NESTING == 1 {
+                if super::retired::nesting() == 1 {
                     super::retired::check_lnums(true);
                 } else {
                     super::retired::check_lnums_nested(true);
@@ -321,7 +321,7 @@ pub(super) unsafe fn apply(
                 );
                 *DID_EMSG += errors;
                 super::retired::set_pressedreturn(pressed);
-                if *NESTING == 1 {
+                if super::retired::nesting() == 1 {
                     super::retired::reset_lnums();
                 }
                 if !eap.is_null() {
@@ -334,8 +334,8 @@ pub(super) unsafe fn apply(
             }
             *REDRAW_DISABLED -= 1;
             reovim_base::editor_globals::set_autocmd_busy(saved_busy);
-            *SHELL_BUSY = false;
-            *crate::autocmd::execution::NESTED = saved_nested;
+            super::retired::set_shell_busy(false);
+            super::retired::set_nested(saved_nested);
             execution::release_stack_name(&apc);
             super::retired::reovim_autocmd_stack_check(stack_length);
             super::retired::estack_pop();
@@ -352,7 +352,7 @@ pub(super) unsafe fn apply(
             *KEY_TYPED = key;
             reovim_base::array_host::free(pack.cast());
             reovim_base::array_host::free(full.cast());
-            *NESTING -= 1;
+            super::retired::dec_nesting();
             if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::restore_search_patterns();
                 if saved_redo {
@@ -409,11 +409,6 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
 
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&reovim_allocation_host`
-/// `&reovim_autocmd_nesting`
-pub(crate) const NESTING: *mut i32 = crate::autocmd::retired::reovim_autocmd_nesting.get();
-/// `&reovim_autocmd_shell_busy`
-pub(crate) const SHELL_BUSY: *mut bool = crate::autocmd::retired::reovim_autocmd_shell_busy.get();
 /// `&autocmd_fname`
 pub(crate) const FILENAME: *mut *mut u8 =
     crate::startup::globals_retired::autocmd_fname.get().cast();
