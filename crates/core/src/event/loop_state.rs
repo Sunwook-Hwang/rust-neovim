@@ -112,20 +112,19 @@ pub(crate) unsafe fn handle_loop_wakeup(handle: *mut c_void) {
         os::mutex_unlock(mutex);
     }
 }
+thread_local! {
+    static POLL_TIMERS: core::cell::RefCell<std::collections::HashMap<usize, bool>> =
+        core::cell::RefCell::new(std::collections::HashMap::new());
+}
 pub(crate) unsafe fn handle_loop_poll_timeout(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv poll timer callback; `handle->data` points to the `bool` timeout flag.
-    unsafe {
-        *legacy::handle_data(handle).cast::<bool>() = true;
-    }
+    POLL_TIMERS.with(|timers| {
+        timers.borrow_mut().insert(handle.addr(), true);
+    });
 }
 pub(crate) unsafe fn handle_loop_poll_timer_closed(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv when the poll timer handle finishes closing; drops its owned `Box<bool>`.
-    unsafe {
-        let ptr = legacy::handle_data(handle).cast::<bool>();
-        if !ptr.is_null() {
-            drop(Box::from_raw(ptr));
-        }
-    }
+    POLL_TIMERS.with(|timers| {
+        timers.borrow_mut().remove(&handle.addr());
+    });
 }
 pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, _data: *mut c_void) {
     // SAFETY: Invoked by `uv_walk` during shutdown for each live handle on the loop.
@@ -151,7 +150,6 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
     lp.write_field(runtime::CHILDREN_SIZE, 0usize);
     lp.write_field(runtime::CHILDREN_CAPACITY, 0usize);
     lp.write_field(runtime::CHILDREN_ITEMS, ptr::null_mut::<c_void>());
-    let timeout = Box::into_raw(Box::new(false)).cast::<c_void>();
     // SAFETY: `lp` is live writable `Loop` storage being initialized on the main thread.
     unsafe {
         let uv = legacy::raw_loop(lp.as_ptr());
@@ -177,7 +175,11 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
         ] {
             legacy::init_timer(uv, lp.field_ptr(offset));
         }
-        legacy::set_handle_data(lp.field_ptr(runtime::POLL_TIMER), timeout);
+        POLL_TIMERS.with(|timers| {
+            timers
+                .borrow_mut()
+                .insert(lp.field_ptr(runtime::POLL_TIMER).addr(), false);
+        });
         crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
     }
 }
@@ -221,11 +223,13 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     }
     WAKE_PENDING.store(false, Ordering::Relaxed);
     let timer = lp.field_ptr(runtime::POLL_TIMER);
+    let timer_key = timer.addr();
+    POLL_TIMERS.with(|timers| {
+        timers.borrow_mut().insert(timer_key, false);
+    });
     let mode = poll_run_mode(ms);
     // SAFETY: `lp` is a live initialized `Loop` polled non-recursively on its owner thread.
-    let expired = unsafe {
-        let expired = legacy::handle_data(timer).cast::<bool>();
-        *expired = false;
+    unsafe {
         if ms > 0 {
             legacy::start_timer(timer, legacy::loop_poll_timeout, ms as u64, ms as u64);
         }
@@ -234,8 +238,9 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
         if ms > 0 {
             legacy::stop_timer(timer);
         }
-        *expired
-    };
+    }
+    let expired =
+        POLL_TIMERS.with(|timers| timers.borrow().get(&timer_key).copied().unwrap_or(false));
     lp.set_recursive(lp.recursive().wrapping_sub(1));
     expired
 }
