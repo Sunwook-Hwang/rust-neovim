@@ -255,89 +255,58 @@ fn efm_part_length(input: &[u8]) -> usize {
     i
 }
 
-unsafe fn specifier(
-    input: *const u8,
-    output: *mut u8,
-    info: *mut Format,
-    index: i32,
-    round: i32,
-) -> *mut u8 {
-    // SAFETY: `input` is a NUL-terminated errorformat tail, `info` is a live `Format`,
-    // and `output` has capacity allocated by `buffer_size`.
-    unsafe {
-        let mut state = EfmState {
-            captures: (*info).captures,
-            prefix: (*info).prefix,
-            flags: (*info).flags,
-            continue_here: (*info).continue_here,
-        };
-        let code_byte = *input;
-        let next_byte = if code_byte == 0 { 0 } else { *input.add(1) };
-        let mut buf = Vec::with_capacity(16);
-        let result = efm_specifier_safe(
-            code_byte,
-            next_byte,
-            &mut state,
-            index as usize,
-            round,
-            &mut buf,
-        );
-        (*info).captures = state.captures;
-        match result {
-            Ok(()) => {
-                ptr::copy_nonoverlapping(buf.as_ptr(), output, buf.len());
-                output.add(buf.len())
-            }
-            Err(err) => {
-                parser_error(err.code, err.ch);
-                ptr::null_mut()
-            }
+/// Pure Safe Rust `%p` pointer-line visual column calculation (1-based, 8-column tab stops).
+pub(crate) fn pointer_visual_column(span: &[u8]) -> i32 {
+    let mut col: i32 = 0;
+    for &b in span {
+        col += 1;
+        if b == b'\t' {
+            col += 7;
+            col -= col % 8;
         }
     }
+    col + 1
 }
-unsafe fn scanf(slot: *mut *const u8, base: *const u8, len: i32, output: *mut u8) -> *mut u8 {
-    // SAFETY: `base` is NUL-terminated with `*slot` inside `base..=base+len`, and `output`
-    // has capacity allocated by `buffer_size`.
-    unsafe {
-        let full = core::ffi::CStr::from_ptr(base.cast()).to_bytes();
-        let mut pos = (*slot).offset_from(base) as usize;
-        let mut buf = Vec::with_capacity(16);
-        match efm_scanf_safe(full, &mut pos, len as usize, &mut buf) {
-            Ok(()) => {
-                ptr::copy_nonoverlapping(buf.as_ptr(), output, buf.len());
-                *slot = base.add(pos);
-                output.add(buf.len())
-            }
-            Err(err) => {
-                parser_error(err.code, err.ch);
-                ptr::null_mut()
-            }
+
+/// Pure Safe Rust `%s` quickfix search pattern formatter (`^\V<span[..cap]>\$`) with trailing NUL.
+/// Returns the written byte length excluding the NUL terminator.
+pub(crate) fn format_search_pattern(span: &[u8], out: &mut [u8]) -> usize {
+    if out.len() < 6 {
+        if let Some(first) = out.first_mut() {
+            *first = 0;
         }
+        return 0;
     }
+    let max_body = out.len() - 6;
+    let body_len = span
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(span.len())
+        .min(max_body);
+    out[..3].copy_from_slice(b"^\\V");
+    out[3..3 + body_len].copy_from_slice(&span[..body_len]);
+    out[3 + body_len] = b'\\';
+    out[4 + body_len] = b'$';
+    out[5 + body_len] = 0;
+    5 + body_len
 }
-unsafe fn prefix(p: *const u8, info: *mut Format) -> *const u8 {
-    // SAFETY: `p` is a NUL-terminated errorformat tail and `info` is a live `Format`.
-    unsafe {
-        let full = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let mut pos = 0;
-        let mut state = EfmState {
-            captures: (*info).captures,
-            prefix: (*info).prefix,
-            flags: (*info).flags,
-            continue_here: (*info).continue_here,
-        };
-        let result = efm_prefix_safe(full, &mut pos, &mut state);
-        (*info).flags = state.flags;
-        (*info).prefix = state.prefix;
-        match result {
-            Ok(()) => p.add(pos),
-            Err(err) => {
-                parser_error(err.code, err.ch);
-                ptr::null()
-            }
-        }
+
+/// Pure Safe Rust bounded C-string append into a NUL-terminated buffer (`out`).
+/// Returns the new NUL-terminated byte length.
+pub(crate) fn append_cstr_bounded(dst: &mut [u8], src: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
     }
+    let cur_len = dst.iter().position(|&b| b == 0).unwrap_or(dst.len() - 1);
+    let src_len = src.iter().position(|&b| b == 0).unwrap_or(src.len());
+    let avail = (dst.len() - 1).saturating_sub(cur_len);
+    let take = src_len.min(avail);
+    dst[cur_len..cur_len + take].copy_from_slice(&src[..take]);
+    let new_len = cur_len + take;
+    dst[new_len] = 0;
+    new_len
 }
+
 unsafe fn compile_pattern(base: *const u8, len: i32, info: *mut Format, out: *mut u8) -> i32 {
     // SAFETY: `base` is a NUL-terminated errorformat string of at least `len` bytes,
     // `info` is a live `Format`, and `out` has capacity from `buffer_size`.
@@ -442,10 +411,6 @@ macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty
 /// Format/input/output memory and canonical regex state follow the Native parser contract.
 #[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
 };}
-export!(reovim_qf_efm_specifier,specifier,(input:*const u8,out:*mut u8,info:*mut Format,index:i32,round:i32)->*mut u8);
-export!(reovim_qf_efm_scanf,scanf,(input:*mut *const u8,base:*const u8,len:i32,out:*mut u8)->*mut u8);
-export!(reovim_qf_efm_prefix,prefix,(input:*const u8,info:*mut Format)->*const u8);
-export!(reovim_qf_efm_compile,compile_pattern,(input:*const u8,len:i32,info:*mut Format,out:*mut u8)->i32);
 export!(reovim_qf_efm_free,free_formats,(slot:*mut *mut Format)->());
 /// # Safety
 /// Input is terminated;the returned byte length must fit the Native int contract.
@@ -526,19 +491,8 @@ unsafe fn field(
                 if end.is_null() {
                     return 0;
                 }
-                let first_tab =
-                    crate::text::reovim_text_memscan(p, b'\t' as _, end.offset_from(p) as usize);
-                (*f).column = first_tab.offset_from(p) as i32;
-                let mut p = first_tab;
-                while p != end {
-                    (*f).column += 1;
-                    if *p == b'\t' {
-                        (*f).column += 7;
-                        (*f).column -= (*f).column % 8;
-                    }
-                    p = p.add(1);
-                }
-                (*f).column += 1;
+                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                (*f).column = pointer_visual_column(span);
                 (*f).visual = true;
             }
             11 => {
@@ -549,21 +503,17 @@ unsafe fn field(
                 if end.is_null() {
                     return 0;
                 }
-                let len = (end.offset_from(p) as usize).min(COMMAND_SIZE - 5);
-                let output = (*f).pattern;
-                ptr::copy_nonoverlapping(c"^\\V".to_bytes_with_nul().as_ptr(), output, 4);
-                crate::text::reovim_text_strlcat(output, p, len + 4);
-                *output.add(len + 3) = b'\\';
-                *output.add(len + 4) = b'$';
-                *output.add(len + 5) = 0;
+                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                let out = core::slice::from_raw_parts_mut((*f).pattern, COMMAND_SIZE + 1);
+                format_search_pattern(span, out);
             }
             13 => {
                 if end.is_null() {
                     return 0;
                 }
-                let len = end.offset_from(p) as usize;
-                let size = (crate::text::length((*f).module) + len + 1).min(COMMAND_SIZE);
-                crate::text::reovim_text_strlcat((*f).module, p, size);
+                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                let dst = core::slice::from_raw_parts_mut((*f).module, COMMAND_SIZE);
+                append_cstr_bounded(dst, span);
             }
             _ => unreachable!(),
         }
@@ -680,41 +630,41 @@ unsafe fn nomatch(input: *const u8, len: usize, f: *mut Fields) -> i32 {
 export!(reovim_qf_copy_nonerror,copy_message,(input:*const u8,len:usize,fields:*mut Fields)->i32);
 export!(reovim_qf_nomatch,nomatch,(input:*const u8,len:usize,fields:*mut Fields)->i32);
 export!(reovim_qf_parse_fields,get_fields,(input:*mut u8,len:usize,fmt:*mut Format,fields:*mut Fields,multiline:i32,multiscan:i32,tail:*mut *mut u8)->i32);
-/// # Safety
-/// Captures and borrowed fields follow the original regex parser contract.
-pub use self::extract as reovim_qf_extract;
-macro_rules! field_export {
-    ($name:ident,$code:expr) => {
-        /// # Safety
-        /// The capture index is valid and the output buffers follow the Native field allocation contract.
-        pub unsafe extern "C" fn $name(
-            m: *mut crate::regex::Match,
-            index: i32,
-            f: *mut Fields,
-        ) -> i32 {
-            unsafe { field(m, index, f, $code, 0) }
-        }
-    };
-}
-field_export!(reovim_qf_field_b, 1);
-field_export!(reovim_qf_field_n, 2);
-field_export!(reovim_qf_field_l, 3);
-field_export!(reovim_qf_field_e, 4);
-field_export!(reovim_qf_field_c, 5);
-field_export!(reovim_qf_field_k, 6);
-field_export!(reovim_qf_field_t, 7);
-field_export!(reovim_qf_field_m, 8);
-field_export!(reovim_qf_field_p, 10);
-field_export!(reovim_qf_field_v, 11);
-field_export!(reovim_qf_field_s, 12);
-field_export!(reovim_qf_field_o, 13);
-/// # Safety
-/// The capture index and tail output slot are valid.
-pub use self::tail as reovim_qf_field_r;
 
 #[cfg(test)]
 mod tests {
-    use super::{EfmError, EfmState, compile_efm_pattern, efm_part_length};
+    use super::{
+        EfmError, EfmState, append_cstr_bounded, compile_efm_pattern, efm_part_length,
+        format_search_pattern, pointer_visual_column,
+    };
+
+    #[test]
+    fn pointer_visual_column_expands_tabs_to_8_col_stops() {
+        assert_eq!(pointer_visual_column(b""), 1);
+        assert_eq!(pointer_visual_column(b"   "), 4);
+        assert_eq!(pointer_visual_column(b"\t"), 9);
+        assert_eq!(pointer_visual_column(b"ab\tc"), 10);
+        assert_eq!(pointer_visual_column(b"\t\t"), 17);
+    }
+
+    #[test]
+    fn format_search_pattern_and_append_cstr_bounded_respect_caps() {
+        let mut pat = [0xAAu8; 16];
+        let n = format_search_pattern(b"foo", &mut pat);
+        assert_eq!(&pat[..n], b"^\\Vfoo\\$");
+        assert_eq!(pat[n], 0);
+
+        let mut small = [0xAAu8; 8];
+        let n2 = format_search_pattern(b"abcdef", &mut small);
+        assert_eq!(&small[..n2], b"^\\Vab\\$");
+        assert_eq!(small[n2], 0);
+
+        let mut dst = [0u8; 8];
+        assert_eq!(append_cstr_bounded(&mut dst, b"mod"), 3);
+        assert_eq!(&dst[..4], b"mod\0");
+        assert_eq!(append_cstr_bounded(&mut dst, b"_abcdef"), 7);
+        assert_eq!(&dst[..8], b"mod_abc\0");
+    }
 
     #[test]
     fn efm_part_length_respects_backslash_escaped_commas() {

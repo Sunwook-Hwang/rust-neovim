@@ -17,6 +17,65 @@ pub struct Entry {
     level: i32,
 }
 
+/// Safe Rust read-only slice facade over a `GArray` of debugger/profile `Entry` records.
+#[derive(Clone, Copy)]
+struct BreakpointList<'a>(&'a GArray);
+
+impl<'a> BreakpointList<'a> {
+    #[inline]
+    const fn from_ref(array: &'a GArray) -> Self {
+        Self(array)
+    }
+
+    #[inline]
+    fn entries(&self) -> &'a [Entry] {
+        if self.0.data.is_null() || self.0.len <= 0 {
+            &[]
+        } else {
+            // SAFETY: `self.0.data` holds `self.0.len` initialized `Entry` records.
+            unsafe { core::slice::from_raw_parts(self.0.data.cast::<Entry>(), self.0.len as usize) }
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries().is_empty()
+    }
+
+    #[inline]
+    fn has_expression(&self) -> bool {
+        self.entries().iter().any(|entry| entry.kind == 3)
+    }
+
+    #[inline]
+    fn find_by_number(&self, number: i32) -> Option<usize> {
+        self.entries()
+            .iter()
+            .position(|entry| entry.number == number)
+    }
+
+    #[inline]
+    fn find_matching(
+        &self,
+        kind: i32,
+        line: i32,
+        name_eq: impl Fn(&Entry) -> bool,
+    ) -> Option<usize> {
+        let mut found = None;
+        let mut best = 0;
+        for (index, item) in self.entries().iter().enumerate() {
+            if item.kind == kind
+                && name_eq(item)
+                && (line == item.line || (line == 0 && (best == 0 || item.line < best)))
+            {
+                found = Some(index);
+                best = item.line;
+            }
+        }
+        found
+    }
+}
+
 // {K_SPECIAL, KS_EXTRA, KE_SNR}
 const SNR: [u8; 3] = [128, 253, 82];
 // {CMD_profile, CMD_profdel, CMD_breakdel}
@@ -48,26 +107,20 @@ pub fn count_backtrace_frames(mut bytes: &[u8]) -> i32 {
 }
 
 /// # Safety
-/// Text is NULL or NUL-terminated.
-pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
-    if text.is_null() {
-        return 0;
-    }
-    // SAFETY: `text` is non-null and NUL-terminated per the ABI contract.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() };
-    count_backtrace_frames(bytes)
-}
-
-/// # Safety
 /// Backtrace pointers and stack-name ownership follow the Native debugger contract.
 pub(crate) unsafe fn reovim_debug_check_backtrace() {
+    // SAFETY: Debugger stack name is NUL-terminated and owned until `xfree`.
     unsafe {
         if reovim_base::editor_globals::debug_backtrace_level() < 0 {
             reovim_base::editor_globals::set_debug_backtrace_level(0);
             retired::reovim_debugger_native_message(0, 0, ptr::null(), ptr::null());
         } else {
             let name = retired::reovim_debugger_native_stack_name();
-            let maximum = reovim_debug_max_backtrace(name);
+            let maximum = if name.is_null() {
+                0
+            } else {
+                count_backtrace_frames(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
+            };
             if reovim_base::editor_globals::debug_backtrace_level() > maximum {
                 reovim_base::editor_globals::set_debug_backtrace_level(maximum);
                 retired::reovim_debugger_native_message(1, maximum, ptr::null(), ptr::null());
@@ -107,7 +160,11 @@ pub(crate) unsafe fn reovim_debug_set_backtrace(arg: *const u8) {
 pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
     unsafe {
         let name = retired::reovim_debugger_native_stack_name();
-        let maximum = reovim_debug_max_backtrace(name);
+        let maximum = if name.is_null() {
+            0
+        } else {
+            count_backtrace_frames(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
+        };
         if !name.is_null() {
             let mut index: i32 = 0;
             let mut current = name;
@@ -175,15 +232,10 @@ pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
 /// # Safety
 /// The breakpoint array contains live Native entries.
 pub(crate) unsafe fn reovim_debug_update_expression() {
+    // SAFETY: `dbg_breakp` is a live `GArray` of `Entry` on the editor main thread.
     unsafe {
-        retired::has_expr_breakpoint_set(false);
-        let breakpoints = retired::dbg_breakp.get().cast_const();
-        for index in 0..(*breakpoints).len {
-            if (*(*breakpoints).data.cast::<Entry>().add(index as usize)).kind == 3 {
-                retired::has_expr_breakpoint_set(true);
-                break;
-            }
-        }
+        let list = BreakpointList::from_ref(&*retired::dbg_breakp.get().cast_const());
+        retired::has_expr_breakpoint_set(list.has_expression());
     }
 }
 
@@ -594,17 +646,13 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
         };
         let mut remove: i32 = -1;
         let mut all = false;
-        let mut best = 0;
         let arg = (*command).arg;
         if (*arg).is_ascii_digit() {
             let number = super::features::parse_c_atoi_bytes(
                 core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
             );
-            for index in 0..(*array).len {
-                if (*(*array).data.cast::<Entry>().add(index as usize)).number == number {
-                    remove = index;
-                    break;
-                }
+            if let Some(index) = BreakpointList::from_ref(&*array).find_by_number(number) {
+                remove = index as i32;
             }
         } else if *arg == b'*' {
             remove = 0;
@@ -613,20 +661,16 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
             if reovim_debug_parse(arg, array) == 0 {
                 return;
             }
-            let wanted = (*array).data.cast::<Entry>().add((*array).len as usize);
-            for index in 0..(*array).len {
-                let item = (*array).data.cast::<Entry>().add(index as usize);
-                if (*wanted).kind == (*item).kind
-                    && std::ffi::CStr::from_ptr((*wanted).name.cast())
-                        == std::ffi::CStr::from_ptr((*item).name.cast())
-                    && ((*wanted).line == (*item).line
-                        || ((*wanted).line == 0 && (best == 0 || (*item).line < best)))
-                {
-                    remove = index;
-                    best = (*item).line;
-                }
+            let wanted = &*(*array).data.cast::<Entry>().add((*array).len as usize);
+            let wanted_name = std::ffi::CStr::from_ptr(wanted.name.cast());
+            if let Some(index) =
+                BreakpointList::from_ref(&*array).find_matching(wanted.kind, wanted.line, |item| {
+                    std::ffi::CStr::from_ptr(item.name.cast()) == wanted_name
+                })
+            {
+                remove = index as i32;
             }
-            crate::allocation::xfree((*wanted).name.cast());
+            crate::allocation::xfree(wanted.name.cast());
         }
         if remove < 0 {
             retired::reovim_debugger_native_message(9, 0, arg, ptr::null());
@@ -662,35 +706,33 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
 /// # Safety
 /// Breakpoint names and shared filename buffer remain valid through message callbacks.
 pub(crate) unsafe fn reovim_debug_list() {
+    // SAFETY: `dbg_breakp` is a live `GArray` of `Entry` on the editor main thread.
     unsafe {
-        let array = retired::dbg_breakp.get().cast_const();
-        if (*array).len == 0 {
+        let list = BreakpointList::from_ref(&*retired::dbg_breakp.get().cast_const());
+        if list.is_empty() {
             retired::reovim_debugger_native_message(10, 0, ptr::null(), ptr::null());
             return;
         }
-        let mut index = 0;
-        while index < (*array).len {
-            let entry = (*array).data.cast::<Entry>().add(index as usize);
-            if (*entry).kind == 2 {
-                retired::reovim_debugger_native_home((*entry).name);
+        for entry in list.entries() {
+            if entry.kind == 2 {
+                retired::reovim_debugger_native_home(entry.name);
             }
-            let expression = (*entry).kind == 3;
+            let expression = entry.kind == 3;
             retired::reovim_debugger_native_list_message(
                 expression,
-                (*entry).number,
-                if (*entry).kind == 1 {
+                entry.number,
+                if entry.kind == 1 {
                     c"func".as_ptr().cast()
                 } else {
                     c"file".as_ptr().cast()
                 },
-                if expression || (*entry).kind == 1 {
-                    (*entry).name
+                if expression || entry.kind == 1 {
+                    entry.name
                 } else {
                     (&raw const (*retired::NameBuff())).cast()
                 },
-                (*entry).line,
+                entry.line,
             );
-            index += 1;
         }
     }
 }
@@ -1009,5 +1051,70 @@ mod debugger_safe_tests {
         assert_eq!(parse_debug_prompt_bytes(b"  up"), Some((9, 4)));
         assert_eq!(parse_debug_prompt_bytes(b"down"), Some((10, 4)));
         assert_eq!(parse_debug_prompt_bytes(b"echo 1"), Some((0, 0)));
+    }
+
+    #[test]
+    fn breakpoint_list_facade_queries_entries_and_min_line() {
+        use super::{BreakpointList, Entry, GArray};
+        use core::ptr;
+        let empty = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: core::mem::size_of::<Entry>() as i32,
+            growsize: 1,
+            data: ptr::null_mut(),
+        };
+        let empty_list = BreakpointList::from_ref(&empty);
+        assert!(empty_list.is_empty());
+        assert!(!empty_list.has_expression());
+        assert_eq!(empty_list.find_by_number(1), None);
+
+        let mut items = [
+            Entry {
+                number: 1,
+                kind: 2,
+                name: ptr::null_mut(),
+                program: ptr::null_mut(),
+                line: 20,
+                force: 0,
+                value: ptr::null_mut(),
+                level: 0,
+            },
+            Entry {
+                number: 2,
+                kind: 2,
+                name: ptr::null_mut(),
+                program: ptr::null_mut(),
+                line: 5,
+                force: 0,
+                value: ptr::null_mut(),
+                level: 0,
+            },
+            Entry {
+                number: 3,
+                kind: 3,
+                name: ptr::null_mut(),
+                program: ptr::null_mut(),
+                line: 0,
+                force: 0,
+                value: ptr::null_mut(),
+                level: 0,
+            },
+        ];
+        let ga = GArray {
+            len: items.len() as i32,
+            maxlen: items.len() as i32,
+            itemsize: core::mem::size_of::<Entry>() as i32,
+            growsize: 1,
+            data: items.as_mut_ptr().cast(),
+        };
+        let list = BreakpointList::from_ref(&ga);
+        assert!(!list.is_empty());
+        assert!(list.has_expression());
+        assert_eq!(list.find_by_number(2), Some(1));
+        assert_eq!(list.find_by_number(99), None);
+        assert_eq!(list.find_matching(2, 20, |_| true), Some(0));
+        assert_eq!(list.find_matching(2, 0, |_| true), Some(1));
+        assert_eq!(list.find_matching(1, 0, |_| true), None);
     }
 }
