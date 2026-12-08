@@ -1,16 +1,38 @@
 //! Lua spelling result assembly preserves the temporary Native window option.
 use super::*;
-use crate::ffi::luajit::{luaL_argerror, luaL_error, luaL_register};
+use crate::lua::stack::{LuaStack, SafeLuaLReg};
 use crate::spell::{
     characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
     retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR},
 };
+use core::ffi::CStr;
 
 const HLF_COUNT: i32 = 76;
 
-/// # Safety
-/// Native window option and syntax offsets are audited; Lua stack owns its strings.
-pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32 {
+/// Pure Safe Rust mapping from spell highlight attribute ID to Lua result tag.
+pub(super) const fn spell_attr_name(attr: i32) -> Option<&'static CStr> {
+    if attr == HLF_SPB {
+        Some(c"bad")
+    } else if attr == HLF_SPR {
+        Some(c"rare")
+    } else if attr == HLF_SPL {
+        Some(c"local")
+    } else if attr == HLF_SPC {
+        Some(c"caps")
+    } else {
+        None
+    }
+}
+
+pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
+    if lua.get_top() < 1 {
+        lua.raise_error("Expected 1 argument");
+    }
+    if lua.type_at(1) != STRING {
+        lua.arg_error(1, c"expected string");
+    }
+    let state = lua.as_ptr();
+    // SAFETY: Native window option and syntax offsets are audited; Lua stack owns arg 1 string.
     unsafe {
         let window = crate::startup::globals_retired::curwin
             .get()
@@ -18,16 +40,9 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32
         let spell = OFF_W_P_SPELL;
         let syntax_off = OFF_W_S;
         let language_off = OFF_B_P_SPL;
-        let attributes = [HLF_COUNT, HLF_SPB, HLF_SPR, HLF_SPL, HLF_SPC];
-        if lua_gettop(state) < 1 {
-            return luaL_error(state, c"Expected 1 argument".as_ptr().cast());
-        }
-        if lua_type(state, 1) != STRING {
-            luaL_argerror(state, 1, c"expected string".as_ptr().cast());
-        }
         let mut text = lua_tolstring(state, 1, ptr::null_mut());
         let saved = *(*window).byte_add(spell).cast::<i32>();
-        if *(*window).byte_add(spell).cast::<i32>() == 0 {
+        if saved == 0 {
             crate::spell::language::reovim_spell_language_parse_direct(*window);
             *(*window).byte_add(spell).cast::<i32>() = 1;
         }
@@ -41,9 +56,9 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32
         let mut position = 0usize;
         let mut capital_column = -1i32;
         let mut output = 0;
-        lua_createtable(state, 0, 0);
+        lua.create_table(0, 0);
         while *text != 0 {
-            let mut attribute = attributes[0];
+            let mut attribute = HLF_COUNT;
             let length = crate::spell::incoming::reovim_spell_lookup_check_direct(
                 *window,
                 text.cast_mut(),
@@ -52,28 +67,22 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32
                 false,
             );
             debug_assert!(length <= i32::MAX as usize);
-            if attribute != attributes[0] {
-                lua_createtable(state, 3, 0);
-                lua_pushlstring(state, text, length);
-                lua_rawseti(state, -2, 1);
-                let result = if attribute == attributes[1] {
-                    c"bad".as_ptr()
-                } else if attribute == attributes[2] {
-                    c"rare".as_ptr()
-                } else if attribute == attributes[3] {
-                    c"local".as_ptr()
-                } else if attribute == attributes[4] {
-                    c"caps".as_ptr()
+            if attribute != HLF_COUNT {
+                lua.create_table(3, 0);
+                lua.push_bytes(core::slice::from_raw_parts(text, length));
+                lua.raw_seti(-2, 1);
+                let result = spell_attr_name(attribute);
+                debug_assert!(result.is_some());
+                if let Some(tag) = result {
+                    lua.push_cstr(tag);
                 } else {
-                    ptr::null()
-                };
-                debug_assert!(!result.is_null());
-                lua_pushstring(state, result.cast());
-                lua_rawseti(state, -2, 2);
-                lua_pushinteger(state, position as isize + 1);
-                lua_rawseti(state, -2, 3);
+                    lua.push_nil();
+                }
+                lua.raw_seti(-2, 2);
+                lua.push_integer(position as isize + 1);
+                lua.raw_seti(-2, 3);
                 output += 1;
-                lua_rawseti(state, -2, output);
+                lua.raw_seti(-2, output);
             }
             text = text.add(length);
             position += length;
@@ -83,33 +92,35 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32
         1
     }
 }
-#[repr(C)]
-struct LuaLReg {
-    name: *const core::ffi::c_char,
-    func: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
-}
 
-struct SyncRegs([LuaLReg; 2]);
-unsafe impl Sync for SyncRegs {}
-
-static SPELL_FUNCTIONS: SyncRegs = SyncRegs([
-    LuaLReg {
-        name: c"check".as_ptr(),
+static SPELL_FUNCTIONS: [SafeLuaLReg; 2] = [
+    SafeLuaLReg {
+        name: c"check".as_ptr().cast(),
         func: Some(reovim_lua_spell_check),
     },
-    LuaLReg {
+    SafeLuaLReg {
         name: ptr::null(),
         func: None,
     },
-]);
+];
 
-/// # Safety
-/// Retains Neovim's `luaopen_spell` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_luaopen_spell(state: *mut State) -> i32 {
-    // SAFETY: `state` is a valid LuaJIT state and `SPELL_FUNCTIONS` is a static NUL-terminated luaL_Reg table.
-    unsafe {
-        lua_createtable(state, 0, 0);
-        luaL_register(state, ptr::null(), SPELL_FUNCTIONS.0.as_ptr().cast());
-        1
+/// Registers the `vim.spell` module table on the Lua stack.
+pub extern "C-unwind" fn entry_luaopen_spell(lua: LuaStack) -> i32 {
+    lua.create_table(0, 0);
+    lua.register_lib(&SPELL_FUNCTIONS);
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spell_attr_name_maps_all_highlight_kinds() {
+        assert_eq!(spell_attr_name(HLF_SPB), Some(c"bad"));
+        assert_eq!(spell_attr_name(HLF_SPR), Some(c"rare"));
+        assert_eq!(spell_attr_name(HLF_SPL), Some(c"local"));
+        assert_eq!(spell_attr_name(HLF_SPC), Some(c"caps"));
+        assert_eq!(spell_attr_name(HLF_COUNT), None);
     }
 }

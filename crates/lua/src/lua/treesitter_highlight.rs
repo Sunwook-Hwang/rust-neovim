@@ -5,7 +5,7 @@
 //! while falling back cleanly to the Lua path for custom predicates/directives, conceal,
 //! url, `#offset!`, or monkey-patched APIs.
 
-use super::{State, TsMeta, check_udata, reovim_ts_query_check};
+use super::{TsMeta, check_udata, reovim_ts_query_check};
 use crate::allocation::xfree;
 use crate::ffi::{
     luajit::{
@@ -2085,12 +2085,7 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
 }
 
 /// Registers `vim.rvim.ts_*` functions on the `vim` table at the top of the Lua stack.
-///
-/// # Safety
-/// Caller must supply a live Lua state with the `vim` table at stack top (`-1`).
-pub(crate) unsafe fn register_on_vim(state: *mut State) {
-    // SAFETY: Caller supplies a live Lua state with the `vim` table at `-1`.
-    let lua = unsafe { LuaStack::from_raw(state) };
+pub(crate) fn register_on_vim(lua: LuaStack) {
     if lua.new_metatable(PLAN_META) {
         lua.push_cclosure(ts_hl_plan_gc, 0);
         lua.set_field(-2, c"__gc");

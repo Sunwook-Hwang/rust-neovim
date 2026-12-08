@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::ffi::c_int;
 
-use crate::ffi::luajit::State;
 use crate::lua::rvim_explorer::{LUA_TNUMBER, LUA_TTABLE, LuaStack};
 use reovim_ui::primitives::whichkey as prim;
 
@@ -128,12 +127,7 @@ extern "C-unwind" fn l_close_popup(lua: LuaStack) -> c_int {
 }
 
 /// Registers `vim.rvim.whichkey` on the `vim` table at the top of the Lua stack.
-///
-/// # Safety
-/// `state` must be a valid non-null LuaJIT `lua_State` with the `vim` table at stack top.
-pub(crate) unsafe fn register_on_vim(state: *mut State) {
-    // SAFETY: Caller guarantees `state` is a valid LuaJIT state with `vim` at top.
-    let lua = unsafe { LuaStack::from_raw(state) };
+pub(crate) fn register_on_vim(lua: LuaStack) {
     lua.register_rvim_safe_subtable(
         c"whichkey",
         &[

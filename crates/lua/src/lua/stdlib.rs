@@ -104,15 +104,15 @@ fn regex_meta() -> *const c_void {
     (&raw const retired::reovim_lua_stdlib_regex_meta).cast()
 }
 #[inline(always)]
-fn open_spell() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
+fn open_spell() -> crate::lua::stack::SafeLuaFn {
     retired::luaopen_spell
 }
 #[inline(always)]
-fn open_base64() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
+fn open_base64() -> crate::lua::stack::SafeLuaFn {
     retired::luaopen_base64
 }
 #[inline(always)]
-fn open_mpack() -> unsafe extern "C-unwind" fn(*mut State) -> i32 {
+fn open_mpack() -> crate::lua::stack::SafeLuaFn {
     retired::luaopen_mpack
 }
 #[inline(always)]
@@ -792,14 +792,15 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
         lua_pushvalue(state, -1);
         lua_setfield(state, -2, c"__index".as_ptr().cast());
         pop(state, 1);
-        (open_spell())(state);
+        let lua = LuaStack::from_raw(state);
+        (open_spell())(lua);
         lua_setfield(state, -2, c"spell".as_ptr().cast());
         register(state, c"iconv".as_ptr().cast(), public_functions()[7]);
-        (open_base64())(state);
+        (open_base64())(lua);
         lua_setfield(state, -2, c"base64".as_ptr().cast());
         reovim_lua_std_add_internal(state);
     }
-    (open_mpack())(state);
+    (open_mpack())(LuaStack::from_raw(state));
     lua_pushvalue(state, -1);
     lua_setfield(state, -3, c"mpack".as_ptr().cast());
     lua_getfield(state, -10002, c"package".as_ptr().cast());

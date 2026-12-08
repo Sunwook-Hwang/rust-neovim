@@ -374,12 +374,7 @@ pub(super) unsafe fn maybe_inject_diag_changed_data(state: *mut State, tbl_idx: 
 }
 
 /// Register diagnostic store and semantic-tokens batch functions on `vim.rvim`.
-///
-/// # Safety
-/// Caller supplies a live Lua state with the `vim` table at the top of the stack.
-pub(super) unsafe fn register(state: *mut State) {
-    // SAFETY: Caller supplies a live Lua state with `vim` table on top.
-    let lua = unsafe { LuaStack::from_raw(state) };
+pub(super) fn register(lua: LuaStack) {
     lua.get_field(-1, c"rvim");
     if lua.type_at(-1) != LUA_TTABLE {
         lua.set_top(-2);

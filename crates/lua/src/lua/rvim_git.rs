@@ -1,5 +1,4 @@
 //! Lua bindings to the existing native Git diff worker.
-use super::converter::State;
 use super::stack::LuaStack;
 use reovim_ui::primitives::git::{
     GitMarks, compute_git_marks, index_stamp, parse_blame, parse_status,
@@ -7,9 +6,7 @@ use reovim_ui::primitives::git::{
 use std::ptr;
 
 /// Install the Lua-only primitive entries on the vim table at the top of the stack.
-pub(super) unsafe fn register(state: *mut State) {
-    // SAFETY: The caller supplies a live Lua state with the vim table on top.
-    let lua = unsafe { LuaStack::from_raw(state) };
+pub(super) fn register(lua: LuaStack) {
     lua.register_rvim_safe_subtable(
         c"git",
         &[

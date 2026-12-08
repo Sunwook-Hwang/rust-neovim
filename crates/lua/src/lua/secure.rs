@@ -104,8 +104,10 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const
     }
 }
 /// # Safety
-/// ExCommand layout and Native allocator match the command host ABI.
-pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
+/// Retains Neovim's `ex_trust` C entry point contract.
+#[unsafe(export_name = "ex_trust")]
+pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut ExCommand) {
+    // SAFETY: Caller supplies a valid `ExCommand` pointer whose `arg` is a NUL-terminated C string.
     unsafe {
         let start = (*command).arg;
         let end = crate::text::reovim_text_skiptowhite(start);
@@ -129,10 +131,32 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
     }
 }
 
-/// # Safety
-/// Retains Neovim's `ex_trust` C entry point contract.
-#[unsafe(export_name = "ex_trust")]
-pub unsafe extern "C-unwind" fn entry_ex_trust(eap: *mut ExCommand) {
-    // SAFETY: Forwarded with caller-validated `ExCommand` pointer.
-    unsafe { reovim_lua_ex_trust(eap) }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trust_action_parses_flags_and_names() {
+        assert_eq!(TrustAction::parse_ex_flag(b""), Some(TrustAction::Allow));
+        assert_eq!(
+            TrustAction::parse_ex_flag(b"++deny"),
+            Some(TrustAction::Deny)
+        );
+        assert_eq!(
+            TrustAction::parse_ex_flag(b"++remove"),
+            Some(TrustAction::Remove)
+        );
+        assert_eq!(TrustAction::parse_ex_flag(b"++unknown"), None);
+
+        assert_eq!(TrustAction::parse_name(b"allow"), Some(TrustAction::Allow));
+        assert_eq!(TrustAction::parse_name(b"deny"), Some(TrustAction::Deny));
+        assert_eq!(
+            TrustAction::parse_name(b"remove"),
+            Some(TrustAction::Remove)
+        );
+        assert_eq!(TrustAction::parse_name(b"other"), None);
+        assert_eq!(TrustAction::Allow.as_cstr(), c"allow");
+        assert_eq!(TrustAction::Deny.as_cstr(), c"deny");
+        assert_eq!(TrustAction::Remove.as_cstr(), c"remove");
+    }
 }

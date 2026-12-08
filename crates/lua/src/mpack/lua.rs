@@ -33,7 +33,6 @@ use super::{
     UnpackerReader, pack_array, pack_bin, pack_boolean, pack_ext, pack_map, pack_nil, pack_number,
     pack_str, read_slice, unpack_boolean, unpack_number, write_token,
 };
-use crate::lua::converter::State;
 use crate::lua::stack::{LuaStack, SafeLuaLReg};
 use core::{
     ffi::{CStr, c_void},
@@ -1437,12 +1436,7 @@ static MPACK_FUNCTIONS: [SafeLuaLReg; 6] = [
 ];
 
 /// Register the `mpack` Lua module (`vim.mpack`).
-///
-/// # Safety
-/// `state` must be a valid initialized LuaJIT state pointer.
-pub unsafe extern "C-unwind" fn luaopen_mpack(state: *mut State) -> i32 {
-    // SAFETY: Caller guarantees `state` is a valid initialized LuaJIT state pointer.
-    let lua = unsafe { LuaStack::from_raw(state) };
+pub(crate) extern "C-unwind" fn luaopen_mpack(lua: LuaStack) -> i32 {
     register_metatable(lua, UNPACKER_META_NAME, &UNPACKER_METHODS);
     register_metatable(lua, PACKER_META_NAME, &PACKER_METHODS);
     register_metatable(lua, SESSION_META_NAME, &SESSION_METHODS);

@@ -1815,8 +1815,9 @@ unsafe fn register_function(
     }
 }
 runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:bool)->(),{
-    crate::lua::rvim_git::register(state);
-    crate::lua::diagnostic_store::register(state);
+    let lua = LuaStack::from_raw(state);
+    crate::lua::rvim_git::register(lua);
+    crate::lua::diagnostic_store::register(lua);
     let refs = reovim_lua_new_ref_state(state, thread);
     lua_setfield(state, REGISTRY, c"nlua.ref_state".as_ptr().cast());
     lua_pushboolean(state, i32::from(thread));
@@ -1923,9 +1924,10 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     super::stdlib::reovim_lua_std_add_stdlib(state, false);
     #[cfg(feature = "selftest")]
     register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::api::selftest::nlua_rvi_selftest);
-    crate::lua::rvim_explorer::register_on_vim(state);
-    crate::lua::rvim_whichkey::register_on_vim(state);
-    super::treesitter::highlight::register_on_vim(state);
+    let lua = LuaStack::from_raw(state);
+    crate::lua::rvim_explorer::register_on_vim(lua);
+    crate::lua::rvim_whichkey::register_on_vim(lua);
+    super::treesitter::highlight::register_on_vim(lua);
     let lua = LuaStack::from_raw(state);
     lua.get_field(-1, c"rvim");
     if lua.type_at(-1) == TABLE {

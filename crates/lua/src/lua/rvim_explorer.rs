@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_int};
 
 pub(crate) use super::stack::LuaStack;
-use crate::ffi::luajit::State;
 use reovim_ui::primitives::explorer::{self as prim, RowRenderSpec};
 
 pub(crate) const LUA_TNUMBER: c_int = 3;
@@ -256,12 +255,7 @@ extern "C-unwind" fn path_row_impl(lua: LuaStack) -> c_int {
 }
 
 /// Registers `vim.rvim.explorer` on the `vim` table at the top of the Lua stack.
-///
-/// # Safety
-/// `state` must be a valid non-null LuaJIT `lua_State` with the `vim` table at stack top.
-pub(crate) unsafe fn register_on_vim(state: *mut State) {
-    // SAFETY: Caller guarantees `state` is a valid LuaJIT state with `vim` at top.
-    let lua = unsafe { LuaStack::from_raw(state) };
+pub(crate) fn register_on_vim(lua: LuaStack) {
     lua.register_rvim_safe_subtable(
         c"explorer",
         &[
