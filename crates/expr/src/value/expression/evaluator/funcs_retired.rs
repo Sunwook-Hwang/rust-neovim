@@ -479,11 +479,12 @@ macro_rules! builtin_wrappers_no_host {
 pub(crate) use builtin_wrappers;
 
 /// `semsg_multiline(kind, format, ...)`, formatting through the Rust message formatter.
-pub(crate) unsafe fn semsg_multiline(
+pub(crate) fn semsg_multiline(
     kind: &CStr,
     format: &CStr,
     args: &[crate::message::FormatArg],
 ) -> bool {
+    // SAFETY: `kind` and `format` are valid NUL-terminated C strings; `format_to_buf` writes within `multiline_capacity()`.
     unsafe {
         if crate::message::reovim_emsg_not_now() != 0 {
             return true;
@@ -545,33 +546,36 @@ pub unsafe extern "C" fn f_setcharsearch(args: *mut Value, _: *mut Value, _: Dat
     unsafe { crate::search::patterns::reovim_f_setcharsearch(args) }
 }
 
+builtin_wrappers!(@typed;
+    f_copy => builtins::reovim_f_copy,
+    f_flatten => builtins::reovim_f_flatten,
+    f_flattennew => builtins::reovim_f_flattennew,
+    f_funcref => builtins::reovim_f_funcref,
+    f_function => builtins::reovim_f_function,
+    f_id => builtins::reovim_f_id,
+    f_json_encode => builtins::reovim_f_json_encode,
+    f_match => builtins::reovim_f_match,
+    f_matchend => builtins::reovim_f_matchend,
+    f_matchlist => builtins::reovim_f_matchlist,
+    f_matchstr => builtins::reovim_f_matchstr,
+    f_matchstrpos => builtins::reovim_f_matchstrpos,
+    f_max => builtins::reovim_f_max,
+    f_min => builtins::reovim_f_min,
+);
+
 builtin_wrappers_no_host!(
     f_call => reovim_f_call,
     f_char2nr => reovim_f_char2nr,
-    f_copy => builtins::reovim_f_copy,
     f_dictwatcheradd => reovim_f_dictwatcheradd,
     f_dictwatcherdel => reovim_f_dictwatcherdel,
     f_escape => reovim_f_escape,
     f_eval => reovim_f_eval,
     f_exists => reovim_f_exists,
-    f_flatten => builtins::reovim_f_flatten,
-    f_flattennew => builtins::reovim_f_flattennew,
-    f_funcref => builtins::reovim_f_funcref,
-    f_function => builtins::reovim_f_function,
     f_get => reovim_f_get,
-    f_id => builtins::reovim_f_id,
     f_json_decode => reovim_f_json_decode,
-    f_json_encode => builtins::reovim_f_json_encode,
     f_luaeval => reovim_f_luaeval,
     f_matchbufline => reovim_f_matchbufline,
-    f_match => builtins::reovim_f_match,
-    f_matchend => builtins::reovim_f_matchend,
-    f_matchlist => builtins::reovim_f_matchlist,
-    f_matchstr => builtins::reovim_f_matchstr,
     f_matchstrlist => reovim_f_matchstrlist,
-    f_matchstrpos => builtins::reovim_f_matchstrpos,
-    f_max => builtins::reovim_f_max,
-    f_min => builtins::reovim_f_min,
     f_msgpackdump => reovim_f_msgpackdump,
     f_msgpackparse => reovim_f_msgpackparse,
     f_printf => reovim_f_printf,

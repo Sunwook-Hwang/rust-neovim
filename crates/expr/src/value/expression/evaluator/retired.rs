@@ -145,8 +145,18 @@ entry!(internal "set_ref_in_list_items",set_ref_in_list_items,(list:*mut c_void,
 entry!(internal "set_ref_in_item",set_ref_in_item,(tv:*mut c_void, id:i32, hash:*mut c_void, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_item(&*tv.cast(), id, hash.cast::<*mut crate::value::expression::evaluator::gc::HashStack>().as_mut(), list.cast::<*mut crate::value::expression::evaluator::gc::ListStack>().as_mut()));
 entry!(internal "string2float",string2float,(s:*const c_void, output:*mut c_void)->usize,crate::value::expression::reovim_string2float(s.cast(), output.cast()));
 entry!(internal "tv_to_argv",tv_to_argv,(tv:*mut c_void, command:*mut c_void, executable:*mut c_void)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_argv(&*tv.cast(), command.cast::<*const u8>().as_mut(), executable.cast::<bool>().as_mut()).cast());
-entry!("f_system",f_system,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::system::reovim_system_output(args.cast(), ret.cast(), false));
-entry!("f_systemlist",f_systemlist,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::system::reovim_system_output(args.cast(), ret.cast(), true));
+entry!("f_system",f_system,(args:*mut c_void, ret:*mut c_void)->(),{
+    let args = args.cast::<crate::value::Value>();
+    let mut argc = 0usize;
+    while argc < 20 && (*args.add(argc)).kind != crate::value::UNKNOWN { argc += 1; }
+    crate::value::expression::evaluator::system::reovim_system_output(core::slice::from_raw_parts_mut(args, argc), &mut *ret.cast(), false)
+});
+entry!("f_systemlist",f_systemlist,(args:*mut c_void, ret:*mut c_void)->(),{
+    let args = args.cast::<crate::value::Value>();
+    let mut argc = 0usize;
+    while argc < 20 && (*args.add(argc)).kind != crate::value::UNKNOWN { argc += 1; }
+    crate::value::expression::evaluator::system::reovim_system_output(core::slice::from_raw_parts_mut(args, argc), &mut *ret.cast(), true)
+});
 entry!(internal "callback_from_typval",callback_from_typval,(callback:*mut c_void, arg:*const c_void)->bool,crate::value::expression::evaluator::reovim_callback_from_typval(callback.cast(), arg.cast()));
 entry!(safe internal "get_callback_depth",get_callback_depth,()->i32,crate::value::expression::evaluator::lifecycle::get_callback_depth());
 entry!(internal "callback_call",callback_call,(callback:*mut c_void, argc:i32, argv:*mut c_void, ret:*mut c_void)->bool,crate::value::expression::evaluator::reovim_callback_call(callback.cast(), argc, argv.cast(), ret.cast()));
@@ -171,7 +181,10 @@ entry!(internal "find_name_end",find_name_end,(arg:*const c_void, expr_start:*mu
 entry!(safe internal "eval_isnamec",eval_isnamec,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec(c));
 entry!(safe internal "eval_isnamec1",eval_isnamec1,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec1(c));
 entry!(safe internal "eval_isdictc",eval_isdictc,(c:i32)->bool,crate::value::expression::reovim_eval_isdictc(c));
-entry!(internal "set_argv_var",set_argv_var,(argv:*mut c_void, count:i32)->(),crate::value::expression::evaluator::lifecycle::set_argv_var(argv.cast(), count));
+entry!(internal "set_argv_var",set_argv_var,(argv:*mut c_void, count:i32)->(),{
+    let slice = if argv.is_null() || count <= 0 { &[] } else { core::slice::from_raw_parts(argv.cast::<*mut u8>(), count as usize) };
+    crate::value::expression::evaluator::lifecycle::set_argv_var(slice)
+});
 entry!(safe internal "is_luafunc",is_luafunc,(partial:*mut c_void)->bool,crate::value::expression::evaluator::lifecycle::is_luafunc(partial.cast()));
 entry!(internal "skip_luafunc_name",skip_luafunc_name,(source:*const c_void)->*const c_void,crate::value::expression::evaluator::parser::reovim_skip_luafunc_name(source.cast()).cast());
 entry!(internal "check_luafunc_name",check_luafunc_name,(source:*const c_void, paren:bool)->i32,crate::value::expression::evaluator::parser::reovim_check_luafunc_name(source.cast(), paren));

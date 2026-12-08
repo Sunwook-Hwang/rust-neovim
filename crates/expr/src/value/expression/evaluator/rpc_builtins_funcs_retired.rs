@@ -38,37 +38,31 @@ pub unsafe extern "C" fn reovim_rpc_error(
     name: *const u8,
     text: *const u8,
 ) {
-    unsafe {
-        if name.is_null() {
-            funcs_retired::semsg_multiline(
-                c"rpc_error",
-                c"Invoking '%s' on channel %llu:\n%s",
-                &[
-                    FormatArg::Str(method),
-                    FormatArg::Unsigned(channel),
-                    FormatArg::Str(text),
-                ],
-            );
-        } else {
-            funcs_retired::semsg_multiline(
-                c"rpc_error",
-                c"Invoking '%s' on channel %llu (%s):\n%s",
-                &[
-                    FormatArg::Str(method),
-                    FormatArg::Unsigned(channel),
-                    FormatArg::Str(name),
-                    FormatArg::Str(text),
-                ],
-            );
-        }
+    if name.is_null() {
+        funcs_retired::semsg_multiline(
+            c"rpc_error",
+            c"Invoking '%s' on channel %llu:\n%s",
+            &[
+                FormatArg::Str(method),
+                FormatArg::Unsigned(channel),
+                FormatArg::Str(text),
+            ],
+        );
+    } else {
+        funcs_retired::semsg_multiline(
+            c"rpc_error",
+            c"Invoking '%s' on channel %llu (%s):\n%s",
+            &[
+                FormatArg::Str(method),
+                FormatArg::Unsigned(channel),
+                FormatArg::Str(name),
+                FormatArg::Str(text),
+            ],
+        );
     }
 }
 /// The peers `vim._core.server` lists.
-pub(super) unsafe fn server_peers(
-    args: ApiArray,
-    arena: &mut Arena,
-    err: &mut ApiError,
-) -> ApiObject {
+pub(super) fn server_peers(args: ApiArray, arena: &mut Arena, err: &mut ApiError) -> ApiObject {
     const CODE: &CStr = c"return require('vim._core.server').serverlist(...)";
     // SAFETY: `args`, `arena`, and `err` satisfy the `nlua_exec` contract on the main thread.
     unsafe {

@@ -28,20 +28,19 @@ fn convert(c: &Conversion, p: &CStr) -> *mut u8 {
     }
 }
 
-pub(crate) unsafe fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: &mut Tm) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
+    // SAFETY: `args`, `ret`, and `tm` are valid references on the editor main thread.
     unsafe {
-        (*ret).kind = STRING;
+        ret.kind = STRING;
         let mut buffer = [0u8; 65];
-        let mut format = tv_string_or_empty(args, buffer.as_mut_ptr()).cast_mut();
-        let seconds = if (*args.add(1)).kind == UNKNOWN {
-            datetime_funcs_retired::datetime_now()
-        } else {
-            crate::value::reovim_tv_get_number_chk(args.add(1), ptr::null_mut())
+        let mut format = tv_string_or_empty(&args[0], buffer.as_mut_ptr()).cast_mut();
+        let seconds = match args.get(1) {
+            Some(arg1) => crate::value::reovim_tv_get_number_chk(arg1, ptr::null_mut()),
+            None => datetime_funcs_retired::datetime_now(),
         };
         let local = datetime_funcs_retired::datetime_local(seconds, tm);
         if local.is_null() {
-            (*ret).data.string = duplicate(crate::value::typval_retired::reovim_value_translate(
+            ret.data.string = duplicate(crate::value::typval_retired::reovim_value_translate(
                 c"(Invalid)".as_ptr().cast(),
             ));
             return;
@@ -78,7 +77,7 @@ pub(crate) unsafe fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: &m
             crate::allocation::xfree(format.cast());
         }
         setup(conv, enc_cstr, p_enc_cstr);
-        (*ret).data.string = if conv.kind != 0 {
+        ret.data.string = if conv.kind != 0 {
             convert(conv, CStr::from_ptr(output.as_ptr().cast()))
         } else {
             duplicate(output.as_ptr())
@@ -88,16 +87,16 @@ pub(crate) unsafe fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: &m
     }
 }
 
-pub(crate) unsafe fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm: &mut Tm) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor thread.
+pub(crate) fn reovim_f_strptime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
+    // SAFETY: `args`, `ret`, and `tm` are valid references on the editor main thread.
     unsafe {
         tm.fill(0);
         let tm_ptr: *mut c_void = tm.as_mut_ptr().cast();
         tm_ptr.cast::<u8>().add(DST_OFFSET).cast::<i32>().write(-1);
         let mut fmtbuf = [0u8; 65];
         let mut textbuf = [0u8; 65];
-        let mut fmt = tv_string_or_empty(args, fmtbuf.as_mut_ptr()).cast_mut();
-        let text = tv_string_or_empty(args.add(1), textbuf.as_mut_ptr()).cast_mut();
+        let mut fmt = tv_string_or_empty(&args[0], fmtbuf.as_mut_ptr()).cast_mut();
+        let text = tv_string_or_empty(&args[1], textbuf.as_mut_ptr()).cast_mut();
         const CONV_WORDS: usize =
             core::mem::size_of::<Conversion>().div_ceil(core::mem::size_of::<usize>());
         const _: () =
@@ -118,10 +117,10 @@ pub(crate) unsafe fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm: &m
         if fmt.is_null()
             || datetime_funcs_retired::reovim_datetime_parse(text, fmt, tm_ptr).is_null()
         {
-            (*ret).data.number = 0;
+            ret.data.number = 0;
         } else {
             let epoch = datetime_funcs_retired::reovim_datetime_epoch(tm_ptr);
-            (*ret).data.number = if epoch == -1 { 0 } else { epoch };
+            ret.data.number = if epoch == -1 { 0 } else { epoch };
         }
         if conv.kind != 0 {
             crate::allocation::xfree(fmt.cast());

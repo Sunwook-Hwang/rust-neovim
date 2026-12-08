@@ -4660,21 +4660,21 @@ evaluation!(f_get, reovim_f_get, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
     }
 });
-evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: *mut Value, funcref: bool) -> (), {
+fn common_function(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, funcref: bool) {
     // SAFETY: partials acquire independent copied argument, dict and function references; all owned names are balanced.
     unsafe {
         let mut arg_partial = ptr::null_mut();
         let mut string = false;
         let mut buf = [0u8; 65];
-        let mut name = match (*args).kind {
-            FUNC => (*args).data.string,
-            PARTIAL if !(*args).data.pointer.is_null() => {
-                arg_partial = (*args).data.pointer.cast::<Partial>();
+        let mut name = match args[0].kind {
+            FUNC => args[0].data.string,
+            PARTIAL if !args[0].data.pointer.is_null() => {
+                arg_partial = args[0].data.pointer.cast::<Partial>();
                 partial_name(e, arg_partial)
             }
             _ => {
                 string = true;
-                unchecked_string(e, &*args, &mut buf).cast_mut()
+                unchecked_string(e, &args[0], &mut buf).cast_mut()
             }
         };
         let mut translated = ptr::null_mut();
@@ -4697,19 +4697,24 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
             || (funcref && translated.is_null())
         {
             let detail = if string {
-                unchecked_string(e, &*args, &mut buf)
+                unchecked_string(e, &args[0], &mut buf)
             } else {
                 name
             };
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), detail);
         } else if !translated.is_null()
             && if funcref {
-                userfunc::reovim_user_find_func(translated).cast::<c_void>().is_null()
+                userfunc::reovim_user_find_func(translated)
+                    .cast::<c_void>()
+                    .is_null()
             } else {
                 !eval_host::translated_exists(translated)
             }
         {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E700: Unknown function: %s".as_ptr().cast(), name);
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E700: Unknown function: %s".as_ptr().cast(),
+                name,
+            );
         } else {
             let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
             let owned = if bytes.starts_with(b"s:") || bytes.starts_with(b"<SID>") {
@@ -4721,24 +4726,24 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
             let mut arg_index = 0;
             let mut list = ptr::null_mut();
             let mut valid = true;
-            if (*args.add(1)).kind != UNKNOWN {
-                if (*args.add(2)).kind != UNKNOWN {
+            if args.len() >= 2 {
+                if args.len() >= 3 {
                     arg_index = 1;
                     dict_index = 2;
-                } else if (*args.add(1)).kind == DICT {
+                } else if args[1].kind == DICT {
                     dict_index = 1;
                 } else {
                     arg_index = 1;
                 }
                 if dict_index > 0 {
-                    if reovim_tv_check_for_dict_arg(args, dict_index) == 0 {
+                    if reovim_tv_check_for_dict_arg(args.as_mut_ptr(), dict_index) == 0 {
                         valid = false;
-                    } else if (*args.add(dict_index as usize)).data.dict.is_null() {
+                    } else if args[dict_index as usize].data.dict.is_null() {
                         dict_index = 0;
                     }
                 }
                 if valid && arg_index > 0 {
-                    if (*args.add(arg_index as usize)).kind != LIST {
+                    if args[arg_index as usize].kind != LIST {
                         (crate::value::typval_retired::reovim_value_message)(
                             c"E923: Second argument of function() must be a list or a dict"
                                 .as_ptr()
@@ -4746,7 +4751,7 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                         );
                         valid = false;
                     } else {
-                        list = (*args.add(arg_index as usize)).data.list;
+                        list = args[arg_index as usize].data.list;
                         let len = list_len(list);
                         if len == 0 {
                             arg_index = 0;
@@ -4770,7 +4775,8 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                     let len = list_len(list);
                     (*partial).argc = old.wrapping_add(len);
                     (*partial).argv =
-                        crate::allocation::xmalloc(size_of::<Value>() * (*partial).argc as usize).cast();
+                        crate::allocation::xmalloc(size_of::<Value>() * (*partial).argc as usize)
+                            .cast();
                     let mut index = 0;
                     while index < old {
                         copy_temporary(
@@ -4792,7 +4798,7 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                     }
                 }
                 if dict_index > 0 {
-                    (*partial).dict = (*args.add(dict_index as usize)).data.dict;
+                    (*partial).dict = args[dict_index as usize].data.dict;
                     (*(*partial).dict).refs += 1;
                 } else if !arg_partial.is_null() {
                     (*partial).dict = (*arg_partial).dict;
@@ -4814,17 +4820,17 @@ evaluation!(common_function, reovim_common_function, (e, args: *mut Value, ret: 
                     (*partial).name = owned;
                     (crate::value::typval_retired::reovim_value_func_ref)(owned);
                 }
-                (*ret).kind = PARTIAL;
-                (*ret).data.pointer = partial.cast();
+                ret.kind = PARTIAL;
+                ret.data.pointer = partial.cast();
             } else {
-                (*ret).kind = FUNC;
-                (*ret).data.string = owned;
+                ret.kind = FUNC;
+                ret.data.string = owned;
                 (crate::value::typval_retired::reovim_value_func_ref)(owned);
             }
         }
         crate::allocation::xfree(translated.cast());
     }
-});
+}
 evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: regex buffer stays live while advancing zero-width matches by graphemes; cpoptions restores via RAII guard.
     unsafe {
@@ -5080,12 +5086,12 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e, args: *mut Value, ret: *m
         }
     }
 });
-evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: *mut Value, kind: i32) -> (), {
+fn find_some_match(e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kind: i32) {
     // SAFETY: selected regex pointers borrow live input/encoded item storage; all option overrides and owned temporaries restore on exit.
     unsafe {
         let match_kind = MatchKind::from_raw(kind);
         let _cpo = CpoptionsGuard::enter_empty();
-        (*ret).data.number = -1;
+        ret.data.number = -1;
         match match_kind {
             MatchKind::MatchList => {
                 list_alloc_ret(ret, -3);
@@ -5098,8 +5104,8 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                 }
             }
             MatchKind::MatchStr => {
-                (*ret).kind = STRING;
-                (*ret).data.string = ptr::null_mut();
+                ret.kind = STRING;
+                ret.data.string = ptr::null_mut();
             }
             MatchKind::Match | MatchKind::MatchEnd => {}
         }
@@ -5113,8 +5119,8 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
             let mut text;
             let mut expr;
             let mut len = 0i64;
-            if (*args).kind == LIST {
-                list = (*args).data.list;
+            if args[0].kind == LIST {
+                list = args[0].data.list;
                 if list.is_null() {
                     break 'work;
                 }
@@ -5122,19 +5128,19 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                 text = ptr::null();
                 expr = ptr::null();
             } else {
-                text = unchecked_string(e, &*args, &mut textbuf);
+                text = unchecked_string(e, &args[0], &mut textbuf);
                 expr = text;
                 len = garray::string_len(text) as i64;
             }
-            let pattern = value_string(args.add(1), patbuf.as_mut_ptr());
+            let pattern = value_string(&args[1], patbuf.as_mut_ptr());
             if pattern.is_null() {
                 break 'work;
             }
             let mut column = 0i32;
             let mut nth = 1i64;
-            if (*args.add(2)).kind != UNKNOWN {
+            if let Some(arg2) = args.get(2) {
                 let mut error = false;
-                let mut start = value_number(args.add(2), &mut error);
+                let mut start = value_number(arg2, &mut error);
                 if error {
                     break 'work;
                 }
@@ -5156,15 +5162,15 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                     if start > len {
                         break 'work;
                     }
-                    if (*args.add(3)).kind != UNKNOWN {
+                    if args.len() >= 4 {
                         column = start as i32;
                     } else {
                         text = text.add(start as usize);
                         len -= start;
                     }
                 }
-                if (*args.add(3)).kind != UNKNOWN {
-                    nth = value_number(args.add(3), &mut error);
+                if let Some(arg3) = args.get(3) {
+                    nth = value_number(arg3, &mut error);
                 }
                 if error {
                     break 'work;
@@ -5223,7 +5229,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
             if matched {
                 match match_kind {
                     MatchKind::MatchStrPos => {
-                        let output = (*ret).data.list;
+                        let output = ret.data.list;
                         let first = first(output);
                         let second = (*first).next;
                         let third = (*second).next;
@@ -5243,30 +5249,24 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
                         for i in 0..10 {
                             let end = reg.end[i];
                             if end.is_null() {
-                                list_append_string((*ret).data.list, ptr::null(), 0);
+                                list_append_string(ret.data.list, ptr::null(), 0);
                             } else {
                                 let start = reg.start[i];
-                                list_append_string(
-                                    (*ret).data.list,
-                                    start,
-                                    end.offset_from(start),
-                                );
+                                list_append_string(ret.data.list, start, end.offset_from(start));
                             }
                         }
                     }
                     MatchKind::MatchStr => {
                         if !list.is_null() {
-                            copy_temporary(&(*item).value, &mut *ret);
+                            copy_temporary(&(*item).value, ret);
                         } else {
                             let start = reg.start[0];
-                            (*ret).data.string = duplicate(
-                                start,
-                                reg.end[0].offset_from(start) as usize,
-                            );
+                            ret.data.string =
+                                duplicate(start, reg.end[0].offset_from(start) as usize);
                         }
                     }
                     MatchKind::Match | MatchKind::MatchEnd => {
-                        (*ret).data.number = if !list.is_null() {
+                        ret.data.number = if !list.is_null() {
                             i64::from(index)
                         } else {
                             let matchp = if match_kind == MatchKind::Match {
@@ -5282,13 +5282,13 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
             }
             crate::regex::boundaries::reovim_regex_free_program(reg.program.cast());
         }
-        if match_kind == MatchKind::MatchStrPos && list.is_null() && !(*ret).data.list.is_null() {
-            let output = (*ret).data.list;
+        if match_kind == MatchKind::MatchStrPos && list.is_null() && !ret.data.list.is_null() {
+            let output = ret.data.list;
             list_item_remove(output, (*first(output)).next);
         }
         crate::allocation::xfree(free.cast());
     }
-});
+}
 
 pub mod builtins;
 

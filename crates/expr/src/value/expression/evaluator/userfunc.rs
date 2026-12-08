@@ -1928,8 +1928,8 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
 
 use crate::text::reovim_text_skipwhite as body_white;
 #[inline]
-unsafe fn body_command(p: *mut *mut u8, key: &core::ffi::CStr, min: i32) -> bool {
-    // SAFETY: `p` points to a live command cursor and `key` is a NUL-terminated static literal.
+fn body_command(p: &mut *mut u8, key: &core::ffi::CStr, min: i32) -> bool {
+    // SAFETY: `p` is a live command cursor and `key` is a NUL-terminated static literal.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_checkforcmd(p, key.as_ptr().cast(), min)
     }

@@ -66,7 +66,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
                     list,
                     item: (*list).first,
                 };
-                capture_funcs_retired::reovim_capture_lines(ptr::addr_of_mut!(cookie).cast());
+                capture_funcs_retired::reovim_capture_lines(&mut cookie);
                 crate::value::reovim_tv_list_unref(list);
             }
         }

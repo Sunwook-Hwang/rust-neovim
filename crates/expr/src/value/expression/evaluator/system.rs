@@ -167,23 +167,26 @@ pub(crate) fn reovim_system_argv(
     }
 }
 
-pub(crate) unsafe fn reovim_system_output(args: *mut Value, ret: *mut Value, retlist: bool) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor main thread.
+pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) {
+    // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let profiling = reovim_base::editor_globals::do_profiling() == PROFILE_YES;
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
+        ret.kind = STRING;
+        ret.data.string = ptr::null_mut();
         if crate::value::expression::evaluator::eval_host::secure() {
             return;
         }
         let mut len = 0;
-        let input = reovim_system_save_string(&*args.add(1), &mut len, false, false);
+        let input = match args.get(1) {
+            Some(arg1) => reovim_system_save_string(arg1, &mut len, false, false),
+            None => ptr::null_mut(),
+        };
         if len < 0 {
             assert!(input.is_null());
             return;
         }
         let mut executable = true;
-        let argv = reovim_system_argv(&*args, None, Some(&mut executable));
+        let argv = reovim_system_argv(&args[0], None, Some(&mut executable));
         if argv.is_null() {
             if !executable {
                 hosts::reovim_system_shell_error(-1);
@@ -212,22 +215,21 @@ pub(crate) unsafe fn reovim_system_output(args: *mut Value, ret: *mut Value, ret
             if retlist {
                 crate::value::reovim_tv_list_alloc_ret(ret, 0);
             } else {
-                (*ret).data.string = xmemdupz(c"".as_ptr().cast(), 0);
+                ret.data.string = xmemdupz(c"".as_ptr().cast(), 0);
             }
             return;
         }
         if retlist {
-            let keep = if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
-                crate::value::reovim_tv_get_number_chk(args.add(2), ptr::null_mut()) as i32
-            } else {
-                0
+            let keep = match args.get(2) {
+                Some(arg2) => crate::value::reovim_tv_get_number_chk(arg2, ptr::null_mut()) as i32,
+                None => 0,
             };
             let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
-            (*ret).data.list = list;
+            ret.data.list = list;
             if !list.is_null() {
                 (*list).refs += 1;
             }
-            (*ret).kind = LIST;
+            ret.kind = LIST;
             crate::allocation::xfree(result.cast());
         } else {
             crate::text::reovim_text_memsub(result, 0, 1, read);
@@ -235,7 +237,7 @@ pub(crate) unsafe fn reovim_system_output(args: *mut Value, ret: *mut Value, ret
                 let buf = core::slice::from_raw_parts_mut(result, read + 1);
                 strip_crnl_in_place(buf);
             }
-            (*ret).data.string = result;
+            ret.data.string = result;
         }
     }
 }

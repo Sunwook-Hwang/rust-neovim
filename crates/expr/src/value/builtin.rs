@@ -518,19 +518,18 @@ pub(crate) fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
         };
     }
 }
-pub(crate) unsafe fn reovim_builtin_block_string(
-    block: *const c_void,
+pub(crate) fn reovim_builtin_block_string(
+    block: &crate::value::abi_types::BlockDefinition,
 ) -> crate::decoration::ApiString {
-    // SAFETY: Caller guarantees `block` is a live `block_def*`.
+    let start = block.start_spaces as usize;
+    let end = block.end_spaces as usize;
+    let length = block.text_length as usize;
+    let size = start + end + length;
+    // SAFETY: `block.text` is valid for `length` bytes and `xmalloc(size + 1)` allocates `size + 1` writable bytes.
     unsafe {
-        let start = int_at(block, bfr::block_offsets()[0]) as usize;
-        let end = int_at(block, bfr::block_offsets()[1]) as usize;
-        let length = int_at(block, bfr::block_offsets()[2]) as usize;
-        let text = pointer_at(block, bfr::block_offsets()[3]).cast::<u8>();
-        let size = start + end + length;
         let data = crate::allocation::xmalloc(size + 1).cast::<u8>();
         ptr::write_bytes(data, b' ', start);
-        ptr::copy(text, data.add(start), length);
+        ptr::copy(block.text, data.add(start), length);
         ptr::write_bytes(data.add(start + length), b' ', end);
         *data.add(size) = 0;
         crate::decoration::ApiString { data, size }

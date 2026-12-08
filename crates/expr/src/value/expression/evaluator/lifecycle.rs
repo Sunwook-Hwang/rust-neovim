@@ -47,13 +47,13 @@ pub(crate) fn eval_expr(
     unsafe { parser::reovim_eval_expr_ext(source.as_ptr().cast_mut().cast(), cmd_ptr, false) }
 }
 
-pub(crate) unsafe fn set_argv_var(argv: *mut *mut u8, count: i32) {
-    // SAFETY: Caller supplies an `argv` array of `count` NUL-terminated C strings.
+pub(crate) fn set_argv_var(argv: &[*mut u8]) {
+    // SAFETY: `argv` contains valid NUL-terminated C strings on the editor main thread.
     unsafe {
-        let list = crate::value::reovim_tv_list_alloc(count as isize);
+        let list = crate::value::reovim_tv_list_alloc(argv.len() as isize);
         (*list).lock = 2;
-        for i in 0..count {
-            crate::value::reovim_tv_list_append_string(list, *argv.add(i as usize), -1);
+        for &arg in argv {
+            crate::value::reovim_tv_list_append_string(list, arg, -1);
             (*(*list).last).value.lock = 2;
         }
         reovim_set_vim_var_list(ARGV_INDEX, list);

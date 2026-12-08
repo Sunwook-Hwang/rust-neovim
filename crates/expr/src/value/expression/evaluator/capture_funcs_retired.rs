@@ -16,13 +16,13 @@ pub(super) fn reovim_capture_command(command: &core::ffi::CStr) {
     }
 }
 /// Runs the lines of the List `cookie` walks as Ex commands.
-pub(super) unsafe fn reovim_capture_lines(cookie: *mut c_void) {
-    // SAFETY: `cookie` is a live `ListLineCookie*` passed to `get_list_line`.
+pub(super) fn reovim_capture_lines(cookie: &mut ListLineCookie) {
+    // SAFETY: `cookie` is a live `ListLineCookie` passed to `get_list_line`.
     unsafe {
         do_cmdline(
             ptr::null_mut(),
             funcs_retired::get_list_line,
-            cookie,
+            ptr::from_mut(cookie).cast(),
             LIST_FLAGS,
         );
     }

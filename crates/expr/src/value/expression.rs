@@ -1095,20 +1095,68 @@ expression!(f_srand, reovim_f_srand, (e, args: *mut Value, ret: *mut Value) -> (
         for _ in 0..4 { let n=splitmix32(e,&mut seed); list_append_number(l,i64::from(n)); }
     }
 });
-expression!(flatten_common, reovim_flatten_common, (e, args: *mut Value, ret: *mut Value, make_copy: bool) -> (), {
+pub(crate) fn flatten_common(
+    e: &ExpressionFrame,
+    args: &mut [Value],
+    ret: &mut Value,
+    make_copy: bool,
+) {
     // SAFETY: validate depth and lock before modifying nodes; preserve copy/reference ownership transitions.
     unsafe {
-        if (*args).kind!=LIST { (crate::value::typval_retired::reovim_value_string_error)(c"E686: Argument of %s must be a List".as_ptr().cast(),c"flatten()".as_ptr().cast()); return; }
-        let mut error=false;
-        let depth=if (*args.add(1)).kind==UNKNOWN { 999999 } else { value_number(args.add(1),&mut error) as i32 };
-        if error { return; }
-        if depth<0 { (crate::value::typval_retired::reovim_value_message)(c"E900: maxdepth must be non-negative number".as_ptr().cast()); return; }
-        let mut l=(*args).data.list; (*ret).kind=LIST; (*ret).data.list=l; if l.is_null() { return; }
-        if make_copy { l=list_copy(ptr::null(),l,false,crate::value::expression::evaluator::retired::get_copyID()); (*ret).data.list=l; if l.is_null() { return; } }
-        else { if value_check_lock(e,(*l).lock,c"flatten() argument".as_ptr().cast(),crate::value::TV_TRANSLATE) { return; } (*l).refs+=1; }
-        list_flatten(l,ptr::null_mut(),i64::from((*l).len),i64::from(depth));
+        if args[0].kind != LIST {
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E686: Argument of %s must be a List".as_ptr().cast(),
+                c"flatten()".as_ptr().cast(),
+            );
+            return;
+        }
+        let mut error = false;
+        let depth = match args.get(1) {
+            Some(arg1) => value_number(arg1, &mut error) as i32,
+            None => 999999,
+        };
+        if error {
+            return;
+        }
+        if depth < 0 {
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E900: maxdepth must be non-negative number"
+                    .as_ptr()
+                    .cast(),
+            );
+            return;
+        }
+        let mut l = args[0].data.list;
+        ret.kind = LIST;
+        ret.data.list = l;
+        if l.is_null() {
+            return;
+        }
+        if make_copy {
+            l = list_copy(
+                ptr::null(),
+                l,
+                false,
+                crate::value::expression::evaluator::retired::get_copyID(),
+            );
+            ret.data.list = l;
+            if l.is_null() {
+                return;
+            }
+        } else {
+            if value_check_lock(
+                e,
+                (*l).lock,
+                c"flatten() argument".as_ptr().cast(),
+                crate::value::TV_TRANSLATE,
+            ) {
+                return;
+            }
+            (*l).refs += 1;
+        }
+        list_flatten(l, ptr::null_mut(), i64::from((*l).len), i64::from(depth));
     }
-});
+}
 expression!(count_list, reovim_count_list, (e, l: *mut List, needle: *mut Value, index: i64, ic: bool) -> i64, {
     // SAFETY: linked nodes stay live for equality; normalized lookup preserves the original cached index.
     unsafe {
@@ -1184,19 +1232,56 @@ expression!(f_count, reovim_f_count, (e, args: *mut Value, ret: *mut Value) -> (
         (*ret).data.number=n;
     }
 });
-expression!(max_min, reovim_max_min, (e, tv: *const Value, ret: *mut Value, maximum: bool) -> (), {
+pub(crate) fn max_min(_e: &ExpressionFrame, tv: &Value, ret: &mut Value, maximum: bool) {
     // SAFETY: leave zero on empty/error exits; preserve original numeric conversion order over live nodes/slots.
     unsafe {
-        (*ret).data.number=0; let mut n=if maximum { i64::MIN } else { i64::MAX }; let mut error=false;
-        let mut visit=|value:*const Value| { let i=value_number(value,&mut error); if !error && if maximum { i>n } else { i<n } { n=i; } !error };
-        match (*tv).kind {
-            LIST => { let l=(*tv).data.list; if list_len(l)==0 { return; } let mut item=first(l); while !item.is_null() { if !visit(ptr::addr_of!((*item).value)) { return; } item=(*item).next; } },
-            DICT => { let d=(*tv).data.dict; if d.is_null() || (*d).table.used==0 { return; } each_dict(d,|_,di| visit(ptr::addr_of!((*di).value))); if error { return; } },
-            _ => { (crate::value::typval_retired::reovim_value_string_error)(c"E712: Argument of %s must be a List or Dictionary".as_ptr().cast(),if maximum { c"max()" } else { c"min()" }.as_ptr().cast()); return; },
+        ret.data.number = 0;
+        let mut n = if maximum { i64::MIN } else { i64::MAX };
+        let mut error = false;
+        let mut visit = |value: *const Value| {
+            let i = value_number(value, &mut error);
+            if !error && if maximum { i > n } else { i < n } {
+                n = i;
+            }
+            !error
+        };
+        match tv.kind {
+            LIST => {
+                let l = tv.data.list;
+                if list_len(l) == 0 {
+                    return;
+                }
+                let mut item = first(l);
+                while !item.is_null() {
+                    if !visit(ptr::addr_of!((*item).value)) {
+                        return;
+                    }
+                    item = (*item).next;
+                }
+            }
+            DICT => {
+                let d = tv.data.dict;
+                if d.is_null() || (*d).table.used == 0 {
+                    return;
+                }
+                each_dict(d, |_, di| visit(ptr::addr_of!((*di).value)));
+                if error {
+                    return;
+                }
+            }
+            _ => {
+                (crate::value::typval_retired::reovim_value_string_error)(
+                    c"E712: Argument of %s must be a List or Dictionary"
+                        .as_ptr()
+                        .cast(),
+                    if maximum { c"max()" } else { c"min()" }.as_ptr().cast(),
+                );
+                return;
+            }
         }
-        (*ret).data.number=n;
+        ret.data.number = n;
     }
-});
+}
 #[inline]
 fn dict2list_entries<const WHAT: i32>(d: &mut Dict, l: &mut List) {
     // SAFETY: preserve dictionary slot traversal and each mode's Native allocation/refcount order.

@@ -33,8 +33,15 @@ pub use crate::os_time::entry_os_strptime as reovim_datetime_parse;
 /// As every builtin.
 pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) {
     let mut tm: Tm = [0; TM_SIZE / 8];
-    // SAFETY: `args`, `ret`, and aligned `tm` storage satisfy `reovim_f_strftime`'s contract.
-    unsafe { super::reovim_f_strftime(args, ret, &mut tm) }
+    // SAFETY: Builtin caller supplies a `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
+    let (args, ret) = unsafe {
+        let mut argc = 0usize;
+        while argc < 20 && (*args.add(argc)).kind != crate::value::UNKNOWN {
+            argc += 1;
+        }
+        (core::slice::from_raw_parts_mut(args, argc), &mut *ret)
+    };
+    super::reovim_f_strftime(args, ret, &mut tm);
 }
 
 /// `"strptime({format}, {timestring})"` function.
@@ -43,6 +50,13 @@ pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) 
 /// As every builtin.
 pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: Data) {
     let mut tm: Tm = [0; TM_SIZE / 8];
-    // SAFETY: `args`, `ret`, and aligned `tm` storage satisfy `reovim_f_strptime`'s contract.
-    unsafe { super::reovim_f_strptime(args, ret, &mut tm) }
+    // SAFETY: Builtin caller supplies a `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
+    let (args, ret) = unsafe {
+        let mut argc = 0usize;
+        while argc < 20 && (*args.add(argc)).kind != crate::value::UNKNOWN {
+            argc += 1;
+        }
+        (core::slice::from_raw_parts_mut(args, argc), &mut *ret)
+    };
+    super::reovim_f_strptime(args, ret, &mut tm);
 }
