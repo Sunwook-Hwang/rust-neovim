@@ -6,8 +6,6 @@ use super::*;
 use crate::decoration::NativeVec;
 use core::ffi::c_void;
 
-/// `&reovim_screen_recursive_update`
-pub(crate) const RECURSIVE_UPDATE: *mut bool = crate::screen::retired::RECURSIVE_UPDATE.get();
 /// `&win_extmark_arr`
 pub(crate) const WINDOW_EXTMARKS: *mut crate::decoration::NativeVec<WindowExtmark> =
     crate::startup::globals_retired::win_extmark_arr
@@ -60,10 +58,6 @@ pub(crate) const MIN_WIDTH: *const i64 = crate::startup::globals_retired::p_wmw
     .get()
     .cast_const()
     .cast();
-/// `&conceal_cursor_used`
-pub(crate) const CONCEAL_USED: *const bool = crate::screen::retired::conceal_cursor_used
-    .get()
-    .cast_const();
 /// `&p_icon`
 pub(crate) const ICON: *const i32 = crate::startup::globals_retired::p_icon
     .get()
@@ -126,30 +120,20 @@ pub(crate) const STARTING: *const i32 = crate::startup::globals_retired::startin
     .get()
     .cast_const()
     .cast();
-/// `&reovim_screen_allocating_grid`
-pub(crate) const ALLOCATING_GRID: *mut bool = crate::screen::retired::ALLOCATING_GRID.get();
 /// `&ns_hl_fast`
 pub(crate) const FAST_NAMESPACE: *mut i32 =
     crate::startup::globals_retired::ns_hl_fast.get().cast();
-/// `&redraw_popupmenu`
-pub(crate) const REDRAW_POPUP: *mut bool = crate::screen::retired::redraw_popupmenu.get();
 /// `&cmdline_row`
 pub(crate) const COMMAND_ROW: *const i32 = crate::startup::globals_retired::cmdline_row
     .get()
     .cast_const()
     .cast();
-/// `&msg_grid_invalid`
-pub(crate) const MESSAGE_GRID_INVALID: *mut bool = crate::screen::retired::msg_grid_invalid.get();
-/// `&resizing_autocmd`
-pub(crate) const RESIZING_AUTOCMD: *mut bool = crate::screen::retired::resizing_autocmd.get();
 /// `&p_ch`
 pub(crate) const COMMAND_HEIGHT: *mut i64 = crate::startup::globals_retired::p_ch.get().cast();
 /// `&p_lines`
 pub(crate) const OPTION_LINES: *mut i64 = crate::startup::globals_retired::p_lines.get().cast();
 /// `&p_columns`
 pub(crate) const OPTION_COLUMNS: *mut i64 = crate::startup::globals_retired::p_columns.get().cast();
-/// `&reovim_screen_may_intro`
-pub(crate) const MAY_INTRO: *mut bool = crate::screen::retired::MAY_INTRO.get();
 /// `&need_diff_redraw`
 pub(crate) const NEED_DIFF_REDRAW: *const bool = crate::startup::globals_retired::need_diff_redraw
     .get()

@@ -26,20 +26,6 @@ pub(super) use crate::ui::retired::{ui_call_grid_clear, ui_call_msg_clear};
 pub(super) use crate::version::retired::{intro_message, may_show_intro};
 
 // File-scope state of the retired file.
-/// `static bool redraw_popupmenu = false;`
-pub(crate) static redraw_popupmenu: SyncCell<bool> = SyncCell::new(false);
-/// `static bool msg_grid_invalid = false;`
-pub(crate) static msg_grid_invalid: SyncCell<bool> = SyncCell::new(false);
-/// `static bool resizing_autocmd = false;`
-pub(crate) static resizing_autocmd: SyncCell<bool> = SyncCell::new(false);
-/// `static bool conceal_cursor_used = false;`
-pub(crate) static conceal_cursor_used: SyncCell<bool> = SyncCell::new(false);
-/// `static bool reovim_screen_allocating_grid;`
-pub(crate) static ALLOCATING_GRID: SyncCell<bool> = SyncCell::new(false);
-/// `static bool reovim_screen_may_intro = true;`
-pub(crate) static MAY_INTRO: SyncCell<bool> = SyncCell::new(true);
-/// `static bool reovim_screen_recursive_update;`
-pub(crate) static RECURSIVE_UPDATE: SyncCell<bool> = SyncCell::new(false);
 /// `static VirtTextChunk reovim_screen_suspended_chunk = { .text = "[Process suspended]", .hl_id = -1 };`
 static SUSPENDED_CHUNK: SyncCell<VirtChunk> = SyncCell::new(VirtChunk {
     text: c"[Process suspended]".as_ptr().cast_mut().cast(),

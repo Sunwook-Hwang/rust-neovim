@@ -1,7 +1,80 @@
 //! Redraw scheduling traverses native windows without C forwarding between Rust kernels.
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use reovim_base::SyncCell;
+
+/// Safe Rust redraw & re-entrancy flag table for `screen.rs`, replacing 7 raw `SyncCell<bool>`
+/// globals in `screen/retired.rs` and 7 raw `*mut bool`/`*const bool` constants in `screen/consts.rs`.
+struct ScreenRedrawFlags {
+    redraw_popupmenu: Cell<bool>,
+    msg_grid_invalid: Cell<bool>,
+    resizing_autocmd: Cell<bool>,
+    conceal_cursor_used: Cell<bool>,
+    allocating_grid: Cell<bool>,
+    may_intro: Cell<bool>,
+    recursive_update: Cell<bool>,
+}
+
+impl ScreenRedrawFlags {
+    const fn new() -> Self {
+        Self {
+            redraw_popupmenu: Cell::new(false),
+            msg_grid_invalid: Cell::new(false),
+            resizing_autocmd: Cell::new(false),
+            conceal_cursor_used: Cell::new(false),
+            allocating_grid: Cell::new(false),
+            may_intro: Cell::new(true),
+            recursive_update: Cell::new(false),
+        }
+    }
+}
+
+/// Unwind-safe RAII guard that clears a screen re-entrancy flag on drop.
+struct ScreenFlagGuard {
+    clear: fn(&ScreenRedrawFlags),
+}
+
+impl Drop for ScreenFlagGuard {
+    fn drop(&mut self) {
+        SCREEN_FLAGS.with(|f| (self.clear)(f));
+    }
+}
+
+std::thread_local! {
+    static SCREEN_FLAGS: ScreenRedrawFlags = const { ScreenRedrawFlags::new() };
+}
+
+fn try_enter_allocating_grid() -> Option<ScreenFlagGuard> {
+    SCREEN_FLAGS.with(|f| {
+        if f.allocating_grid.replace(true) {
+            None
+        } else {
+            Some(ScreenFlagGuard {
+                clear: |flags| flags.allocating_grid.set(false),
+            })
+        }
+    })
+}
+
+fn enter_resizing_autocmd() -> ScreenFlagGuard {
+    SCREEN_FLAGS.with(|f| f.resizing_autocmd.set(true));
+    ScreenFlagGuard {
+        clear: |flags| flags.resizing_autocmd.set(false),
+    }
+}
+
+fn try_enter_recursive_update() -> Option<ScreenFlagGuard> {
+    SCREEN_FLAGS.with(|f| {
+        if f.recursive_update.replace(true) {
+            None
+        } else {
+            Some(ScreenFlagGuard {
+                clear: |flags| flags.recursive_update.set(false),
+            })
+        }
+    })
+}
 unsafe fn fold_info_direct(win: *mut c_void, line: i32) -> FoldInfo {
     let info = unsafe { crate::fold::reovim_fold_info(win, line) };
     FoldInfo {
@@ -620,7 +693,7 @@ pub unsafe extern "C" fn reovim_conceal_check_cursor_line() {
             *crate::value::window::host::current_win(),
             d.win_conceallevel(),
         ) <= 0
-            || *CONCEAL_USED == should
+            || SCREEN_FLAGS.with(|f| f.conceal_cursor_used.get()) == should
         {
             return;
         }
@@ -1163,17 +1236,16 @@ screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (),
 });
 
 unsafe fn allocate_default_grid(h: &Screen) -> bool {
+    let Some(_guard) = try_enter_allocating_grid() else {
+        return false;
+    };
+    // SAFETY: Caller guarantees screen/grid globals are live; `_guard` clears `allocating_grid` on exit.
     unsafe {
-        if *ALLOCATING_GRID {
-            return false;
-        }
-        *ALLOCATING_GRID = true;
         let grid = h.default_grid();
         if (!(*grid).chars.is_null() && *h.rows() == (*grid).rows && *h.columns() == (*grid).cols)
             || *h.rows() == 0
             || *h.columns() == 0
         {
-            *ALLOCATING_GRID = false;
             return false;
         }
         crate::grid::controller::abi::reovim_grid_grid_alloc(
@@ -1198,7 +1270,6 @@ unsafe fn allocate_default_grid(h: &Screen) -> bool {
         (*grid).comp_height = *h.rows();
         (*grid).comp_width = *h.columns();
         (*grid).handle = 1;
-        *ALLOCATING_GRID = false;
         true
     }
 }
@@ -1228,7 +1299,7 @@ unsafe fn clear_screen(h: &Screen) {
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
         reovim_base::editor_globals::set_redraw_cmdline(true);
         reovim_base::editor_globals::set_redraw_tabline(true);
-        *REDRAW_POPUP = true;
+        SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(true));
         crate::popupmenu::reovim_pum_invalidate();
         let mut win = first(h);
         while !win.is_null() {
@@ -1257,7 +1328,7 @@ unsafe fn clear_screen(h: &Screen) {
         {
             crate::grid::controller::abi::reovim_grid_grid_invalidate(h.message_grid());
             crate::message::reovim_msg_grid_validate();
-            *MESSAGE_GRID_INVALID = false;
+            SCREEN_FLAGS.with(|f| f.msg_grid_invalid.set(false));
             reovim_base::editor_globals::set_clear_cmdline(true);
         }
     }
@@ -1294,18 +1365,19 @@ screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
     *OPTION_LINES = *h.rows() as i64; *OPTION_COLUMNS = *h.columns() as i64;
     crate::ui::retired::ui_call_grid_resize(1, width as i64, height as i64);
     let mut retries = 0;
-    *RESIZING_AUTOCMD = true;
-    while allocate_default_grid(h) {
-        crate::compositor::reovim_ui_comp_set_screen_valid(false);
-        if !(*h.message_grid()).chars.is_null() { *MESSAGE_GRID_INVALID = true; }
-        *h.redrawing_disabled() += 1;
-        crate::value::window::reovim_win_new_screensize(); reovim_comp_col();
-        *h.redrawing_disabled() -= 1;
-        retries += 1;
-        if retries > 3 { break; }
-        crate::autocmd::dispatch::reovim_autocmd_apply(135, ptr::null_mut(), ptr::null_mut(), false, *crate::value::window::host::current_buf());
+    {
+        let _resizing_guard = enter_resizing_autocmd();
+        while allocate_default_grid(h) {
+            crate::compositor::reovim_ui_comp_set_screen_valid(false);
+            if !(*h.message_grid()).chars.is_null() { SCREEN_FLAGS.with(|f| f.msg_grid_invalid.set(true)); }
+            *h.redrawing_disabled() += 1;
+            crate::value::window::reovim_win_new_screensize(); reovim_comp_col();
+            *h.redrawing_disabled() -= 1;
+            retries += 1;
+            if retries > 3 { break; }
+            crate::autocmd::dispatch::reovim_autocmd_apply(135, ptr::null_mut(), ptr::null_mut(), false, *crate::value::window::host::current_buf());
+        }
     }
-    *RESIZING_AUTOCMD = false;
     reovim_redraw_all_later(50);
     if *h.state() != 0x3000 && *h.state() != 0x5000 { clear_screen(h); }
     if *STARTING != 2 {
@@ -1317,11 +1389,11 @@ screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
         } else {
             if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(reovim_state::typed_refs::win::SCROLLBIND) != 0 { crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(true); }
             if (*h.state() & 8) != 0 {
-                *REDRAW_POPUP = false; reovim_update_screen(); crate::completion::reovim_redrawcmdline();
+                SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(false)); reovim_update_screen(); crate::completion::reovim_redrawcmdline();
                 if crate::popupmenu::reovim_pum_drawn() { crate::completion::reovim_cmdline_pum_display(false); }
             } else {
                 h.update_topline(*crate::value::window::host::current_win());
-                if crate::popupmenu::reovim_pum_drawn() { *REDRAW_POPUP = false; crate::input::complete::reovim_ins_compl_show_pum(); }
+                if crate::popupmenu::reovim_pum_drawn() { SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(false)); crate::input::complete::reovim_ins_compl_show_pum(); }
                 reovim_update_screen();
                 if reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) { reovim_setcursor(); }
             }
@@ -1332,9 +1404,9 @@ screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
 });
 
 screen_export!(reovim_update_screen, () -> i32, h, {
-    if *MAY_INTRO && !retired::may_show_intro() { schedule(h, *crate::value::window::host::first_win(), 40); *MAY_INTRO = false; }
+    if SCREEN_FLAGS.with(|f| f.may_intro.get()) && !retired::may_show_intro() { schedule(h, *crate::value::window::host::first_win(), 40); SCREEN_FLAGS.with(|f| f.may_intro.set(false)); }
     let global_status = crate::value::window::reovim_global_stl_height() > 0;
-    if *RESIZING_AUTOCMD || (*h.default_grid()).chars.is_null() { return 0; }
+    if SCREEN_FLAGS.with(|f| f.resizing_autocmd.get()) || (*h.default_grid()).chars.is_null() { return 0; }
     if *NEED_DIFF_REDRAW { reovim_display::diff::reovim_diff_redraw(true); }
     if !reovim_redrawing(h.lazyredraw(), reovim_base::editor_globals::do_redraw()) || reovim_base::editor_globals::updating_screen() || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return 0; }
     let mut kind = reovim_base::editor_globals::must_redraw();
@@ -1343,7 +1415,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     if crate::grid::controller::abi::reovim_grid_schar_cache_clear_if_full() { kind = kind.max(50); }
     if *MESSAGE_DID_SCROLL { *MESSAGE_DID_SCROLL = false; reovim_base::editor_globals::set_msg_scrolled_at_flush(0); }
     if kind >= 50 || !(*h.default_grid()).valid { crate::compositor::reovim_ui_comp_set_screen_valid(false); }
-    if *MESSAGE_SCROLLED != 0 || *MESSAGE_GRID_INVALID {
+    if *MESSAGE_SCROLLED != 0 || SCREEN_FLAGS.with(|f| f.msg_grid_invalid.get()) {
         reovim_base::editor_globals::set_clear_cmdline(true);
         let valid = (*h.rows() - crate::message::reovim_msg_scrollsize()).max(0);
         if !(*h.message_grid()).chars.is_null() {
@@ -1372,7 +1444,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
             if global_status && *h.rows() as i64 - *COMMAND_HEIGHT - 1 > valid as i64 { *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(reovim_state::typed_refs::win::REDR_STATUS) = true; }
         }
         crate::message::reovim_msg_grid_set_pos(*h.rows() - *COMMAND_HEIGHT as i32, false);
-        *MESSAGE_GRID_INVALID = false;
+        SCREEN_FLAGS.with(|f| f.msg_grid_invalid.set(false));
         if invalidated { crate::compositor::reovim_ui_comp_set_screen_valid(true); }
         *MESSAGE_SCROLLED = 0; reovim_base::editor_globals::set_msg_scrolled_at_flush(0); reovim_base::editor_globals::set_msg_grid_scroll_discount(0); *NEED_WAIT_RETURN = false;
     }
@@ -1453,7 +1525,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     reovim_base::editor_globals::set_updating_screen(false);
     if reovim_base::editor_globals::need_maketitle() != 0 { crate::value::window::reovim_maketitle(); }
     if reovim_base::editor_globals::clear_cmdline() || reovim_base::editor_globals::redraw_cmdline() || reovim_base::editor_globals::redraw_mode() { reovim_showmode(); }
-    if *MAY_INTRO { retired::intro_message(false); }
+    if SCREEN_FLAGS.with(|f| f.may_intro.get()) { retired::intro_message(false); }
     crate::message::reovim_repeat_message();
     crate::decoration::reovim_decor_providers_invoke_end();
     if !*crate::ui::ui_hf::extensions().add(0) { reovim_base::editor_globals::set_cmdline_was_last_drawn(false); }
@@ -3285,8 +3357,8 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
         };
         reovim_win_update_cursorline(win, &mut cursor_fold);
         if win == *crate::value::window::host::current_win() {
-            *CONCEAL_USED.cast_mut() =
-                reovim_conceal_cursor_line(*crate::value::window::host::current_win());
+            let used = reovim_conceal_cursor_line(*crate::value::window::host::current_win());
+            SCREEN_FLAGS.with(|f| f.conceal_cursor_used.set(used));
         }
         crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win);
         let mut spell = SpellVars::default();
@@ -3360,9 +3432,8 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .read(reovim_state::typed_refs::win::BOTLINE)
                     != old_bottom
-                && !*RECURSIVE_UPDATE
+                && let Some(_recursive_guard) = try_enter_recursive_update()
             {
-                *RECURSIVE_UPDATE = true;
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
                 )
@@ -3388,7 +3459,6 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                     )
                     .field(reovim_state::typed_refs::buf::MOD_SET) = modified;
                 }
-                *RECURSIVE_UPDATE = false;
             }
         }
         let terminal = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
@@ -3544,5 +3614,24 @@ mod tests {
             }
         }
         assert_eq!(align_skip_column(i32::MAX, 80, 88), 2147483616);
+    }
+
+    #[test]
+    fn screen_flag_guards_prevent_reentrancy_and_clear_on_drop() {
+        let g1 = super::try_enter_allocating_grid().expect("first enter succeeds");
+        assert!(super::try_enter_allocating_grid().is_none());
+        drop(g1);
+        assert!(super::try_enter_allocating_grid().is_some());
+
+        let r1 = super::try_enter_recursive_update().expect("first recursive enter succeeds");
+        assert!(super::try_enter_recursive_update().is_none());
+        drop(r1);
+        assert!(super::try_enter_recursive_update().is_some());
+
+        assert!(!super::SCREEN_FLAGS.with(|f| f.resizing_autocmd.get()));
+        let rg = super::enter_resizing_autocmd();
+        assert!(super::SCREEN_FLAGS.with(|f| f.resizing_autocmd.get()));
+        drop(rg);
+        assert!(!super::SCREEN_FLAGS.with(|f| f.resizing_autocmd.get()));
     }
 }
