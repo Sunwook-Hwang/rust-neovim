@@ -96,8 +96,10 @@ unsafe fn set_errors(
             setters::reovim_qf_set_properties(s, what, action, title)
         } else {
             let result = setters::reovim_qf_add_entries(s, (*s).current, items, title, action);
-            if result == 1 {
-                super::reovim_qf_changed((*s).lists.add((*s).current as usize))
+            if result == 1
+                && let Some(list) = (*s).current_list_mut()
+            {
+                list.bump_changed();
             }
             result
         };

@@ -382,7 +382,7 @@ unsafe fn properties(
         let what = DictRef::from_ptr(what_ptr).expect("non-null what dict");
         let mut new = action == 32 || (*s).count <= 0;
         let mut idx = resolve_set_index((*s).current, (*s).count, what, action, &mut new, |id| {
-            super::reovim_qf_id_index(s, id)
+            (*s).id_index(id).map_or(-1, |i| i as i32)
         });
         if idx == -1 {
             return 0;
@@ -415,7 +415,7 @@ unsafe fn properties(
             };
         }
         if new || result == 1 {
-            super::reovim_qf_changed(l);
+            (*l).bump_changed();
         }
         if new {
             super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());

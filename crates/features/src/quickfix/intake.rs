@@ -78,7 +78,6 @@ unsafe fn intake_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
-use super::buffer::current_list as current;
 use crate::options::field;
 fn name(cmd: i32, group: usize) -> *mut u8 {
     const NAMES: [[&core::ffi::CStr; 6]; 3] = [
@@ -207,9 +206,9 @@ unsafe fn file(e: *mut Exarg) {
             }
         }
         if result >= 0 {
-            super::reovim_qf_changed(current(s));
+            (*(*s).current_list_ptr()).bump_changed();
         }
-        let id = (*current(s)).id;
+        let id = (*(*s).current_list_ptr()).id;
         apply((*e).cmdidx, 0, true, false);
         if result > 0 && jumps((*e).cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
             jump::reovim_qf_jump_first(s, id, (*e).forceit);
@@ -300,9 +299,9 @@ unsafe fn buffer(e: *mut Exarg) {
             return;
         }
         if result >= 0 {
-            super::reovim_qf_changed(current(s));
+            (*(*s).current_list_ptr()).bump_changed();
         }
-        let id = (*current(s)).id;
+        let id = (*(*s).current_list_ptr()).id;
         let previous = *crate::value::window::host::current_buf();
         if !name((*e).cmdidx, 1).is_null() {
             apply((*e).cmdidx, 1, true, true);
@@ -347,9 +346,9 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
             return 0;
         }
         if result >= 0 {
-            super::reovim_qf_changed(current(s));
+            (*(*s).current_list_ptr()).bump_changed();
         }
-        let id = (*current(s)).id;
+        let id = (*(*s).current_list_ptr()).id;
         apply((*e).cmdidx, 2, true, true);
         if result > 0 && jumps((*e).cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
             jump::reovim_qf_jump_first(s, id, (*e).forceit);

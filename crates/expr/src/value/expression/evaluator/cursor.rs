@@ -71,13 +71,64 @@ cursor!(getpos_both,reovim_getpos_both,(args:*mut Value,ret:*mut Value,current_o
   }
  }
 });
+/// Parsed target for `setpos()` / `setcharpos()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PositionTarget {
+    Cursor,
+    Mark(u8),
+}
+
+/// Pure Safe Rust parser for `setpos()` / `setcharpos()` target names (`"."` or `"'X"`).
+#[inline]
+pub(crate) fn parse_position_target(name: &[u8]) -> Option<PositionTarget> {
+    match name {
+        b"." => Some(PositionTarget::Cursor),
+        [b'\'', mark] => Some(PositionTarget::Mark(*mark)),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust parser for `settagstack()` action strings (`"r"`, `"a"`, `"t"`).
+#[inline]
+pub(crate) fn parse_tagstack_action(action: &[u8]) -> Option<u8> {
+    match action {
+        [b @ (b'r' | b'a' | b't')] => Some(*b),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust blank-line predicate (`' '` and `'\t'` only).
+#[inline]
+pub(crate) fn is_blank_bytes(line: &[u8]) -> bool {
+    line.iter().all(|&b| matches!(b, b' ' | b'\t'))
+}
+
 cursor!(set_position,reovim_set_position,(args:*mut Value,ret:*mut Value,charpos:bool)->(),{
+ // SAFETY: `args` and `ret` are valid builtin typvals; `current()` window is live.
  unsafe{
   let mut wanted=-1;(*ret).data.number= -1;let mut buf=[0u8;65];let name=crate::value::reovim_tv_get_string_buf_chk(args,buf.as_mut_ptr());if name.is_null(){return;}
   let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut number=0;if reovim_list2fpos(args.add(1),pos.as_mut_ptr(),&mut number,&mut wanted,charpos)!=1{return;}let mut pos=pos.assume_init();if pos.column!=i32::MAX{pos.column-=1;if pos.column<0{pos.column=0;}}
-  if *name==b'.' && *name.add(1)==0{let cw=*current();field::<Position>(cw,0).write(pos);if wanted>=0{*field::<i32>(*current(),1)=wanted-1;*field::<bool>(*current(),2)=false;}check_cursor((*current()).cast());(*ret).data.number=0;}
-  else if *name==b'\'' && *name.add(1)!=0 && *name.add(2)==0{if cursor_funcs_retired::reovim_cursor_set_mark(i32::from(*name.add(1)),&mut pos,number)==1{(*ret).data.number=0;}}
-  else{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());}
+  let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+  match parse_position_target(name_bytes) {
+      Some(PositionTarget::Cursor) => {
+          let cw = *current();
+          field::<Position>(cw, 0).write(pos);
+          if wanted >= 0 {
+              *field::<i32>(*current(), 1) = wanted - 1;
+              *field::<bool>(*current(), 2) = false;
+          }
+          check_cursor((*current()).cast());
+          (*ret).data.number = 0;
+      }
+      Some(PositionTarget::Mark(mark)) => {
+          if cursor_funcs_retired::reovim_cursor_set_mark(i32::from(mark), &mut pos, number) == 1 {
+              (*ret).data.number = 0;
+          }
+      }
+      None => {
+          (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
+      }
+  }
  }
 });
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -147,13 +198,10 @@ cursor!(f_charcol,reovim_f_charcol,(args:*mut Value,ret:*mut Value)->(),{unsafe{
 cursor!(f_col,reovim_f_col,(args:*mut Value,ret:*mut Value)->(),{unsafe{get_col(args,ret,false)}});
 
 unsafe fn blank_line(line: i32) -> bool {
-    // SAFETY: `line` is within the current buffer's line range.
+    // SAFETY: `line` is within the current buffer's line range and `ml_get_buf` returns a NUL-terminated C string.
     unsafe {
-        let mut p = crate::storage::memline::native::ml_get_buf(*current_buffer(), line);
-        while matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
-        }
-        *p == 0
+        let p = crate::storage::memline::native::ml_get_buf(*current_buffer(), line);
+        is_blank_bytes(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
     }
 }
 cursor!(f_nextnonblank,reovim_f_nextnonblank,(args:*mut Value,ret:*mut Value)->(),{
@@ -174,7 +222,7 @@ cursor!(f_settagstack,reovim_f_settagstack,(args:*mut Value,ret:*mut Value)->(),
  unsafe{let mut action=b'r';(*ret).data.number= -1;let window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}
 if crate::value::expression::reovim_tv_check_for_dict_arg(args,1)==0{return;}let d=(*args.add(1)).data.dict;if d.is_null(){return;}
   if (*args.add(2)).kind!=UNKNOWN{if crate::value::expression::reovim_tv_check_for_string_arg(args,2)==0{return;}let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(args.add(2),buf.as_mut_ptr());if text.is_null(){return;}
-if matches!(*text,b'r'|b'a'|b't') && *text.add(1)==0{action= *text;}else{(crate::value::typval_retired::reovim_value_string_error)(c"E962: Invalid action: '%s'".as_ptr().cast(),text);return;}}
+if let Some(parsed) = parse_tagstack_action(core::ffi::CStr::from_ptr(text.cast()).to_bytes()) { action = parsed; } else { (crate::value::typval_retired::reovim_value_string_error)(c"E962: Invalid action: '%s'".as_ptr().cast(),text); return; }}
   if funcs_retired::native::set_tagstack(window.cast(),d.cast(),i32::from(action))==1{(*ret).data.number=0;}
  }
 });
@@ -186,7 +234,7 @@ cursor!(f_tabpagebuflist,reovim_f_tabpagebuflist,(args:*mut Value,ret:*mut Value
 });
 cursor!(f_visualmode,reovim_f_visualmode,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{let mode=*(*current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>();let buf=[mode as u8,0];(*ret).kind=STRING;let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;if crate::value::expression::reovim_non_zero_arg(args){*(*current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>()=0;}}
+ unsafe{let mode=*(*current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>() as u8;let buf=[mode];let len=usize::from(mode!=0);(*ret).kind=STRING;(*ret).data.string=crate::allocation::reovim_xmemdupz(buf.as_ptr().cast(),len).cast();if crate::value::expression::reovim_non_zero_arg(args){*(*current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>()=0;}}
 });
 cursor!(f_shiftwidth,reovim_f_shiftwidth,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -195,3 +243,40 @@ cursor!(f_shiftwidth,reovim_f_shiftwidth,(args:*mut Value,ret:*mut Value)->(),{
 
 #[path = "cursor_funcs_retired.rs"]
 pub mod cursor_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{PositionTarget, is_blank_bytes, parse_position_target, parse_tagstack_action};
+
+    #[test]
+    fn position_target_parses_cursor_and_single_byte_marks() {
+        assert_eq!(parse_position_target(b"."), Some(PositionTarget::Cursor));
+        assert_eq!(
+            parse_position_target(b"'a"),
+            Some(PositionTarget::Mark(b'a'))
+        );
+        assert_eq!(
+            parse_position_target(b"'<"),
+            Some(PositionTarget::Mark(b'<'))
+        );
+        assert_eq!(parse_position_target(b""), None);
+        assert_eq!(parse_position_target(b".."), None);
+        assert_eq!(parse_position_target(b"'"), None);
+        assert_eq!(parse_position_target(b"'ab"), None);
+    }
+
+    #[test]
+    fn tagstack_action_and_blank_line_helpers() {
+        assert_eq!(parse_tagstack_action(b"r"), Some(b'r'));
+        assert_eq!(parse_tagstack_action(b"a"), Some(b'a'));
+        assert_eq!(parse_tagstack_action(b"t"), Some(b't'));
+        assert_eq!(parse_tagstack_action(b""), None);
+        assert_eq!(parse_tagstack_action(b"x"), None);
+        assert_eq!(parse_tagstack_action(b"ra"), None);
+
+        assert!(is_blank_bytes(b""));
+        assert!(is_blank_bytes(b" \t  \t"));
+        assert!(!is_blank_bytes(b"  a"));
+        assert!(!is_blank_bytes(b"\n"));
+    }
+}

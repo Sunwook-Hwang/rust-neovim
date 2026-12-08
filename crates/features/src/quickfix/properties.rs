@@ -221,7 +221,7 @@ unsafe fn errors(
         if index >= (*s).count {
             return 0;
         }
-        let l = super::reovim_qf_get_list(s, index);
+        let l = (*s).list_ptr_mut(index);
         if (*l).count <= 0 {
             return 0;
         }
@@ -458,13 +458,13 @@ unsafe fn properties(w: *mut c_void, what: *mut Dict, out_ptr: *mut Dict) -> i32
         let mut selected = -1;
         if !s.is_null() && (*s).count > 0 {
             selected = resolve_query_index((*s).current, (*s).count, what_ref, |id| {
-                super::reovim_qf_id_index(s, id)
+                (*s).id_index(id).map_or(-1, |i| i as i32)
             });
         }
         if s.is_null() || (*s).count <= 0 || selected == -1 {
             return write_defaults(mask, local, &mut out, || winid(s), || buffer_number_val(s));
         }
-        let l = &mut *super::reovim_qf_get_list(s, selected);
+        let l = &mut *(*s).list_ptr_mut(selected);
         let mut eidx = 0;
         if let Some(idx_val) = what_ref.find("idx") {
             let Some(n) = idx_val.as_number() else {

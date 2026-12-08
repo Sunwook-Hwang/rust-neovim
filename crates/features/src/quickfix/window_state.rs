@@ -106,7 +106,7 @@ unsafe fn valid(w: *mut c_void, id: u32) -> bool {
         if s.is_null() {
             return false;
         }
-        super::reovim_qf_id_index(s, id) >= 0
+        (*s).id_index(id).is_some()
     }
 }
 unsafe fn adjust(

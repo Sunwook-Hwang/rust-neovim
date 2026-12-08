@@ -9,9 +9,6 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
-pub(super) unsafe fn current_list(s: *mut Stack) -> *mut List {
-    unsafe { (*s).lists.add((*s).current as usize) }
-}
 unsafe fn set_title(l: *const List) {
     unsafe {
         if !(*l).title.is_null() {
@@ -60,7 +57,7 @@ unsafe fn goto(w: *mut c_void, n: i32) {
 }
 pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
     unsafe {
-        let n = (*current_list(s)).index;
+        let n = (*(*s).current_list_ptr()).index;
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null()
             && n <= (*lines(
@@ -82,7 +79,7 @@ pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
 }
 pub unsafe fn titles(s: *mut Stack) {
     unsafe {
-        let l = current_list(s);
+        let l = (*s).current_list_ptr();
         let saved = *crate::value::window::host::current_win();
         let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
@@ -280,7 +277,7 @@ pub unsafe fn update(s: *mut Stack, old: *mut Entry) {
             crate::autocmd::context::aucmd_prepbuf(save.as_mut_ptr(), b);
         }
         titles(s);
-        fill(current_list(s), b, old, winid);
+        fill((*s).current_list_ptr(), b, old, winid);
         let new_count = (*lines(b)).count;
         let new_end = crate::storage::memline::reovim_ml_get_length(b, new_count);
         let delta = new_count - old_count;

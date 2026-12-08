@@ -21,7 +21,6 @@ unsafe fn navigation_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
-use super::buffer::current_list as current;
 use crate::options::field;
 use command::reovim_qf_command_stack as stack;
 // These are compiler-provided command identities, grouped by their original switch cases.
@@ -199,8 +198,11 @@ unsafe fn select(e: *mut Exarg) {
             } else {
                 1
             };
-            let valid =
-                adjacent::reovim_qf_nth_file_or_entry(current(s), n, command_in(&*e, 10..12));
+            let valid = adjacent::reovim_qf_nth_file_or_entry(
+                (*s).current_list_ptr(),
+                n,
+                command_in(&*e, 10..12),
+            );
             assert!(valid <= i32::MAX as usize);
             index = valid as i32;
         }
@@ -251,8 +253,8 @@ unsafe fn nearby(e: *mut Exarg) {
         if s.is_null() {
             return;
         }
-        let l = current(s);
-        if !super::reovim_qf_list_valid(l) {
+        let l = (*s).current_list_ptr();
+        if !l.as_ref().is_some_and(super::List::is_valid) {
             navigation_error(0);
             return;
         }
@@ -294,7 +296,7 @@ unsafe fn view(split: bool) {
                 crate::quickfix::OFF_WIN_LL_REF,
             );
         }
-        if (*current(s)).count <= 0 {
+        if (*s).current_list().is_none_or(super::List::is_empty) {
             navigation_error(0);
             return;
         }

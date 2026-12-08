@@ -42,7 +42,6 @@ unsafe fn command_error(code: i32, p: *const u8) {
         }
     }
 }
-use super::buffer::current_list;
 use crate::options::field;
 unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
     unsafe {
@@ -84,7 +83,7 @@ unsafe fn size(e: *const Exarg) -> usize {
         if s.is_null() {
             0
         } else {
-            (*current_list(s)).count as usize
+            (*(*s).current_list_ptr()).count as usize
         }
     }
 }
@@ -95,7 +94,7 @@ unsafe fn valid_size(e: *const Exarg) -> usize {
         if s.is_null() {
             return 0;
         }
-        let l = &*current_list(s);
+        let l = &*(*s).current_list_ptr();
         let first = EntryNode::list_nodes(l).first;
         let by_file = !((*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1]);
         count_valid_entries(first, l.count, by_file, || *retired::got_int_ptr())
@@ -107,7 +106,7 @@ unsafe fn index(e: *const Exarg) -> usize {
         if s.is_null() {
             return 0;
         }
-        let l = current_list(s);
+        let l = (*s).current_list_ptr();
         assert!((*l).index >= 0);
         (*l).index as usize
     }
@@ -119,8 +118,8 @@ unsafe fn valid_index(e: *const Exarg) -> i32 {
         if s.is_null() {
             return 1;
         }
-        let l_ptr = current_list(s);
-        if !super::reovim_qf_list_valid(l_ptr) {
+        let l_ptr = (*s).current_list_ptr();
+        if !l_ptr.as_ref().is_some_and(super::List::is_valid) {
             return 1;
         }
         let l = &*l_ptr;
@@ -361,9 +360,11 @@ unsafe fn cwindow(e: *mut Exarg) {
         if s.is_null() {
             return;
         }
-        let l = current_list(s);
+        let l = (*s).current_list_ptr();
         let w = properties::reovim_qf_find_window(s);
-        if super::reovim_qf_stack_empty(s) || (*l).none_valid || super::reovim_qf_list_empty(l) {
+        if s.as_ref().is_none_or(super::Stack::is_empty)
+            || !l.as_ref().is_some_and(super::List::is_valid)
+        {
             if !w.is_null() {
                 close(e);
             }

@@ -543,7 +543,8 @@ mod tag_display_format_tests {
         );
         let mut expected = b"  1  1 ".to_vec();
         expected.extend_from_slice(mb);
-        expected.extend_from_slice(b"             7  ");
+        // 9 spaces (15 - 6 bytes) + 1 separator space + 4 spaces (width 5 for "7") = 14 spaces.
+        expected.extend_from_slice(b"              7  ");
         assert_eq!(&buf[..n], expected.as_slice());
 
         // Non-UTF-8 raw bytes are preserved verbatim without U+FFFD replacement.

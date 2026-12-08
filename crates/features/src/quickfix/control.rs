@@ -44,11 +44,11 @@ unsafe fn initialize(
             if new || index == (*stack).count {
                 super::reovim_qf_new_list(stack, title);
                 index = (*stack).current;
-                list = super::reovim_qf_get_list(stack, index);
+                list = (*stack).list_ptr_mut(index);
                 adding = false;
             } else {
                 adding = true;
-                list = super::reovim_qf_get_list(stack, index);
+                list = (*stack).list_ptr_mut(index);
                 if (*list).count > 0 {
                     old = (*list).last;
                 }
@@ -231,11 +231,7 @@ unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
         let mut index = 0;
         while index < (*source).count {
             (**slot).current = index;
-            if copy_list(
-                super::reovim_qf_get_list(source, index),
-                super::reovim_qf_get_list(*slot, index),
-            ) == 0
-            {
+            if copy_list((*source).list_ptr_mut(index), (**slot).list_ptr_mut(index)) == 0 {
                 super::reovim_qf_free_all(to);
                 return;
             }

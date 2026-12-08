@@ -457,7 +457,7 @@ pub unsafe extern "C" fn reovim_qf_adjacent(
 pub unsafe extern "C" fn reovim_qf_nth_file_or_entry(l: *mut List, n: usize, files: bool) -> usize {
     // SAFETY: Caller passes a valid `l` pointer on the editor main thread.
     unsafe {
-        if !super::reovim_qf_list_valid(l) {
+        if !l.as_ref().is_some_and(super::List::is_valid) {
             return 1;
         }
         let first = (*l).first.as_ref().map(EntryNode);

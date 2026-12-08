@@ -132,7 +132,7 @@ unsafe fn valid(win: *mut c_void, s: *mut Stack, id: u32, title: *mut u8) -> boo
             super::reovim_qf_new_list(s, title);
             return true;
         }
-        super::reovim_qf_restore(s, id) != 0
+        (*s).restore(id)
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -432,7 +432,7 @@ unsafe fn files(
     target: *mut *mut u8,
 ) -> i32 {
     unsafe {
-        let mut id = (*super::reovim_qf_current_list(s)).id;
+        let mut id = (*(*s).current_list_ptr()).id;
         let mut duplicate = false;
         let start = crate::allocation::xmalloc(4096usize).cast();
         let now = crate::allocation::xmalloc(4096usize).cast();
@@ -463,14 +463,14 @@ unsafe fn files(
                 status = 0;
                 break;
             }
-            id = (*super::reovim_qf_current_list(s)).id;
+            id = (*(*s).current_list_ptr()).id;
             if b.is_null() {
                 if !*retired::got_int_ptr() {
                     vgr_error(5, fname);
                 }
             } else {
                 let found = matches(
-                    super::reovim_qf_current_list(s),
+                    (*s).current_list_ptr(),
                     fname,
                     b,
                     (*a).pattern,
@@ -571,7 +571,7 @@ pub unsafe fn execute(e: *mut Exarg) {
         let mut a: Arguments = mem::zeroed();
         if arguments(e, &mut a) != 0 {
             if ![IDS[2], IDS[3], IDS[6], IDS[7]].contains(&(*e).cmdidx)
-                || super::reovim_qf_stack_empty(s)
+                || s.as_ref().is_none_or(super::Stack::is_empty)
             {
                 super::reovim_qf_new_list(s, a.title);
             }
@@ -583,20 +583,19 @@ pub unsafe fn execute(e: *mut Exarg) {
             if status == 0 {
                 super::reovim_qf_decrement_busy();
             } else {
-                let list = super::reovim_qf_current_list(s);
+                let list = (*s).current_list_ptr();
                 (*list).none_valid = false;
                 (*list).current = (*list).first;
                 (*list).index = 1;
-                super::reovim_qf_changed(list);
+                (*list).bump_changed();
                 buffer::reovim_qf_buffer_update(s, ptr::null_mut());
-                let id = (*super::reovim_qf_current_list(s)).id;
+                let id = (*(*s).current_list_ptr()).id;
                 if !name.is_null() {
                     event(true);
                 }
-                let valid = window_state::reovim_qf_valid_id(win, id)
-                    && super::reovim_qf_restore(s, id) != 0;
+                let valid = window_state::reovim_qf_valid_id(win, id) && (*s).restore(id);
                 if valid {
-                    if !super::reovim_qf_list_empty(super::reovim_qf_current_list(s)) {
+                    if !(*s).current_list().is_none_or(super::List::is_empty) {
                         if a.flags & FLAGS[2] == 0 {
                             jump_match(s, (*e).forceit, &mut redraw, first, target);
                         }

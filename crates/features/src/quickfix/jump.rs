@@ -26,7 +26,6 @@ unsafe fn jump_error(code: i32) {
         crate::message::emsg(msg.as_ptr().cast());
     }
 }
-use super::buffer::current_list as current;
 use crate::options::field;
 unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
     unsafe {
@@ -212,7 +211,7 @@ unsafe fn edit_buffer(
     opened: *mut bool,
 ) -> i32 {
     unsafe {
-        let l = current(s);
+        let l = (*s).current_list_ptr();
         let tick = (*l).changed;
         let old = (*s).current;
         let kind = (*l).kind;
@@ -364,7 +363,7 @@ unsafe fn to_buffer(
 }
 unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool) -> i32 {
     unsafe {
-        let l = current(s);
+        let l = (*s).current_list_ptr();
         let tick = (*l).changed;
         let old = (*s).current;
         let kind = (*l).kind;
@@ -409,12 +408,14 @@ unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, n
             s = *super::global();
             assert!(!s.is_null());
         }
-        if super::reovim_qf_stack_empty(s) || super::reovim_qf_list_empty(current(s)) {
+        if s.as_ref().is_none_or(super::Stack::is_empty)
+            || (*s).current_list().is_none_or(super::List::is_empty)
+        {
             jump_error(0);
             return;
         }
         super::reovim_qf_increment_busy();
-        let l = current(s);
+        let l = (*s).current_list_ptr();
         let old_e = (*l).current;
         let old_index = (*l).index;
         let mut index = old_index;
@@ -486,12 +487,10 @@ unsafe fn jump(s: *mut Stack, direction: i32, number: i32, force: i32) {
 }
 unsafe fn first(s: *mut Stack, id: u32, force: i32) {
     unsafe {
-        if super::reovim_qf_restore(s, id) == 0
-            || !window::reovim_check_can_set_curbuf_forceit(force)
-        {
+        if !(*s).restore(id) || !window::reovim_check_can_set_curbuf_forceit(force) {
             return;
         }
-        if !super::reovim_qf_list_empty(current(s)) {
+        if !(*s).current_list().is_none_or(super::List::is_empty) {
             jump_new(s, 0, 0, force, false);
         }
     }

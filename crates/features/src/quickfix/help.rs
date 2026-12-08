@@ -211,13 +211,13 @@ unsafe fn execute(e: *mut Exarg) {
         let updated = !m.prog.is_null();
         if updated {
             super::reovim_qf_new_list(s, command::reovim_qf_command_title(*(*e).cmdlinep));
-            let list = super::reovim_qf_current_list(s);
+            let list = (*s).current_list_ptr();
             runtime(list, &mut m, lang);
             regex::boundaries::reovim_regex_free_program(m.prog);
             (*list).none_valid = false;
             (*list).current = (*list).first;
             (*list).index = 1;
-            super::reovim_qf_changed(list);
+            (*list).bump_changed();
         }
         if *retired::p_cpo_ptr() == crate::options::host::empty() {
             *retired::p_cpo_ptr() = saved;
@@ -249,7 +249,7 @@ unsafe fn execute(e: *mut Exarg) {
                 return;
             }
         }
-        if !super::reovim_qf_list_empty(super::reovim_qf_current_list(s)) {
+        if !(*s).current_list().is_none_or(super::List::is_empty) {
             jump::reovim_qf_jump(s, 0, 0, 0);
         } else {
             crate::message::semsg_fmt(

@@ -81,6 +81,117 @@ pub struct Stack {
     pub kind: i32,
     pub buffer: i32,
 }
+impl List {
+    /// Returns `true` if the list contains no quickfix entries.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count <= 0
+    }
+
+    /// Returns `true` if the list has at least one valid quickfix entry.
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        !self.is_empty() && !self.none_valid
+    }
+
+    /// Bumps the quickfix list change counter (`changedtick`).
+    #[inline]
+    pub fn bump_changed(&mut self) {
+        self.changed = self.changed.wrapping_add(1);
+    }
+}
+
+impl Stack {
+    /// Returns `true` if the quickfix/location stack holds no lists.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count <= 0
+    }
+
+    /// Returns a slice of the active lists in the stack (`0..count`).
+    #[inline]
+    pub fn lists(&self) -> &[List] {
+        if self.lists.is_null() || self.count <= 0 {
+            &[]
+        } else {
+            // SAFETY: `self.lists` points to at least `self.count` initialized `List` entries.
+            unsafe { core::slice::from_raw_parts(self.lists, self.count as usize) }
+        }
+    }
+
+    /// Returns a mutable slice of the active lists in the stack (`0..count`).
+    #[inline]
+    pub fn lists_mut(&mut self) -> &mut [List] {
+        if self.lists.is_null() || self.count <= 0 {
+            &mut []
+        } else {
+            // SAFETY: `self.lists` points to at least `self.count` initialized `List` entries.
+            unsafe { core::slice::from_raw_parts_mut(self.lists, self.count as usize) }
+        }
+    }
+
+    /// Returns the active list at `index`, if in bounds.
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<&List> {
+        self.lists().get(index)
+    }
+
+    /// Returns the mutable active list at `index`, if in bounds.
+    #[inline]
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut List> {
+        self.lists_mut().get_mut(index)
+    }
+
+    /// Returns a mutable raw pointer to the active list at `index`, or null if out of bounds.
+    #[inline]
+    pub(super) fn list_ptr_mut(&mut self, index: i32) -> *mut List {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.get_mut(i))
+            .map_or(ptr::null_mut(), ptr::from_mut)
+    }
+
+    /// Returns the current list, if `self.current` is in bounds of active lists.
+    #[inline]
+    pub fn current_list(&self) -> Option<&List> {
+        usize::try_from(self.current).ok().and_then(|i| self.get(i))
+    }
+
+    /// Returns the mutable current list, if `self.current` is in bounds of active lists.
+    #[inline]
+    pub fn current_list_mut(&mut self) -> Option<&mut List> {
+        usize::try_from(self.current)
+            .ok()
+            .and_then(|i| self.get_mut(i))
+    }
+
+    /// Returns a mutable raw pointer to the current list, or null if out of bounds.
+    #[inline]
+    pub(super) fn current_list_ptr(&mut self) -> *mut List {
+        self.current_list_mut()
+            .map_or(ptr::null_mut(), ptr::from_mut)
+    }
+
+    /// Finds the 0-based index of the list with `id` in this stack.
+    #[inline]
+    pub fn id_index(&self, id: u32) -> Option<usize> {
+        self.lists().iter().position(|list| list.id == id)
+    }
+
+    /// Restores `self.current` to the list matching `id`. Returns `true` if found.
+    #[inline]
+    pub fn restore(&mut self, id: u32) -> bool {
+        if self.current_list().is_some_and(|list| list.id == id) {
+            return true;
+        }
+        let Some(index) = self.id_index(id) else {
+            return false;
+        };
+        self.current = index as i32;
+        true
+    }
+}
+
 #[repr(C)]
 pub struct Delete {
     pub next: *mut Delete,
@@ -183,15 +294,11 @@ unsafe fn free_list(list: *mut List) {
         (*list).changed = 0;
     }
 }
-pub unsafe extern "C" fn get_list(stack: *mut Stack, index: i32) -> *mut List {
-    unsafe { (*stack).lists.add(index as usize) }
-}
 unsafe fn free_stack_items(stack: *mut Stack) {
+    // SAFETY: `stack` is a valid mutable `Stack` whose active lists are initialized.
     unsafe {
-        let mut i = 0;
-        while i < (*stack).count {
-            free_list(get_list(stack, i));
-            i += 1;
+        for list in (*stack).lists_mut() {
+            free_list(list);
         }
     }
 }
@@ -225,7 +332,7 @@ unsafe fn pop(stack: *mut Stack, adjust: bool) {
             (*stack).lists,
             ((*stack).count - 1) as usize,
         );
-        ptr::write_bytes(get_list(stack, (*stack).count - 1), 0, 1);
+        ptr::write_bytes((*stack).list_ptr_mut((*stack).count - 1), 0, 1);
         if adjust {
             (*stack).count -= 1;
             (*stack).current = if (*stack).current == 0 {
@@ -239,8 +346,10 @@ unsafe fn pop(stack: *mut Stack, adjust: bool) {
 unsafe fn new_list(stack: *mut Stack, text: *const u8) {
     unsafe {
         while (*stack).count > (*stack).current + 1 {
-            (*stack).count -= 1;
-            free_list(get_list(stack, (*stack).count));
+            let last_idx = (*stack).count - 1;
+            let list_ptr = (*stack).list_ptr_mut(last_idx);
+            (*stack).count = last_idx;
+            free_list(list_ptr);
         }
         if (*stack).count == (*stack).capacity {
             pop(stack, false);
@@ -249,7 +358,7 @@ unsafe fn new_list(stack: *mut Stack, text: *const u8) {
             (*stack).current = (*stack).count;
             (*stack).count += 1;
         }
-        let list = get_list(stack, (*stack).current);
+        let list = (*stack).current_list_ptr();
         ptr::write_bytes(list, 0, 1);
         title(list, text);
         (*list).kind = (*stack).kind;
@@ -345,31 +454,6 @@ unsafe fn decrement_busy() {
         }
     }
 }
-pub unsafe extern "C" fn id_index(stack: *const Stack, id: u32) -> i32 {
-    unsafe {
-        let mut i = 0;
-        while i < (*stack).count {
-            if (*(*stack).lists.add(i as usize)).id == id {
-                return i;
-            }
-            i += 1;
-        }
-        -1
-    }
-}
-pub unsafe extern "C" fn restore(stack: *mut Stack, id: u32) -> i32 {
-    unsafe {
-        if (*get_list(stack, (*stack).current)).id == id {
-            return 1;
-        }
-        let i = id_index(stack, id);
-        if i < 0 {
-            return 0;
-        }
-        (*stack).current = i;
-        1
-    }
-}
 unsafe fn free_all(window: *mut c_void) {
     unsafe {
         let stack = *global();
@@ -405,40 +489,6 @@ export!(reovim_qf_decrement_busy,decrement_busy,()->());
 export!(reovim_qf_free_all,free_all,(window:*mut c_void)->());
 
 /// # Safety
-/// The optional stack is a live Native quickfix stack.
-pub unsafe extern "C" fn reovim_qf_stack_empty(stack: *const Stack) -> bool {
-    unsafe { stack.is_null() || (*stack).count <= 0 }
-}
-/// # Safety
-/// The optional list is a live Native quickfix list.
-pub unsafe extern "C" fn reovim_qf_list_empty(list: *const List) -> bool {
-    unsafe { list.is_null() || (*list).count <= 0 }
-}
-/// # Safety
-/// The optional list is a live Native quickfix list.
-pub unsafe extern "C" fn reovim_qf_list_valid(list: *const List) -> bool {
-    unsafe { !reovim_qf_list_empty(list) && !(*list).none_valid }
-}
-/// # Safety
-/// The index belongs to the stack's allocated history array.
-pub use self::get_list as reovim_qf_get_list;
-/// # Safety
-/// The current index belongs to the stack's allocated history array.
-pub unsafe extern "C" fn reovim_qf_current_list(stack: *mut Stack) -> *mut List {
-    unsafe { get_list(stack, (*stack).current) }
-}
-/// # Safety
-/// The list remains live while its tick is updated.
-pub unsafe extern "C" fn reovim_qf_changed(list: *mut List) {
-    unsafe { (*list).changed = (*list).changed.wrapping_add(1) }
-}
-/// # Safety
-/// The initialized history array is live for the duration of the lookup.
-pub use self::id_index as reovim_qf_id_index;
-/// # Safety
-/// The history's current index and initialized lists obey the Native contract.
-pub use self::restore as reovim_qf_restore;
-/// # Safety
 /// The editor owns the busy counter on its single thread.
 pub unsafe extern "C" fn reovim_qf_increment_busy() {
     unsafe { *busy() += 1 }
@@ -464,5 +514,116 @@ pub unsafe extern "C" fn reovim_qf_resize_global(n: i32) {
         let stack = *global();
         assert!(!stack.is_null());
         resize(stack, n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{List, Stack};
+    use crate::value::{Callback, CallbackPayload};
+    use core::ptr;
+
+    fn make_list(id: u32, count: i32, none_valid: bool) -> List {
+        List {
+            id,
+            kind: 0,
+            first: ptr::null_mut(),
+            last: ptr::null_mut(),
+            current: ptr::null_mut(),
+            count,
+            index: 0,
+            none_valid,
+            has_user: false,
+            title: ptr::null_mut(),
+            context: ptr::null_mut(),
+            callback: Callback {
+                data: CallbackPayload {
+                    pointer: ptr::null_mut(),
+                },
+                kind: 0,
+            },
+            directories: ptr::null_mut(),
+            directory: ptr::null_mut(),
+            files: ptr::null_mut(),
+            filename: ptr::null_mut(),
+            multiline: false,
+            ignore: false,
+            scan: false,
+            changed: 0,
+        }
+    }
+
+    #[test]
+    fn list_state_and_changedtick_helpers() {
+        let mut empty = make_list(1, 0, false);
+        assert!(empty.is_empty());
+        assert!(!empty.is_valid());
+
+        let invalid = make_list(2, 3, true);
+        assert!(!invalid.is_empty());
+        assert!(!invalid.is_valid());
+
+        let mut valid = make_list(3, 2, false);
+        assert!(!valid.is_empty());
+        assert!(valid.is_valid());
+
+        valid.changed = i32::MAX;
+        valid.bump_changed();
+        assert_eq!(valid.changed, i32::MIN);
+        empty.bump_changed();
+        assert_eq!(empty.changed, 1);
+    }
+
+    #[test]
+    fn stack_slice_lookup_and_restore_helpers() {
+        let mut empty_stack = Stack {
+            refs: 1,
+            count: 0,
+            current: 0,
+            capacity: 0,
+            lists: ptr::null_mut(),
+            kind: 0,
+            buffer: 0,
+        };
+        assert!(empty_stack.is_empty());
+        assert!(empty_stack.lists().is_empty());
+        assert!(empty_stack.current_list().is_none());
+        assert_eq!(empty_stack.id_index(10), None);
+        assert!(!empty_stack.restore(10));
+
+        let mut storage = [
+            make_list(10, 1, false),
+            make_list(20, 0, true),
+            make_list(30, 5, false),
+        ];
+        let mut stack = Stack {
+            refs: 1,
+            count: 3,
+            current: 1,
+            capacity: 3,
+            lists: storage.as_mut_ptr(),
+            kind: 0,
+            buffer: 0,
+        };
+        assert!(!stack.is_empty());
+        assert_eq!(stack.lists().len(), 3);
+        assert_eq!(stack.current_list().map(|l| l.id), Some(20));
+        assert_eq!(stack.id_index(10), Some(0));
+        assert_eq!(stack.id_index(30), Some(2));
+        assert_eq!(stack.id_index(99), None);
+
+        assert!(stack.restore(20));
+        assert_eq!(stack.current, 1);
+        assert!(stack.restore(30));
+        assert_eq!(stack.current, 2);
+        assert_eq!(stack.current_list().map(|l| l.id), Some(30));
+        assert!(!stack.restore(99));
+        assert_eq!(stack.current, 2);
+
+        if let Some(cur) = stack.current_list_mut() {
+            cur.bump_changed();
+        }
+        assert_eq!(stack.get(2).map(|l| l.changed), Some(1));
+        assert!(stack.get(3).is_none());
     }
 }

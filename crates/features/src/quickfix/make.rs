@@ -212,7 +212,7 @@ unsafe fn run(e: *mut Exarg) {
         if !s.is_null() {
             let l = (*s).lists.add((*s).current as usize);
             if result >= 0 {
-                super::reovim_qf_changed(l);
+                (*l).bump_changed();
             }
             let id = (*l).id;
             if !au.is_null() {
