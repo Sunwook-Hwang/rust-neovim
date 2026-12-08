@@ -60,11 +60,11 @@ unsafe fn ctx_command(cmd: *const u8) -> i32 {
     unsafe { do_cmdline_cmd(cmd.cast()) }
 }
 
-unsafe fn ctx_get_shada() -> OptionValue {
+fn ctx_get_shada() -> OptionValue {
     // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
     unsafe { get_option_value(OPT_SHADA, OPT_GLOBAL) }
 }
-unsafe fn ctx_set_shada(value: OptionValue) {
+fn ctx_set_shada(value: OptionValue) {
     // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
     unsafe {
         set_option_value(OPT_SHADA, value, OPT_GLOBAL);
@@ -102,9 +102,10 @@ pub unsafe extern "C" fn free(ctx: *mut Context) {
         ctx_free_array((*ctx).funcs);
     }
 }
-unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
+fn save_functions(ctx: &mut Context, script_only: bool) {
+    // SAFETY: Runs on the editor main thread; `ctx.funcs` is owned by `ctx` and `table` is the live userfunc hashtab.
     unsafe {
-        (*ctx).funcs = empty_array();
+        ctx.funcs = empty_array();
         let table = userfunc::reovim_user_func_tbl_get();
         let mut todo = (*table).used;
         let mut slot = (*table).array;
@@ -132,28 +133,28 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
                     );
                     crate::allocation::xfree(cmd.cast());
                     if error.kind == NO_ERROR {
-                        let array = ptr::addr_of_mut!((*ctx).funcs);
-                        if (*array).size == (*array).capacity {
-                            let capacity = if (*array).capacity == 0 {
+                        let array = &mut ctx.funcs;
+                        if array.size == array.capacity {
+                            let capacity = if array.capacity == 0 {
                                 8
                             } else {
-                                (*array).capacity * 2
+                                array.capacity * 2
                             };
-                            (*array).items = allocation::reovim_xrealloc(
-                                (*array).items.cast(),
+                            array.items = allocation::reovim_xrealloc(
+                                array.items.cast(),
                                 capacity * core::mem::size_of::<ApiObject>(),
                             )
                             .cast();
-                            (*array).capacity = capacity;
+                            array.capacity = capacity;
                         }
                         ptr::write(
-                            (*array).items.add((*array).size),
+                            array.items.add(array.size),
                             ApiObject {
                                 kind: 4,
                                 data: ApiData { string: text },
                             },
                         );
-                        (*array).size += 1;
+                        array.size += 1;
                     }
                     ctx_clear_error(&mut error);
                 }
@@ -162,16 +163,18 @@ unsafe fn save_functions(ctx: *mut Context, script_only: bool) {
         }
     }
 }
-unsafe fn restore_functions(ctx: *mut Context) {
+fn restore_functions(ctx: &Context) {
+    // SAFETY: `ctx.funcs.items` holds `ctx.funcs.size` initialized `ApiObject` strings.
     unsafe {
         let mut index = 0;
-        while index < (*ctx).funcs.size {
-            ctx_command((*(*ctx).funcs.items.add(index)).data.string.data);
+        while index < ctx.funcs.size {
+            ctx_command((*ctx.funcs.items.add(index)).data.string.data);
             index += 1;
         }
     }
 }
-unsafe fn array_string(array: ApiArray, error: *mut ApiError) -> ApiString {
+fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
+    // SAFETY: `array` is a valid `ApiArray` and `error` is a valid mutable `ApiError`.
     unsafe {
         let mut output = empty_string();
         let mut value = Value {
@@ -216,15 +219,11 @@ pub unsafe extern "C" fn ctx_free_all() {
     }
 }
 
-/// # Safety
-/// Direct C entry point for `ctx_size`.
-pub unsafe extern "C" fn ctx_size() -> usize {
+pub extern "C" fn ctx_size() -> usize {
     CTX_STACK.with_borrow(Vec::len)
 }
 
-/// # Safety
-/// Direct C entry point for `ctx_get`.
-pub unsafe extern "C" fn ctx_get(index: usize) -> *mut Context {
+pub extern "C" fn ctx_get(index: usize) -> *mut Context {
     CTX_STACK.with_borrow_mut(|stack| {
         if index < stack.len() {
             let pos = stack.len() - index - 1;
@@ -258,9 +257,9 @@ pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
             (*target).gvars = shada_encode_gvars();
         }
         if flags & 32 != 0 {
-            save_functions(target, false);
+            save_functions(&mut *target, false);
         } else if flags & 16 != 0 {
-            save_functions(target, true);
+            save_functions(&mut *target, true);
         }
         if ctx.is_null() {
             CTX_STACK.with_borrow_mut(|stack| stack.push(local));
@@ -306,7 +305,7 @@ pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
             ctx_read_shada((*ctx).gvars, SHADA_READ_FLAGS);
         }
         if flags & 32 != 0 {
-            restore_functions(ctx);
+            restore_functions(&*ctx);
         }
         if free_after {
             free(ctx);
@@ -390,19 +389,19 @@ pub unsafe extern "C" fn ctx_from_dict(
             match key {
                 b"regs" => {
                     flags |= 1;
-                    (*ctx).regs = array_string(item.value.data.array, error);
+                    (*ctx).regs = array_string(item.value.data.array, &mut *error);
                 }
                 b"jumps" => {
                     flags |= 2;
-                    (*ctx).jumps = array_string(item.value.data.array, error);
+                    (*ctx).jumps = array_string(item.value.data.array, &mut *error);
                 }
                 b"bufs" => {
                     flags |= 4;
-                    (*ctx).bufs = array_string(item.value.data.array, error);
+                    (*ctx).bufs = array_string(item.value.data.array, &mut *error);
                 }
                 b"gvars" => {
                     flags |= 8;
-                    (*ctx).gvars = array_string(item.value.data.array, error);
+                    (*ctx).gvars = array_string(item.value.data.array, &mut *error);
                 }
                 b"funcs" => {
                     flags |= 32;

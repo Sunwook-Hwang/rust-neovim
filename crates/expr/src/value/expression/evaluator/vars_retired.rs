@@ -816,27 +816,23 @@ pub mod var_runtime_host {
     }
 }
 
-/// # Safety
-/// Retains the GC script count bridge of the retired `eval/vars.c`.
-pub unsafe extern "C" fn reovim_gc_script_count() -> i32 {
+pub fn reovim_gc_script_count() -> i32 {
+    // SAFETY: `script_items` is live on the editor main thread during GC.
     unsafe { (*script_items.get()).len }
 }
 
-/// # Safety
-/// Retains the GC script table bridge of the retired `eval/vars.c`.
-pub unsafe extern "C" fn reovim_gc_script_table(index: i32) -> *mut HashTable {
+pub fn reovim_gc_script_table(index: i32) -> *mut HashTable {
+    // SAFETY: `index` is in `1..=reovim_gc_script_count()` on the editor main thread.
     unsafe { ptr::addr_of_mut!((**script_item_slot(index)).dict.table) }
 }
 
-/// # Safety
-/// Retains the GC global table bridge of the retired `eval/vars.c`.
-pub unsafe extern "C" fn reovim_gc_global_table() -> *mut HashTable {
+pub fn reovim_gc_global_table() -> *mut HashTable {
+    // SAFETY: `GLOBVARDICT` is a live thread-local `Dict` on the editor main thread.
     unsafe { ptr::addr_of_mut!((*GLOBVARDICT.with(core::cell::UnsafeCell::get)).table) }
 }
 
-/// # Safety
-/// Retains the GC vim table bridge of the retired `eval/vars.c`.
-pub unsafe extern "C" fn reovim_gc_vim_table() -> *mut HashTable {
+pub fn reovim_gc_vim_table() -> *mut HashTable {
+    // SAFETY: `VIMVARDICT` is a live thread-local `Dict` on the editor main thread.
     unsafe { ptr::addr_of_mut!((*VIMVARDICT.with(core::cell::UnsafeCell::get)).table) }
 }
 
@@ -881,19 +877,9 @@ macro_rules! eval_entry {
 }
 
 macro_rules! gc_entry {
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::super::gc::$target(reovim_gc_host() $(, $arg)*) }
-        }
-    };
     (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Internal Rust entry point of the retired `eval/vars.c`.
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::super::gc::$target(reovim_gc_host() $(, $arg)*) }
+        pub fn $name($($arg: $ty),*) -> $ret {
+            super::super::gc::$target($($arg),*)
         }
     };
 }

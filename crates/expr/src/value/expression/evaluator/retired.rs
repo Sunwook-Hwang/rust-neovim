@@ -154,14 +154,14 @@ entry!(internal "callback_from_typval",callback_from_typval,(callback:*mut c_voi
 entry!(internal "get_callback_depth",get_callback_depth,()->i32,crate::value::expression::evaluator::lifecycle::reovim_lifecycle_callback_depth(host!(reovim_lifecycle_host)));
 entry!(internal "callback_call",callback_call,(callback:*mut c_void, argc:i32, argv:*mut c_void, ret:*mut c_void)->bool,crate::value::expression::evaluator::reovim_callback_call(callback.cast(), argc, argv.cast(), ret.cast()));
 entry!(internal "set_ref_in_callback",set_ref_in_callback,(callback:*mut c_void, copy_id:i32, hash_stack:*mut c_void, list_stack:*mut c_void)->bool,crate::value::expression::evaluator::reovim_set_ref_in_callback(callback.cast(), copy_id, hash_stack.cast(), list_stack.cast()));
-entry!(internal "find_timer_by_nr",find_timer_by_nr,(number:i64)->*mut c_void,crate::value::expression::evaluator::timer::reovim_timer_find(host!(reovim_timer_host), number).cast());
+entry!(safe internal "find_timer_by_nr",find_timer_by_nr,(number:i64)->*mut c_void,crate::value::expression::evaluator::timer::reovim_timer_find(number).cast());
 entry!(internal "add_timer_info",add_timer_info,(ret:*mut c_void, t:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_info(host!(reovim_timer_host), ret.cast(), t.cast()));
 entry!(internal "add_timer_info_all",add_timer_info_all,(ret:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_info_all(host!(reovim_timer_host), ret.cast()));
 entry!(internal "timer_due_cb",timer_due_cb,(watcher:*mut c_void, data:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_due(host!(reovim_timer_host), watcher.cast(), data.cast()));
 entry!(internal "timer_start",timer_start,(timeout:i64, repeat:i32, callback:*const c_void)->u64,crate::value::expression::evaluator::timer::reovim_timer_start(host!(reovim_timer_host), timeout, repeat, callback.cast()));
 entry!(internal "timer_stop",timer_stop,(t:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_stop(host!(reovim_timer_host), t.cast()));
-entry!(internal "timer_stop_all",timer_stop_all,()->(),crate::value::expression::evaluator::timer::reovim_timer_stop_all(host!(reovim_timer_host)));
-entry!("timer_teardown",timer_teardown,()->(),crate::value::expression::evaluator::timer::reovim_timer_teardown(host!(reovim_timer_host)));
+entry!(safe internal "timer_stop_all",timer_stop_all,()->(),crate::value::expression::evaluator::timer::reovim_timer_stop_all());
+entry!("timer_teardown",timer_teardown,()->(),crate::value::expression::evaluator::timer::reovim_timer_teardown());
 entry!(internal "save_tv_as_string",save_tv_as_string,(tv:*mut c_void, length:*mut c_void, endnl:bool, crlf:bool)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_save_string(host!(reovim_system_host), tv.cast(), length.cast(), endnl, crlf).cast());
 entry!(internal "buf_byteidx_to_charidx",buf_byteidx_to_charidx,(buffer:*mut c_void, line:i32, byte:i32)->i32,crate::value::expression::evaluator::parser::reovim_buf_byteidx_to_charidx(buffer.cast(), line, byte));
 entry!(internal "buf_charidx_to_byteidx",buf_charidx_to_byteidx,(buffer:*mut c_void, line:i32, character:i32)->i32,crate::value::expression::evaluator::parser::reovim_buf_charidx_to_byteidx(buffer.cast(), line, character));

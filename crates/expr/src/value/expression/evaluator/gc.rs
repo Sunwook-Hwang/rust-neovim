@@ -272,7 +272,7 @@ pub unsafe extern "C" fn reovim_gc_item(
     unsafe { set_ref_in_item(tv, id, hash, list) }
 }
 
-unsafe fn free_unref_items(id: i32) -> bool {
+fn free_unref_items(id: i32) -> bool {
     // SAFETY: Runs on the editor main thread with exclusive access to the global GC dict/list chains.
     unsafe {
         let mut freed = false;
@@ -314,13 +314,11 @@ unsafe fn free_unref_items(id: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_globals(host: *const GcHost, id: i32) -> i32 {
+pub fn reovim_gc_globals(id: i32) -> i32 {
     // SAFETY: Global variable table is live on the editor main thread.
     unsafe {
         i32::from(reovim_gc_hash(
-            host,
+            crate::value::expression::evaluator::eval_host::gc(),
             hosts::reovim_gc_global_table(),
             id,
             ptr::null_mut(),
@@ -328,18 +326,22 @@ pub unsafe extern "C" fn reovim_gc_globals(host: *const GcHost, id: i32) -> i32 
     }
 }
 
-/// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_vimvars(host: *const GcHost, id: i32) -> bool {
+pub fn reovim_gc_vimvars(id: i32) -> bool {
     // SAFETY: Vim variable table is live on the editor main thread.
-    unsafe { reovim_gc_hash(host, hosts::reovim_gc_vim_table(), id, ptr::null_mut()) }
+    unsafe {
+        reovim_gc_hash(
+            crate::value::expression::evaluator::eval_host::gc(),
+            hosts::reovim_gc_vim_table(),
+            id,
+            ptr::null_mut(),
+        )
+    }
 }
 
-/// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_scripts(host: *const GcHost, id: i32) -> bool {
+pub fn reovim_gc_scripts(id: i32) -> bool {
     // SAFETY: Script variable tables `1..=count` are live on the editor main thread.
     unsafe {
+        let host = crate::value::expression::evaluator::eval_host::gc();
         let mut abort = false;
         for i in 1..=hosts::reovim_gc_script_count() {
             abort = abort
@@ -349,7 +351,7 @@ pub unsafe extern "C" fn reovim_gc_scripts(host: *const GcHost, id: i32) -> bool
     }
 }
 
-pub unsafe fn collect(testing: bool) -> bool {
+pub fn collect(testing: bool) -> bool {
     // SAFETY: Invokes `reovim_gc_collect` with the canonical GC host on the editor main thread.
     unsafe {
         reovim_gc_collect(
@@ -361,7 +363,7 @@ pub unsafe fn collect(testing: bool) -> bool {
 
 /// # Safety
 /// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -> bool {
+pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) -> bool {
     // SAFETY: Runs full mark-and-sweep GC over all editor roots on the main thread.
     unsafe {
         if !testing {
@@ -380,7 +382,7 @@ pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -
         }
         let id = super::retired::get_copyID();
         let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
-        abort = abort || reovim_gc_scripts(host, id);
+        abort = abort || reovim_gc_scripts(id);
         let mut buffer = (*crate::startup::globals_retired::firstbuf
             .get()
             .cast_const()
@@ -484,7 +486,7 @@ pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -
                 );
             tab = *tab.add(TAB_OFFSETS[0]).cast::<*mut u8>();
         }
-        abort = abort || reovim_gc_globals(host, id) != 0;
+        abort = abort || reovim_gc_globals(id) != 0;
         abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);
         abort = abort || userfunc::reovim_user_set_ref_in_functions(id);
         extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
@@ -528,7 +530,7 @@ pub unsafe extern "C" fn reovim_gc_collect(host: *const GcHost, testing: bool) -
             }
         }
         abort = abort || userfunc::reovim_user_set_ref_in_func_args(id);
-        abort = abort || reovim_gc_vimvars(host, id);
+        abort = abort || reovim_gc_vimvars(id);
         abort = abort || crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
         if !abort {
             let freed = free_unref_items(id);

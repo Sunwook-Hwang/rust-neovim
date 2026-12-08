@@ -269,21 +269,16 @@ fn emit_source_message(command: &CStr) {
     }
 }
 
-/// # Safety
-/// Ex command storage and execution retain the Native nesting state.
-pub(crate) unsafe fn reovim_debug_command(command: *mut ExCommand) {
+pub(crate) fn reovim_debug_command(command: &ExCommand) {
     let saved = reovim_base::editor_globals::debug_break_level();
     reovim_base::editor_globals::set_debug_break_level(9999);
     // SAFETY: `command` is a live `ExCommand` with a valid NUL-terminated `arg` pointer.
-    unsafe { retired::do_cmdline_cmd((*command).arg.cast()) };
+    unsafe { retired::do_cmdline_cmd(command.arg.cast()) };
     reovim_base::editor_globals::set_debug_break_level(saved);
 }
 
-/// # Safety
-/// Ex address fields match Native exarg_T.
-pub(crate) unsafe fn reovim_debug_greedy(command: *const ExCommand) {
-    // SAFETY: `command` is a live `ExCommand` pointer.
-    let greedy = unsafe { (*command).address_count == 0 || (*command).lastline != 0 };
+pub(crate) fn reovim_debug_greedy(command: &ExCommand) {
+    let greedy = command.address_count == 0 || command.lastline != 0;
     retired::debug_greedy_set(greedy);
 }
 
@@ -310,22 +305,18 @@ fn tv_to_owned_cstr(tv: Option<&OwnedTv>) -> Option<OwnedCStr> {
     OwnedCStr::from_raw(unsafe { parser::reovim_typval_tostring(ptr, true) })
 }
 
-/// # Safety
-/// Breakpoint name remains borrowed until the Native command consumes it.
-pub(crate) unsafe fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
+pub(crate) fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
     retired::debug_breakpoint_name_set(name);
     retired::debug_breakpoint_lnum_set(line);
 }
 
-/// # Safety
-/// Ex command fields and breakpoint state match Native storage, including reentrant debug entry.
-pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
+pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
     retired::debug_skipped_set(false);
     let name = retired::debug_breakpoint_name_get();
-    // SAFETY: `command` is a live `ExCommand*`; `name` (if non-null) is a valid NUL-terminated C string.
+    // SAFETY: `command` is a live `ExCommand`; `name` (if non-null) is a valid NUL-terminated C string.
     unsafe {
         if !name.is_null() {
-            if (*command).skip == 0 {
+            if command.skip == 0 {
                 let cstr = CStr::from_ptr(name.cast());
                 let (prefix, suffix) = if cstr.to_bytes().starts_with(&SNR) {
                     (c"<SNR>", CStr::from_ptr(name.add(3).cast()))
@@ -338,7 +329,7 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
                     name: suffix,
                 });
                 retired::debug_breakpoint_name_set(ptr::null_mut());
-                reovim_debug_loop((*command).command);
+                reovim_debug_loop(command.command);
             } else {
                 retired::debug_skipped_set(true);
                 retired::debug_skipped_name_set(name);
@@ -347,8 +338,8 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
         } else if reovim_base::editor_globals::ex_nesting_level()
             <= reovim_base::editor_globals::debug_break_level()
         {
-            if (*command).skip == 0 {
-                reovim_debug_loop((*command).command);
+            if command.skip == 0 {
+                reovim_debug_loop(command.command);
             } else {
                 retired::debug_skipped_set(true);
                 retired::debug_skipped_name_set(ptr::null_mut());
@@ -357,20 +348,18 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
     }
 }
 
-/// # Safety
-/// The caller supplies a skipped Native command; interrupt state is restored in original order.
-pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool {
+pub(crate) fn reovim_debug_check_skipped(command: &mut ExCommand) -> bool {
     if !retired::debug_skipped_get() {
         return false;
     }
-    // SAFETY: `got_int` and `command` are live main-thread pointers.
+    // SAFETY: `got_int` is a live main-thread pointer.
     unsafe {
         let interrupted = *retired::got_int();
         *retired::got_int() = false;
         retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
-        (*command).skip = 0;
+        command.skip = 0;
         reovim_debug_check_breakpoint(command);
-        (*command).skip = 1;
+        command.skip = 1;
         *retired::got_int() |= interrupted;
     }
     true
@@ -712,17 +701,10 @@ fn resolve_break_spec(arg: &CStr, table: BreakTable) -> Option<ResolvedSpec> {
     }
 }
 
-/// # Safety
-/// Ex command and Native debug tables retain ownership through registration callbacks.
-pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
-    // SAFETY: `command` is a live `ExCommand*` with valid `index`, `arg`, and `force`.
-    let (cmd_index, arg, force) = unsafe {
-        (
-            (*command).index,
-            CStr::from_ptr((*command).arg.cast()),
-            (*command).force != 0,
-        )
-    };
+pub(crate) fn reovim_debug_add(command: &ExCommand) {
+    // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
+    let arg = unsafe { CStr::from_ptr(command.arg.cast()) };
+    let (cmd_index, force) = (command.index, command.force != 0);
     let table = if cmd_index == CMD_PROFILE {
         BreakTable::Profiling
     } else {
@@ -819,11 +801,10 @@ fn find_delete_index_in_entries(
     find_delete_index(&keys, target)
 }
 
-/// # Safety
-/// Native breakpoint allocations and regex programs are released once per removed entry.
-pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
-    // SAFETY: `command` is a live `ExCommand*` with valid `index` and NUL-terminated `arg`.
-    let (cmd_index, arg) = unsafe { ((*command).index, CStr::from_ptr((*command).arg.cast())) };
+pub(crate) fn reovim_debug_delete(command: &ExCommand) {
+    // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
+    let arg = unsafe { CStr::from_ptr(command.arg.cast()) };
+    let cmd_index = command.index;
     let arg_bytes = arg.to_bytes();
     let table = if cmd_index == CMD_PROFDEL {
         BreakTable::Profiling
@@ -888,7 +869,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
 }
 
 /// # Safety
-/// Breakpoint names and shared filename buffer remain valid through message callbacks.
+/// Entry-point bridge for the C-exported `ex_breaklist` symbol.
 pub(crate) unsafe fn reovim_debug_list() {
     let snapshot: Vec<BreakKey> = retired::with_table(BreakTable::Breakpoints, |entries| {
         entries.iter().map(|e| e.key.clone()).collect()

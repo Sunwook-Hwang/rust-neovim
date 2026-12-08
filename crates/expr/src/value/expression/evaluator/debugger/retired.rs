@@ -575,18 +575,19 @@ macro_rules! entry {
     };
 }
 entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(cmd));
-entry!("ex_debug",entry_ex_debug,(eap:*mut ExCommand)->(),reovim_debug_command(eap));
+entry!("ex_debug",entry_ex_debug,(eap:*mut ExCommand)->(),reovim_debug_command(&*eap));
 entry!(internal "dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
-    reovim_debug_check_breakpoint(eap));
+    reovim_debug_check_breakpoint(&*eap));
 entry!(internal "dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)->bool,
-    reovim_debug_check_skipped(eap));
-entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut ExCommand)->(),reovim_debug_add(eap));
-entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_debug_greedy(eap));
-entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_delete(eap));
+    reovim_debug_check_skipped(&mut *eap));
+entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut ExCommand)->(),reovim_debug_add(&*eap));
+entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_debug_greedy(&*eap));
+entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_delete(&*eap));
 entry!("ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
 entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
     reovim_debug_find_breakpoint(file,fname,after));
 entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
     reovim_debug_has_profiling(file,fname,fp));
-entry!(internal "dbg_breakpoint",entry_dbg_breakpoint,(name:*mut u8,lnum:i32)->(),
-    reovim_debug_breakpoint(name,lnum));
+pub fn entry_dbg_breakpoint(name: *mut u8, lnum: i32) {
+    reovim_debug_breakpoint(name, lnum);
+}

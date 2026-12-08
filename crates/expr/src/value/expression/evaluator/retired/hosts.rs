@@ -517,12 +517,12 @@ fn aucmd_windows() -> *const crate::decoration::NativeVec<AutocmdWindow> {
     globals::aucmd_win_vec.get().cast_const().cast()
 }
 
-pub(crate) unsafe extern "C" fn reovim_gc_autocmd_count() -> i32 {
-    // AUCMD_WIN_COUNT: `(int)aucmd_win_vec.size`
+pub(crate) fn reovim_gc_autocmd_count() -> i32 {
+    // SAFETY: `aucmd_win_vec` is live on the editor main thread during GC.
     unsafe { (*aucmd_windows()).size as i32 }
 }
-pub(crate) unsafe extern "C" fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
-    // `aucmd_win[index].auc_win`
+pub(crate) fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
+    // SAFETY: `index` is within `0..reovim_gc_autocmd_count()` on the editor main thread.
     unsafe {
         (*(*aucmd_windows()).items.add(index as usize))
             .window
@@ -553,7 +553,8 @@ pub(crate) unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *c
     // SAFETY: `cursor` is a valid mark iterator cursor; `name` and `mark` are valid out-params.
     unsafe { mark_global_iter(cursor, (&raw mut name).cast(), (&raw mut mark).cast()) }
 }
-pub(crate) unsafe extern "C" fn reovim_gc_aborted() {
+pub(crate) fn reovim_gc_aborted() {
+    // SAFETY: Main-thread verbose diagnostic with static NUL-terminated message.
     unsafe {
         verb_msg(
             c"Not enough memory to set references, garbage collection aborted!"
@@ -573,8 +574,8 @@ pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, da
         )
     }
 }
-pub(crate) unsafe extern "C" fn reovim_timer_new_queue() -> *mut c_void {
-    // `multiqueue_new_child(main_loop.events)`
+pub(crate) fn reovim_timer_new_queue() -> *mut c_void {
+    // SAFETY: `main_loop` is initialized on the editor main thread.
     unsafe {
         let events = crate::event::runtime::LOOP_EVENTS;
         crate::event::multiqueue::entry_multiqueue_new_child(read(

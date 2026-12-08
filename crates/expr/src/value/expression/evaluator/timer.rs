@@ -87,9 +87,7 @@ unsafe fn timer_decref(t: *mut TimerRecord) {
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_find(_host: *const TimerHost, number: i64) -> *mut u8 {
+pub fn reovim_timer_find(number: i64) -> *mut u8 {
     // SAFETY: Global `timers` map is live on the editor main thread.
     unsafe {
         let key = number as u64;
@@ -315,11 +313,12 @@ pub unsafe extern "C" fn reovim_timer_due(
     }
 }
 
-/// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_stop_all(host: *const TimerHost) {
+pub fn reovim_timer_stop_all() {
     // SAFETY: Global `timers` map is live on the editor main thread.
     unsafe {
+        let host =
+            (&raw const crate::value::expression::evaluator::retired::hosts::reovim_timer_host)
+                .cast::<TimerHost>();
         let map = timer_map();
         let count = (*map).set.hash.keys as usize;
         let values = if count == 0 {
@@ -334,10 +333,9 @@ pub unsafe extern "C" fn reovim_timer_stop_all(host: *const TimerHost) {
 }
 
 /// # Safety
-/// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-pub unsafe extern "C" fn reovim_timer_teardown(host: *const TimerHost) {
-    // SAFETY: Stops all active timers during shutdown on the editor main thread.
-    unsafe { reovim_timer_stop_all(host) }
+/// Entry-point bridge for the C-exported `timer_teardown` symbol.
+pub unsafe fn reovim_timer_teardown() {
+    reovim_timer_stop_all();
 }
 
 /// # Safety
@@ -358,7 +356,7 @@ pub unsafe extern "C" fn reovim_f_timer_info(
             return;
         }
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        let raw = reovim_timer_find(host, id).cast::<TimerRecord>();
+        let raw = reovim_timer_find(id).cast::<TimerRecord>();
         if !raw.is_null() && (*raw).is_visible() {
             reovim_timer_info(host, ret, raw.cast());
         }
@@ -368,7 +366,7 @@ pub unsafe extern "C" fn reovim_f_timer_info(
 /// # Safety
 /// Host layouts and callbacks obey native main-thread timer lifetime contracts.
 pub unsafe extern "C" fn reovim_f_timer_pause(
-    host: *const TimerHost,
+    _host: *const TimerHost,
     args: *mut Value,
     _ret: *mut Value,
 ) {
@@ -382,7 +380,7 @@ pub unsafe extern "C" fn reovim_f_timer_pause(
         }
         let paused = TypvalRef::from_ref(&*args.add(1)).get_number_or_minus_one() != 0;
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        let raw = reovim_timer_find(host, id).cast::<TimerRecord>();
+        let raw = reovim_timer_find(id).cast::<TimerRecord>();
         if !raw.is_null() {
             let timer = &mut *raw;
             let old = timer.paused;
@@ -448,7 +446,7 @@ pub unsafe extern "C" fn reovim_f_timer_stop(
             return;
         }
         let id = TypvalRef::from_ref(&*args).get_number_or_minus_one();
-        let t = reovim_timer_find(host, id);
+        let t = reovim_timer_find(id);
         if !t.is_null() {
             reovim_timer_stop(host, t);
         }
@@ -458,12 +456,11 @@ pub unsafe extern "C" fn reovim_f_timer_stop(
 /// # Safety
 /// Host layouts and callbacks obey native main-thread timer lifetime contracts.
 pub unsafe extern "C" fn reovim_f_timer_stopall(
-    host: *const TimerHost,
+    _host: *const TimerHost,
     _args: *mut Value,
     _ret: *mut Value,
 ) {
-    // SAFETY: Stops all active timers on the editor thread.
-    unsafe { reovim_timer_stop_all(host) }
+    reovim_timer_stop_all();
 }
 
 #[cfg(test)]
