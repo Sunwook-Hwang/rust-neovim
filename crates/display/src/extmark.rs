@@ -141,10 +141,10 @@ pub unsafe extern "C" fn extmark_set(
                     (*raw_key(&itr)).flags |= flags;
                     (*raw_key(&itr)).decor =
                         mem::transmute::<decoration::InlineData, marktree::DecorData>(d.data);
-                    marktree_revise_meta(tree(b), &itr, old);
+                    marktree_revise_meta(&mut *tree(b), &itr, old);
                     revised = true;
                 } else {
-                    marktree_del_itr(tree(b), &mut itr, false);
+                    marktree_del_itr(&mut *tree(b), &mut itr, false);
                     if old.flags & INVALID == 0 {
                         decoration::reovim_buf_decor_remove(
                             b,
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn extmark_set(
                 flags,
                 decor: mem::transmute::<decoration::InlineData, marktree::DecorData>(d.data),
             };
-            marktree_put(tree(b), mark, end_row, end_col, end_right);
+            marktree_put(&mut *tree(b), mark, end_row, end_col, end_right);
             crate::decoration_lifecycle::reovim_decor_state_invalidate(b);
         }
         if decor_flags != 0 || d.ext {
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn extmark_setraw(
     // SAFETY: Caller passes a live buffer `b` and marktree key id from undo metadata.
     unsafe {
         let mut itr = Iter::default();
-        let key = marktree_lookup(tree(b), id, &mut itr);
+        let key = marktree_lookup(&mut *tree(b), id, Some(&mut itr));
         let moving = key.pos != (Pos { row, col });
         if key.pos.row < 0 || (!moving && !invalid) {
             return;
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn extmark_setraw(
             decoration::reovim_decor_redraw(b, key.pos.row, key.pos.row, key.pos.col, decor(key));
         }
         let mut altitr = itr;
-        let alt = marktree_get_alt(tree(b), key, &mut altitr);
+        let alt = marktree_get_alt(&mut *tree(b), key, Some(&mut altitr));
         let (mut row1, mut row2) = (0, 0);
         let count_signs = key.flags & INVALID == 0
             && key.flags & (1 << 9) != 0
@@ -213,9 +213,9 @@ pub unsafe extern "C" fn extmark_setraw(
             (*raw_key(&itr)).flags &= !INVALID;
             (*raw_key(&altitr)).flags &= !INVALID;
             if key.flags & END != 0 {
-                marktree_revise_meta(tree(b), &altitr, alt);
+                marktree_revise_meta(&mut *tree(b), &altitr, alt);
             } else {
-                marktree_revise_meta(tree(b), &itr, key);
+                marktree_revise_meta(&mut *tree(b), &itr, key);
             }
         } else if count_signs {
             row1 = alt.pos.row.min(key.pos.row.min(row));
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn extmark_setraw(
             signs(b, row1, row2.min((*lines(*current_buf())).count - 1), 1);
         }
         if moving {
-            marktree_move(tree(b), &mut itr, row, col);
+            marktree_move(&mut *tree(b), &mut itr, row, col);
         }
         if invalid {
             decoration::reovim_buf_put_decor(
@@ -256,11 +256,11 @@ pub unsafe extern "C" fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Ke
     unsafe {
         debug_assert!(key.pos.row >= 0);
         let mut otherkey = key;
-        let other = marktree_del_itr(tree(b), itr, false);
+        let other = marktree_del_itr(&mut *tree(b), &mut *itr, false);
         if other != 0 {
-            otherkey = marktree_lookup(tree(b), other, itr);
+            otherkey = marktree_lookup(&mut *tree(b), other, Some(&mut *itr));
             debug_assert!(otherkey.pos.row >= 0);
-            marktree_del_itr(tree(b), itr, false);
+            marktree_del_itr(&mut *tree(b), &mut *itr, false);
             if restore {
                 marktree_itr_get(tree(b), key.pos.row, key.pos.col, itr);
             }
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn extmark_clear(
                 marktree_itr_next(tree(b), &mut itr);
             }
             if can_bulk_clear {
-                marktree::marktree_clear(tree(b));
+                marktree::marktree_clear(&mut *tree(b));
                 maps::reovim_map_destroy(map);
                 ptr::write_bytes(map, 0, 1);
                 if saw_any {
@@ -488,7 +488,7 @@ pub unsafe fn extmark_get(
             }
         } else {
             marktree_itr_get_ext(
-                tree(b),
+                &mut *tree(b),
                 Pos {
                     row: first.0,
                     col: first.1,
@@ -496,8 +496,8 @@ pub unsafe fn extmark_get(
                 &mut itr,
                 reverse,
                 false,
-                ptr::null_mut(),
-                ptr::null(),
+                None,
+                None,
             );
         }
         while (array.size as i64) < amount {
@@ -507,11 +507,11 @@ pub unsafe fn extmark_get(
                 break;
             }
             if mark.flags & END == 0 && selected(mark, ns, filter) {
-                let end = marktree_get_alt(tree(b), mark, ptr::null_mut());
+                let end = marktree_get_alt(&mut *tree(b), mark, None);
                 push(&mut array, pair(mark, end));
             }
             if reverse {
-                marktree_itr_prev(tree(b), &mut itr);
+                marktree_itr_prev(&mut itr);
             } else {
                 marktree_itr_next(tree(b), &mut itr);
             }
@@ -528,7 +528,7 @@ pub unsafe extern "C" fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pa
             return pair(mark, mark);
         }
         debug_assert!(mark.pos.row >= 0);
-        pair(mark, marktree_get_alt(tree(b), mark, ptr::null_mut()))
+        pair(mark, marktree_get_alt(&mut *tree(b), mark, None))
     }
 }
 /// # Safety
@@ -548,7 +548,7 @@ pub unsafe extern "C" fn extmark_free_all(b: *mut c_void) {
             }
             marktree_itr_next(tree(b), &mut itr);
         }
-        marktree::marktree_clear(tree(b));
+        marktree::marktree_clear(&mut *tree(b));
         *field::<i32>(b, decoration::Decorations.buf_sign_max()) = 0;
         ptr::write_bytes(
             field::<i32>(b, decoration::Decorations.buf_sign_count()),
@@ -651,7 +651,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
                 && mark.flags & END == 0
             {
                 let mut enditr = itr;
-                let end = marktree_get_altpos(tree(b), mark, &mut enditr);
+                let end = marktree_get_altpos(&mut *tree(b), mark, Some(&mut enditr));
                 let paired = mark.flags & PAIRED != 0;
                 if should_invalidate_on_splice_delete(
                     mark.pos.row,
@@ -673,7 +673,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
                     (*raw_key(&itr)).flags |= INVALID;
                     (*raw_key(&enditr)).flags |= INVALID;
                     marktree::note_invalidated_mark();
-                    marktree_revise_meta(tree(b), &itr, mark);
+                    marktree_revise_meta(&mut *tree(b), &itr, mark);
                     decoration::reovim_buf_decor_remove(
                         b,
                         mark.pos.row,
@@ -965,7 +965,7 @@ pub unsafe extern "C" fn extmark_splice_impl(
                 signs(b, row, (count - 1).min(row + old_row), 1);
                 *previous = 0;
             }
-            marktree_splice(t, row, col, old_row, old_col, new_row, new_col);
+            marktree_splice(&mut *t, row, col, old_row, old_col, new_row, new_col);
             if old_row > 0 || new_row > 0 {
                 signs(b, row, ((*lines(b)).count - 1).min(row + new_row), 0);
             }
@@ -1076,7 +1076,15 @@ pub unsafe extern "C" fn extmark_move_region(
         let row1 = row.min(new_row);
         let row2 = row.max(new_row) + extent_row;
         signs(b, row1, row2, 1);
-        marktree_move_region(tree(b), row, col, extent_row, extent_col, new_row, new_col);
+        marktree_move_region(
+            &mut *tree(b),
+            row,
+            col,
+            extent_row,
+            extent_col,
+            new_row,
+            new_col,
+        );
         signs(b, row1, row2, 0);
         crate::storage::updates::reovim_update_splice(
             b,

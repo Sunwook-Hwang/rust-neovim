@@ -755,44 +755,23 @@ pub fn meta_apply_delta(
     }
 }
 
-/// # Safety
-/// `node` is a live mark-tree node.
 #[inline]
-pub(crate) unsafe fn marktree_getp_aux_ref(node: *const Node, key: &Key) -> i32 {
-    // SAFETY: Caller guarantees `node` is a live mark-tree node with `count` valid keys.
-    unsafe {
-        let n = &*node;
-        search_keys(&n.keys[..n.count as usize], key).0
-    }
+pub(crate) fn marktree_getp_aux_ref(node: &Node, key: &Key) -> i32 {
+    search_keys(&node.keys[..node.count as usize], key).0
 }
 
-/// # Safety
-/// `node` is a live mark-tree node; optional match is writable.
-#[inline]
-pub unsafe fn marktree_getp_aux(node: *const Node, key: Key, matched: *mut bool) -> i32 {
-    // SAFETY: Caller guarantees `node` is live and `matched`, if non-null, is writable.
-    unsafe {
-        let n = &*node;
-        let (idx, found) = search_keys(&n.keys[..n.count as usize], &key);
-        if !matched.is_null() {
-            *matched = found;
-        }
-        idx
-    }
-}
 /// # Safety
 /// Only internal nodes have allocated trailing `Inner` storage.
 pub unsafe fn inner(node: *mut Node) -> *mut Inner {
     // SAFETY: Caller guarantees `node` is an internal node allocated with trailing `Inner`.
     unsafe { ptr::addr_of_mut!((*node).inner).cast() }
 }
-/// # Safety
-/// Tree and hash storage are live and satisfy the Native map contract.
-pub unsafe fn id2node(tree: *mut Tree, id: u64) -> *mut Node {
-    // SAFETY: Caller guarantees `tree` and its `index` map are live.
+
+pub(crate) fn id2node(tree: &mut Tree, id: u64) -> *mut Node {
+    // SAFETY: `tree` is a valid mutable `Tree` whose `index` map stores `*mut Node` values keyed by `u64`.
     unsafe {
         let value = maps::reovim_map_ref(
-            ptr::addr_of_mut!((*tree).index),
+            &mut tree.index,
             ptr::addr_of!(id).cast(),
             8,
             1,
@@ -806,15 +785,14 @@ pub unsafe fn id2node(tree: *mut Tree, id: u64) -> *mut Node {
         }
     }
 }
-/// # Safety
-/// Key belongs to the live node; map reallocations do not retain pointers to its slots.
-pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
-    // SAFETY: Caller guarantees `tree` and `node` are live and `index < (*node).count`.
+
+pub(crate) fn refkey(tree: &mut Tree, key: Key, node: *mut Node) {
+    let id = lookup_key(key);
+    let initial = ptr::null_mut::<Node>();
+    // SAFETY: `tree.index` is a live `u64 -> *mut Node` map; storing the pointer value does not dereference `node`.
     unsafe {
-        let id = lookup_key((*node).keys[index as usize]);
-        let initial = ptr::null_mut::<Node>();
         let slot = maps::reovim_map_put_ref(
-            ptr::addr_of_mut!((*tree).index),
+            &mut tree.index,
             ptr::addr_of!(id).cast(),
             8,
             1,
@@ -826,17 +804,17 @@ pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
         *slot.cast::<*mut Node>() = node;
     }
 }
-/// # Safety
-/// Tree host allocation may release unrelated storage but must not invalidate this live tree.
-pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool) -> *mut Node {
-    // SAFETY: Caller guarantees `tree` is live and allocator is initialized.
-    unsafe {
-        let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
+
+pub(crate) fn marktree_alloc_node(tree: &mut Tree, internal: bool) -> *mut Node {
+    let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
+    // SAFETY: `reovim_xcalloc` returns zeroed storage for `Node` (+ `Inner` if `internal`); `intersect` is initialized in place.
+    let node = unsafe {
         let node = allocation::reovim_xcalloc(1, size).cast::<Node>();
         ptr::addr_of_mut!((*node).intersect).write(Intersection::new());
-        (*tree).node_count += 1;
         node
-    }
+    };
+    tree.node_count += 1;
+    node
 }
 /// # Safety
 /// Node is live; internal child metadata counts have been maintained.
@@ -878,17 +856,17 @@ pub unsafe fn bubble_up(node: *mut Node) {
 }
 /// # Safety
 /// Node is unlinked and its heap intersection belongs to this tree.
-pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node) {
+pub unsafe fn marktree_free_node(tree: &mut Tree, node: *mut Node) {
     // SAFETY: Caller guarantees `node` is unlinked and exclusively owned by `tree`.
     unsafe {
         ptr::drop_in_place(ptr::addr_of_mut!((*node).intersect));
         crate::garray::ga_free(node.cast());
-        (*tree).node_count -= 1;
     }
+    tree.node_count -= 1;
 }
 /// # Safety
 /// Subtree ownership is exclusive and child pointers form a valid finite tree.
-pub unsafe fn marktree_free_subtree(tree: *mut Tree, node: *mut Node) {
+pub unsafe fn marktree_free_subtree(tree: &mut Tree, node: *mut Node) {
     // SAFETY: Caller guarantees `node` subtree is exclusively owned and acyclic.
     unsafe {
         if (*node).level != 0 {
@@ -899,20 +877,20 @@ pub unsafe fn marktree_free_subtree(tree: *mut Tree, node: *mut Node) {
         marktree_free_node(tree, node);
     }
 }
-/// # Safety
-/// Tree owns its node and map storage exclusively.
-pub unsafe fn marktree_clear(tree: *mut Tree) {
-    // SAFETY: Caller guarantees `tree` exclusively owns its nodes and index map.
+
+pub fn marktree_clear(tree: &mut Tree) {
+    // SAFETY: `tree` exclusively owns its root subtree and `index` map.
     unsafe {
-        if !(*tree).root.is_null() {
-            marktree_free_subtree(tree, (*tree).root);
-            (*tree).root = ptr::null_mut();
+        if !tree.root.is_null() {
+            let root = tree.root;
+            marktree_free_subtree(tree, root);
+            tree.root = ptr::null_mut();
         }
-        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index));
-        (*tree).key_count = 0;
-        (*tree).meta = [0; META_COUNT];
-        debug_assert!((*tree).node_count == 0);
+        maps::reovim_map_destroy(&mut tree.index);
     }
+    tree.key_count = 0;
+    tree.meta = [0; META_COUNT];
+    debug_assert!(tree.node_count == 0);
 }
 
 #[cfg(test)]
@@ -1089,6 +1067,36 @@ mod tests {
         assert_eq!(
             inspection::format_dot_node_name(Some("MTNode"), 1, 2),
             "MTNode_b2"
+        );
+    }
+
+    #[test]
+    fn safe_iterator_and_node_lookup_helpers() {
+        let mut a = Iter::default();
+        let mut b = Iter::default();
+        assert!(iterator::itr_eq(&a, &b));
+        a.index = 2;
+        assert!(!iterator::itr_eq(&a, &b));
+        b.index = 2;
+        assert!(iterator::itr_eq(&a, &b));
+
+        let mut node = Node {
+            count: 2,
+            level: 0,
+            parent_index: 0,
+            intersect: Intersection::new(),
+            parent: ptr::null_mut(),
+            keys: [invalid_key(); 19],
+            inner: [],
+        };
+        node.keys[0] = test_key(1, 3, 10, 0);
+        node.keys[1] = test_key(2, 5, 20, RIGHT);
+        assert_eq!(marktree_getp_aux_ref(&node, &test_key(1, 0, 0, 0)), -1);
+        assert_eq!(marktree_getp_aux_ref(&node, &test_key(1, 3, 0, 0)), 0);
+        assert_eq!(marktree_getp_aux_ref(&node, &test_key(2, 5, 0, RIGHT)), 1);
+        assert_eq!(
+            iterator::find_key_index_by_id(&node.keys[..2], lookup_key(node.keys[1])),
+            Some(1)
         );
     }
 }

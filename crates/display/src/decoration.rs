@@ -1552,11 +1552,14 @@ unsafe fn mark_end(
     iterator: *mut MarkIter,
     _h: &Decorations,
 ) -> MarkPos {
+    // SAFETY: Caller guarantees `tree` is live and `iterator`, if non-null, is writable.
     unsafe {
+        let it = mark_iter(iterator);
+        let itr_opt = if it.is_null() { None } else { Some(&mut *it) };
         let pos = crate::marktree::abi::reovim_mt_marktree_get_altpos(
-            tree.cast(),
+            &mut *tree.cast(),
             core::mem::transmute::<MarkKey, crate::marktree::Key>(key),
-            mark_iter(iterator),
+            itr_opt,
         );
         MarkPos {
             row: pos.row,
@@ -2478,9 +2481,9 @@ unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cur
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            (marks).cast(),
-            mark_iter(&mut iterator),
-            CONCEAL_FILTER.as_ptr(),
+            &*marks.cast(),
+            &mut *mark_iter(&mut iterator),
+            &CONCEAL_FILTER,
         );
         while !iterator.node.is_null() {
             let mark = mark_current(&mut iterator);
@@ -2625,9 +2628,9 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            (marks).cast(),
-            mark_iter(&mut iterator),
-            SIGN_FILTER.as_ptr(),
+            &*marks.cast(),
+            &mut *mark_iter(&mut iterator),
+            &SIGN_FILTER,
         );
         while !iterator.node.is_null() {
             let mark = mark_current(&mut iterator);
@@ -2754,9 +2757,9 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            (marks).cast(),
-            mark_iter(&mut iterator),
-            SIGN_TEXT_FILTER.as_ptr(),
+            &*marks.cast(),
+            &mut *mark_iter(&mut iterator),
+            &SIGN_TEXT_FILTER,
         );
         while !iterator.node.is_null() {
             let mark = mark_current(&mut iterator);
