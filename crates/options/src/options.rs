@@ -133,41 +133,34 @@ fn parse_string_flags(mut remaining: &[u8], values: &[&[u8]], list: bool) -> Opt
     }
     Some(flags)
 }
-unsafe fn string_flags(value: *const u8, values: *const *const u8, list: bool) -> Option<u32> {
+export!(reovim_opt_strings_flags, (value:*const u8, values:*const *const u8, output:*mut u32, list:bool) -> i32, {
     let mut stack_entries = [&b""[..]; 32];
     let mut count = 0usize;
     let mut overflow = Vec::new();
-    // SAFETY: `value` is a NUL-terminated C string and `values` is a NULL-terminated array of C strings.
-    let value_bytes = unsafe {
-        let mut index = 0usize;
-        loop {
-            let entry = *values.add(index);
-            if entry.is_null() {
-                break;
-            }
-            let entry_bytes = bytes(entry);
-            if index < stack_entries.len() {
-                stack_entries[index] = entry_bytes;
-                count += 1;
-            } else {
-                if overflow.is_empty() {
-                    overflow.extend_from_slice(&stack_entries);
-                }
-                overflow.push(entry_bytes);
-            }
-            index += 1;
+    let mut index = 0usize;
+    loop {
+        let entry = *values.add(index);
+        if entry.is_null() {
+            break;
         }
-        bytes(value)
-    };
+        let entry_bytes = bytes(entry);
+        if index < stack_entries.len() {
+            stack_entries[index] = entry_bytes;
+            count += 1;
+        } else {
+            if overflow.is_empty() {
+                overflow.extend_from_slice(&stack_entries);
+            }
+            overflow.push(entry_bytes);
+        }
+        index += 1;
+    }
     let slice = if overflow.is_empty() {
         &stack_entries[..count]
     } else {
         overflow.as_slice()
     };
-    parse_string_flags(value_bytes, slice, list)
-}
-export!(reovim_opt_strings_flags, (value:*const u8, values:*const *const u8, output:*mut u32, list:bool) -> i32, {
-    let Some(flags) = string_flags(value, values, list) else { return 0; };
+    let Some(flags) = parse_string_flags(bytes(value), slice, list) else { return 0; };
     if !output.is_null() { *output = flags; }
     1
 });
@@ -215,7 +208,7 @@ export!(reovim_check_signcolumn, (value:*mut u8, window:*mut c_void) -> i32, {
     let value = if !value.is_null() { value }
         else if let Some(w) = win { w.read(win::SIGN_OPTION) } else { crate::options::host::empty() };
     let text = bytes(value);
-    let in_sign_values = string_flags(value, SIGN_VALUES, false).is_some();
+    let in_sign_values = reovim_opt_strings_flags(value, SIGN_VALUES, ptr::null_mut(), false) != 0;
     let has_number = match win {
         Some(w) => w.read(win::NUMBER) != 0 || w.read(win::RELATIVENUMBER) != 0,
         None => false,
@@ -477,7 +470,7 @@ option_cb!(reovim_did_set_signcolumn, (args:*mut OptionSet) -> *const u8, {
     let variable = (*args).variable.cast::<*mut u8>();
     let old = (*args).old.string.data;
     if reovim_check_signcolumn(*variable, if variable == WindowRef::from_raw_unchecked(window).field(win::SIGN_OPTION) { window } else { ptr::null_mut() }) == 0 { return crate::options::host::invalid_argument(); }
-    if (*old == b'n' && *old.add(1) == b'u') || WindowRef::from_raw_unchecked(window).read(win::MIN_SIGN_WIDTH) == -2 {
+    if bytes(old).starts_with(b"nu") || WindowRef::from_raw_unchecked(window).read(win::MIN_SIGN_WIDTH) == -2 {
         *WindowRef::from_raw_unchecked(window).field(win::NRWIDTH_LINES) = 0;
     }
     ptr::null()
@@ -625,12 +618,13 @@ unsafe fn set_variable_tabstops(args: *mut OptionSet, offset: usize, fold: bool)
     unsafe {
         let value = option_text(args);
         let slot = field::<*mut i32>((*args).buffer, offset);
-        if *value == 0 || (*value == b'0' && *value.add(1) == 0) {
+        let value_bytes = bytes(value);
+        if value_bytes.is_empty() || value_bytes == b"0" {
             crate::allocation::xfree((*slot).cast());
             *slot = ptr::null_mut();
             return ptr::null();
         }
-        if !parse::validate_variable_tabstops(bytes(value)) {
+        if !parse::validate_variable_tabstops(value_bytes) {
             return crate::options::host::invalid_argument();
         }
         let old = *slot;
@@ -1800,7 +1794,7 @@ option_cb!(reovim_did_set_buftype, (args:*mut OptionSet) -> *const u8, {
     let window = (*args).window;
     let value: *mut u8 = BufferRef::from_raw_unchecked(buffer).read(buf::TYPE);
     let terminal: *mut c_void = BufferRef::from_raw_unchecked(buffer).read(buf::TERMINAL);
-    if terminal.is_null() != (*value != b't') || string_flags(value,BUFFER_TYPE_VALUES,false).is_none() { return crate::options::host::invalid_argument(); }
+    if terminal.is_null() != (*value != b't') || reovim_opt_strings_flags(value, BUFFER_TYPE_VALUES, ptr::null_mut(), false) == 0 { return crate::options::host::invalid_argument(); }
     if *value == b'p' {
         let empty = OptionValue{kind:2,data:OptionData{string:OptionString{data:c"".as_ptr().cast_mut().cast(),size:0}}};
         reovim_set_option_direct(COMMENTS_INDEX,empty,2,crate::options::NO_SCRIPT_ID);
@@ -1982,15 +1976,6 @@ pub struct LocalOptionField {
     pub condition: u8,
     pub offset: usize,
 }
-unsafe fn option_index(option: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `option` points to an element within the static options table.
-    unsafe {
-        (option
-            .cast::<u8>()
-            .offset_from(lifecycle::reovim_get_option(0).cast::<u8>())
-            / OPTION_SIZE as isize) as i32
-    }
-}
 /// # Safety
 /// `index` must be a valid option index and current buffer/window state must be live.
 pub unsafe fn option_variable(index: i32, flags: i32) -> *mut c_void {
@@ -2044,7 +2029,7 @@ unsafe fn option_effective_variable(
         {
             return global;
         }
-        let index = known_index.unwrap_or_else(|| option_index(option));
+        let index = known_index.unwrap_or_else(|| lifecycle::reovim_get_opt_idx(option));
         let entry = &crate::options::retired::LOCAL_OPTION_FIELDS[index as usize];
         let local = local_option_pointer(entry, buffer, window);
         if local.is_null() {
@@ -2087,7 +2072,7 @@ unsafe fn option_scope_variable(
             return load(option, OPTION_VAR);
         }
         if flags & 2 != 0 && !scopes.is_power_of_two() {
-            let index = known_index.unwrap_or_else(|| option_index(option));
+            let index = known_index.unwrap_or_else(|| lifecycle::reovim_get_opt_idx(option));
             let entry = &crate::options::retired::FORCED_LOCAL_OPTION_FIELDS[index as usize];
             let local = local_option_pointer(entry, buffer, window);
             if local.is_null() {
@@ -2781,18 +2766,24 @@ option_cb!(reovim_did_set_undofile, (args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 
-unsafe fn api_option_string_object(text: *const u8) -> crate::script::api_object::ApiObject {
-    // SAFETY: Caller guarantees `text` is null or a valid NUL-terminated static string.
-    unsafe {
-        crate::script::api_object::ApiObject {
-            kind: 4,
-            data: crate::script::api_object::ApiData {
-                string: crate::script::api_object::ApiString {
-                    data: text.cast_mut(),
-                    size: if text.is_null() { 0 } else { bytes(text).len() },
-                },
-            },
-        }
+fn api_option_string(text: Option<&[u8]>) -> crate::script::api_object::ApiString {
+    match text {
+        Some(slice) => crate::script::api_object::ApiString {
+            data: slice.as_ptr().cast_mut(),
+            size: slice.len(),
+        },
+        None => crate::script::api_object::ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+    }
+}
+fn api_option_string_object(text: Option<&[u8]>) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
+        kind: 4,
+        data: crate::script::api_object::ApiData {
+            string: api_option_string(text),
+        },
     }
 }
 fn api_option_cstr(text: &'static CStr) -> crate::script::api_object::ApiObject {
@@ -2831,7 +2822,7 @@ fn option_type_name(kind: i32) -> *const u8 {
     option_type_cstr(kind).as_ptr().cast()
 }
 export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void) -> crate::script::api_object::ApiDict, {
-    let index = option_index(option);
+    let index = lifecycle::reovim_get_opt_idx(option);
     let mut dict = crate::options::host::arena_dict(arena,13);
     let scopes = load::<u8>(option,OPTION_SCOPES);
     let scope = if scopes & 4 != 0 { c"buf" } else if scopes & 2 != 0 { c"win" } else { c"global" };
@@ -2844,9 +2835,11 @@ export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_voi
         if scopes & 2 != 0 { context = WindowRef::from_raw_unchecked(window).field(win::SCRIPT_CONTEXTS).offset(*indices.add(1)).read(); }
         if flags != 2 && context.id == 0 { context = load(option,OPTION_CONTEXT); }
     }
+    let name_ptr: *const u8 = load(option, OPTION_NAME);
+    let short_ptr: *const u8 = load(option, OPTION_SHORTNAME);
     let entries = [
-        (c"name",api_option_string_object(load(option,OPTION_NAME))),
-        (c"shortname",api_option_string_object(load(option,OPTION_SHORTNAME))),
+        (c"name", api_option_string_object((!name_ptr.is_null()).then(|| bytes(name_ptr)))),
+        (c"shortname", api_option_string_object((!short_ptr.is_null()).then(|| bytes(short_ptr)))),
         (c"scope",api_option_cstr(scope)),
         (c"global_local",api_option_bool(global_local_option(index))),
         (c"commalist",api_option_bool(option_flags & OPTION_COMMA != 0)),
@@ -2878,8 +2871,8 @@ export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::script::api_obj
     for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
         let value = reovim_vimoption2dict(option,1,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win(),arena);
-        let name_ptr = load::<*mut u8>(option, OPTION_NAME);
-        let key = crate::script::api_object::ApiString { data: name_ptr, size: if name_ptr.is_null() { 0 } else { bytes(name_ptr).len() } };
+        let name_ptr = load::<*const u8>(option, OPTION_NAME);
+        let key = api_option_string((!name_ptr.is_null()).then(|| bytes(name_ptr)));
         dict.items.add(index).write(crate::script::api_object::ApiPair{key,value:crate::script::api_object::ApiObject{kind:6,data:crate::script::api_object::ApiData{dict:value}}});
     }
     dict.size = OPTION_COUNT;
@@ -2993,7 +2986,7 @@ export!(reovim_escape_option_str_cmdline, (value:*mut u8) -> *mut u8, {
     crate::text_unicode::reovim_text_escape(value,*ESCAPE_CHARACTERS,92,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0,crate::options::retired::xmalloc)
 });
 export!(reovim_option_value2string, (option:*mut c_void, flags:i32) -> (), {
-    let index = option_index(option);
+    let index = lifecycle::reovim_get_opt_idx(option);
     let variable = option_variable(index,flags);
     debug_assert!(!variable.is_null());
     let name_buf = core::slice::from_raw_parts_mut(crate::options::host::name_buffer(), PATH_CAPACITY);
@@ -3839,8 +3832,9 @@ pub mod host {
 #[cfg(test)]
 mod optval_tests {
     use super::{
-        OptionString, OptionValue, ShadaError, cstr_prefix_equal, optval_bytes_equal,
-        parse_string_flags, remove_dup_ascii_flags, validate_shada,
+        OptionString, OptionValue, ShadaError, api_option_string, api_option_string_object,
+        cstr_prefix_equal, optval_bytes_equal, parse_string_flags, remove_dup_ascii_flags,
+        validate_shada,
     };
 
     fn expected_bytes_equal(a: &[u8], b: &[u8]) -> bool {
@@ -3930,5 +3924,14 @@ mod optval_tests {
         assert_eq!(validate_shada(b"z10"), Err(ShadaError::IllegalChar(b'z')));
         assert_eq!(validate_shada(b"'"), Err(ShadaError::MissingNumber(b'\'')));
         assert_eq!(validate_shada(b"!h"), Err(ShadaError::MissingComma));
+
+        let empty_str = api_option_string(None);
+        assert!(empty_str.data.is_null());
+        assert_eq!(empty_str.size, 0);
+        let non_empty = api_option_string_object(Some(b"number"));
+        assert_eq!(non_empty.kind, 4);
+        let s = api_option_string(Some(b"nu"));
+        assert_eq!(s.size, 2);
+        assert!(!s.data.is_null());
     }
 }
