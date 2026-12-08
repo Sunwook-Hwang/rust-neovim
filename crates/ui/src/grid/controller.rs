@@ -398,6 +398,14 @@ fn with_grid_line<R>(f: impl FnOnce(&mut GridLineState) -> R) -> R {
     GRID_LINE.with(|state| f(&mut state.borrow_mut()))
 }
 
+pub(crate) fn with_linebuf_mut<R>(
+    f: impl FnOnce(&mut [u32], &mut [i32], &mut [i32]) -> R,
+) -> Option<R> {
+    with_grid_line(|state| {
+        state.with_planes_mut(|_, planes| f(planes.chars, planes.attrs, planes.vcols))
+    })
+}
+
 pub struct GridCtl;
 
 impl GridCtl {

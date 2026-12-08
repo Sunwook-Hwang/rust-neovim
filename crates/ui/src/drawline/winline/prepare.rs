@@ -48,9 +48,11 @@ pub(super) fn reovim_winline_prepare(
             .field(reovim_state::typed_refs::buf::TERMINAL))
         .is_null()
         {
-            *w.field(reovim_state::typed_refs::win::COLORCOLUMNS)
+            crate::drawline::color_columns_slice(
+                *w.field(reovim_state::typed_refs::win::COLORCOLUMNS),
+            )
         } else {
-            ptr::null_mut()
+            &[]
         };
         crate::drawline::reovim_advance_color_col(line, line.virtual_column - line.conceal_offset);
     }

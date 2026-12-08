@@ -109,7 +109,7 @@ pub(super) unsafe fn kernel_paint(
                 && line.line != cursor.line
             {
                 Some(CURSORCOLUMN_ATTRIBUTE)
-            } else if !line.color_columns.is_null() && column == *line.color_columns {
+            } else if line.color_columns.first() == Some(&column) {
                 Some(MARGIN_HIGHLIGHT)
             } else {
                 None

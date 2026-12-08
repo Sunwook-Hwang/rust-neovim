@@ -121,13 +121,14 @@ pub(super) fn reovim_winline_eol_finish(
             && (virtual_cursor as isize)
                 < width as isize * (line.row - start_row + 1) as isize + start_column as isize
             && line.line != (*cursor).line)
-            || !line.color_columns.is_null()
+            || !line.color_columns.is_empty()
             || line.low_priority_attribute != 0
             || line.line_attribute != 0
             || line.diff_highlight != 0
             || terminal
         {
-            let mut right = crate::drawline::reovim_get_rightmost_vcol(w, line.color_columns);
+            let mut right =
+                crate::drawline::reovim_get_rightmost_vcol(w.as_live(), line.color_columns);
             let cuc = attribute(w, CURSORCOLUMN_ATTRIBUTE);
             let mc = attribute(w, MARGIN_HIGHLIGHT);
             if line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1] {
@@ -150,7 +151,7 @@ pub(super) fn reovim_winline_eol_finish(
                 let mut attr = base;
                 if highlight_cursor && column == virtual_cursor && line.line != (*cursor).line {
                     attr = combine(attr, cuc);
-                } else if !line.color_columns.is_null() && column == *line.color_columns {
+                } else if line.color_columns.first() == Some(&column) {
                     attr = combine(attr, mc);
                 }
                 if terminal

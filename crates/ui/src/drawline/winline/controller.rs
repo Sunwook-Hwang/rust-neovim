@@ -285,7 +285,7 @@ pub(crate) fn reovim_win_line(
         if completion(win_ref, n, current) {
             visual.area = true;
         }
-        crate::drawline::reovim_win_line_start(win_ref, &mut *line);
+        crate::drawline::reovim_win_line_start(win_ref.as_live(), &mut *line);
         let mut draw_columns = true;
         let mut left_width = 0;
         let mut column_offset = 0;
@@ -441,7 +441,7 @@ pub(crate) fn reovim_win_line(
                 && (*line).skipped_cells == 0
                 && (*line).low_priority_attribute == 0
                 && (*line).attribute_count == 0
-                && (*line).color_columns.is_null()
+                && (&*line).color_columns.is_empty()
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::CURSORCOLUMN)
                     == 0
@@ -497,7 +497,10 @@ pub(crate) fn reovim_win_line(
                     && (*line).virtual_column >= highlights.left
                     && (*line).virtual_column < highlights.right
                 {
-                    crate::drawline::reovim_apply_cursorline_highlight(win_ref, &mut *line);
+                    crate::drawline::reovim_apply_cursorline_highlight(
+                        win_ref.as_live(),
+                        &mut *line,
+                    );
                 }
                 if reovim_base::editor_globals::dollar_vcol() >= 0
                     && current

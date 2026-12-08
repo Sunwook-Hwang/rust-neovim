@@ -670,7 +670,7 @@ pub(super) fn reovim_winline_finish_row(
             (*line).row += 1;
             return true;
         }
-        super::reovim_win_line_start(win_ref, &mut *line);
+        super::reovim_win_line_start(win_ref.as_live(), &mut *line);
         (*state).draw_columns = true;
         (*state).precedes = *field::<u32>(w, LIST_OFFSETS[8]);
         if (*line).filler_todo <= 0 {
@@ -825,7 +825,7 @@ pub(super) unsafe fn reovim_winline_viewport(
                 && (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::CURSORCOLUMN)
                     != 0
-                    || !(*line).color_columns.is_null()
+                    || !(&*line).color_columns.is_empty()
                     || crate::foundations::state_retired::entry_virtual_active(w)
                     || (*crate::startup::globals_retired::VIsual_active
                         .get()
@@ -958,7 +958,7 @@ pub(super) fn reovim_winline_highlights(
             (*out).cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
             let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
             if !(*out).cursorline_screen {
-                super::reovim_apply_cursorline_highlight(win_ref, &mut *line);
+                super::reovim_apply_cursorline_highlight(win_ref.as_live(), &mut *line);
             } else {
                 let (left, right) = super::reovim_margin_columns_win(win_ref);
                 (*out).left = left;
@@ -1131,13 +1131,13 @@ pub(super) fn reovim_winline_margins(
                 (*out).position = (*out).text.offset(column as isize);
             }
         } else {
-            super::reovim_draw_foldcolumn(win_ref, &mut *line);
+            super::reovim_draw_foldcolumn(win_ref.as_live(), &mut *line);
             let mut index = 0;
             while index < *win_ref.field(reovim_state::typed_refs::win::SIGN_WIDTH) {
-                super::reovim_draw_sign(false, win_ref, &mut *line, index);
+                super::reovim_draw_sign(false, win_ref.as_live(), &mut *line, index);
                 index += 1;
             }
-            super::reovim_draw_lnum_col(win_ref, &mut *line);
+            super::reovim_draw_lnum_col(win_ref.as_live(), &mut *line);
         }
         (*out).column_offset = (*line).offset;
         if column_rows > 0 {
