@@ -682,28 +682,32 @@ impl UvClockId {
     }
 }
 
+/// Split signed epoch nanoseconds into `(sec, nsec)` with `0 <= nsec < 1_000_000_000`.
+pub(crate) fn split_ns_to_sec_nsec(ns: i64) -> (i64, i32) {
+    (
+        ns.div_euclid(1_000_000_000),
+        ns.rem_euclid(1_000_000_000) as i32,
+    )
+}
+
 /// `uv.clock_gettime(clock_id) -> { sec, nsec } | (nil, err, name)`
 pub(super) fn luv_clock_gettime(s: LuvStack) -> i32 {
-    #[repr(C)]
-    struct UvTimespec64 {
-        tv_sec: i64,
-        tv_nsec: i32,
-    }
     let Some(clock_id) = UvClockId::parse(s.check_lstring(1)) else {
         s.arg_error(1, c"invalid clock_id");
     };
-    let mut ts = UvTimespec64 {
-        tv_sec: 0,
-        tv_nsec: 0,
+    let (sec, nsec) = match clock_id {
+        UvClockId::Monotonic => {
+            let ns = os::hrtime_ns();
+            ((ns / 1_000_000_000) as i64, (ns % 1_000_000_000) as i32)
+        }
+        UvClockId::Realtime => match os::realtime_ns() {
+            Ok(ns) => split_ns_to_sec_nsec(ns),
+            Err(err) => return s.push_uv_err(err, None),
+        },
     };
-    // SAFETY: `UvTimespec64` matches libuv's `uv_timespec64_t` ABI.
-    let ret = unsafe { crate::ffi::libuv::uv_clock_gettime(clock_id as i32, (&raw mut ts).cast()) };
-    if ret < 0 {
-        return s.push_uv_error(ret, None);
-    }
     s.create_table(0, 2);
-    s.set_int_field(c"sec", ts.tv_sec as isize);
-    s.set_int_field(c"nsec", ts.tv_nsec as isize);
+    s.set_int_field(c"sec", sec as isize);
+    s.set_int_field(c"nsec", nsec as isize);
     1
 }
 
@@ -797,7 +801,7 @@ pub(super) fn luv_setuid(s: LuvStack) -> i32 {
 mod misc_safe_tests {
     use super::{
         UvClockId, guess_handle_name, ip_family_name, os_getenv_bytes, parse_random_buflen,
-        system_time_to_timeval,
+        split_ns_to_sec_nsec, system_time_to_timeval,
     };
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, UNIX_EPOCH};
@@ -852,5 +856,14 @@ mod misc_safe_tests {
     fn ip_family_name_distinguishes_v4_and_v6() {
         assert_eq!(ip_family_name(IpAddr::V4(Ipv4Addr::LOCALHOST)), b"inet");
         assert_eq!(ip_family_name(IpAddr::V6(Ipv6Addr::LOCALHOST)), b"inet6");
+    }
+
+    #[test]
+    fn split_ns_to_sec_nsec_handles_positive_zero_and_negative_epochs() {
+        assert_eq!(split_ns_to_sec_nsec(0), (0, 0));
+        assert_eq!(split_ns_to_sec_nsec(1_234_567_890), (1, 234_567_890));
+        assert_eq!(split_ns_to_sec_nsec(-1), (-1, 999_999_999));
+        assert_eq!(split_ns_to_sec_nsec(-1_000_000_000), (-1, 0));
+        assert_eq!(split_ns_to_sec_nsec(-1_250_000_000), (-2, 750_000_000));
     }
 }

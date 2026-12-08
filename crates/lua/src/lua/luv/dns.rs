@@ -324,12 +324,14 @@ fn luv_getnameinfo(s: LuvStack) -> i32 {
         _ => s.arg_error(1, c"ip property must be string if set"),
     };
     let mut storage = if has_ip || port != 0 {
-        let ip_c = if has_ip {
-            s.check_cstr_ptr(-1).cast()
+        let parsed = if has_ip {
+            std::ffi::CString::new(s.bytes_at(-1))
+                .ok()
+                .and_then(|c_ip| super::tcp::parse_address_storage(&c_ip, port))
         } else {
-            c"0.0.0.0".as_ptr()
+            super::tcp::parse_address_storage(c"0.0.0.0", port)
         };
-        let Some(parsed) = super::tcp::parse_address_storage(ip_c, port) else {
+        let Some(parsed) = parsed else {
             s.arg_error(1, c"Invalid ip address or port");
         };
         parsed
