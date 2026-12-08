@@ -611,10 +611,7 @@ unsafe fn value_change(text: *mut u8, last: *mut *mut u8) -> bool {
                 *last = ptr::null_mut();
                 super::host::reset_title();
             } else {
-                let bytes = CStr::from_ptr(text.cast()).to_bytes_with_nul();
-                let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-                ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
-                *last = copy;
+                *last = crate::allocation::reovim_xstrdup(text);
                 return true;
             }
         }
@@ -991,9 +988,7 @@ unsafe fn buf_set_name(number: i32, name: *mut u8) {
             crate::allocation::xfree(short.cast());
         }
         crate::allocation::xfree(full.cast());
-        let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
-        let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-        ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
+        let copy = crate::allocation::reovim_xstrdup(name);
         b.write(buf::FULL_NAME, copy);
         b.write(buf::SFNAME, ptr::null_mut());
         fname_expand(
@@ -2066,7 +2061,6 @@ unsafe fn buf_freeall(buffer: *mut c_void, flags: i32) {
 }
 export!(reovim_buf_freeall,buf_freeall,(buffer:*mut c_void,flags:i32)->());
 unsafe fn free_buffer(buffer: *mut c_void) {
-    use reovim_base::typed_refs::{LiveFMark, fmark};
     use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBufferMut, buf};
     const B_ADDITIONAL_PTR: FieldOffset<BufferTag, *mut c_void> =
         FieldOffset::new(crate::value::window::BUFFER_ADDITIONAL);
@@ -2107,25 +2101,32 @@ unsafe fn free_buffer(buffer: *mut c_void) {
             (buf::NAMED_MARKS, super::NAMED_MARKS_COUNT),
             (buf::CHANGE_MARKS, live_buf.read(buf::CHANGE_COUNT) as usize),
         ] {
-            let base = live_buf.field_ptr(marks_field).cast::<u8>();
-            for index in 0..count {
-                if let Some(mark) = LiveFMark::from_raw(base.add(index * super::FMARK_SIZE).cast())
-                {
-                    crate::allocation::xfree(mark.read(fmark::ADDITIONAL));
-                }
+            let marks = core::slice::from_raw_parts(
+                live_buf
+                    .field_ptr(marks_field)
+                    .cast::<crate::value::abi_types::Mark>(),
+                count,
+            );
+            for mark in marks {
+                crate::allocation::xfree(mark.additional);
             }
         }
         if reovim_base::editor_globals::autocmd_busy() != 0 {
-            ptr::write_bytes(
-                live_buf.field_ptr(buf::NAMED_MARKS).cast::<u8>(),
-                0,
-                super::NAMED_MARKS_COUNT * super::FMARK_SIZE,
-            );
-            ptr::write_bytes(
-                live_buf.field_ptr(buf::CHANGE_MARKS).cast::<u8>(),
-                0,
-                super::CHANGE_MARKS_BYTES,
-            );
+            let zero_mark = super::host::zero_fmark_value();
+            core::slice::from_raw_parts_mut(
+                live_buf
+                    .field_ptr(buf::NAMED_MARKS)
+                    .cast::<crate::value::abi_types::Mark>(),
+                super::NAMED_MARKS_COUNT,
+            )
+            .fill(zero_mark);
+            core::slice::from_raw_parts_mut(
+                live_buf
+                    .field_ptr(buf::CHANGE_MARKS)
+                    .cast::<crate::value::abi_types::Mark>(),
+                super::CHANGE_MARKS_BYTES / core::mem::size_of::<crate::value::abi_types::Mark>(),
+            )
+            .fill(zero_mark);
             live_buf.write(buf::NEXT, *super::PENDING_FREE_BUFFER);
             *super::PENDING_FREE_BUFFER = live_buf.as_ptr();
         } else {
@@ -2290,9 +2291,7 @@ unsafe fn setfname(buffer: *mut c_void,
                 }
                 close_buffer(ptr::null_mut(), other, super::WIPE_ACTION, false, false);
             }
-            let bytes = CStr::from_ptr(short.cast()).to_bytes_with_nul();
-            let copied = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-            ptr::copy_nonoverlapping(bytes.as_ptr(), copied, bytes.len());
+            let copied = crate::allocation::reovim_xstrdup(short);
             eval_retired::reovim_buffer_fix_filename_case(copied);
             let previous_short = live_buf.read(buf::SFNAME);
             let previous_full = live_buf.read(buf::FULL_NAME);
@@ -3042,9 +3041,7 @@ unsafe fn buflist_new(mut full: *mut u8,
     line: i32,
     flags: i32,
 ) -> *mut c_void {
-    use reovim_base::typed_refs::{
-        LiveBufferMut, LiveFMarkMut, LiveWinInfoMut, buf, fmark, wininfo,
-    };
+    use reovim_base::typed_refs::{LiveBufferMut, LiveWinInfoMut, buf, wininfo};
     // SAFETY: Creates or finds a `buf_T*` on the editor main thread.
     unsafe {
         fname_expand(*super::host::current_buf(), &mut full, &mut short);
@@ -3127,10 +3124,7 @@ unsafe fn buflist_new(mut full: *mut u8,
         let mut live_buf = LiveBufferMut::from_raw(buffer).expect("live buffer");
         if !full.is_null() {
             live_buf.write(buf::FULL_NAME, full);
-            let bytes = CStr::from_ptr(short.cast()).to_bytes_with_nul();
-            let copied = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-            ptr::copy_nonoverlapping(bytes.as_ptr(), copied, bytes.len());
-            live_buf.write(buf::SFNAME, copied);
+            live_buf.write(buf::SFNAME, crate::allocation::reovim_xstrdup(short));
         }
         clear_wininfo(live_buf.as_ptr());
         let raw_info = crate::allocation::xcalloc(1, super::INFO_SIZE);
@@ -3172,22 +3166,11 @@ unsafe fn buflist_new(mut full: *mut u8,
                 super::COPY_OPTIONS_ALWAYS_FLAG,
             );
         }
-        let info_mark_ptr = info.field_ptr(wininfo::MARK);
-        ptr::copy_nonoverlapping(
-            super::host::default_fmark().cast::<u8>(),
-            info_mark_ptr.cast::<u8>(),
-            super::FMARK_SIZE,
-        );
-        if let Some(mut mark) = LiveFMarkMut::from_raw(info_mark_ptr) {
-            mark.write(
-                fmark::POSITION,
-                reovim_base::Position {
-                    line,
-                    col: 0,
-                    extra: 0,
-                },
-            );
-        }
+        let mut info_mark = super::host::default_fmark_value();
+        info_mark.position.line = line;
+        *info
+            .field_ptr(wininfo::MARK)
+            .cast::<crate::value::abi_types::Mark>() = info_mark;
         info.write(wininfo::WINDOW, *super::host::current_win());
         crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS).cast());
         crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS_IGNORE_CASE).cast());
@@ -3261,22 +3244,12 @@ unsafe fn buflist_new(mut full: *mut u8,
         (*live_buf.field_ptr(buf::PROMPT_INTERRUPT).cast::<Callback>()).kind =
             super::CALLBACK_NONE_KIND;
         live_buf.write(buf::PROMPT_TEXT, ptr::null_mut());
-        let prompt_mark_ptr = live_buf.field_ptr(buf::PROMPT_MARK);
-        ptr::copy_nonoverlapping(
-            super::host::default_fmark().cast::<u8>(),
-            prompt_mark_ptr.cast::<u8>(),
-            super::FMARK_SIZE,
-        );
-        if let Some(mut mark) = LiveFMarkMut::from_raw(prompt_mark_ptr) {
-            mark.write(
-                fmark::POSITION,
-                reovim_base::Position {
-                    line: 0,
-                    col: 2,
-                    extra: 0,
-                },
-            );
-        }
+        let mut prompt_mark = super::host::default_fmark_value();
+        prompt_mark.position.line = 0;
+        prompt_mark.position.col = 2;
+        *live_buf
+            .field_ptr(buf::PROMPT_MARK)
+            .cast::<crate::value::abi_types::Mark>() = prompt_mark;
         live_buf.write(buf::PROMPT_APPEND, true);
         live_buf.as_ptr()
     }
@@ -4851,6 +4824,21 @@ mod buffer_layout_tests {
 
         let fid = super::BufferFileId::default();
         assert_eq!((fid.inode, fid.device), (0, 0));
+
+        assert_eq!(
+            size_of::<crate::value::abi_types::Mark>(),
+            super::super::FMARK_SIZE
+        );
+        assert_eq!(
+            super::super::CHANGE_MARKS_BYTES % size_of::<crate::value::abi_types::Mark>(),
+            0
+        );
+        let dm = super::super::host::default_fmark_value();
+        assert_eq!((dm.position.line, dm.position.col, dm.position.extra), (1, 0, 0));
+        assert!(dm.additional.is_null());
+        let zm = super::super::host::zero_fmark_value();
+        assert_eq!((zm.position.line, zm.position.col, zm.position.extra), (0, 0, 0));
+        assert!(zm.additional.is_null());
     }
 
     #[test]

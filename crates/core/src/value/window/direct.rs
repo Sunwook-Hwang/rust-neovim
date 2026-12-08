@@ -1,7 +1,6 @@
 //! Direct Rust implementations of collapsed `WindowHost` callbacks.
 use super::*;
 use core::ffi::c_void;
-use reovim_base::SyncCell;
 
 const K_UI_TABLINE: i32 = 2;
 const K_UI_MULTIGRID: i32 = 6;
@@ -1636,23 +1635,46 @@ pub mod host_fns {
         }
     }
     #[inline]
+    pub(crate) const fn default_fmark_value() -> crate::value::abi_types::Mark {
+        crate::value::abi_types::Mark {
+            position: crate::value::mbyte::Position {
+                line: 1,
+                col: 0,
+                extra: 0,
+            },
+            number: 0,
+            timestamp: 0,
+            view: crate::value::abi_types::MarkView {
+                top_offset: 0,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        }
+    }
+    #[inline]
+    pub(crate) const fn zero_fmark_value() -> crate::value::abi_types::Mark {
+        crate::value::abi_types::Mark {
+            position: crate::value::mbyte::Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+            number: 0,
+            timestamp: 0,
+            view: crate::value::abi_types::MarkView {
+                top_offset: 0,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        }
+    }
+    #[inline]
     pub(crate) fn default_fmark() -> *mut c_void {
-        static DEFAULT_FMARK: SyncCell<crate::value::abi_types::Mark> =
-            SyncCell::new(crate::value::abi_types::Mark {
-                position: crate::value::mbyte::Position {
-                    line: 1,
-                    col: 0,
-                    extra: 0,
-                },
-                number: 0,
-                timestamp: 0,
-                view: crate::value::abi_types::MarkView {
-                    top_offset: 0,
-                    skipcol: 0,
-                },
-                additional: ptr::null_mut(),
-            });
-        DEFAULT_FMARK.get().cast()
+        std::thread_local! {
+            static DEFAULT_FMARK: core::cell::UnsafeCell<crate::value::abi_types::Mark> =
+                const { core::cell::UnsafeCell::new(default_fmark_value()) };
+        }
+        DEFAULT_FMARK.with(|mark| mark.get().cast())
     }
     #[inline]
     pub(crate) fn emit_write_error(
