@@ -4338,7 +4338,10 @@ export!(reovim_ExpandBufnames,ExpandBufnames,(pattern:*mut u8,count_out:*mut i32
 /// Retired `tests/window_layout.c`: `bufmatch_T` of `buffer.c` and `fuzmatch_str_T`.
 #[cfg(test)]
 mod buffer_layout_tests {
-    use super::FuzzyBufferCompletion;
+    use super::{
+        FuzzyBufferCompletion, compute_rel_pos_counts, encode_buffer_line_bytes,
+        should_append_line_newline,
+    };
     use core::mem::{align_of, offset_of, size_of};
 
     #[test]
