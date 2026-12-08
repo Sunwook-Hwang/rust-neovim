@@ -1,22 +1,114 @@
 //! Timer and signal callbacks preserve queue versus immediate dispatch.
 use super::{
-    loop_state::{read, write},
-    multiqueue as q,
-    runtime::{self, Host, native_host},
+    loop_state::{LiveEventLoop, read, write},
+    multiqueue as q, runtime,
 };
 use crate::runtime_rs::uv::legacy;
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::c_void,
+    marker::PhantomData,
+    ptr::{self, NonNull},
+};
 pub type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type SignalCallback = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 fn should_skip_blockable_tick(blockable: bool, queue_is_empty: impl FnOnce() -> bool) -> bool {
     blockable && !queue_is_empty()
 }
 
+/// Borrowed typed handle over a live native `TimeWatcher`.
+#[derive(Clone, Copy)]
+struct LiveTimeWatcher<'a> {
+    ptr: NonNull<c_void>,
+    _life: PhantomData<&'a mut c_void>,
+}
+
+impl<'a> LiveTimeWatcher<'a> {
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `TimeWatcher` for `'a`.
+    #[inline(always)]
+    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        NonNull::new(ptr).map(|ptr| Self {
+            ptr,
+            _life: PhantomData,
+        })
+    }
+
+    #[inline(always)]
+    fn as_ptr(self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+
+    #[inline(always)]
+    fn uv_ptr(self) -> *mut c_void {
+        self.ptr
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(runtime::TIME_UV)
+            .cast()
+    }
+
+    #[inline(always)]
+    fn read_field<T: Copy>(self, offset: usize) -> T {
+        // SAFETY: `LiveTimeWatcher<'a>` guarantees `self.ptr` is a live `TimeWatcher`.
+        unsafe { read(self.ptr.as_ptr(), offset) }
+    }
+
+    #[inline(always)]
+    fn write_field<T>(self, offset: usize, value: T) {
+        // SAFETY: `LiveTimeWatcher<'a>` guarantees `self.ptr` is a live writable `TimeWatcher`.
+        unsafe { write(self.ptr.as_ptr(), offset, value) }
+    }
+}
+
+/// Borrowed typed handle over a live native `SignalWatcher`.
+#[derive(Clone, Copy)]
+struct LiveSignalWatcher<'a> {
+    ptr: NonNull<c_void>,
+    _life: PhantomData<&'a mut c_void>,
+}
+
+impl<'a> LiveSignalWatcher<'a> {
+    /// # Safety
+    /// If non-null, `ptr` must point to a live `SignalWatcher` for `'a`.
+    #[inline(always)]
+    unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        NonNull::new(ptr).map(|ptr| Self {
+            ptr,
+            _life: PhantomData,
+        })
+    }
+
+    #[inline(always)]
+    fn as_ptr(self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+
+    #[inline(always)]
+    fn uv_ptr(self) -> *mut c_void {
+        self.ptr
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(runtime::SIGNAL_UV)
+            .cast()
+    }
+
+    #[inline(always)]
+    fn read_field<T: Copy>(self, offset: usize) -> T {
+        // SAFETY: `LiveSignalWatcher<'a>` guarantees `self.ptr` is a live `SignalWatcher`.
+        unsafe { read(self.ptr.as_ptr(), offset) }
+    }
+
+    #[inline(always)]
+    fn write_field<T>(self, offset: usize, value: T) {
+        // SAFETY: `LiveSignalWatcher<'a>` guarantees `self.ptr` is a live writable `SignalWatcher`.
+        unsafe { write(self.ptr.as_ptr(), offset, value) }
+    }
+}
+
 unsafe fn dispatch(
     queue: *mut q::Queue,
     handler: unsafe extern "C" fn(*mut *mut c_void),
     watcher: *mut c_void,
-    _h: &Host,
 ) {
     // SAFETY: Caller passes null or a valid `MultiQueue` and live `watcher` pointer.
     unsafe {
@@ -35,190 +127,185 @@ unsafe fn dispatch(
         }
     }
 }
-unsafe fn time_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void, _h: &Host) {
+unsafe fn time_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void) {
     // SAFETY: Caller passes valid `Loop` and writable `TimeWatcher` storage.
     unsafe {
-        let uv = watcher.byte_add(runtime::TIME_UV);
-        legacy::init_timer(legacy::raw_loop(loop_), uv);
-        legacy::set_handle_data(uv, watcher);
-        write(watcher, runtime::TIME_DATA, data);
-        write(
-            watcher,
-            runtime::TIME_EVENTS,
-            read::<*mut q::Queue>(loop_, runtime::LOOP_FAST_EVENTS),
-        );
-        write(watcher, runtime::TIME_BLOCKABLE, false);
+        let (Some(lp), Some(w)) = (
+            LiveEventLoop::from_raw(loop_),
+            LiveTimeWatcher::from_raw(watcher),
+        ) else {
+            return;
+        };
+        let uv = w.uv_ptr();
+        legacy::init_timer(legacy::raw_loop(lp.as_ptr()), uv);
+        legacy::set_handle_data(uv, w.as_ptr());
+        w.write_field(runtime::TIME_DATA, data);
+        w.write_field(runtime::TIME_EVENTS, lp.queue(runtime::LOOP_FAST_EVENTS));
+        w.write_field(runtime::TIME_BLOCKABLE, false);
     }
 }
-unsafe fn time_start(
-    watcher: *mut c_void,
-    callback: TimeCallback,
-    timeout: u64,
-    repeat: u64,
-    _h: &Host,
-) {
+unsafe fn time_start(watcher: *mut c_void, callback: TimeCallback, timeout: u64, repeat: u64) {
     // SAFETY: Caller passes an initialized `TimeWatcher` on the event loop thread.
     unsafe {
-        write(watcher, runtime::TIME_CB, Some(callback));
-        legacy::start_timer(
-            watcher.byte_add(runtime::TIME_UV),
-            legacy::time_watcher_tick,
-            timeout,
-            repeat,
-        );
+        let Some(w) = LiveTimeWatcher::from_raw(watcher) else {
+            return;
+        };
+        w.write_field(runtime::TIME_CB, Some(callback));
+        legacy::start_timer(w.uv_ptr(), legacy::time_watcher_tick, timeout, repeat);
     }
 }
-unsafe fn time_stop(watcher: *mut c_void, _h: &Host) {
+unsafe fn time_stop(watcher: *mut c_void) {
     // SAFETY: Caller passes an initialized `TimeWatcher` on the event loop thread.
     unsafe {
-        legacy::stop_timer(watcher.byte_add(runtime::TIME_UV));
+        if let Some(w) = LiveTimeWatcher::from_raw(watcher) {
+            legacy::stop_timer(w.uv_ptr());
+        }
     }
 }
-unsafe fn time_close(watcher: *mut c_void, callback: Option<TimeCallback>, _h: &Host) {
+unsafe fn time_close(watcher: *mut c_void, callback: Option<TimeCallback>) {
     // SAFETY: Caller passes an initialized `TimeWatcher` on the event loop thread.
     unsafe {
-        write(watcher, runtime::TIME_CLOSE_CB, callback);
-        legacy::close_handle(
-            watcher.byte_add(runtime::TIME_UV),
-            Some(legacy::time_watcher_closed),
-        );
+        let Some(w) = LiveTimeWatcher::from_raw(watcher) else {
+            return;
+        };
+        w.write_field(runtime::TIME_CLOSE_CB, callback);
+        legacy::close_handle(w.uv_ptr(), Some(legacy::time_watcher_closed));
     }
 }
-unsafe fn time_event(argv: *mut *mut c_void, _h: &Host) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the `TimeWatcher`.
+unsafe extern "C" fn time_event_native(argv: *mut *mut c_void) {
+    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `TimeWatcher`.
     unsafe {
-        let w = *argv;
-        let callback = read::<TimeCallback>(w, runtime::TIME_CB);
-        callback(w, read(w, runtime::TIME_DATA));
+        let Some(w) = LiveTimeWatcher::from_raw(*argv) else {
+            return;
+        };
+        let callback = w.read_field::<TimeCallback>(runtime::TIME_CB);
+        callback(w.as_ptr(), w.read_field(runtime::TIME_DATA));
     }
 }
-unsafe fn time_watcher(handle: *mut c_void, h: &Host) {
+pub(crate) unsafe fn handle_time_watcher_tick(handle: *mut c_void) {
     // SAFETY: Invoked by libuv timer tick with `handle->data` pointing to the `TimeWatcher`.
     unsafe {
-        let w = legacy::handle_data(handle);
-        let events = read::<*mut q::Queue>(w, runtime::TIME_EVENTS);
-        if should_skip_blockable_tick(read::<bool>(w, runtime::TIME_BLOCKABLE), || {
+        let Some(w) = LiveTimeWatcher::from_raw(legacy::handle_data(handle)) else {
+            return;
+        };
+        let events = w.read_field::<*mut q::Queue>(runtime::TIME_EVENTS);
+        if should_skip_blockable_tick(w.read_field::<bool>(runtime::TIME_BLOCKABLE), || {
             events.is_null() || q::reovim_multiqueue_empty(events)
         }) {
             return;
         }
-        dispatch(events, time_event_native, w, h);
+        dispatch(events, time_event_native, w.as_ptr());
     }
-}
-unsafe fn time_close_event(argv: *mut *mut c_void, _h: &Host) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the closing `TimeWatcher`.
-    unsafe {
-        let w = *argv;
-        let callback = read::<TimeCallback>(w, runtime::TIME_CLOSE_CB);
-        callback(w, read(w, runtime::TIME_DATA));
-    }
-}
-unsafe fn time_close_callback(handle: *mut c_void, h: &Host) {
-    // SAFETY: Invoked by libuv once the timer handle finishes closing.
-    unsafe {
-        let w = legacy::handle_data(handle);
-        if read::<Option<TimeCallback>>(w, runtime::TIME_CLOSE_CB).is_some() {
-            dispatch(read(w, runtime::TIME_EVENTS), time_close_event_native, w, h);
-        }
-    }
-}
-unsafe fn signal_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void, _h: &Host) {
-    // SAFETY: Caller passes valid `Loop` and writable `SignalWatcher` storage.
-    unsafe {
-        let uv = watcher.byte_add(runtime::SIGNAL_UV);
-        legacy::init_signal(legacy::raw_loop(loop_), uv);
-        legacy::set_handle_data(uv, watcher);
-        write(watcher, runtime::SIGNAL_DATA, data);
-        write(watcher, runtime::SIGNAL_CB, None::<SignalCallback>);
-        write(
-            watcher,
-            runtime::SIGNAL_EVENTS,
-            read::<*mut q::Queue>(loop_, runtime::LOOP_FAST_EVENTS),
-        );
-    }
-}
-unsafe fn signal_start(watcher: *mut c_void, callback: SignalCallback, number: i32, _h: &Host) {
-    // SAFETY: Caller passes an initialized `SignalWatcher` on the event loop thread.
-    unsafe {
-        write(watcher, runtime::SIGNAL_CB, Some(callback));
-        legacy::start_signal(
-            watcher.byte_add(runtime::SIGNAL_UV),
-            legacy::signal_watcher_notification,
-            number,
-        );
-    }
-}
-unsafe fn signal_stop(watcher: *mut c_void, _h: &Host) {
-    // SAFETY: Caller passes an initialized `SignalWatcher` on the event loop thread.
-    unsafe {
-        legacy::stop_signal(watcher.byte_add(runtime::SIGNAL_UV));
-    }
-}
-unsafe fn signal_close(watcher: *mut c_void, callback: Option<TimeCallback>, _h: &Host) {
-    // SAFETY: Caller passes an initialized `SignalWatcher` on the event loop thread.
-    unsafe {
-        write(watcher, runtime::SIGNAL_CLOSE_CB, callback);
-        legacy::close_handle(
-            watcher.byte_add(runtime::SIGNAL_UV),
-            Some(legacy::signal_watcher_closed),
-        );
-    }
-}
-unsafe fn signal_event(argv: *mut *mut c_void, _h: &Host) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the `SignalWatcher`.
-    unsafe {
-        let w = *argv;
-        let callback = read::<SignalCallback>(w, runtime::SIGNAL_CB);
-        callback(
-            w,
-            legacy::signal_number(w.byte_add(runtime::SIGNAL_UV)),
-            read(w, runtime::SIGNAL_DATA),
-        );
-    }
-}
-unsafe fn signal_watcher(handle: *mut c_void, _number: i32, h: &Host) {
-    // SAFETY: Invoked by libuv on signal delivery with `handle->data` pointing to `SignalWatcher`.
-    unsafe {
-        let w = legacy::handle_data(handle);
-        dispatch(read(w, runtime::SIGNAL_EVENTS), signal_event_native, w, h);
-    }
-}
-unsafe fn signal_close_callback(handle: *mut c_void, _h: &Host) {
-    // SAFETY: Invoked by libuv once the signal handle finishes closing.
-    unsafe {
-        let w = legacy::handle_data(handle);
-        if let Some(callback) = read::<Option<TimeCallback>>(w, runtime::SIGNAL_CLOSE_CB) {
-            callback(w, read(w, runtime::SIGNAL_DATA));
-        }
-    }
-}
-pub(crate) unsafe fn handle_time_watcher_tick(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv timer tick on the event loop thread.
-    unsafe { time_watcher(handle, native_host()) }
-}
-pub(crate) unsafe fn handle_time_watcher_closed(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv when a timer handle finishes closing.
-    unsafe { time_close_callback(handle, native_host()) }
-}
-unsafe extern "C" fn time_event_native(argv: *mut *mut c_void) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the `TimeWatcher`.
-    unsafe { time_event(argv, native_host()) }
 }
 unsafe extern "C" fn time_close_event_native(argv: *mut *mut c_void) {
     // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the closing `TimeWatcher`.
-    unsafe { time_close_event(argv, native_host()) }
+    unsafe {
+        let Some(w) = LiveTimeWatcher::from_raw(*argv) else {
+            return;
+        };
+        let callback = w.read_field::<TimeCallback>(runtime::TIME_CLOSE_CB);
+        callback(w.as_ptr(), w.read_field(runtime::TIME_DATA));
+    }
 }
-pub(crate) unsafe fn handle_signal_watcher_notification(handle: *mut c_void, number: i32) {
-    // SAFETY: Invoked by libuv on signal delivery on the event loop thread.
-    unsafe { signal_watcher(handle, number, native_host()) }
+pub(crate) unsafe fn handle_time_watcher_closed(handle: *mut c_void) {
+    // SAFETY: Invoked by libuv once the timer handle finishes closing.
+    unsafe {
+        let Some(w) = LiveTimeWatcher::from_raw(legacy::handle_data(handle)) else {
+            return;
+        };
+        if w.read_field::<Option<TimeCallback>>(runtime::TIME_CLOSE_CB)
+            .is_some()
+        {
+            dispatch(
+                w.read_field(runtime::TIME_EVENTS),
+                time_close_event_native,
+                w.as_ptr(),
+            );
+        }
+    }
 }
-pub(crate) unsafe fn handle_signal_watcher_closed(handle: *mut c_void) {
-    // SAFETY: Invoked by libuv when a signal handle finishes closing.
-    unsafe { signal_close_callback(handle, native_host()) }
+unsafe fn signal_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void) {
+    // SAFETY: Caller passes valid `Loop` and writable `SignalWatcher` storage.
+    unsafe {
+        let (Some(lp), Some(w)) = (
+            LiveEventLoop::from_raw(loop_),
+            LiveSignalWatcher::from_raw(watcher),
+        ) else {
+            return;
+        };
+        let uv = w.uv_ptr();
+        legacy::init_signal(legacy::raw_loop(lp.as_ptr()), uv);
+        legacy::set_handle_data(uv, w.as_ptr());
+        w.write_field(runtime::SIGNAL_DATA, data);
+        w.write_field(runtime::SIGNAL_CB, None::<SignalCallback>);
+        w.write_field(runtime::SIGNAL_EVENTS, lp.queue(runtime::LOOP_FAST_EVENTS));
+    }
+}
+unsafe fn signal_start(watcher: *mut c_void, callback: SignalCallback, number: i32) {
+    // SAFETY: Caller passes an initialized `SignalWatcher` on the event loop thread.
+    unsafe {
+        let Some(w) = LiveSignalWatcher::from_raw(watcher) else {
+            return;
+        };
+        w.write_field(runtime::SIGNAL_CB, Some(callback));
+        legacy::start_signal(w.uv_ptr(), legacy::signal_watcher_notification, number);
+    }
+}
+unsafe fn signal_stop(watcher: *mut c_void) {
+    // SAFETY: Caller passes an initialized `SignalWatcher` on the event loop thread.
+    unsafe {
+        if let Some(w) = LiveSignalWatcher::from_raw(watcher) {
+            legacy::stop_signal(w.uv_ptr());
+        }
+    }
+}
+unsafe fn signal_close(watcher: *mut c_void, callback: Option<TimeCallback>) {
+    // SAFETY: Caller passes an initialized `SignalWatcher` on the event loop thread.
+    unsafe {
+        let Some(w) = LiveSignalWatcher::from_raw(watcher) else {
+            return;
+        };
+        w.write_field(runtime::SIGNAL_CLOSE_CB, callback);
+        legacy::close_handle(w.uv_ptr(), Some(legacy::signal_watcher_closed));
+    }
 }
 unsafe extern "C" fn signal_event_native(argv: *mut *mut c_void) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the `SignalWatcher`.
-    unsafe { signal_event(argv, native_host()) }
+    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `SignalWatcher`.
+    unsafe {
+        let Some(w) = LiveSignalWatcher::from_raw(*argv) else {
+            return;
+        };
+        let callback = w.read_field::<SignalCallback>(runtime::SIGNAL_CB);
+        callback(
+            w.as_ptr(),
+            legacy::signal_number(w.uv_ptr()),
+            w.read_field(runtime::SIGNAL_DATA),
+        );
+    }
+}
+pub(crate) unsafe fn handle_signal_watcher_notification(handle: *mut c_void, _number: i32) {
+    // SAFETY: Invoked by libuv on signal delivery with `handle->data` pointing to `SignalWatcher`.
+    unsafe {
+        let Some(w) = LiveSignalWatcher::from_raw(legacy::handle_data(handle)) else {
+            return;
+        };
+        dispatch(
+            w.read_field(runtime::SIGNAL_EVENTS),
+            signal_event_native,
+            w.as_ptr(),
+        );
+    }
+}
+pub(crate) unsafe fn handle_signal_watcher_closed(handle: *mut c_void) {
+    // SAFETY: Invoked by libuv once the signal handle finishes closing.
+    unsafe {
+        let Some(w) = LiveSignalWatcher::from_raw(legacy::handle_data(handle)) else {
+            return;
+        };
+        if let Some(callback) = w.read_field::<Option<TimeCallback>>(runtime::SIGNAL_CLOSE_CB) {
+            callback(w.as_ptr(), w.read_field(runtime::SIGNAL_DATA));
+        }
+    }
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -227,7 +314,7 @@ macro_rules! export {
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the `# Safety` contract for this watcher entry point.
-            unsafe { $kernel($($arg,)* native_host()) }
+            unsafe { $kernel($($arg),*) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -236,7 +323,7 @@ macro_rules! export {
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the `# Safety` contract for this watcher entry point.
-            unsafe { $kernel($($arg,)* native_host()) }
+            unsafe { $kernel($($arg),*) }
         }
         pub use $entry as $helper;
     };

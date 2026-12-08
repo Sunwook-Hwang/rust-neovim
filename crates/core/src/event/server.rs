@@ -37,63 +37,46 @@ pub(crate) mod server_hf {
         c"__NVIM_TEST_LOG".as_ptr().cast()
     }
 }
-unsafe fn native_host() -> &'static Host {
-    &0
-}
 unsafe fn text<'a>(p: *const u8) -> &'a [u8] {
     // SAFETY: Caller passes a valid NUL-terminated string pointer outliving `'a`.
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-unsafe fn equal(a: *const u8, b: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated string pointers `a` and `b`.
-    unsafe { text(a) == text(b) }
+#[inline(always)]
+fn address_ptr(w: *mut c_void) -> *const u8 {
+    w.cast::<u8>().wrapping_add(socket_host::ADDRESS)
 }
-unsafe fn item(g: *mut GArray, i: i32) -> *mut c_void {
-    // SAFETY: Caller guarantees `0 <= i < (*g).len` and `(*g).data` holds `*mut c_void` elements.
-    unsafe { (*g).data.cast::<*mut c_void>().add(i as usize).read() }
-}
-unsafe fn address(w: *mut c_void, _h: &Host) -> *const u8 {
-    // SAFETY: Caller passes a valid `SocketWatcher` pointer.
-    unsafe { w.cast::<u8>().add(socket_host::ADDRESS) }
-}
-unsafe fn set_primary(g: *mut GArray, h: &Host) {
-    // SAFETY: Called on the main thread with the initialized server watcher array `g`.
+unsafe fn watchers_slice<'a>(g: *const GArray) -> &'a [*mut c_void] {
+    // SAFETY: Caller passes an initialized `GArray` of `*mut c_void` server watchers.
     unsafe {
-        super::libuv_proc::retired::reovim_server_primary_set(if (*g).len > 0 {
-            address(item(g, 0), h)
+        let len = (*g).len.max(0) as usize;
+        if len == 0 || (*g).data.is_null() {
+            &[]
         } else {
-            ptr::null()
-        });
+            core::slice::from_raw_parts((*g).data.cast::<*mut c_void>(), len)
+        }
     }
 }
-unsafe fn free(w: *mut c_void, _data: *mut c_void, _h: &Host) {
-    // SAFETY: `w` is a heap-allocated `SocketWatcher` being released on close.
+unsafe fn set_primary(g: *mut GArray) {
+    // SAFETY: Called on the main thread with the initialized server watcher array `g`.
+    unsafe {
+        let first = watchers_slice(g).first().copied();
+        super::libuv_proc::retired::reovim_server_primary_set(
+            first.map_or(ptr::null(), address_ptr),
+        );
+    }
+}
+unsafe extern "C" fn free_native(w: *mut c_void, _data: *mut c_void) {
+    // SAFETY: Invoked by `socket_watcher_close` when heap-allocated `SocketWatcher` `w` is ready to be freed.
     unsafe {
         reovim_xfree(w);
     }
 }
-unsafe extern "C" fn free_native(w: *mut c_void, data: *mut c_void) {
-    // SAFETY: Invoked by `socket_watcher_close` when `w` is ready to be freed.
-    unsafe {
-        free(w, data, native_host());
-    }
-}
-unsafe fn close(w: *mut *mut c_void, _h: &Host) {
-    // SAFETY: `*w` points to a live `SocketWatcher`.
-    unsafe {
-        socket::reovim_event_socket_socket_watcher_close(*w, Some(free_native));
-    }
-}
-unsafe fn teardown(h: &Host) {
+unsafe fn teardown() {
     // SAFETY: Called once during main-thread shutdown with exclusive access to `watchers`.
     unsafe {
         let g = server_hf::watchers();
-        if !(*g).data.is_null() {
-            let mut i = 0;
-            while i < (*g).len {
-                close((*g).data.cast::<*mut c_void>().add(i as usize), h);
-                i += 1;
-            }
+        for &w in watchers_slice(g) {
+            socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
         }
         reovim_ga_clear(g);
     }
@@ -147,7 +130,7 @@ fn format_server_address(
     decimal(&mut out, &mut used, u64::from(count));
     (out, used)
 }
-unsafe fn new_address(name: *const u8, _h: &Host) -> *mut u8 {
+unsafe fn new_address(name: *const u8) -> *mut u8 {
     // SAFETY: Called on the main thread with null or a valid NUL-terminated `name`.
     unsafe {
         let dir = if WINDOWS {
@@ -175,28 +158,26 @@ unsafe fn new_address(name: *const u8, _h: &Host) -> *mut u8 {
         reovim_xstrdup(out.as_ptr())
     }
 }
-unsafe fn owns(endpoint: *const u8, h: &Host) -> bool {
+unsafe fn owns(endpoint: *const u8) -> bool {
     // SAFETY: Called on the main thread with a valid NUL-terminated `endpoint`.
     unsafe {
         let path = crate::paths::retired::entry_fix_fname(endpoint);
+        let path_bytes = text(path);
         let mut found = false;
-        let mut i = 0;
-        while i < (*server_hf::watchers()).len {
-            let addr =
-                crate::paths::retired::entry_fix_fname(address(item(server_hf::watchers(), i), h));
-            found = equal(path, addr);
+        for &w in watchers_slice(server_hf::watchers()) {
+            let addr = crate::paths::retired::entry_fix_fname(address_ptr(w));
+            found = path_bytes == text(addr);
             reovim_xfree(addr.cast());
             if found {
                 break;
             }
-            i += 1;
         }
         reovim_xfree(path.cast());
         found
     }
 }
-unsafe fn connection(w: *mut c_void, result: i32, _data: *mut c_void, _h: &Host) {
-    // SAFETY: Invoked on the main thread when a client connects to watcher `w`.
+unsafe extern "C" fn connection_native(w: *mut c_void, result: i32, _data: *mut c_void) {
+    // SAFETY: Invoked by `socket_watcher_start` on incoming client connections on the main thread.
     unsafe {
         if result != 0 {
             super::libuv_proc::retired::reovim_server_log(3, ptr::null(), result);
@@ -205,13 +186,7 @@ unsafe fn connection(w: *mut c_void, result: i32, _data: *mut c_void, _h: &Host)
         channel::reovim_channel_from_connection_native(w);
     }
 }
-unsafe extern "C" fn connection_native(w: *mut c_void, result: i32, data: *mut c_void) {
-    // SAFETY: Invoked by `socket_watcher_start` on incoming client connections.
-    unsafe {
-        connection(w, result, data, native_host());
-    }
-}
-unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
+unsafe fn start(endpoint: *const u8) -> i32 {
     // SAFETY: Called on the main thread with null or a valid NUL-terminated `endpoint`.
     unsafe {
         if endpoint.is_null() || *endpoint == 0 {
@@ -220,7 +195,7 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
         }
         let is_name = is_server_name_only(text(endpoint));
         let generated = if is_name {
-            new_address(endpoint, h)
+            new_address(endpoint)
         } else {
             ptr::null_mut()
         };
@@ -235,10 +210,11 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
             reovim_xfree(w);
             return result;
         }
-        let mut i = 0;
-        while i < (*server_hf::watchers()).len {
-            if equal(address(w, h), address(item(server_hf::watchers(), i), h)) {
-                super::libuv_proc::retired::reovim_server_log(1, address(w, h), 0);
+        let w_addr = address_ptr(w);
+        let w_addr_bytes = text(w_addr);
+        for &existing in watchers_slice(server_hf::watchers()) {
+            if w_addr_bytes == text(address_ptr(existing)) {
+                super::libuv_proc::retired::reovim_server_log(1, w_addr, 0);
                 let stream = w
                     .cast::<u8>()
                     .add(socket_host::STREAM)
@@ -255,11 +231,10 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
                 socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
                 return 2;
             }
-            i += 1;
         }
         result = socket::reovim_event_socket_socket_watcher_start(w, 32, connection_native);
         if result < 0 {
-            super::libuv_proc::retired::reovim_server_log(2, address(w, h), result);
+            super::libuv_proc::retired::reovim_server_log(2, w_addr, result);
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return result;
         }
@@ -271,12 +246,12 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
             .write(w);
         (*server_hf::watchers()).len += 1;
         if *super::libuv_proc::retired::reovim_server_primary() == 0 {
-            set_primary(server_hf::watchers(), h);
+            set_primary(server_hf::watchers());
         }
         0
     }
 }
-unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
+unsafe fn init(mut endpoint: *const u8) -> bool {
     // SAFETY: Called once during main-thread startup with null or a NUL-terminated `endpoint`.
     unsafe {
         reovim_ga_init(
@@ -293,11 +268,11 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
                 endpoint = os_getenv(env);
             } else {
                 supplied = -1;
-                endpoint = new_address(ptr::null(), h);
+                endpoint = new_address(ptr::null());
             }
             owned = true;
         }
-        let result = start(endpoint, h);
+        let result = start(endpoint);
         if reovim_os_env_exists(server_hf::test_log(), false) {
             super::libuv_proc::retired::reovim_server_log(5, ptr::null(), 0);
         }
@@ -314,58 +289,47 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
         ok
     }
 }
-unsafe fn stop(endpoint: *const u8, keep: bool, h: &Host) -> bool {
+unsafe fn stop(endpoint: *const u8, keep: bool) -> bool {
     // SAFETY: Called on the main thread with a valid NUL-terminated `endpoint`.
     unsafe {
         let mut addr = [0u8; 256];
         let source = text(endpoint);
         let len = source.len().min(addr.len() - 1);
-        ptr::copy_nonoverlapping(source.as_ptr(), addr.as_mut_ptr(), len);
+        addr[..len].copy_from_slice(&source[..len]);
+        let target = &addr[..len];
         let g = server_hf::watchers();
-        let mut i = 0;
-        while i < (*g).len && !equal(addr.as_ptr(), address(item(g, i), h)) {
-            i += 1;
-        }
-        if i >= (*g).len {
+        let watchers = watchers_slice(g);
+        let Some(pos) = watchers
+            .iter()
+            .position(|&w| target == text(address_ptr(w)))
+        else {
             super::libuv_proc::retired::reovim_server_log(6, addr.as_ptr(), 0);
             return false;
-        }
-        let w = item(g, i);
+        };
+        let w = watchers[pos];
+        let last = watchers[watchers.len() - 1];
         socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
-        if i != (*g).len - 1 {
-            let last = item(g, (*g).len - 1);
-            (*g).data.cast::<*mut c_void>().add(i as usize).write(last);
+        if pos != watchers.len() - 1 {
+            (*g).data.cast::<*mut c_void>().add(pos).write(last);
         }
         (*g).len -= 1;
-        if !keep
-            && equal(
-                addr.as_ptr(),
-                super::libuv_proc::retired::reovim_server_primary(),
-            )
-        {
-            set_primary(g, h);
+        if !keep && target == text(super::libuv_proc::retired::reovim_server_primary()) {
+            set_primary(g);
         }
         true
     }
 }
-unsafe fn list(size: *mut usize, h: &Host) -> *mut *mut u8 {
+unsafe fn list(size: *mut usize) -> *mut *mut u8 {
     // SAFETY: Called on the main thread with a valid writable `size` out-pointer.
     unsafe {
-        *size = (*server_hf::watchers()).len as usize;
-        if *size == 0 {
+        let watchers = watchers_slice(server_hf::watchers());
+        *size = watchers.len();
+        if watchers.is_empty() {
             return ptr::null_mut();
         }
-        let addrs = reovim_xcalloc(
-            (*server_hf::watchers()).len as usize,
-            mem::size_of::<*mut u8>(),
-        )
-        .cast::<*mut u8>();
-        let mut i = 0;
-        while i < (*server_hf::watchers()).len {
-            addrs
-                .add(i as usize)
-                .write(reovim_xstrdup(address(item(server_hf::watchers(), i), h)));
-            i += 1;
+        let addrs = reovim_xcalloc(watchers.len(), mem::size_of::<*mut u8>()).cast::<*mut u8>();
+        for (i, &w) in watchers.iter().enumerate() {
+            addrs.add(i).write(reovim_xstrdup(address_ptr(w)));
         }
         addrs
     }
@@ -377,7 +341,7 @@ macro_rules! export {
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the `# Safety` contract for this RPC server entry point.
-            unsafe { $kernel($($arg,)* native_host()) }
+            unsafe { $kernel($($arg),*) }
         }
         pub use $entry as $helper;
     };
