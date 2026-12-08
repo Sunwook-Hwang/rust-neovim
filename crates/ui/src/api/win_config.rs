@@ -523,15 +523,13 @@ use crate::screen::load as read;
 use reovim_state::typed_refs::{TabpageRef, WindowRef, tab, win};
 fn invalid(e: &mut Error, name: &CStr, value: *const u8) {
     // SAFETY: `name` is a valid C string and `value` is null or NUL-terminated.
-    unsafe { helpers::reovim_api_api_err_invalid(e, name.as_ptr().cast(), value, 0, true) }
+    unsafe { helpers::invalid(e, name.as_ptr().cast(), value, 0, true) }
 }
 fn required(e: &mut Error, name: &CStr) {
-    // SAFETY: `name` is a valid NUL-terminated C string.
-    unsafe { helpers::reovim_api_api_err_required(e, name.as_ptr().cast()) }
+    helpers::set_required(e, name);
 }
 fn conflict(e: &mut Error, name: &CStr, other: &CStr) {
-    // SAFETY: `name` and `other` are valid NUL-terminated C strings.
-    unsafe { helpers::reovim_api_api_err_conflict(e, name.as_ptr().cast(), other.as_ptr().cast()) }
+    helpers::set_conflict(e, name, other);
 }
 fn defaults() -> Config {
     let mut c = empty_config();
@@ -663,7 +661,7 @@ fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut 
                 e,
                 c"title/footer",
                 c"String or Array",
-                helpers::reovim_api_api_typename(text.kind),
+                helpers::typename(text.kind),
             );
             return;
         }
@@ -738,11 +736,7 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                         return;
                     }
                     if let Some(&hl_obj) = pair_items.get(1) {
-                        hl = helpers::reovim_api_object_to_hl_id(
-                            hl_obj,
-                            c"border char highlight".as_ptr().cast(),
-                            e,
-                        );
+                        hl = helpers::hl_id(hl_obj, b"border char highlight", e);
                         if e.kind != -1 {
                             return;
                         }
@@ -755,7 +749,7 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                         e,
                         c"border",
                         c"String or Array",
-                        helpers::reovim_api_api_typename(item.kind),
+                        helpers::typename(item.kind),
                     );
                     return;
                 };
@@ -869,15 +863,14 @@ pub(crate) fn parse_winborder(c: Option<&mut Config>, value: *mut u8, e: &mut Er
                 return false;
             };
             // The custom form accepts exactly eight parts; build the array from a stack slice.
-            let objects: [Object; 8] = core::array::from_fn(|i| {
-                string_object(helpers::reovim_api_cstr_to_string(parts[i].as_ptr()))
-            });
+            let objects: [Object; 8] =
+                core::array::from_fn(|i| string_object(helpers::cstr(parts[i].as_ptr())));
             array_object(helpers::arena_array_from_slice(ptr::null_mut(), &objects))
         } else {
-            string_object(helpers::reovim_api_cstr_to_string(value))
+            string_object(helpers::cstr(value))
         };
         parse_border(style, c, e);
-        helpers::reovim_api_api_free_object(style);
+        helpers::free_object(style);
         e.kind == -1
     }
 }
@@ -1510,7 +1503,7 @@ fn open_window_inner(
             let vertical = flags & 2 != 0;
             let size = if vertical { c.width } else { c.height };
             let mut saved = helpers::TryState::default();
-            helpers::reovim_api_try_enter(&mut saved);
+            helpers::try_enter(&mut saved);
             let created = if parent.is_null()
                 || parent == *crate::value::window::host::current_win()
             {
@@ -1524,7 +1517,7 @@ fn open_window_inner(
                 window::reovim_restore_win(switched.as_mut_ptr(), true);
                 created
             };
-            helpers::reovim_api_try_leave(&saved, e);
+            helpers::try_leave(&saved, e);
             if let Some(created_ref) = WindowRef::from_raw(created) {
                 *created_ref.field(win::CONFIG).cast::<Config>() = *c;
                 if size > 0 {
@@ -1596,7 +1589,7 @@ fn open_window_inner(
             }
         }
         if tp.is_null() {
-            helpers::reovim_api_api_clear_error(e);
+            helpers::clear_error_ref(e);
             fail(e, 0, b"Window was closed immediately");
             return 0;
         }
@@ -1893,7 +1886,7 @@ fn config_split(wref: WindowRef, o: &Options, c: &mut Config, e: &mut Error) -> 
             window::reovim_win_find_tabpage(parent)
         };
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let need_switch = !parent.is_null() && parent != *crate::value::window::host::current_win();
         let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
         if need_switch {
@@ -1911,7 +1904,7 @@ fn config_split(wref: WindowRef, o: &Options, c: &mut Config, e: &mut Error) -> 
         if need_switch {
             window::reovim_restore_win(switched.as_mut_ptr(), true);
         }
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
         if !success {
             if was_split {
                 window::reovim_winframe_restore(win, direction, unflat);

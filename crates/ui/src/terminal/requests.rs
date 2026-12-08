@@ -1,7 +1,7 @@
 //! Collect libvterm string fragments and deliver terminal requests after scrollback refresh.
 use super::*;
 use crate::{
-    api::helpers::{api_clear_error, dict_set_var},
+    api::helpers::{clear_error_ref, dict_set},
     autocmd::dispatch::direct::has_event,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
     highlight::core::abi::direct::hl_add_url,
@@ -430,7 +430,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
             message: ptr::null_mut(),
         };
         write(buf, h.locked, read::<i32>(buf, h.locked) + 1);
-        dict_set_var(
+        dict_set(
             read(buf, h.vars),
             ApiString {
                 data: key.as_ptr().cast_mut().cast(),
@@ -440,10 +440,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
             false,
             false,
             ptr::null_mut(),
-            &raw mut err,
+            &mut err,
         );
         write(buf, h.locked, read::<i32>(buf, h.locked) - 1);
-        api_clear_error(&raw mut err);
+        clear_error_ref(&mut err);
         status_redraw_buf(buf);
     }
 }

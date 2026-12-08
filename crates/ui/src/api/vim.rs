@@ -305,10 +305,12 @@ pub(crate) use crate::script::api_object::{
     append, boolean, cstring, dictionary, integer, put, string,
 };
 unsafe fn validation(err: *mut Error, message: &[u8]) {
-    unsafe { helpers::set_error(err, 1, message) }
+    // SAFETY: Caller supplies a valid writable `Error` pointer.
+    helpers::set_error(unsafe { &mut *err }, 1, message);
 }
 unsafe fn invalid_integer(err: *mut Error, name: &'static CStr, n: i64) {
-    unsafe { helpers::reovim_api_api_err_invalid(err, name.as_ptr().cast(), ptr::null(), n, false) }
+    // SAFETY: Caller supplies a valid writable `Error` pointer.
+    helpers::set_invalid_num(unsafe { &mut *err }, name, n);
 }
 /// Non-erroring global variable lookup (zero allocations on miss).
 ///
@@ -373,50 +375,50 @@ unsafe fn missing_var(name: String, err: *mut Error) -> Object {
 }
 unsafe fn set_var(name: String, o: Object, err: *mut Error) {
     unsafe {
-        helpers::reovim_api_dict_set_var(
+        helpers::dict_set(
             crate::value::expression::evaluator::eval_host::global_dict(),
             name,
             o,
             false,
             false,
             ptr::null_mut(),
-            err,
+            &mut *err,
         );
     }
 }
 unsafe fn del_var(name: String, err: *mut Error) {
     unsafe {
-        helpers::reovim_api_dict_set_var(
+        helpers::dict_set(
             crate::value::expression::evaluator::eval_host::global_dict(),
             name,
             helpers::nil(),
             true,
             false,
             ptr::null_mut(),
-            err,
+            &mut *err,
         );
     }
 }
 unsafe fn get_vvar(name: String, arena: *mut Arena, err: *mut Error) -> Object {
     unsafe {
-        helpers::reovim_api_dict_get_value(
+        helpers::dict_get(
             crate::value::expression::evaluator::eval_host::vim_dict(),
             name,
             arena,
-            err,
+            &mut *err,
         )
     }
 }
 unsafe fn set_vvar(name: String, o: Object, err: *mut Error) {
     unsafe {
-        helpers::reovim_api_dict_set_var(
+        helpers::dict_set(
             crate::value::expression::evaluator::eval_host::vim_dict(),
             name,
             o,
             false,
             false,
             ptr::null_mut(),
-            err,
+            &mut *err,
         );
     }
 }
@@ -430,7 +432,7 @@ unsafe fn list_buffers(arena: *mut Arena) -> Array {
                 .read(reovim_state::typed_refs::buf::NEXT)
                 .cast();
         }
-        let mut out = helpers::reovim_api_arena_array(arena, n);
+        let mut out = helpers::arena_array(arena, n);
         b = *crate::value::window::host::first_buffer();
         while !b.is_null() {
             append(
@@ -478,7 +480,7 @@ unsafe fn list_windows(arena: *mut Arena) -> Array {
                 .read(reovim_state::typed_refs::tab::NEXT)
                 .cast();
         }
-        let mut out = helpers::reovim_api_arena_array(arena, n);
+        let mut out = helpers::arena_array(arena, n);
         tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
             let mut win = first_window(tab);
@@ -515,7 +517,7 @@ unsafe fn list_tabs(arena: *mut Arena) -> Array {
                 .read(reovim_state::typed_refs::tab::NEXT)
                 .cast();
         }
-        let mut out = helpers::reovim_api_arena_array(arena, n);
+        let mut out = helpers::arena_array(arena, n);
         tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
             append(
@@ -596,11 +598,11 @@ unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut 
             }
             let s = o.data.string;
             if s.data.is_null() {
-                helpers::reovim_api_api_err_invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
+                helpers::invalid(&mut *err, c"type".as_ptr().cast(), s.data, 0, true);
                 return helpers::empty_dict();
             }
             let Some(bit) = parse_context_type_flag(helpers::bytes(s.data)) else {
-                helpers::reovim_api_api_err_invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
+                helpers::invalid(&mut *err, c"type".as_ptr().cast(), s.data, 0, true);
                 return helpers::empty_dict();
             };
             flags |= bit;
@@ -649,10 +651,10 @@ pub(crate) fn current_mode() -> std::string::String {
 }
 unsafe fn api_info(id: u64, arena: *mut Arena) -> Array {
     unsafe {
-        let mut out = helpers::reovim_api_arena_array(arena, 2);
+        let mut out = helpers::arena_array(arena, 2);
         assert!(id <= i64::MAX as u64);
         append(&mut out, integer(id as i64));
-        append(&mut out, helpers::reovim_api_api_metadata());
+        append(&mut out, helpers::metadata_cached());
         out
     }
 }
@@ -708,7 +710,7 @@ unsafe fn client_info(
         };
         rpc_channel::reovim_rpc_channel_rpc_set_client_info(
             id,
-            helpers::reovim_api_copy_dict(info, ptr::null_mut()),
+            helpers::copy_dict(info, ptr::null_mut()),
         );
     }
 }
@@ -748,10 +750,7 @@ unsafe fn channel_send(chan: i64, data: String, err: *mut Error) {
         }
     }
 }
-use helpers::{
-    reovim_api_copy_array as identity_array, reovim_api_copy_dict as identity_dict,
-    reovim_api_copy_object as identity,
-};
+use helpers::{copy_array as identity_array, copy_dict as identity_dict, copy_object as identity};
 unsafe fn identity_float(f: f64) -> f64 {
     f
 }
@@ -840,13 +839,13 @@ unsafe fn proc_children(pid: i64, arena: *mut Arena, err: *mut Error) -> Array {
                 out = o.data.array;
             } else if (*err).kind == -1 {
                 helpers::set_error(
-                    err,
+                    &mut *err,
                     0,
                     format!("Failed to get process children. pid={pid} error={rv}").as_bytes(),
                 );
             }
         } else {
-            out = helpers::reovim_api_arena_array(arena, n);
+            out = helpers::arena_array(arena, n);
             if n > 0 {
                 for &child in core::slice::from_raw_parts(processes, n) {
                     append(&mut out, integer(child as i64));
@@ -891,7 +890,7 @@ unsafe fn proc_info(pid: i64, arena: *mut Arena, err: *mut Error) -> Object {
         }
         if (*err).kind == -1 {
             helpers::set_error(
-                err,
+                &mut *err,
                 0,
                 format!("Failed to get process info. pid={pid}").as_bytes(),
             );
@@ -952,8 +951,8 @@ unsafe fn set_highlight(
     unsafe {
         let hl = highlight_group::reovim_syn_check_group(name.data, name.size);
         if hl == 0 {
-            helpers::reovim_api_api_err_invalid(
-                err,
+            helpers::invalid(
+                &mut *err,
                 c"highlight name".as_ptr().cast(),
                 name.data,
                 0,
@@ -977,7 +976,7 @@ unsafe fn set_highlight(
         };
         let attrs = hlcore::dictionary::dict2hlattrs(opts, true, &mut link, base, err);
         if (*err).kind == -1 {
-            let saved = helpers::reovim_api_api_set_sctx(id);
+            let saved = helpers::sctx(id);
             hlcore::namespace::ns_hl_def(ns as i32, hl, attrs, link, opts);
             *crate::api::helpers::helpers_hf::script() = saved;
         }
@@ -1276,13 +1275,7 @@ export!(reovim_api_vim_del_keymap,del_keymap,(id:u64,mode:String,lhs:String,err:
 unsafe fn strwidth(text: String, err: *mut Error) -> i64 {
     unsafe {
         if text.size > i32::MAX as usize {
-            helpers::reovim_api_api_err_invalid(
-                err,
-                c"text length".as_ptr().cast(),
-                c"(too long)".as_ptr().cast(),
-                0,
-                true,
-            );
+            helpers::set_invalid_bytes(&mut *err, b"text length", Some(b"(too long)"), 0, true);
             return 0;
         }
         let g = &*vim_hf::grids();
@@ -1305,7 +1298,7 @@ unsafe fn set_current_buffer(id: i32, err: *mut Error) {
             return;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         window::reovim_do_buffer_ext(
             BUFFER_ACTION,
             BUFFER_FIRST,
@@ -1314,7 +1307,7 @@ unsafe fn set_current_buffer(id: i32, err: *mut Error) {
                 .read(reovim_state::typed_refs::buf::NUMBER),
             0,
         );
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
     }
 }
 unsafe fn set_current_window(id: i32, err: *mut Error) {
@@ -1324,7 +1317,7 @@ unsafe fn set_current_window(id: i32, err: *mut Error) {
             return;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::BUFFER)
             != *crate::value::window::host::current_buf()
@@ -1334,7 +1327,7 @@ unsafe fn set_current_window(id: i32, err: *mut Error) {
         }
         let tab = window::reovim_win_find_tabpage(win);
         window::reovim_goto_tabpage_win(tab, win);
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
     }
 }
 unsafe fn set_current_tab(id: i32, err: *mut Error) {
@@ -1344,9 +1337,9 @@ unsafe fn set_current_tab(id: i32, err: *mut Error) {
             return;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         window::reovim_goto_tabpage_tp(tab, true, true);
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
     }
 }
 unsafe fn current_line() -> (i32, i64) {
@@ -1402,10 +1395,7 @@ unsafe extern "C" fn find_runtime_callback(
             let name = cstring(*names.add(i as usize));
             collector
                 .items
-                .push(string(helpers::reovim_api_arena_string(
-                    collector.arena,
-                    name,
-                )));
+                .push(string(helpers::arena_string(collector.arena, name)));
             if !all {
                 return true;
             }
@@ -1422,7 +1412,7 @@ unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Err
         };
         let flags = vim_hf::runtime_flags()[0] | if all { vim_hf::runtime_flags()[1] } else { 0 };
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         crate::runtime::reovim_do_in_runtimepath(
             if name.size == 0 {
                 c"".as_ptr().cast_mut().cast()
@@ -1433,7 +1423,7 @@ unsafe fn runtime_file(name: String, all: bool, arena: *mut Arena, err: *mut Err
             find_runtime_callback,
             ptr::addr_of_mut!(collector).cast(),
         );
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
         let mut out = helpers::arena_array(arena, collector.items.len());
         for item in collector.items {
             append(&mut out, item);
@@ -1455,14 +1445,14 @@ pub unsafe fn for_each_runtime_path(
     unsafe {
         let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         crate::runtime::reovim_do_in_runtimepath(
             c"".as_ptr().cast_mut().cast(),
             flags,
             callback,
             ctx,
         );
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
     }
 }
 use crate::runtime::named::reovim_runtime_inspect as runtime_inspect;
@@ -1514,19 +1504,13 @@ unsafe fn current_dir(dir: String, scratch: *mut u8, err: *mut Error) {
         };
         let buf = core::slice::from_raw_parts_mut(scratch, MAX_PATH_SCRATCH);
         if !copy_cstr_into_bounded(buf, dir_bytes) {
-            helpers::reovim_api_api_err_invalid(
-                err,
-                c"directory name".as_ptr().cast(),
-                c"(too long)".as_ptr().cast(),
-                0,
-                true,
-            );
+            helpers::set_invalid_bytes(&mut *err, b"directory name", Some(b"(too long)"), 0, true);
             return;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         crate::command::directories::reovim_cmd_change_directory(buf.as_mut_ptr(), CD_GLOBAL);
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
     }
 }
 export!(reovim_api_vim_strwidth,strwidth,(text:String,err:*mut Error)->i64);
@@ -1573,7 +1557,7 @@ unsafe fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: *m
         if row < 0 || row >= (*g).rows as i64 || col < 0 || col >= (*g).cols as i64 {
             return out;
         }
-        out = helpers::reovim_api_arena_array(arena, 3);
+        out = helpers::arena_array(arena, 3);
         let off = *(*g).line_offset.add(row as usize) + col as usize;
         let text = allocation::reovim_arena_alloc(arena, MAX_SCHAR, false).cast::<u8>();
         crate::grid::controller::abi::reovim_grid_schar_get(text, *(*g).chars.add(off));
@@ -1622,7 +1606,7 @@ unsafe fn valid_mark(name: String, err: *mut Error) -> bool {
             None
         };
         if let Some(reason) = reason {
-            helpers::reovim_api_api_err_invalid(err, reason.as_ptr().cast(), name.data, 0, true);
+            helpers::invalid(&mut *err, reason.as_ptr().cast(), name.data, 0, true);
             false
         } else {
             true
@@ -1630,9 +1614,7 @@ unsafe fn valid_mark(name: String, err: *mut Error) -> bool {
     }
 }
 unsafe fn del_mark(name: String, err: *mut Error) -> bool {
-    unsafe {
-        valid_mark(name, err) && helpers::reovim_api_set_mark(ptr::null_mut(), name, 0, 0, err)
-    }
+    unsafe { valid_mark(name, err) && helpers::mark(None, name, 0, 0, &mut *err) }
 }
 unsafe fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: *mut Error) -> Array {
     unsafe {
@@ -1659,13 +1641,13 @@ unsafe fn get_mark(name: String, _opts: *mut c_void, arena: *mut Arena, err: *mu
         } else {
             (pos.line as i64, pos.col as i64)
         };
-        let mut out = helpers::reovim_api_arena_array(arena, 4);
+        let mut out = helpers::arena_array(arena, 4);
         append(&mut out, integer(row));
         append(&mut out, integer(col));
         append(&mut out, integer(number as i64));
         append(
             &mut out,
-            string(helpers::reovim_api_arena_string(arena, cstring(filename))),
+            string(helpers::arena_string(arena, cstring(filename))),
         );
         if allocated {
             allocation::reovim_xfree(filename.cast());
@@ -1699,7 +1681,7 @@ unsafe fn paste(
             PasteBeginAction::ShortCircuitFalse => return false,
             PasteBeginAction::Continue => {}
         }
-        let lines = helpers::reovim_api_string_to_array(data, crlf, arena);
+        let lines = helpers::lines(data, crlf, arena);
         let mut items = [
             Object {
                 kind: 5,
@@ -1761,7 +1743,7 @@ unsafe fn put_text(
             additional: ptr::null_mut(),
         };
         if !register::reovim_prepare_yankreg_from_object(&mut reg, type_, lines.size) {
-            helpers::reovim_api_api_err_invalid(err, c"type".as_ptr().cast(), type_.data, 0, true);
+            helpers::invalid(&mut *err, c"type".as_ptr().cast(), type_.data, 0, true);
             return;
         }
         if lines.size == 0 {
@@ -1775,11 +1757,11 @@ unsafe fn put_text(
         let dst_lines = core::slice::from_raw_parts_mut(reg.lines, lines.size);
         for (dst, &o) in dst_lines.iter_mut().zip(src_lines.iter()) {
             if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
-                helpers::reovim_api_api_err_exp(
-                    err,
+                helpers::expected(
+                    &mut *err,
                     c"line".as_ptr().cast(),
-                    helpers::reovim_api_api_typename(4),
-                    helpers::reovim_api_api_typename(o.kind),
+                    helpers::typename(4),
+                    helpers::typename(o.kind),
                 );
                 return;
             }
@@ -1789,7 +1771,7 @@ unsafe fn put_text(
         }
         register::reovim_finish_yankreg_from_object(&mut reg, false);
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let visual = *crate::value::window::host::visual_active();
         reovim_base::editor_globals::add_msg_silent(1);
         register::put::reovim_do_put(
@@ -1801,7 +1783,7 @@ unsafe fn put_text(
         );
         reovim_base::editor_globals::add_msg_silent(-1);
         *crate::value::window::host::visual_active() = visual;
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
     }
 }
 export!(reovim_api_vim_list_uis,list_uis,(arena:*mut Arena)->Array);
@@ -1933,21 +1915,17 @@ unsafe fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: *
         ) {
             match err_kind {
                 EchoValidationError::ConflictWithKind(message) => validation(err, &message),
-                EchoValidationError::InvalidStatus => helpers::reovim_api_api_err_exp(
-                    err,
+                EchoValidationError::InvalidStatus => helpers::expected(
+                    &mut *err,
                     c"status".as_ptr().cast(),
                     c"success|failed|running|cancel".as_ptr().cast(),
                     opts.status.data,
                 ),
-                EchoValidationError::PercentOutOfRange => helpers::reovim_api_api_err_invalid(
-                    err,
-                    c"percent".as_ptr().cast(),
-                    c"out of range".as_ptr().cast(),
-                    0,
-                    false,
-                ),
+                EchoValidationError::PercentOutOfRange => {
+                    helpers::set_out_of_range(&mut *err, c"percent")
+                }
                 EchoValidationError::MissingSource => {
-                    helpers::reovim_api_api_err_required(err, c"opts.source".as_ptr().cast())
+                    helpers::set_required(&mut *err, c"opts.source")
                 }
             }
             return false;
@@ -1967,7 +1945,7 @@ unsafe fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: *
 unsafe fn echo(chunks: Array, history: bool, opts: *const EchoOptions, err: *mut Error) -> Object {
     unsafe {
         let opts = &*opts;
-        let parsed = helpers::reovim_api_parse_hl_msg(chunks, opts.err, err);
+        let parsed = helpers::parse_message(chunks, opts.err, &mut *err);
         let message = crate::message::Highlighted {
             size: parsed.size,
             capacity: parsed.capacity,
@@ -2268,7 +2246,7 @@ unsafe fn complete_set(
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 2);
         if crate::input::complete::tail::reovim_get_cot_flags() & COMPLETE_POPUP_FLAG == 0 {
-            helpers::set_error(err, 0, b"completeopt option does not include popup");
+            helpers::set_error(&mut *err, 0, b"completeopt option does not include popup");
             return out;
         }
         if (*opts).present & vim_hf::complete_info_bit() != 0 {
@@ -2313,7 +2291,7 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
     unsafe {
         let mut result = 0;
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         'create: {
             crate::value::window::eval_retired::reovim_window_block(true);
             let buf = window::reovim_buflist_new(
@@ -2412,9 +2390,9 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
             result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
                 .read(reovim_state::typed_refs::buf::NUMBER);
         }
-        helpers::reovim_api_try_leave(&saved, err);
+        helpers::try_leave(&saved, &mut *err);
         if result == 0 && (*err).kind == -1 {
-            helpers::set_error(err, 0, b"Failed to create buffer");
+            helpers::set_error(&mut *err, 0, b"Failed to create buffer");
         }
         result
     }
@@ -2426,7 +2404,7 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
         };
         let b = bref.as_ptr();
         if b == *vim_hf::command_buffer() {
-            helpers::set_error(err, 0, helpers::bytes(vim_hf::command_window_error()));
+            helpers::set_error(&mut *err, 0, helpers::bytes(vim_hf::command_window_error()));
             return 0;
         }
         let mut may_read = true;
@@ -2435,7 +2413,7 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
         if !terminal.is_null() {
             if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 helpers::set_error(
-                    err,
+                    &mut *err,
                     0,
                     format!(
                         "Terminal already connected to buffer {}",
@@ -2526,7 +2504,7 @@ unsafe fn statusline_highlight(
         let mut info = helpers::reovim_api_arena_dict(arena, 3);
         put(&mut info, c"start", integer(start));
         put(&mut info, c"group", string(cstring(group)));
-        let mut groups = helpers::reovim_api_arena_array(arena, 1 + usize::from(include_combine));
+        let mut groups = helpers::arena_array(arena, 1 + usize::from(include_combine));
         if include_combine {
             append(&mut groups, string(cstring(combine)));
         }
@@ -2566,8 +2544,8 @@ unsafe fn eval_statusline(
                 ) as usize
                     != opts.fillchar.size
             {
-                helpers::reovim_api_api_err_exp(
-                    err,
+                helpers::expected(
+                    &mut *err,
                     c"fillchar".as_ptr().cast(),
                     c"single character".as_ptr().cast(),
                     ptr::null(),
@@ -2584,7 +2562,11 @@ unsafe fn eval_statusline(
             helpers::reovim_api_find_window_by_handle(opts.win, err)
         };
         if win.is_null() {
-            helpers::set_error(err, 0, format!("unknown winid {}", opts.win).as_bytes());
+            helpers::set_error(
+                &mut *err,
+                0,
+                format!("unknown winid {}", opts.win).as_bytes(),
+            );
             return helpers::empty_dict();
         }
         let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -2597,13 +2579,7 @@ unsafe fn eval_statusline(
                     > reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
                         .read(reovim_state::typed_refs::buf::LINES)
             {
-                helpers::reovim_api_api_err_invalid(
-                    err,
-                    c"use_statuscol_lnum".as_ptr().cast(),
-                    c"out of range".as_ptr().cast(),
-                    0,
-                    false,
-                );
+                helpers::set_out_of_range(&mut *err, c"use_statuscol_lnum");
                 return helpers::empty_dict();
             }
             bools += 1;
@@ -2746,10 +2722,13 @@ unsafe fn eval_statusline(
         put(&mut out, c"width", integer(width as i64));
         *cursorbind = saved;
         if opts.highlights {
-            let mut values = helpers::reovim_api_arena_array(arena, n + 1);
+            let mut values = helpers::arena_array(arena, n + 1);
             let default_window = if opts.tabline { ptr::null_mut() } else { win };
-            let default =
-                helpers::reovim_api_get_default_stl_hl(default_window, opts.winbar, stc_id);
+            let default = helpers::stl(
+                reovim_state::typed_refs::WindowRef::from_raw(default_window),
+                opts.winbar,
+                stc_id,
+            );
             if (*records).start.is_null() || (*records).start.offset_from(buffer) != 0 {
                 append(
                     &mut values,
@@ -2760,7 +2739,11 @@ unsafe fn eval_statusline(
             while !(*record).start.is_null() {
                 let r = &*record;
                 let group = if r.user_highlight == 0 {
-                    helpers::reovim_api_get_default_stl_hl(default_window, opts.winbar, stc_id)
+                    helpers::stl(
+                        reovim_state::typed_refs::WindowRef::from_raw(default_window),
+                        opts.winbar,
+                        stc_id,
+                    )
                 } else if r.user_highlight < 0 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(-r.user_highlight)
                 } else {

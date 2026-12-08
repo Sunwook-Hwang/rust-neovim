@@ -1,4 +1,3 @@
-#![allow(unused_variables)]
 //! API ownership, keysets, error state and borrowed editor handles.
 pub const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
@@ -10,7 +9,6 @@ use crate::{
         ApiPair as Pair, ApiString as String,
     },
     event::unpacker,
-    garray::GArray,
     maps::{self, Map},
     value::{
         self, Dict as VimDict, DictItem, Payload, Value,
@@ -22,6 +20,7 @@ use core::{
     ffi::{CStr, VaList, c_void},
     mem, ptr,
 };
+use reovim_state::typed_refs::{BufferRef, WindowRef};
 #[repr(C)]
 pub struct TryState {
     pub exception: *mut c_void,
@@ -240,49 +239,60 @@ pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string
     } else {
         fallback.to_owned()
     };
-    // SAFETY: `err` is caller-owned.
-    unsafe { api_clear_error(err) };
+    clear_error_ref(err);
     msg
 }
 
-pub(crate) unsafe fn set_error(err: *mut Error, kind: i32, message: &[u8]) {
-    unsafe {
-        assert_ne!(kind, -1);
-        if err.is_null() {
-            std::process::abort();
-        }
-        let n = message.len().min(1024 * 1024 - 1);
-        (*err).message = allocation::reovim_xmemdupz(message.as_ptr().cast(), n).cast();
-        (*err).kind = kind;
-    }
+pub(crate) fn set_error(err: &mut Error, kind: i32, message: &[u8]) {
+    assert_ne!(kind, -1);
+    let n = message.len().min(1024 * 1024 - 1);
+    // SAFETY: `message.as_ptr()` is valid for reading `n` bytes; `reovim_xmemdupz` allocates a NUL-terminated copy.
+    err.message = unsafe { allocation::reovim_xmemdupz(message.as_ptr().cast(), n).cast() };
+    err.kind = kind;
 }
-pub(crate) unsafe fn set_exception(err: *mut Error, message: &[u8]) {
-    // SAFETY: Caller supplies a valid non-null `Error` pointer.
-    unsafe { set_error(err, 0, message) }
+pub(crate) fn set_exception(err: &mut Error, message: &[u8]) {
+    set_error(err, 0, message);
 }
-pub(crate) unsafe fn set_validation(err: *mut Error, message: &[u8]) {
-    // SAFETY: Caller supplies a valid non-null `Error` pointer.
-    unsafe { set_error(err, 1, message) }
+pub(crate) fn set_validation(err: &mut Error, message: &[u8]) {
+    set_error(err, 1, message);
 }
-pub(crate) unsafe fn set_out_of_range(err: *mut Error, name: &CStr) {
-    // SAFETY: Caller supplies a valid non-null `Error` pointer; `name` is NUL-terminated.
-    unsafe {
-        reovim_api_api_err_invalid(
-            err,
-            name.as_ptr().cast(),
-            c"out of range".as_ptr().cast(),
-            0,
-            false,
-        )
-    }
+pub(crate) fn set_out_of_range(err: &mut Error, name: &CStr) {
+    set_invalid_bytes(err, name.to_bytes(), Some(b"out of range"), 0, false);
 }
-pub(crate) unsafe fn invalid_str(err: *mut Error, key: &CStr, text: *const u8, n: i64) {
-    // SAFETY: Caller supplies a valid `Error` pointer and optional NUL-terminated `text`.
-    unsafe { invalid(err, key.as_ptr().cast(), text, n, true) }
+pub(crate) fn set_invalid_bytes(
+    err: &mut Error,
+    name: &[u8],
+    text: Option<&[u8]>,
+    n: i64,
+    quote: bool,
+) {
+    let out = format_invalid_error(name, text, n, quote);
+    set_error(err, 1, &out);
 }
-pub(crate) unsafe fn expect_cstr(err: *mut Error, key: &CStr, want: &CStr, actual: *const u8) {
-    // SAFETY: Caller supplies a valid `Error` pointer and NUL-terminated `actual` type name.
-    unsafe { expected(err, key.as_ptr().cast(), want.as_ptr().cast(), actual) }
+pub(crate) fn set_invalid_num(err: &mut Error, name: &CStr, n: i64) {
+    set_invalid_bytes(err, name.to_bytes(), None, n, false);
+}
+pub(crate) fn set_expected_bytes(err: &mut Error, name: &[u8], want: &[u8], actual: Option<&[u8]>) {
+    let out = format_expected_error(name, want, actual);
+    set_error(err, 1, &out);
+}
+pub(crate) fn set_required(err: &mut Error, name: &CStr) {
+    let out = format_required_error(name.to_bytes());
+    set_error(err, 1, &out);
+}
+pub(crate) fn set_conflict(err: &mut Error, name: &CStr, other: &CStr) {
+    let out = format_conflict_error(name.to_bytes(), other.to_bytes());
+    set_error(err, 1, &out);
+}
+pub(crate) unsafe fn invalid_str(err: &mut Error, key: &CStr, text: *const u8, n: i64) {
+    // SAFETY: Caller supplies null or a valid NUL-terminated `text` pointer.
+    let text_bytes = unsafe { (!text.is_null()).then(|| bytes(text)) };
+    set_invalid_bytes(err, key.to_bytes(), text_bytes, n, true);
+}
+pub(crate) unsafe fn expect_cstr(err: &mut Error, key: &CStr, want: &CStr, actual: *const u8) {
+    // SAFETY: Caller supplies null or a valid NUL-terminated `actual` type name pointer.
+    let actual_bytes = unsafe { (!actual.is_null()).then(|| bytes(actual)) };
+    set_expected_bytes(err, key.to_bytes(), want.to_bytes(), actual_bytes);
 }
 fn quoted_len(name: &[u8]) -> usize {
     name.len() + if name.contains(&b' ') { 0 } else { 2 }
@@ -374,52 +384,31 @@ fn format_exception_error(name: &[u8], line: i32, value: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) unsafe fn invalid(
-    err: *mut Error,
+    err: &mut Error,
     name: *const u8,
     text: *const u8,
     n: i64,
     quote: bool,
 ) {
-    // SAFETY: Caller passes valid `err`, NUL-terminated `name`, and optional NUL-terminated `text`.
-    unsafe {
-        let out = format_invalid_error(
-            bytes(name),
-            (!text.is_null()).then(|| bytes(text)),
-            n,
-            quote,
-        );
-        set_error(err, 1, &out);
-    }
+    // SAFETY: Caller passes NUL-terminated `name` and optional NUL-terminated `text`.
+    let (name_bytes, text_bytes) = unsafe { (bytes(name), (!text.is_null()).then(|| bytes(text))) };
+    set_invalid_bytes(err, name_bytes, text_bytes, n, quote);
 }
 pub(crate) unsafe fn expected(
-    err: *mut Error,
+    err: &mut Error,
     name: *const u8,
     want: *const u8,
     actual: *const u8,
 ) {
-    // SAFETY: Caller passes valid `err`, NUL-terminated `name`/`want`, and optional NUL-terminated `actual`.
-    unsafe {
-        let out = format_expected_error(
+    // SAFETY: Caller passes NUL-terminated `name`/`want` and optional NUL-terminated `actual`.
+    let (name_bytes, want_bytes, actual_bytes) = unsafe {
+        (
             bytes(name),
             bytes(want),
             (!actual.is_null()).then(|| bytes(actual)),
-        );
-        set_error(err, 1, &out);
-    }
-}
-unsafe fn required(err: *mut Error, name: *const u8) {
-    // SAFETY: Caller passes valid `err` and NUL-terminated `name`.
-    unsafe {
-        let out = format_required_error(bytes(name));
-        set_error(err, 1, &out);
-    }
-}
-unsafe fn conflict(err: *mut Error, name: *const u8, other: *const u8) {
-    // SAFETY: Caller passes valid `err` and NUL-terminated `name`/`other`.
-    unsafe {
-        let out = format_conflict_error(bytes(name), bytes(other));
-        set_error(err, 1, &out);
-    }
+        )
+    };
+    set_expected_bytes(err, name_bytes, want_bytes, actual_bytes);
 }
 /// Strongly-typed Neovim API `ObjectType` discriminant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -636,33 +625,32 @@ fn format_mark_error(deleting: bool, mark_char: u8) -> Vec<u8> {
     out
 }
 
-unsafe fn check_strings(arr: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool {
-    // SAFETY: `arr.items` has `arr.size` initialized `Object`s, `name` is NUL-terminated, and `err` is writable.
-    unsafe {
-        let name_bytes = bytes(name);
-        let items = if arr.size == 0 {
+pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut Error) -> bool {
+    // SAFETY: `arr.items` has `arr.size` initialized `Object`s.
+    let items = if arr.size == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
+    };
+    for item in items {
+        if let Err(out) = check_string_item_kind(item.kind, name) {
+            set_error(err, 1, &out);
+            return false;
+        }
+        // SAFETY: `check_string_item_kind` verified `item.kind == ApiObjectKind::String`.
+        let s = unsafe { item.data.string };
+        // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`.
+        let s_bytes = if s.size == 0 {
             &[]
         } else {
-            core::slice::from_raw_parts(arr.items, arr.size)
+            unsafe { core::slice::from_raw_parts(s.data, s.size) }
         };
-        for item in items {
-            if let Err(out) = check_string_item_kind(item.kind, name_bytes) {
-                set_error(err, 1, &out);
-                return false;
-            }
-            let s = item.data.string;
-            let s_bytes = if s.size == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(s.data, s.size)
-            };
-            if let Err(out) = check_string_item_bytes(s_bytes, name_bytes, no_newline) {
-                set_error(err, 1, &out);
-                return false;
-            }
+        if let Err(out) = check_string_item_bytes(s_bytes, name, no_newline) {
+            set_error(err, 1, &out);
+            return false;
         }
-        true
     }
+    true
 }
 pub unsafe fn arena_array(arena: *mut Arena, n: usize) -> Array {
     // SAFETY: Caller supplies null or a valid writable `Arena`.
@@ -745,7 +733,16 @@ pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
         }
     }
 }
+fn cbuf_slice(bytes: &[u8]) -> String {
+    // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes; `reovim_xmemdupz` allocates a NUL-terminated copy.
+    let data = unsafe { allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() };
+    String {
+        data,
+        size: bytes.len(),
+    }
+}
 unsafe fn cbuf(p: *const u8, n: usize) -> String {
+    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
     unsafe {
         String {
             data: allocation::reovim_xmemdupz(p.cast(), n).cast(),
@@ -753,30 +750,20 @@ unsafe fn cbuf(p: *const u8, n: usize) -> String {
         }
     }
 }
-unsafe fn cchar(c: u8) -> String {
-    unsafe {
-        let p = [c, 0];
-        let mut s = cbuf(p.as_ptr(), 1);
-        s.size = usize::from(c != 0);
-        s
+pub(crate) unsafe fn cstr(p: *const u8) -> String {
+    if p.is_null() {
+        empty_string()
+    } else {
+        // SAFETY: Caller passes a valid NUL-terminated string pointer.
+        cbuf_slice(unsafe { bytes(p) })
     }
 }
-unsafe fn cstr(p: *const u8) -> String {
-    unsafe {
-        if p.is_null() {
-            empty_string()
-        } else {
-            cbuf(p, bytes(p).len())
-        }
-    }
-}
-unsafe fn string_cstr(s: String) -> *mut u8 {
+pub(crate) unsafe fn string_cstr(s: String) -> *mut u8 {
+    // SAFETY: Caller supplies a valid `ApiString` (`s.data` readable for `s.size` bytes).
     unsafe { allocation::reovim_xstrndup(s.data, s.size) }
 }
-unsafe fn cstrn(p: *const u8, n: usize) -> String {
-    unsafe { cbuf(p, bounded(p, n).len()) }
-}
 pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
+    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
     unsafe {
         String {
             data: p,
@@ -784,27 +771,16 @@ pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
         }
     }
 }
-pub unsafe fn ga_take(g: *mut GArray) -> String {
+unsafe fn take_builder(arena: *mut Arena, b: &mut Builder) -> Array {
+    // SAFETY: `arena` is null or valid writable; `b.array.items` holds `b.array.size` initialized `Object`s.
     unsafe {
-        let s = String {
-            data: (*g).data,
-            size: (*g).len as usize,
-        };
-        (*g).data = ptr::null_mut();
-        (*g).len = 0;
-        (*g).maxlen = 0;
-        s
-    }
-}
-unsafe fn take_builder(arena: *mut Arena, b: *mut Builder) -> Array {
-    unsafe {
-        let mut result = arena_array(arena, (*b).array.size);
-        result.size = (*b).array.size;
+        let mut result = arena_array(arena, b.array.size);
+        result.size = b.array.size;
         if result.size > 0 {
-            ptr::copy_nonoverlapping((*b).array.items, result.items, result.size);
+            ptr::copy_nonoverlapping(b.array.items, result.items, result.size);
         }
-        if (*b).array.items != ptr::addr_of_mut!((*b).initial).cast() {
-            allocation::reovim_xfree((*b).array.items.cast());
+        if b.array.items != ptr::addr_of_mut!(b.initial).cast() {
+            allocation::reovim_xfree(b.array.items.cast());
         }
         result
     }
@@ -921,26 +897,24 @@ pub unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
         out
     }
 }
-unsafe fn normalize(buf: *mut c_void, index: i64, end: bool, oob: *mut bool) -> i64 {
-    // SAFETY: `buf` is a valid `buf_T` pointer and `oob` is writable.
-    unsafe {
-        let count = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
-        let (lnum, is_oob) = normalize_line_index(count, index, end);
-        if is_oob {
-            *oob = true;
-        }
-        lnum
+pub(crate) fn normalize(buf: BufferRef, index: i64, end: bool, oob: &mut bool) -> i64 {
+    // SAFETY: `buf` is a live `buf_T` pointer.
+    let count = unsafe { buf.as_ptr().byte_add(B_ML_LINE_COUNT).cast::<i32>().read() } as i64;
+    let (lnum, is_oob) = normalize_line_index(count, index, end);
+    if is_oob {
+        *oob = true;
     }
+    lnum
 }
-unsafe fn text(buf: *mut c_void, lnum: i64, start: i64, end: i64, err: *mut Error) -> String {
-    // SAFETY: `buf` is a valid `buf_T` pointer, `err` is writable, and memline returns valid line data.
+pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Error) -> String {
+    if lnum >= helpers_hf::max_line() {
+        set_error(err, 1, b"Invalid 'line index': out of range");
+        return empty_string();
+    }
+    // SAFETY: `buf` is a live `buf_T` pointer and memline returns valid line data.
     unsafe {
-        if lnum >= helpers_hf::max_line() {
-            set_error(err, 1, b"Invalid 'line index': out of range");
-            return empty_string();
-        }
-        let p = crate::storage::memline::reovim_ml_get_buf(buf, lnum as i32);
-        let n = crate::storage::memline::reovim_ml_get_length(buf, lnum as i32) as i64;
+        let p = crate::storage::memline::reovim_ml_get_buf(buf.as_ptr(), lnum as i32);
+        let n = crate::storage::memline::reovim_ml_get_length(buf.as_ptr(), lnum as i32) as i64;
         let Some((offset, size)) = normalize_col_range(n, start, end) else {
             set_error(err, 1, b"start_col must be less than or equal to end_col");
             return empty_string();
@@ -977,7 +951,7 @@ pub unsafe fn free_object(o: Object) {
         }
     }
 }
-unsafe fn free_array(a: Array) {
+pub(crate) unsafe fn free_array(a: Array) {
     // SAFETY: `a.items` owns `a.size` initialized `Object`s allocated on the canonical heap.
     unsafe {
         if a.size > 0 {
@@ -1000,15 +974,17 @@ pub unsafe fn free_dict(d: Dict) {
         allocation::reovim_xfree(d.items.cast());
     }
 }
+pub(crate) fn clear_error_ref(e: &mut Error) {
+    if e.kind != -1 {
+        // SAFETY: `e.message` is heap-allocated or null when `e.kind != -1`.
+        unsafe { allocation::reovim_xfree(e.message.cast()) };
+        e.message = ptr::null_mut();
+        e.kind = -1;
+    }
+}
 pub unsafe fn clear_error(e: *mut Error) {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
-    unsafe {
-        if (*e).kind != -1 {
-            allocation::reovim_xfree((*e).message.cast());
-            (*e).message = ptr::null_mut();
-            (*e).kind = -1;
-        }
-    }
+    clear_error_ref(unsafe { &mut *e });
 }
 pub unsafe fn copy_object(o: Object, arena: *mut Arena) -> Object {
     // SAFETY: `o` is a live `ApiObject` and `arena` is valid or null (heap allocation).
@@ -1130,58 +1106,51 @@ unsafe fn luarefs_dict(d: Dict) {
         }
     }
 }
-unsafe fn bool_object(o: Object, what: *const u8, nil_value: bool, err: *mut Error) -> bool {
-    // SAFETY: `o` has a valid `ApiObjectKind` union tag, `what` is NUL-terminated, and `err` is writable.
-    unsafe {
-        match ApiObjectKind::from_raw(o.kind) {
-            Some(ApiObjectKind::Boolean) => o.data.boolean,
-            Some(ApiObjectKind::Integer) => o.data.integer != 0,
-            Some(ApiObjectKind::Nil) => nil_value,
-            _ => {
-                expected(err, what, c"boolean".as_ptr().cast(), ptr::null());
-                false
-            }
+pub(crate) fn bool_object(o: Object, what: &[u8], nil_value: bool, err: &mut Error) -> bool {
+    match ApiObjectKind::from_raw(o.kind) {
+        // SAFETY: `o.kind == ApiObjectKind::Boolean` selects `o.data.boolean`.
+        Some(ApiObjectKind::Boolean) => unsafe { o.data.boolean },
+        // SAFETY: `o.kind == ApiObjectKind::Integer` selects `o.data.integer`.
+        Some(ApiObjectKind::Integer) => unsafe { o.data.integer != 0 },
+        Some(ApiObjectKind::Nil) => nil_value,
+        _ => {
+            set_expected_bytes(err, what, b"boolean", None);
+            false
         }
     }
 }
-unsafe fn hl_id(o: Object, what: *const u8, err: *mut Error) -> i32 {
-    // SAFETY: `o` has a valid `ApiObjectKind` union tag, `what` is NUL-terminated, and `err` is writable.
-    unsafe {
-        match ApiObjectKind::from_raw(o.kind) {
-            Some(ApiObjectKind::String) => {
-                let s = o.data.string;
-                if s.size == 0 {
-                    0
-                } else {
-                    crate::highlight_group::reovim_syn_check_group(s.data, s.size)
-                }
-            }
-            Some(ApiObjectKind::Integer) => {
-                let id = o.data.integer as i32;
-                if id >= 1
-                    && id <= crate::highlight_group::boundary::reovim_group_highlight_num_groups()
-                {
-                    id
-                } else {
-                    0
-                }
-            }
-            _ => {
-                invalid(err, c"hl_group".as_ptr().cast(), what, 0, true);
+pub(crate) fn hl_id(o: Object, what: &[u8], err: &mut Error) -> i32 {
+    match ApiObjectKind::from_raw(o.kind) {
+        Some(ApiObjectKind::String) => {
+            // SAFETY: `o.kind == ApiObjectKind::String` selects `o.data.string`.
+            let s = unsafe { o.data.string };
+            if s.size == 0 {
                 0
+            } else {
+                // SAFETY: `s.data` is valid for `s.size` bytes.
+                unsafe { crate::highlight_group::reovim_syn_check_group(s.data, s.size) }
             }
+        }
+        Some(ApiObjectKind::Integer) => {
+            // SAFETY: `o.kind == ApiObjectKind::Integer` selects `o.data.integer`.
+            let id = unsafe { o.data.integer as i32 };
+            // SAFETY: Highlight group count query runs on the main thread.
+            let max_groups =
+                unsafe { crate::highlight_group::boundary::reovim_group_highlight_num_groups() };
+            if id >= 1 && id <= max_groups { id } else { 0 }
+        }
+        _ => {
+            set_invalid_bytes(err, b"hl_group", Some(what), 0, true);
+            0
         }
     }
 }
-unsafe fn key_error(err: *mut Error, key: String, lua_only: bool) {
-    // SAFETY: `err` is writable and `key.data` is valid for `key.size` bytes.
-    unsafe {
-        let out = format_key_error(bounded(key.data, key.size), lua_only);
-        set_error(err, 1, &out);
-    }
+fn key_error(err: &mut Error, key: &[u8], lua_only: bool) {
+    let out = format_key_error(key, lua_only);
+    set_error(err, 1, &out);
 }
-unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) -> bool {
-    // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors, `d` has `d.size` initialized pairs, and `err` is writable.
+pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mut Error) -> bool {
+    // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors, and `d` has `d.size` initialized pairs.
     unsafe {
         let pairs = if d.size == 0 {
             &[]
@@ -1192,7 +1161,7 @@ unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) ->
             let key = pair.key;
             let field = hash(key.data, key.size);
             if field.is_null() {
-                key_error(err, key, false);
+                key_error(err, bounded(key.data, key.size), false);
                 return false;
             }
             let f = &*field;
@@ -1209,9 +1178,9 @@ unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) ->
                         let id = if v_kind == Some(ApiObjectKind::Nil) {
                             0
                         } else {
-                            hl_id(v, key.data, err)
+                            hl_id(v, bytes(key.data), err)
                         };
-                        if (*err).kind != -1 {
+                        if err.kind != -1 {
                             return false;
                         }
                         mem.cast::<i64>().write(id as i64);
@@ -1235,9 +1204,9 @@ unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) ->
                     }
                 }
                 Some(ApiObjectKind::Boolean) => {
-                    let b = bool_object(v, f.name, false, err);
+                    let b = bool_object(v, bytes(f.name), false, err);
                     mem.cast::<bool>().write(b);
-                    if (*err).kind != -1 {
+                    if err.kind != -1 {
                         return false;
                     }
                 }
@@ -1273,7 +1242,7 @@ unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: *mut Error) ->
                     mem.cast::<i32>().write(v.data.integer as i32);
                 }
                 Some(ApiObjectKind::LuaRef) => {
-                    key_error(err, key, true);
+                    key_error(err, bounded(key.data, key.size), true);
                     return false;
                 }
                 _ => std::process::abort(),
@@ -1376,21 +1345,19 @@ unsafe fn luarefs_key(v: *mut c_void, table: *const Key) {
         }
     }
 }
-unsafe fn try_enter(s: *mut TryState) {
+pub(crate) fn try_enter(s: &mut TryState) {
+    // SAFETY: Exception/message editor globals are live on the main thread; `s` outlives the try block.
     unsafe {
-        ptr::write(
-            s,
-            TryState {
-                exception: *helpers_hf::exception(),
-                private_messages: ptr::null_mut(),
-                messages: *helpers_hf::messages(),
-                interrupted: i32::from(*helpers_hf::interrupted()),
-                throwing: *helpers_hf::throwing(),
-                rethrow: i32::from(reovim_base::editor_globals::need_rethrow()),
-                emsg: *helpers_hf::emsg(),
-            },
-        );
-        *helpers_hf::messages() = ptr::addr_of_mut!((*s).private_messages);
+        *s = TryState {
+            exception: *helpers_hf::exception(),
+            private_messages: ptr::null_mut(),
+            messages: *helpers_hf::messages(),
+            interrupted: i32::from(*helpers_hf::interrupted()),
+            throwing: *helpers_hf::throwing(),
+            rethrow: i32::from(reovim_base::editor_globals::need_rethrow()),
+            emsg: *helpers_hf::emsg(),
+        };
+        *helpers_hf::messages() = ptr::addr_of_mut!(s.private_messages);
         *helpers_hf::exception() = ptr::null_mut();
         *helpers_hf::interrupted() = false;
         *helpers_hf::throwing() = false;
@@ -1399,7 +1366,8 @@ unsafe fn try_enter(s: *mut TryState) {
         *helpers_hf::try_level() += 1;
     }
 }
-unsafe fn try_leave(s: *const TryState, err: *mut Error) {
+pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
+    // SAFETY: Exception/message editor globals are live on the main thread and `s` was populated by `try_enter`.
     unsafe {
         assert!(*helpers_hf::try_level() > 0);
         *helpers_hf::try_level() -= 1;
@@ -1436,41 +1404,35 @@ unsafe fn try_leave(s: *const TryState, err: *mut Error) {
             set_error(err, 0, &out);
             crate::ex_eval::lifecycle::reovim_discard_current_exception();
         }
-        *helpers_hf::messages() = (*s).messages;
-        *helpers_hf::exception() = (*s).exception;
-        *helpers_hf::interrupted() = (*s).interrupted != 0;
-        *helpers_hf::throwing() = (*s).throwing;
-        reovim_base::editor_globals::set_need_rethrow((*s).rethrow != 0);
-        *helpers_hf::emsg() = (*s).emsg;
+        *helpers_hf::messages() = s.messages;
+        *helpers_hf::exception() = s.exception;
+        *helpers_hf::interrupted() = s.interrupted != 0;
+        *helpers_hf::throwing() = s.throwing;
+        reovim_base::editor_globals::set_need_rethrow(s.rethrow != 0);
+        *helpers_hf::emsg() = s.emsg;
     }
 }
 pub unsafe fn find_buffer(handle: i32) -> *mut c_void {
+    // SAFETY: Global buffer handle map is live on the main thread.
     unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
 }
 
-unsafe fn handle(id: i32, kind: HandleKind, err: *mut Error) -> *mut c_void {
-    // SAFETY: Global handle maps/current pointers are live on the main thread and `err` is writable.
-    unsafe {
-        let (current, handles) = match kind {
-            HandleKind::Buffer => (helpers_hf::current_buffer(), helpers_hf::buffer_handles()),
-            HandleKind::Window => (helpers_hf::current_window(), helpers_hf::window_handles()),
-            HandleKind::Tabpage => (helpers_hf::current_tab(), helpers_hf::tabpage_handles()),
-        };
-        if id == 0 {
-            return *current;
-        }
-        let p = maps::pmap_get_int(handles, id);
-        if p.is_null() {
-            invalid(
-                err,
-                kind.error_label().as_ptr().cast(),
-                ptr::null(),
-                id as i64,
-                false,
-            );
-        }
-        p
+fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
+    let (current, handles) = match kind {
+        HandleKind::Buffer => (helpers_hf::current_buffer(), helpers_hf::buffer_handles()),
+        HandleKind::Window => (helpers_hf::current_window(), helpers_hf::window_handles()),
+        HandleKind::Tabpage => (helpers_hf::current_tab(), helpers_hf::tabpage_handles()),
+    };
+    if id == 0 {
+        // SAFETY: Global current buffer/window/tabpage pointer is live on the main thread.
+        return unsafe { *current };
     }
+    // SAFETY: Global handle map is live on the main thread.
+    let p = unsafe { maps::pmap_get_int(handles, id) };
+    if p.is_null() {
+        set_invalid_num(err, kind.error_label(), id as i64);
+    }
+    p
 }
 /// Non-erroring dictionary variable lookup (zero allocations on miss).
 ///
@@ -1495,8 +1457,13 @@ pub unsafe fn try_dict_get_value(
     }
 }
 
-unsafe fn dict_get(d: *mut VimDict, key: String, arena: *mut Arena, err: *mut Error) -> Object {
-    // SAFETY: `d` is a live `VimDict`, `key.data` is NUL-terminated, `arena` is caller-owned, and `err` is writable.
+pub(crate) unsafe fn dict_get(
+    d: *mut VimDict,
+    key: String,
+    arena: *mut Arena,
+    err: &mut Error,
+) -> Object {
+    // SAFETY: `d` is a live `VimDict`, `key.data` is NUL-terminated, and `arena` is caller-owned.
     unsafe {
         let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
         if item.is_null() {
@@ -1507,8 +1474,13 @@ unsafe fn dict_get(d: *mut VimDict, key: String, arena: *mut Arena, err: *mut Er
         super::converter::vim_to_object(&mut (*item).value, arena, true)
     }
 }
-unsafe fn writable(d: *mut VimDict, key: String, del: bool, err: *mut Error) -> *mut DictItem {
-    // SAFETY: `d` is a live `VimDict`, `key.data` is NUL-terminated, and `err` is writable.
+pub(crate) unsafe fn writable(
+    d: *mut VimDict,
+    key: String,
+    del: bool,
+    err: &mut Error,
+) -> *mut DictItem {
+    // SAFETY: `d` is a live `VimDict` and `key.data` is NUL-terminated.
     unsafe {
         let item = value::reovim_tv_dict_find(d, key.data, key.size as isize);
         if !item.is_null() {
@@ -1522,20 +1494,20 @@ unsafe fn writable(d: *mut VimDict, key: String, del: bool, err: *mut Error) -> 
     }
 }
 #[allow(clippy::too_many_arguments)] // Original dictionary mutation ABI.
-unsafe fn dict_set(
+pub(crate) unsafe fn dict_set(
     d: *mut VimDict,
     key: String,
     o: Object,
     del: bool,
     retval: bool,
     arena: *mut Arena,
-    err: *mut Error,
+    err: &mut Error,
 ) -> Object {
-    // SAFETY: `d` is a live `VimDict`, `key` is a valid `ApiString`, `arena` is caller-owned, and `err` is writable.
+    // SAFETY: `d` is a live `VimDict`, `key` is a valid `ApiString`, and `arena` is caller-owned.
     unsafe {
         let mut ret = nil();
         let mut item = writable(d, key, del, err);
-        if (*err).kind != -1 {
+        if err.kind != -1 {
             return ret;
         }
         let watched = (*d).watchers.next != ptr::addr_of_mut!((*d).watchers);
@@ -1638,7 +1610,7 @@ thread_local! {
     static API_METADATA_CACHE: Cell<ApiMetadataCache> = const { Cell::new(ApiMetadataCache::empty()) };
 }
 
-pub unsafe fn metadata() -> Object {
+pub(crate) fn metadata_cached() -> Object {
     let cached = API_METADATA_CACHE.with(Cell::get);
     if cached.is_initialized() {
         return cached.object;
@@ -1673,6 +1645,10 @@ pub unsafe fn metadata() -> Object {
         object
     }
 }
+
+pub unsafe fn metadata() -> Object {
+    metadata_cached()
+}
 /// RAII staging buffer for `parse_message` chunks; frees heap-owned chunk text on drop unless
 /// transferred into a C-owned `Message`.
 struct OwnedMessageChunks(Vec<Chunk>);
@@ -1686,8 +1662,8 @@ impl Drop for OwnedMessageChunks {
     }
 }
 
-unsafe fn parse_message(chunks: Array, is_err: bool, err: *mut Error) -> Message {
-    // SAFETY: `chunks.items` has `chunks.size` initialized `Object`s and `err` is writable.
+pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Message {
+    // SAFETY: `chunks.items` has `chunks.size` initialized `Object`s.
     unsafe {
         let items = if chunks.size == 0 {
             &[]
@@ -1728,7 +1704,7 @@ unsafe fn parse_message(chunks: Array, is_err: bool, err: *mut Error) -> Message
             }
             let text = copy_string(parts[0].data.string, ptr::null_mut());
             let highlight = if let Some(&hl_obj) = parts.get(1) {
-                hl_id(hl_obj, c"text highlight".as_ptr().cast(), err)
+                hl_id(hl_obj, b"text highlight", err)
             } else if is_err {
                 HLF_E
             } else {
@@ -1754,24 +1730,28 @@ unsafe fn parse_message(chunks: Array, is_err: bool, err: *mut Error) -> Message
         }
     }
 }
-unsafe fn mark(mut buf: *mut c_void, name: String, line: i64, col: i64, err: *mut Error) -> bool {
-    // SAFETY: `buf` is null or a live `buf_T`, `name.data` has at least 1 byte, and `err` is writable.
+pub(crate) fn mark(
+    buf: Option<BufferRef>,
+    name: String,
+    line: i64,
+    col: i64,
+    err: &mut Error,
+) -> bool {
+    if name.data.is_null() {
+        return false;
+    }
+    // SAFETY: `buf` or `curbuf` is a live `buf_T`, and `name.data` has at least 1 byte.
     unsafe {
-        if buf.is_null() {
-            buf = *helpers_hf::current_buffer();
-        }
-        let buf_lines = buf.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
+        let buf_ptr = match buf {
+            Some(b) => b.as_ptr(),
+            None => *helpers_hf::current_buffer(),
+        };
+        let buf_lines = buf_ptr.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
         let (deleting, line, col) =
             match validate_mark_coords(line, col, helpers_hf::max_column(), buf_lines) {
                 Ok(coords) => coords,
                 Err(field) => {
-                    invalid(
-                        err,
-                        field.as_ptr().cast(),
-                        c"out of range".as_ptr().cast(),
-                        0,
-                        false,
-                    );
+                    set_out_of_range(err, field);
                     return false;
                 }
             };
@@ -1784,7 +1764,7 @@ unsafe fn mark(mut buf: *mut c_void, name: String, line: i64, col: i64, err: *mu
         let ok = crate::value::marks::reovim_setmark_pos(
             mark_char as i32,
             &mut position,
-            buf.byte_add(B_HANDLE).cast::<i32>().read(),
+            buf_ptr.byte_add(B_HANDLE).cast::<i32>().read(),
             ptr::null_mut(),
         ) != 0;
         if !ok {
@@ -1827,19 +1807,24 @@ fn next_script_context(
     current
 }
 
-unsafe fn stl(win: *mut c_void, bar: bool, id: i32) -> *const u8 {
+pub(crate) fn stl(win: Option<WindowRef>, bar: bool, id: i32) -> *const u8 {
     // SAFETY: Current window global and highlight group table are live.
     unsafe {
-        if !win.is_null() && !bar && id > 0 {
+        let win_ptr = win.map_or(ptr::null_mut(), WindowRef::as_ptr);
+        if !win_ptr.is_null() && !bar && id > 0 {
             crate::highlight_group::boundary::reovim_group_syn_id2name(id)
         } else {
-            default_statusline_hl_name(!win.is_null(), win == *helpers_hf::current_window(), bar)
-                .as_ptr()
-                .cast()
+            default_statusline_hl_name(
+                !win_ptr.is_null(),
+                win_ptr == *helpers_hf::current_window(),
+                bar,
+            )
+            .as_ptr()
+            .cast()
         }
     }
 }
-unsafe fn sctx(id: u64) -> ScriptContext {
+pub(crate) fn sctx(id: u64) -> ScriptContext {
     // SAFETY: Global `current_sctx` is live on the main thread.
     unsafe {
         let old = *helpers_hf::script();
@@ -1854,119 +1839,43 @@ unsafe fn sctx(id: u64) -> ScriptContext {
         old
     }
 }
-unsafe fn set_formatted_error(err: *mut Error, kind: i32, fmt: *const u8, args: VaList<'_>) {
+unsafe fn set_formatted_error(err: &mut Error, kind: i32, fmt: *const u8, args: VaList<'_>) {
+    // SAFETY: Caller supplies a valid C printf format string and matching variadic arguments.
     unsafe {
         assert_ne!(kind, -1);
         let n = vsnprintf(ptr::null_mut(), 0, fmt, args.clone());
         assert!(n >= 0);
         let size = (n as usize + 1).min(1024 * 1024);
-        (*err).message = allocation::reovim_xmalloc(size).cast();
-        vsnprintf((*err).message, size, fmt, args);
-        (*err).kind = kind;
+        err.message = allocation::reovim_xmalloc(size).cast();
+        vsnprintf(err.message, size, fmt, args);
+        err.kind = kind;
     }
 }
-macro_rules! export {
-    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Host and arguments follow the original Native API's layout and ownership contract.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Host and arguments follow the original Native API's layout and ownership contract.
-        #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-        /// # Safety
-        /// Retains Neovim's C validation entry point contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-    };
+/// # Safety
+/// Host and arguments follow the original Native API's layout and ownership contract.
+pub unsafe extern "C" fn reovim_api_arena_dict(arena: *mut Arena, n: usize) -> Dict {
+    // SAFETY: Caller supplies null or a valid writable `Arena`.
+    unsafe { arena_dict(arena, n) }
 }
-macro_rules! export_c {
-    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Host and arguments follow the original Native API's layout and ownership contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Host and arguments follow the original Native API's layout and ownership contract.
-        #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-        /// # Safety
-        /// Retains Neovim's C validation entry point contract.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
-        }
-    };
+/// # Safety
+/// Host and arguments follow the original Native API's layout and ownership contract.
+pub unsafe extern "C" fn reovim_api_copy_string(s: String, arena: *mut Arena) -> String {
+    // SAFETY: Caller supplies a valid `ApiString` and null or valid writable `Arena`.
+    unsafe { copy_string(s, arena) }
 }
-export!(reovim_api_try_enter,try_enter,(s:*mut TryState)->());
-export!(reovim_api_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
-export!(reovim_api_dict_get_value,dict_get,(d:*mut VimDict,key:String,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_dict_check_writable,writable,(d:*mut VimDict,key:String,del:bool,err:*mut Error)->*mut DictItem);
-export!(reovim_api_dict_set_var,dict_set,(d:*mut VimDict,key:String,o:Object,del:bool,retval:bool,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_cstr_to_string,cstr,(p:*const u8)->String);
-export!(reovim_api_string_to_cstr,string_cstr,(s:String)->*mut u8);
-export!(reovim_api_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
-export!(reovim_api_normalize_index,normalize,(buf:*mut c_void,index:i64,end:bool,oob:*mut bool)->i64);
-export!(reovim_api_buf_get_text,text,(buf:*mut c_void,lnum:i64,start:i64,end:i64,err:*mut Error)->String);
-export!(reovim_api_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
-export_c!(reovim_api_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
-export!(reovim_api_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
-export!(reovim_api_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
-export!(reovim_api_api_free_object,free_object,(o:Object)->());
-export!(reovim_api_api_free_array,free_array,(a:Array)->());
-export!(reovim_api_api_clear_error,clear_error,(err:*mut Error)->());
-export!(reovim_api_api_metadata,metadata,()->Object);
-export!(reovim_api_copy_string,copy_string,(s:String,arena:*mut Arena)->String);
-export!(reovim_api_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
-export!(reovim_api_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
-export!(reovim_api_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
-export!(reovim_api_api_object_to_bool,bool_object,(o:Object,what:*const u8,nil_value:bool,err:*mut Error)->bool);
-export!(reovim_api_object_to_hl_id,hl_id,(o:Object,what:*const u8,err:*mut Error)->i32);
-export!(reovim_api_parse_hl_msg,parse_message,(a:Array,is_err:bool,err:*mut Error)->Message);
-export!(reovim_api_api_dict_to_keydict,dict_to_key,(v:*mut c_void,hash:Hash,d:Dict,err:*mut Error)->bool);
-export!(reovim_api_set_mark,mark,(buf:*mut c_void,name:String,line:i64,col:i64,err:*mut Error)->bool);
-export!(reovim_api_get_default_stl_hl,stl,(win:*mut c_void,bar:bool,id:i32)->*const u8);
-export!(reovim_api_api_set_sctx,sctx,(id:u64)->ScriptContext);
-export!(entry "api_err_invalid", entry_api_err_invalid, reovim_api_api_err_invalid, invalid, (err: *mut Error, name: *const u8, text: *const u8, n: i64, quote: bool) -> ());
-export!(entry "api_err_exp", entry_api_err_exp, reovim_api_api_err_exp, expected, (err: *mut Error, name: *const u8, want: *const u8, actual: *const u8) -> ());
-export!(entry "api_err_required", entry_api_err_required, reovim_api_api_err_required, required, (err: *mut Error, name: *const u8) -> ());
-export!(entry "api_err_conflict", entry_api_err_conflict, reovim_api_api_err_conflict, conflict, (err: *mut Error, name: *const u8, other: *const u8) -> ());
-export!(entry "check_string_array", entry_check_string_array, reovim_api_check_string_array, check_strings, (a: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool);
 /// # Safety
 /// Pointer is NULL or a readable NUL-terminated borrowed string.
 pub use crate::script::api_object::borrowed as reovim_api_cstr_as_string;
 /// # Safety
 /// Follow the original Native bounded string contract.
 pub use borrowed_n as reovim_api_cstrn_as_string;
-/// # Safety
-/// Kind is a valid Native ObjectType.
-pub unsafe extern "C" fn reovim_api_api_typename(kind: i32) -> *const u8 {
-    typename(kind)
-}
 macro_rules! handles {
     ($name:ident,$kind:expr) => {
         /// # Safety
         /// Host/current handle/error pointers follow the original Native API.
         pub unsafe fn $name(id: i32, e: *mut Error) -> *mut c_void {
             // SAFETY: Caller supplies a valid writable `Error` pointer.
-            unsafe { handle(id, $kind, e) }
+            handle(id, $kind, unsafe { &mut *e })
         }
     };
 }
@@ -1976,6 +1885,7 @@ handles!(reovim_api_find_tab_by_handle, HandleKind::Tabpage);
 /// # Safety
 /// String owns a canonical Native heap allocation or NULL.
 pub unsafe extern "C" fn reovim_api_api_free_string(s: String) {
+    // SAFETY: Caller transfers ownership of a canonical heap-allocated string or NULL.
     unsafe {
         allocation::reovim_xfree(s.data.cast());
     }
@@ -2018,63 +1928,99 @@ pub use copy_object as reovim_api_copy_object_native;
 const IOSIZE: usize = 1024 + 1;
 static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
 use crate::ffi::libc_ext::vsnprintf;
-macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains Neovim's `api/private/helpers.c` C entry point contract.
- #[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-macro_rules! entry_export{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains Neovim's `api/private/helpers.c` C entry point contract.
- #[allow(clippy::too_many_arguments)]
- #[unsafe(export_name=$symbol)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-entry!("try_enter",entry_try_enter,try_enter,(s:*mut TryState)->());
-entry!("try_leave",entry_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
-entry!("dict_get_value",entry_dict_get_value,dict_get,(d:*mut VimDict,key:String,arena:*mut Arena,err:*mut Error)->Object);
-entry!("dict_check_writable",entry_dict_check_writable,writable,(d:*mut VimDict,key:String,del:bool,err:*mut Error)->*mut DictItem);
-entry_export!("dict_set_var",entry_dict_set_var,dict_set,(d:*mut VimDict,key:String,o:Object,del:bool,retval:bool,arena:*mut Arena,err:*mut Error)->Object);
-entry!("cchar_to_string",entry_cchar_to_string,cchar,(c:u8)->String);
+macro_rules! entry {
+    ($symbol:literal, $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's `api/private/helpers.c` C entry point contract.
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `api/private/helpers.c` C entry point contract.
+            unsafe { $kernel($($arg),*) }
+        }
+    };
+}
+macro_rules! entry_export {
+    (safe $symbol:literal, $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's `api/private/helpers.c` C entry point contract.
+        #[unsafe(export_name = $symbol)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    };
+    ($symbol:literal, $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's `api/private/helpers.c` C entry point contract.
+        #[unsafe(export_name = $symbol)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the `api/private/helpers.c` C entry point contract.
+            unsafe { $kernel($($arg),*) }
+        }
+    };
+}
+/// # Safety
+/// Retains Neovim's `api/private/helpers.c` C entry point contract.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(export_name = "dict_set_var")]
+pub unsafe extern "C" fn entry_dict_set_var(
+    d: *mut VimDict,
+    key: String,
+    o: Object,
+    del: bool,
+    retval: bool,
+    arena: *mut Arena,
+    err: *mut Error,
+) -> Object {
+    // SAFETY: Caller supplies valid `VimDict`, `ApiString`, `ApiObject`, optional `Arena`, and writable `Error`.
+    unsafe { dict_set(d, key, o, del, retval, arena, &mut *err) }
+}
 entry_export!("cstr_to_string",entry_cstr_to_string,cstr,(p:*const u8)->String);
-entry!("string_to_cstr",entry_string_to_cstr,string_cstr,(s:String)->*mut u8);
 entry_export!("cbuf_to_string",entry_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
-entry!("cstrn_to_string",entry_cstrn_to_string,cstrn,(p:*const u8,n:usize)->String);
 entry_export!("string_to_array",entry_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
-entry!("normalize_index",entry_normalize_index,normalize,(buf:*mut c_void,index:i64,end:bool,oob:*mut bool)->i64);
-entry!("buf_get_text",entry_buf_get_text,text,(buf:*mut c_void,lnum:i64,start:i64,end:i64,err:*mut Error)->String);
 entry_export!("arena_array",entry_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
 entry_export!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
 entry_export!("arena_string",entry_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
-entry_export!("arena_take_arraybuilder",entry_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
+/// # Safety
+/// Retains Neovim's `api/private/helpers.c` C entry point contract.
+#[unsafe(export_name = "arena_take_arraybuilder")]
+pub unsafe extern "C" fn entry_arena_take_arraybuilder(
+    arena: *mut Arena,
+    b: *mut Builder,
+) -> Array {
+    // SAFETY: Caller supplies null or valid writable `Arena` and valid writable `Builder`.
+    unsafe { take_builder(arena, &mut *b) }
+}
 entry_export!("api_free_object",entry_api_free_object,free_object,(o:Object)->());
 entry_export!("api_free_array",entry_api_free_array,free_array,(a:Array)->());
 entry_export!("api_free_dict",entry_api_free_dict,free_dict,(d:Dict)->());
 entry_export!("api_clear_error",entry_api_clear_error,clear_error,(err:*mut Error)->());
-entry_export!("api_metadata",entry_api_metadata,metadata,()->Object);
+entry_export!(safe "api_metadata",entry_api_metadata,metadata_cached,()->Object);
 entry_export!("copy_string",entry_copy_string,copy_string,(s:String,arena:*mut Arena)->String);
 entry_export!("copy_array",entry_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
 entry_export!("copy_dict",entry_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
 entry_export!("copy_object",entry_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
-entry!("api_object_to_bool",entry_api_object_to_bool,bool_object,(o:Object,what:*const u8,nil_value:bool,err:*mut Error)->bool);
-entry!("object_to_hl_id",entry_object_to_hl_id,hl_id,(o:Object,what:*const u8,err:*mut Error)->i32);
-entry!("parse_hl_msg",entry_parse_hl_msg,parse_message,(a:Array,is_err:bool,err:*mut Error)->Message);
-entry_export!("api_dict_to_keydict",entry_api_dict_to_keydict,dict_to_key,(v:*mut c_void,hash:Hash,d:Dict,err:*mut Error)->bool);
+/// # Safety
+/// Retains Neovim's `api/private/helpers.c` C entry point contract.
+#[unsafe(export_name = "api_dict_to_keydict")]
+pub unsafe extern "C" fn entry_api_dict_to_keydict(
+    v: *mut c_void,
+    hash: Hash,
+    d: Dict,
+    err: *mut Error,
+) -> bool {
+    // SAFETY: Caller supplies valid keydict buffer, hash callback, `Dict`, and writable `Error`.
+    unsafe { dict_to_key(v, hash, d, &mut *err) }
+}
 entry!("api_keydict_to_dict",entry_api_keydict_to_dict,key_to_dict,(v:*mut c_void,table:*const Key,max:usize,arena:*mut Arena)->Dict);
 entry!("api_luarefs_free_object",entry_api_luarefs_free_object,luarefs_object,(o:Object)->());
 entry!("api_luarefs_free_keydict",entry_api_luarefs_free_keydict,luarefs_key,(v:*mut c_void,table:*const Key)->());
-entry!("api_luarefs_free_array",entry_api_luarefs_free_array,luarefs_array,(a:Array)->());
 entry!("api_luarefs_free_dict",entry_api_luarefs_free_dict,luarefs_dict,(d:Dict)->());
-entry!("set_mark",entry_set_mark,mark,(buf:*mut c_void,name:String,line:i64,col:i64,err:*mut Error)->bool);
-entry!("get_default_stl_hl",entry_get_default_stl_hl,stl,(win:*mut c_void,bar:bool,id:i32)->*const u8);
-entry!("api_set_sctx",entry_api_set_sctx,sctx,(id:u64)->ScriptContext);
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers.
 #[unsafe(export_name = "find_buffer_by_handle")]
 pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
-    unsafe { handle(id, HandleKind::Buffer, e) }
+    handle(id, HandleKind::Buffer, unsafe { &mut *e })
 }
 /// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
@@ -2082,33 +2028,11 @@ pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> 
 #[unsafe(export_name = "find_window_by_handle")]
 pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     // SAFETY: Caller supplies a valid writable `Error` pointer.
-    unsafe { handle(id, HandleKind::Window, e) }
-}
-/// # Safety
-/// Retains Neovim's `find_tab_by_handle` C entry point contract.
-pub unsafe extern "C" fn entry_find_tab_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    unsafe { handle(id, HandleKind::Tabpage, e) }
+    handle(id, HandleKind::Window, unsafe { &mut *e })
 }
 /// # Safety
 /// Retains Neovim's `cstr_as_string` C entry point contract.
 pub use crate::script::api_object::borrowed as entry_cstr_as_string;
-/// # Safety
-/// Retains Neovim's `cstrn_as_string` C entry point contract.
-pub use borrowed_n as entry_cstrn_as_string;
-/// # Safety
-/// Retains Neovim's `ga_take_string` C entry point contract.
-pub use ga_take as entry_ga_take_string;
-/// # Safety
-/// Retains Neovim's `api_free_string` C entry point contract.
-pub unsafe extern "C" fn entry_api_free_string(s: String) {
-    unsafe { allocation::reovim_xfree(s.data.cast()) }
-}
-/// # Safety
-/// Retains Neovim's `api_typename` C entry point contract.
-pub unsafe extern "C" fn entry_api_typename(kind: i32) -> *const u8 {
-    typename(kind)
-}
 /// # Safety
 /// Retains Neovim's `api_metadata_raw` C entry point contract: the bytes are static.
 pub unsafe extern "C" fn entry_api_metadata_raw() -> String {
@@ -2125,18 +2049,17 @@ pub unsafe extern "C-unwind" fn entry_api_set_error(
     format: *const u8,
     args: ...
 ) {
-    unsafe { set_formatted_error(err, kind, format, args) }
+    // SAFETY: Caller supplies writable `Error`, valid printf format string, and matching variadic args.
+    unsafe { set_formatted_error(&mut *err, kind, format, args) }
 }
 
+pub use clear_error as api_clear_error;
 pub use free_dict as api_free_dict;
-pub use reovim_api_api_clear_error as api_clear_error;
-pub use reovim_api_api_free_object as api_free_object;
+pub use free_object as api_free_object;
 pub use reovim_api_api_free_string as api_free_string;
 
-pub(crate) use reovim_api_dict_set_var as dict_set_var;
-
 pub(crate) mod direct {
-    pub(crate) use super::reovim_api_copy_string as copy_string;
+    pub(crate) use super::copy_string;
 }
 
 #[cfg(test)]

@@ -1089,7 +1089,7 @@ fn lookup(id: u64, e: Option<&mut ApiError>) -> *mut RemoteUi {
     {
         let text = format!("UI not attached to channel: {}", id as i64);
         // SAFETY: `e` is a valid writable `ApiError` reference.
-        unsafe { helpers::set_error(e, 0, text.as_bytes()) };
+        helpers::set_error(e, 0, text.as_bytes());
     }
     ui
 }
@@ -1165,8 +1165,8 @@ fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mu
             helpers::expected(
                 e,
                 name.data,
-                helpers::reovim_api_api_typename(kind),
-                helpers::reovim_api_api_typename(value.kind),
+                helpers::typename(kind),
+                helpers::typename(value.kind),
             );
             return;
         }
@@ -1187,9 +1187,9 @@ fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mu
                 return;
             }
             b"term_name" => {
-                let string = helpers::reovim_api_string_to_cstr(value.data.string);
+                let string = helpers::string_cstr(value.data.string);
                 crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
-                ui.term_name = helpers::reovim_api_string_to_cstr(value.data.string);
+                ui.term_name = helpers::string_cstr(value.data.string);
                 return;
             }
             b"term_colors" => {
@@ -1255,7 +1255,7 @@ fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mu
                         e,
                         name.data,
                         c"Boolean".as_ptr().cast(),
-                        helpers::reovim_api_api_typename(value.kind),
+                        helpers::typename(value.kind),
                     );
                     return;
                 }

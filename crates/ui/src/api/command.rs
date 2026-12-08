@@ -334,12 +334,7 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
             }
             if has(o, ADDR) {
                 if o.addr.kind != 4 {
-                    expect(
-                        e,
-                        c"addr",
-                        c"String",
-                        helpers::reovim_api_api_typename(o.addr.kind),
-                    );
+                    expect(e, c"addr", c"String", helpers::typename(o.addr.kind));
                     break 'validate;
                 }
                 let s = o.addr.data.string;
@@ -405,7 +400,7 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
                         e,
                         c"preview",
                         c"Function",
-                        helpers::reovim_api_api_typename(o.preview.kind),
+                        helpers::typename(o.preview.kind),
                     );
                     break 'validate;
                 }
@@ -437,7 +432,7 @@ fn create(id: u64, name: String, cmd: Object, o: &mut UserOptions, local: i32, e
                     break 'validate;
                 }
             };
-            let saved = helpers::reovim_api_api_set_sctx(id);
+            let saved = helpers::sctx(id);
             let status = registry::reovim_uc_add_command(
                 name.data,
                 name.size,
@@ -1232,7 +1227,7 @@ fn execute(
         let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
         'command: {
             if !present(0) {
-                helpers::reovim_api_api_err_required(e, c"cmd".as_ptr().cast());
+                helpers::set_required(e, c"cmd");
                 break 'command;
             }
             if *cmd.cmd.data == 0 && !((present(1) && cmd.range.size > 0) || present(7)) {
@@ -1380,7 +1375,7 @@ fn execute(
                                     e,
                                     c"command arg",
                                     c"valid type",
-                                    helpers::reovim_api_api_typename(elem.kind),
+                                    helpers::typename(elem.kind),
                                 );
                                 break 'command;
                             }
@@ -1496,7 +1491,7 @@ fn execute(
             }
             if present(6) {
                 let mut magic = MagicOptions::default();
-                if !helpers::reovim_api_api_dict_to_keydict(
+                if !helpers::dict_to_key(
                     (&mut magic as *mut MagicOptions).cast(),
                     KeyDict_cmd_magic_get_field,
                     cmd.magic,
@@ -1525,7 +1520,7 @@ fn execute(
             }
             if present(7) {
                 let mut mods = ModOptions::default();
-                if !helpers::reovim_api_api_dict_to_keydict(
+                if !helpers::dict_to_key(
                     (&mut mods as *mut ModOptions).cast(),
                     KeyDict_cmd_mods_get_field,
                     cmd.mods,
@@ -1535,7 +1530,7 @@ fn execute(
                 }
                 if mods.present & MOD_BITS[3] != 0 {
                     let mut filter = FilterOptions::default();
-                    if !helpers::reovim_api_api_dict_to_keydict(
+                    if !helpers::dict_to_key(
                         (&mut filter as *mut FilterOptions).cast(),
                         KeyDict_cmd_mods_filter_get_field,
                         mods.filter,
@@ -1546,8 +1541,7 @@ fn execute(
                     if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
                         info.modifiers.filter_force = filter.force;
                         if *filter.pattern.data != 0 || filter.force {
-                            info.modifiers.filter_pattern =
-                                helpers::reovim_api_string_to_cstr(filter.pattern);
+                            info.modifiers.filter_pattern = helpers::string_cstr(filter.pattern);
                             (*info.modifiers.filter_match.as_mut_ptr()).prog =
                                 crate::regex::reovim_vim_regcomp(
                                     info.modifiers.filter_pattern,
@@ -1638,13 +1632,13 @@ fn execute(
                 *crate::message::host::capture().cast_mut() = &mut capture;
             }
             let mut saved = helpers::TryState::default();
-            helpers::reovim_api_try_enter(&mut saved);
+            helpers::try_enter(&mut saved);
             if opts.output {
                 reovim_base::editor_globals::add_msg_silent(1);
                 *crate::message::host::redirect_off() = false;
                 reovim_base::editor_globals::set_msg_col(0);
             }
-            let context = helpers::reovim_api_api_set_sctx(id);
+            let context = helpers::sctx(id);
             dispatch::reovim_execute_cmd(&mut ea, (&mut info as *mut ParseInfo).cast(), false);
             *crate::api::helpers::helpers_hf::script() = context;
             if opts.output {
@@ -1653,7 +1647,7 @@ fn execute(
                 *crate::message::host::redirect_off() = old_redir;
                 reovim_base::editor_globals::set_msg_col(old_col);
             }
-            helpers::reovim_api_try_leave(&saved, e);
+            helpers::try_leave(&saved, e);
             if e.kind == -1 && opts.output && capture.len > 1 {
                 ret = helpers::arena_string(
                     a,

@@ -820,11 +820,7 @@ pub(crate) fn parse_text(
                     if obj.kind == 5 {
                         let a = obj.data.array;
                         for j in 0..a.size {
-                            id = helpers::reovim_api_object_to_hl_id(
-                                *a.items.add(j),
-                                c"virt_text highlight".as_ptr().cast(),
-                                err,
-                            );
+                            id = helpers::hl_id(*a.items.add(j), b"virt_text highlight", err);
                             if err.kind != -1 {
                                 return false;
                             }
@@ -836,11 +832,7 @@ pub(crate) fn parse_text(
                             }
                         }
                     } else {
-                        id = helpers::reovim_api_object_to_hl_id(
-                            obj,
-                            c"virt_text highlight".as_ptr().cast(),
-                            err,
-                        );
+                        id = helpers::hl_id(obj, b"virt_text highlight", err);
                         if err.kind != -1 {
                             return false;
                         }
@@ -1114,21 +1106,13 @@ fn set_mark(
                 if o.hl_group.kind == 5 {
                     let arr = o.hl_group.data.array;
                     if arr.size > 0 {
-                        hl.highlight = helpers::reovim_api_object_to_hl_id(
-                            *arr.items,
-                            c"hl_group item".as_ptr().cast(),
-                            err,
-                        );
+                        hl.highlight = helpers::hl_id(*arr.items, b"hl_group item", err);
                         if err.kind != -1 {
                             return Err(());
                         }
                     }
                     for i in 1..arr.size {
-                        let id = helpers::reovim_api_object_to_hl_id(
-                            *arr.items.add(i),
-                            c"hl_group item".as_ptr().cast(),
-                            err,
-                        );
+                        let id = helpers::hl_id(*arr.items.add(i), b"hl_group item", err);
                         if err.kind != -1 {
                             return Err(());
                         }
@@ -1137,11 +1121,7 @@ fn set_mark(
                         }
                     }
                 } else {
-                    hl.highlight = helpers::reovim_api_object_to_hl_id(
-                        o.hl_group,
-                        c"hl_group".as_ptr().cast(),
-                        err,
-                    );
+                    hl.highlight = helpers::hl_id(o.hl_group, b"hl_group", err);
                     if err.kind != -1 {
                         return Err(());
                     }
@@ -1340,7 +1320,7 @@ fn set_mark(
                 has_hl = true;
             }
             if has(SET_URL) {
-                url = helpers::reovim_api_string_to_cstr(o.url);
+                url = helpers::string_cstr(o.url);
                 has_hl = true;
             }
             if o.ui_watched {
@@ -1479,11 +1459,7 @@ fn set_mark(
                 if multiple {
                     let arr = o.hl_group.data.array;
                     for i in (1..arr.size).rev() {
-                        let id = helpers::reovim_api_object_to_hl_id(
-                            *arr.items.add(i),
-                            c"hl_group item".as_ptr().cast(),
-                            err,
-                        );
+                        let id = helpers::hl_id(*arr.items.add(i), b"hl_group item", err);
                         if id > 0 {
                             let mut sh = sign_highlight();
                             sh.highlight = id;
@@ -2048,7 +2024,7 @@ fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
                 },
             },
         };
-        let id = helpers::reovim_api_object_to_hl_id(obj, c"hl_group".as_ptr().cast(), err);
+        let id = helpers::hl_id(obj, b"hl_group", err);
         if err.kind != -1 {
             helpers::api_clear_error(err);
             return None;

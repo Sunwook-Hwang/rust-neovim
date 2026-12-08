@@ -86,7 +86,7 @@ unsafe fn add(a: &mut Array, value: Object) {
         a.size += 1;
     }
 }
-use super::helpers::{reovim_api_try_enter as begin, reovim_api_try_leave as end};
+use super::helpers::{try_enter as begin, try_leave as end};
 use crate::value::typval_retired::entry_tv_clear as clear;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VimscriptDepthKind {
@@ -214,14 +214,14 @@ pub(crate) unsafe fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Er
                         reovim_base::editor_globals::set_msg_col(self.column);
                     }
                     *crate::api::helpers::helpers_hf::script() = self.context;
-                    end(&*self.state, self.err);
+                    end(&*self.state, &mut *self.err);
                     if self.output {
                         garray::reovim_ga_clear(self.local);
                     }
                 }
             }
         }
-        let context = helpers::reovim_api_api_set_sctx(id);
+        let context = helpers::sctx(id);
         let err_ptr: *mut Error = e;
         let mut cleanup = ExecCleanup {
             output,
@@ -248,7 +248,7 @@ pub(crate) unsafe fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Er
             reovim_base::editor_globals::set_msg_col(column);
         }
         *crate::api::helpers::helpers_hf::script() = context;
-        end(&state, err_ptr);
+        end(&state, &mut *err_ptr);
         if (*err_ptr).kind == -1 && output && local.len > 1 {
             let slice = core::slice::from_raw_parts_mut(local.data, local.len as usize);
             let size = trim_leading_newline_cstr(slice);
@@ -343,7 +343,7 @@ unsafe fn eval(expr: String, a: *mut Arena, e: &mut Error) -> Object {
                 .cast::<EvalArg>(),
             ptr::null_mut(),
         );
-        end(&s, e);
+        end(&s, &mut *e);
         let result = if e.kind != -1 {
             NIL
         } else if ok == 0 {
@@ -398,7 +398,7 @@ pub unsafe fn call_function_typvals(
             values,
             &mut execution,
         );
-        end(&s, e);
+        end(&s, &mut *e);
     }
 }
 
@@ -479,7 +479,7 @@ unsafe fn call_dict(
                         .cast::<EvalArg>(),
                     ptr::null_mut(),
                 );
-                end(&s, e);
+                end(&s, &mut *e);
                 if e.kind != -1 {
                     return NIL;
                 }

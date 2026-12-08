@@ -103,13 +103,13 @@ const GET_BITS: [u64; 6] = [
 ];
 const GROUP_CLEAR: u64 = super::keydict_masks::create_augroup::BIT_CLEAR;
 fn expect(e: &mut Error, key: &CStr, want: &CStr, kind: i32) {
-    // SAFETY: `e` is a live `Error`, `key`/`want` are valid `&CStr`s, and `reovim_api_api_typename` returns a static C string.
+    // SAFETY: `key`/`want` are valid `&CStr`s, and `typename` returns a static C string.
     unsafe {
         helpers::expected(
             e,
             key.as_ptr().cast(),
             want.as_ptr().cast(),
-            helpers::reovim_api_api_typename(kind),
+            helpers::typename(kind),
         )
     }
 }
@@ -117,13 +117,11 @@ fn expect(e: &mut Error, key: &CStr, want: &CStr, kind: i32) {
 use super::helpers::{invalid_str as invalid, set_exception as fail};
 
 fn conflict(e: &mut Error, a: &CStr, b: &CStr) {
-    // SAFETY: `e` is a live `Error` and `a`/`b` are valid `&CStr`s.
-    unsafe { helpers::reovim_api_api_err_conflict(e, a.as_ptr().cast(), b.as_ptr().cast()) }
+    helpers::set_conflict(e, a, b);
 }
 
 fn required(e: &mut Error, key: &CStr) {
-    // SAFETY: `e` is a live `Error` and `key` is a valid `&CStr`.
-    unsafe { helpers::reovim_api_api_err_required(e, key.as_ptr().cast()) }
+    helpers::set_required(e, key);
 }
 
 fn obj_string(s: String) -> Object {
@@ -223,8 +221,7 @@ unsafe fn unpack(v: Object, k: &CStr, required_value: bool, a: *mut Arena, e: &m
         match v.kind {
             4 => array_from(a, &[v]),
             5 => {
-                if helpers::reovim_api_check_string_array(v.data.array, k.as_ptr().cast(), true, e)
-                {
+                if helpers::check_strings(v.data.array, k.to_bytes(), true, e) {
                     v.data.array
                 } else {
                     helpers::empty_array()
@@ -342,12 +339,7 @@ unsafe fn patterns(
                     items: single.as_mut_ptr(),
                 }
             } else if pattern.kind == 5 {
-                if !helpers::reovim_api_check_string_array(
-                    pattern.data.array,
-                    c"pattern".as_ptr().cast(),
-                    true,
-                    e,
-                ) {
+                if !helpers::check_strings(pattern.data.array, b"pattern", true, e) {
                     return helpers::empty_array();
                 }
                 pattern.data.array
@@ -419,9 +411,9 @@ unsafe fn group_del_name(name: String, e: &mut Error) {
     // SAFETY: Caller passes a valid NUL-terminated `ApiString` `name` and live `Error` `e`.
     unsafe {
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         augroup_del(name.data, false);
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 
@@ -429,14 +421,14 @@ fn group_del_id(id: i64, e: &mut Error) {
     // SAFETY: `e` is a live `Error` and augroup tables are initialized on the main editor thread.
     unsafe {
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let name = if id == 0 {
             ptr::null_mut()
         } else {
             augroup_name(id as i32)
         };
         augroup_del(name, false);
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 
@@ -444,7 +436,7 @@ unsafe fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Err
     // SAFETY: Caller passes a valid NUL-terminated `ApiString` `name` and live `Error` `e`.
     unsafe {
         let clear = o.present & GROUP_CLEAR == 0 || o.clear;
-        let old = helpers::reovim_api_api_set_sctx(channel);
+        let old = helpers::sctx(channel);
         let id = augroup_add(name.data);
         if id == AUGROUP_ERROR {
             fail(e, b"Failed to set augroup");
@@ -518,8 +510,7 @@ unsafe fn create(
                     }
                     4 => {
                         callback.kind = 1;
-                        callback.data.pointer =
-                            helpers::reovim_api_string_to_cstr(o.callback.data.string).cast();
+                        callback.data.pointer = helpers::string_cstr(o.callback.data.string).cast();
                     }
                     _ => {
                         expect(
@@ -532,7 +523,7 @@ unsafe fn create(
                     }
                 }
             } else if has(3) {
-                command = helpers::reovim_api_string_to_cstr(o.command);
+                command = helpers::string_cstr(o.command);
             } else {
                 required(e, c"'command' or 'callback'");
                 break 'create;
@@ -571,7 +562,7 @@ unsafe fn create(
                 }
                 for pat_obj in pat_items {
                     let pat = pat_obj.data.string;
-                    let old = helpers::reovim_api_api_set_sctx(channel);
+                    let old = helpers::sctx(channel);
                     let result = autocmd_register(
                         id,
                         event,

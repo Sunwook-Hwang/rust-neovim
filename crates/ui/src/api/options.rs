@@ -224,9 +224,9 @@ fn ft_buffer(
             return Some(b);
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let did = do_filetype_autocmd(raw_b, true);
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
         if !window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast()) {
             if e.kind == -1 {
                 fail(e, 0, b"Internal buffer was deleted");
@@ -296,7 +296,7 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> Object {
             wipe(b);
         }
         if e.kind == -1 && value.kind == -1 {
-            helpers::reovim_api_api_err_invalid(e, c"option".as_ptr().cast(), name.data, 0, true);
+            helpers::invalid(e, c"option".as_ptr().cast(), name.data, 0, true);
         }
         if e.kind != -1 {
             options::reovim_optval_free(value);
@@ -323,11 +323,11 @@ fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
                 e,
                 c"value".as_ptr().cast(),
                 c"valid option type".as_ptr().cast(),
-                helpers::reovim_api_api_typename(original_kind),
+                helpers::typename(original_kind),
             );
             return;
         }
-        let saved = helpers::reovim_api_api_set_sctx(id);
+        let saved = helpers::sctx(id);
         options::reovim_set_option_value_for(
             name.data, v.index, value, v.flags, v.scope, v.from, e,
         );

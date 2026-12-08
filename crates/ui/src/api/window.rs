@@ -214,7 +214,7 @@ pub fn update_folds(id: i32, last: i32) {
         if !window.is_null() {
             reovim_features::reovim_upcall_feat_fold_update(window, 1, last);
         }
-        helpers::reovim_api_api_clear_error(&raw mut err);
+        helpers::clear_error_ref(&mut err);
     }
 }
 
@@ -289,7 +289,7 @@ pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
                     .to_string_lossy()
                     .into_owned()
             };
-            helpers::reovim_api_api_clear_error(&mut e);
+            helpers::clear_error_ref(&mut e);
             return Err(message);
         }
         let pos = read::<Position>(p, crate::value::window::host::win_cursor());
@@ -368,13 +368,13 @@ fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: &mut Error) {
             return;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         if HEIGHT {
             window::reovim_win_setheight_win(n as i32, p)
         } else {
             window::reovim_win_setwidth_win(n as i32, p)
         }
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 fn get_height(id: i32, e: &mut Error) -> i64 {
@@ -413,14 +413,14 @@ fn get_var<const TAB: bool>(id: i32, n: String, a: *mut Arena, e: &mut Error) ->
         helpers::nil()
     } else {
         // SAFETY: `d` is a live vars dict returned by `vars` and `a` is a valid/null arena.
-        unsafe { helpers::reovim_api_dict_get_value(d, n, a, e) }
+        unsafe { helpers::dict_get(d, n, a, e) }
     }
 }
 fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e: &mut Error) {
     let d = vars::<TAB>(id, e);
     if !d.is_null() {
         // SAFETY: `d` is a live vars dict returned by `vars` on the main thread.
-        unsafe { helpers::reovim_api_dict_set_var(d, n, v, DELETE, false, ptr::null_mut(), e) };
+        unsafe { helpers::dict_set(d, n, v, DELETE, false, ptr::null_mut(), e) };
     }
 }
 /// Non-erroring window variable lookup (zero allocations on miss).
@@ -502,7 +502,7 @@ fn valid<const TAB: bool>(id: i32) -> bool {
         } else {
             win(id, &mut e)
         };
-        helpers::reovim_api_api_clear_error(&mut e);
+        helpers::clear_error_ref(&mut e);
         !p.is_null()
     }
 }
@@ -518,7 +518,7 @@ fn hide(id: i32, e: &mut Error) {
         }
         let t = window::reovim_win_find_tabpage(p);
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         if crate::value::window::eval_retired::reovim_window_aucmd(p) {
             crate::command::ex_docmd_retired::filename_native::error(
                 crate::command::ex_docmd_retired::reovim_editing_error_text(3),
@@ -528,7 +528,7 @@ fn hide(id: i32, e: &mut Error) {
         } else {
             window::reovim_win_close_othertab(p, 0, t, false);
         }
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 fn close(id: i32, force: bool, e: &mut Error) {
@@ -540,7 +540,7 @@ fn close(id: i32, force: bool, e: &mut Error) {
         }
         let t = window::reovim_win_find_tabpage(p);
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         editing::reovim_ex_window_close(
             i32::from(force),
             p,
@@ -550,7 +550,7 @@ fn close(id: i32, force: bool, e: &mut Error) {
                 t
             },
         );
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut WinExecute) -> Object {
@@ -563,7 +563,7 @@ fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut WinExecute) -> Object {
         }
         let t = window::reovim_win_find_tabpage(p);
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let mut result = helpers::nil();
         if window::reovim_win_execute_before(scratch_ptr, p, t) {
             result = executor::reovim_lua_call_ref(
@@ -576,7 +576,7 @@ fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut WinExecute) -> Object {
             );
         }
         window::reovim_win_execute_after(scratch_ptr);
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
         result
     }
 }
@@ -588,13 +588,7 @@ fn set_hl_ns(id: i32, ns: i64, e: &mut Error) {
         };
         let p = wref.as_ptr();
         if ns < -1 {
-            helpers::reovim_api_api_err_invalid(
-                e,
-                c"namespace".as_ptr().cast(),
-                c"".as_ptr().cast(),
-                0,
-                false,
-            );
+            helpers::set_invalid_bytes(e, b"namespace", Some(b""), 0, false);
             return;
         }
         *wref.field(win_fields::HIGHLIGHT_NAMESPACE) = ns as i32;
@@ -624,15 +618,16 @@ fn text_height(id: i32, o: &HeightOptions, a: *mut Arena, e: &mut Error) -> Dict
         };
         let p = wref.as_ptr();
         let b = wref.read(win_fields::BUFFER).cast();
-        let count = BufferRef::from_raw_unchecked(b).read(buf_fields::LINES);
+        let bref = BufferRef::from_raw_unchecked(b);
+        let count = bref.read(buf_fields::LINES);
         let mut start = 1;
         let mut end = count;
         let mut oob = false;
         if o.has_start_row() {
-            start = helpers::reovim_api_normalize_index(b, o.start_row, false, &mut oob) as i32;
+            start = helpers::normalize(bref, o.start_row, false, &mut oob) as i32;
         }
         if o.has_end_row() {
-            end = helpers::reovim_api_normalize_index(b, o.end_row, false, &mut oob) as i32;
+            end = helpers::normalize(bref, o.end_row, false, &mut oob) as i32;
         }
         let max_col = crate::api::helpers::helpers_hf::max_column();
         let validated = match validate_height_options(o, start, end, oob, max_col) {
@@ -713,7 +708,7 @@ fn list_wins(id: i32, a: *mut Arena, e: &mut Error) -> Array {
             n += 1;
             p = wref.read(win_fields::NEXT).cast();
         }
-        let mut r = helpers::reovim_api_arena_array(a, n);
+        let mut r = helpers::arena_array(a, n);
         if n > 0 {
             let slots = core::slice::from_raw_parts_mut(r.items, n);
             p = first(tref);
@@ -788,9 +783,9 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
         }
         if t == *crate::value::window::host::current_tab() {
             let mut saved = helpers::TryState::default();
-            helpers::reovim_api_try_enter(&mut saved);
+            helpers::try_enter(&mut saved);
             window::reovim_win_goto(p);
-            helpers::reovim_api_try_leave(&saved, e);
+            helpers::try_leave(&saved, e);
         } else if tref.read(tab_fields::CURRENT) != p {
             *tref.field(tab_fields::PREV) = tref.read(tab_fields::CURRENT).cast();
             *tref.field(tab_fields::CURRENT) = p;
@@ -830,9 +825,9 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
         let after = opts.after_index();
         let mut p = ptr::null_mut();
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let t = window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p);
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
         let Some(tref) = TabpageRef::from_raw(t) else {
             if e.kind == -1 {
                 error(e, b"Failed to create new tabpage")
@@ -840,7 +835,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
             return 0;
         };
         if !window::reovim_valid_tabpage(t) {
-            helpers::reovim_api_api_clear_error(e);
+            helpers::clear_error_ref(e);
             error(e, b"Tabpage was closed immediately");
             return 0;
         }
@@ -853,7 +848,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
                 window::reovim_win_set_buf(p, b, ptr::from_mut(e).cast());
             }
             if !window::reovim_valid_tabpage(t) {
-                helpers::reovim_api_api_clear_error(e);
+                helpers::clear_error_ref(e);
                 error(e, b"Tabpage was closed immediately");
                 return 0;
             }
@@ -985,7 +980,7 @@ pub fn win_call<T>(
                 // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
                 unsafe {
                     window::reovim_win_execute_after((&raw mut self.scratch).cast());
-                    helpers::reovim_api_try_leave(&self.saved, &mut ignore_err);
+                    helpers::try_leave(&self.saved, &mut ignore_err);
                     if ignore_err.kind != -1 {
                         helpers::api_clear_error(&mut ignore_err);
                     }
@@ -1013,17 +1008,17 @@ pub fn win_call<T>(
     };
     // SAFETY: `saved` and `scratch` are exclusively owned on stack; `p` and `t` are live.
     let entered = unsafe {
-        helpers::reovim_api_try_enter(&mut guard.saved);
+        helpers::try_enter(&mut guard.saved);
         window::reovim_win_execute_before((&raw mut guard.scratch).cast(), p, t)
     };
 
     let result = if entered { Some(f()) } else { None };
 
     guard.restored = true;
-    // SAFETY: Mirrors `call()` restoration order (`reovim_win_execute_after` then `reovim_api_try_leave`).
+    // SAFETY: Mirrors `call()` restoration order (`reovim_win_execute_after` then `try_leave`).
     unsafe {
         window::reovim_win_execute_after((&raw mut guard.scratch).cast());
-        helpers::reovim_api_try_leave(&guard.saved, &mut err);
+        helpers::try_leave(&guard.saved, &mut err);
     }
 
     match result {

@@ -35,7 +35,7 @@ pub unsafe extern "C" fn lookup(name: *const u8, n: usize, err: *mut Error) -> H
         let mut message = Vec::with_capacity(b"Invalid method: ".len() + text.len());
         message.extend_from_slice(b"Invalid method: ");
         message.extend_from_slice(text);
-        helpers::set_error(err, 0, &message);
+        helpers::set_error(&mut *err, 0, &message);
         Handler {
             name: ptr::null(),
             function: None,

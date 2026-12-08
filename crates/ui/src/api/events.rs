@@ -48,10 +48,10 @@ pub unsafe extern "C-unwind" fn nvim_ui_term_event(
         }
         if value.kind != 4 {
             helpers::expected(
-                error,
+                &mut *error,
                 c"termresponse".as_ptr().cast(),
-                helpers::reovim_api_api_typename(4),
-                helpers::reovim_api_api_typename(value.kind),
+                helpers::typename(4),
+                helpers::typename(value.kind),
             );
             return;
         }

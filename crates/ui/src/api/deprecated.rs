@@ -78,14 +78,7 @@ fn invalid(e: &mut Error, key: &CStr, text: *const u8, n: i64, is_string: bool) 
 }
 fn expect(e: &mut Error, key: &CStr, want: *const u8, kind: i32) {
     // SAFETY: `key` and `want` are valid NUL-terminated C strings.
-    unsafe {
-        helpers::expected(
-            e,
-            key.as_ptr().cast(),
-            want,
-            helpers::reovim_api_api_typename(kind),
-        )
-    }
+    unsafe { helpers::expected(e, key.as_ptr().cast(), want, helpers::typename(kind)) }
 }
 unsafe fn add(a: &mut Array, o: Object) {
     // SAFETY: Caller pre-allocated `a.items` with `a.size < a.capacity`.
@@ -381,7 +374,7 @@ fn vars(
             }
             VarScope::Global => crate::value::expression::evaluator::eval_host::global_dict(),
         };
-        helpers::reovim_api_dict_set_var(d, name, value, delete, true, a, e)
+        helpers::dict_set(d, name, value, delete, true, a, e)
     }
 }
 macro_rules! scope_vars {
@@ -480,7 +473,7 @@ fn set_option(
             return;
         }
         let flags = scope.set_flags(options::reovim_option_has_scope(idx, 0));
-        let context = helpers::reovim_api_api_set_sctx(id);
+        let context = helpers::sctx(id);
         options::reovim_set_option_value_for(name.data, idx, value_, flags, scope as i32, to, e);
         *crate::api::helpers::helpers_hf::script() = context;
     }
@@ -542,12 +535,7 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
         for (i, &item) in call_items.iter().enumerate() {
             failed_idx = i;
             if item.kind != 5 {
-                expect(
-                    e,
-                    c"'calls' item",
-                    helpers::reovim_api_api_typename(5),
-                    item.kind,
-                );
+                expect(e, c"'calls' item", helpers::typename(5), item.kind);
                 malformed = true;
                 break;
             }
@@ -566,17 +554,12 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             let name = pair[0];
             let args = pair[1];
             if name.kind != 4 {
-                expect(e, c"name", helpers::reovim_api_api_typename(4), name.kind);
+                expect(e, c"name", helpers::typename(4), name.kind);
                 malformed = true;
                 break;
             }
             if args.kind != 5 {
-                expect(
-                    e,
-                    c"call args",
-                    helpers::reovim_api_api_typename(5),
-                    args.kind,
-                );
+                expect(e, c"call args", helpers::typename(5), args.kind);
                 malformed = true;
                 break;
             }
@@ -597,7 +580,7 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             if nested.kind != -1 {
                 break;
             }
-            add(&mut results, helpers::reovim_api_copy_object(result, a));
+            add(&mut results, helpers::copy_object(result, a));
             if handler.allocated {
                 helpers::free_object(result);
             }

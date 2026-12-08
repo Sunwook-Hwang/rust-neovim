@@ -191,7 +191,7 @@ fn init_lines(state: *mut c_void, a: Option<&mut Array>, size: usize, arena: *mu
         if !state.is_null() {
             crate::ffi::luajit::lua_createtable(state.cast(), size as i32, 0);
         } else if let Some(a) = a {
-            *a = helpers::reovim_api_arena_array(arena, size);
+            *a = helpers::arena_array(arena, size);
         }
     }
 }
@@ -269,7 +269,7 @@ fn push_line(
         } else if let Some(a) = a {
             let mut text = helpers::empty_string();
             if len > 0 {
-                text = helpers::reovim_api_arena_string(
+                text = helpers::arena_string(
                     arena,
                     String {
                         data: s.cast_mut(),
@@ -348,8 +348,8 @@ pub fn lines_range(
             return None;
         }
         let mut oob = false;
-        let start = helpers::reovim_api_normalize_index(b.as_ptr(), start, true, &mut oob);
-        let end = helpers::reovim_api_normalize_index(b.as_ptr(), end, true, &mut oob);
+        let start = helpers::normalize(b, start, true, &mut oob);
+        let end = helpers::normalize(b, end, true, &mut oob);
         if strict && oob {
             invalid(e, b"Index out of bounds");
             return None;
@@ -409,10 +409,9 @@ fn get_text(
         if !loaded(b) {
             return out;
         }
-        let raw_b = b.as_ptr();
         let mut oob = false;
-        let sr = helpers::reovim_api_normalize_index(raw_b, sr, false, &mut oob);
-        let er = helpers::reovim_api_normalize_index(raw_b, er, false, &mut oob);
+        let sr = helpers::normalize(b, sr, false, &mut oob);
+        let er = helpers::normalize(b, er, false, &mut oob);
         if oob {
             invalid(e, b"Index out of bounds");
             return out;
@@ -425,7 +424,7 @@ fn get_text(
         let replace = c != (1u64 << 63);
         init_lines(state, Some(&mut out), size, arena);
         if sr == er {
-            let line = helpers::reovim_api_buf_get_text(raw_b, sr, sc, ec, e);
+            let line = helpers::text(b, sr, sc, ec, e);
             if e.kind != -1 {
                 return helpers::empty_array();
             }
@@ -440,8 +439,8 @@ fn get_text(
             );
             return out;
         }
-        let first = helpers::reovim_api_buf_get_text(
-            raw_b,
+        let first = helpers::text(
+            b,
             sr,
             sc,
             crate::api::helpers::helpers_hf::max_column() - 1,
@@ -471,7 +470,7 @@ fn get_text(
                 arena,
             );
         }
-        let last = helpers::reovim_api_buf_get_text(raw_b, er, 0, ec, e);
+        let last = helpers::text(b, er, 0, ec, e);
         if e.kind != -1 {
             return helpers::empty_array();
         }
@@ -674,8 +673,8 @@ pub(crate) fn set_lines(
     // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
     unsafe {
         let mut oob = false;
-        let start = helpers::reovim_api_normalize_index(raw_b, start, true, &mut oob);
-        let end = helpers::reovim_api_normalize_index(raw_b, end, true, &mut oob);
+        let start = helpers::normalize(b, start, true, &mut oob);
+        let end = helpers::normalize(b, end, true, &mut oob);
         if strict && oob {
             invalid(e, b"Index out of bounds");
             return;
@@ -684,12 +683,7 @@ pub(crate) fn set_lines(
             invalid(e, b"'start' is higher than 'end'");
             return;
         }
-        if !helpers::reovim_api_check_string_array(
-            replacement,
-            c"replacement string".as_ptr().cast(),
-            c != (1u64 << 63),
-            e,
-        ) {
+        if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
             return;
         }
         let n = replacement.size;
@@ -706,7 +700,7 @@ pub(crate) fn set_lines(
             slots
         };
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
         if b.read(buf_fields::MODIFIABLE) == 0 {
             error(e, b"Buffer is not 'modifiable'");
@@ -778,7 +772,7 @@ pub(crate) fn set_lines(
                 }
             }
         }
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 fn set_text(
@@ -815,12 +809,12 @@ fn set_text(
     // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
     unsafe {
         let mut oob = false;
-        let sr = helpers::reovim_api_normalize_index(raw_b, sr, false, &mut oob);
+        let sr = helpers::normalize(b, sr, false, &mut oob);
         if oob {
             range(e, c"start_row");
             return;
         }
-        let er = helpers::reovim_api_normalize_index(raw_b, er, false, &mut oob);
+        let er = helpers::normalize(b, er, false, &mut oob);
         if oob {
             range(e, c"end_row");
             return;
@@ -851,12 +845,7 @@ fn set_text(
             invalid(e, b"'start' is higher than 'end'");
             return;
         }
-        if !helpers::reovim_api_check_string_array(
-            replacement,
-            c"replacement string".as_ptr().cast(),
-            c != (1u64 << 63),
-            e,
-        ) {
+        if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
             return;
         }
         let n = replacement.size;
@@ -929,7 +918,7 @@ fn set_text(
             new_byte += last_item.size as isize + 1;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         if b.read(buf_fields::MODIFIABLE) == 0 {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(raw_b, sr as i32 - 1, er as i32 + 1) == 0 {
@@ -1024,7 +1013,7 @@ fn set_text(
                 tab = TabpageRef::from_raw(tref.read(tab_fields::NEXT).cast());
             }
         }
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
     }
 }
 fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
@@ -1068,14 +1057,14 @@ fn get_var(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Object {
         let Some(b) = BufferRef::from_raw(find(id, e)) else {
             return helpers::nil();
         };
-        helpers::reovim_api_dict_get_value(b.read(buf_fields::VARS).cast(), name, arena, e)
+        helpers::dict_get(b.read(buf_fields::VARS).cast(), name, arena, e)
     }
 }
 fn set_var(id: i32, name: String, value: Object, e: &mut Error) {
     // SAFETY: Buffer lookup and buffer-vars dictionary write run on the main thread.
     unsafe {
         if let Some(b) = BufferRef::from_raw(find(id, e)) {
-            helpers::reovim_api_dict_set_var(
+            helpers::dict_set(
                 b.read(buf_fields::VARS).cast(),
                 name,
                 value,
@@ -1091,7 +1080,7 @@ fn del_var(id: i32, name: String, e: &mut Error) {
     // SAFETY: Buffer lookup and buffer-vars dictionary delete run on the main thread.
     unsafe {
         if let Some(b) = BufferRef::from_raw(find(id, e)) {
-            helpers::reovim_api_dict_set_var(
+            helpers::dict_set(
                 b.read(buf_fields::VARS).cast(),
                 name,
                 helpers::nil(),
@@ -1169,7 +1158,7 @@ fn set_name(id: i32, name: String, e: &mut Error, scratch: &mut AcoSave) {
             return;
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         let is_current = b == *crate::value::window::host::current_buf();
         let acd = *crate::value::window::host::acd();
         if !is_current {
@@ -1183,7 +1172,7 @@ fn set_name(id: i32, name: String, e: &mut Error, scratch: &mut AcoSave) {
             *crate::value::window::host::redrawing_disabled() -= 1;
             *crate::value::window::host::acd().cast_mut() = acd;
         }
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
         if e.kind != -1 {
             return;
         }
@@ -1200,7 +1189,7 @@ fn is_loaded(id: i32) -> bool {
     // SAFETY: Buffer lookup and stub error cleanup run on the main thread.
     unsafe {
         let b = BufferRef::from_raw(find(id, &mut stub));
-        helpers::reovim_api_api_clear_error(&mut stub);
+        helpers::clear_error_ref(&mut stub);
         b.is_some_and(loaded)
     }
 }
@@ -1212,7 +1201,7 @@ fn is_valid(id: i32) -> bool {
     // SAFETY: Buffer lookup and stub error cleanup run on the main thread.
     unsafe {
         let b = find(id, &mut stub);
-        helpers::reovim_api_api_clear_error(&mut stub);
+        helpers::clear_error_ref(&mut stub);
         !b.is_null()
     }
 }
@@ -1241,7 +1230,7 @@ fn mark_name(name: String, e: &mut Error) -> bool {
     if name.size != 1 {
         // SAFETY: `e` is caller-owned and `name.data` is valid per `ApiString` contract.
         unsafe {
-            helpers::reovim_api_api_err_invalid(
+            helpers::invalid(
                 e,
                 c"mark name (must be a single char)".as_ptr().cast(),
                 name.data,
@@ -1264,13 +1253,7 @@ fn find_mark(b: BufferRef, name: String, e: &mut Error) -> *mut value::marks::Ma
             *name.data as i32,
         );
         if mark.is_null() {
-            helpers::reovim_api_api_err_invalid(
-                e,
-                c"mark name".as_ptr().cast(),
-                name.data,
-                0,
-                true,
-            );
+            helpers::invalid(e, c"mark name".as_ptr().cast(), name.data, 0, true);
         }
         mark
     }
@@ -1289,7 +1272,7 @@ fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
             return false;
         }
         if (*m).position.line != 0 && (*m).number == b.read(buf_fields::NUMBER) {
-            helpers::reovim_api_set_mark(b.as_ptr(), name, 0, 0, e)
+            helpers::mark(Some(b), name, 0, 0, e)
         } else {
             false
         }
@@ -1302,8 +1285,7 @@ fn set_mark(id: i32, name: String, line: i64, col: i64, _opts: *const u8, e: &mu
     if !mark_name(name, e) {
         return false;
     }
-    // SAFETY: `b` is a live loaded buffer on the main thread.
-    unsafe { helpers::reovim_api_set_mark(b.as_ptr(), name, line, col, e) }
+    helpers::mark(Some(b), name, line, col, e)
 }
 fn integer(n: i64) -> Object {
     Object {
@@ -1329,7 +1311,7 @@ fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
         } else {
             (0, 0)
         };
-        let mut out = helpers::reovim_api_arena_array(arena, 2);
+        let mut out = helpers::arena_array(arena, 2);
         let slots = core::slice::from_raw_parts_mut(out.items, 2);
         slots[0] = integer(line as i64);
         slots[1] = integer(col as i64);
@@ -1345,7 +1327,7 @@ fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut AcoSave) -> Object {
             return helpers::nil();
         }
         let mut saved = helpers::TryState::default();
-        helpers::reovim_api_try_enter(&mut saved);
+        helpers::try_enter(&mut saved);
         aucmd_prepbuf(ptr::from_mut(scratch).cast(), b);
         let out = executor::reovim_lua_call_ref(
             fun,
@@ -1356,7 +1338,7 @@ fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut AcoSave) -> Object {
             ptr::from_mut(e).cast(),
         );
         aucmd_restbuf(ptr::from_mut(scratch).cast());
-        helpers::reovim_api_try_leave(&saved, e);
+        helpers::try_leave(&saved, e);
         out
     }
 }
@@ -1604,7 +1586,7 @@ pub fn buf_call<T>(
                 // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
                 unsafe {
                     aucmd_restbuf((&raw mut self.scratch).cast());
-                    helpers::reovim_api_try_leave(&self.saved, &mut ignore_err);
+                    helpers::try_leave(&self.saved, &mut ignore_err);
                     if ignore_err.kind != -1 {
                         helpers::api_clear_error(&mut ignore_err);
                     }
@@ -1630,7 +1612,7 @@ pub fn buf_call<T>(
     };
     // SAFETY: `saved` and `scratch` are exclusively owned on stack; `b` is a live buffer.
     unsafe {
-        helpers::reovim_api_try_enter(&mut guard.saved);
+        helpers::try_enter(&mut guard.saved);
         aucmd_prepbuf((&raw mut guard.scratch).cast(), b);
     }
 
@@ -1640,7 +1622,7 @@ pub fn buf_call<T>(
     // SAFETY: Mirrors `call()` restoration order (`aucmd_restbuf` then `reovim_api_try_leave`).
     unsafe {
         aucmd_restbuf((&raw mut guard.scratch).cast());
-        helpers::reovim_api_try_leave(&guard.saved, &mut err);
+        helpers::try_leave(&guard.saved, &mut err);
     }
 
     match result {
