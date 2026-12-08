@@ -6,11 +6,10 @@ use super::*;
 use crate::allocation::xmemdupz;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{TypvalRef, tv_string_or_empty as string};
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
-const OFF_BUF_LINES: usize = 8;
-const OFF_WIN_CONCEALLEVEL: usize = 1128;
 const OFF_WIN_CONCEALCHAR: usize = 272;
 
 const ATTRIBUTES: [i32; 15] = [
@@ -28,7 +27,7 @@ fn location(args: &[Value]) -> (i32, i32) {
 
 fn in_lines(line: i32) -> bool {
     // SAFETY: `curbuf` is live on the editor main thread.
-    unsafe { line >= 1 && line <= *(*BUFFER).add(OFF_BUF_LINES).cast::<i32>() }
+    unsafe { line >= 1 && line <= BufferRef::from_raw_unchecked((*BUFFER).cast()).read(buf::LINES) }
 }
 
 /// Pure Safe Rust resolver for `synIDattr()`'s optional `{mode}` argument.
@@ -189,7 +188,7 @@ pub(crate) fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `curwin` is live on the editor main thread and `ret` is a valid mutable `Value`.
     unsafe {
         let mut text = [0u8; 65];
-        let conceallevel = *(*WINDOW).add(OFF_WIN_CONCEALLEVEL).cast::<i64>();
+        let conceallevel = WindowRef::from_raw_unchecked((*WINDOW).cast()).read(win::CONCEAL);
         if in_lines(line)
             && col >= 0
             && col <= funcs_retired::native::ml_get_len(line)

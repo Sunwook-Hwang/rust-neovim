@@ -1,28 +1,9 @@
 //! Prompt submission prepares buffer state before entering reentrant callbacks.
 use super::retired::hosts;
 use super::*;
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 
 pub type PromptHost = u8;
-
-/// `offsetof(buf_T, b_ml.ml_line_count)`.
-const BUF_LINES_OFFSET: usize = 8;
-/// `offsetof(buf_T, b_prompt_callback)`.
-const BUF_CALLBACK_OFFSET: usize = 11184;
-/// `offsetof(buf_T, b_prompt_interrupt)`.
-const BUF_INTERRUPT_OFFSET: usize = 11200;
-/// `offsetof(buf_T, b_prompt_append_new_line)`.
-const BUF_APPEND_LINE_OFFSET: usize = 11216;
-/// `offsetof(buf_T, b_prompt_start.mark.lnum)`.
-const BUF_START_LINE_OFFSET: usize = 11224;
-/// `offsetof(buf_T, b_prompt_start.mark.col)`.
-const BUF_START_COLUMN_OFFSET: usize = 11228;
-/// `offsetof(win_T, w_cursor.lnum)`.
-const WIN_CURSOR_OFFSET: usize = 136;
-
-#[inline]
-fn field<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast()
-}
 
 pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes a valid `buf_T*` on the main thread.
@@ -30,10 +11,11 @@ pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
         if !hosts::bt_prompt(b.cast()) {
             return ptr::null_mut();
         }
-        let first = *field::<i32>(b, BUF_START_LINE_OFFSET);
-        let last = *field::<i32>(b, BUF_LINES_OFFSET);
+        let buf_ref = BufferRef::from_raw_unchecked(b.cast());
+        let first = buf_ref.read(buf::PROMPT_START_LINE);
+        let last = buf_ref.read(buf::LINES);
         let mut text = crate::storage::memline::native::ml_get_buf(b.cast(), first);
-        let column = *field::<i32>(b, BUF_START_COLUMN_OFFSET);
+        let column = buf_ref.read(buf::PROMPT_START_COL);
         let mut used = garray::string_len(text);
         if used as i32 >= column {
             text = text.offset(column as isize);
@@ -69,20 +51,21 @@ pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
 pub(crate) fn prompt_invoke_callback() {
     // SAFETY: Operates on live `curbuf`/`curwin` on the editor main thread.
     unsafe {
-        let curbuf = hosts::curbuf().cast::<u8>();
-        let curwin = hosts::curwin().cast::<u8>();
-        let line = *field::<i32>(curbuf, BUF_LINES_OFFSET);
-        let input = prompt_get_input(curbuf);
+        let curbuf = hosts::curbuf();
+        let curwin = hosts::curwin();
+        let buf_ref = BufferRef::from_raw_unchecked(curbuf);
+        let line = buf_ref.read(buf::LINES);
+        let input = prompt_get_input(curbuf.cast());
         if input.is_null() {
             return;
         }
         crate::storage::memline::native::ml_append(line, c"".as_ptr().cast_mut().cast(), 0, false);
         crate::storage::change::retired::appended_lines_mark(line, 1);
-        let cursor = field::<i32>(curwin, WIN_CURSOR_OFFSET);
-        *cursor = line + 1;
-        *cursor.add(1) = 0;
-        *field::<i32>(curbuf, BUF_START_LINE_OFFSET) = line + 1;
-        let cb = field::<Callback>(curbuf, BUF_CALLBACK_OFFSET);
+        let cursor = WindowRef::from_raw_unchecked(curwin).field(win::CURSOR);
+        (*cursor).line = line + 1;
+        (*cursor).col = 0;
+        buf_ref.write(buf::PROMPT_START_LINE, line + 1);
+        let cb = buf_ref.field(buf::PROMPT_CALLBACK).cast::<Callback>();
         if (*cb).kind == 0 {
             crate::allocation::xfree(input.cast());
         } else {
@@ -99,9 +82,9 @@ pub(crate) fn prompt_invoke_callback() {
             crate::value::typval_retired::entry_tv_clear(&mut argv[0]);
             crate::value::typval_retired::entry_tv_clear(&mut ret);
         }
-        crate::storage::undo::retired::entry_u_clearallandblockfree(curbuf.cast());
-        *field::<i32>(curbuf, BUF_START_LINE_OFFSET) = *field::<i32>(curbuf, BUF_LINES_OFFSET);
-        *field::<bool>(curbuf, BUF_APPEND_LINE_OFFSET) = true;
+        crate::storage::undo::retired::entry_u_clearallandblockfree(curbuf);
+        buf_ref.write(buf::PROMPT_START_LINE, buf_ref.read(buf::LINES));
+        buf_ref.write(buf::PROMPT_APPEND, true);
     }
 }
 
@@ -112,8 +95,10 @@ pub extern "C" fn reovim_prompt_submit(_host: *const PromptHost) {
 pub(crate) fn invoke_prompt_interrupt() -> bool {
     // SAFETY: Operates on live `curbuf` on the editor main thread.
     unsafe {
-        let curbuf = hosts::curbuf().cast::<u8>();
-        let cb = field::<Callback>(curbuf, BUF_INTERRUPT_OFFSET);
+        let curbuf = hosts::curbuf();
+        let cb = BufferRef::from_raw_unchecked(curbuf)
+            .field(buf::PROMPT_INTERRUPT)
+            .cast::<Callback>();
         if (*cb).kind == 0 {
             return false;
         }

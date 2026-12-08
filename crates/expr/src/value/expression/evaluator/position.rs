@@ -1,10 +1,8 @@
 //! Vim position conversion shares Rust list and Unicode traversal.
 use super::retired::hosts;
 use super::*;
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 pub type PositionHost = u8;
-/// `offsetof(win_T, w_buffer)`, `w_cursor`, `w_topline`, `w_botline`;
-/// `offsetof(buf_T, b_ml.ml_line_count)`
-pub(super) const OFFSETS: [usize; 5] = [8, 136, 364, 608, 8];
 /// `offsetof(fmark_T, fnum)`
 const MARK_NUMBER: usize = 12;
 
@@ -39,7 +37,9 @@ pub(crate) unsafe fn reovim_var2fpos(
     // SAFETY: Caller supplies valid `tv`, writable `number`, and live `window` on the main thread.
     unsafe {
         let pos = hosts::position_result_ptr().cast::<Position>();
-        let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();
+        let win_ref = WindowRef::from_raw_unchecked(window.cast());
+        let buffer = win_ref.read(win::BUFFER).cast::<u8>();
+        let buf_ref = BufferRef::from_raw_unchecked(buffer.cast());
         if (*tv).kind == LIST {
             let list = (*tv).data.list;
             if list.is_null() {
@@ -47,7 +47,7 @@ pub(crate) unsafe fn reovim_var2fpos(
             }
             let mut error = false;
             (*pos).line = crate::value::reovim_tv_list_find_nr(list, 0, &mut error) as i32;
-            if error || (*pos).line <= 0 || (*pos).line > *buffer.add(OFFSETS[4]).cast::<i32>() {
+            if error || (*pos).line <= 0 || (*pos).line > buf_ref.read(buf::LINES) {
                 return ptr::null_mut();
             }
             (*pos).column = crate::value::reovim_tv_list_find_nr(list, 1, &mut error) as i32;
@@ -83,7 +83,7 @@ pub(crate) unsafe fn reovim_var2fpos(
             return ptr::null_mut();
         }
         (*pos).line = 0;
-        let cursor = window.add(OFFSETS[1]).cast::<Position>();
+        let cursor = win_ref.field(win::CURSOR).cast::<Position>();
         if *name == b'.' {
             ptr::copy(cursor, pos, 1);
         } else if *name == b'v' && *name.add(1) == 0 {
@@ -128,17 +128,17 @@ pub(crate) unsafe fn reovim_var2fpos(
             (*pos).column = 0;
             if *name.add(1) == b'0' {
                 update_top(window.cast());
-                (*pos).line = (*window.add(OFFSETS[2]).cast::<i32>()).max(1);
+                (*pos).line = win_ref.read(win::TOPLINE).max(1);
                 return pos;
             } else if *name.add(1) == b'$' {
                 validate_bottom(window.cast());
-                let bottom = *window.add(OFFSETS[3]).cast::<i32>();
+                let bottom = win_ref.read(win::BOTLINE);
                 (*pos).line = if bottom > 0 { bottom - 1 } else { 0 };
                 return pos;
             }
         } else if *name == b'$' {
             if dollar {
-                (*pos).line = *buffer.add(OFFSETS[4]).cast::<i32>();
+                (*pos).line = buf_ref.read(buf::LINES);
                 (*pos).column = 0;
             } else {
                 (*pos).line = (*cursor).line;

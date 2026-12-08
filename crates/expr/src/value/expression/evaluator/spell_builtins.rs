@@ -3,16 +3,11 @@ use self::spell_builtins_funcs_retired::{curbuf, curwin};
 use super::*;
 use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 use core::ffi::CStr;
+use reovim_state::typed_refs::{WindowRef, win};
 
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
 
-/// `offsetof(win_T, w_p_spell)`.
-const WIN_P_SPELL_OFFSET: usize = 1036;
-/// `offsetof(win_T, w_set_curswant)`.
-const WIN_SET_CURSWANT_OFFSET: usize = 152;
-/// `offsetof(win_T, w_s)`.
-const WIN_SPELL_STATE_OFFSET: usize = 16;
 /// `offsetof(wininfo_T/synblock_T, b_p_spl)`.
 const SPELL_LANG_OFFSET: usize = 1104;
 /// `offsetof(buf_T, b_p_spl)` / spell language buffer check.
@@ -39,14 +34,16 @@ pub(crate) fn spell_attr_description(attr: i32) -> Option<&'static CStr> {
 }
 
 fn spell_option() -> *mut i32 {
-    // SAFETY: `curwin` is live on the main thread and `WIN_P_SPELL_OFFSET` matches `win_T.w_p_spell`.
-    unsafe { (*WINDOW).add(WIN_P_SPELL_OFFSET).cast() }
+    // SAFETY: `curwin` is live on the main thread.
+    unsafe { WindowRef::from_raw_unchecked((*WINDOW).cast()).field(win::SPELL) }
 }
 
 fn language() -> *const u8 {
     // SAFETY: `curwin` and its `w_s` spell state are live on the main thread.
     unsafe {
-        let state = *(*WINDOW).add(WIN_SPELL_STATE_OFFSET).cast::<*mut u8>();
+        let state = WindowRef::from_raw_unchecked((*WINDOW).cast())
+            .read(win::SYNTAX)
+            .cast::<u8>();
         *state.add(SPELL_LANG_OFFSET).cast::<*const u8>()
     }
 }
@@ -119,7 +116,7 @@ pub(crate) fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
             );
             if len != 0 {
                 word = cursor_text();
-                *(*WINDOW).add(WIN_SET_CURSWANT_OFFSET).cast::<i32>() = 1;
+                WindowRef::from_raw_unchecked((*WINDOW).cast()).write(win::SET_CURSWANT, 1);
             }
         }
         *spell_option() = saved;

@@ -1,30 +1,11 @@
 //! Position builtin state handling uses Rust position conversion directly.
 use super::*;
-use crate::value::window::{BUF_NUMBER, WIN_DIFF};
+use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 
-/// `offsetof(win_T, w_cursor)`.
-const WIN_CURSOR_OFFSET: usize = 136;
-/// `offsetof(win_T, w_curswant)`.
-const WIN_CURSWANT_OFFSET: usize = 148;
-/// `offsetof(win_T, w_set_curswant)`.
-const WIN_SET_CURSWANT_OFFSET: usize = 152;
-/// `offsetof(win_T, w_virtcol)`.
-const WIN_VIRTCOL_OFFSET: usize = 596;
-/// `offsetof(win_T, w_valid)`.
-const WIN_VALID_OFFSET: usize = 540;
-/// `offsetof(tabpage_T, tp_firstwin)`.
-const TAB_FIRSTWIN_OFFSET: usize = 40;
-/// `offsetof(win_T, w_next)`.
-const WIN_NEXT_OFFSET: usize = 112;
 /// `VALID_VIRTCOL` bit of `win_T.w_valid` (formerly `CursorHost::virtual_valid`).
 const VALID_VIRTCOL: i32 = 4;
 /// `offsetof(buf_T, b_visual_mode_eval)` (formerly `CursorHost::visual_mode`).
 const BUFFER_VISUAL_MODE_EVAL: usize = 1456;
-
-#[inline]
-fn win_field<T>(window: *mut u8, offset: usize) -> *mut T {
-    window.wrapping_add(offset).cast()
-}
 
 #[inline(always)]
 fn position() -> *const position::PositionHost {
@@ -130,14 +111,18 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
             if let Some(arg0) = args.first_mut() {
                 window = funcs_retired::native::find_win_by_nr_or_id(arg0);
                 if !window.is_null() {
-                    fp = win_field::<Position>(window, WIN_CURSOR_OFFSET);
+                    fp = WindowRef::from_raw_unchecked(window.cast())
+                        .field(win::CURSOR)
+                        .cast::<Position>();
                 }
             } else {
-                fp = win_field::<Position>(*current(), WIN_CURSOR_OFFSET);
+                fp = WindowRef::from_raw_unchecked((*current()).cast())
+                    .field(win::CURSOR)
+                    .cast::<Position>();
             }
             if !fp.is_null() && charcol {
                 pos = *fp;
-                let buffer = *window.add(position::OFFSETS[0]).cast::<*mut c_void>();
+                let buffer = WindowRef::from_raw_unchecked(window.cast()).read(win::BUFFER);
                 pos.column =
                     parser::reovim_buf_byteidx_to_charidx(buffer, (*fp).line, (*fp).column);
                 fp = &mut pos;
@@ -175,10 +160,10 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
             },
         );
         if current_only {
-            let cw = *current();
-            let saved_set = *win_field::<bool>(cw, WIN_SET_CURSWANT_OFFSET);
-            let saved_wanted = *win_field::<i32>(cw, WIN_CURSWANT_OFFSET);
-            let saved_virtual = *win_field::<i32>(cw, WIN_VIRTCOL_OFFSET);
+            let cw = WindowRef::from_raw_unchecked((*current()).cast());
+            let saved_set = cw.read(win::SET_CURSWANT);
+            let saved_wanted = cw.read(win::CURSWANT);
+            let saved_virtual = cw.read(win::VIRTUAL_COLUMN);
             if window == *current() {
                 update_wanted();
             }
@@ -187,15 +172,17 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
                 if window.is_null() {
                     0
                 } else {
-                    format_one_based_col(*win_field::<i32>(window, WIN_CURSWANT_OFFSET))
+                    format_one_based_col(
+                        WindowRef::from_raw_unchecked(window.cast()).read(win::CURSWANT),
+                    )
                 },
             );
-            if window == *current() && saved_set {
-                let cw = *current();
-                *win_field::<bool>(cw, WIN_SET_CURSWANT_OFFSET) = saved_set;
-                *win_field::<i32>(cw, WIN_CURSWANT_OFFSET) = saved_wanted;
-                *win_field::<i32>(cw, WIN_VIRTCOL_OFFSET) = saved_virtual;
-                *win_field::<i32>(cw, WIN_VALID_OFFSET) &= !VALID_VIRTCOL;
+            if window == *current() && saved_set != 0 {
+                let cw = WindowRef::from_raw_unchecked((*current()).cast());
+                cw.write(win::SET_CURSWANT, saved_set);
+                cw.write(win::CURSWANT, saved_wanted);
+                cw.write(win::VIRTUAL_COLUMN, saved_virtual);
+                cw.write(win::VALID, cw.read(win::VALID) & !VALID_VIRTCOL);
             }
         }
     }
@@ -220,11 +207,11 @@ fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         match parse_position_target(name_bytes) {
             Some(PositionTarget::Cursor) => {
-                let cw = *current();
-                win_field::<Position>(cw, WIN_CURSOR_OFFSET).write(pos);
+                let cw = WindowRef::from_raw_unchecked((*current()).cast());
+                cw.field(win::CURSOR).cast::<Position>().write(pos);
                 if wanted >= 0 {
-                    *win_field::<i32>(*current(), WIN_CURSWANT_OFFSET) = wanted - 1;
-                    *win_field::<bool>(*current(), WIN_SET_CURSWANT_OFFSET) = false;
+                    cw.write(win::CURSWANT, wanted - 1);
+                    cw.write(win::SET_CURSWANT, 0);
                 }
                 check_cursor((*current()).cast());
                 ret.data.number = 0;
@@ -295,7 +282,7 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
             column = pos.column;
             added = pos.added;
             if wanted >= 0 {
-                *win_field::<i32>(*current(), WIN_CURSWANT_OFFSET) = wanted - 1;
+                WindowRef::from_raw_unchecked((*current()).cast()).write(win::CURSWANT, wanted - 1);
                 set_wanted = false;
             }
         } else if args.len() >= 2
@@ -315,7 +302,9 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
                     },
                 );
             } else if line == 0 {
-                line = (*win_field::<Position>(*current(), WIN_CURSOR_OFFSET)).line;
+                line = WindowRef::from_raw_unchecked((*current()).cast())
+                    .read(win::CURSOR)
+                    .line;
             }
             column = crate::value::reovim_tv_get_number_chk(&args[1], ptr::null_mut()) as i32;
             if charcol {
@@ -333,15 +322,18 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
         if line < 0 || column < 0 || added < 0 {
             return;
         }
+        let cw = WindowRef::from_raw_unchecked((*current()).cast());
+        let cursor = cw.field(win::CURSOR).cast::<Position>();
         if line > 0 {
-            (*win_field::<Position>(*current(), WIN_CURSOR_OFFSET)).line = line;
+            (*cursor).line = line;
         }
         column = clamp_one_based_col(column);
-        (*win_field::<Position>(*current(), WIN_CURSOR_OFFSET)).column = column;
-        (*win_field::<Position>(*current(), WIN_CURSOR_OFFSET)).added = added;
+        (*cursor).column = column;
+        (*cursor).added = added;
         check_cursor((*current()).cast());
         funcs_retired::native::mb_adjust_cursor();
-        *win_field::<bool>(*current(), WIN_SET_CURSWANT_OFFSET) = set_wanted;
+        WindowRef::from_raw_unchecked((*current()).cast())
+            .write(win::SET_CURSWANT, i32::from(set_wanted));
         ret.data.number = 0;
     }
 }
@@ -377,27 +369,26 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
             }
             check_cursor(window.cast());
         }
-        let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
+        let win_ref = WindowRef::from_raw_unchecked(window.cast());
+        let buffer = win_ref.read(win::BUFFER);
+        let buf_ref = BufferRef::from_raw_unchecked(buffer);
         let mut col = 0;
-        let mut number = *buffer.add(BUF_NUMBER).cast::<i32>();
+        let mut number = buf_ref.read(buf::NUMBER);
         let fp = position::reovim_var2fpos(&args[0], false, &mut number, charcol, window);
-        if !fp.is_null() && number == *buffer.add(BUF_NUMBER).cast::<i32>() {
+        if !fp.is_null() && number == buf_ref.read(buf::NUMBER) {
             if (*fp).column == i32::MAX {
-                if (*fp).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>() {
-                    col =
-                        crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*fp).line)
-                            + 1;
+                if (*fp).line <= buf_ref.read(buf::LINES) {
+                    col = crate::storage::memline::native::ml_get_buf_len(buffer, (*fp).line) + 1;
                 } else {
                     col = i32::MAX;
                 }
             } else {
                 col = (*fp).column + 1;
-                let cursor = win_field::<Position>(window, WIN_CURSOR_OFFSET);
+                let cursor = win_ref.field(win::CURSOR).cast::<Position>();
                 if funcs_retired::native::virtual_active(window.cast()) && fp == cursor {
-                    let text =
-                        crate::storage::memline::native::ml_get_buf(buffer.cast(), (*cursor).line)
-                            .offset((*cursor).column as isize);
-                    let virtcol = *win_field::<i32>(window, WIN_VIRTCOL_OFFSET);
+                    let text = crate::storage::memline::native::ml_get_buf(buffer, (*cursor).line)
+                        .offset((*cursor).column as isize);
+                    let virtcol = win_ref.read(win::VIRTUAL_COLUMN);
                     if (*cursor).added
                         >= crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(
                             window.cast(),
@@ -449,8 +440,8 @@ pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
             let window = funcs_retired::native::win_id2wp_tp(id, &mut tab);
             if !window.is_null() && !tab.is_null() {
                 if **split_keep() != b'c'
-                    || (*window.add(WIN_DIFF).cast::<i32>() != 0
-                        && *(*current()).add(WIN_DIFF).cast::<i32>() != 0)
+                    || (WindowRef::from_raw_unchecked(window.cast()).read(win::DIFF) != 0
+                        && WindowRef::from_raw_unchecked((*current()).cast()).read(win::DIFF) != 0)
                 {
                     reovim_base::editor_globals::set_skip_update_topline(true);
                 }
@@ -473,13 +464,13 @@ pub(crate) fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
-        let buffer = (*current_buffer()).cast::<u8>();
-        let line_count = *buffer.add(position::OFFSETS[4]).cast::<i32>();
+        let buffer = *current_buffer();
+        let line_count = BufferRef::from_raw_unchecked(buffer).read(buf::LINES);
         ret.data.number = if !is_valid_line_for_byte(line, line_count) {
             -1
         } else {
             i64::from(funcs_retired::native::ml_find_line_or_offset(
-                buffer.cast(),
+                buffer,
                 line,
                 ptr::null_mut(),
                 false,
@@ -530,10 +521,7 @@ pub(crate) fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
     unsafe {
         let mut line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
         loop {
-            let count = *(*current_buffer())
-                .cast::<u8>()
-                .add(position::OFFSETS[4])
-                .cast::<i32>();
+            let count = BufferRef::from_raw_unchecked(*current_buffer()).read(buf::LINES);
             if line < 0 || line > count {
                 line = 0;
                 break;
@@ -551,10 +539,7 @@ pub(crate) fn reovim_f_prevnonblank(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `args` and `ret` are valid references on the editor main thread.
     unsafe {
         let mut line = crate::value::expression::reovim_tv_get_lnum(&args[0]);
-        let count = *(*current_buffer())
-            .cast::<u8>()
-            .add(position::OFFSETS[4])
-            .cast::<i32>();
+        let count = BufferRef::from_raw_unchecked(*current_buffer()).read(buf::LINES);
         if line < 1 || line > count {
             line = 0;
         } else {
@@ -635,7 +620,9 @@ pub(crate) fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
                 window = if tab.cast::<c_void>() == *current_tab() {
                     *first_window()
                 } else {
-                    *tab.add(TAB_FIRSTWIN_OFFSET).cast::<*mut u8>()
+                    TabpageRef::from_raw_unchecked(tab.cast())
+                        .read(tab::FIRST)
+                        .cast::<u8>()
                 };
             }
         } else {
@@ -644,12 +631,13 @@ pub(crate) fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
         if !window.is_null() {
             crate::value::reovim_tv_list_alloc_ret(ret, -3);
             while !window.is_null() {
-                let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
+                let win_ref = WindowRef::from_raw_unchecked(window.cast());
+                let buffer = win_ref.read(win::BUFFER);
                 crate::value::reovim_tv_list_append_number(
                     ret.data.list,
-                    i64::from(*buffer.add(BUF_NUMBER).cast::<i32>()),
+                    i64::from(BufferRef::from_raw_unchecked(buffer).read(buf::NUMBER)),
                 );
-                window = *window.add(WIN_NEXT_OFFSET).cast::<*mut u8>();
+                window = win_ref.read(win::NEXT).cast::<u8>();
             }
         }
     }

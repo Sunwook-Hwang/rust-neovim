@@ -2,8 +2,8 @@
 #[allow(unused_imports)]
 use self::viewport_builtins_funcs_retired::*;
 use super::*;
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
-const BUFFER_NUMBER_OFFSET: usize = 0;
 /// Pure Safe Rust column clamp for `virtcol()` line bounds.
 #[inline]
 pub(crate) fn clamp_column(col: i32, line_len: i32) -> i32 {
@@ -28,12 +28,13 @@ pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
                 }
                 funcs_retired::native::check_cursor(window.cast());
             }
-            let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
-            let mut number = *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>();
+            let buffer = WindowRef::from_raw_unchecked(window.cast()).read(win::BUFFER);
+            let buf_ref = BufferRef::from_raw_unchecked(buffer);
+            let mut number = buf_ref.read(buf::NUMBER);
             let pos = position::reovim_var2fpos(&args[0], false, &mut number, false, window);
             if !pos.is_null()
-                && (*pos).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>()
-                && number == *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>()
+                && (*pos).line <= buf_ref.read(buf::LINES)
+                && number == buf_ref.read(buf::NUMBER)
             {
                 let len = if (*pos).column < 0 {
                     0
