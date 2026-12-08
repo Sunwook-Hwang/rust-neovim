@@ -259,15 +259,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(
     visual_select: bool,
     finish_op: bool,
 ) {
-    // SAFETY: invoked on the main thread during mouse handling.
-    unsafe {
-        crate::menu::execution::reovim_show_popupmenu(
-            state,
-            visual_active,
-            visual_select,
-            finish_op,
-        )
-    }
+    crate::menu::execution::reovim_show_popupmenu(state, visual_active, visual_select, finish_op);
 }
 
 /// # Safety
@@ -277,8 +269,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_name(
     xp: *mut c_void,
     idx: i32,
 ) -> *mut u8 {
-    // SAFETY: caller guarantees `xp` is a valid expand context pointer.
-    unsafe { crate::menu::retired::get_menu_name(xp, idx) }
+    crate::menu::retired::get_menu_name(xp, idx)
 }
 
 /// # Safety
@@ -288,8 +279,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_names(
     xp: *mut c_void,
     idx: i32,
 ) -> *mut u8 {
-    // SAFETY: caller guarantees `xp` is a valid expand context pointer.
-    unsafe { crate::menu::retired::get_menu_names(xp, idx) }
+    crate::menu::retired::get_menu_names(xp, idx)
 }
 
 /// # Safety

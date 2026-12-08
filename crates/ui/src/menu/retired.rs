@@ -268,26 +268,16 @@ pub unsafe extern "C" fn set_context_in_menu_cmd(
     }
 }
 /// `char *get_menu_name(expand_T *xp, int idx)`
-///
-/// # Safety
-/// Called from the single editor thread by ExpandGeneric().
-pub unsafe extern "C" fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Called from the single editor thread by ExpandGeneric().
-    unsafe { reovim_get_menu_completion(idx, true) }
+pub fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    reovim_get_menu_completion(idx, true)
 }
 /// `char *get_menu_names(expand_T *xp, int idx)`
-///
-/// # Safety
-/// Called from the single editor thread by ExpandGeneric().
-pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Called from the single editor thread by ExpandGeneric().
-    unsafe { reovim_get_menu_completion(idx, false) }
+pub fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    reovim_get_menu_completion(idx, false)
 }
 /// `int get_menu_mode_flag(void)`
-///
-/// # Safety
-/// Reads editor globals on the editor thread.
-pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
+pub fn get_menu_mode_flag() -> i32 {
+    // SAFETY: Reads main-thread editor mode globals.
     unsafe {
         reovim_get_menu_mode_flag(
             *globals_retired::State.get().cast_const().cast::<i32>(),
@@ -304,12 +294,10 @@ pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
     }
 }
 /// `void show_popupmenu(void)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C" fn show_popupmenu() {
-    unsafe {
-        reovim_show_popupmenu(
+pub fn show_popupmenu() {
+    // SAFETY: Reads main-thread editor mode globals.
+    let (state, active, select, finish) = unsafe {
+        (
             *globals_retired::State.get().cast_const().cast::<i32>(),
             *globals_retired::VIsual_active
                 .get()
@@ -321,7 +309,8 @@ pub unsafe extern "C" fn show_popupmenu() {
                 .cast::<bool>(),
             *globals_retired::finish_op.get().cast_const().cast::<bool>(),
         )
-    }
+    };
+    reovim_show_popupmenu(state, active, select, finish);
 }
 /// `void execute_menu(const exarg_T *eap, vimmenu_T *menu, int mode_idx)`
 ///

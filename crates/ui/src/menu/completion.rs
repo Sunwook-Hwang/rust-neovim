@@ -208,7 +208,7 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
 /// Cursor is the corresponding independent Native static; returned pointers are
 /// borrowed. The extra byte holds the terminator after a truncated name and
 /// its magic separator; the original 256-byte copy limit remains unchanged.
-pub(crate) unsafe fn reovim_get_menu_completion(index: i32, names_only: bool) -> *mut u8 {
+pub(crate) fn reovim_get_menu_completion(index: i32, names_only: bool) -> *mut u8 {
     MENU_COMPLETION_CURSORS.with_borrow_mut(|cursors| {
         let cursor = if names_only {
             &mut cursors.name

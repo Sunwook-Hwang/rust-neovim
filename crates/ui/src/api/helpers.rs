@@ -1646,7 +1646,7 @@ pub(crate) fn metadata_cached() -> Object {
     }
 }
 
-pub unsafe fn metadata() -> Object {
+pub fn metadata() -> Object {
     metadata_cached()
 }
 /// RAII staging buffer for `parse_message` chunks; frees heap-owned chunk text on drop unless
@@ -2009,9 +2009,8 @@ pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> 
 /// # Safety
 /// Retains Neovim's `cstr_as_string` C entry point contract.
 pub use crate::script::api_object::borrowed as entry_cstr_as_string;
-/// # Safety
-/// Retains Neovim's `api_metadata_raw` C entry point contract: the bytes are static.
-pub unsafe extern "C" fn entry_api_metadata_raw() -> String {
+/// Retains Neovim's `api_metadata_raw` entry point: the packed bytes are static.
+pub fn entry_api_metadata_raw() -> String {
     String {
         data: PACKED_API_METADATA.as_ptr().cast_mut(),
         size: PACKED_API_METADATA.len(),

@@ -1202,12 +1202,13 @@ pub struct ExtraCharacter {
     pub saved_decoration: i32,
 }
 #[inline(always)]
-pub(super) unsafe fn combine(base: i32, priority: i32) -> i32 {
+pub(super) fn combine(base: i32, priority: i32) -> i32 {
     if base == 0 {
         priority
     } else if priority == 0 {
         base
     } else {
+        // SAFETY: Main-thread highlight attribute combination table is initialized.
         unsafe { crate::highlight::core::hl_combine_attr(base, priority) }
     }
 }

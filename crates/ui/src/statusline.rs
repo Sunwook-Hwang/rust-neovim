@@ -251,18 +251,19 @@ pub(crate) mod status_hf {
         crate::ffi::libc_ext::isalpha
     }
     #[inline]
-    pub(crate) unsafe fn virtual_column(a0: *mut c_void, a1: *mut i32) {
-        // SAFETY: `a0` is a live `win_T` and `a1` is a writable virtual-column output slot.
+    pub(crate) fn virtual_column(win: reovim_state::typed_refs::WindowRef, out: &mut i32) {
+        // SAFETY: `win` is a live `WindowRef` and `out` is a writable virtual-column output slot.
         unsafe {
-            let pos = a0
+            let raw = win.as_ptr();
+            let pos = raw
                 .cast::<u8>()
                 .add(crate::value::window::host::win_cursor())
                 .cast();
             crate::cursor::plines::reovim_getvvcol(
-                a0,
+                raw,
                 pos,
                 core::ptr::null_mut(),
-                a1,
+                out,
                 core::ptr::null_mut(),
             )
         }
@@ -328,11 +329,12 @@ const _: () = {
     assert!(offset_of!(AllocationArena, position) == offset_of!(UiArena, position));
     assert!(offset_of!(AllocationArena, size) == offset_of!(UiArena, size));
 };
-unsafe fn finish_arena(arena: *mut crate::ui::Arena) {
-    // SAFETY: Caller passes a live `UiArena` with layout verified identical to `AllocationArena`.
+fn finish_arena(arena: &mut crate::ui::Arena) {
+    // SAFETY: `arena` is a live `UiArena` with layout verified identical to `AllocationArena`.
     unsafe {
         // Both borrowed repr(C) views describe the Native Arena storage.
-        let memory = crate::allocation::reovim_arena_finish(arena.cast());
+        let memory =
+            crate::allocation::reovim_arena_finish((arena as *mut crate::ui::Arena).cast());
         crate::allocation::reovim_arena_mem_free(memory);
     }
 }
@@ -380,14 +382,10 @@ fn format_decimal_slice(value: i64, trailing_comma: bool, out: &mut [u8]) -> i32
     total as i32
 }
 
-unsafe fn format_count(output: *mut u8, capacity: usize, number: i32) -> i32 {
-    // SAFETY: Caller provides a writable `output` buffer of at least `capacity` bytes.
-    let out = unsafe { core::slice::from_raw_parts_mut(output, capacity) };
+fn format_count(out: &mut [u8], number: i32) -> i32 {
     format_decimal_slice(i64::from(number), false, out)
 }
-unsafe fn format_line(output: *mut u8, capacity: usize, line: i64) -> i32 {
-    // SAFETY: Caller provides a writable `output` buffer of at least `capacity` bytes.
-    let out = unsafe { core::slice::from_raw_parts_mut(output, capacity) };
+fn format_line(out: &mut [u8], line: i64) -> i32 {
     format_decimal_slice(line, true, out)
 }
 /// Formats a non-negative integer in base 10 or uppercase base 16 into `buf` (at most 16 bytes),
@@ -970,7 +968,7 @@ export!(reovim_ui_ext_tabline_update, () -> (), {
     }
     retired::reovim_status_tabline_event(reovim_state::typed_refs::TabpageRef::from_raw_unchecked(*crate::value::window::host::current_tab()).read(reovim_state::typed_refs::tab::HANDLE) as i64, tabs,
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).read(reovim_state::typed_refs::buf::NUMBER) as i64, buffers);
-    finish_arena(arena_pointer);
+    finish_arena(&mut *arena_pointer);
 });
 
 export!(reovim_draw_tabline, () -> (), {
@@ -1018,7 +1016,7 @@ export!(reovim_draw_tabline, () -> (), {
             }
             if modified || windows > 1 {
                 if windows > 1 {
-                    let length = format_count(status_hf::name_buffer(), NAME_CAPACITY, windows);
+                    let length = format_count(core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY), windows);
                     if column + length >= *s.columns() - 3 { break; }
                     crate::grid::controller::abi::reovim_grid_grid_line_puts(column, status_hf::name_buffer(), length,
                         crate::highlight::core::hl_combine_attr(attr, crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[2])));
@@ -1110,13 +1108,13 @@ export!(reovim_redraw_ruler, () -> (), {
     let mut virtual_column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::LIST) != 0 && load::<u32>(win, LIST_TAB_CHARACTER) == 0 {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::LIST) = 0;
-        status_hf::virtual_column(win, &mut virtual_column);
+        status_hf::virtual_column(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), &mut virtual_column);
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).field(reovim_state::typed_refs::win::LIST) = 1;
     }
     let empty_line = *s.state() & 16 == 0 && *crate::value::window::eval_retired::reovim_buffer_get_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::BUFFER).cast(), *cursor) == 0;
     let mut buffer = [0u8; 70];
     let line = if reovim_state::typed_refs::BufferRef::from_raw_unchecked(load(win, crate::value::window::WIN_BUFFER)).read(reovim_state::typed_refs::buf::MLFLAGS) & 1 != 0 { 0 } else { *cursor as i64 };
-    let mut length = format_line(buffer.as_mut_ptr(), buffer.len(), line);
+    let mut length = format_line(&mut buffer, line);
     length += crate::value::window::reovim_col_print(buffer.as_mut_ptr().add(length as usize), buffer.len() - length as usize,
         if empty_line { 0 } else { *cursor.add(1) + 1 }, virtual_column + 1);
     let mut relative = [0u8; 70];
@@ -1946,7 +1944,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
     // SAFETY: Caller satisfies the statusline item-output pointer contracts.
     unsafe {
         let v = &*value;
-        let item = item_at_current(current);
+        let item = item_at_current(&*current);
         let items = (*status_hf::builder()).items_ptr();
         (*item).start = *output;
         (*item).kind = 0;
@@ -2052,7 +2050,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
         }
         *current += 1;
         if v.left_number {
-            let item = item_at_current(current);
+            let item = item_at_current(&*current);
             (*item).kind = 3;
             (*item).start = *output;
             *current += 1;
@@ -2148,8 +2146,7 @@ unsafe fn stl_expression(
         }
         *output = begin;
         format_count(
-            temporary,
-            70,
+            core::slice::from_raw_parts_mut(temporary, 70),
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
             )
@@ -2160,8 +2157,7 @@ unsafe fn stl_expression(
             temporary,
         );
         format_count(
-            temporary,
-            70,
+            core::slice::from_raw_parts_mut(temporary, 70),
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
             )
@@ -2582,7 +2578,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                     };
                     v.left_number = relative_number && number && relative == 0;
                     if !v.left_number {
-                        let item = item_at_current(current);
+                        let item = item_at_current(&*current);
                         (*item).kind = 3;
                         (*item).start = output;
                         *current += 1;
@@ -2643,7 +2639,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 (*column).fold_columns.as_mut_ptr(),
                 folds.as_mut_ptr(),
             );
-            (*item_at_current(current)).minimum =
+            (*item_at_current(&*current)).minimum =
                 -if crate::drawline::reovim_use_cursor_line_highlight(
                     win,
                     *line_number,
@@ -2661,7 +2657,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
         }
         let mut length = 0;
         for index in 0..width {
-            let item = item_at_current(current);
+            let item = item_at_current(&*current);
             (*item).start = output.add(length);
             if fold_width == 0 {
                 let sign = (*column).signs.add(index as usize);
@@ -2713,12 +2709,12 @@ pub struct BuilderState {
 ///
 /// # Safety
 /// `current` is the builder's own `current` and the builder arrays are allocated.
-unsafe fn item_at_current(current: *mut i32) -> *mut StatusItem {
+fn item_at_current(current: &i32) -> *mut StatusItem {
     // SAFETY: the builder is thread-local single-threaded editor state and its Vecs are live
     // (callers run inside `reovim_build_stl_str_hl`); growth keeps `current < capacity`.
     unsafe {
         let state = &mut *status_hf::builder();
-        debug_assert!(ptr::eq(current, &raw mut state.current));
+        debug_assert!(ptr::eq(current, &raw const state.current));
         if state.current >= state.capacity as i32 {
             state.grow();
         }

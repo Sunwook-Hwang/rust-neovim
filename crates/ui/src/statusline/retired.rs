@@ -219,7 +219,7 @@ pub(super) unsafe extern "C" fn reovim_status_home_replace(
     }
 }
 /// `HL_ATTR(group)`
-pub(crate) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
+pub(crate) fn reovim_status_global_attribute(group: i32) -> i32 {
     // SAFETY: `hl_attr_active` is initialized with `HLF_COUNT` slots and `group` is a valid HLF index.
     unsafe {
         *(*globals_retired::hl_attr_active
@@ -239,7 +239,7 @@ pub(super) fn reovim_status_tabline_event(
     crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers);
 }
 /// `local ? _(msg_loclist) : _(msg_qflist)`
-pub(super) unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
+pub(super) fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
     // SAFETY: `msg_loclist` and `msg_qflist` are process-lifetime static C string pointers.
     unsafe {
         if local {
@@ -250,7 +250,7 @@ pub(super) unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut
     }
 }
 /// `_(text)`
-pub(super) unsafe extern "C" fn reovim_status_translate_message(text: *const u8) -> *mut u8 {
+pub(super) fn reovim_status_translate_message(text: *const u8) -> *mut u8 {
     text.cast_mut()
 }
 

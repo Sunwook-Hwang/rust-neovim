@@ -36,7 +36,8 @@ pub struct State {
     pub saved_decoration: i32,
 }
 
-unsafe fn break_at(byte: i32) -> bool {
+fn break_at(byte: i32) -> bool {
+    // SAFETY: `breakat_flags()` is a 256-byte table indexed by `byte as u8`.
     unsafe { *crate::options::host::breakat_flags().add(byte as u8 as usize) != 0 }
 }
 unsafe fn list_cell(w: *mut c_void, index: usize) -> u32 {

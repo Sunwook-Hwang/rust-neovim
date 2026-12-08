@@ -47,9 +47,9 @@ pub extern "C" fn reovim_get_menu_mode_flag(
     let mode = reovim_get_menu_mode(state, active, select, finish);
     if mode == -1 { 0 } else { 1 << mode }
 }
-/// # Safety
-/// State snapshot and live Native menu/event services follow show_popupmenu.
-pub unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
+/// Shows the popup menu for the given editor mode snapshot.
+pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
+    // SAFETY: Main-thread menu tree, `curbuf`, and `menu_mode_chars` are initialized.
     unsafe {
         let mode = reovim_get_menu_mode(state, active, select, finish);
         if mode == -1 {

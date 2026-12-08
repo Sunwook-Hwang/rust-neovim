@@ -31,7 +31,7 @@ pub(crate) fn is_menus_locked() -> bool {
 
 /// # Safety
 /// Host carries the Native menu error service.
-pub(crate) unsafe fn reovim_is_menus_locked() -> i32 {
+pub(crate) fn reovim_is_menus_locked() -> i32 {
     if is_menus_locked() {
         // SAFETY: Caller invokes on the editor thread where error reporting is valid.
         unsafe { retired::reovim_menu_native_tree_error(7, ptr::null()) };
