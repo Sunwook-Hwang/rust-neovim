@@ -471,6 +471,21 @@ pub(super) struct addrinfo {
     pub(super) ai_next: *mut addrinfo,
 }
 
+impl Default for addrinfo {
+    fn default() -> Self {
+        Self {
+            ai_flags: 0,
+            ai_family: 0,
+            ai_socktype: 0,
+            ai_protocol: 0,
+            ai_addrlen: 0,
+            ai_canonname: core::ptr::null_mut(),
+            ai_addr: core::ptr::null_mut(),
+            ai_next: core::ptr::null_mut(),
+        }
+    }
+}
+
 pub(super) use crate::ffi::libc_ext::{free, malloc};
 #[cfg(unix)]
 pub(super) use crate::ffi::libc_ext::{setgid, setuid};

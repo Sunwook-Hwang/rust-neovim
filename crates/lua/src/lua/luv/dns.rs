@@ -5,7 +5,6 @@ use core::mem::MaybeUninit;
 use core::ptr;
 
 use crate::ffi::{libuv, luajit};
-use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 
 use super::posix as libc;
@@ -69,10 +68,10 @@ fn proto_num_to_string(protocol: i32) -> Option<&'static CStr> {
 }
 
 #[inline(never)]
-unsafe fn push_addrinfo_list(l: *mut State, mut res: *mut libc::addrinfo) {
+unsafe fn push_addrinfo_list(s: LuvStack, mut res: *mut libc::addrinfo) {
     // SAFETY: `res` is a libuv-owned `addrinfo` linked list valid until `uv_freeaddrinfo`.
     unsafe {
-        luajit::lua_createtable(l, 0, 0);
+        s.create_table(0, 0);
         let mut idx = 1i32;
         while !res.is_null() {
             let ai = &*res;
@@ -82,44 +81,39 @@ unsafe fn push_addrinfo_list(l: *mut State, mut res: *mut libc::addrinfo) {
                 let mut ip_buf = [0u8; 64];
                 let (fam, port, st): (&CStr, u16, i32) = if ai.ai_family == libc::AF_INET {
                     let sin = &*ai.ai_addr.cast::<libc::sockaddr_in>();
-                    let s = libuv::uv_ip4_name(
+                    let rc = libuv::uv_ip4_name(
                         ai.ai_addr.cast(),
                         ip_buf.as_mut_ptr().cast(),
                         ip_buf.len(),
                     );
-                    (c"inet", u16::from_be(sin.sin_port), s)
+                    (c"inet", u16::from_be(sin.sin_port), rc)
                 } else {
                     let sin6 = &*ai.ai_addr.cast::<libc::sockaddr_in6>();
-                    let s = libuv::uv_ip6_name(
+                    let rc = libuv::uv_ip6_name(
                         ai.ai_addr.cast(),
                         ip_buf.as_mut_ptr().cast(),
                         ip_buf.len(),
                     );
-                    (c"inet6", u16::from_be(sin6.sin6_port), s)
+                    (c"inet6", u16::from_be(sin6.sin6_port), rc)
                 };
                 if st == 0 {
-                    luajit::lua_createtable(l, 0, 6);
-                    luajit::lua_pushstring(l, fam.as_ptr().cast());
-                    luajit::lua_setfield(l, -2, c"family".as_ptr().cast());
-                    luajit::lua_pushstring(l, ip_buf.as_ptr());
-                    luajit::lua_setfield(l, -2, c"addr".as_ptr().cast());
+                    s.create_table(0, 6);
+                    s.set_str_field(c"family", fam.to_bytes());
+                    let ip_len = ip_buf.iter().position(|&b| b == 0).unwrap_or(ip_buf.len());
+                    s.set_str_field(c"addr", &ip_buf[..ip_len]);
                     if port != 0 {
-                        luajit::lua_pushinteger(l, port as isize);
-                        luajit::lua_setfield(l, -2, c"port".as_ptr().cast());
+                        s.set_int_field(c"port", port as isize);
                     }
                     if let Some(st_name) = sock_num_to_string(ai.ai_socktype) {
-                        luajit::lua_pushstring(l, st_name.as_ptr().cast());
-                        luajit::lua_setfield(l, -2, c"socktype".as_ptr().cast());
+                        s.set_str_field(c"socktype", st_name.to_bytes());
                     }
                     if let Some(proto_name) = proto_num_to_string(ai.ai_protocol) {
-                        luajit::lua_pushstring(l, proto_name.as_ptr().cast());
-                        luajit::lua_setfield(l, -2, c"protocol".as_ptr().cast());
+                        s.set_str_field(c"protocol", proto_name.to_bytes());
                     }
                     if !ai.ai_canonname.is_null() {
-                        luajit::lua_pushstring(l, ai.ai_canonname.cast());
-                        luajit::lua_setfield(l, -2, c"canonname".as_ptr().cast());
+                        s.set_str_field(c"canonname", CStr::from_ptr(ai.ai_canonname).to_bytes());
                     }
-                    luajit::lua_rawseti(l, -2, idx);
+                    s.raw_seti(-2, idx);
                     idx += 1;
                 }
             }
@@ -145,7 +139,7 @@ unsafe extern "C" fn getaddrinfo_cb(raw_req: *mut c_void, status: i32, res: *mut
             1
         } else {
             s.push_nil();
-            push_addrinfo_list(l, res.cast::<libc::addrinfo>());
+            push_addrinfo_list(s, res.cast::<libc::addrinfo>());
             2
         };
         req::fulfill(s, &*data, nargs);
@@ -226,8 +220,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
         s.check_type(3, LUA_TTABLE);
         true
     };
-    // SAFETY: `libc::addrinfo` is a POD C struct valid when zero-initialized.
-    let mut hints = unsafe { MaybeUninit::<libc::addrinfo>::zeroed().assume_init() };
+    let mut hints = libc::addrinfo::default();
     let numericserv = if has_hints {
         parse_addrinfo_hints(s, &mut hints)
     } else {
@@ -272,7 +265,7 @@ fn luv_getaddrinfo(s: LuvStack) -> i32 {
             let ai = (*raw_req.cast::<UvGetAddrInfo>()).addrinfo;
             let data = req::detach(raw_req);
             s.set_top(-2);
-            push_addrinfo_list(s.raw(), ai.cast());
+            push_addrinfo_list(s, ai.cast());
             if !ai.is_null() {
                 libuv::uv_freeaddrinfo(ai.cast());
             }

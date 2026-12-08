@@ -385,7 +385,7 @@ stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
             }
         }
     };
-    pop(state, 2);
+    LuaStack::from_raw(state).pop(2);
     lua_pushnumber(state, f64::from(result));
     1
 });
@@ -718,7 +718,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
                 }
             }
         }
-        pop(state, 1);
+        LuaStack::from_raw(state).pop(1);
     }
     if flags & modifier_flags()[2] != 0 {
         flags |= modifier_flags()[1];
@@ -823,8 +823,8 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
         luaL_register(state, ptr::null(), regex_meta());
         lua_pushvalue(state, -1);
         lua_setfield(state, -2, c"__index".as_ptr().cast());
-        pop(state, 1);
         let lua = LuaStack::from_raw(state);
+        lua.pop(1);
         (open_spell())(lua);
         lua_setfield(state, -2, c"spell".as_ptr().cast());
         register(state, c"iconv".as_ptr().cast(), public_functions()[7]);
@@ -839,7 +839,7 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua_getfield(state, -1, c"loaded".as_ptr().cast());
     lua_pushvalue(state, -3);
     lua_setfield(state, -2, c"mpack".as_ptr().cast());
-    pop(state, 3);
+    LuaStack::from_raw(state).pop(3);
     (open_lpeg())(state);
     lua_pushvalue(state, -1);
     lua_setfield(state, -3, c"lpeg".as_ptr().cast());
@@ -847,8 +847,8 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
     lua_getfield(state, -1, c"loaded".as_ptr().cast());
     lua_pushvalue(state, -3);
     lua_setfield(state, -2, c"lpeg".as_ptr().cast());
-    pop(state, 3);
     let lua_top = LuaStack::from_raw(state);
+    lua_top.pop(3);
     lua_top.push_cclosure(diff(), 0);
     lua_top.set_field(-2, c"diff");
     (new_json())(state);

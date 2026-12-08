@@ -73,14 +73,6 @@ pub(crate) const ERROR_EXCEPTION: i32 = 0;
 pub(crate) const ERROR_NONE: i32 = -1;
 pub(crate) const SPECIAL_NULL: i32 = 0;
 
-#[inline]
-unsafe fn pop(state: *mut State, count: i32) {
-    // SAFETY: Caller supplies a live `lua_State*`.
-    unsafe {
-        lua_settop(state, -count - 1);
-    }
-}
-
 /// Domain error for Safe Rust Lua-to-API scalar and table conversions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ConvError {
@@ -193,8 +185,7 @@ fn traverse(lua: LuaStack) -> TableProps {
     let mut other = 0usize;
     let mut result = TableProps::empty();
     if !lua.check_stack(lua.get_top() + 3) {
-        // SAFETY: reports Lua stack overflow to the editor error subsystem.
-        unsafe { converter_retired::reovim_lua_stack_error(lua.get_top() + 2) };
+        converter_retired::reovim_lua_stack_error(lua.get_top() + 2);
         return result;
     }
     lua.push_nil();

@@ -20,10 +20,10 @@ fn report_stack_error(fmt: &core::ffi::CStr, size: i32) {
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
+pub(super) fn reovim_lua_container_stack_error(size: i32) {
     report_stack_error(c"E5102: Lua failed to grow stack to %i", size);
 }
-pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
+pub(super) fn reovim_lua_stack_error(size: i32) {
     report_stack_error(c"E1502: Lua failed to grow stack to %i", size);
 }
 

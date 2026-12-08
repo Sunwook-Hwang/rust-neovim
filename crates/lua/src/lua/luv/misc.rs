@@ -7,11 +7,15 @@
 use super::LuvStack;
 use super::posix as libc;
 use core::ffi::{CStr, c_int};
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::net::IpAddr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ffi::luajit;
 use crate::runtime_rs::uv::os;
+
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 
 /// Pure Safe Rust mapping from libuv handle type integer to `luv` handle name.
 pub(crate) fn guess_handle_name(kind: i32) -> Option<&'static CStr> {
@@ -54,21 +58,40 @@ pub(crate) fn ip_family_name(addr: IpAddr) -> &'static [u8] {
     }
 }
 
-fn getenv_bytes(cname: &CStr) -> Result<Vec<u8>, c_int> {
-    let mut size = 1024usize;
-    let mut buf = vec![0u8; size];
-    loop {
-        // SAFETY: `cname` is NUL-terminated and `buf` has `size` writable bytes.
-        let status = unsafe { os::getenv_into(cname.as_ptr().cast(), buf.as_mut_ptr(), &mut size) };
-        if status == -libc::ENOBUFS {
-            buf.resize(size, 0);
-            continue;
+/// Pure Safe Rust lookup for `uv.os_getenv` preserving libuv's `EINVAL`/`ENOENT` semantics.
+pub(crate) fn os_getenv_bytes(name_bytes: &[u8]) -> Result<Vec<u8>, c_int> {
+    if name_bytes.is_empty() || name_bytes.contains(&0) {
+        return Err(-libc::EINVAL);
+    }
+    #[cfg(unix)]
+    let val = std::env::var_os(OsStr::from_bytes(name_bytes));
+    #[cfg(not(unix))]
+    let val = std::str::from_utf8(name_bytes)
+        .ok()
+        .and_then(std::env::var_os);
+    match val {
+        #[cfg(unix)]
+        Some(v) => Ok(v.as_bytes().to_vec()),
+        #[cfg(not(unix))]
+        Some(v) => Ok(v.to_string_lossy().into_owned().into_bytes()),
+        None => Err(-libc::ENOENT),
+    }
+}
+
+/// Pure Safe Rust `(sec, usec)` split for `uv.gettimeofday`.
+pub(crate) fn system_time_to_timeval(now: SystemTime) -> Result<(i64, i32), c_int> {
+    match now.duration_since(UNIX_EPOCH) {
+        Ok(dur) => Ok((dur.as_secs() as i64, dur.subsec_micros() as i32)),
+        Err(err) => {
+            let dur = err.duration();
+            let secs = dur.as_secs() as i64;
+            let micros = dur.subsec_micros() as i32;
+            if micros == 0 {
+                Ok((-secs, 0))
+            } else {
+                Ok((-secs - 1, 1_000_000 - micros))
+            }
         }
-        if status < 0 {
-            return Err(status as c_int);
-        }
-        buf.truncate(size);
-        return Ok(buf);
     }
 }
 
@@ -130,16 +153,19 @@ pub(super) fn luv_chdir(s: LuvStack) -> i32 {
 
 /// `uv.exepath() -> string | (nil, err, name)`
 pub(super) fn luv_exepath(s: LuvStack) -> i32 {
-    const CAPACITY: usize = 2048;
-    let mut buf = [0u8; CAPACITY];
-    let mut size = CAPACITY;
-    // SAFETY: `buf` is writable for `CAPACITY` bytes; on success libuv writes `size` bytes.
-    let status = unsafe { os::exepath_into(buf.as_mut_ptr(), &mut size) };
-    if status < 0 {
-        return s.push_uv_error(status as c_int, None);
+    match std::env::current_exe() {
+        Ok(path) => {
+            #[cfg(unix)]
+            s.push_bytes(path.as_os_str().as_bytes());
+            #[cfg(not(unix))]
+            s.push_bytes(path.to_string_lossy().as_bytes());
+            1
+        }
+        Err(err) => {
+            let code = err.raw_os_error().map(|e| -e).unwrap_or(-libc::ENOENT);
+            s.push_uv_error(code, None)
+        }
     }
-    s.push_bytes(&buf[..size.min(CAPACITY)]);
-    1
 }
 
 /// `uv.os_homedir() -> string | (nil, err, name)`
@@ -207,10 +233,7 @@ pub(super) fn luv_os_getenv(s: LuvStack) -> i32 {
             return s.push_uv_error(-libc::EINVAL, None);
         }
     }
-    let Ok(cname) = CString::new(name_bytes) else {
-        return s.push_uv_error(-libc::EINVAL, None);
-    };
-    match getenv_bytes(&cname) {
+    match os_getenv_bytes(name_bytes) {
         Ok(buf) => {
             s.push_bytes(&buf);
             1
@@ -494,47 +517,22 @@ pub(super) fn luv_os_setpriority(s: LuvStack) -> i32 {
 
 /// `uv.os_environ() -> table | (nil, err, name)`
 pub(super) fn luv_os_environ(s: LuvStack) -> i32 {
-    #[repr(C)]
-    struct EnvItem {
-        name: *const core::ffi::c_char,
-        value: *const core::ffi::c_char,
-    }
-    type EnvPair = (Vec<u8>, Vec<u8>);
-    let mut items = core::ptr::null_mut();
-    let mut count = 0i32;
-    // SAFETY: `uv_os_environ` initializes `items` and `count` on success; freed via `uv_os_free_environ`.
-    let entries: Result<Vec<EnvPair>, i32> = unsafe {
-        let status = crate::ffi::libuv::uv_os_environ(&mut items, &mut count);
-        if status < 0 {
-            Err(status)
-        } else {
-            let mut out = Vec::with_capacity(count.max(0) as usize);
-            if count > 0 && !items.is_null() {
-                let slice = core::slice::from_raw_parts(items.cast::<EnvItem>(), count as usize);
-                for item in slice {
-                    if !item.name.is_null() && !item.value.is_null() {
-                        let k = CStr::from_ptr(item.name).to_bytes().to_vec();
-                        let v = CStr::from_ptr(item.value).to_bytes().to_vec();
-                        out.push((k, v));
-                    }
-                }
-            }
-            crate::ffi::libuv::uv_os_free_environ(items, count);
-            Ok(out)
+    let pairs: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    s.create_table(0, pairs.len() as i32);
+    for (k, v) in pairs {
+        #[cfg(unix)]
+        {
+            s.push_bytes(k.as_bytes());
+            s.push_bytes(v.as_bytes());
         }
-    };
-    match entries {
-        Ok(pairs) => {
-            s.create_table(0, pairs.len() as i32);
-            for (k, v) in pairs {
-                s.push_bytes(&k);
-                s.push_bytes(&v);
-                s.raw_set(-3);
-            }
-            1
+        #[cfg(not(unix))]
+        {
+            s.push_bytes(k.to_string_lossy().as_bytes());
+            s.push_bytes(v.to_string_lossy().as_bytes());
         }
-        Err(status) => s.push_uv_error(status, None),
+        s.raw_set(-3);
     }
+    1
 }
 
 fn if_index_query(
@@ -666,23 +664,14 @@ pub(super) fn luv_getrusage_thread(s: LuvStack) -> i32 {
 
 /// `uv.gettimeofday() -> sec, usec | (nil, err, name)`
 pub(super) fn luv_gettimeofday(s: LuvStack) -> i32 {
-    #[repr(C)]
-    struct UvTimeval64 {
-        tv_sec: i64,
-        tv_usec: i32,
+    match system_time_to_timeval(SystemTime::now()) {
+        Ok((sec, usec)) => {
+            s.push_integer(sec as isize);
+            s.push_integer(usec as isize);
+            2
+        }
+        Err(ret) => s.push_uv_error(ret, None),
     }
-    let mut tv = UvTimeval64 {
-        tv_sec: 0,
-        tv_usec: 0,
-    };
-    // SAFETY: `UvTimeval64` matches libuv's `uv_timeval64_t` ABI.
-    let ret = unsafe { crate::ffi::libuv::uv_gettimeofday((&raw mut tv).cast()) };
-    if ret < 0 {
-        return s.push_uv_error(ret, None);
-    }
-    s.push_integer(tv.tv_sec as isize);
-    s.push_integer(tv.tv_usec as isize);
-    2
 }
 
 /// Pure Safe Rust domain enum for `uv.clock_gettime` clock identifiers.
@@ -816,8 +805,27 @@ pub(super) fn luv_setuid(s: LuvStack) -> i32 {
 
 #[cfg(test)]
 mod misc_safe_tests {
-    use super::{UvClockId, guess_handle_name, ip_family_name, parse_random_buflen};
+    use super::{
+        UvClockId, guess_handle_name, ip_family_name, os_getenv_bytes, parse_random_buflen,
+        system_time_to_timeval,
+    };
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn os_getenv_bytes_and_timeval_conversion() {
+        assert!(os_getenv_bytes(b"").is_err());
+        assert!(os_getenv_bytes(b"FOO\0BAR").is_err());
+        assert!(os_getenv_bytes(b"RVIM_DEFINITELY_UNSET_VAR_D82").is_err());
+        assert_eq!(
+            system_time_to_timeval(UNIX_EPOCH + Duration::new(123, 456_789_000)),
+            Ok((123, 456_789))
+        );
+        assert_eq!(
+            system_time_to_timeval(UNIX_EPOCH - Duration::new(1, 250_000_000)),
+            Ok((-2, 750_000))
+        );
+    }
 
     #[test]
     fn uv_clock_id_parses_known_clocks() {
