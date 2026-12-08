@@ -1,6 +1,9 @@
 //! Echo and execute evaluation retain message ordering around reentrant expressions.
 use super::retired::hosts;
 use super::*;
+use crate::value::ValueRef;
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
 use userfunc::ExCommand;
 
 pub type MessageHost = u8;
@@ -19,28 +22,28 @@ pub(crate) const fn is_ex_arg_end(byte: u8) -> bool {
 }
 
 pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
+    let mut start = true;
+    let mut clear = true;
+    let mut context = EvalArg::parsing();
+    if command.skip != 0 {
+        reovim_base::editor_globals::add_emsg_skip(1);
+    }
     // SAFETY: `command` is a live `ExCommand` from the ex dispatcher on the main thread.
-    unsafe {
+    let empty_initial = unsafe {
         let mut arg = command.arg;
-        let mut start = true;
-        let mut clear = true;
         let before = *hosts::did_emsg_ptr();
         let called = hosts::called_emsg();
-        let mut context = EvalArg::parsing();
         reovim_fill_evalarg_from_eap(
             &mut context,
             ptr::from_mut(command).cast(),
             command.skip != 0,
         );
-        if command.skip != 0 {
-            reovim_base::editor_globals::add_emsg_skip(1);
-        }
-        while !is_ex_arg_end(*arg) && !*crate::value::host::got_int() {
+        while !is_ex_arg_end(*arg) && !safe_tv::got_int_flag() {
             *super::eval_host::need_clear_eos() = true;
             let previous = arg;
             let mut ret = userfunc::empty_value();
             if reovim_eval1(&mut arg, &mut ret, &mut context) == 0 {
-                if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
+                if !safe_tv::is_aborting()
                     && *hosts::did_emsg_ptr() == before
                     && hosts::called_emsg() == called
                 {
@@ -77,16 +80,20 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
                 );
                 crate::allocation::xfree(text.cast());
             }
-            crate::value::typval_retired::entry_tv_clear(&mut ret);
+            safe_tv::clear_val(&mut ret);
             arg = crate::text::reovim_text_skipwhite(arg);
         }
         command.next = super::eval_host::next_command(arg);
         reovim_clear_evalarg(&mut context, ptr::from_mut(command).cast());
+        is_ex_arg_end(*command.arg)
+    };
+    // SAFETY: Resets message append state and flushes/terminates echo output on the editor main thread.
+    unsafe {
         hosts::msg_ext_set_append(false);
         if command.skip != 0 {
             reovim_base::editor_globals::add_emsg_skip(-1);
         } else {
-            if hosts::reovim_message_has_messages() && is_ex_arg_end(*command.arg) {
+            if hosts::reovim_message_has_messages() && empty_initial {
                 hosts::reovim_message_empty();
             } else if clear {
                 hosts::msg_clr_eos();
@@ -99,20 +106,14 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
 }
 
 pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
+    let mut result = 1;
+    let mut joined: Option<Vec<u8>> = None;
+    if command.skip != 0 {
+        reovim_base::editor_globals::add_emsg_skip(1);
+    }
     // SAFETY: `command` is a live `ExCommand` from the ex dispatcher on the main thread.
     unsafe {
         let mut arg = command.arg;
-        let mut result = 1;
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
-        };
-        if command.skip != 0 {
-            reovim_base::editor_globals::add_emsg_skip(1);
-        }
         while !is_ex_arg_end(*arg) {
             let mut ret = userfunc::empty_value();
             result = reovim_eval1_emsg(&mut arg, &mut ret, ptr::from_mut(command).cast());
@@ -121,40 +122,43 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
             }
             if command.skip == 0 {
                 let mut buffer = [0u8; 65];
-                let text = if command.index == CMD_EXECUTE {
-                    let s = crate::value::reovim_tv_get_string_buf_chk(&ret, buffer.as_mut_ptr());
-                    if s.is_null() {
-                        crate::value::host::empty()
-                    } else {
-                        s
+                let out = joined.get_or_insert_with(Vec::new);
+                if command.index == CMD_EXECUTE {
+                    let bytes = ValueRef::from_value(&ret)
+                        .str_bytes(&mut buffer)
+                        .unwrap_or(b"");
+                    if !out.is_empty() {
+                        out.push(b' ');
                     }
-                } else if ret.kind == STRING {
-                    parser::reovim_encode_tv2echo(&mut ret, ptr::null_mut())
+                    out.extend_from_slice(bytes);
                 } else {
-                    parser::reovim_encode_tv2string(&mut ret, ptr::null_mut())
-                };
-                let len = garray::string_len(text);
-                crate::garray::reovim_ga_grow(&mut array, len as i32 + 2);
-                if array.len != 0 {
-                    *array.data.add(array.len as usize) = b' ';
-                    array.len += 1;
+                    let text = if ret.kind == STRING {
+                        parser::reovim_encode_tv2echo(&mut ret, ptr::null_mut())
+                    } else {
+                        parser::reovim_encode_tv2string(&mut ret, ptr::null_mut())
+                    };
+                    let bytes = CStr::from_ptr(text.cast()).to_bytes();
+                    if !out.is_empty() {
+                        out.push(b' ');
+                    }
+                    out.extend_from_slice(bytes);
+                    crate::allocation::xfree(text.cast());
                 }
-                ptr::copy_nonoverlapping(text, array.data.add(array.len as usize), len + 1);
-                if command.index != CMD_EXECUTE {
-                    crate::allocation::xfree(text.cast_mut().cast());
-                }
-                array.len += len as i32;
             }
-            crate::value::typval_retired::entry_tv_clear(&mut ret);
+            safe_tv::clear_val(&mut ret);
             arg = crate::text::reovim_text_skipwhite(arg);
         }
-        if result != 0 && !array.data.is_null() {
+        if result != 0
+            && let Some(mut out) = joined
+        {
+            out.push(0);
+            let ptr = out.as_ptr();
             if command.index == CMD_ECHOMSG {
                 hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());
-                hosts::msg(array.data, hosts::echo_hl_id_get());
+                hosts::msg(ptr, hosts::echo_hl_id_get());
             } else if command.index == CMD_ECHOERR {
                 let saved = *hosts::did_emsg_ptr();
-                hosts::reovim_message_error(array.data);
+                hosts::reovim_message_error(ptr);
                 if !*crate::startup::globals_retired::force_abort
                     .get()
                     .cast_const()
@@ -163,14 +167,13 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
                     *hosts::did_emsg_ptr() = saved;
                 }
             } else if command.index == CMD_EXECUTE {
-                hosts::reovim_message_execute_line(array.data, ptr::from_mut(command).cast());
+                hosts::reovim_message_execute_line(ptr, ptr::from_mut(command).cast());
             }
         }
-        crate::garray::reovim_ga_clear(&mut array);
-        if command.skip != 0 {
-            reovim_base::editor_globals::add_emsg_skip(-1);
-        }
         command.next = super::eval_host::next_command(arg);
+    }
+    if command.skip != 0 {
+        reovim_base::editor_globals::add_emsg_skip(-1);
     }
 }
 
@@ -192,12 +195,12 @@ pub(crate) fn last_set_msg(context: parser::ScriptContext) {
     if context.id == 0 {
         return;
     }
+    reovim_base::editor_globals::set_msg_ext_skip_verbose(true);
     // SAFETY: Runtime message and script-name helpers are invoked on the main thread.
     unsafe {
+        hosts::verbose_enter();
         let mut free = false;
         let text = hosts::get_scriptname(context, &mut free);
-        reovim_base::editor_globals::set_msg_ext_skip_verbose(true);
-        hosts::verbose_enter();
         hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(
             c"\n\tLast set from ".as_ptr().cast(),
         ));

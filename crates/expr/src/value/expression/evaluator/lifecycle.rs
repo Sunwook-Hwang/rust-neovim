@@ -5,11 +5,9 @@ use super::*;
 const ARGV_INDEX: i32 = 89;
 
 pub(crate) fn eval_init() {
-    // SAFETY: Initializes global variable and user-function tables on the main thread.
-    unsafe {
-        vars::reovim_vars_init();
-        userfunc::reovim_user_func_init();
-    }
+    // SAFETY: Initializes global variable table on the main editor thread.
+    unsafe { vars::reovim_vars_init() };
+    userfunc::reovim_user_func_init();
 }
 
 #[cfg(feature = "exitfree")]
@@ -22,8 +20,8 @@ pub(crate) fn eval_clear() {
         crate::runtime::reovim_free_scriptnames();
         crate::runtime::reovim_free_autoload_scriptnames();
         gc::reovim_gc_collect(crate::value::expression::evaluator::eval_host::gc(), false);
-        userfunc::reovim_user_free_all_functions();
     }
+    userfunc::reovim_user_free_all_functions();
 }
 
 pub(crate) fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {

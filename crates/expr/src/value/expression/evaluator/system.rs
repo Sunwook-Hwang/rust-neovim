@@ -1,9 +1,10 @@
 //! Shell argument construction and byte serialization preserve Vim value contracts.
 use super::retired::hosts;
 use super::*;
-use crate::allocation::xmemdupz;
+use crate::value::expression::safe_tv;
+use crate::value::{ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
-use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
+use reovim_features::safe_facade::{DictRef, TypvalRef};
 
 pub type SystemHost = u8;
 /// `PROF_YES`
@@ -16,6 +17,26 @@ const CHANNEL_TYPE: usize = 24;
 const CHANNEL_PROCESS: usize = 32;
 /// `kChannelStreamProc`
 const PROCESS_TYPE: i32 = 0;
+
+enum SystemDiag {
+    ExpectedStringOrList,
+    EmptyList,
+    NotExecutable(*const u8),
+    NotAJob,
+    InvalidJob,
+}
+
+fn emit_system_diag(diag: SystemDiag) {
+    let (code, arg) = match diag {
+        SystemDiag::ExpectedStringOrList => (0, c"expected String or List".as_ptr().cast()),
+        SystemDiag::EmptyList => (1, ptr::null()),
+        SystemDiag::NotExecutable(cmd) => (2, cmd),
+        SystemDiag::NotAJob => (3, ptr::null()),
+        SystemDiag::InvalidJob => (4, ptr::null()),
+    };
+    // SAFETY: `code` is a valid diagnostic selector and `arg` is null or a NUL-terminated command name.
+    unsafe { hosts::reovim_system_diagnostic(code, arg) };
+}
 
 /// Pure Safe Rust line serializer for `save_tv_as_string`: maps embedded `\n` to NUL
 /// and optionally appends `\r\n` or `\n`.
@@ -58,22 +79,25 @@ pub(crate) fn reovim_system_save_string(
     if tv.kind == UNKNOWN {
         return ptr::null_mut();
     }
-    // SAFETY: `tv` is a live `Value` reference on the editor main thread.
-    unsafe {
-        let mut buf = [0u8; 65];
-        if !matches!(tv.kind, LIST | NUMBER) {
-            let Some(text) = TypvalRef::from_ref(tv).to_cstr_ptr(&mut buf) else {
-                *length = -1;
-                return ptr::null_mut();
-            };
-            let len = CStr::from_ptr(text.cast()).to_bytes().len();
-            *length = len as isize;
-            return xmemdupz(text.cast(), len);
-        }
-        if tv.kind == NUMBER {
-            let b = hosts::buflist_findnr(tv.data.number as i32);
+    let mut buf = [0u8; 65];
+    if !matches!(tv.kind, LIST | NUMBER) {
+        let Some(bytes) = ValueRef::from_value(tv).str_bytes(&mut buf) else {
+            *length = -1;
+            return ptr::null_mut();
+        };
+        *length = bytes.len() as isize;
+        return duplicate_bytes(bytes);
+    }
+    if tv.kind == NUMBER {
+        let Some(buf_nr) = TypvalRef::from_ref(tv).as_number() else {
+            return ptr::null_mut();
+        };
+        let mut out = Vec::new();
+        // SAFETY: `buf_nr` identifies a buffer lookup on the editor main thread; `ml_get_buf` returns a NUL-terminated line.
+        unsafe {
+            let b = hosts::buflist_findnr(buf_nr as i32);
             if b.is_null() {
-                hosts::reovim_system_missing_buffer(tv.data.number);
+                hosts::reovim_system_missing_buffer(buf_nr);
                 *length = -1;
                 return ptr::null_mut();
             }
@@ -81,34 +105,34 @@ pub(crate) fn reovim_system_save_string(
             if total_lines <= 0 {
                 return ptr::null_mut();
             }
-            let mut out = Vec::new();
             for line in 1..=total_lines {
                 let text = crate::storage::memline::native::ml_get_buf(b, line);
                 let bytes = CStr::from_ptr(text.cast()).to_bytes();
                 append_serialized_line(&mut out, bytes, true, false);
             }
-            if out.is_empty() {
-                return ptr::null_mut();
-            }
-            *length = out.len() as isize;
-            return xmemdupz(out.as_ptr().cast(), out.len());
         }
-        let Some(lref) = ListRef::from_ptr(tv.data.list) else {
+        if out.is_empty() {
             return ptr::null_mut();
-        };
-        if lref.is_empty() {
-            return ptr::null_mut();
-        }
-        let mut out = Vec::new();
-        let last_idx = (lref.len() as usize).saturating_sub(1);
-        for (idx, item_tv) in lref.iter().enumerate() {
-            let text = item_tv.to_cstr_or_empty(&mut buf);
-            let bytes = CStr::from_ptr(text.cast()).to_bytes();
-            append_serialized_line(&mut out, bytes, endnl || idx < last_idx, crlf);
         }
         *length = out.len() as isize;
-        xmemdupz(out.as_ptr().cast(), out.len())
+        return duplicate_bytes(&out);
     }
+    let Some(lref) = safe_tv::list_ref(tv).map(ListRef::from_ref) else {
+        return ptr::null_mut();
+    };
+    if lref.is_empty() {
+        return ptr::null_mut();
+    }
+    let mut out = Vec::new();
+    let last_idx = (lref.len() as usize).saturating_sub(1);
+    for (idx, item_tv) in lref.iter().enumerate() {
+        let bytes = ValueRef::from_value(item_tv.as_raw())
+            .str_bytes(&mut buf)
+            .unwrap_or(b"");
+        append_serialized_line(&mut out, bytes, endnl || idx < last_idx, crlf);
+    }
+    *length = out.len() as isize;
+    duplicate_bytes(&out)
 }
 
 pub(crate) fn reovim_system_argv(
@@ -116,34 +140,36 @@ pub(crate) fn reovim_system_argv(
     command: Option<&mut *const u8>,
     executable: Option<&mut bool>,
 ) -> *mut *mut u8 {
-    // SAFETY: `tv` is a live `Value` reference on the editor main thread.
+    let mut buf = [0u8; 65];
+    if tv.kind == STRING {
+        let text = TypvalRef::from_ref(tv).to_cstr_or_empty(&mut buf);
+        if let Some(cmd_out) = command {
+            *cmd_out = text;
+        }
+        // SAFETY: `text` is a valid NUL-terminated command string on the editor main thread.
+        return unsafe { hosts::shell_build_argv(text, ptr::null()) };
+    }
+    if tv.kind != LIST {
+        emit_system_diag(SystemDiag::ExpectedStringOrList);
+        return ptr::null_mut();
+    }
+    let Some(lref) = safe_tv::list_ref(tv)
+        .map(ListRef::from_ref)
+        .filter(|l| !l.is_empty())
+    else {
+        emit_system_diag(SystemDiag::EmptyList);
+        return ptr::null_mut();
+    };
+    let count = lref.len();
+    let Some(first_ptr) = lref.iter().next().and_then(|v| v.to_cstr_ptr(&mut buf)) else {
+        return ptr::null_mut();
+    };
+    let mut resolved = ptr::null_mut();
+    // SAFETY: `first_ptr` is NUL-terminated; `argv` owns `count + 1` elements allocated via `xcalloc`.
     unsafe {
-        let mut buf = [0u8; 65];
-        if tv.kind == STRING {
-            let text = TypvalRef::from_ref(tv).to_cstr_or_empty(&mut buf);
-            if let Some(cmd_out) = command {
-                *cmd_out = text;
-            }
-            return hosts::shell_build_argv(text, ptr::null());
-        }
-        if tv.kind != LIST {
-            hosts::reovim_system_diagnostic(0, c"expected String or List".as_ptr().cast());
-            return ptr::null_mut();
-        }
-        let list = tv.data.list;
-        let count = ListRef::from_ptr(list).map_or(0, |l| l.len());
-        if count == 0 {
-            hosts::reovim_system_diagnostic(1, ptr::null());
-            return ptr::null_mut();
-        }
-        let first = TypvalRef::from_ref(&(*(*list).first).value).to_cstr_ptr(&mut buf);
-        let mut resolved = ptr::null_mut();
-        let Some(first_ptr) = first else {
-            return ptr::null_mut();
-        };
         if !crate::filesystem::executable::reovim_os_can_exe(first_ptr, &mut resolved, true) {
             if let Some(exe_out) = executable {
-                hosts::reovim_system_diagnostic(2, first_ptr);
+                emit_system_diag(SystemDiag::NotExecutable(first_ptr));
                 *exe_out = false;
             }
             return ptr::null_mut();
@@ -153,13 +179,13 @@ pub(crate) fn reovim_system_argv(
         }
         let argv = crate::allocation::xcalloc(count as usize + 1, core::mem::size_of::<*mut u8>())
             .cast::<*mut u8>();
-        for (i, item_tv) in ListRef::from_ref(&*list).iter().enumerate() {
-            let Some(text) = item_tv.to_cstr_ptr(&mut buf) else {
+        for (i, item_tv) in lref.iter().enumerate() {
+            let Some(bytes) = ValueRef::from_value(item_tv.as_raw()).str_bytes(&mut buf) else {
                 hosts::shell_free_argv(argv);
                 crate::allocation::xfree(resolved.cast());
                 return ptr::null_mut();
             };
-            *argv.add(i) = xmemdupz(text.cast(), CStr::from_ptr(text.cast()).to_bytes().len());
+            *argv.add(i) = duplicate_bytes(bytes);
         }
         crate::allocation::xfree((*argv).cast());
         *argv = resolved;
@@ -168,25 +194,26 @@ pub(crate) fn reovim_system_argv(
 }
 
 pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+    let profiling = reovim_base::editor_globals::do_profiling() == PROFILE_YES;
+    ValueMut::from_value(ret).set_empty_string();
+    if safe_tv::is_secure() {
+        return;
+    }
+    let mut len = 0;
+    let input = match args.get(1) {
+        Some(arg1) => reovim_system_save_string(arg1, &mut len, false, false),
+        None => ptr::null_mut(),
+    };
+    if len < 0 {
+        assert!(input.is_null());
+        return;
+    }
+    let mut executable = true;
+    let argv = reovim_system_argv(&args[0], None, Some(&mut executable));
+    let mut read = 0;
+    let mut result = ptr::null_mut();
+    // SAFETY: `argv` and optional `input` are owned C allocations passed to `os_system` on the main thread.
     unsafe {
-        let profiling = reovim_base::editor_globals::do_profiling() == PROFILE_YES;
-        ret.kind = STRING;
-        ret.data.string = ptr::null_mut();
-        if crate::value::expression::evaluator::eval_host::secure() {
-            return;
-        }
-        let mut len = 0;
-        let input = match args.get(1) {
-            Some(arg1) => reovim_system_save_string(arg1, &mut len, false, false),
-            None => ptr::null_mut(),
-        };
-        if len < 0 {
-            assert!(input.is_null());
-            return;
-        }
-        let mut executable = true;
-        let argv = reovim_system_argv(&args[0], None, Some(&mut executable));
         if argv.is_null() {
             if !executable {
                 hosts::reovim_system_shell_error(-1);
@@ -203,42 +230,37 @@ pub(crate) fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist:
         if profiling {
             crate::profile_retired::prof_child_enter(&mut wait);
         }
-        let mut read = 0;
-        let mut result = ptr::null_mut();
         let status = hosts::os_system(argv, input, len as usize, &mut result, &mut read);
         if profiling {
             crate::profile_retired::prof_child_exit(&mut wait);
         }
         crate::allocation::xfree(input.cast());
         hosts::reovim_system_shell_error(i64::from(status));
-        if result.is_null() {
+        if !result.is_null() {
             if retlist {
-                crate::value::reovim_tv_list_alloc_ret(ret, 0);
+                let keep = args.get(2).map_or(0, |a| safe_tv::get_number(a) as i32);
+                let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
+                ret.data.list = list;
+                if !list.is_null() {
+                    (*list).refs += 1;
+                }
+                ret.kind = LIST;
+                crate::allocation::xfree(result.cast());
             } else {
-                ret.data.string = xmemdupz(c"".as_ptr().cast(), 0);
+                crate::text::reovim_text_memsub(result, 0, 1, read);
+                if CRNL {
+                    let buf = core::slice::from_raw_parts_mut(result, read + 1);
+                    strip_crnl_in_place(buf);
+                }
+                ret.data.string = result;
             }
             return;
         }
-        if retlist {
-            let keep = match args.get(2) {
-                Some(arg2) => crate::value::reovim_tv_get_number_chk(arg2, ptr::null_mut()) as i32,
-                None => 0,
-            };
-            let list = crate::value::expression::reovim_string_to_list(result, read, keep != 0);
-            ret.data.list = list;
-            if !list.is_null() {
-                (*list).refs += 1;
-            }
-            ret.kind = LIST;
-            crate::allocation::xfree(result.cast());
-        } else {
-            crate::text::reovim_text_memsub(result, 0, 1, read);
-            if CRNL {
-                let buf = core::slice::from_raw_parts_mut(result, read + 1);
-                strip_crnl_in_place(buf);
-            }
-            ret.data.string = result;
-        }
+    }
+    if retlist {
+        ValueMut::from_value(ret).alloc_list(0);
+    } else {
+        ValueMut::from_value(ret).set_bytes(b"");
     }
 }
 
@@ -248,9 +270,9 @@ pub(crate) fn reovim_system_job_callbacks(
     stderr: &mut CallbackReader,
     exit: &mut Callback,
 ) -> bool {
-    // SAFETY: `options`, `stdout`, `stderr`, and `exit` are valid references on the editor main thread.
-    unsafe {
-        if crate::value::reovim_tv_dict_get_callback(
+    // SAFETY: `options`, `stdout`, `stderr`, and `exit` are live references; rolls back partial callbacks on failure.
+    let ok = unsafe {
+        let loaded = crate::value::reovim_tv_dict_get_callback(
             options,
             c"on_stdout".as_ptr().cast(),
             9,
@@ -265,51 +287,53 @@ pub(crate) fn reovim_system_job_callbacks(
             c"on_exit".as_ptr().cast(),
             7,
             exit,
-        ) {
-            let dref = DictRef::from_ref(options);
-            stdout.buffered = dref.get_number_def(c"stdout_buffered", 0) != 0;
-            stderr.buffered = dref.get_number_def(c"stderr_buffered", 0) != 0;
-            if stdout.buffered && stdout.callback.kind == 0 {
-                stdout.dict = options;
-            }
-            if stderr.buffered && stderr.callback.kind == 0 {
-                stderr.dict = options;
-            }
-            options.refs += 1;
-            true
-        } else {
+        );
+        if !loaded {
             hosts::reovim_channel_reader_free_native(stdout);
             hosts::reovim_channel_reader_free_native(stderr);
             crate::value::expression::reovim_callback_free(exit);
-            false
         }
+        loaded
+    };
+    if !ok {
+        return false;
     }
+    let dref = DictRef::from_ref(options);
+    stdout.buffered = dref.get_number_def(c"stdout_buffered", 0) != 0;
+    stderr.buffered = dref.get_number_def(c"stderr_buffered", 0) != 0;
+    if stdout.buffered && stdout.callback.kind == 0 {
+        stdout.dict = options;
+    }
+    if stderr.buffered && stderr.callback.kind == 0 {
+        stderr.dict = options;
+    }
+    options.refs += 1;
+    true
 }
 
 pub(crate) fn reovim_system_find_job(id: u64, show: bool) -> *mut u8 {
-    // SAFETY: Live `ChannelTable` is queried on the editor main thread via `channel::find`.
-    unsafe {
+    // SAFETY: Looks up `Channel` by `id` on the main thread; non-null `channel` points to a live `Channel` struct.
+    let (channel, is_proc, stopped) = unsafe {
         let channel = crate::event::channel::find(id).cast::<u8>();
-        if channel.is_null()
-            || *channel.add(CHANNEL_TYPE).cast::<i32>() != PROCESS_TYPE
-            || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast())
-        {
-            if show {
-                hosts::reovim_system_diagnostic(
-                    if !channel.is_null()
-                        && *channel.add(CHANNEL_TYPE).cast::<i32>() != PROCESS_TYPE
-                    {
-                        3
-                    } else {
-                        4
-                    },
-                    ptr::null(),
-                );
-            }
-            ptr::null_mut()
+        if channel.is_null() {
+            (channel, false, true)
         } else {
-            channel
+            let is_proc = *channel.add(CHANNEL_TYPE).cast::<i32>() == PROCESS_TYPE;
+            let stopped = !is_proc || hosts::proc_is_stopped(channel.add(CHANNEL_PROCESS).cast());
+            (channel, is_proc, stopped)
         }
+    };
+    if channel.is_null() || !is_proc || stopped {
+        if show {
+            emit_system_diag(if !channel.is_null() && !is_proc {
+                SystemDiag::NotAJob
+            } else {
+                SystemDiag::InvalidJob
+            });
+        }
+        ptr::null_mut()
+    } else {
+        channel
     }
 }
 

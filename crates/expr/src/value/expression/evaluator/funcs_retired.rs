@@ -250,6 +250,7 @@ pub mod native {
         on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
         data: *mut c_void,
     ) -> *mut c_void {
+        // SAFETY: `on_put` is ABI-compatible with `Queue` callback and `data` is valid for queue lifetime.
         unsafe {
             let f: unsafe extern "C" fn(*mut crate::event::multiqueue::Queue, *mut c_void) =
                 core::mem::transmute(on_put);
@@ -281,6 +282,7 @@ pub mod native {
         pat_use: i32,
         extra_arg: *mut Arguments,
     ) -> i32 {
+        // SAFETY: Caller supplies valid `win`, `buf`, position pointers, pattern buffer, and `extra_arg`.
         unsafe {
             crate::search::patterns::retired::entry_searchit(
                 win.cast(),
@@ -310,6 +312,7 @@ pub mod native {
         watcher: *mut c_void,
         cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
     ) {
+        // SAFETY: `watcher` is a live timer handle and `cb` is its close callback.
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
     pub(crate) use crate::message::retired::msg::{
@@ -330,21 +333,17 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::typebuf;
     pub(crate) use crate::startup::globals_retired::wild_menu_showing;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
-    /// `STRICMP(a, b)` (`vim_stricmp`, BACKSLASH_IN_FILENAME builds).
-    #[cfg(windows)]
-    pub(crate) unsafe fn vim_stricmp(a: *const u8, b: *const u8) -> i32 {
-        unsafe { crate::text::reovim_vim_strnicmp(a, b, usize::MAX) }
-    }
-    #[cfg(windows)]
-    pub(crate) use crate::text::reovim_vim_strnicmp as vim_strnicmp;
     pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {
+        // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.
         unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
     }
     pub(crate) unsafe extern "C" fn win_id2wp_tp(a0: i32, a1: *mut *mut c_void) -> *mut u8 {
+        // SAFETY: `a1` is null or points to writable tabpage output storage.
         unsafe { crate::value::window::eval_retired::win_id2wp_tp(a0, a1).cast() }
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info as get_syntax_info;
     pub(crate) unsafe extern "C" fn loop_on_put(q: *mut c_void, data: *mut c_void) {
+        // SAFETY: `q` and `data` are valid `Queue` and loop-state pointers from multiqueue callback.
         unsafe { crate::event::loop_state::entry_loop_on_put(q.cast(), data) }
     }
     pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
@@ -392,6 +391,7 @@ pub mod native {
         a3: *mut *const u8,
         a4: *mut usize,
     ) -> *const c_void {
+        // SAFETY: Caller supplies valid NUL-terminated `a1`/`a2` and writable out-pointers `a3`/`a4`.
         unsafe {
             crate::environment::reovim_vim_env_iter(a0 as core::ffi::c_char, a1, a2.cast(), a3, a4)
                 .cast()
@@ -425,6 +425,7 @@ macro_rules! builtin_wrappers {
             ret: *mut $crate::value::Value,
             _: $crate::value::expression::evaluator::funcs_retired::Data,
         ) {
+            // SAFETY: Builtin dispatcher guarantees `args` is `UNKNOWN`-terminated and `ret` is writable.
             unsafe { $target(args, ret) }
         }
     )*};
@@ -439,11 +440,10 @@ macro_rules! builtin_wrappers {
         ) {
             // SAFETY: Builtin dispatcher guarantees `args` is `UNKNOWN`-terminated (<= 20 args) and `ret` is writable.
             let (args_slice, ret_ref) = unsafe {
-                let mut argc = 0usize;
-                while argc < 20 && (*args.add(argc)).kind != $crate::value::UNKNOWN {
-                    argc += 1;
-                }
-                (core::slice::from_raw_parts_mut(args, argc), &mut *ret)
+                (
+                    $crate::value::expression::safe_tv::argvars_slice_mut(args),
+                    &mut *ret,
+                )
             };
             $target(args_slice, ret_ref)
         }
@@ -495,6 +495,7 @@ pub(crate) use super::reovim_get_list_line as get_list_line;
 /// As the C function: `name` is NUL terminated.
 pub unsafe extern "C" fn find_internal_func(name: *const u8) -> *const Def {
     let positions = table::positions();
+    // SAFETY: Caller supplies a NUL-terminated `name` and `BUILTIN_FUNCTIONS`/`positions` are static tables.
     unsafe {
         remaining_builtins::reovim_remaining_find_internal(
             name,

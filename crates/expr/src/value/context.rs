@@ -115,9 +115,9 @@ fn free_context_fields(ctx: &mut Context) {
 /// # Safety
 /// `ctx` must point to a valid, exclusively accessible `Context` with owned API payloads.
 pub unsafe extern "C" fn free(ctx: *mut Context) {
-    if !ctx.is_null() {
-        // SAFETY: Caller guarantees `ctx` is a valid mutable `Context` pointer.
-        free_context_fields(unsafe { &mut *ctx });
+    // SAFETY: When non-null, caller guarantees `ctx` is a valid mutable `Context` pointer.
+    if let Some(ctx_ref) = unsafe { ctx.as_mut() } {
+        free_context_fields(ctx_ref);
     }
 }
 
@@ -197,11 +197,7 @@ fn restore_functions(ctx: &Context) {
 
 fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
     let mut output = empty_string();
-    let mut value = Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
+    let mut value = Value::unknown();
     // SAFETY: `array` is a valid `ApiArray` and `error` is a valid mutable `ApiError`.
     unsafe {
         ctx_object_to_vim(
@@ -212,11 +208,13 @@ fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
             &mut value,
             error,
         );
-        let encoded = TypvalRef::from_ref(&value)
-            .as_list_ptr()
-            .is_some_and(|list| {
-                parser::reovim_encode_vim_list_to_buf(list, &mut output.size, &mut output.data)
-            });
+    }
+    let list_ptr = TypvalRef::from_ref(&value).as_list_ptr();
+    // SAFETY: `list_ptr`, when `Some`, is a live `List` owned by `value`; `error` is writable.
+    unsafe {
+        let encoded = list_ptr.is_some_and(|list| {
+            parser::reovim_encode_vim_list_to_buf(list, &mut output.size, &mut output.data)
+        });
         if !encoded {
             ctx_error(
                 error,
@@ -259,13 +257,9 @@ pub extern "C" fn ctx_get(index: usize) -> *mut Context {
 /// Direct C entry point for `ctx_free`.
 pub use free as ctx_free;
 
-/// # Safety
-/// Direct C entry point for `ctx_save`.
-pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
-    let mut local = empty_context();
-    // SAFETY: When non-null, caller guarantees `ctx` points to a valid writable `Context`; shada upcalls run on the main thread.
+fn save_context_fields(target: &mut Context, flags: i32) {
+    // SAFETY: ShaDa encoder upcalls run on the editor main thread and return owned `ApiString`s.
     unsafe {
-        let target = if ctx.is_null() { &mut local } else { &mut *ctx };
         if flags & 1 != 0 {
             target.regs = shada_encode_regs();
         }
@@ -278,43 +272,34 @@ pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
         if flags & 8 != 0 {
             target.gvars = shada_encode_gvars();
         }
-        if flags & 32 != 0 {
-            save_functions(target, false);
-        } else if flags & 16 != 0 {
-            save_functions(target, true);
-        }
     }
-    if ctx.is_null() {
-        CTX_STACK.with_borrow_mut(|stack| stack.push(local));
+    if flags & 32 != 0 {
+        save_functions(target, false);
+    } else if flags & 16 != 0 {
+        save_functions(target, true);
     }
 }
 
-/// # Safety
-/// Direct C entry point for `ctx_restore`.
-pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
-    let free_after = ctx.is_null();
-    let mut popped;
-    // SAFETY: When non-null, caller guarantees `ctx` points to a valid `Context`; shada/option upcalls run on the main thread.
-    unsafe {
-        let target = if free_after {
-            let Some(item) = CTX_STACK.with_borrow_mut(Vec::pop) else {
-                return false;
-            };
-            popped = item;
-            &mut popped
-        } else {
-            &mut *ctx
-        };
-        let saved = ctx_get_shada();
-        ctx_set_shada(OptionValue {
-            kind: 2,
-            data: OptionData {
-                string: OptionString {
-                    data: c"!,'100,%".as_ptr().cast_mut().cast(),
-                    size: 8,
-                },
+/// Saves editor state selected by `flags` onto the thread-local context stack.
+pub(crate) fn ctx_push(flags: i32) {
+    let mut local = empty_context();
+    save_context_fields(&mut local, flags);
+    CTX_STACK.with_borrow_mut(|stack| stack.push(local));
+}
+
+fn restore_context_fields(target: &Context, flags: i32) {
+    let saved = ctx_get_shada();
+    ctx_set_shada(OptionValue {
+        kind: 2,
+        data: OptionData {
+            string: OptionString {
+                data: c"!,'100,%".as_ptr().cast_mut().cast(),
+                size: 8,
             },
-        });
+        },
+    });
+    // SAFETY: ShaDa reader upcalls run on the editor main thread over valid `ApiString` payloads.
+    unsafe {
         if flags & 1 != 0 {
             ctx_read_shada(target.regs, SHADA_READ_FLAGS);
         }
@@ -327,16 +312,48 @@ pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
         if flags & 8 != 0 {
             ctx_read_shada(target.gvars, SHADA_READ_FLAGS);
         }
-        if flags & 32 != 0 {
-            restore_functions(target);
-        }
-        if free_after {
-            free_context_fields(target);
-        }
-        ctx_set_shada(saved);
+    }
+    if flags & 32 != 0 {
+        restore_functions(target);
+    }
+    ctx_set_shada(saved);
+    // SAFETY: `saved` was returned by `ctx_get_shada()` and is owned here.
+    unsafe {
         optval_free(saved);
     }
+}
+
+/// Pops and restores the top entry from the thread-local context stack; returns `false` if empty.
+pub(crate) fn ctx_pop(flags: i32) -> bool {
+    let Some(mut popped) = CTX_STACK.with_borrow_mut(Vec::pop) else {
+        return false;
+    };
+    restore_context_fields(&popped, flags);
+    free_context_fields(&mut popped);
     true
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_save`.
+pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
+    // SAFETY: When non-null, caller guarantees `ctx` points to a valid writable `Context`.
+    if let Some(target) = unsafe { ctx.as_mut() } {
+        save_context_fields(target, flags);
+    } else {
+        ctx_push(flags);
+    }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_restore`.
+pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
+    // SAFETY: When non-null, caller guarantees `ctx` points to a valid `Context`.
+    if let Some(target) = unsafe { ctx.as_ref() } {
+        restore_context_fields(target, flags);
+        true
+    } else {
+        ctx_pop(flags)
+    }
 }
 
 /// # Safety

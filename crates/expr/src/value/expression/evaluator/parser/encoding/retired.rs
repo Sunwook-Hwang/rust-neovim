@@ -35,38 +35,20 @@ pub(crate) fn did_echo_string_emsg_set(val: bool) {
     DID_ECHO_STRING_EMSG.set(val);
 }
 
-/// `encode_vim_to_<name>()` as `reovim_encode_entry.c.h` generated it.
-unsafe fn walk(
-    format: i32,
-    specials: bool,
-    output: *mut c_void,
-    tv: *mut Value,
-    name: *const u8,
-) -> i32 {
-    unsafe {
-        encode_walk(
-            specials,
-            eval_msgpack_type_lists.get().cast(),
-            format,
-            output,
-            tv,
-            name,
-        )
-    }
-}
-
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 pub(crate) unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
+    // SAFETY: `eval_msgpack_type_lists` is initialized on the editor main thread.
     unsafe { (*eval_msgpack_type_lists.get())[MP_STRING] }
 }
 pub(crate) unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, text: *const u8) {
+    let fmt = if kind == 0 {
+        c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
+    } else {
+        c"E474: UTF-8 string contains code point which belongs to a surrogate pair: %.*s"
+    };
+    // SAFETY: `fmt` is a static NUL-terminated format string and `text` is valid for `length` bytes.
     unsafe {
-        let fmt = if kind == 0 {
-            c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
-        } else {
-            c"E474: UTF-8 string contains code point which belongs to a surrogate pair: %.*s"
-        };
         crate::message::semsg_fmt(
             fmt.as_ptr().cast(),
             &[
@@ -87,6 +69,7 @@ pub(crate) unsafe extern "C" fn reovim_codec_stack(
     stack: *const c_void,
     size: *mut usize,
 ) -> *const ConversionValue {
+    // SAFETY: Caller passes a valid `ConversionStack` pointer and writable `size` out-pointer.
     unsafe {
         let stack = stack.cast::<ConversionStack>();
         *size = (*stack).size;
@@ -99,6 +82,7 @@ pub(crate) unsafe extern "C" fn reovim_codec_path(
     key: *const u8,
 ) -> *const u8 {
     use crate::message::{FormatArg, format_to_buf};
+    // SAFETY: `IObuff` provides `IOSIZE` writable bytes on the main thread and `key` is NUL-terminated when used.
     unsafe {
         let buffer = IObuff.get().cast::<u8>();
         match kind {
@@ -159,20 +143,21 @@ pub use super::super::{
     reovim_encode_vim_list_to_buf as retired_encode_vim_list_to_buf,
 };
 /// # Safety
-/// `encode_vim_to_echo()` contract: `array` is a live growable array.
-pub unsafe extern "C" fn retired_encode_vim_to_echo(
-    array: *mut GArray,
-    tv: *mut Value,
-    name: *const u8,
-) -> i32 {
-    unsafe { walk(1, false, array.cast(), tv, name) }
-}
-/// # Safety
 /// `encode_vim_to_msgpack()` contract: `packer` is a live packer buffer.
 pub unsafe extern "C" fn retired_encode_vim_to_msgpack(
     packer: *mut PackerBuffer,
     tv: *mut Value,
     name: *const u8,
 ) -> i32 {
-    unsafe { walk(3, true, packer.cast(), tv, name) }
+    // SAFETY: Caller guarantees `packer`, `tv`, and `name` satisfy `encode_walk` for msgpack output.
+    unsafe {
+        encode_walk(
+            true,
+            eval_msgpack_type_lists.get().cast(),
+            3,
+            packer.cast(),
+            tv,
+            name,
+        )
+    }
 }

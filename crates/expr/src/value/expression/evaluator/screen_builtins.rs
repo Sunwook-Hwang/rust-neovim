@@ -1,6 +1,8 @@
 //! Screen builtin bounds and UTF-8 traversal are local Rust control.
 use super::*;
+use crate::value::ValueMut;
 use crate::value::abi_types::ScreenGrid as Grid;
+use crate::value::expression::safe_tv;
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 
@@ -21,6 +23,18 @@ fn rect_in_bounds(rows: i32, cols: i32, row: i32, col: i32) -> bool {
     row >= 0 && row < rows && col >= 0 && col < cols
 }
 
+/// Pure Safe Rust UTF-8 first-codepoint decoder for `screenchar()`, matching Neovim's
+/// `utf_ptr2char` (`0` for empty, first Unicode scalar, or raw lead byte for invalid UTF-8).
+fn first_cell_codepoint(bytes: &[u8]) -> i64 {
+    match bytes.utf8_chunks().next() {
+        None => 0,
+        Some(chunk) => chunk.valid().chars().next().map_or_else(
+            || i64::from(chunk.invalid()[0]),
+            |ch| i64::from(u32::from(ch)),
+        ),
+    }
+}
+
 /// Pure Safe Rust UTF-8 codepoint decoder for `screenchars()`, matching Neovim's
 /// `utf_ptr2char`/`utf_ptr2len` loop (including `[0]` for an empty cell).
 fn decode_cell_codepoints(bytes: &[u8]) -> Vec<i64> {
@@ -39,98 +53,99 @@ fn decode_cell_codepoints(bytes: &[u8]) -> Vec<i64> {
     out
 }
 
-fn screenchar_adjust(row: i32, col: i32) -> (*mut Grid, i32, i32) {
-    // SAFETY: Flushes scroll state and resolves the screen grid at `(row, col)` on the editor main thread.
+fn screen_grid_at(row: i32, col: i32) -> Option<(&'static Grid, i32, i32)> {
+    // SAFETY: Flushes pending message scroll and resolves the live screen grid at `(row, col)` on the main thread.
     unsafe {
         funcs_retired::native::msg_scroll_flush();
         let grid = funcs_retired::native::ui_comp_get_grid_at_coord(row, col);
-        (grid, row - (*grid).comp_row, col - (*grid).comp_col)
+        if grid.is_null() {
+            return None;
+        }
+        let g = &*grid;
+        let adj_row = row - g.comp_row;
+        let adj_col = col - g.comp_col;
+        grid_in_bounds(g, adj_row, adj_col).then_some((g, adj_row, adj_col))
     }
+}
+
+fn read_cell_cstr<'a>(grid: &Grid, row: i32, col: i32, buf: &'a mut [u8; 33]) -> &'a CStr {
+    // SAFETY: `grid` is live and bounds-checked by `screen_grid_at`; `buf` holds up to 32 bytes + NUL.
+    unsafe {
+        let ch = funcs_retired::native::grid_getchar(
+            ptr::from_ref(grid).cast_mut(),
+            row,
+            col,
+            ptr::null_mut(),
+        );
+        funcs_retired::native::schar_get(buf.as_mut_ptr(), ch);
+    }
+    CStr::from_bytes_until_nul(buf).unwrap_or(c"")
 }
 
 pub(crate) fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
-    let (grid, row, col) = screenchar_adjust(row, col);
-    // SAFETY: `grid` is a live `ScreenGrid*` returned by `ui_comp_get_grid_at_coord`.
-    unsafe {
-        ret.data.number = if !grid_in_bounds(&*grid, row, col) {
-            -1
-        } else {
-            i64::from(
-                *(*grid)
-                    .attrs
-                    .add(*(*grid).line_offset.add(row as usize) + col as usize),
-            )
-        };
-    }
+    let attr = match screen_grid_at(row, col) {
+        None => -1,
+        Some((grid, r, c)) => {
+            // SAFETY: `screen_grid_at` verified `0 <= r < grid.rows` and `0 <= c < grid.cols`.
+            unsafe {
+                i64::from(
+                    *grid
+                        .attrs
+                        .add(*grid.line_offset.add(r as usize) + c as usize),
+                )
+            }
+        }
+    };
+    safe_tv::set_number(ret, attr);
 }
 
 pub(crate) fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
-    let (grid, row, col) = screenchar_adjust(row, col);
-    // SAFETY: `grid` is a live `ScreenGrid*` returned by `ui_comp_get_grid_at_coord`.
-    unsafe {
-        ret.data.number = if !grid_in_bounds(&*grid, row, col) {
-            -1
-        } else {
+    let ch = match screen_grid_at(row, col) {
+        None => -1,
+        Some((grid, r, c)) => {
             let mut buf = [0u8; 33];
-            funcs_retired::native::schar_get(
-                buf.as_mut_ptr(),
-                funcs_retired::native::grid_getchar(grid, row, col, ptr::null_mut()),
-            );
-            i64::from(crate::utf8::reovim_utf_ptr2char(buf.as_ptr()))
-        };
-    }
+            first_cell_codepoint(read_cell_cstr(grid, r, c, &mut buf).to_bytes())
+        }
+    };
+    safe_tv::set_number(ret, ch);
 }
 
 pub(crate) fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
     let (row, col) = coordinates(args);
-    let (grid, row, col) = screenchar_adjust(row, col);
-    // SAFETY: `grid` is a live `ScreenGrid*` and `ret` is a valid mutable `Value`.
-    unsafe {
-        crate::value::reovim_tv_list_alloc_ret(ret, -3);
-        if !grid_in_bounds(&*grid, row, col) {
-            return;
-        }
-        let mut buf = [0u8; 33];
-        funcs_retired::native::schar_get(
-            buf.as_mut_ptr(),
-            funcs_retired::native::grid_getchar(grid, row, col, ptr::null_mut()),
-        );
-        let bytes = CStr::from_ptr(buf.as_ptr().cast()).to_bytes();
-        for cp in decode_cell_codepoints(bytes) {
-            crate::value::reovim_tv_list_append_number(ret.data.list, cp);
-        }
+    let mut out = safe_tv::ListOut::alloc_ret(ret, -3);
+    let Some((grid, r, c)) = screen_grid_at(row, col) else {
+        return;
+    };
+    let mut buf = [0u8; 33];
+    let bytes = read_cell_cstr(grid, r, c, &mut buf).to_bytes();
+    for cp in decode_cell_codepoints(bytes) {
+        out.push_number(cp);
     }
 }
 
 pub(crate) fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
-    ret.data.string = ptr::null_mut();
-    ret.kind = STRING;
     let (row, col) = coordinates(args);
-    let (grid, row, col) = screenchar_adjust(row, col);
-    // SAFETY: `grid` is a live `ScreenGrid*` returned by `ui_comp_get_grid_at_coord`.
-    unsafe {
-        if !grid_in_bounds(&*grid, row, col) {
-            return;
-        }
-        let mut buf = [0u8; 33];
-        funcs_retired::native::schar_get(
-            buf.as_mut_ptr(),
-            funcs_retired::native::grid_getchar(grid, row, col, ptr::null_mut()),
-        );
-        ret.data.string = crate::allocation::xstrdup(buf.as_ptr());
-    }
+    let Some((grid, r, c)) = screen_grid_at(row, col) else {
+        ValueMut::from_value(ret).set_empty_string();
+        return;
+    };
+    let mut buf = [0u8; 33];
+    let bytes = read_cell_cstr(grid, r, c, &mut buf).to_bytes();
+    safe_tv::set_string_bytes(ret, bytes);
 }
 
 pub(crate) fn reovim_f_screencol(ret: &mut Value) {
     // SAFETY: UI state is live on the editor main thread.
-    ret.data.number = i64::from(unsafe { funcs_retired::native::ui_current_col() } + 1);
+    let col = unsafe { funcs_retired::native::ui_current_col() };
+    safe_tv::set_number(ret, i64::from(col) + 1);
 }
 
 pub(crate) fn reovim_f_screenrow(ret: &mut Value) {
     // SAFETY: UI state is live on the editor main thread.
-    ret.data.number = i64::from(unsafe { funcs_retired::native::ui_current_row() } + 1);
+    let row = unsafe { funcs_retired::native::ui_current_row() };
+    safe_tv::set_number(ret, i64::from(row) + 1);
 }
 
 #[path = "screen_builtins_funcs_retired.rs"]
@@ -138,7 +153,7 @@ pub(crate) mod screen_builtins_funcs_retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_cell_codepoints, rect_in_bounds};
+    use super::{decode_cell_codepoints, first_cell_codepoint, rect_in_bounds};
 
     #[test]
     fn grid_in_bounds_checks_rectangular_limits() {
@@ -152,6 +167,10 @@ mod tests {
 
     #[test]
     fn decode_cell_codepoints_handles_empty_ascii_and_combining() {
+        assert_eq!(first_cell_codepoint(b""), 0);
+        assert_eq!(first_cell_codepoint(b"A"), 65);
+        assert_eq!(first_cell_codepoint("e\u{0301}".as_bytes()), 0x65);
+        assert_eq!(first_cell_codepoint(&[0xff]), 0xff);
         assert_eq!(decode_cell_codepoints(b""), vec![0]);
         assert_eq!(decode_cell_codepoints(b"A"), vec![65]);
         assert_eq!(

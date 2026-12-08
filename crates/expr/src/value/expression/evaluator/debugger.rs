@@ -356,19 +356,66 @@ pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
     reovim_debug_loop(cmd_cstr);
 }
 
+#[inline]
+fn set_got_int(val: bool) {
+    // SAFETY: `got_int` is a live main-thread boolean editor global.
+    unsafe { *retired::got_int() = val };
+}
+
+#[inline]
+fn command_arg_cstr(command: &ExCommand) -> &CStr {
+    // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
+    unsafe { CStr::from_ptr(command.arg.cast()) }
+}
+
+fn empty_typeahead() -> crate::value::abi_types::SavedTypeahead {
+    let empty_ib = crate::value::abi_types::InputBuffer {
+        first: crate::value::abi_types::InputBlock {
+            next: ptr::null_mut(),
+            length: 0,
+            string: [0],
+        },
+        current: ptr::null_mut(),
+        index: 0,
+        space: 0,
+        create_block: false,
+    };
+    crate::value::abi_types::SavedTypeahead {
+        type_buffer: crate::value::abi_types::TypeBuffer {
+            bytes: ptr::null_mut(),
+            noremap: ptr::null_mut(),
+            capacity: 0,
+            offset: 0,
+            length: 0,
+            mapped: 0,
+            silent: 0,
+            no_abbreviation: 0,
+            changed: 0,
+        },
+        valid: false,
+        old_character: 0,
+        old_modifiers: 0,
+        read_one: empty_ib,
+        read_two: empty_ib,
+        input: reovim_base::options_consts::OptionString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+    }
+}
+
 pub(crate) fn reovim_debug_check_skipped(command: &mut ExCommand) -> bool {
     if !retired::debug_skipped_get() {
         return false;
     }
-    // SAFETY: `got_int` is a live main-thread pointer.
-    unsafe {
-        let interrupted = *retired::got_int();
-        *retired::got_int() = false;
-        retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
-        command.skip = 0;
-        reovim_debug_check_breakpoint(command);
-        command.skip = 1;
-        *retired::got_int() |= interrupted;
+    let interrupted = retired::got_int_get();
+    set_got_int(false);
+    retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
+    command.skip = 0;
+    reovim_debug_check_breakpoint(command);
+    command.skip = 1;
+    if interrupted {
+        set_got_int(true);
     }
     true
 }
@@ -455,18 +502,19 @@ fn find_in_table(
                         return;
                     };
                     let interrupted = retired::got_int_get();
+                    set_got_int(false);
                     // SAFETY: `prog` is a live `vim_regcomp` program and `match_name` is NUL-terminated.
                     let matched = unsafe {
-                        *retired::got_int() = false;
-                        let matched = retired::vim_regexec_prog(
+                        retired::vim_regexec_prog(
                             prog.as_ptr_mut().cast(),
                             false,
                             match_name.as_ptr().cast_mut().cast(),
                             0,
-                        );
-                        *retired::got_int() |= interrupted;
-                        matched
+                        )
                     };
+                    if interrupted {
+                        set_got_int(true);
+                    }
                     if matched {
                         best_line = entry.key.line;
                         if let Some(force_ref) = force.as_deref_mut() {
@@ -694,8 +742,7 @@ fn resolve_break_spec(arg: &CStr, table: BreakTable) -> Option<ResolvedSpec> {
 }
 
 pub(crate) fn reovim_debug_add(command: &ExCommand) {
-    // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
-    let arg = unsafe { CStr::from_ptr(command.arg.cast()) };
+    let arg = command_arg_cstr(command);
     let (cmd_index, force) = (command.index, command.force != 0);
     let table = if cmd_index == CMD_PROFILE {
         BreakTable::Profiling
@@ -794,8 +841,7 @@ fn find_delete_index_in_entries(
 }
 
 pub(crate) fn reovim_debug_delete(command: &ExCommand) {
-    // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
-    let arg = unsafe { CStr::from_ptr(command.arg.cast()) };
+    let arg = command_arg_cstr(command);
     let cmd_index = command.index;
     let arg_bytes = arg.to_bytes();
     let table = if cmd_index == CMD_PROFDEL {
@@ -1026,50 +1072,18 @@ fn dispatch_debug_prompt_action(
 }
 
 pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
+    let saved_scroll = reovim_base::editor_globals::msg_scroll();
+    let saved_silent_command = reovim_base::editor_globals::cmd_silent();
+    let saved_silent_message = reovim_base::editor_globals::msg_silent();
+    let mut typeahead = empty_typeahead();
+    let mut typeahead_saved = false;
+    let mut saved_ignore = false;
     // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
     unsafe {
-        let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let saved_state = *retired::State();
         let saved_error = *retired::did_emsg();
-        let saved_silent_command = reovim_base::editor_globals::cmd_silent();
-        let saved_silent_message = reovim_base::editor_globals::msg_silent();
         let saved_silent_error = *retired::emsg_silent();
         let saved_redirection = *retired::redir_off();
-        let empty_ib = crate::value::abi_types::InputBuffer {
-            first: crate::value::abi_types::InputBlock {
-                next: ptr::null_mut(),
-                length: 0,
-                string: [0],
-            },
-            current: ptr::null_mut(),
-            index: 0,
-            space: 0,
-            create_block: false,
-        };
-        let mut typeahead = crate::value::abi_types::SavedTypeahead {
-            type_buffer: crate::value::abi_types::TypeBuffer {
-                bytes: ptr::null_mut(),
-                noremap: ptr::null_mut(),
-                capacity: 0,
-                offset: 0,
-                length: 0,
-                mapped: 0,
-                silent: 0,
-                no_abbreviation: 0,
-                changed: 0,
-            },
-            valid: false,
-            old_character: 0,
-            old_modifiers: 0,
-            read_one: empty_ib,
-            read_two: empty_ib,
-            input: reovim_base::options_consts::OptionString {
-                data: ptr::null_mut(),
-                size: 0,
-            },
-        };
-        let mut typeahead_saved = false;
-        let mut saved_ignore = false;
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_add(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         (*retired::did_emsg()) = 0;
@@ -1123,11 +1137,11 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
                     parse_debug_prompt_cmd(line.as_bytes(), retired::debug_last_command_get());
                 retired::debug_last_command_set(new_last_cmd);
                 let is_ex = matches!(action, DebugPromptAction::ExecuteEx);
-                if let Some(set_got_int) =
+                if let Some(interrupt) =
                     dispatch_debug_prompt_action(action, cmd_cstr, line.as_cstr())
                 {
-                    if set_got_int {
-                        (*retired::got_int()) = true;
+                    if interrupt {
+                        set_got_int(true);
                     }
                     break;
                 }

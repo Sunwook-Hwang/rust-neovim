@@ -98,117 +98,85 @@ fn apply_int_op(lhs: i64, rhs: i64, op: Option<NumericOp>) -> i64 {
 
 fn tv_op_number(a: &mut Value, b: &Value, op: u8) -> i32 {
     let parsed_op = NumericOp::from_byte(op);
-    // SAFETY: `a` and `b` are live `Value`s; union reads are gated by `b.kind`.
-    unsafe {
-        let mut error = false;
-        let n = value_number(a, &mut error);
-        if b.kind == FLOAT {
-            let Some(f) = apply_float_op(n as f64, b.data.float, parsed_op) else {
-                return 0;
-            };
-            clear_value(a);
-            a.kind = FLOAT;
-            a.data.float = f;
+    let n = crate::value::ValueRef::from_value(a).number_or_zero();
+    if let Some(rhs_float) = safe_tv::as_float(b) {
+        let Some(f) = apply_float_op(n as f64, rhs_float, parsed_op) else {
+            return 0;
+        };
+        safe_tv::clear_val(a);
+        safe_tv::set_float(a, f);
+    } else {
+        let rhs = if parsed_op.is_some() {
+            crate::value::ValueRef::from_value(b).number_or_zero()
         } else {
-            let rhs = if parsed_op.is_some() {
-                value_number(b, &mut error)
-            } else {
-                0
-            };
-            let result = apply_int_op(n, rhs, parsed_op);
-            clear_value(a);
-            a.kind = NUMBER;
-            a.data.number = result;
-        }
-        1
+            0
+        };
+        let result = apply_int_op(n, rhs, parsed_op);
+        safe_tv::clear_val(a);
+        ValueMut::from_value(a).set_number(result);
     }
+    1
 }
-fn tv_op_string(e: &ExpressionFrame, a: &mut Value, b: &Value) -> i32 {
+fn tv_op_string(a: &mut Value, b: &Value) -> i32 {
     if b.kind == FLOAT {
         return 0;
     }
-    // SAFETY: `a` and `b` are live `Value`s; `dest` is allocated for `n1 + n2 + 1` bytes.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let rhs = value_string(b, buf.as_mut_ptr());
-        let rhs = if rhs.is_null() {
-            crate::value::host::empty()
-        } else {
-            rhs
-        };
-        if grow_string_tv(e, a, rhs) == 1 {
-            return 1;
-        }
-        let mut left_buf = [0u8; 65];
-        let lhs = value_string(a, left_buf.as_mut_ptr());
-        let lhs = if lhs.is_null() {
-            crate::value::host::empty()
-        } else {
-            lhs
-        };
-        let n1 = garray::string_len(lhs);
-        let n2 = garray::string_len(rhs);
-        let dest = crate::allocation::xmalloc(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();
-        ptr::copy_nonoverlapping(lhs, dest, n1);
-        ptr::copy_nonoverlapping(rhs, dest.add(n1), n2 + 1);
-        clear_value(a);
-        a.kind = STRING;
-        a.data.string = dest;
-        1
-    }
+    let mut buf = [0u8; 65];
+    let rhs_bytes = safe_tv::get_string_buf(b, &mut buf).map_or(b"".as_slice(), |s| s.to_bytes());
+    let mut left_buf = [0u8; 65];
+    let lhs_bytes =
+        safe_tv::get_string_buf(a, &mut left_buf).map_or(b"".as_slice(), |s| s.to_bytes());
+    let mut combined = Vec::with_capacity(lhs_bytes.len() + rhs_bytes.len());
+    combined.extend_from_slice(lhs_bytes);
+    combined.extend_from_slice(rhs_bytes);
+    safe_tv::clear_val(a);
+    safe_tv::set_string_bytes(a, &combined);
+    1
 }
-fn tv_op_nr_or_string(e: &ExpressionFrame, a: &mut Value, b: &Value, op: u8) -> i32 {
+fn tv_op_nr_or_string(a: &mut Value, b: &Value, op: u8) -> i32 {
     if b.kind == LIST {
         return 0;
     }
     if matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
         tv_op_number(a, b, op)
     } else {
-        tv_op_string(e, a, b)
+        tv_op_string(a, b)
     }
 }
 fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
     if matches!(op, b'%' | b'.') || !matches!(b.kind, FLOAT | NUMBER | STRING) {
         return 0;
     }
-    // SAFETY: `a` has `FLOAT` kind and `b` has `FLOAT | NUMBER | STRING` kind.
-    unsafe {
-        let mut error = false;
-        let rhs = if b.kind == FLOAT {
-            b.data.float
-        } else {
-            value_number(b, &mut error) as f64
-        };
-        match op {
-            b'+' => a.data.float += rhs,
-            b'-' => a.data.float -= rhs,
-            b'*' => a.data.float *= rhs,
-            b'/' => a.data.float /= rhs,
-            _ => {}
-        }
-        1
+    let Some(lhs) = safe_tv::as_float(a) else {
+        return 0;
+    };
+    let rhs = safe_tv::as_float(b)
+        .unwrap_or_else(|| crate::value::ValueRef::from_value(b).number_or_zero() as f64);
+    if let Some(next) = apply_float_op(lhs, rhs, NumericOp::from_byte(op)) {
+        safe_tv::set_float(a, next);
     }
+    1
 }
-expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
+expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
     // SAFETY: FFI caller passes distinct live `a` (mutable LHS) and `b` (RHS) plus NUL-terminated `op`.
-    unsafe {
-        let a = &mut *a;
-        let b = &*b;
-        let op_byte = *op;
-        if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); return 0;
-        }
-        let result = match a.kind {
-            BLOB => tv_op_blob(a, b, op_byte),
-            LIST => tv_op_list(a, b, op_byte),
-            NUMBER | STRING => tv_op_nr_or_string(e, a, b, op_byte),
-            FLOAT => tv_op_float(a, b, op_byte),
-            UNKNOWN => std::process::abort(),
-            _ => 0,
-        };
-        if result != 1 { (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); }
-        result
+    let (a, b, op_cstr) = unsafe { (&mut *a, &*b, core::ffi::CStr::from_ptr(op.cast())) };
+    let op_byte = op_cstr.to_bytes().first().copied().unwrap_or(0);
+    if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
+        safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
+        return 0;
     }
+    let result = match a.kind {
+        BLOB => tv_op_blob(a, b, op_byte),
+        LIST => tv_op_list(a, b, op_byte),
+        NUMBER | STRING => tv_op_nr_or_string(a, b, op_byte),
+        FLOAT => tv_op_float(a, b, op_byte),
+        UNKNOWN => std::process::abort(),
+        _ => 0,
+    };
+    if result != 1 {
+        safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
+    }
+    result
 });
 
 #[cfg(test)]

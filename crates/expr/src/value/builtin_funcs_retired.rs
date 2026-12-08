@@ -4,7 +4,9 @@
 use super::*;
 use crate::message::FormatArg;
 use crate::runtime_rs::uv::{error::UvError, os};
+use crate::value::ListMut;
 use crate::value::expression::evaluator::funcs_retired;
+use reovim_state::typed_refs::LiveBuffer;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
@@ -37,39 +39,36 @@ pub(super) fn builtin_random(bytes: &mut [u8]) -> i32 {
 pub(super) fn builtin_interrupt_process(pid: i32) -> i32 {
     os::kill(pid, SIGINT).map_or_else(|error| error.0, |()| 0)
 }
-/// `OpenProcess(PROCESS_ALL_ACCESS, 0, pid)`.
+/// `OpenProcess`/`DebugBreakProcess`/`CloseHandle` for Windows `debugbreak()`.
 #[cfg(windows)]
-pub(super) fn reovim_builtin_open_process(pid: i32) -> *mut c_void {
-    // SAFETY: Win32 `OpenProcess` takes a process id scalar.
-    unsafe { OpenProcess(0x001F_FFFF, 0, pid as u32) }
-}
-/// `DebugBreakProcess(process)`.
-#[cfg(windows)]
-pub(super) unsafe fn reovim_builtin_break_process(process: *mut c_void) -> i32 {
-    // SAFETY: `process` is a valid handle returned by `OpenProcess`.
-    unsafe { DebugBreakProcess(process) }
-}
-/// `CloseHandle(process)`.
-#[cfg(windows)]
-pub(super) unsafe fn reovim_builtin_close_process(process: *mut c_void) -> i32 {
-    // SAFETY: `process` is a valid handle returned by `OpenProcess`.
-    unsafe { CloseHandle(process) }
+pub(super) fn builtin_debugbreak_windows(pid: i32) -> bool {
+    // SAFETY: `pid` is a non-zero Windows process id; handle is closed immediately after breaking.
+    unsafe {
+        let process = OpenProcess(0x001F_FFFF, 0, pid as u32);
+        if process.is_null() {
+            return false;
+        }
+        DebugBreakProcess(process);
+        CloseHandle(process);
+        true
+    }
 }
 /// `recover_names(NULL, false, list, 0, NULL)`.
-pub(super) fn reovim_builtin_swap_names(list: &mut List) {
+pub(super) fn reovim_builtin_swap_names(list: &mut ListMut<'_>) {
     // SAFETY: `list` is a live `list_T` on the editor main thread.
     unsafe {
-        recover_names(ptr::null_mut(), false, list, 0, ptr::null_mut());
+        recover_names(ptr::null_mut(), false, list.as_ptr(), 0, ptr::null_mut());
     }
 }
 /// `tv_get_buf(arg, diff)`.
-pub(super) fn reovim_builtin_find_buffer(arg: &mut Value, diff: bool) -> *mut c_void {
+pub(super) fn reovim_builtin_find_buffer<'a>(
+    arg: &'a mut Value,
+    diff: bool,
+) -> Option<LiveBuffer<'a>> {
     use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired;
-    buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff))
-}
-#[inline(always)]
-pub(crate) fn invalid_argument() -> *const u8 {
-    (&raw const e_invarg).cast()
+    let ptr = buffer_builtins_funcs_retired::tv_get_buf(arg, i32::from(diff));
+    // SAFETY: `tv_get_buf` returns null or a live `buf_T*` on the editor main thread.
+    unsafe { LiveBuffer::from_raw(ptr) }
 }
 #[inline(always)]
 pub(crate) fn typebuf_length() -> *const i32 {
@@ -84,44 +83,12 @@ pub(crate) fn message_scrolled() -> *const i32 {
     msg_scrolled.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn search_keep() -> i32 {
-    0x400
-}
-#[inline(always)]
-pub(crate) fn windows() -> bool {
-    cfg!(windows)
-}
-#[inline(always)]
-pub(crate) fn current_buffer() -> *mut *mut c_void {
-    curbuf.get().cast()
-}
-#[inline(always)]
 pub(crate) fn wild_menu() -> *const i32 {
     wild_menu_showing.get().cast_const().cast()
 }
 #[inline(always)]
 pub(crate) fn state() -> *const i32 {
     State.get().cast_const().cast()
-}
-#[inline(always)]
-pub(crate) fn command_mode() -> i32 {
-    8
-}
-#[inline(always)]
-pub(crate) fn current_window() -> *mut *mut c_void {
-    curwin.get().cast()
-}
-#[inline(always)]
-pub(crate) fn wininfo_offsets() -> [usize; 2] {
-    [0, 1728]
-}
-#[inline(always)]
-pub(crate) fn mark_offsets() -> [usize; 4] {
-    [0, 12, 40, 0]
-}
-#[inline(always)]
-pub(crate) fn mark_sizes() -> [usize; 2] {
-    [40, 48]
 }
 
 /// Seeds the `rand()` state.

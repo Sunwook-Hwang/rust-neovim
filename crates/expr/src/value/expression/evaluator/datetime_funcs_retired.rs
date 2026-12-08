@@ -11,10 +11,12 @@ pub(super) const TM_SIZE: usize = 56;
 pub(super) const TM_ISDST: usize = 32;
 pub(super) type Tm = [u64; TM_SIZE / 8];
 
-/// `time(NULL)`.
+/// `time(NULL)` via `std::time::SystemTime`.
 pub(super) fn datetime_now() -> i64 {
-    // SAFETY: `time(NULL)` is a thread-safe libc call taking a null pointer.
-    unsafe { time(ptr::null_mut()) }
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    }
 }
 
 /// `os_localtime_r(&value, storage)`.
@@ -33,13 +35,12 @@ pub use crate::os_time::entry_os_strptime as reovim_datetime_parse;
 /// As every builtin.
 pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) {
     let mut tm: Tm = [0; TM_SIZE / 8];
-    // SAFETY: Builtin caller supplies a `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
+    // SAFETY: Builtin caller supplies an `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
     let (args, ret) = unsafe {
-        let mut argc = 0usize;
-        while argc < 20 && (*args.add(argc)).kind != crate::value::UNKNOWN {
-            argc += 1;
-        }
-        (core::slice::from_raw_parts_mut(args, argc), &mut *ret)
+        (
+            crate::value::expression::safe_tv::argvars_slice_mut(args),
+            &mut *ret,
+        )
     };
     super::reovim_f_strftime(args, ret, &mut tm);
 }
@@ -50,13 +51,12 @@ pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) 
 /// As every builtin.
 pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: Data) {
     let mut tm: Tm = [0; TM_SIZE / 8];
-    // SAFETY: Builtin caller supplies a `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
+    // SAFETY: Builtin caller supplies an `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
     let (args, ret) = unsafe {
-        let mut argc = 0usize;
-        while argc < 20 && (*args.add(argc)).kind != crate::value::UNKNOWN {
-            argc += 1;
-        }
-        (core::slice::from_raw_parts_mut(args, argc), &mut *ret)
+        (
+            crate::value::expression::safe_tv::argvars_slice_mut(args),
+            &mut *ret,
+        )
     };
     super::reovim_f_strptime(args, ret, &mut tm);
 }

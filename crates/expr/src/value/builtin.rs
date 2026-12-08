@@ -25,6 +25,8 @@ const _: () = {
 };
 
 const MEMFILE_FNAME: FieldOffset<MemfileTag, *mut u8> = FieldOffset::new(0);
+const SEARCH_KEEP: i32 = 0x400;
+const COMMAND_MODE: i32 = 8;
 
 #[derive(Clone, Copy, Default)]
 struct StateFlags {
@@ -82,15 +84,14 @@ fn read_state_flags() -> StateFlags {
                 crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),
             unsafe_state:
                 !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state(),
-            callback_depth: *crate::value::expression::evaluator::eval_host::callback_depth(),
+            callback_depth: crate::value::expression::evaluator::lifecycle::get_callback_depth(),
             scrolled: *bfr::message_scrolled() > 0,
         }
     }
 }
 
 pub(crate) fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ValueMut::from_value(ret).set_empty_string();
     if args
         .first()
         .is_some_and(|arg0| TypvalRef::from_ref(arg0).kind() != TypvalKind::String)
@@ -98,11 +99,11 @@ pub(crate) fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
     }
+    if safe_tv::is_secure() {
+        return;
+    }
     // SAFETY: `args` and `ret` are valid references on the editor main thread; server RPC C FFI owns address strings.
     unsafe {
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
-            return;
-        }
         let address = if let Some(arg0) = args.first() {
             duplicate(string(arg0))
         } else {
@@ -122,7 +123,7 @@ pub(crate) fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
             &[]
         };
         if let Some((&last, rest)) = list.split_last() {
-            ret.data.string = last;
+            ValueMut::from_value(ret).set_owned_string(last);
             for &entry in rest {
                 crate::allocation::xfree(entry.cast());
             }
@@ -137,17 +138,15 @@ pub(crate) fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
         return;
     }
     safe_tv::set_number(ret, 0);
-    let address = TypvalRef::from_ref(&args[0]).as_str_ptr();
-    // SAFETY: Main-thread sandbox check and NUL-terminated server endpoint lookup.
-    unsafe {
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
-            return;
-        }
-        if let Some(addr) = address {
-            ret.kind = NUMBER;
-            ret.data.number = i64::from(crate::event::server::reovim_server_stop(addr, false));
-        }
+    if safe_tv::is_secure() {
+        return;
     }
+    let Some(addr) = TypvalRef::from_ref(&args[0]).as_str_ptr() else {
+        return;
+    };
+    // SAFETY: `addr` is a NUL-terminated server endpoint string on the editor main thread.
+    let stopped = unsafe { crate::event::server::reovim_server_stop(addr, false) };
+    safe_tv::set_number(ret, i64::from(stopped));
 }
 
 pub(crate) fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
@@ -156,8 +155,7 @@ pub(crate) fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
         .map(|arg0| safe_tv::get_string(arg0).to_bytes());
     let bytes = build_state_bytes(include, read_state_flags());
     if bytes.is_empty() {
-        ret.kind = STRING;
-        ret.data.string = ptr::null_mut();
+        ValueMut::from_value(ret).set_empty_string();
     } else {
         safe_tv::set_string_bytes(ret, &bytes);
     }
@@ -216,7 +214,7 @@ pub(crate) fn reovim_builtin_searchdecl(args: &mut [Value], ret: &mut Value) {
                 name.to_bytes().len(),
                 local,
                 block,
-                bfr::search_keep(),
+                SEARCH_KEEP,
             )
         };
         safe_tv::set_number(ret, i64::from(!found));
@@ -250,13 +248,7 @@ pub(crate) fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
     unsafe {
         crate::value::expression::evaluator::funcs_retired::native::get_mode(buffer.as_mut_ptr());
     }
-    let nonzero = match args.first().map(TypvalRef::from_ref) {
-        Some(arg0) => match arg0.as_number() {
-            Some(n) => n != 0,
-            None => arg0.as_nonnull_str_bytes().is_some_and(|b| !b.is_empty()),
-        },
-        None => false,
-    };
+    let nonzero = args.first().is_some_and(safe_tv::is_non_zero);
     if !nonzero {
         buffer[1] = 0;
     }
@@ -271,19 +263,12 @@ pub(crate) fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
     }
-    if bfr::windows() {
-        #[cfg(windows)]
-        // SAFETY: `pid` is a non-zero Windows process identifier.
-        unsafe {
-            let process = bfr::reovim_builtin_open_process(pid);
-            if process.is_null() {
-                return;
-            }
-            bfr::reovim_builtin_break_process(process);
-            bfr::reovim_builtin_close_process(process);
-            safe_tv::set_number(ret, 1);
-        }
-    } else {
+    #[cfg(windows)]
+    if bfr::builtin_debugbreak_windows(pid) {
+        safe_tv::set_number(ret, 1);
+    }
+    #[cfg(not(windows))]
+    {
         bfr::builtin_interrupt_process(pid);
     }
 }
@@ -311,14 +296,13 @@ pub(crate) fn reovim_builtin_did_filetype(ret: &mut Value) {
 }
 
 pub(crate) fn reovim_builtin_eventhandler(ret: &mut Value) {
-    ret.data.number = reovim_base::editor_globals::vgetc_busy() as i64;
+    safe_tv::set_number(ret, reovim_base::editor_globals::vgetc_busy() as i64);
 }
 
 pub(crate) fn reovim_builtin_foreground(_args: *mut Value, _ret: *mut Value) {}
 
 pub(crate) fn reovim_builtin_getfontname(ret: &mut Value) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    ValueMut::from_value(ret).set_empty_string();
 }
 
 pub(crate) fn reovim_builtin_pumvisible(ret: &mut Value) {
@@ -332,8 +316,7 @@ pub(crate) fn reovim_builtin_wildmenumode(ret: &mut Value) {
     // SAFETY: `wild_menu` and `state` are main-thread editor globals.
     let active = unsafe {
         *bfr::wild_menu() != 0
-            || (*bfr::state() & bfr::command_mode() != 0
-                && crate::completion::reovim_cmdline_pum_active())
+            || (*bfr::state() & COMMAND_MODE != 0 && crate::completion::reovim_cmdline_pum_active())
     };
     if active {
         safe_tv::set_number(ret, 1);
@@ -371,10 +354,7 @@ pub(crate) fn reovim_builtin_swapfilelist(ret: &mut Value) {
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
     };
-    // SAFETY: `list` is a freshly allocated `List` on the editor main thread.
-    unsafe {
-        bfr::reovim_builtin_swap_names(&mut *list.as_ptr());
-    }
+    bfr::reovim_builtin_swap_names(&mut list);
 }
 
 pub(crate) fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
@@ -433,14 +413,13 @@ pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
         }
         return;
     };
-    let buffer = bfr::reovim_builtin_find_buffer(arg0, false);
-    if buffer.is_null() {
+    let Some(buf_ref) = bfr::reovim_builtin_find_buffer(arg0, false) else {
         return;
-    }
-    // SAFETY: `buffer` is a non-null live `buf_T*` and `list` is a freshly allocated `List`.
+    };
+    // SAFETY: `buf_ref` is a live buffer handle and `list` is a freshly allocated `List`.
     unsafe {
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_buf_local_marks(
-            buffer,
+            buf_ref.as_ptr(),
             list.as_ptr().cast(),
         );
     }
@@ -451,12 +430,8 @@ pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
     let Some(mut outer) = ret_val.alloc_list(-3) else {
         return;
     };
-    let mut unknown0 = Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
-    let mut unknown1 = unknown0;
+    let mut unknown0 = Value::unknown();
+    let mut unknown1 = Value::unknown();
     let (arg0, arg1) = match args {
         [] => (&mut unknown0, &mut unknown1),
         [a0] => (a0, &mut unknown1),
@@ -524,10 +499,9 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     let buf_ref = if let Some(arg0) = args.first_mut() {
         let _ = ValueRef::from_value(arg0).number_strict();
         reovim_base::editor_globals::add_emsg_off(1);
-        let buffer = bfr::reovim_builtin_find_buffer(arg0, false);
+        let found = bfr::reovim_builtin_find_buffer(arg0, false);
         reovim_base::editor_globals::add_emsg_off(-1);
-        // SAFETY: `find_buffer` returns null or a live `buf_T*` on the editor main thread.
-        unsafe { LiveBuffer::from_raw(buffer) }
+        found
     } else {
         crate::value::window::host::curbuf_live()
     };
@@ -562,15 +536,9 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
 }
 
 pub(crate) fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
-    let buffer = bfr::reovim_builtin_find_buffer(&mut args[0], false);
-    // SAFETY: `find_buffer` returns null or a live `buf_T*` whose `b_ml.ml_mfp` is a live `memfile_T*` if non-null.
-    let memfile = unsafe {
-        LiveBuffer::from_raw(buffer)
-            .and_then(|buf_ref| buf_ref.read_linked::<MemfileTag>(buf::MEMFILE))
-    };
-    if let Some(mf) = memfile
+    ValueMut::from_value(ret).set_empty_string();
+    if let Some(buf_ref) = bfr::reovim_builtin_find_buffer(&mut args[0], false)
+        && let Some(mf) = buf_ref.read_linked::<MemfileTag>(buf::MEMFILE)
         && !mf.read(MEMFILE_FNAME).is_null()
     {
         safe_tv::set_string_bytes(ret, mf.read_cstr_bytes(MEMFILE_FNAME));

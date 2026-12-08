@@ -65,11 +65,15 @@ pub(crate) fn reovim_f_environ(ret: &mut Value) {
     let entries: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
         .map(|(k, v)| (os_str_bytes(&k), os_str_bytes(&v)))
         .collect();
+    let mut ret_val = crate::value::ValueMut::from_value(ret);
+    let Some(mut dict) = ret_val.alloc_dict() else {
+        return;
+    };
+    let dict_ptr = dict.as_ptr();
     let mut key_buf = Vec::new();
     let mut val_buf = Vec::new();
-    // SAFETY: `ret` is a valid writable `Value`; `reovim_tv_dict_alloc_ret` initializes `ret.data.dict`.
+    // SAFETY: `dict_ptr` is a live `Dict` allocated into `ret`, and `key_buf`/`val_buf` are NUL-terminated.
     unsafe {
-        crate::value::reovim_tv_dict_alloc_ret(ret);
         for (key_bytes, val_bytes) in entries.into_iter().rev() {
             if key_bytes.is_empty() {
                 continue;
@@ -86,9 +90,9 @@ pub(crate) fn reovim_f_environ(ret: &mut Value) {
                     continue;
                 };
                 let key = environment_funcs_retired::environment_uppercase(key_cstr);
-                if crate::value::reovim_tv_dict_find(ret.data.dict, key, len as isize).is_null() {
+                if crate::value::reovim_tv_dict_find(dict_ptr, key, len as isize).is_null() {
                     crate::value::reovim_tv_dict_add_str_len(
-                        ret.data.dict,
+                        dict_ptr,
                         key,
                         len,
                         val_buf.as_ptr(),
@@ -98,9 +102,9 @@ pub(crate) fn reovim_f_environ(ret: &mut Value) {
                 crate::allocation::xfree(key.cast());
             } else {
                 let key = key_buf.as_ptr();
-                if crate::value::reovim_tv_dict_find(ret.data.dict, key, len as isize).is_null() {
+                if crate::value::reovim_tv_dict_find(dict_ptr, key, len as isize).is_null() {
                     crate::value::reovim_tv_dict_add_str_len(
-                        ret.data.dict,
+                        dict_ptr,
                         key,
                         len,
                         val_buf.as_ptr(),
@@ -121,8 +125,7 @@ pub(crate) fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
         ret.kind = SPECIAL;
         ret.data.small = 0;
     } else {
-        ret.data.string = p;
-        ret.kind = STRING;
+        crate::value::ValueMut::from_value(ret).set_owned_string(p);
     }
 }
 
@@ -150,9 +153,13 @@ pub(crate) fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
 }
 
 fn xdg_var_list(kind: i32, ret: &mut Value) {
-    // SAFETY: `ret` is a valid writable `Value` on the editor thread.
+    let mut ret_val = crate::value::ValueMut::from_value(ret);
+    let Some(mut list) = ret_val.alloc_list(-2) else {
+        return;
+    };
+    let list_ptr = list.as_ptr();
+    // SAFETY: `list_ptr` is a live `List` allocated into `ret` on the editor main thread.
     unsafe {
-        let list = crate::value::reovim_tv_list_alloc_ret(ret, -2);
         let dirs = environment_funcs_retired::reovim_environment_xdg(kind);
         if dirs.is_null() {
             return;
@@ -170,7 +177,7 @@ fn xdg_var_list(kind: i32, ret: &mut Value) {
                     app,
                     true,
                 );
-                crate::value::reovim_tv_list_append_allocated_string(list, entry);
+                crate::value::reovim_tv_list_append_allocated_string(list_ptr, entry);
             }
             if cursor.is_null() {
                 break;
@@ -181,8 +188,7 @@ fn xdg_var_list(kind: i32, ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
-    ret.kind = STRING;
-    ret.data.string = ptr::null_mut();
+    crate::value::ValueMut::from_value(ret).set_empty_string();
     let mut buf = [0u8; 65];
     let Some(key) = safe_tv::get_string_buf(&args[0], &mut buf) else {
         return;
@@ -192,7 +198,7 @@ pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
         None => safe_tv::emit_string_error(c"E6100: \"%s\" is not a valid stdpath", key),
         Some(target) => {
             // SAFETY: `kind` is a valid XDG/home directory index on the editor main thread.
-            ret.data.string = unsafe {
+            let path = unsafe {
                 match target {
                     StdpathTarget::Home(kind) => {
                         environment_funcs_retired::reovim_environment_home(kind)
@@ -203,6 +209,7 @@ pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
                     StdpathTarget::XdgList(_) => unreachable!(),
                 }
             };
+            crate::value::ValueMut::from_value(ret).set_owned_string(path);
         }
     }
 }
@@ -247,9 +254,7 @@ pub fn proftime_to_seconds(time: u64) -> f64 {
 }
 
 fn list_to_proftime(arg: &Value) -> Option<u64> {
-    let list_ptr = TypvalRef::from_ref(arg).as_list_ptr()?;
-    // SAFETY: `as_list_ptr` guarantees `list_ptr` is non-null and live for `arg`'s borrow.
-    let list = unsafe { ListRef::from_ptr(list_ptr)? };
+    let list = ListRef::from_ref(safe_tv::list_ref(arg)?);
     if list.len() != 2 {
         return None;
     }

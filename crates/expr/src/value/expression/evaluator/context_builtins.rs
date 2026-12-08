@@ -4,8 +4,9 @@ use super::*;
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 pub use crate::value::context::Context;
+use crate::value::expression::safe_tv;
+use reovim_features::safe_facade::{TypvalKind, TypvalRef};
 
-const ALL: *const i32 = &raw const kCtxAll;
 const DICTIONARY_KIND: i32 = 6;
 const NO_ERROR: i32 = -1;
 const DID_EMSG: *mut i32 = did_emsg.get().cast();
@@ -25,36 +26,36 @@ pub(crate) fn parse_ctx_flag(name: &[u8]) -> Option<i32> {
 }
 
 pub(crate) fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
-    unsafe {
-        let index = match args.first() {
-            Some(arg0) if arg0.kind == NUMBER => arg0.data.number as usize,
-            Some(_) => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    c"expected nothing or a Number as an argument"
-                        .as_ptr()
-                        .cast(),
+    let index = match args.first() {
+        Some(arg0) => match TypvalRef::from_ref(arg0).as_number() {
+            Some(n) => n as usize,
+            None => {
+                safe_tv::emit_string_error(
+                    c"E475: Invalid argument: %s",
+                    c"expected nothing or a Number as an argument",
                 );
                 return;
             }
-            None => 0,
-        };
-        let ctx = funcs_retired::native::ctx_get(index);
-        if ctx.is_null() {
-            context_builtins_funcs_retired::context_invalid_index();
-            return;
-        }
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
+        },
+        None => 0,
+    };
+    let ctx = funcs_retired::native::ctx_get(index);
+    if ctx.is_null() {
+        context_builtins_funcs_retired::context_invalid_index();
+        return;
+    }
+    let mut arena = Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    };
+    let mut error = ApiError {
+        kind: NO_ERROR,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `arena`, `ret`, and `error` are live on the main thread.
+    unsafe {
         let dict = funcs_retired::native::ctx_to_dict(ctx, &mut arena);
-        let mut error = ApiError {
-            kind: NO_ERROR,
-            message: ptr::null_mut(),
-        };
         funcs_retired::native::reovim_api_object_to_vim_native(
             ApiObject {
                 kind: DICTIONARY_KIND,
@@ -70,111 +71,94 @@ pub(crate) fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_ctxpop(_args: *mut Value, _ret: *mut Value) {
-    // SAFETY: `ctx_restore` accepts null context target and restores from the global context stack.
-    unsafe {
-        if !funcs_retired::native::ctx_restore(ptr::null_mut(), *ALL) {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"Context stack is empty".as_ptr().cast(),
-            );
-        }
+    if !crate::value::context::ctx_pop(kCtxAll) {
+        safe_tv::emit_error(c"Context stack is empty");
     }
 }
 
 pub(crate) fn reovim_f_ctxpush(args: &mut [Value], _ret: &mut Value) {
-    // SAFETY: `args` is a valid slice on the editor main thread.
-    unsafe {
-        let mut flags = *ALL;
-        match args.first() {
-            Some(arg0) if arg0.kind == LIST => {
-                flags = 0;
-                let list = arg0.data.list;
-                let mut item = if list.is_null() {
-                    ptr::null_mut()
-                } else {
-                    (*list).first
-                };
-                while !item.is_null() {
-                    let tv = ptr::addr_of!((*item).value);
-                    if (*tv).kind == STRING && !(*tv).data.string.is_null() {
-                        let name = std::ffi::CStr::from_ptr((*tv).data.string.cast()).to_bytes();
-                        if let Some(flag) = parse_ctx_flag(name) {
-                            flags |= flag;
-                        }
-                    }
-                    item = (*item).next;
+    let flags = match args.first() {
+        Some(arg0) if TypvalRef::from_ref(arg0).kind() == TypvalKind::List => {
+            let mut mask = 0;
+            for item in safe_tv::ListIter::from_val(arg0) {
+                if let Some(name) = TypvalRef::from_ref(item).as_nonnull_str_bytes()
+                    && let Some(flag) = parse_ctx_flag(name)
+                {
+                    mask |= flag;
                 }
             }
-            Some(_) => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    c"expected nothing or a List as an argument".as_ptr().cast(),
-                );
-                return;
-            }
-            None => {}
+            mask
         }
-        funcs_retired::native::ctx_save(ptr::null_mut(), flags);
-    }
-}
-
-pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
-    // SAFETY: `args` is a valid slice on the editor main thread.
-    unsafe {
-        if args[0].kind != DICT {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E475: Invalid argument: %s".as_ptr().cast(),
-                c"expected dictionary as first argument".as_ptr().cast(),
+        Some(_) => {
+            safe_tv::emit_string_error(
+                c"E475: Invalid argument: %s",
+                c"expected nothing or a List as an argument",
             );
             return;
         }
-        let index = match args.get(1) {
-            Some(arg1) if arg1.kind == NUMBER => arg1.data.number as usize,
-            Some(_) => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    c"expected nothing or a Number as second argument"
-                        .as_ptr()
-                        .cast(),
+        None => kCtxAll,
+    };
+    crate::value::context::ctx_push(flags);
+}
+
+pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
+    if TypvalRef::from_ref(&args[0]).kind() != TypvalKind::Dict {
+        safe_tv::emit_string_error(
+            c"E475: Invalid argument: %s",
+            c"expected dictionary as first argument",
+        );
+        return;
+    }
+    let index = match args.get(1) {
+        Some(arg1) => match TypvalRef::from_ref(arg1).as_number() {
+            Some(n) => n as usize,
+            None => {
+                safe_tv::emit_string_error(
+                    c"E475: Invalid argument: %s",
+                    c"expected nothing or a Number as second argument",
                 );
                 return;
             }
-            None => 0,
-        };
-        let ctx = funcs_retired::native::ctx_get(index);
-        if ctx.is_null() {
-            context_builtins_funcs_retired::context_invalid_index();
-            return;
-        }
+        },
+        None => 0,
+    };
+    let ctx = funcs_retired::native::ctx_get(index);
+    if ctx.is_null() {
+        context_builtins_funcs_retired::context_invalid_index();
+        return;
+    }
+    let mut arena = Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    };
+    let empty_str = ApiString {
+        data: ptr::null_mut(),
+        size: 0,
+    };
+    let mut temporary = Context {
+        regs: empty_str,
+        jumps: empty_str,
+        bufs: empty_str,
+        gvars: empty_str,
+        funcs: ApiArray {
+            items: ptr::null_mut(),
+            size: 0,
+            capacity: 0,
+        },
+    };
+    let mut error = ApiError {
+        kind: NO_ERROR,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `args[0]` is a `DICT` and `DID_EMSG` is main-thread global.
+    unsafe {
         let saved = *DID_EMSG;
         *DID_EMSG = 0;
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
         let dict =
             funcs_retired::native::reovim_api_vim_to_object_native(&mut args[0], &mut arena, true)
                 .data
                 .dict;
-        let empty_str = ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        };
-        let mut temporary = Context {
-            regs: empty_str,
-            jumps: empty_str,
-            bufs: empty_str,
-            gvars: empty_str,
-            funcs: ApiArray {
-                items: ptr::null_mut(),
-                size: 0,
-                capacity: 0,
-            },
-        };
-        let mut error = ApiError {
-            kind: NO_ERROR,
-            message: ptr::null_mut(),
-        };
         funcs_retired::native::ctx_from_dict(dict, &mut temporary, &mut error);
         if error.kind != NO_ERROR {
             (crate::value::typval_retired::reovim_value_string_error)(
@@ -194,8 +178,7 @@ pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_ctxsize(ret: &mut Value) {
-    ret.kind = NUMBER;
-    ret.data.number = funcs_retired::native::ctx_size() as i64;
+    safe_tv::set_number(ret, funcs_retired::native::ctx_size() as i64);
 }
 
 #[path = "context_builtins_funcs_retired.rs"]

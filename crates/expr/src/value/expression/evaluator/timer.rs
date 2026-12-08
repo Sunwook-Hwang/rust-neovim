@@ -124,6 +124,10 @@ fn for_each_timer(mut visit: impl FnMut(&mut TimerRecord)) {
     }
 }
 
+pub(super) fn for_each_timer_callback(mut visit: impl FnMut(&mut Callback)) {
+    for_each_timer(|timer| visit(&mut timer.callback));
+}
+
 pub fn reovim_timer_find(number: i64) -> *mut u8 {
     find_timer(number).map_or(ptr::null_mut(), |t| ptr::from_mut(t).cast())
 }
@@ -252,16 +256,8 @@ pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: &Callback)
 }
 
 pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) {
-    let mut argv = [Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
-    }; 2];
-    let mut ret = Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
+    let mut argv = [Value::unknown(); 2];
+    let mut ret = Value::unknown();
     // SAFETY: `data` is the `TimerRecord*` firing on the editor main thread.
     unsafe {
         let t = data.cast::<TimerRecord>();
@@ -366,8 +362,7 @@ pub(crate) fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
 pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
     let mut repeat = 1;
     safe_tv::set_number(ret, -1);
-    // SAFETY: Queries main-thread sandbox state.
-    if unsafe { crate::value::expression::evaluator::eval_host::secure() } {
+    if safe_tv::is_secure() {
         return;
     }
     if args.len() > 2 {

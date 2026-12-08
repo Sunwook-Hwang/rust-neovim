@@ -15,21 +15,15 @@ pub(super) const VIML_INTERNAL_CALL: u64 = 1 << 63;
 
 /// `semsg(_(e_invarg2), text)`.
 pub(crate) fn rpc_invalid(text: &CStr) {
-    // SAFETY: `e_invarg2` is static and `text` is a valid NUL-terminated C string.
-    unsafe {
-        crate::message::semsg_fmt(
-            (&raw const e_invarg2).cast(),
-            &[FormatArg::Str(text.as_ptr().cast())],
-        );
-    }
+    crate::value::expression::safe_tv::emit_string_error(c"E475: Invalid argument: %s", text);
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
 pub(super) fn rpc_api_error(text: &CStr) {
-    // SAFETY: `e_api_error` is static and `text` is a valid NUL-terminated C string.
-    unsafe {
-        let format = CStr::from_ptr((&raw const e_api_error).cast());
-        funcs_retired::semsg_multiline(c"emsg", format, &[FormatArg::Str(text.as_ptr().cast())]);
-    }
+    funcs_retired::semsg_multiline(
+        c"emsg",
+        c"E5555: API call: %s",
+        &[FormatArg::Str(text.as_ptr().cast())],
+    );
 }
 /// Reports the error of an `rpcrequest()` of `method` on `channel` (client `name`).
 pub unsafe extern "C" fn reovim_rpc_error(

@@ -4,7 +4,7 @@ use super::*;
 use crate::value::expression::{DictWatcher, Partial};
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
-    BufferIter, BufferTag, FieldOffset, TabpageIter, WindowIter, WindowRef, buf, tab, win,
+    BufferTag, FieldOffset, LiveBuffer, LiveRef, WindowRef, buf, tab, win,
 };
 
 #[repr(C)]
@@ -35,8 +35,6 @@ const BUF_CPT_COUNT: FieldOffset<BufferTag, i32> =
     FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_COUNT);
 /// `offsetof(Channel, on_data)`, `on_stderr`, `on_exit`
 const CHANNEL_OFFSETS: [usize; 3] = [1856, 1920, 1984];
-/// `offsetof(timer_T, callback)`
-const TIMER_OFFSET: usize = 224;
 
 /// Pure Safe Rust check: two GC copy IDs match iff their upper bits (ignoring bit 0) match.
 #[inline]
@@ -356,16 +354,16 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
     gc_collect_inner(testing)
 }
 
-fn gc_collect_inner(testing: bool) -> bool {
-    if !testing {
-        reovim_base::editor_globals::set_want_garbage_collect(false);
-        reovim_base::editor_globals::set_may_garbage_collect(false);
-    }
-    // SAFETY: Runs full mark-and-sweep GC over all editor roots on the main thread.
+fn set_garbage_collect_at_exit(enabled: bool) {
+    // SAFETY: Global `garbage_collect_at_exit` flag is live on the editor main thread.
     unsafe {
-        if !testing {
-            *hosts::garbage_collect_at_exit_ptr() = false;
-        }
+        *hosts::garbage_collect_at_exit_ptr() = enabled;
+    }
+}
+
+fn maybe_shrink_exestack() {
+    // SAFETY: `hosts::exestack` is the initialized main-thread `GArray` stack.
+    unsafe {
         let stack = hosts::exestack.get().cast::<GArray>();
         if let Some(target) =
             exestack_shrink_target((*stack).len, (*stack).maxlen, (*stack).growsize)
@@ -375,149 +373,165 @@ fn gc_collect_inner(testing: bool) -> bool {
             (*stack).maxlen = target;
             (*stack).data = resized.cast();
         }
-        let id = super::retired::get_copyID();
-        let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
-        abort = abort || reovim_gc_scripts(id);
-        let first_buf = *crate::startup::globals_retired::firstbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        for buf_ref in BufferIter::from_raw(first_buf) {
-            let live_buf = buf_ref.as_live();
-            abort = abort
-                || reovim_gc_item(
-                    &*live_buf.field_ptr(buf::SCOPE_VARIABLE).cast(),
-                    id,
-                    None,
-                    None,
-                );
-            for cb_ptr in [
-                live_buf.field_ptr(buf::PROMPT_CALLBACK).cast::<Callback>(),
-                live_buf.field_ptr(buf::PROMPT_INTERRUPT).cast::<Callback>(),
-                live_buf.field_ptr(BUF_CFU_CB),
-                live_buf.field_ptr(BUF_OFU_CB),
-                live_buf.field_ptr(BUF_TSRFU_CB),
-                live_buf.field_ptr(buf::TAGFUNC_CB).cast::<Callback>(),
-                live_buf.field_ptr(BUF_FFU_CB),
-            ] {
-                abort = abort || callback(&mut *cb_ptr, id, None, None);
-            }
-            let cpt = live_buf.read(BUF_CPT_CB);
-            if !abort && !cpt.is_null() {
-                abort = abort
-                    || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(
-                        cpt.cast(),
-                        live_buf.read(BUF_CPT_COUNT),
-                        id,
-                    );
-            }
+    }
+}
+
+fn gc_mark_scope_tv<Tag>(
+    owner: LiveRef<'_, Tag>,
+    offset: FieldOffset<Tag, c_void>,
+    id: i32,
+) -> bool {
+    // SAFETY: `owner` is a live native struct and `offset` points to its embedded `Value` slot.
+    let tv = unsafe { &*owner.field_ptr(offset).cast::<Value>() };
+    reovim_gc_item(tv, id, None, None)
+}
+
+fn gc_mark_buffer_callbacks(live_buf: LiveBuffer<'_>, id: i32) -> bool {
+    let mut abort = false;
+    for cb_ptr in [
+        live_buf.field_ptr(buf::PROMPT_CALLBACK).cast::<Callback>(),
+        live_buf.field_ptr(buf::PROMPT_INTERRUPT).cast::<Callback>(),
+        live_buf.field_ptr(BUF_CFU_CB),
+        live_buf.field_ptr(BUF_OFU_CB),
+        live_buf.field_ptr(BUF_TSRFU_CB),
+        live_buf.field_ptr(buf::TAGFUNC_CB).cast::<Callback>(),
+        live_buf.field_ptr(BUF_FFU_CB),
+    ] {
+        // SAFETY: Each offset points to an initialized embedded `Callback` on `live_buf`.
+        let cb = unsafe { &mut *cb_ptr };
+        abort = abort || callback(cb, id, None, None);
+    }
+    abort
+}
+
+fn drain_gc_cursor(mut step: impl FnMut(*const c_void) -> *const c_void) {
+    let mut cursor = ptr::null();
+    loop {
+        cursor = step(cursor);
+        if cursor.is_null() {
+            break;
         }
-        abort = abort || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id);
-        abort = abort || hosts::set_ref_in_opfunc(id);
-        abort = abort || crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id);
-        abort = abort || hosts::set_ref_in_findfunc(id);
-        let curtab_ptr = *crate::startup::globals_retired::curtab
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        let firstwin_ptr = *crate::startup::globals_retired::firstwin
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        for tab_ref in TabpageIter::from_raw(hosts::first_tabpage()) {
-            let live_tab = tab_ref.as_live();
-            let first_win = if tab_ref.as_ptr() == curtab_ptr {
-                firstwin_ptr
-            } else {
-                live_tab.read(tab::FIRST)
+    }
+}
+
+extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
+    // SAFETY: `channel` is a live `Channel` pointer from `ChannelTable` and `ctx` points to GC `id: i32`.
+    unsafe {
+        let id = *ctx.cast::<i32>();
+        let channel = channel.cast::<u8>();
+        for offset in [CHANNEL_OFFSETS[0], CHANNEL_OFFSETS[1]] {
+            let _ = reovim_set_ref_in_callback_reader(
+                channel.add(offset).cast(),
+                id,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+        }
+        let _ = callback(
+            &mut *channel.add(CHANNEL_OFFSETS[2]).cast::<Callback>(),
+            id,
+            None,
+            None,
+        );
+    }
+}
+
+fn gc_collect_inner(testing: bool) -> bool {
+    if !testing {
+        reovim_base::editor_globals::set_want_garbage_collect(false);
+        reovim_base::editor_globals::set_may_garbage_collect(false);
+        set_garbage_collect_at_exit(false);
+    }
+    maybe_shrink_exestack();
+    // SAFETY: Allocates the next monotonically increasing GC copy ID on the editor main thread.
+    let id = unsafe { super::retired::get_copyID() };
+    let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
+    abort = abort || reovim_gc_scripts(id);
+    for live_buf in crate::value::window::host::buffers_live_iter() {
+        abort = abort || gc_mark_scope_tv(live_buf, buf::SCOPE_VARIABLE, id);
+        abort = abort || gc_mark_buffer_callbacks(live_buf, id);
+        let cpt = live_buf.read(BUF_CPT_CB);
+        if !abort && !cpt.is_null() {
+            // SAFETY: `cpt` is a non-null array of `BUF_CPT_COUNT` completion callbacks on `live_buf`.
+            let cpt_abort = unsafe {
+                crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(
+                    cpt.cast(),
+                    live_buf.read(BUF_CPT_COUNT),
+                    id,
+                )
             };
-            for win_ref in WindowIter::from_raw(first_win) {
-                let live_win = win_ref.as_live();
-                abort = abort
-                    || reovim_gc_item(&*live_win.field_ptr(win::WINVAR).cast(), id, None, None);
-            }
+            abort |= cpt_abort;
         }
-        for i in 0..hosts::reovim_gc_autocmd_count() {
-            if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
-                let live_win = win_ref.as_live();
-                abort = abort
-                    || reovim_gc_item(&*live_win.field_ptr(win::WINVAR).cast(), id, None, None);
-            }
-        }
-        let mut cursor = ptr::null();
-        loop {
-            cursor = hosts::reovim_gc_register_next(cursor);
-            if cursor.is_null() {
-                break;
-            }
-        }
-        let mut cursor = ptr::null();
-        loop {
-            cursor = hosts::reovim_gc_mark_next(cursor);
-            if cursor.is_null() {
-                break;
-            }
-        }
-        for tab_ref in TabpageIter::from_raw(hosts::first_tabpage()) {
-            let live_tab = tab_ref.as_live();
-            abort =
-                abort || reovim_gc_item(&*live_tab.field_ptr(tab::WINVAR).cast(), id, None, None);
-        }
-        abort = abort || reovim_gc_globals(id) != 0;
-        abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);
-        abort = abort || userfunc::reovim_user_set_ref_in_functions(id);
-        extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
-            // SAFETY: `channel` is a live `Channel` pointer from `ChannelTable` and `ctx` points to GC `id: i32`.
-            unsafe {
-                let id = *ctx.cast::<i32>();
-                let channel = channel.cast::<u8>();
-                let _ = reovim_set_ref_in_callback_reader(
-                    channel.add(CHANNEL_OFFSETS[0]).cast(),
-                    id,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
-                let _ = reovim_set_ref_in_callback_reader(
-                    channel.add(CHANNEL_OFFSETS[1]).cast(),
-                    id,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
-                let _ = callback(
-                    &mut *channel.add(CHANNEL_OFFSETS[2]).cast::<Callback>(),
-                    id,
-                    None,
-                    None,
-                );
-            }
-        }
-        crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast());
-        let timers = hosts::timers_ptr().cast::<crate::maps::Map>();
-        let timer_count = (*timers).set.hash.keys as usize;
-        if timer_count > 0 {
-            let slice =
-                core::slice::from_raw_parts((*timers).values.cast::<*mut u8>(), timer_count);
-            for &timer in slice {
-                let _ = callback(
-                    &mut *timer.add(TIMER_OFFSET).cast::<Callback>(),
-                    id,
-                    None,
-                    None,
-                );
-            }
-        }
-        abort = abort || userfunc::reovim_user_set_ref_in_func_args(id);
-        abort = abort || reovim_gc_vimvars(id);
-        abort = abort || crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
-        if !abort {
-            let freed = free_unref_items(id);
-            userfunc::reovim_user_free_unref_funccal(id, i32::from(testing)) || freed
+    }
+    if !abort {
+        // SAFETY: Completion callback list is initialized on the editor main thread.
+        abort = unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id) };
+    }
+    if !abort {
+        // SAFETY: `opfunc` global state is initialized on the editor main thread.
+        abort = unsafe { hosts::set_ref_in_opfunc(id) };
+    }
+    if !abort {
+        // SAFETY: `tagfunc` global state is initialized on the editor main thread.
+        abort = unsafe { crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id) };
+    }
+    if !abort {
+        // SAFETY: `findfunc` global state is initialized on the editor main thread.
+        abort = unsafe { hosts::set_ref_in_findfunc(id) };
+    }
+    let curtab = crate::value::window::host::curtab_live();
+    for live_tab in crate::value::window::host::tabpages_live_iter() {
+        let first_win = if curtab.is_some_and(|ct| ct == live_tab) {
+            crate::value::window::host::firstwin_live()
         } else {
-            if hosts::p_verbose() > 0 {
-                hosts::reovim_gc_aborted();
-            }
-            false
+            live_tab.first_win()
+        };
+        for live_win in core::iter::successors(first_win, |w| w.next()) {
+            abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
         }
+    }
+    for i in 0..hosts::reovim_gc_autocmd_count() {
+        if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
+            // SAFETY: `reovim_gc_autocmd_window(i)` returns a live `win_T*` on the main thread.
+            let live_win = unsafe { win_ref.as_live() };
+            abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
+        }
+    }
+    drain_gc_cursor(|c| {
+        // SAFETY: Main-thread register iterator yields null or the next opaque register cursor.
+        unsafe { hosts::reovim_gc_register_next(c) }
+    });
+    drain_gc_cursor(|c| {
+        // SAFETY: Main-thread mark iterator yields null or the next opaque mark cursor.
+        unsafe { hosts::reovim_gc_mark_next(c) }
+    });
+    for live_tab in crate::value::window::host::tabpages_live_iter() {
+        abort = abort || gc_mark_scope_tv(live_tab, tab::WINVAR, id);
+    }
+    abort = abort || reovim_gc_globals(id) != 0;
+    abort = abort || userfunc::reovim_user_set_ref_in_call_stack(id);
+    abort = abort || userfunc::reovim_user_set_ref_in_functions(id);
+    // SAFETY: Iterates live channels on the editor main thread, passing `&id` as callback cookie.
+    unsafe {
+        crate::event::channel::for_each(gc_mark_channel, ptr::addr_of!(id).cast_mut().cast())
+    };
+    super::timer::for_each_timer_callback(|cb| {
+        let _ = callback(cb, id, None, None);
+    });
+    abort = abort || userfunc::reovim_user_set_ref_in_func_args(id);
+    abort = abort || reovim_gc_vimvars(id);
+    if !abort {
+        // SAFETY: Quickfix stack state is initialized on the editor main thread.
+        abort = unsafe { crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id) };
+    }
+    if !abort {
+        let freed = free_unref_items(id);
+        userfunc::reovim_user_free_unref_funccal(id, i32::from(testing)) || freed
+    } else {
+        if hosts::p_verbose() > 0 {
+            hosts::reovim_gc_aborted();
+        }
+        false
     }
 }
 
@@ -526,10 +540,7 @@ pub(crate) fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
     if let Some(arg0) = args.first()
         && TypvalRef::from_ref(arg0).get_number_or_minus_one() == 1
     {
-        // SAFETY: Global `garbage_collect_at_exit` flag is live on the editor main thread.
-        unsafe {
-            *hosts::garbage_collect_at_exit_ptr() = true;
-        }
+        set_garbage_collect_at_exit(true);
     }
 }
 
